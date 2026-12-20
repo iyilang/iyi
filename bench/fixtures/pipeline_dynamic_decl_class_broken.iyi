@@ -1,0 +1,11 @@
+# A class written in an `if` branch of the program's own code is refused as a declaration inside an expression, though the
+# branch never runs.
+if ARGV.size > 100
+  class Inner
+    def x
+      1
+    end
+  end
+end
+
+puts 1

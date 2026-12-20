@@ -1,0 +1,3 @@
+# NamedTuple takes named arguments only (main_visitor.cr 321-325).
+x = [] of NamedTuple(Int32)
+puts x

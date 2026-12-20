@@ -1,11 +1,19 @@
 # Files the port formatter refuses (the gate's port_refused verdict), pinned as the floor and the ceiling are:
 # a file that leaves the differs ceiling or the parity floor for a refusal must be listed here, and a file
 # the port formats again must leave this list.
+bench/fixtures/bodies_free_name_cast_union.iyi
 bench/fixtures/bodies_magic_cross.iyi
 bench/fixtures/bodies_magic_inline.iyi
 bench/fixtures/bodies_magic_output.iyi
 bench/fixtures/bodies_magic_payload.iyi
-bench/fixtures/bodies_union_magic_mismatch.iyi
+bench/fixtures/bodies_named_tuple_overload_abstract.iyi
+bench/fixtures/bodies_named_tuple_overload_order.iyi
+bench/fixtures/bodies_named_type_args.iyi
+bench/fixtures/bodies_named_type_args_array.iyi
+bench/fixtures/bodies_named_type_args_const.iyi
+bench/fixtures/bodies_named_type_args_restrictions.iyi
+bench/fixtures/bodies_type_arg_object.iyi
+bench/fixtures/bodies_union_magic_arms.iyi
 bench/fixtures/cg_exceptions.iyi
 bench/fixtures/cg_raise.iyi
 bench/fixtures/compile_rescue_refused.iyi
@@ -23,7 +31,9 @@ bench/fixtures/lowasm_reg_out.iyi
 bench/fixtures/lowasm_svc.iyi
 bench/fixtures/lowasm_tied.iyi
 bench/fixtures/lowasm_yield.iyi
-
+bench/fixtures/lowcall_dispatch_union_magic.iyi
+bench/fixtures/lowcall_dispatch_union_magic_named.iyi
+bench/fixtures/lowcall_dispatch_union_magic_virtual.iyi
 bench/fixtures/lowcall_macro_type_splat_body.iyi
 bench/fixtures/lowcall_macro_type_top_level.iyi
 bench/fixtures/lowcall_named_magic.iyi
@@ -66,6 +76,7 @@ bench/fixtures/native_cg/asm_tied.iyi
 bench/fixtures/native_cg/asm_yield.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
+bench/fixtures/pipeline_block_nest_lexical_builds.iyi
 bench/fixtures/pipeline_double_splat_restricted.iyi
 bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
@@ -82,12 +93,10 @@ bench/fixtures/sem_bodies_derive_types.iyi
 bench/fixtures/sem_bodies_ensure.iyi
 bench/fixtures/sem_bodies_libcall.iyi
 bench/fixtures/sem_bodies_magic_constant.iyi
-
 bench/fixtures/semcall_default_scope.iyi
 bench/fixtures/semcall_default_wrapper.iyi
 bench/fixtures/semdecl_ivar_order.iyi
 bench/fixtures/semdecl_ivar_typed_splat.iyi
-
 bench/fixtures/seminl_reach/body_nested_if.iyi
 bench/fixtures/seminl_reach/body_single_for.iyi
 bench/fixtures/semtx_lit_array_named.iyi
@@ -109,7 +118,6 @@ bench/fixtures/syntax_string_concat_and_magic.iyi
 bench/fixtures/syntax_string_keys.iyi
 bench/fixtures/types_tuples.iyi
 bench/fixtures/types_unions.iyi
-
 src/compiler/command/test_runner.iyi
 src/compiler/foundation/location.iyi
 src/compiler/syntax/ast.iyi

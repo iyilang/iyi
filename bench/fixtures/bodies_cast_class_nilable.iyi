@@ -1,0 +1,3 @@
+# `as?` refuses them too (hosted NilableCast#update, bindings.cr 544-551).
+x = 1
+puts x.as?(Reference).class

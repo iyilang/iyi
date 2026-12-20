@@ -1,0 +1,16 @@
+# A generic instance whose instance variable's type is the 301st level (S(L299) is 300 deep, its Box(Box(L299)) 301) is too nested where hosted copies the variable onto the instance: refused by both, with hosted's sentence.
+
+alias L0 = Int32
+{% for i in (0...299) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+class Box(T)
+end
+
+class S(T)
+  @x : Box(Box(T))? = nil
+end
+
+S(L299).new
+puts 7

@@ -1,0 +1,57 @@
+# The `included` and `extended` hooks (hosted top_level_visitor.cr include_in 3017-3029, run_hooks): a type that takes a
+# module runs the module's own hooks right after, in the order written, in the including type's scope: `@type` is that
+# type. Only the module's own hooks run: the types that include a module which includes another do not run the other's.
+# `include` and `extend` of a generic module name its generic's hooks.
+module Marked
+  macro included
+    puts "marked included in {{ @type.name }}"
+    def marked_name : String
+      "{{ @type.name }}"
+    end
+  end
+
+  macro extended
+    puts "marked extended {{ @type.name }}"
+    def self.marked_class : String
+      "class {{ @type.name }}"
+    end
+  end
+end
+
+module Inner
+  macro included
+    puts "inner included in {{ @type.name }}"
+  end
+end
+
+module Outer
+  include Inner
+
+  macro included
+    puts "outer included in {{ @type.name }}"
+  end
+end
+
+module Generic(T)
+  macro included
+    puts "generic included in {{ @type.name }}"
+  end
+end
+
+class Host
+  puts "host start"
+  include Marked
+  puts "host middle"
+  extend Marked
+  include Outer
+  include Generic(Int32)
+  puts "host end"
+end
+
+struct Point
+  include Marked
+end
+
+puts Host.new.marked_name
+puts Host.marked_class
+puts Point.new.marked_name

@@ -1,0 +1,6 @@
+# The program must lie inside the package of the macro that names it: the one beside this file is the whole package.
+macro gen
+  {{ run("../macro_run_outside_target") }}
+end
+
+gen

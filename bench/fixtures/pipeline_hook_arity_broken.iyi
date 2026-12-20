@@ -1,0 +1,10 @@
+# A hook macro takes the parameters its kind passes (hosted types.cr add_hook, check_macro_param_count): `inherited`,
+# `included`, `extended` and `finished` none, `method_added` the def. Both compilers refuse a hook written with
+# another count.
+class Base
+  macro inherited(subclass)
+    puts {{ subclass }}
+  end
+end
+
+puts 1

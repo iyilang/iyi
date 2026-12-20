@@ -1,0 +1,9 @@
+# The def never yields to its block, so no code the port lowers runs it, but hosted's cleanup still meets the cast in the
+# block's body and refuses it, `can't cast Int32 to String`.
+def never_yields(&block : Int32 -> Int32)
+  1
+end
+
+never_yields { |a| a.as(String); 3 }
+
+puts 1

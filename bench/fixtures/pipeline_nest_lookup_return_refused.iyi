@@ -1,0 +1,15 @@
+# A return annotation that names the 301st level is too nested when a call to the def resolves it: refused by hosted and by the port.
+
+alias L0 = Int32
+{% for i in (0...300) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+def w : Array(L300)
+  raise "never called"
+end
+
+if 1 == 2
+  w
+end
+puts 7

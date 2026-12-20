@@ -103,11 +103,15 @@ FIXTURES=(
   "bench/fixtures/compile_require_late_mark.iyi"
   "bench/fixtures/compile_require_macro_if.iyi"
   "bench/fixtures/compile_require_macro_mixed.iyi"
+  "bench/fixtures/compile_require_macro_call.iyi"
+  "bench/fixtures/compile_require_skip_site.iyi"
+  "bench/fixtures/compile_require_skip_site_file.iyi"
   "bench/fixtures/compile_require_cycle.iyi"
   "bench/fixtures/compile_require_glob.iyi"
   "bench/fixtures/compile_require_name.iyi"
   "bench/fixtures/compile_require_dirname.iyi"
   "bench/fixtures/compile_require_header.iyi"
+  "bench/fixtures/compile_require_macro_scope.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -298,7 +302,40 @@ else
 fi
 
 echo
-echo "== 2f. A require of a name with a non-ASCII character, and one with a `.//` prefix"
+echo "== 2e. A file above the working directory with the entry's own name"
+# Built from `proj` with the path `main.iyi`, compile_require_main_up requires `../main`, another main.iyi one directory up that
+# declares a class of its own. The declarations pass keys each file by its normalised path, and a path that dropped its leading
+# `..` made the two files one: the parent's class was missing.
+MAIN_UP_DIR="$REPO/bench/fixtures/compile_require_main_up/proj"
+check_main_up_run() {
+  local run_rc=0
+  rm -f "$WORK/iyi_main_up$EXE"
+  (cd "$MAIN_UP_DIR" && port_compile "$WORK_NATIVE/iyi_main_up$EXE" main.iyi) > "$WORK/iyi_main_up.log" 2>&1 || {
+    printf '%s\n' "compile_require_main_up is refused: $(port_message "$WORK/iyi_main_up.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_main_up$EXE" > "$WORK/out_iyi_main_up.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_main_up.txt" "$WORK/out_cr_main_up.txt" && return 0
+  printf '%s\n' "compile_require_main_up printed $(cat "$WORK/out_iyi_main_up.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_main_up.txt")" > "$WORK/why"
+  return 1
+}
+set +e
+(cd "$MAIN_UP_DIR" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_main_up$EXE" main.iyi) > "$WORK/cr_main_up.log" 2>&1
+shipped_main_up_build=$?
+"$WORK/cr_main_up$EXE" > "$WORK/out_cr_main_up.txt" 2> /dev/null
+shipped_main_up_rc=$?
+set -e
+if [ "$shipped_main_up_build" -eq 0 ] && [ "$shipped_main_up_rc" -eq 0 ] && check_main_up_run; then
+  echo "  compile_require_main_up: identical stdout ($(cat "$WORK/out_cr_main_up.txt")) from proj/main.iyi"
+else
+  echo "  FAIL: compile_require_main_up diverged: shipped build=$shipped_main_up_build rc=$shipped_main_up_rc; $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_main_up.log"
+  status=1
+fi
+rm -f "$WORK/why"
+
+echo
+echo "== 2f. A require of a name with a non-ASCII character, and one with a .// prefix"
 # `./ü/ö` is the file ü/ö.iyi: hosted reads a path as bytes, and the loader cut its candidates by character count (the
 # string's `[]` counts bytes), looking for `ü/ö.iy`. Built on a host whose file names are UTF-8 (not Windows, whose
 # ANSI file calls are not asked here) from a directory of the gate's own, and compared with the shipped compiler's build.
@@ -973,6 +1010,11 @@ mutate_compiler_source "a require does not look for name/name.cr" \
 
 # A trailing separator is no name (compile_require_name: `./s/` is s/s.cr, File.basename reads `s/` as `s`): without that the
 # loader looks for `s//.cr`.
+mutate_compiler_source "a require of a name with a trailing separator keeps its .cr" \
+  "$LOADER_SRC" \
+  '        stem = last_name.ends_with?(".cr") ? last_name[0, last_name.bytesize - 3] : last_name' \
+  '        stem = last_name' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 mutate_compiler_source "a require of a name with a trailing separator ends in an empty name" \
   "$LOADER_SRC" \
   '    while stop > 1 && path.byte_at(stop - 1) == 47_u8' \
@@ -1018,23 +1060,13 @@ mutate_compiler_source "a loaded file is keyed by its spelling, not joined to th
   '    key = Loader.collapse(fn)' \
   -- check_cwd_spelling
 
-# A require is read where the loader found it: reading it from the written name under the working directory, as the
-# declarations pass did when it looked for the files itself, refuses compile_require_up (`sub/a.iyi` is not there from
-# `shared`).
-check_up_entry() {
-  if ! rebuild_mutated_compile; then
-    set_why "the mutated compiler did not build"
-    return 2
-  fi
-  rm -f "$WORK/why"
-  check_up_entry_run && return 0
-  return 1
-}
+# A require is read where the loader found it, under the name it found it by: looking for the written name with `.iyi` added,
+# as the declarations pass did when it looked for the files itself, refuses compile_require_name (`x.cr`, `z/z.cr`).
 mutate_compiler_source "a require is looked for from the unit's normalised path" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    files = record.as(Hash(String, Array(String)))[name]?' \
   $'    probe = normalize_path("#{dir_of(here.as(String))}/#{name}.iyi")\n    files = File.exists?(probe) ? [probe] : nil' \
-  -- check_up_entry
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.
@@ -1056,6 +1088,55 @@ else
     '    dir = Loader.collapse(Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1])))' \
     -- check_glob_dotdot
 fi
+
+# A top-level macro call that expands to a `require` is read where it is written (compile_require_macro_call prints
+# a1p2q12fdeZ). Without the expansion the declarations pass reads a require the loader never saw and refuses the fixture.
+mutate_compiler_source "a macro call's expansion is not read by the loader" \
+  "$LOADER_SRC" \
+  '          if expansions < 1000' \
+  '          if false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_call.iyi" "$WORK/out_cr_compile_require_macro_call.txt"
+# A top-level call or macro loads no file, so it is not a file read past a `skip_file` site the loader could not expand
+# (compile_require_skip_site prints a, compile_require_skip_site_file prints rZ): counting it refuses both fixtures.
+mutate_compiler_source "a call or macro after an unreadable skip_file site counts as a file loaded past it" \
+  "$LOADER_SRC" \
+  '        if into[loaded, into.size - loaded].any? { |entry| entry.macro_def.nil? && entry.macro_call.nil? }' \
+  '        if into.size > loaded' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_skip_site.iyi" "$WORK/out_cr_compile_require_skip_site.txt"
+# A macro written in a module is called as `Mod.name`: the loader keys it by its owner.
+mutate_compiler_source "a macro call on a type is looked up by its bare name" \
+  "$LOADER_SRC" \
+  '        key = owner.is_a?(Path) ? "#{owner.as(Path).names.join("::")}.#{call.name}" : call.name' \
+  '        key = call.name' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_call.iyi" "$WORK/out_cr_compile_require_macro_call.txt"
+# A macro of a required file is known to the calls below that require.
+mutate_compiler_source "a macro defined in a loaded file is unknown to later calls" \
+  "$LOADER_SRC" \
+  '        list << a_macro' \
+  '        list << a_macro if false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_call.iyi" "$WORK/out_cr_compile_require_macro_call.txt"
+# The file a macro call requires runs at the require inside the expansion, between what the expansion writes before and
+# after it (1 p 2), not before the call or after the file.
+mutate_compiler_source "a macro call's expansion is not placed where its require is" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    elsif node.is_a?(Call) && marks && Compiler.expansion_requires?(node)' \
+  '    elsif node.is_a?(Call) && marks && false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_call.iyi" "$WORK/out_cr_compile_require_macro_call.txt"
+# A `..` with nothing before it is kept, so `../main` is not the entry (compile_require_main_up prints ABM).
+check_main_up_mutant() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/why"
+  check_main_up_run && return 0
+  return 1
+}
+mutate_compiler_source "a leading .. is dropped from a normalised path" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        parts << seg unless absolute' \
+  '        parts << seg if false' \
+  -- check_main_up_mutant
 
 # A directory named like a candidate is no file (compile_require_dirname prints xZ).
 mutate_compiler_source "a directory named like a candidate is a file" \
@@ -1099,6 +1180,15 @@ mutate_compiler_source "a require a macro writes in a type is read as one at the
   '  parser.type_nest = 1 unless scope_name == "<Program>"' \
   '  nil' \
   -- check_require_again_refused
+
+# A macro call is read inside a type by where the call is written, not by the type its macro is written in
+# (compile_require_macro_scope prints arZ): keyed on the macro's own type, `Mo.rq` at the top level is refused as a require
+# written in a type.
+mutate_compiler_source "a macro call is read inside the type its macro is written in" \
+  "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.type_nest = 1 if inside_type' \
+  '    parser.type_nest = 1 unless scope_name == "<Program>"' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_scope.iyi" "$WORK/out_cr_compile_require_macro_scope.txt"
 
 # A require of a file already loaded, written below a module header's first code, loads nothing: the lowering must
 # emit nothing for it (compile_require_header prints ceaMZ). Without that it stops at the Require.

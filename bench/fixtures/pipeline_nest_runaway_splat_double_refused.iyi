@@ -1,0 +1,7 @@
+# As pipeline_nest_runaway_splat_refused, with the splat passed along as well: the type doubles in size with each call,
+# so a recursion that ran to the nesting bound would never end (more than 100 s); the check stops it after five calls.
+def f(*a)
+  f(*a, a)
+end
+
+f(1)

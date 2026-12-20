@@ -1,0 +1,8 @@
+# An instance variable that makes the generic one level deeper makes S(Array(T)) from S(T), and S(Array(Array(T))) from
+# that, with nothing else using S: hosted refuses it at the nesting bound of 300 where it makes the instance
+# (GenericType#instantiate), in under a second, and so does the port, in the time of 300 instances.
+class S(T)
+  @x : S(Array(T))? = nil
+end
+
+puts S(Int32).new.nil?

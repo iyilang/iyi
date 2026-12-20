@@ -1,0 +1,5 @@
+# A program a macro runs may print a location pragma whose file name holds the escapes of a string literal, which hosted's
+# lexer reads as one: a backslash before a character with no escape of its own drops, `\a` and `\b` are control characters.
+macro r
+  {{ run("./escape_g", @caller.first.filename) }}
+end

@@ -1,0 +1,24 @@
+# A def's block parameter is one of the arguments hosted's guess reads (args_hash): `@on_click = block` has the written
+# proc type, and an unrestricted `&block` the `-> Void` proc, so neither instance variable is one hosted cannot infer.
+class Button
+  def initialize(@label : String, &block : String -> Nil)
+    @on_click = block
+  end
+
+  def click
+    @on_click.call(@label)
+  end
+end
+
+class Plain
+  def initialize(&block)
+    @done = block
+  end
+
+  def run
+    @done.call
+  end
+end
+
+Button.new("ok") { |s| puts s }.click
+Plain.new { puts "plain" }.run

@@ -107,6 +107,7 @@ FIXTURES=(
   "bench/fixtures/compile_require_glob.iyi"
   "bench/fixtures/compile_require_name.iyi"
   "bench/fixtures/compile_require_dirname.iyi"
+  "bench/fixtures/compile_require_header.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -498,15 +499,34 @@ else
   status=1
 fi
 
-# 11. A file first required by a macro in a class or module body and required again at the top level. Hosted refuses
-# the program (can't require inside type declarations); the port has no place for a require in a body, and placing r
-# at the second require compiled it to abrZ, so it refuses r by name. Not counted in the refusal summary.
+# 10b. A file first required below the first code of a module header, which hosted reads inside that module (its
+# declarations are the module's: `Mm::D`). The port declares a required file's at the top level, so it refuses the
+# program by name, whether the file runs code (section 9) or only declares (require_header_first_refused). Not
+# compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
+require_header_first_refused() {
+  local rc=0
+  rm -f "$WORK/header_first$EXE"
+  port_compile "$WORK_NATIVE/header_first$EXE" "$REPO_NATIVE/bench/fixtures/require_header_first_refused.iyi" > "$WORK/header_first.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/header_first$EXE" ] &&
+    grep -q "can't declare .*require_header_first_refused/d\.iyi where hosted declares it: .*require_header_first_refused\.iyi requires \"\./require_header_first_refused/d\" in the body of its \`module\` header" "$WORK/header_first.log"
+}
+if require_header_first_refused; then
+  echo "  properly refused: a file that declares first required in a module header's body, by name"
+else
+  echo "  FAIL: a file that declares first required in a module header's body was not refused by name"
+  cat "$WORK/header_first.log"
+  status=1
+fi
+
+# 11. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
+# at the require (can't require inside type declarations: it reads a macro's expansion in a type with type_nest set), and
+# so does the port, with the same sentence at the expansion's own line and column. Not counted in the refusal summary.
 require_again_refused() {
   local rc=0
   rm -f "$WORK/again_$1$EXE"
   port_compile "$WORK_NATIVE/again_$1$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_again_$1_refused.iyi" > "$WORK/again_$1.log" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
-    grep -q "can't run .*compile_require_again/r\.iyi's top-level code where hosted runs it: .*compile_require_again_$1_refused\.iyi requires \"\./compile_require_again/r\" inside a class or module body" "$WORK/again_$1.log"
+    grep -q "^iyi-compile-native: declarations: Syntax error in .*compile_require_again_$1_refused\.iyi:2:5: can't require inside type declarations$" "$WORK/again_$1.log"
 }
 for body in class module; do
   if require_again_refused "$body"; then
@@ -1058,23 +1078,50 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if false' \
   -- check_require_body_refused
 
-# A file first required in a body has no place, a later top-level require of it included: placing compile_require_again's
-# r at its second require compiles both fixtures to abrZ instead of refusing r by name. Caught only when both see it.
+# A macro's expansion in a type is read with type_nest set, as hosted reads it (inline_macros.iyi expand_inline_macro), so a
+# require it writes is refused with hosted's sentence. Without it the expansion's require is read and the port refuses r by
+# another sentence (the loader's, for a file with no place), which the check does not take for the same refusal.
 check_require_again_refused() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
     return 2
   fi
-  require_again_refused class && { set_why "compile_require_again_class_refused is still refused by name"; return 0; }
-  require_again_refused module && { set_why "compile_require_again_module_refused is still refused by name"; return 0; }
-  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused by name"
+  require_again_refused class && { set_why "compile_require_again_class_refused is still refused with hosted's sentence"; return 0; }
+  require_again_refused module && { set_why "compile_require_again_module_refused is still refused with hosted's sentence"; return 0; }
+  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused with hosted's sentence"
   return 1
 }
-mutate_compiler_source "a file first required in a body runs at a later top-level require" \
-  "$LOADER_SRC" \
-  '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
-  '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+mutate_compiler_source "a require a macro writes in a type is read as one at the top level" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '  parser.type_nest = 1 unless scope_name == "<Program>"' \
+  '  nil' \
   -- check_require_again_refused
+
+# A require of a file already loaded, written below a module header's first code, loads nothing: the lowering must
+# emit nothing for it (compile_require_header prints ceaMZ). Without that it stops at the Require.
+mutate_compiler_source "a require left in a module's body stops the lowering" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  if node.is_a?(Require)' \
+  '  if false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_header.iyi" "$WORK/out_cr_compile_require_header.txt"
+
+# A file that declares and is first required below a module header's first code is refused by name
+# (require_header_first_refused): without the refusal the port builds it and declares the file's types at the top
+# level, where hosted declares them in the module.
+check_require_header_first_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_header_first_refused && { set_why "require_header_first_refused is still refused by name"; return 0; }
+  set_why "require_header_first_refused is not refused by name"
+  return 1
+}
+mutate_compiler_source "a file that declares, first required in a module header's body, is not refused" \
+  "$LOADER_SRC" \
+  '            if code.none? { |node| !node.is_a?(Require) } && Loader.declares?(dep)' \
+  '            if false' \
+  -- check_require_header_first_refused
 
 # The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
 # declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the

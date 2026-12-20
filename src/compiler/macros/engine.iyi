@@ -243,6 +243,9 @@ pub class MacroEngine
     parser = Parser.new(rep.output, file, nil, scopes)
     parser.macro_expansion = true
     parser.def_nest = 1 if in_def
+    # Hosted parse_macro_source reads an expansion inside any type but the program with `type_nest = 1` (macros.cr), so a
+    # `require` a macro call writes in a type body is refused, "can't require inside type declarations".
+    parser.type_nest = 1 unless scope_name == "<Program>"
     parser.macro_site_line = site_line
     parser.location_marks = rep.marks
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.

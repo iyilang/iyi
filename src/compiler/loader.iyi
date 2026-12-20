@@ -874,6 +874,14 @@ pub class Loader
           next if placed.has_key?(fn) || imported.has_key?(fn)
           code = runtime[fn]?
           next if code.nil?
+          if dep = all[fn]?
+            # A file loaded for the first time at a require in the body a `module` header makes is read in that module:
+            # hosted declares its types, methods and constants there (`Mm::Cx`), where the port declares a required
+            # file's at the top level, so a file that declares anything is refused whether or not it also runs code.
+            if code.none? { |node| !node.is_a?(Require) } && Loader.declares?(dep)
+              return "can't declare #{fn} where hosted declares it: #{info.filename} requires \"#{text}\" in the body of its `module` header, and hosted reads the file inside that module (its types, methods and constants are the module's, as `Mod::Type`), where the port declares a required file's at the top level; require it above the first line of code, with the file's other requires"
+            end
+          end
           if code.any? { |node| !node.is_a?(Require) }
             return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)"
           end
@@ -909,6 +917,13 @@ pub class Loader
       end
       i = i + 1
     end
+  end
+
+  # Whether *info*'s file declares anything: a top-level node that is no `require`, `import`, `using`, module header or
+  # empty statement.
+  def self.declares?(info : ModuleInfo) : Bool
+    nodes = info.ast.is_a?(Expressions) ? info.ast.as(Expressions).expressions : [info.ast]
+    nodes.any? { |node| !(node.is_a?(Require) || node.is_a?(ImportDecl) || node.is_a?(ModuleHeader) || node.is_a?(UsingDecl) || node.is_a?(Nop)) }
   end
 
   # How many of a file's dependencies (ModuleInfo#imports, in the order they are written) its header block writes:

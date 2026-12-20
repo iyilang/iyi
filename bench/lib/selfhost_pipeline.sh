@@ -5932,11 +5932,12 @@ else
 fi
 # A require a macro writes in a body. Hosted refuses both fixtures (can't require inside type declarations; can't
 # require inside def). pipeline_require_again_impl requires r in an impl body and again at the top level: the port
-# has no place for a require in a body (loader.iyi body_loads), and placing r at the second require built abrZ, so
-# it refuses r by name. pipeline_require_in_def has the require in a def body: the port parses the expansion as the
-# def's body, as hosted does, and its parser refuses the require there with hosted's sentence at the expansion's
-# line and column (inline_macros.iyi expand_inline_macro); without that it reached lower and failed there on the
-# Require.
+# parses the expansion as hosted does, inside a type (type_nest = 1, inline_macros.iyi expand_inline_macro), and its
+# parser refuses the require with hosted's sentence at the expansion's line and column; without that it read the
+# require, found r no place, and refused it by another sentence (the loader's, for a file whose code has none).
+# pipeline_require_in_def has the require in a def body: the port parses the expansion as the def's body, as hosted
+# does, and its parser refuses the require there with hosted's sentence at the expansion's line and column
+# (inline_macros.iyi expand_inline_macro); without that it reached lower and failed there on the Require.
 # require_body_refusal TOOL FIXTURE PATTERN: 0 when TOOL refuses FIXTURE, writes nothing and says PATTERN (an ERE);
 # 1 when it writes the executable or refuses with another sentence; 2 otherwise.
 require_body_refusal() {
@@ -5957,7 +5958,7 @@ require_body_mutation() {
   build_tool "$TOOL_SRC" "$WORK/req_tool" || return 2
   require_body_refusal "$WORK/req_tool$EXE" "$@"
 }
-REQ_IMPL_PATTERN="^iyi-compile-native: declarations: can't run .*pipeline_require_again/r\.iyi's top-level code where hosted runs it: .*pipeline_require_again_impl\.iyi requires \"\./pipeline_require_again/r\" inside a class or module body"
+REQ_IMPL_PATTERN="^iyi-compile-native: declarations: Syntax error in .*pipeline_require_again_impl\.iyi:2:5: can't require inside type declarations$"
 REQ_DEF_PATTERN="^iyi-compile-native: bodies: Syntax error in .*pipeline_require_in_def\.iyi:2:5: can't require inside def$"
 req_baseline=1
 for spec in "pipeline_require_again_impl|can't require inside type declarations|$REQ_IMPL_PATTERN" \
@@ -5980,9 +5981,8 @@ for spec in "pipeline_require_again_impl|can't require inside type declarations|
   fi
 done
 if [ "$req_baseline" -eq 1 ]; then
-  prove_mutation "a file first required in a body runs at a later top-level require" "$LOADER_SRC" \
-    '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
-    '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+  prove_mutation "a require a macro writes in a type is read as one at the top level" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '  parser.type_nest = 1 unless scope_name == "<Program>"' '  nil' \
     -- require_body_mutation pipeline_require_again_impl "$REQ_IMPL_PATTERN" || status=1
   prove_mutation "a require a macro writes in a def body is placed" "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '  parser.def_nest = 1 if in_def' '  nil' \

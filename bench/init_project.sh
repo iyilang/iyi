@@ -55,6 +55,19 @@ say "the file is the root module the name promises" $?
 (cd app && "$IYI" run hello.iyi) > run.txt 2>&1
 say "it runs: $(tail -1 run.txt)" "$([ "$(tail -1 run.txt)" = "hello from hello" ]; echo $?)"
 
+(cd app && "$IYI" run .) > project.txt 2>&1
+say "run . finds the module written by init" "$([ $? -eq 0 ] && cmp -s run.txt project.txt; echo $?)"
+
+mkdir -p project/src
+(cd project && "$IYI" run .) > missing.txt 2>&1
+say "run . explains a missing entry" "$([ $? -ne 0 ] && grep -q 'no entry file' missing.txt; echo $?)"
+printf 'puts "root"\n' > project/main.iyi
+(cd project && "$IYI" run .) > root.txt 2>&1
+say "run . finds main.iyi" "$([ $? -eq 0 ] && grep -qx root root.txt; echo $?)"
+printf 'puts Program.args[0]\n' > project/src/main.iyi
+(cd project && "$IYI" run . -- "from src") > src.txt 2>&1
+say "run . prefers src/main.iyi and forwards arguments" "$([ $? -eq 0 ] && grep -qx 'from src' src.txt; echo $?)"
+
 # A consumer's `import` of the package reads that file: the root module is
 # what `import example.com/me/hello` means.
 mkdir -p user && printf 'module example.com/me/user\nrequire example.com/me/hello v0.0.1\nreplace example.com/me/hello => ../app\n' > user/iyi.mod

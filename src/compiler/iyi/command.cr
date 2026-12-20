@@ -580,6 +580,28 @@ class Iyi::Command
     end
   end
 
+  private def run_entry(filename : String) : String
+    return filename unless filename == "." && Command.program_name == "iyi"
+
+    {"src/main.iyi", "main.iyi"}.each do |entry|
+      return entry if File.file?(entry)
+    end
+
+    manifest = Mod::Installer::MANIFEST
+    if File.file?(manifest)
+      root = Mod::ModFile.parse(File.read(manifest), manifest)
+      if name = Mod::ModFile.package_name(root.path)
+        entry = "#{name}.iyi"
+        return entry if File.file?(entry)
+      end
+    end
+    abort! "run: no entry file found in this directory. Create src/main.iyi or pass a file to `iyi run`.", :USAGE_ERROR
+  rescue ex : Mod::ModError
+    abort! "run: #{ex.message}", :USAGE_ERROR
+  rescue ex : IO::Error
+    abort! ex, :CODE_ERROR
+  end
+
   private def run_command(single_file = false)
     config = create_compiler "run", run: true, single_file: single_file
     if config.specified_output
@@ -858,6 +880,9 @@ class Iyi::Command
 
     option_parser = parse_with_iyi_opts do |opts|
       opts.banner = "Usage: #{Command.program_name} #{command} [options] [programfile] [--] [arguments]\n\nOptions:"
+      if run && Command.program_name == "iyi"
+        opts.banner = "Usage: iyi run [options] <programfile | .> [--] [arguments]\n\nOptions:"
+      end
 
       unless no_codegen
         unless run
@@ -1198,6 +1223,8 @@ class Iyi::Command
     if has_stdin_filename
       sources << Compiler::Source.new(filenames.shift, STDIN.gets_to_end)
       @stdin_source = true
+    elsif run && filenames.size == 1
+      filenames[0] = run_entry(filenames[0])
     end
     sources.concat gather_sources(filenames)
 

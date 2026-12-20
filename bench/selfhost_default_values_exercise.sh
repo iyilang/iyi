@@ -10,13 +10,23 @@ REPO_NATIVE="$(native_path "$REPO")"
 WORK_NATIVE="$(native_path "$WORK")"
 export IYI_PATH="$REPO_NATIVE/src"
 IYI="$REPO/bin/iyi"
+
+# `__FILE__` is spelled as hosted spells it (File.expand_path): with `\` on a Windows host, which an IR string constant
+# writes as `\5c`. `__DIR__` keeps the path as the command line gave it.
+file_in_ir() {
+  if [ "$HOST_ID" = windows-x86_64 ]; then
+    printf '%s' "$1" | sed 's|/|\\5c|g'
+  else
+    printf '%s' "$1"
+  fi
+}
 "$IYI" build -o "$WORK_NATIVE/native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi"
 
 fixture="$REPO_NATIVE/bench/fixtures/bodies_magic_payload.iyi"
 "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/magic.ir" --pipeline typed --emit ir
 grep -F 'call iyicc i32 (i32) @"*magic_line<Int32>:Int32"(i32 17)' "$WORK/magic.ir"
 grep -F 'call iyicc i32 (i32) @"*magic_end<Int32>:Int32"(i32 20)' "$WORK/magic.ir"
-grep -F "$fixture" "$WORK/magic.ir"
+grep -F "$(file_in_ir "$fixture")" "$WORK/magic.ir"
 grep -F "$REPO_NATIVE/bench/fixtures\\00" "$WORK/magic.ir"
 grep -F 'call iyicc ptr (ptr) @"*magic_file<String>:String"' "$WORK/magic.ir"
 grep -F 'call iyicc ptr (ptr) @"*magic_dir<String>:String"' "$WORK/magic.ir"
@@ -116,13 +126,13 @@ caller_dir_native="$(native_path "$caller_dir")"
 printf '\x13\x14\x28\x19\x0c\x0d\x07\x1b\x0b\x1c\x0c\x21\x1e\x1e' > "$WORK/cross.expected"
 "$IYI" build --prelude empty -o "$WORK_NATIVE/cross.hosted$EXE" "$caller_native"
 "$WORK/native$EXE" "$caller_native" -o "$WORK_NATIVE/cross.ir" --pipeline typed --emit ir
-grep -F "$caller_native" "$WORK/cross.ir"
+grep -F "$(file_in_ir "$caller_native")" "$WORK/cross.ir"
 grep -F "$caller_dir_native\\00" "$WORK/cross.ir"
 # Hosted names a required file by its expanded path: `require "./magic_site/helper"` gives
 # .../fixtures/magic_site/helper.iyi for __FILE__, with no `./` left in it.
 helper_file="$caller_dir_native/magic_site/helper.iyi"
 helper_dir_magic="$caller_dir_native/magic_site"
-grep -F "$helper_file" "$WORK/cross.ir"
+grep -F "$(file_in_ir "$helper_file")" "$WORK/cross.ir"
 grep -F "$helper_dir_magic\\00" "$WORK/cross.ir"
 grep -F 'kept' "$WORK/cross.ir"
 if [ "$HOST_ID" = darwin-arm64 ]; then
@@ -173,7 +183,7 @@ cmp "$WORK/union.expected" "$WORK/union.hosted.out"
 "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/union.ir" --pipeline typed --emit ir
 grep -F 'i32 43' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __LINE__ value 43 in the IR'; exit 1; }
 grep -F 'i32 44' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __END_LINE__ value 44 in the IR'; exit 1; }
-grep -F "$fixture" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __FILE__ value in the IR'; exit 1; }
+grep -F "$(file_in_ir "$fixture")" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __FILE__ value in the IR'; exit 1; }
 grep -F "$REPO_NATIVE/bench/fixtures\\00" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __DIR__ value in the IR'; exit 1; }
 if [ "$HOST_ID" = darwin-arm64 ]; then
   "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/union.native" --pipeline typed

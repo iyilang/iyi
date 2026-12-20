@@ -1047,8 +1047,8 @@ prove_mutation "a metaclass takes Class as its parent even when its superclass h
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "a file's imports are never consulted when a name is looked up" "$MUT_SEM" \
-  "      t = imported_type?(first_name)" \
-  "      t = nil" \
+  "        found = imported_type?(first_name)" \
+  "        found = nil" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a location-less builtin keeps its name over an import of that name" "$MUT_SEM" \
@@ -1163,8 +1163,8 @@ prove_mutation "an explicit generic instance variable keeps the unbound generic"
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "optional type lookup skips enclosing namespaces" "$MUT_SEM" \
-  "        match = ns.lookup_type(first_name)" \
-  "        match = nil" \
+  "      scope = scope.namespace" \
+  "      scope = scope.is_a?(SemanticProgram) ? nil : self" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "optional proc notation lookup loses its arguments" "$MUT_SEM" \

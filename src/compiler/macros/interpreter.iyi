@@ -5,6 +5,7 @@ import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Ass
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/location::{Location, LocMark}
+import compiler/foundation/working_dir::{HostNames}
 import compiler/macros/ast::{MacroId, MacroRunText, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -809,6 +810,9 @@ pub class MacroInterpreter
   # system gave is already absolute, and one the command line gave with `/` is spelled the way hosted spells it.
   def self.absolute_name(file : String) : String
     return file if file.empty?
+    if named = HostNames.recorded(file)
+      return named
+    end
     if MacroRunner.rooted?(file) || MacroInterpreter.windows_rooted?(file)
       {% if flag?(:win32) %}
         return file.split("/").join("\\")

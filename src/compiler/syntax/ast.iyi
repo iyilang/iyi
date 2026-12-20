@@ -2,6 +2,7 @@ module compiler/syntax/ast
 
 import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/enums
+import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/token::{Keyword, TokenKind, NumberKind}
 import std/text
 
@@ -1312,20 +1313,26 @@ pub class MagicConstant < ASTNode
     when TokenKind::MAGIC_FILE
       StringLiteral.new(MagicConstant.expand_file(location))
     when TokenKind::MAGIC_DIR
-      StringLiteral.new(MagicConstant.expand_dir(location))
+      StringLiteral.new(MagicConstant.expand_host_dir(location))
     else
       raise "BUG: unknown magic constant: #{@name}"
     end
   end
 
-  # `__FILE__`: the file the node is written in, spelled as hosted spells it (File.expand_path writes `\` on a Windows
-  # host, however the command line spelled the path).
+  # `__FILE__`: the file the node is written in, named as hosted names it (HostNames: on a Windows host the
+  # File.expand_path name, `\` throughout, however the command line spelled the path).
   def self.expand_file(location : Location?) : String
     return "?" unless location
-    {% if flag?(:win32) %}
-      return location.filename.split("/").join("\\")
-    {% end %}
-    location.filename
+    HostNames.of(location.filename)
+  end
+
+  # `__DIR__`: the directory of the file the node is written in, of the name hosted gives that file (HostNames).
+  def self.expand_host_dir(location : Location?) : String
+    return "?" unless location
+    if dir = HostNames.dir_of(location.filename)
+      return dir
+    end
+    MagicConstant.expand_dir(location)
   end
 
   # Match the hosted File.dirname behavior, including repeated/trailing slashes.

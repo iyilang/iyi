@@ -13,7 +13,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
-import compiler/foundation/working_dir::{hosted_working_dir}
+import compiler/foundation/working_dir::{hosted_working_dir, HostNames}
 import std/dir::{Dir}
 
 lib LibC
@@ -368,6 +368,7 @@ pub class Loader
     @first_raw = Hash(String, String).new
     @working_dir = hosted_working_dir
     @header_root = nil
+    HostNames.clear
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
     @project_root = Loader.dirname(cleaned_root)
@@ -454,7 +455,9 @@ pub class Loader
         if text.bytesize > 0
           scopes = [Set(String).new] of Set(String)
           locals.each { |name| scopes[0].add(name) }
-          parsed = Parser.new(text, filename, nil, scopes).parse
+          expansion_parser = Parser.new(text, filename, nil, scopes)
+          expansion_parser.host_paths = true
+          parsed = expansion_parser.parse
           collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body)
           # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
           collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)
@@ -551,7 +554,8 @@ pub class Loader
   end
 
   # Loads *filename*. *by_import*: the entry or an `import` reaches it (the file joins import_chain while it loads).
-  private def resolve_file(filename : String, importing_file : String?, by_import : Bool) : Nil
+  # *found_as*: the name hosted gives the file an `import` found (IyiPath#import_raw), nil for the entry and a `require`.
+  private def resolve_file(filename : String, importing_file : String?, by_import : Bool, found_as : String? = nil) : Nil
     clean_fn = spelling(Loader.clean_path(filename))
     return if @modules.has_key?(clean_fn)
 
@@ -581,11 +585,20 @@ pub class Loader
     if @header_root.nil?
       @header_root = IyiPath.header_root_of(clean_fn, source)
     end
+    # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's.
+    {% if flag?(:win32) %}
+      if import_name = found_as
+        HostNames.record(clean_fn, HostNames.native(import_name))
+      else
+        HostNames.record(clean_fn, File.expand_path(clean_fn))
+      end
+    {% end %}
 
     @import_stack << clean_fn
     @import_chain << clean_fn if by_import
 
     parser = Parser.new(source, clean_fn)
+    parser.host_paths = true
     ast = parser.parse
 
     import_paths = [] of ImportEntry
@@ -669,7 +682,7 @@ pub class Loader
           loads[mod_path] = list
           body_loads[mod_path] = true if entry.in_body
         end
-        resolve_file(clean_res, clean_fn, entry.is_import)
+        resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (import_raw || written) : nil)
       end
       required[mod_path] = named unless entry.is_import || required.has_key?(mod_path)
     end
@@ -695,7 +708,9 @@ pub class Loader
     report = @macro_engine.report(a_macro, call)
     return written if report.failure || report.skipped
     return written if report.output.bytesize == 0
-    parsed = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String)).parse
+    written_parser = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String))
+    written_parser.host_paths = true
+    parsed = written_parser.parse
     Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)
     written
   end

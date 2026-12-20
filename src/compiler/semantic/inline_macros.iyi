@@ -201,6 +201,7 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
   scopes = [Set(String).new] of Set(String)
   locals.each { |name| scopes[0].add(name) }
   parser = Parser.new(text, parse_file, nil, scopes)
+  parser.host_paths = true
   parser.macro_expansion = true
   parser.def_nest = 1 if in_def
   site_line = line

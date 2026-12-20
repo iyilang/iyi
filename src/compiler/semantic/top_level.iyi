@@ -4174,7 +4174,9 @@ pub class SemanticProgram < NonGenericModuleType
     if tree = @unit_trees[file]?
       return tree
     end
-    Parser.new(File.read(file), file).parse
+    reparsed = Parser.new(File.read(file), file)
+    reparsed.host_paths = true
+    reparsed.parse
   end
 
   def value_type : ClassType
@@ -9223,7 +9225,9 @@ pub class TopLevelVisitor < Visitor
     if loc = location
       file = loc.filename
     end
-    wrapped = Parser.new("enum Branch\n#{text.to_s}\nend\n", file).parse
+    branch_parser = Parser.new("enum Branch\n#{text.to_s}\nend\n", file)
+    branch_parser.host_paths = true
+    wrapped = branch_parser.parse
     wrapped_def = expressions_of(wrapped)[0].as(EnumDef)
     wrapped_def.members
   end

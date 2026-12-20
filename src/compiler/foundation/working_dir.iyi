@@ -30,3 +30,65 @@ pub def relative_to(filename : String, base : String, windows : Bool) : String
   return rest[1, rest.size - 1] if rest.starts_with?("/") || (windows && rest.starts_with?("\\"))
   filename
 end
+
+# The names a Windows host gives the files of a compile, which a program reads as `__FILE__` and `__DIR__`, a raise
+# reports as its place and a macro reads as `@caller.filename`. Hosted names every file it parses with the spelling it
+# found it under, in the host's separator: a file the command line or a `require` named is File.expand_path's (absolute,
+# every separator `\`, however `C:/x/y.iyi`, `C:\x\y.iyi`, `y.iyi` or `./y.iyi` was written), and one an `import` found is
+# the name its search root and the module path make (`Iyi.native_path(File.join(root, "a/b.iyi"))`, program.cr
+# iyi_import_candidates), which a root written relative (`IYI_PATH=lib`) or with a `..` keeps as written.
+#
+# The port's front end keeps one spelling for a file throughout (loader.iyi clean_path: `/`, the name as written), so the
+# loader records the name hosted gives each file here, under that spelling, before it parses the file. A name nothing
+# recorded (a `#<loc:"file",...>` pragma's, which hosted keeps as written, a generated expansion's, a tool's that reads no
+# loader) stays as it is. No other host spells a file differently from the front end, and records nothing.
+pub class HostNames
+  @@names = Hash(String, String).new
+
+  # Forgets every name: a compile records the files it loads from the start.
+  def self.clear : Nil
+    @@names = Hash(String, String).new
+  end
+
+  # Records *host* as the name hosted gives the file the front end calls *internal*. The first record stands, as the
+  # first spelling that loads a file names it.
+  def self.record(internal : String, host : String) : Nil
+    {% if flag?(:win32) %}
+      @@names[internal] = host unless @@names.has_key?(internal)
+    {% end %}
+  end
+
+  # The name hosted gives *internal* when the loader recorded one.
+  def self.recorded(internal : String) : String?
+    @@names[internal]?
+  end
+
+  # *internal* as a program sees it: the name hosted gave the file, or *internal* itself when nothing recorded one.
+  def self.of(internal : String) : String
+    @@names[internal]? || internal
+  end
+
+  # *internal* as a macro reads a node's file (`filename`): the name hosted gave the file, else File.expand_path's.
+  def self.expanded(internal : String) : String
+    @@names[internal]? || File.expand_path(internal)
+  end
+
+  # The directory of the name hosted gave *internal* (`__DIR__`), or nil when nothing recorded one.
+  def self.dir_of(internal : String) : String?
+    if host = @@names[internal]?
+      return File.dirname(host)
+    end
+    nil
+  end
+
+  # The name hosted gives the file *internal* that an `import` found as *raw* (the search root as written, joined to the
+  # module path): every separator the host's.
+  def self.native(raw : String) : String
+    return raw unless raw.includes?("/")
+    String.build(raw.bytesize) do |io|
+      raw.each_byte do |byte|
+        io.write_byte(byte == 47_u8 ? 92_u8 : byte)
+      end
+    end
+  end
+end

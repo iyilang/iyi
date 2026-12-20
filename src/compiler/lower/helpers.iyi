@@ -13,6 +13,7 @@ import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/lower/pending::{refuse_port}
+import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
 import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, Path, Primitive, ProcLiteral}
@@ -62,10 +63,12 @@ pub def host_filename(filename : String, windows : Bool) : String
   end
 end
 
-# The hosted `Location#to_s` (location.cr:117) of a place, its file spelled as the host spells it.
+# The hosted `Location#to_s` (location.cr:117) of a place, its file named as the host names it: the name hosted gave
+# the file (HostNames), else the front end's spelling in the host's separator.
 pub def host_location_text(filename : String, line : Int32, column : Int32, windows : Bool) : String
   return "#{line}:#{column}" if filename.empty?
-  "#{host_filename(filename, windows)}:#{line}:#{column}"
+  named = windows ? (HostNames.recorded(filename) || host_filename(filename, windows)) : filename
+  "#{named}:#{line}:#{column}"
 end
 
 # The hosted `windows_personality_fun` (exception.cr:402): `declare i32 @__CxxFrameHandler3(...)`, declared where

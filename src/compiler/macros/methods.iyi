@@ -1,6 +1,7 @@
 module compiler/macros/methods
 
 import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
@@ -608,7 +609,7 @@ pub class MacroMethods
       return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
       if loc = rec.location
         # Hosted's locations hold absolute paths: the entry is expanded by the compiler and a required file by the search.
-        return StringLiteral.new(File.expand_path(loc.filename)) unless loc.filename.empty?
+        return StringLiteral.new(HostNames.expanded(loc.filename)) unless loc.filename.empty?
       end
       return NilLiteral.new
     when "!"

@@ -3234,6 +3234,86 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted copies a module's variable initializer to every type that includes the module and types the copy in that
+  # type's scope (add_instance_var_initializer), so a type parameter's name in it is read the way the including type
+  # reads names: its own type arguments first, then each ancestor's in the order of `parents` (the modules last included
+  # first, then the superclass), the first hit winning. Two modules that both call their parameter `T` therefore read the
+  # last included one's. A generic class's instance reads its generic's parents as written, with the class's own
+  # parameters not put in, and replaces only a type that is a bare parameter: an argument that holds one (`include
+  # Mod(Array(T))`) is read raw, and a parameter of an ancestor's ancestor is not solved. *raw* holds the names that
+  # answer so, which this port does not reproduce.
+  def hosted_initializer_vars(type : Type, vars : Hash(String, Type), raw : Set(String)) : Nil
+    if type.is_a?(GenericClassInstanceType)
+      instance = type.as(GenericClassInstanceType)
+      instance.type_vars.each { |name, bound| vars[name] = bound unless vars.has_key?(name) }
+      seen = Set(UInt64).new
+      instance.generic_type.as(ModuleType).parents.each do |parent|
+        hosted_raw_parent_vars(parent, instance, 1, vars, raw, seen)
+      end
+    else
+      seen = Set(UInt64).new
+      type.as(ModuleType).parents.each { |parent| hosted_resolved_parent_vars(parent, vars, seen) }
+    end
+    nil
+  end
+
+  def mentions_word?(text : String, word : String) : Bool
+    from = 0
+    while found = text.index(word, from)
+      before_ok = found == 0 || !(text[found - 1].alphanumeric? || text[found - 1] == '_')
+      after = found + word.size
+      after_ok = after >= text.size || !(text[after].alphanumeric? || text[after] == '_')
+      return true if before_ok && after_ok
+      from = found + 1
+    end
+    false
+  end
+
+  def hosted_resolved_parent_vars(parent : Type, vars : Hash(String, Type), seen : Set(UInt64)) : Nil
+    return if seen.includes?(parent.object_id)
+    seen.add(parent.object_id)
+    if parent.is_a?(GenericInstanceType)
+      instance = parent.as(GenericInstanceType)
+      instance.type_vars.each { |name, bound| vars[name] = bound unless vars.has_key?(name) }
+      instance.parents.each { |above| hosted_resolved_parent_vars(above, vars, seen) }
+    elsif parent.is_a?(ModuleType)
+      parent.as(ModuleType).parents.each { |above| hosted_resolved_parent_vars(above, vars, seen) }
+    end
+    nil
+  end
+
+  def hosted_raw_parent_vars(parent : Type, instance : GenericClassInstanceType, depth : Int32, vars : Hash(String, Type), raw : Set(String), seen : Set(UInt64)) : Nil
+    return if seen.includes?(parent.object_id)
+    seen.add(parent.object_id)
+    above : Array(Type)
+    if parent.is_a?(GenericInstanceType)
+      written = parent.as(GenericInstanceType)
+      written.type_vars.each do |name, bound|
+        next if vars.has_key?(name) || raw.includes?(name)
+        solved : Type? = nil
+        if depth == 1
+          if bound.is_a?(TypeParameterType)
+            solved = instance.type_vars[bound.as(TypeParameterType).name]?
+          elsif !TypeQueries.unbound?(bound)
+            solved = bound
+          end
+        end
+        if solved
+          vars[name] = solved.as(Type)
+        else
+          raw.add(name)
+        end
+      end
+      above = written.generic_type.is_a?(ModuleType) ? written.generic_type.as(ModuleType).parents : ([] of Type)
+    elsif parent.is_a?(ModuleType)
+      above = parent.as(ModuleType).parents
+    else
+      return
+    end
+    above.each { |next_parent| hosted_raw_parent_vars(next_parent, instance, depth + 1, vars, raw, seen) }
+    nil
+  end
+
   def prepare_allocation_initializers(real : Type) : Nil
     allocation_initializer_chain(real).each do |type|
       next if @instance_var_initializer_lists[type.object_id]?
@@ -3256,6 +3336,8 @@ pub class MainVisitor < TypeNodeHost
         cls.parents.each { |parent| collect_initializer_modules(parent, owners, bindings, seen) }
         meta = cls.metaclass
       end
+      visible : Hash(String, Type)? = nil
+      raw_names = Set(String).new
       @program.instance_var_initializers.each do |entry|
         next unless owners.includes?(entry.owner.object_id)
         generic = entry.owner.is_a?(GenericClassType) || entry.owner.is_a?(GenericModuleType)
@@ -3265,7 +3347,20 @@ pub class MainVisitor < TypeNodeHost
           inner.scope = meta
           inner.current_type = entry.owner
           if binding = bindings[entry.owner.object_id]?
-            inner.initializer_type_vars = binding.type_vars
+            if visible.nil?
+              visible = Hash(String, Type).new
+              hosted_initializer_vars(type, visible.as(Hash(String, Type)), raw_names)
+            end
+            names = visible.as(Hash(String, Type))
+            binding.type_vars.each do |name, bound|
+              names[name] = bound unless names.has_key?(name) || raw_names.includes?(name)
+            end
+            text = value.to_s
+            if hit = raw_names.find { |name| names[name]?.nil? && mentions_word?(text, name) }
+              refuse(value, "the initializer of #{entry.name} in #{entry.owner.full_name} reads type parameter '#{hit}', which hosted resolves in #{type.full_name} through an argument that holds the including type's own parameters (not ported)")
+              next
+            end
+            inner.initializer_type_vars = names
           end
           value.accept(inner)
         end
@@ -3274,7 +3369,17 @@ pub class MainVisitor < TypeNodeHost
                else
                  type.as(NonGenericClassType).lookup_instance_var?(entry.name)
                end
-        raise "BUG: #{type.full_name} has no instance variable #{entry.name}" if ivar.nil?
+        if ivar.nil?
+          # No guess declared the variable. Hosted refuses a variable it cannot guess ("can't infer the type"), and guesses a
+          # literal's type where this port's guess cannot (`@h = {"a" => 1}`): this port cannot tell which of the two it is
+          # looking at, so it refuses either by name.
+          if @program.uninferable_ivars.includes?("#{entry.owner.full_name} #{entry.name}")
+            refuse(value, "can't infer the type of instance variable '#{entry.name}' of #{entry.owner.full_name}")
+          else
+            refuse(value, "the type of instance variable '#{entry.name}' of #{type.full_name} is guessed from its initializer, which this port's guess does not cover (not ported)")
+          end
+          next
+        end
         if val_type = type_of?(value)
           declared = ivar.as(MetaTypeVar).type
           unless val_type.subtype_of?(declared)

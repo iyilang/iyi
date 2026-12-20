@@ -4993,7 +4993,7 @@ pub class SemanticProgram < NonGenericModuleType
   def lookup_generic_superclass(node : Generic, base : Type, owner : ModuleType) : Type
     if hook = @merge_hook
       if plain_generic?(node, base)
-        args = node.type_vars.map { |arg| lookup_type_node(arg, owner) }
+        args = node.type_vars.map { |arg| remove_alias_if_simple(lookup_type_node(arg, owner)) }
         return hook.instantiate_type(base, args)
       end
       return lookup_superclass_node(node, owner)

@@ -1,0 +1,25 @@
+# Assigned before it is read, in a loop's condition, before a loop, before a block that reads it, and read after a call.
+class Counter
+  def initialize(n : Int32)
+    @count = 0
+    while n > 0
+      @count = @count + n
+      n -= 1
+    end
+    [1].each { @count = @count + 1 }
+    note
+    @last = @count
+    f = -> { @last = @last + 1 }
+    f.call
+  end
+
+  def note
+    puts @count
+  end
+
+  def total : Int32
+    @count + @last
+  end
+end
+
+puts Counter.new(3).total

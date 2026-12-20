@@ -1,0 +1,18 @@
+# A variable that is nilable by what is written, or has a value in the class body, may be left out.
+class Holder
+  @opt : Int32?
+  @fixed = 7
+
+  def initialize(flag : Bool)
+    @opt = 1 if flag
+    @other = nil
+    @other = "set" if flag
+  end
+
+  def show : String
+    "#{@opt.inspect} #{@fixed} #{@other.inspect}"
+  end
+end
+
+puts Holder.new(true).show
+puts Holder.new(false).show

@@ -1,0 +1,11 @@
+# The same through a generic superclass: the refusal names its instance, `Base(Int32)`.
+class Base(T)
+  def initialize(@value : T)
+  end
+end
+
+class Sub < Base(Int32)
+  def initialize
+    @name = "s"
+  end
+end

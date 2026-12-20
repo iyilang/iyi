@@ -1146,6 +1146,13 @@ pub abstract class ModuleType < NamedType
   end
 
   def include(mod : Type) : Nil
+    # Hosted ModuleType#include (types.cr 1239-1242): a module already among the parents keeps its place. A
+    # generic template is the one stand-in for an instance the declaration pass cannot make yet, and the
+    # instances of two includes of it differ (`include G(Int32)`, `include G(String)`): each stays until
+    # resolve_pending_generic_includes replaces it and drops the repeat of one instance.
+    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)
+      return nil if @parents.any? { |known| known.object_id == mod.object_id }
+    end
     @program.bump_shape
     @parents.insert(0, mod)
     if mod.is_a?(NonGenericModuleType) || (mod.is_a?(TraitType) && !mod.is_a?(GenericTraitType))
@@ -5046,6 +5053,16 @@ pub class SemanticProgram < NonGenericModuleType
           parents[index] = resolved
           # The instance is what includes it now: a generic module's instance records its includers (hosted `include`).
           resolved.add_including_type(pending.owner) if resolved.module? && !resolved.is_a?(ModuleType)
+          # Hosted `include` skips an instance already among the parents (`include G(Int32)` twice): the
+          # first include's place, the higher index, is the one kept.
+          other = 0
+          while other < parents.size
+            if other != index && parents[other].object_id == resolved.object_id
+              parents.delete_at(other < index ? other : index)
+              break
+            end
+            other += 1
+          end
           break
         end
         index += 1
@@ -5366,24 +5383,9 @@ pub class SemanticProgram < NonGenericModuleType
       t = current_type
     end
     if t.nil?
-      p_idx = 0
-      while p_idx < current_type.parents.size
-        p = current_type.parents[p_idx]
-        # Hosted Type#lookup_path walks the parents, and a generic instance answers its
-        # type variables: inside `impl Container for Ints`, `Elem` is the impl's answer.
-        if answer = p.type_var?(first_name)
-          t = answer
-          break
-        end
-        if p.is_a?(NamedType)
-          match = p.as(NamedType).lookup_type(first_name)
-          if match
-            t = match
-            break
-          end
-        end
-        p_idx = p_idx + 1
-      end
+      # Hosted Type#lookup_path walks the parents, each through its own parents, and a generic instance
+      # answers its type variables: inside `impl Container for Ints`, `Elem` is the impl's answer.
+      t = lookup_path_item_in_parents(current_type, first_name)
     end
     if t.nil?
       t = imported_type?(first_name)
@@ -5393,6 +5395,9 @@ pub class SemanticProgram < NonGenericModuleType
       while ns
         break if ns.is_a?(SemanticProgram)
         match = ns.lookup_type(first_name)
+        # Hosted path_lookup.cr 156-162, 180-183: at each namespace the lookup goes through the namespace's
+        # ancestors before it leaves the namespace, so `Marker` in `class Base < Up; class In` finds `Up::Marker`.
+        match = lookup_path_item_in_parents(ns, first_name) if match.nil?
         if match
           # iyi: a sibling unit module found by walking out loses to the program's type of the same name
           # (hosted path_lookup.cr:177-187): inside `Compiler::Lower::Asm`, `Compiler` is the program's.

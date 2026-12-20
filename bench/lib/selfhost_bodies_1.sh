@@ -1052,7 +1052,7 @@ top_return_refused() {
   grep -Fxq "iyi: panic: can't return from top level" "$WORK/$2.port.log" && grep -Fxq "iyi-compile-native: bodies: can't return from top level" "$WORK/$2.port.log"
 }
 # A `return` outside any def (top-level code, a block written there) is refused as hosted refuses it, at the `return`.
-for top_return in bodies_return_top_block bodies_return_top_level; do
+for top_return in bodies_return_top_block bodies_return_top_level bodies_return_top_dead; do
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$top_return.iyi" > "$WORK/$top_return.hosted.log" 2>&1 ||
      ! grep -Fxq "Error: can't return from top level" "$WORK/$top_return.hosted.log"; then
     echo "  FAIL: hosted did not refuse $top_return with its message"

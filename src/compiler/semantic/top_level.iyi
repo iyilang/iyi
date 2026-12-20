@@ -9173,8 +9173,7 @@ pub class TopLevelVisitor < Visitor
     # so a later `def self.new` finds it through `previous_def`. Its body is filled
     # by define_new_methods once the file is declared (see finish).
     if node.name == "initialize" && node.receiver.nil?
-      new_def = Def.new("new", node.args.map { |a| a.clone.as(Arg) }, Nop.new)
-      new_def.location = node.location
+      new_def = Def.new("new", node.args.map { |a| a.clone.as(Arg) }, Nop.new).at(node)
       new_def.splat_index = node.splat_index
       new_def.double_splat = node.double_splat
       # Hosted new.cr 144-148: only a captured block is forwarded, as captured (see new.iyi); the `new` of an

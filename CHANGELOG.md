@@ -50,6 +50,11 @@
   end` ends there in seconds rather than running for minutes and gigabytes.
   `@[Effect]` on a def in a file the runtime library does not own is refused
   with hosted's sentence, and a malformed one with the reason hosted gives.
+  An `initialize`'s omitted `__END_LINE__` (and `__LINE__`, `__FILE__`,
+  `__DIR__`) called through `new` is the def's own end line, as hosted gives
+  it (it was built as 0), and a `return` written at the top level, in a
+  block there, or in a branch that never runs is refused with hosted's
+  "can't return from top level".
   Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`,
   `ArrayLiteral#<<`, `RegexLiteral#source`/`#options`,
   `StringInterpolation#expressions`, the `env`/`skip_file` programs and

@@ -1,0 +1,26 @@
+def one
+  yield 1
+end
+
+class Svc
+  def initialize(a = 1, b : Int32 = 2, &blk)
+    @a = a
+    @b = b
+    @c = blk
+    @d = {b, 2}
+    @e = -> : Int32 { 1 }
+    @f = 3
+    one do |x|
+      @f = 4
+    end
+  end
+
+  def sum : Int32
+    @c.call
+    @a &+ @b &+ @d[0] &+ @e.call
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  Svc.new { 1 }.sum
+end

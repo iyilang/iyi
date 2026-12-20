@@ -1,0 +1,14 @@
+def one
+  yield 1
+end
+
+class Svc
+  def initialize(a)
+    @v = {a, 2}
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  Svc.new(1)
+  0
+end

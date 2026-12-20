@@ -207,31 +207,49 @@ class GuessVisitor < Visitor
   # Hosted visit(InstanceSizeOf | SizeOf | InstanceAlignOf | AlignOf | OffsetOf | TypeOf | PointerOf): none of these
   # reads the expression it holds.
   def visit(node : TypeOf) : Bool
+    note_hidden_assigns(node)
     false
   end
 
   def visit(node : SizeOf) : Bool
+    note_hidden_assigns(node)
     false
   end
 
   def visit(node : InstanceSizeOf) : Bool
+    note_hidden_assigns(node)
     false
   end
 
   def visit(node : AlignOf) : Bool
+    note_hidden_assigns(node)
     false
   end
 
   def visit(node : InstanceAlignOf) : Bool
+    note_hidden_assigns(node)
     false
   end
 
   def visit(node : OffsetOf) : Bool
+    note_hidden_assigns(node)
     false
   end
 
   def visit(node : PointerOf) : Bool
+    note_hidden_assigns(node)
     false
+  end
+
+  # What hosted does not read assigns nothing it sees: a variable written only there has no guess (nor an `unsure` one,
+  # which only a value this pass cannot judge gives), so it is refused as hosted's undeclared one is.
+  def note_hidden_assigns(node : ASTNode) : Nil
+    return nil if @outside_def
+    scan = HiddenAssignScan.new
+    node.accept(scan)
+    scan.ivars.each { |name| @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name) }
+    scan.cvars.each { |name| @og.class_unguessed << name unless @og.class_unguessed.includes?(name) }
+    nil
   end
 
   # A call a macro expanded into is code of this body; the call itself is not. `self.class` passes no self along
@@ -343,13 +361,19 @@ class GuessVisitor < Visitor
 
   # Hosted visit(ProcLiteral) walks the body only: it is still the def being scanned, its `self` and its assignments.
   def visit(node : ProcLiteral) : Bool
-    node.def.body.accept(self) if @value_depth == 0
+    if @value_depth == 0
+      node.def.body.accept(self)
+    else
+      note_hidden_assigns(node.def.body)
+    end
     false
   end
 
   # A block written in the value of an instance or class variable's assignment is not read (value_depth).
   def visit(node : Block) : Bool
-    @value_depth == 0
+    return true if @value_depth == 0
+    note_hidden_assigns(node.body)
+    false
   end
 
   def visit(node : Def) : Bool
@@ -464,6 +488,8 @@ class GuessVisitor < Visitor
     if single = value
       guessed = guess_type(single)
       known = guessed.nil? ? !hosted_guess_nil?(single, [] of UInt64) : guessed.is_a?(TupleInstanceType)
+      # A literal of another kind is no tuple whatever its guess.
+      known = false if single.is_a?(HashLiteral) || single.is_a?(RangeLiteral) || single.is_a?(NamedTupleLiteral) || single.is_a?(ProcLiteral) || single.is_a?(RegexLiteral)
     end
     if known
       @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
@@ -1039,6 +1065,36 @@ class GuessVisitor < Visitor
     else
       @program.int32_type
     end
+  end
+end
+
+# The instance and class variables a tree assigns, for what the guess pass does not read.
+class HiddenAssignScan < Visitor
+  getter ivars : Array(String)
+  getter cvars : Array(String)
+
+  def initialize
+    @ivars = [] of String
+    @cvars = [] of String
+  end
+
+  def visit(node : Assign) : Bool
+    note(node.target)
+    true
+  end
+
+  def visit(node : MultiAssign) : Bool
+    node.targets.each { |target| note(target) }
+    true
+  end
+
+  def note(target : ASTNode) : Nil
+    if target.is_a?(InstanceVar)
+      @ivars << target.as(InstanceVar).name
+    elsif target.is_a?(ClassVar)
+      @cvars << target.as(ClassVar).name
+    end
+    nil
   end
 end
 

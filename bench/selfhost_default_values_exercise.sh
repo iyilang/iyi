@@ -240,6 +240,19 @@ names_case() {
   return 0
 }
 
+# names_refusal LABEL IYI_PATH ENTRY: the site a macro's refusal names (a macro in an imported file reads outside its
+# package), where both compilers refuse magic_names/refused.iyi.
+names_refusal() {
+  local label="$1" ipath="$2" entry="$3" want got
+  want="$(cd "$names_dir" && IYI_PATH="$ipath" "$IYI" build -o "$WORK_NATIVE/refused.$label$EXE" "$entry" 2>&1 | grep -o '`read_file` at [^ ]*' | head -n 1 | tr -d '\r')"
+  got="$(cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/refused.$label.ir" --pipeline typed --prelude --emit ir 2>&1 | grep -o '`read_file` at [^ ]*' | head -n 1 | tr -d '\r')"
+  if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    echo "file names ($label): the refusal of $entry names '$got', hosted names '$want'"
+    return 1
+  fi
+  return 0
+}
+
 names_native_main="$names_main"
 [ "$HOST_OS" = windows ] && names_native_main="$(cygpath -w "$names_main")"
 names_case absolute "$names_path" "$names_main"
@@ -247,6 +260,7 @@ if [ "$(head -n 1 "$WORK/names.absolute.hosted" | tr -d '\r')" != "$names_native
   echo "file names: hosted names the entry '$(head -n 1 "$WORK/names.absolute.hosted")', not its expanded path '$names_native_main'"
   exit 1
 fi
+names_refusal absolute "$names_path" "$names_dir/magic_names/refused.iyi"
 if [ "$HOST_OS" = windows ]; then
   names_case backslash "$names_path" "$(cygpath -w "$names_main")"
   names_case relative "$names_path" 'magic_names/main.iyi'
@@ -260,9 +274,9 @@ if [ "$HOST_OS" = windows ]; then
     echo "file names: hosted does not keep a relative search root as written"
     exit 1
   fi
+  names_refusal relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/refused.iyi'
 else
-  names_case relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" "$names_main"
-  host_limited 'file names: the entry spellings (relative, ./, backslash) are checked on Windows, where the port names a file as File.expand_path; elsewhere the port keeps a relative entry as written'
+  host_limited 'file names: the relative entries and the relative IYI_PATH root are checked on Windows, where the port names a file as hosted does; elsewhere the port keeps a relative entry as written and a macro reads a relative root'"'"'s file as File.expand_path'
 fi
 echo 'file names: __FILE__, __DIR__, defaults, required and imported files are named as hosted names them'
 
@@ -279,7 +293,7 @@ names_mutant_check() {
   for label in absolute relative relative_root; do
     cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
   done
-  names_case mutant_absolute "$names_path" "$names_main" > "$WORK/names.mutant.out" && names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out"
+  names_case mutant_absolute "$names_path" "$names_main" > "$WORK/names.mutant.out" && names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_refusal mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/refused.iyi' >> "$WORK/names.mutant.out"
   local rc=$?
   names_tool="$WORK/native$EXE"
   [ "$rc" = 2 ] && return 2
@@ -310,6 +324,14 @@ if [ "$HOST_OS" = windows ]; then
   prove_mutation "a default argument's __DIR__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
     '    if dir = HostNames.dir_of(location.filename)' \
     '    if dir = HostNames.dir_of("")' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a macro's filename is the expanded name of a file an import found" "$REPO/src/compiler/macros/methods.iyi" \
+    'StringLiteral.new(HostNames.expanded(loc.filename))' \
+    'StringLiteral.new(File.expand_path(loc.filename))' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a macro's site is the expanded name of a file an import found" "$REPO/src/compiler/macros/interpreter.iyi" \
+    'if named = HostNames.recorded(file)' \
+    'if named = HostNames.recorded("")' \
     -- names_mutant_check || names_status=1
   [ "$names_status" = 0 ] || exit 1
 else

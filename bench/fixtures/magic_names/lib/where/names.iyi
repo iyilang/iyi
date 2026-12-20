@@ -3,4 +3,5 @@ module where/names
 pub def imported_names : Nil
   puts __FILE__
   puts __DIR__
+  caller_file
 end

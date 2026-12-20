@@ -1,5 +1,6 @@
 # The names a program reads as `__FILE__` and `__DIR__` (bench/selfhost_default_values_exercise.sh, "file names"): in a
-# statement, as a default argument, in a required file and in a file an `import` finds through IYI_PATH.
+# statement, as a default argument, in a macro (`@caller.first.filename`), in a required file and in a file an `import`
+# finds through IYI_PATH.
 require "./sub/required"
 import where/names::{imported_names}
 
@@ -10,6 +11,7 @@ end
 
 puts __FILE__
 puts __DIR__
+caller_file
 defaults
 required_names
 imported_names

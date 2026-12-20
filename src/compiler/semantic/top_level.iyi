@@ -8466,6 +8466,17 @@ pub class TopLevelVisitor < Visitor
         raise("#{name} is not a enum, it's a #{ex.type_desc}")
       end
       enum_type = ex.as(EnumType)
+      # Hosted checks a reopening's written base type against the enum's own (top_level_visitor.cr, before it reads the
+      # members): `enum E : Int32` over `enum E : UInt8` is refused.
+      if bt = node.base_type
+        written = @program.lookup_type_node(bt, @current_type)
+        unless ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"].includes?(written.name)
+          raise("enum base type must be an integer type")
+        end
+        unless written == enum_type.base_type
+          raise("enum #{name}'s base type is #{enum_type.base_type}, not #{written}")
+        end
+      end
     else
       base = @program.int32_type.as(Type)
       if bt = node.base_type
@@ -8504,7 +8515,7 @@ pub class TopLevelVisitor < Visitor
     # Hosted top_level_visitor.cr:2346 marks the type, which the exhaustiveness check reads.
     enum_type.flags = true if @enum_flags
     direct_names = [] of String
-    add_enum_members(enum_type, node.members, nil, direct_names, false)
+    add_enum_members(enum_type, node.members, nil, direct_names, false, !existing.nil?)
 
     if enum_type.members.empty?
       raise("enum #{node.name.names.last} must have at least one member")
@@ -8577,12 +8588,15 @@ pub class TopLevelVisitor < Visitor
   # the order they are written, and an explicit value starts a new run. `previous` is the
   # last member's value (nil before the first); the result is this run's last value. A
   # member's literal has the base type's kind, as hosted `EnumType#add_constant` makes it.
-  def add_enum_members(enum_type : EnumType, nodes : Array(ASTNode), previous : MathValue?, direct_names : Array(String), in_macro : Bool) : MathValue?
+  def add_enum_members(enum_type : EnumType, nodes : Array(ASTNode), previous : MathValue?, direct_names : Array(String), in_macro : Bool, existed : Bool) : MathValue?
     kind = enum_base_kind(enum_type.base_type)
     i = 0
     while i < nodes.size
       node = nodes[i]
       if node.is_a?(Arg)
+        # Hosted visit_enum_member: a member of an enum already declared is refused, wherever it is written (a `{% if %}`
+        # branch's included), before the member is read.
+        raise("can't reopen enum and add more constants to it") if existed
         arg = node.as(Arg)
         mname = arg.name
         if def_val = arg.default_value
@@ -8598,9 +8612,24 @@ pub class TopLevelVisitor < Visitor
       elsif node.is_a?(MacroIf)
         mi = node.as(MacroIf)
         branch = iyi_flag_cond?(mi.cond) ? mi.then : mi.else
-        previous = add_enum_members(enum_type, enum_branch_members(branch, node.location), previous, direct_names, true)
+        previous = add_enum_members(enum_type, enum_branch_members(branch, node.location), previous, direct_names, true, existed)
       elsif node.is_a?(Expressions)
-        previous = add_enum_members(enum_type, node.as(Expressions).expressions, previous, direct_names, in_macro)
+        previous = add_enum_members(enum_type, node.as(Expressions).expressions, previous, direct_names, in_macro, existed)
+      elsif node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+        # Hosted expands the site in the enum's member mode (visit_enum_member), so a name or `Name = value` it writes is a
+        # member. The port expands it as a type body and would drop that text: a member of an enum already declared is
+        # hosted's refusal, and on a new enum the port refuses by name rather than leave the member out.
+        old_type = @current_type
+        @current_type = enum_type
+        pieces = splice_inline_sites([node] of ASTNode, enum_type.macro_scope_name, @file || "", false, @program.normalizer, @program.top_level_locals, nil, enum_type.macro_name_facts, false, @program.macro_path_lookup(enum_type), nil)
+        pieces.each do |piece|
+          if piece.is_a?(Path) || (piece.is_a?(Assign) && piece.as(Assign).target.is_a?(Path))
+            raise("can't reopen enum and add more constants to it") if existed
+            refuse_port("an enum member written by a `{% for %}` or `{{ }}` in the enum's body, which the port does not add to the enum")
+          end
+          piece.accept(self)
+        end
+        @current_type = old_type
       else
         old_type = @current_type
         @current_type = enum_type

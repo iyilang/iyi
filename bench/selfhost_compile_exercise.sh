@@ -559,6 +559,8 @@ refusal_parity "a variable of an included generic module no guess gives a type" 
 refusal_parity "enum reopened with a member" bench/fixtures/compile_enum_reopen.iyi --prelude=empty
 refusal_parity "enum reopened with members a macro writes" bench/fixtures/compile_enum_reopen_macro.iyi --prelude=empty
 refusal_parity "enum reopened with another base type" bench/fixtures/compile_enum_base.iyi --prelude=empty
+refusal_parity "enum with an alias of a String as its base type" bench/fixtures/compile_enum_alias_refused.iyi --prelude=empty
+refusal_parity "enum with an alias of a namespaced Int32 as its base type" bench/fixtures/compile_enum_alias_named_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -835,6 +837,9 @@ check_refusal() {
     compile_enum_base.iyi)
       expected="enum Color's base type is UInt8, not Int32"
       ;;
+    compile_enum_alias_refused.iyi | compile_enum_alias_named_refused.iyi)
+      expected="enum base type must be an integer type"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -926,6 +931,8 @@ clean_must_pass "a variable no guess gives a type, in an included generic module
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
 clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
+clean_must_pass "enum with an alias of a String as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
+clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
 
@@ -1422,6 +1429,19 @@ mutate_compiler_source "an enum reopened takes another base type" \
   '        unless written == enum_type.base_type' \
   '        unless true' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_base.iyi"
+
+# An enum's base type is refused when it is no integer type, an alias of one or a namespaced type with an integer's name
+# included: dropping the test builds compile_enum_alias_refused, naming the type by its name builds the other.
+mutate_compiler_source "an enum takes any alias as its base type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    raise("enum base type must be an integer type") unless integer_primitive?(found)' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
+mutate_compiler_source "an enum base type is an integer type by its name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if known && known.object_id == type.object_id' \
+  '      return true if type.name == name' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

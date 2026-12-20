@@ -3219,7 +3219,7 @@ pub class AliasType < NamedType
         # a resolved alias: caching the generic base loses its arguments.
         g = @value.as(Generic)
         base = @program.lookup_type_node(g.name, scope)
-        args_strs = g.type_vars.map { |tv| @program.lookup_type_node(tv, scope).full_name }
+        args_strs = g.type_vars.map { |tv| tv.is_a?(NumberLiteral) ? tv.as(NumberLiteral).value : @program.lookup_type_node(tv, scope).full_name }
         @aliased_type_display = "#{base.full_name}(#{args_strs.join(", ")})"
         base
       elsif @value.is_a?(ProcNotation) && @program.merge_hook.nil?
@@ -8949,6 +8949,36 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
+  # The base type an enum's header writes (hosted visit(EnumDef) asks lookup_type, which removes a simple alias): the
+  # integer type its text names directly or through any chain of aliases. Anything else is refused, a recursive alias and
+  # a union included.
+  def enum_base_type(written : ASTNode) : Type
+    found = @program.lookup_type_node(written, @current_type)
+    seen = Set(UInt64).new
+    while found.is_a?(AliasType)
+      aliased = found.as(AliasType)
+      if seen.includes?(aliased.object_id)
+        refuse_port("infinite recursive definition of alias #{aliased.name}")
+      end
+      seen.add(aliased.object_id)
+      value = aliased.process_value
+      break unless aliased.simple?
+      found = value
+    end
+    raise("enum base type must be an integer type") unless integer_primitive?(found)
+    found
+  end
+
+  # Whether *type* is one of the prelude's ten integer types (hosted IntegerType): the type itself, not a type of the
+  # same name in another namespace.
+  def integer_primitive?(type : Type) : Bool
+    ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"].each do |name|
+      known = @program.types[name]?
+      return true if known && known.object_id == type.object_id
+    end
+    false
+  end
+
   def visit(node : EnumDef) : Bool
     check_pending_annotations(false)
     annotations = @pending_annotations
@@ -8964,10 +8994,7 @@ pub class TopLevelVisitor < Visitor
       # Hosted checks a reopening's written base type against the enum's own (top_level_visitor.cr, before it reads the
       # members): `enum E : Int32` over `enum E : UInt8` is refused.
       if bt = node.base_type
-        written = @program.lookup_type_node(bt, @current_type)
-        unless ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"].includes?(written.name)
-          raise("enum base type must be an integer type")
-        end
+        written = enum_base_type(bt)
         unless written == enum_type.base_type
           raise("enum #{name}'s base type is #{enum_type.base_type}, not #{written}")
         end
@@ -8975,11 +9002,7 @@ pub class TopLevelVisitor < Visitor
     else
       base = @program.int32_type.as(Type)
       if bt = node.base_type
-        base = @program.lookup_type_node(bt, @current_type)
-        valid_base = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"].includes?(base.name)
-        unless valid_base
-          raise("enum base type must be an integer type")
-        end
+        base = enum_base_type(bt)
       end
       enum_type = EnumType.new(@program, scope, name, base)
       scope.add_type(name, enum_type)

@@ -1384,8 +1384,10 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "instance variable lookup returns nil instead of inferred type" "$SEM_MAIN" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, ivar.type)" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, @program.nil_type)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

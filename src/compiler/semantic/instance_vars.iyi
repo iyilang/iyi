@@ -88,6 +88,8 @@ pub class OwnerGuesses
   # Hosted `@nilable_instance_vars[owner]`: the variables some initialize the owner uses leaves unassigned, with that
   # initialize, in the order hosted found them.
   getter nilable_infos : Hash(String, InitializeInfo)
+  # The variables a class-body call that was not expanded names with a type (`property x : T`).
+  getter macro_declared : Array(String)
   # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
   property macro_def : Bool
 
@@ -104,6 +106,7 @@ pub class OwnerGuesses
     @outside = [] of String
     @nonnil = nil
     @nilable_infos = Hash(String, InitializeInfo).new
+    @macro_declared = [] of String
     @macro_def = false
   end
 end
@@ -173,6 +176,13 @@ class GuessVisitor < Visitor
     if (expanded = node.expanded) && @outside_def
       expanded.accept(self)
       return false
+    end
+    if @outside_def && node.expanded.nil?
+      node.args.each do |arg|
+        if arg.is_a?(TypeDeclaration) && arg.as(TypeDeclaration).var.is_a?(Var)
+          @og.macro_declared << "@#{arg.as(TypeDeclaration).var.as(Var).name}"
+        end
+      end
     end
     return false if !@outside_def && self_dot_class?(node)
     unless @outside_def
@@ -1198,6 +1208,9 @@ def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGu
     end
     # Hosted raise_nil_instance_var: a variable only ever assigned nil says nothing about its type.
     if type.nil_type?
+      # A macro a class body calls without it being expanded here (`property joiner : Fiber?` in a declarations-only load)
+      # may declare it: hosted, which expands it, sees the written type.
+      next if og.macro_declared.includes?(name)
       raise "instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information"
     end
 

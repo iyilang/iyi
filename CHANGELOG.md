@@ -55,8 +55,9 @@
   it (it was built as 0), and a `return` written at the top level, in a
   block there, or in a branch that never runs is refused with hosted's
   "can't return from top level".
-  Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`,
-  `ArrayLiteral#<<`, `RegexLiteral#source`/`#options`,
+  Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`/
+  `#union_types`, `ArrayLiteral#<<`/`#select`/`#reject`,
+  `RegexLiteral#source`/`#options`,
   `StringInterpolation#expressions`, the `env`/`skip_file` programs and
   annotation and instance-variable default reads as hosted does, and a node
   a macro writes back is hosted's text: blocks, parentheses, proc literals,

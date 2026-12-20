@@ -1530,8 +1530,8 @@ prove_mutation "a def a later def replaced still counts among the initializers" 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an initialize that calls another initialize is not taken to assign what it does not" "$INST" \
-  "      return d.calls_super? || d.calls_previous_def? || d.calls_initialize?" \
-  "      return d.calls_super? || d.calls_previous_def?" \
+  "        next if d && d.calls_initialize?" \
+  "        next if false" \
   -- check_ivarinit_nilable_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1545,7 +1545,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an ancestor that is a generic's instance is named without its arguments" "$INST" \
   "        label = holder_label(og.owner, holder.as(ModuleType))" \
-  "        label = holder.full_name" \
+  "        label = holder.as(ModuleType).full_name" \
   -- check_err_text_diverge sem_err_ivar_nilable_generic_superclass || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1556,10 +1556,8 @@ prove_mutation "the setter sentence is worded otherwise" "$INST" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a variable only ever assigned nil is accepted" "$INST" \
-  "    if type.nil_type?
-      raise \"instance variable #{name} of" \
-  "    if false && type.nil_type?
-      raise \"instance variable #{name} of" \
+  "      raise \"instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information\"" \
+  "      next" \
   -- check_err_text_diverge sem_err_ivar_nil_only || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

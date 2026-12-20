@@ -90,6 +90,8 @@ pub class OwnerGuesses
   getter nilable_infos : Hash(String, InitializeInfo)
   # The variables a class-body call that was not expanded names with a type (`property x : T`).
   getter macro_declared : Array(String)
+  # The variables the owner's written declarations name, the ones this pass could not declare included.
+  getter declared_names : Array(String)
   # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
   property macro_def : Bool
 
@@ -107,6 +109,7 @@ pub class OwnerGuesses
     @nonnil = nil
     @nilable_infos = Hash(String, InitializeInfo).new
     @macro_declared = [] of String
+    @declared_names = [] of String
     @macro_def = false
   end
 end
@@ -1141,6 +1144,8 @@ def compute_all_nonnil(program : SemanticProgram, owners : OwnerTable, pending_b
     (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
       declared << pi.name unless declared.includes?(pi.name)
     end
+    og.declared_names.clear
+    declared.each { |name| og.declared_names << name }
     compute_nonnil(owners, og, declared)
   end
   nil
@@ -1210,7 +1215,7 @@ def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGu
     if type.nil_type?
       # A macro a class body calls without it being expanded here (`property joiner : Fiber?` in a declarations-only load)
       # may declare it: hosted, which expands it, sees the written type.
-      next if og.macro_declared.includes?(name)
+      next if og.macro_declared.includes?(name) || og.declared_names.includes?(name)
       raise "instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information"
     end
 

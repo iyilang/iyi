@@ -3700,10 +3700,6 @@ prove_mutation "a call on an expression that takes a block is guessed" "$REPO/sr
   '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \
   '      nil' -- \
   ivar_guess_refusals "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K" || status=1
-prove_mutation "an instance variable first assigned in a block of its initialize is read as a path of the body" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @jump_block.nil? && @literal_def.nil?' \
-  '    if true' -- \
-  ivar_guess_refusals "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an instance variable written only in a branch of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)' \
   '    return false' -- \

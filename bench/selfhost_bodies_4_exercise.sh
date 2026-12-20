@@ -169,7 +169,7 @@ body_prove prove_mutation "class variable initializer uses its owner's metaclass
   "    inner.scope = owner.metaclass" \
   "    inner.scope = owner" -- bodies_at_floor || status=1
 body_prove prove_mutation "class variable literal is guessed before body typing" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      assign_class_var(target.as(ClassVar), node.value)" \
+  "      assign_class_var(target.as(ClassVar), value)" \
   "      nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "lib call result type" "$MAIN_VISITOR" \
   "set_type(node, target.result_type.as(Type))" \

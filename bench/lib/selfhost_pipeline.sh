@@ -2958,7 +2958,7 @@ prove_mutation "a cleanup's write after the swap is typed as the port's flow has
   refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
 prove_mutation "a typeof does not put another flow in place of the cleanup's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    note_cleanup_swap\n    visit_type_of(self, node)' '    visit_type_of(self, node)' -- \
+  $'    note_cleanup_swap\n    @typeof_nest = @typeof_nest + 1' '    @typeof_nest = @typeof_nest + 1' -- \
   refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
 prove_mutation "an if does not put another flow in place of the cleanup's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -3351,7 +3351,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_with_yield_scopes "expected argument #1 to" || status=1
   prove_mutation "a captured block in a with block has no scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'                @with_scope = nil\n                blk.body.accept(self)' '                blk.body.accept(self)' -- \
+    $'                @with_scope = nil\n                saved_init_found_self = @init_found_self' '                saved_init_found_self = @init_found_self' -- \
     builds_mutation_check pipeline_with_yield_scopes "variable %scope is read before it is assigned" || status=1
   prove_mutation "a def's body starts with no with scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -3693,7 +3693,7 @@ ivar_guess_refusals() {
   return $rc
 }
 prove_mutation "a block parameter assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral) || value.is_a?(Var)) && hosted_guess_nil?(value, [] of UInt64)' \
+  '    elsif hosted_guess_nil?(value, [] of UInt64)' \
   '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral)) && hosted_guess_nil?(value, [] of UInt64)' -- \
   ivar_guess_refusals "pipeline_ivar_block_param_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \

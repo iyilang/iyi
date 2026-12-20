@@ -311,6 +311,17 @@ end
 
 # One confinement case (section 2c). The package context is the one package_macro
 # in spec/compiler/macro/iyi_package_security_spec.cr builds.
+# The name a compile gives a file: File.expand_path's, which writes `\` on a Windows host however the path was spelled
+# on the command line. The port spells a site the same way (MacroInterpreter.absolute_name), so the oracle's driver
+# names the files it parses as a compile does; on the other hosts the name stays as given.
+def site_name(name : String) : String
+  {% if flag?(:win32) %}
+    File.expand_path(name)
+  {% else %}
+    name
+  {% end %}
+end
+
 def confine_case(case_path : String) : Nil
   fields = {} of String => String
   File.read(case_path).each_line do |raw|
@@ -330,10 +341,10 @@ def confine_case(case_path : String) : Nil
   end
   program.top_level_semantic_complete = true
   parser = program.new_parser("macro check\n#{fields["body"]}\nend")
-  parser.filename = fields["definition"]
+  parser.filename = site_name(fields["definition"])
   parsed_macro = parser.parse.as(Iyi::Macro)
   call = Iyi::Call.new("check", [] of Iyi::ASTNode)
-  call.location = Iyi::Location.new(fields["caller"], 1, 1)
+  call.location = Iyi::Location.new(site_name(fields["caller"]), 1, 1)
   begin
     expanded = program.expand_macro(parsed_macro, call, program, program)[0].chomp
     puts "value=#{escape_s(expanded)}"
@@ -384,7 +395,7 @@ parser = Iyi::Parser.new(sites ? strip_header_annotations(src) : src)
 # A `run` is looked for beside the file its macro is written in, and judged by that file's package, so the macro_run_*
 # fixtures know theirs; no other whole-macro fixture does, because hosted refuses `env` to a file it knows when no program
 # is being compiled.
-parser.filename = filename if sites || File.basename(filename).starts_with?("macro_run")
+parser.filename = site_name(filename) if sites || File.basename(filename).starts_with?("macro_run")
 node = parser.parse
 if sites
   program = Iyi::Program.new
@@ -1107,8 +1118,21 @@ if [ "$CONF_LINKS" != yes ]; then
   host_limited "skipped: no symlinks on this runner: the cases app-read-through-link, app-read-link-dotdot and app-dangling-link need a link; every runner that can make one runs them"
 fi
 # The layout and the repository print as <LAYOUT> and <REPO>, so the table reads the same on every run.
+# On Windows a site is spelled with `\` (File.expand_path), written `\\` in a message the driver escapes: each root is
+# replaced in its three spellings.
 confine_normal() {
-  sed -e "s#$CONF_L#<LAYOUT>#g" -e "s#$REPO_NATIVE#<REPO>#g"
+  if [ "$HOST_OS" = windows ]; then
+    "$PY" -c '
+import sys
+text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+for root, tag in ((sys.argv[1], "<LAYOUT>"), (sys.argv[2], "<REPO>")):
+    for spelling in (root.replace("/", "\\\\"), root.replace("/", "\\"), root):
+        text = text.replace(spelling, tag)
+sys.stdout.buffer.write(text.encode("utf-8", "surrogateescape"))
+' "$CONF_L" "$REPO_NATIVE"
+  else
+    sed -e "s#$CONF_L#<LAYOUT>#g" -e "s#$REPO_NATIVE#<REPO>#g"
+  fi
 }
 
 

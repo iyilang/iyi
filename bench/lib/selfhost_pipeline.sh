@@ -30,18 +30,16 @@
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch
 # that changes nothing.
 #
-# The gate is four gates in CI. bench/selfhost_pipeline_1_exercise.sh, bench/selfhost_pipeline_2_exercise.sh and
-# bench/selfhost_pipeline_3_exercise.sh run this script with MUTATION_PART=1/3, 2/3 and 3/3 (bench/lib/mutation.sh)
-# and PIPELINE_TABLE=skip: each part runs every check but section 6's refusal table, and but the mutation proofs the
-# other parts' shares hold. bench/selfhost_pipeline_table_exercise.sh runs it with PIPELINE_TABLE=only: the tool is
-# built and section 6 alone is made (bench/lib/selfhost_pipeline_table.sh). Between the four, every proof and every
-# check is made at least once, and the table once. It was one gate, which took 10,800 s of its 10,800 on a slow Linux
-# runner (run 49898366247, cancelled at the job limit), then two parts that each made the table: part 2 of 2 did not
-# finish in train15's run 50556237174, at the 10,800 s of its Linux job (it took 6,683 s in run 50472858683) nor in
-# the 9,000 s of its Windows job (6,708 s before), and part 1 of 2 took 7,258 s on Linux and 7,636 s on Windows. The
-# table is most of what a part spends before its first proof: the compile_native root, built with --keep-going,
-# lowers every def the program reaches (49,760), and the two Windows parts of run 50472858683, with 115 and 188
-# proofs in 5,645 and 6,708 s, fit about 3,960 s the proofs do not account for. Run by itself the script makes every
+# The gate is six gates in CI. bench/selfhost_pipeline_1_exercise.sh to bench/selfhost_pipeline_5_exercise.sh run
+# this script with MUTATION_PART=1/5 to 5/5 (bench/lib/mutation.sh) and PIPELINE_TABLE=skip: each part runs every
+# check but section 6's refusal table, and but the mutation proofs the other parts' shares hold.
+# bench/selfhost_pipeline_table_exercise.sh runs it with PIPELINE_TABLE=only: the tool is built and section 6 alone is
+# made (bench/lib/selfhost_pipeline_table.sh). Between the six, every proof and every check is made at least once,
+# and the table once. It was one gate, which took 10,800 s of its 10,800 on a slow Linux runner (run 49898366247,
+# cancelled at the job limit), then two parts, then three parts and the table. Run 50583358814 measured those: the
+# table gate took 644 s on Linux and 417 s on Windows, so the proofs are the cost, and the thirds were not even:
+# Linux 6,200 s and 5,363 s for parts 1 and 2 and more than 9,000 s for part 3 (not finished); Windows 4,459 s for
+# part 2, 7,190 s for part 3, and part 1 cancelled at the 150 minutes of its job. Run by itself the script makes every
 # check and proof, and is the one that raises the floors and the table.
 #
 #   bash bench/lib/selfhost_pipeline.sh

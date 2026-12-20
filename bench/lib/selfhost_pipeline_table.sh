@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Section 6 of the typed-pipeline gate (bench/lib/selfhost_pipeline.sh): the refusal table. It builds each root of
 # ROOTS once more with --keep-going and holds the counts it prints to src/compiler/PIPELINE.md and
-# bench/selfhost_pipeline_table.floor. The compile_native root's build is by far the longest step of the gate before
-# its mutation proofs, and it checks the unmutated tool, so it is made once, by bench/selfhost_pipeline_table_exercise.sh
-# (PIPELINE_TABLE=only), and not again by each part that holds mutation proofs (PIPELINE_TABLE=skip).
+# bench/selfhost_pipeline_table.floor. It checks the unmutated tool, so it is made once, by
+# bench/selfhost_pipeline_table_exercise.sh (PIPELINE_TABLE=only: 644 s on Linux and 417 s on Windows in run
+# 50583358814), and not again by each part that holds mutation proofs (PIPELINE_TABLE=skip).
 # Sourced, never run: it reads and sets the gate's variables ($REPO, $WORK, $ROOTS, $status) and prints its own header.
 echo "== 6. The refusal table: src/compiler/PIPELINE.md and its floor (SPEC 2.1, S3)"
 TFLOOR="$REPO/bench/selfhost_pipeline_table.floor"

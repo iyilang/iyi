@@ -1067,9 +1067,6 @@ def compute_nonnil(owners : OwnerTable, og : OwnerGuesses, declared : Array(Stri
         names << name unless names.includes?(name)
       end
     end
-    og.owner.instance_vars.keys.each do |name|
-      names << name unless names.includes?(name)
-    end
     declared.each do |name|
       names << name unless names.includes?(name)
     end
@@ -1123,9 +1120,14 @@ def hosted_owner_order(owners : OwnerTable) : Array(OwnerGuesses)
   end
 end
 
-def compute_all_nonnil(owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar))) : Nil
+def compute_all_nonnil(program : SemanticProgram, owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar))) : Nil
   hosted_owner_order(owners).each do |og|
     declared = [] of String
+    # What the type declaration visitor declared for the owner: written declarations (hosted @explicit_instance_vars), not
+    # the variables the runtime types carry (a String's @bytesize).
+    program.declared_ivars.each do |di|
+      declared << di.name if di.owner.object_id == og.owner.object_id && !declared.includes?(di.name)
+    end
     (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
       declared << pi.name unless declared.includes?(pi.name)
     end
@@ -1310,7 +1312,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     end
   end
   # Every owner's non-nilable names, as hosted computes them before it declares anything.
-  compute_all_nonnil(owners, pending_by_owner)
+  compute_all_nonnil(program, owners, pending_by_owner)
 
   max_depth = 0
   owners.each do |og|

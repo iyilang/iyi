@@ -75,3 +75,11 @@ class Defaulted
     @x = v
   end
 end
+
+# A reopened runtime type: the variables it carries (a String's @bytesize) are no declaration of the program's, and
+# the initialize assigns only the ones the program wrote.
+class String
+  def initialize
+    @length = 1
+  end
+end

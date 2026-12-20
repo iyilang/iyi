@@ -1533,6 +1533,14 @@ prove_mutation "an initialize that calls another initialize is not taken to assi
   -- check_ivarinit_nilable_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "the variables a runtime type carries are taken as the program's declarations" "$INST" \
+  "    program.declared_ivars.each do |di|
+      declared << di.name if di.owner.object_id == og.owner.object_id && !declared.includes?(di.name)
+    end" \
+  "    og.owner.instance_vars.each_key { |name| declared << name unless declared.includes?(name) }" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "an ancestor that is a generic's instance is named without its arguments" "$INST" \
   "        label = holder_label(og.owner, holder.as(ModuleType))" \
   "        label = holder.full_name" \

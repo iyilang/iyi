@@ -298,10 +298,12 @@ else
 fi
 
 echo
-echo "== 2f. A require of a name with a non-ASCII character"
+echo "== 2f. A require of a name with a non-ASCII character, and one with a `.//` prefix"
 # `./ü/ö` is the file ü/ö.iyi: hosted reads a path as bytes, and the loader cut its candidates by character count (the
 # string's `[]` counts bytes), looking for `ü/ö.iy`. Built on a host whose file names are UTF-8 (not Windows, whose
 # ANSI file calls are not asked here) from a directory of the gate's own, and compared with the shipped compiler's build.
+# Built by its relative name `main.iyi`, `.//ñ` is `ñ.iyi` as hosted's File.expand_path reads it (the empty name between
+# the separators is none), not the absolute `/ñ.iyi`: the separators after a leading `./` go with it.
 UTF8_DIR="$WORK/utf8_name"
 check_utf8_name_run() {
   local run_rc=0
@@ -320,9 +322,10 @@ if [ "$HOST_OS" = windows ]; then
 else
   rm -rf "$UTF8_DIR"
   mkdir -p "$UTF8_DIR/ü"
-  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nrequire "./ü/ö"\nrequire "./é"\nrequire "./ü/*"\nLibC.putchar(90)\n' > "$UTF8_DIR/main.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nrequire "./ü/ö"\nrequire "./é"\nrequire ".//ñ"\nrequire "./ü/*"\nLibC.putchar(90)\n' > "$UTF8_DIR/main.iyi"
   printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(111)\n' > "$UTF8_DIR/ü/ö.iyi"
   printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(101)\n' > "$UTF8_DIR/é.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(110)\n' > "$UTF8_DIR/ñ.iyi"
   printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(97)\n' > "$UTF8_DIR/ü/ä.cr"
   set +e
   (cd "$UTF8_DIR" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_utf8$EXE" main.iyi) > "$WORK/cr_utf8.log" 2>&1
@@ -331,7 +334,7 @@ else
   shipped_utf8_rc=$?
   set -e
   if [ "$shipped_utf8_build" -eq 0 ] && [ "$shipped_utf8_rc" -eq 0 ] && check_utf8_name_run; then
-    echo "  non-ASCII names: identical stdout ($(cat "$WORK/out_cr_utf8.txt")) from ./ü/ö, ./é and ./ü/*"
+    echo "  non-ASCII names: identical stdout ($(cat "$WORK/out_cr_utf8.txt")) from ./ü/ö, ./é, .//ñ and ./ü/*"
   else
     echo "  FAIL: the non-ASCII name fixture diverged: shipped build=$shipped_utf8_build rc=$shipped_utf8_rc; $(cat "$WORK/why" 2>/dev/null)"
     cat "$WORK/cr_utf8.log"
@@ -530,9 +533,9 @@ require_again_refused() {
 }
 for body in class module; do
   if require_again_refused "$body"; then
-    echo "  properly refused: a file first required in a $body body and again at the top level, by name"
+    echo "  properly refused: a file first required in a $body body and again at the top level, with hosted's sentence"
   else
-    echo "  FAIL: a file first required in a $body body and again at the top level was not refused by name"
+    echo "  FAIL: a file first required in a $body body and again at the top level was not refused with hosted's sentence"
     cat "$WORK/again_$body.log"
     status=1
   fi
@@ -968,17 +971,12 @@ mutate_compiler_source "a require does not look for name/name.cr" \
   '        candidates << "#{written}/#{Loader.basename(stem)}.crx"' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 
-# A trailing separator is no name (compile_require_name: `./s/` is s/s.cr, File.basename reads `s/` as `s`) and `.//` is `./`:
-# without them the loader looks for `s//.cr` and `/t.iyi`.
+# A trailing separator is no name (compile_require_name: `./s/` is s/s.cr, File.basename reads `s/` as `s`): without that the
+# loader looks for `s//.cr`.
 mutate_compiler_source "a require of a name with a trailing separator ends in an empty name" \
   "$LOADER_SRC" \
   '    while stop > 1 && path.byte_at(stop - 1) == 47_u8' \
   '    while false' \
-  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
-mutate_compiler_source "a leading ./ keeps the separators after it" \
-  "$LOADER_SRC" \
-  "      while s.starts_with?('/')" \
-  '      while false' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 
 # A non-ASCII name (section 2f): cutting a path by its character count instead of its bytes drops the end of a name that
@@ -997,6 +995,11 @@ else
     "$LOADER_SRC" \
     '      s = s[2, s.bytesize - 2]' \
     '      s = s[2, s.size - 2]' \
+    -- check_utf8_name
+  mutate_compiler_source "a leading ./ keeps the separators after it" \
+    "$LOADER_SRC" \
+    "      while s.starts_with?('/')" \
+    '      while false' \
     -- check_utf8_name
 fi
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Part 1 of 2 of the typed-pipeline gate: bench/lib/selfhost_pipeline.sh with the mutation proofs that part 1 of 2
-# holds (bench/lib/mutation.sh deals each proof to a part by its label). The other part is
-# bench/selfhost_pipeline_2_exercise.sh. Both build the tool and compare every fixture, so each is a whole gate on its
-# own fixtures; between them they make every proof once. Why it is two: the header of bench/lib/selfhost_pipeline.sh.
+# Part 1 of 5 of the typed-pipeline gate: bench/lib/selfhost_pipeline.sh with the mutation proofs that part 1 of 5
+# holds (bench/lib/mutation.sh deals each proof to a part by its label), and without section 6's refusal table, which
+# bench/selfhost_pipeline_table_exercise.sh makes. The other parts are bench/selfhost_pipeline_1_exercise.sh to _5_. Each
+# builds the tool and compares every fixture, so each is a whole gate on its own fixtures; between them they make every
+# proof once. Why it is 6 gates: the header of bench/lib/selfhost_pipeline.sh.
 #
 #   bash bench/selfhost_pipeline_1_exercise.sh
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-MUTATION_PART=1/2 exec bash "$REPO/bench/lib/selfhost_pipeline.sh" "$@"
+PIPELINE_TABLE=skip MUTATION_PART=1/5 exec bash "$REPO/bench/lib/selfhost_pipeline.sh" "$@"

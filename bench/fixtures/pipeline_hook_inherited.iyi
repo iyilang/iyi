@@ -1,0 +1,66 @@
+# The `inherited` hook (hosted top_level_visitor.cr visit(ClassDef) 323, run_hooks 3062-3090): a class made with a
+# superclass runs the hooks of the superclass and of every ancestor above it, nearest first and each hook in the order
+# written, in the new class's scope and before its body. A generic instance's hooks are its generic's. A reopened class
+# runs none. What a hook writes is the class's own: its defs, constants and macros are there for the body.
+class Root
+  macro inherited
+    puts "root hook {{ @type.name }}"
+    def root_tag : String
+      "root:{{ @type.name }}"
+    end
+  end
+end
+
+class Mid < Root
+  macro inherited
+    puts "mid hook one {{ @type.name }}"
+  end
+
+  macro inherited
+    puts "mid hook two {{ @type.name }}"
+  end
+end
+
+class Leaf < Mid
+  puts "leaf body"
+
+  def tag : String
+    root_tag
+  end
+end
+
+class Leaf < Mid
+  def again : Int32
+    1
+  end
+end
+
+class Box(T)
+  macro inherited
+    puts "box hook {{ @type.name }}"
+  end
+end
+
+class IntBox < Box(Int32)
+end
+
+class Wrapped(U) < Box(U)
+end
+
+class Maker
+  macro inherited
+    macro made
+      "{{ @type.name }} made"
+    end
+  end
+end
+
+class Product < Maker
+  def made_text : String
+    made
+  end
+end
+
+puts Leaf.new.tag
+puts Product.new.made_text
+puts Leaf.new.again

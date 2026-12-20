@@ -1,0 +1,54 @@
+# The `method_added` hook (hosted top_level_visitor.cr visit(Def) 1830-1834): each instance def of a type that wrote the
+# hook runs it, with the def, right after the def is added. A def with a receiver (`def self.`) runs none, nor does a
+# subclass's def, nor does a def the hook itself writes. The defs a macro call expands to run it too, in order.
+macro make_def(name)
+  def {{ name }} : Int32
+    1
+  end
+end
+
+class Tracked
+  macro method_added(method)
+    puts "added {{ method.name }} with {{ method.args.size }}"
+    {% if method.name != "doubled" %}
+      def doubled : Int32
+        {{ method.args.size }} * 2
+      end
+    {% end %}
+  end
+
+  def first : Int32
+    1
+  end
+
+  def self.skipped : Int32
+    2
+  end
+
+  puts "between"
+
+  def second(x : Int32, y : Int32) : Int32
+    x + y
+  end
+
+  make_def made
+
+  private def hidden : Int32
+    3
+  end
+end
+
+class Child < Tracked
+  def own : Int32
+    4
+  end
+end
+
+class Tracked
+  def later : Int32
+    5
+  end
+end
+
+puts Tracked.new.doubled
+puts Child.new.own

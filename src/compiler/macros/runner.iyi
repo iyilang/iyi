@@ -1,0 +1,786 @@
+module compiler/macros/runner
+
+import std/process::{Process, ProcessResult, ProcessError}
+import std/file::{File}
+import std/dir::{Dir}
+import std/time::{Time}
+import std/text
+
+# `run("./program", args...)` in a macro: the named program is built, started with the arguments, and what it prints is
+# the macro's value (hosted src/compiler/iyi/macros/methods.cr interpret_run and macros.cr `cached_macro_run`,
+# `macro_run`, `macro_compile`).
+#
+# The engine has no compiler of its own to call: a nested compile in this process would share the front end's global
+# tables (ClosuredHints, LateInstances, InlineMacroLedger) with the compile that is expanding the macro. The program
+# is built by a child process of the compiler's own entry instead (`MacroRunBuild`), which the entry names: the
+# compile_native tool and the `iyi` command each know how to be asked to build one file.
+
+# What a finished program printed, and how it ended. `inputs` are the files it said its output depends on (hosted
+# MacroRunResult#inputs): absolute paths, or nil when it said nothing.
+pub class MacroRunResult
+  getter stdout : String
+  getter stderr : String
+  getter exit_code : Int32
+  getter signal : Int32
+  getter inputs : Array(String)?
+
+  def initialize(@stdout : String, @stderr : String, @exit_code : Int32, @signal : Int32, @inputs : Array(String)?)
+  end
+
+  def success? : Bool
+    @signal == 0 && @exit_code == 0
+  end
+
+  # Hosted Process::Status#to_s: the exit code, or the name of the signal that ended the program.
+  def status_text : String
+    {% if flag?(:win32) %}
+      code = @exit_code.unsafe_to_u32
+      return MacroRunResult.windows_status_name(code) unless MacroRunResult.windows_status_name(code).empty?
+      return code.to_s if code < 65535_u32
+      return "0x" + code.to_s(16).upcase.rjust(8, '0')
+    {% else %}
+      return MacroRunResult.signal_name(@signal) if @signal != 0
+      return @exit_code.to_s
+    {% end %}
+  end
+
+  # The members of Crystal's Signal enum on this platform; a number with no member prints as `Signal[N]`.
+  def self.signal_name(signal : Int32) : String
+    names = [] of String
+    {% if flag?(:darwin) %}
+      names = ["", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "", "FPE", "KILL", "BUS", "SEGV", "SYS", "PIPE", "ALRM", "TERM", "URG", "STOP", "TSTP", "CONT", "CHLD", "TTIN", "TTOU", "IO", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "", "USR1", "USR2"]
+    {% else %}
+      names = ["", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "", "SYS"]
+    {% end %}
+    if signal > 0 && signal < names.size && !names[signal].empty?
+      return names[signal]
+    end
+    "Signal[#{signal}]"
+  end
+
+  # Hosted Process::Status#name_for_win32_exit_status.
+  def self.windows_status_name(code : UInt32) : String
+    return "STATUS_FATAL_APP_EXIT" if code == 0x40000015_u32
+    return "STATUS_DATATYPE_MISALIGNMENT" if code == 0x80000002_u32
+    return "STATUS_BREAKPOINT" if code == 0x80000003_u32
+    return "STATUS_ACCESS_VIOLATION" if code == 0xC0000005_u32
+    return "STATUS_ILLEGAL_INSTRUCTION" if code == 0xC000001D_u32
+    return "STATUS_FLOAT_DIVIDE_BY_ZERO" if code == 0xC000008E_u32
+    return "STATUS_FLOAT_INEXACT_RESULT" if code == 0xC000008F_u32
+    return "STATUS_FLOAT_INVALID_OPERATION" if code == 0xC0000090_u32
+    return "STATUS_FLOAT_OVERFLOW" if code == 0xC0000091_u32
+    return "STATUS_FLOAT_UNDERFLOW" if code == 0xC0000093_u32
+    return "STATUS_PRIVILEGED_INSTRUCTION" if code == 0xC0000096_u32
+    return "STATUS_STACK_OVERFLOW" if code == 0xC00000FD_u32
+    return "STATUS_CANCELLED" if code == 0xC0000120_u32
+    return "STATUS_CONTROL_C_EXIT" if code == 0xC000013A_u32
+    ""
+  end
+end
+
+# Why a run could not be made: the sentence a macro raises with. *wrapped* is true for the sentences hosted raises as
+# `error executing macro 'run': ...` (the program is not found); the others stand as they are.
+pub class MacroRunProblem
+  getter message : String
+  getter wrapped : Bool
+
+  def initialize(@message : String, @wrapped : Bool = false)
+  end
+end
+
+# How the compiler this process belongs to is asked to build one program: `command` is its executable and `arguments`
+# gives, for a source file and the path to write, what it is started with. `flags` are the `-D` flags of the compile
+# that is expanding the macro; hosted gives them to the helper's compile too (macros.cr `host_compiler`).
+pub class MacroRunBuild
+  getter command : String
+  getter arguments : Proc(String, String, Array(String))
+
+  def initialize(@command : String, @arguments : Proc(String, String, Array(String)))
+  end
+
+  # The target this host's compiler builds programs for, which the helper runs on.
+  def self.host_target : String
+    {% if flag?(:linux) && flag?(:x86_64) %}
+      "x86_64-unknown-linux-gnu"
+    {% elsif flag?(:win32) && flag?(:x86_64) %}
+      "x86_64-pc-windows-msvc"
+    {% else %}
+      "aarch64-apple-darwin"
+    {% end %}
+  end
+
+  # The compile_native tool, as `iyi-compile-native <source> -o <exe> --prelude --pipeline typed --target T --release`.
+  def self.tool(command : String) : MacroRunBuild
+    target = MacroRunBuild.host_target
+    MacroRunBuild.new(command, ->(source : String, output : String) : Array(String) do
+      [source, "-o", output, "--pipeline", "typed", "--prelude", "--target", target, "--release"]
+    end)
+  end
+
+  # The `iyi` command: `iyi build <source> -o <exe> --release -D flag...`.
+  def self.cli(command : String, flags : Array(String)) : MacroRunBuild
+    MacroRunBuild.new(command, ->(source : String, output : String) : Array(String) do
+      arguments = ["build", source, "-o", output, "--release"]
+      flags.each do |flag|
+        arguments << "-D"
+        arguments << flag
+      end
+      arguments
+    end)
+  end
+end
+
+# A kept result of one run, and the text of each file it declared it read (hosted CachedMacroRun).
+class MacroRunKept
+  getter result : MacroRunResult
+  getter inputs : Array(String)
+  getter texts : Array(String)
+
+  def initialize(@result : MacroRunResult, @inputs : Array(String), @texts : Array(String))
+  end
+end
+
+# The runs of one compile: the programs built so far, and the results kept for the declared inputs
+# (hosted `compiled_macros_cache` and `@macro_run_outputs`, per Program and so per compile).
+pub class MacroRunner
+  # The file a run writes the files it read into, one path a line (hosted RUN_INPUTS).
+  RUN_INPUTS = "IYI_RUN_INPUTS"
+  # The file the building child writes the files its build loaded into: size, modification time, path.
+  RUN_REQUIRES = "IYI_RUN_REQUIRES"
+
+  getter search_path : Array(String)
+  getter current_dir : String
+  getter build : MacroRunBuild
+  # How many programs deep a build may nest: a program whose own macros run another program, and so on. Past it a
+  # `run` is refused by name, which a program that runs itself reaches at once.
+  DEPTH       = "IYI_MACRO_RUN_DEPTH"
+  DEPTH_LIMIT = 4
+
+  @built : Hash(String, String)
+  @kept : Hash(String, MacroRunKept)
+  @pending : Hash(String, Array(MacroRunResult))
+  @sited : Hash(String, Array(MacroRunResult))
+  @loading : Bool
+  @count : Int32
+
+  def initialize(@search_path : Array(String), @current_dir : String, @build : MacroRunBuild)
+    @built = Hash(String, String).new
+    @kept = Hash(String, MacroRunKept).new
+    @pending = Hash(String, Array(MacroRunResult)).new
+    @sited = Hash(String, Array(MacroRunResult)).new
+    @loading = false
+    @count = 0
+  end
+
+  # The loader expands the inline sites it meets while it reads imports, and the semantic pass expands the same sites
+  # again; hosted expands each once. What a run answers while loading is held, and the same call made after loading
+  # takes it, so the program runs once for the site and not twice.
+  def begin_loading : Nil
+    @loading = true
+    @pending = Hash(String, Array(MacroRunResult)).new
+    nil
+  end
+
+  def end_loading : Nil
+    @loading = false
+    nil
+  end
+
+  def depth : Int32
+    named = Program.env(DEPTH)
+    return 0 if named.nil?
+    parsed = named.as(String).to_i?
+    parsed.nil? ? 0 : parsed.as(Int32)
+  end
+
+  # ---- finding the program (hosted find_source_file, IyiPath#find) ----
+
+  # Whether *name* has a root of its own (hosted `!::Path[name].root.nil?`).
+  def self.rooted?(name : String) : Bool
+    return true if name.starts_with?("/")
+    {% if flag?(:win32) %}
+      return true if name.starts_with?("\\")
+      if name.bytesize >= 2 && name.byte_at(1) == 58_u8
+        first = name.byte_at(0)
+        return true if (first >= 65_u8 && first <= 90_u8) || (first >= 97_u8 && first <= 122_u8)
+      end
+    {% end %}
+    false
+  end
+
+  # The program a `run` names, as the file that holds it, or why it is not found. *relative_to* is the file the
+  # macro was written in, nil when it has none. The sentence is what hosted puts after `error executing macro 'run': `.
+  def find(name : String, relative_to : String?) : String | MacroRunProblem
+    if MacroRunner.rooted?(name)
+      name = "#{name}.cr" unless name.ends_with?(".cr")
+      unless File.exists?(name)
+        return MacroRunProblem.new("can't find file #{name.inspect}", true)
+      end
+      unless File.file?(name)
+        return MacroRunProblem.new("#{name.inspect} is not a file", true)
+      end
+      return name
+    end
+    directory : String? = nil
+    if rel = relative_to
+      # Hosted's locations hold absolute paths.
+      directory = File.dirname(File.expand_path(rel, @current_dir))
+    end
+    if name.ends_with?("/*") || name.ends_with?("/**")
+      return MacroRunProblem.new("macro method 'run' is refused: #{name.inspect} names every file of a directory, and the program to run must be one file")
+    end
+    found : String? = nil
+    if name.starts_with?(".")
+      if dir = directory
+        found = find_beside(name, dir)
+      end
+    else
+      @search_path.each do |entry|
+        if found.nil?
+          found = find_beside(name, entry)
+        end
+      end
+    end
+    if file = found
+      return file
+    end
+    if dir = directory
+      return MacroRunProblem.new("can't find #{name.inspect} relative to #{dir.inspect}", true)
+    end
+    MacroRunProblem.new("can't find #{name.inspect}", true)
+  end
+
+  # Hosted IyiPath#find_in_path_relative_to_dir for a name that is no glob: the first of the spellings the name has
+  # below *base* that is a file (each_file_expansion), as an absolute path.
+  def find_beside(name : String, base : String) : String?
+    relative = "#{base}/#{name}"
+    candidates = [] of String
+    candidates << (relative.ends_with?(".iyi") ? relative : "#{relative}.iyi") unless relative.ends_with?(".cr")
+    candidates << (relative.ends_with?(".cr") ? relative : "#{relative}.cr")
+    stem = File.basename(relative, ".cr")
+    shard = name.index('/')
+    if !name.starts_with?(".") && shard
+      shard_name = name[0, shard]
+      shard_path = name[shard + 1, name.bytesize - shard - 1]
+      shard_src = "#{base}/#{shard_name}/src"
+      shard_path_stem = shard_path.ends_with?(".cr") ? shard_path[0, shard_path.bytesize - 3] : shard_path
+      candidates << "#{shard_src}/#{shard_path_stem}.cr"
+      candidates << "#{shard_src}/#{shard_name}/#{shard_path_stem}.cr"
+      candidates << "#{relative}/#{stem}.cr"
+      candidates << "#{shard_src}/#{shard_path}/#{shard_path_stem}.cr"
+      candidates << "#{shard_src}/#{shard_name}/#{shard_path}/#{shard_path_stem}.cr"
+    else
+      candidates << "#{relative}/#{stem}.cr"
+      candidates << "#{relative}/src/#{stem}.cr" unless name.starts_with?(".")
+    end
+    candidates.each do |candidate|
+      absolute = File.expand_path(candidate, @current_dir)
+      return absolute if File.file?(absolute)
+    end
+    nil
+  end
+
+  # Which source files a directory holds (see MacroRunCache): what the building child records for each directory of a
+  # file it loaded.
+  def self.directory_digest(dir : String) : String
+    MacroRunCache.directory_digest(dir)
+  end
+
+  # ---- what a failed run says (hosted interpret_run) ----
+
+  # Hosted `Process.quote`: each argument as the platform's shell reads it, joined with spaces.
+  def self.quote(args : Array(String)) : String
+    quoted = [] of String
+    args.each do |arg|
+      {% if flag?(:win32) %}
+        quoted << MacroRunner.quote_windows(arg)
+      {% else %}
+        quoted << MacroRunner.quote_posix(arg)
+      {% end %}
+    end
+    quoted.join(" ")
+  end
+
+  def self.quote_posix(arg : String) : String
+    return "''" if arg.empty?
+    needed = false
+    arg.each_byte do |byte|
+      safe = (byte >= 48_u8 && byte <= 57_u8) || (byte >= 65_u8 && byte <= 90_u8) || (byte >= 97_u8 && byte <= 122_u8)
+      safe = true if byte == 37_u8 || byte == 43_u8 || byte == 44_u8 || byte == 45_u8 || byte == 46_u8 || byte == 47_u8 || byte == 58_u8 || byte == 61_u8 || byte == 64_u8 || byte == 95_u8
+      needed = true unless safe
+    end
+    return arg unless needed
+    text = "'"
+    arg.each_char do |char|
+      text = text + (char == '\'' ? "'\"'\"'" : char.to_s)
+    end
+    text + "'"
+  end
+
+  def self.quote_windows(arg : String) : String
+    need_quotes = arg.empty? || arg.includes?(" ") || arg.includes?("\t")
+    text = need_quotes ? "\"" : ""
+    slashes = 0
+    arg.each_char do |char|
+      if char == '\\'
+        slashes = slashes + 1
+      elsif char == '"'
+        (slashes + 1).times { text = text + "\\" }
+        slashes = 0
+      else
+        slashes = 0
+      end
+      text = text + char.to_s
+    end
+    if need_quotes
+      slashes.times { text = text + "\\" }
+      text = text + "\""
+    end
+    text
+  end
+
+  # The message of a run that did not succeed, as hosted words it: the command, then what the program wrote to its
+  # standard output and its standard error, each line indented four spaces.
+  def self.failure_message(original : String, args : Array(String), result : MacroRunResult) : String
+    message = "Error executing run (exit code: #{result.status_text}): #{MacroRunner.quote([original])} #{MacroRunner.quote(args)}\n"
+    if result.stdout.empty? && result.stderr.empty?
+      return message + "\nGot no output."
+    end
+    unless result.stdout.empty?
+      message = message + "\nstdout:\n\n"
+      result.stdout.lines.each { |line| message = message + "    " + line + "\n" }
+      message = message + "\n"
+    end
+    unless result.stderr.empty?
+      message = message + "\nstderr:\n\n"
+      result.stderr.lines.each { |line| message = message + "    " + line + "\n" }
+      message = message + "\n"
+    end
+    message
+  end
+
+  # ---- running ----
+
+  # *file* started with *args*: the result kept for these arguments when everything it declared it read still reads the
+  # same, else a fresh run (hosted `reused_or_run`). A program that declared nothing may depend on anything, so its
+  # output is never reused; one that failed is run again, so its error is reported where each call is.
+  # `index` counts the runs of this program and arguments an evaluation of one site has made: a site evaluated again by a
+  # later pass answers each of its runs from the earlier pass's, in order, and one evaluation that runs it three times
+  # (a loop) still runs it three times. The loader's runs wait in `@pending` for the semantic pass and are not a site's.
+  def run(file : String, args : Array(String), site : String = "", index : Int32 = 0) : MacroRunResult | MacroRunProblem
+    key = MacroRunner.key_of(file, args)
+    if site.empty? || @loading
+      return run_unsited(file, args, key)
+    end
+    sited = site + "#" + key
+    list = @sited[sited]?
+    if list.nil?
+      list = [] of MacroRunResult
+      @sited[sited] = list
+    end
+    known = list.as(Array(MacroRunResult))
+    return known[index] if index < known.size
+    made = run_unsited(file, args, key)
+    known << made.as(MacroRunResult) if made.is_a?(MacroRunResult)
+    made
+  end
+
+  def run_unsited(file : String, args : Array(String), key : String) : MacroRunResult | MacroRunProblem
+    if kept = @kept[key]?
+      if MacroRunner.unchanged?(kept)
+        return kept.result
+      end
+    end
+    unless @loading
+      if waiting = @pending[key]?
+        unless waiting.empty?
+          return waiting.shift
+        end
+      end
+    end
+    ran = run_fresh(file, args)
+    return ran if ran.is_a?(MacroRunProblem)
+    result = ran.as(MacroRunResult)
+    if @loading
+      list = @pending[key]?
+      if list.nil?
+        list = [] of MacroRunResult
+        @pending[key] = list
+      end
+      list.as(Array(MacroRunResult)) << result
+    end
+    if result.success?
+      if declared = result.inputs
+        texts = [] of String
+        readable = true
+        declared.each do |path|
+          read = File.read?(path)
+          if read.is_a?(String)
+            texts << read
+          else
+            readable = false
+          end
+        end
+        @kept[key] = MacroRunKept.new(result, declared, texts) if readable
+      end
+    end
+    result
+  end
+
+  def self.key_of(file : String, args : Array(String)) : String
+    key = "#{file.bytesize}:#{file}"
+    args.each { |arg| key = key + "|#{arg.bytesize}:#{arg}" }
+    key
+  end
+
+  def self.unchanged?(kept : MacroRunKept) : Bool
+    i = 0
+    while i < kept.inputs.size
+      read = File.read?(kept.inputs[i])
+      return false unless read.is_a?(String)
+      return false unless read.as(String) == kept.texts[i]
+      i = i + 1
+    end
+    true
+  end
+
+  def run_fresh(file : String, args : Array(String)) : MacroRunResult | MacroRunProblem
+    program = executable_of(file)
+    return program if program.is_a?(MacroRunProblem)
+    exe = program.as(String)
+    @count = @count + 1
+    declared = "#{exe}.inputs-#{Process.pid}-#{@count}"
+    environment = Hash(String, String).new
+    environment[RUN_INPUTS] = declared
+    finished = Process.run(exe, args, env: environment)
+    if finished.is_a?(ProcessError)
+      return MacroRunProblem.new("cannot start the program built from #{file}: #{finished.message}")
+    end
+    unless finished.is_a?(ProcessResult)
+      return MacroRunProblem.new("the program built from #{file} was cancelled")
+    end
+    done = finished.as(ProcessResult)
+    inputs = MacroRunner.read_inputs(declared)
+    MacroRunResult.new(done.stdout, done.stderr, done.exit_code, done.signal, inputs)
+  end
+
+  # The files a run declared, as absolute paths; nil when it declared none. The record is removed once read.
+  def self.read_inputs(declared : String) : Array(String)?
+    return nil unless File.file?(declared)
+    text = File.read?(declared)
+    MacroRunCache.remove(declared)
+    return nil unless text.is_a?(String)
+    paths = [] of String
+    text.as(String).lines.each do |line|
+      paths << File.expand_path(line) unless line.empty?
+    end
+    paths
+  end
+
+  # ---- building ----
+
+  # The executable built from *file*, built on first use (hosted `compiled_macros_cache`).
+  def executable_of(file : String) : String | MacroRunProblem
+    if built = @built[file]?
+      return built
+    end
+    unless file.ends_with?(".iyi")
+      return MacroRunProblem.new("macro method 'run' is refused: #{file} is not an .iyi program, and the native compiler builds .iyi programs only")
+    end
+    if depth >= DEPTH_LIMIT
+      return MacroRunProblem.new("macro method 'run' is refused: #{file} is built by a compile nested #{depth} programs deep, and a program that runs itself never ends; the limit is #{DEPTH_LIMIT}")
+    end
+    made = MacroRunCache.executable(file, @build, @search_path, @current_dir, depth + 1)
+    return made if made.is_a?(MacroRunProblem)
+    @built[file] = made.as(String)
+    made
+  end
+end
+
+# The built programs kept between compiles (hosted `CacheDir#directory_for`, `macro_compile`,
+# `can_reuse_previous_compilation?`): one directory per program under the compiler's cache directory, holding the
+# executable and a record of what it was built from. A kept executable is used again only while the compiler that
+# built it, every file its build loaded, and the source files each was loaded beside read the same, and its search
+# path is the same.
+module MacroRunCache
+  NAME_LIMIT = 100
+
+  # The cache directory as hosted names it: the variable the author set, else the user's cache directory.
+  def self.root : String?
+    named = Program.env("IYI_CACHE_DIR") || Program.env("CRYSTAL_CACHE_DIR")
+    candidates = [] of String
+    if dir = named
+      return nil if dir.empty?
+      candidates << dir
+    else
+      {% if flag?(:win32) %}
+        if local = Program.env("LOCALAPPDATA")
+          candidates << "#{local}/iyi/cache"
+        end
+        if home = Program.env("USERPROFILE")
+          candidates << "#{home}/.cache/iyi"
+          candidates << "#{home}/.iyi"
+        end
+      {% else %}
+        if xdg = Program.env("XDG_CACHE_HOME")
+          candidates << "#{xdg}/iyi"
+        end
+        if home = Program.env("HOME")
+          candidates << "#{home}/.cache/iyi"
+          candidates << "#{home}/.iyi"
+        end
+      {% end %}
+      candidates << ".iyi"
+    end
+    candidates.each do |candidate|
+      path = File.expand_path(candidate)
+      return path if usable?(path)
+    end
+    nil
+  end
+
+  # Whether *path* is, or can be made, a directory this process may write.
+  def self.usable?(path : String) : Bool
+    probe = path
+    until File.exists?(probe)
+      parent = File.dirname(probe)
+      return false if parent == probe
+      probe = parent
+    end
+    return false unless File.directory?(probe)
+    File.writable?(probe)
+  end
+
+  # Hosted CacheDir#directory_for: the program's path with its separators as `-`, with a digest in front of the end of
+  # it when it is longer than a name may be.
+  def self.directory_name(file : String) : String
+    name = ""
+    parts = file.split('/')
+    parts.each do |part|
+      cleaned = part
+      {% if flag?(:win32) %}
+        cleaned = MacroRunCache.windows_safe(part)
+      {% end %}
+      if name.empty?
+        name = cleaned.empty? ? "-" : cleaned
+      else
+        name = name + "-" + cleaned
+      end
+    end
+    return name if name.bytesize <= NAME_LIMIT
+    base = File.basename(file)
+    base = "" if base.bytesize > NAME_LIMIT - 17
+    "#{MacroRunCache.digest(name)}-#{base}"
+  end
+
+  def self.windows_safe(part : String) : String
+    cleaned = ""
+    part.each_char do |char|
+      if char == ':' || char == '<' || char == '>' || char == '"' || char == '\\' || char == '|' || char == '?' || char == '*'
+        cleaned = cleaned + "-"
+      else
+        cleaned = cleaned + char.to_s
+      end
+    end
+    cleaned
+  end
+
+  # FNV-1a over the bytes.
+  def self.fnv(text : String) : UInt64
+    hash = 0xcbf29ce484222325_u64
+    text.each_byte do |byte|
+      hash = (hash ^ byte.to_u64) &* 0x100000001b3_u64
+    end
+    hash
+  end
+
+  # The FNV-1a of *text* in 16 hex digits.
+  def self.digest(text : String) : String
+    fnv(text).to_s(16).rjust(16, '0')
+  end
+
+  # Which source files a directory holds, whatever their order: a file added or taken away changes it (a glob
+  # `require` would load it), and the executables and logs a build leaves beside its sources do not.
+  def self.directory_digest(dir : String) : String
+    total = 0_u64
+    if File.directory?(dir)
+      Dir.each_child(dir) do |name|
+        if name.ends_with?(".iyi") || name.ends_with?(".cr")
+          total = total ^ fnv(name)
+        end
+      end
+    end
+    total.to_s(16).rjust(16, '0')
+  end
+
+  def self.identity_of(path : String) : String
+    if info = File.info?(path)
+      return "#{info.size} #{info.modification_time} #{path}"
+    end
+    "- - #{path}"
+  end
+
+  # What the executable's name and record depend on besides the files it loads: the compiler that builds it, the
+  # arguments it is asked with, and the search path.
+  def self.basis(source : String, build : MacroRunBuild, search_path : Array(String), current_dir : String) : String
+    # The search path as the directories it names from where the compile runs, not as it is spelled: `./libs` is two
+    # different directories from two places.
+    resolved = search_path.map { |entry| File.expand_path(entry, current_dir) }
+    "#{identity_of(build.command)}\n#{build.arguments.call(source, "<out>").join(" ")}\n#{resolved.join(":")}\n#{source}\n"
+  end
+
+  # The executable for *file*: the kept one when the record still holds, else built now and kept.
+  def self.executable(file : String, build : MacroRunBuild, search_path : Array(String), current_dir : String, depth : Int32) : String | MacroRunProblem
+    basis = MacroRunCache.basis(file, build, search_path, current_dir)
+    key = MacroRunCache.digest(basis)
+    directory : String? = nil
+    if root = MacroRunCache.root
+      directory = "#{root}/#{MacroRunCache.directory_name(file)}"
+    end
+    exe : String? = nil
+    record : String? = nil
+    if dir = directory
+      exe = "#{dir}/macro_run-port-#{key}#{MacroRunCache.suffix}"
+      record = "#{dir}/macro_run-port-#{key}.requires"
+      if File.file?(exe.as(String)) && MacroRunCache.record_holds?(record.as(String), basis)
+        return exe.as(String)
+      end
+    end
+    # Built beside the final name under this process's own, so two compilers building the same program never write
+    # one file, and renamed into place whole.
+    staging = ""
+    requires = ""
+    if dir = directory
+      Dir.mkdir_p(dir)
+      staging = "#{dir}/macro_run-port-#{key}.#{Process.pid}#{MacroRunCache.suffix}"
+      requires = "#{dir}/macro_run-port-#{key}.#{Process.pid}.requires"
+    else
+      staging = File.tempfile("iyi-macro-run", MacroRunCache.suffix)
+      requires = "#{staging}.requires"
+    end
+    problem = MacroRunCache.build_into(file, staging, requires, build, depth)
+    return problem unless problem.nil?
+    if dir = directory
+      final = exe.as(String)
+      MacroRunCache.install(staging, final, requires, record.as(String), basis)
+      MacroRunCache.sweep(dir, "macro_run-port-")
+      return File.file?(final) ? final : staging
+    end
+    staging
+  end
+
+  def self.remove(path : String) : Nil
+    File.delete(path) if File.exists?(path)
+    nil
+  end
+
+  def self.suffix : String
+    {% if flag?(:win32) %}
+      ".exe"
+    {% else %}
+      ""
+    {% end %}
+  end
+
+  # Builds *file* into *staging* with the compiler, and has it write the files it loaded to *requires*.
+  def self.build_into(file : String, staging : String, requires : String, build : MacroRunBuild, depth : Int32) : MacroRunProblem?
+    environment = Hash(String, String?).new
+    environment[MacroRunner::RUN_REQUIRES] = requires
+    environment[MacroRunner::RUN_INPUTS] = nil
+    environment[MacroRunner::DEPTH] = depth.to_s
+    finished = Process.run(build.command, build.arguments.call(file, staging), env: environment)
+    if finished.is_a?(ProcessError)
+      return MacroRunProblem.new("cannot start the compiler to build #{file}: #{finished.message}")
+    end
+    unless finished.is_a?(ProcessResult)
+      return MacroRunProblem.new("the build of #{file} was cancelled")
+    end
+    done = finished.as(ProcessResult)
+    unless done.success? && File.file?(staging)
+      MacroRunCache.remove(staging)
+      MacroRunCache.remove(requires)
+      said = done.stderr.strip
+      said = done.stdout.strip if said.empty?
+      said = "the compiler ended with status #{done.exit_code}" if said.empty?
+      return MacroRunProblem.new("the program #{file} could not be built: #{said}")
+    end
+    nil
+  end
+
+  # Moves the built executable and its record to their names. A name already taken is another compiler's build of the
+  # same program, which is as good; a name that cannot be taken leaves the executable where it was built.
+  def self.install(staging : String, final : String, requires : String, record : String, basis : String) : Nil
+    return nil unless File.file?(requires)
+    text = File.read?(requires)
+    MacroRunCache.remove(requires)
+    return nil unless text.is_a?(String)
+    MacroRunCache.remove(final) if File.exists?(final)
+    moved = File.rename_new?(staging, final)
+    return nil unless moved.nil?
+    File.write(record, basis + "--\n" + text.as(String))
+    nil
+  end
+
+  # The files built before this one by compilers that no longer match, an hour after they were last written.
+  def self.sweep(dir : String, prefix : String) : Nil
+    cutoff = Time.utc.to_unix - 3600_i64
+    Dir.each_child(dir) do |name|
+      if name.starts_with?(prefix)
+        path = "#{dir}/#{name}"
+        info = File.info?(path)
+        if info && info.modification_time < cutoff
+          MacroRunCache.remove(path)
+        end
+      end
+    end
+    nil
+  end
+
+  # Whether the record of a kept executable still holds: it was made from this basis, and every file it names reads
+  # as it did when it was built.
+  def self.record_holds?(record : String, basis : String) : Bool
+    text = File.read?(record)
+    return false unless text.is_a?(String)
+    body = text.as(String)
+    marker = basis + "--\n"
+    return false unless body.starts_with?(marker)
+    lines = body[marker.bytesize, body.bytesize - marker.bytesize].lines
+    return false if lines.empty?
+    lines.each do |line|
+      next if line.empty?
+      return false unless MacroRunCache.line_holds?(line)
+    end
+    true
+  end
+
+  # `file SIZE MTIME PATH` or `dir DIGEST PATH`; the path is the rest of the line, spaces and all.
+  def self.line_holds?(line : String) : Bool
+    parts = line.split(' ')
+    # A file a search of the path looked for before it found the one the build loaded: it must still be absent.
+    if parts[0] == "absent"
+      return parts.size >= 2 && !File.exists?(MacroRunCache.tail(parts, 1))
+    end
+    return false if parts.size < 3
+    if parts[0] == "file"
+      return false if parts.size < 4
+      info = File.info?(MacroRunCache.tail(parts, 3))
+      return false unless info
+      return info.size.to_s == parts[1] && info.modification_time.to_s == parts[2]
+    end
+    if parts[0] == "dir"
+      return MacroRunCache.directory_digest(MacroRunCache.tail(parts, 2)) == parts[1]
+    end
+    false
+  end
+
+  # *parts* from *from* on, put back together with the spaces they were split at.
+  def self.tail(parts : Array(String), from : Int32) : String
+    text = parts[from]
+    i = from + 1
+    while i < parts.size
+      text = text + " " + parts[i]
+      i = i + 1
+    end
+    text
+  end
+end

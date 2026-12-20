@@ -1,134 +1,147 @@
 # Scheduling weights compare a gate's share of each host's shard limit.
 # One deal serves all three hosts, so the weight is the largest host share
-# expressed in Linux seconds: max(linux, darwin * 5400 / 7200,
-# windows * 5400 / 9000). darwin's 7200 and Windows's 9000 are their job
-# limits in .github/workflows/iyi.yml. Linux's 5400 is half of its limit,
-# because its slowest runners take 1.92 times the median runner's seconds.
+# expressed in Linux seconds: max(linux, darwin * 10800 / 7200,
+# windows * 10800 / 9000). 7200, 9000 and 10800 are the job limits of darwin,
+# Windows and Linux in .github/workflows/iyi.yml, so a weight is the part of
+# a job's limit the gate takes, on the host that takes the largest part. A
+# Windows gate takes 1.0 to 1.7 times a Linux gate's seconds, so Windows
+# decides the weight of nearly every gate. It was 5400 over 9000 for Windows
+# (0.6 of a second), which let a Windows lane hold more than the 8,700 s a
+# Windows job has after its setup: run 50556237174's Windows shards 2 and 8
+# were cancelled at 150 minutes (shard 8's first lane held selfhost_bodies_3b's
+# 7,293 s and selfhost_typed_bodies' 885 s, and three gates more; they were
+# weighed 2,900 and 601 here, and bodies_3b was a first-run estimate).
 # One row is a gate filename without .sh and its scheduling weight. A missing
 # row uses DEFAULT_WEIGHT and is printed as unweighted; absent gates are ignored.
 #
-# Rows that name runs 50036820528 and 50210606115 take, per host, the larger of
-# that gate's passing seconds in the two runs (two lanes at a time, one runner
-# per job; a Windows runner took 1.7 to 1.9 times the other's seconds for
-# selfhost_bodies_3 and selfhost_lower_core_1 in one job), so a deal that fits
-# by them holds on a slow runner too. n is the number of samples. Rows for
-# selfhost_bodies_3a and 3b are estimates (n=0) until their first run. The
-# older paragraph below describes the rows these runs did not replace.
+# The rows take, for Linux and Windows, the larger of that gate's seconds in
+# the three self-host runs 50472858683 (t14-batch, green), 50556237174
+# (t15-batch at 7e3b58d0b) and 50583358814 (t15-batch at bfcdf947e), one
+# runner per job and two lanes at a time, so a deal that fits by them holds on
+# a slow runner too: a Windows runner took 1.3 times the other's seconds for
+# the same gates, and selfhost_lower_core_2 took 5,368, 6,402 and 7,739 s. n is
+# the number of runs the gate ended in; "host-limited" is a run in which the
+# gate did part of its work for this host. Failed gates count with the seconds
+# they took; a failure before the gate's work (seconds under a minute where the
+# other run's are not) is the smaller number and does not lower the larger.
+# Darwin's seconds are those of the rows before (runs 50036820528 and
+# 50210606115): most darwin jobs of these runs were cancelled in the queue for
+# a Mac.
 #
-# Active rows use passing, positive per-gate seconds from the self-host jobs
-# of upstream runs 48424531278 (master 6307fc3f5) and 48301971644 (train7
-# 728b30eb1), all three hosts. The Linux shard 3 job of 48424531278 was being
-# re-run when its log was fetched, so its eight gates use the first attempt's
-# seconds.
+# Rows marked n=0 are estimates until a run measures them. The pipeline gate
+# is six gates: selfhost_pipeline_1_exercise to _5_ each hold a fifth of the
+# mutation proofs (the labels they hold are 131, 134, 144, 143 and 146 of
+# 698) and selfhost_pipeline_table_exercise holds the refusal table, which
+# took 644 s on Linux and 417 s on Windows in run 50583358814. The parts of
+# that run were thirds, and unequal: Linux 6,200 s and 5,363 s for parts 1 and
+# 2, more than 9,000 s and not finished for part 3; Windows 4,459 s for part 2
+# and 7,190 s for part 3, and part 1 cancelled at its 150 minutes beside
+# selfhost_bodies_2 and selfhost_lower_calls_1. The estimate for a part is 500 s
+# of fixed checks (350 on Windows) plus its share of 19,700 s of proofs on
+# Linux (16,600 on Windows), the three parts' seconds less their fixed checks,
+# where part 3's Linux seconds are taken at 9,600 and part 1's Windows at
+# 6,000. A part is not a large gate, so it runs beside one: the shards pair a
+# part with at most one other gate of more than 4,000 s.
 #
-# For each host, three iterations divide each duration by its job's geometric
-# mean ratio to the gate medians, then recompute the gate medians. Ratios use
-# gates with medians of at least 30 seconds. Failures and zero-second exits are
-# excluded. Job factors range from 0.765 to 1.328 on Linux, 0.760 to 1.172 on
-# darwin and 0.607 to 1.180 on Windows. Most jobs use the same shard deal, so
-# these samples cannot fully separate shard-to-shard runner speed from gate cost.
-#
-# Comments give median-runner seconds and sample counts for Linux, darwin and
-# Windows. Host-limited gates may run only a subset of proofs; an immediate
-# host-limited exit counts zero. Windows inline_macros failed in both runs, so
-# its estimate is the Linux median times 1.682473, the previous measurement's
-# Windows-to-Linux median ratio across 40 gates.
-#
-native_amd64_codegen_exercise                485   # linux 485 (n=2); darwin 7 (n=2, host-limited); windows 47 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_asm_exercise                          40    # linux 25 (n=2, host-limited); darwin 16 (n=2); windows 67 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_backend_select_exercise               90    # linux 90 (n=2, host-limited); darwin 16 (n=2); windows 145 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_codegen_exercise                      135   # linux 80 (n=2, host-limited); darwin 143 (n=2); windows 225 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_coff_exercise                         77    # linux 56 (n=2, host-limited); darwin 34 (n=2); windows 129 (n=2); the larger of runs 50036820528 and 50210606115
-native_copy_fill_exercise                    24    # linux 18 (n=2, host-limited); darwin 20 (n=2); windows 40 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_elf_exercise                          139   # linux 131 (n=2, host-limited); darwin 43 (n=2, host-limited); windows 231 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_encode_exercise                       8     # linux 8 (n=2); darwin 3 (n=2); windows 12 (n=2); the larger of runs 50036820528 and 50210606115
-native_first_light_exercise                  96    # linux 71 (n=2, host-limited); darwin 83 (n=2); windows 160 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_ir_exercise                           140    # linux 129 (n=2, host-limited); darwin 55 (n=2); windows 233 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_isel_fold_exercise                    48    # linux 41 (n=2, host-limited); darwin 64 (n=2); windows 68 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_link_exercise                         56    # linux 37 (n=2, host-limited); darwin 42 (n=2, host-limited); windows 94 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_llvm_roundtrip_exercise               34    # linux 19 (n=2); darwin 9 (n=2); windows 56 (n=2); the larger of runs 50036820528 and 50210606115
-native_macro_exercise                        80    # linux 80 (n=2, host-limited); darwin 58 (n=2); windows 120 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_mir_clean_exercise                    112   # linux 59 (n=2, host-limited); darwin 150 (n=2); windows 131 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_naked_source_exercise                 58    # linux 58 (n=2, host-limited); darwin 10 (n=2); windows 75 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_obj_exercise                          73    # linux 48 (n=2, host-limited); darwin 97 (n=2); windows 115 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_opt_exercise                          728   # linux 564 (n=2); darwin 227 (n=2, host-limited); windows 1214 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_opt_pipeline_exercise                 544   # linux 544 (n=2, host-limited); darwin 574 (n=2); windows 1 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_pe_exercise                           200   # linux 128 (n=2, host-limited); darwin 40 (n=2, host-limited); windows 333 (n=2); the larger of runs 50036820528 and 50210606115
-native_regalloc_exercise                     596   # linux 578 (n=2, host-limited); darwin 607 (n=2); windows 993 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_release_exercise                      128   # linux 0 (n=2); darwin 170 (n=2); windows 0 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_selfcompile_exercise                  4134  # linux 4134 (n=2, host-limited); darwin 2522 (n=2); windows 4418 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_source_exercise                       186   # linux 124 (n=2, host-limited); darwin 95 (n=2, host-limited); windows 310 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_speed_exercise                        369   # linux 0 (n=2); darwin 492 (n=2); windows 0 (n=2); the larger of runs 50036820528 and 50210606115
-native_wasm_exercise                         34    # linux 34 (n=2, host-limited); darwin 8 (n=2, host-limited); windows 52 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_whole_program_exercise                3473  # linux 3175 (n=2, host-limited); darwin 1431 (n=2, host-limited); windows 5789 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-native_win64_codegen_exercise                285   # linux 77 (n=2, host-limited); darwin 28 (n=2, host-limited); windows 475 (n=2); the larger of runs 50036820528 and 50210606115
-native_win64_eh_exercise                     137   # linux 100 (n=2, host-limited); darwin 24 (n=2, host-limited); windows 229 (n=2); the larger of runs 50036820528 and 50210606115
-native_x86_64_exercise                       49    # linux 34 (n=2); darwin 9 (n=2); windows 81 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_arg_arms_exercise                   517   # linux 517 (n=2, host-limited); darwin 108 (n=2); windows 717 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_ast_exercise                        77    # linux 69 (n=2); darwin 19 (n=2); windows 128 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_bodies_1a_exercise                 3465  # linux 3075 (n=2); darwin 1216 (n=2); windows 5775 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_bodies_1b_exercise                 2869  # linux 2272 (n=2); darwin 964 (n=2); windows 4782 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_bodies_2_exercise                   3297  # linux 3297 (n=2); darwin 970 (n=2); windows 3985 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_bodies_3a_exercise                 2900  # linux 2900 (n=0, estimate: half of selfhost_bodies_3_exercise's 5,649 s); darwin 600 (n=0, estimate: half of 1,101 s); windows 4400 (n=0, estimate: half of 8,000 s and a setup that is run twice). Part 1 of 2 of the former selfhost_bodies_3_exercise (Windows 4,194 and 8,000 s, Linux 5,649 and 5,097 s, runs 50036820528 and 50210606115); replace with the first run's seconds
-selfhost_bodies_3b_exercise                 2900  # linux 2900 (n=0, estimate: half of selfhost_bodies_3_exercise's 5,649 s); darwin 600 (n=0, estimate: half of 1,101 s); windows 4400 (n=0, estimate: half of 8,000 s and a setup that is run twice). Part 2 of 2 of the former selfhost_bodies_3_exercise (Windows 4,194 and 8,000 s, Linux 5,649 and 5,097 s, runs 50036820528 and 50210606115); replace with the first run's seconds
-selfhost_bodies_4_exercise                   2581  # linux 2581 (n=2); darwin 904 (n=2); windows 4054 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_call_cover_exercise                 41    # linux 38 (n=2); darwin 13 (n=2); windows 68 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_captured_yield_exercise             25    # linux 25 (n=2, host-limited); darwin 11 (n=2); windows 39 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_closures_exercise                   341   # linux 268 (n=2); darwin 138 (n=2); windows 568 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_command_exercise                    94    # linux 94 (n=2); darwin 39 (n=2); windows 128 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_compile_exercise                    1112   # linux 1112 (n=2); darwin 178 (n=2); windows 1418 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_daemon_exercise                     67    # linux 67 (n=2); darwin 33 (n=2); windows 77 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_default_values_exercise             42    # linux 42 (n=2, host-limited); darwin 14 (n=2); windows 56 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_diagnostic_total_exercise           13     # linux 11 (n=2, host-limited); darwin 4 (n=2); windows 21 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_enum_primitive_exercise             96    # linux 76 (n=2); darwin 24 (n=2); windows 160 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_external_address_exercise           92    # linux 92 (n=2); darwin 27 (n=2); windows 134 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_fixed_point_exercise                854   # linux 854 (n=2); darwin 260 (n=2); windows 1249 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_formatter_exercise                  658   # linux 658 (n=2); darwin 203 (n=2); windows 1086 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_iyimod_exercise                     132   # linux 132 (n=2); darwin 52 (n=2); windows 171 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_lexer_exercise                      22    # linux 16 (n=2); darwin 10 (n=2); windows 36 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_linea_corpus_exercise               486   # linux 486 (n=2); darwin 288 (n=2); windows 451 (n=1); the larger of runs 50036820528 and 50210606115
-selfhost_llvm_exercise                       13    # linux 9 (n=2); darwin 13 (n=2); windows 21 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_lower_asm_exercise                  155   # linux 155 (n=2, host-limited); darwin 35 (n=2); windows 239 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_calls_1_exercise              3142  # linux 2752 (n=2, host-limited); darwin 998 (n=2); windows 5237 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_calls_2_exercise              2806  # linux 2417 (n=2); darwin 737 (n=2); windows 4676 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_lower_cast_exercise                 906   # linux 906 (n=2, host-limited); darwin 228 (n=2, host-limited); windows 1147 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_closure_exercise              949   # linux 949 (n=2, host-limited); darwin 257 (n=2); windows 1415 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_core_1_exercise               4796  # linux 4796 (n=2, host-limited); darwin 1109 (n=2); windows 6420 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_core_2_exercise               3962  # linux 3499 (n=2, host-limited); darwin 947 (n=2); windows 6604 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_ensure_exercise               375   # linux 373 (n=2, host-limited); darwin 86 (n=2); windows 625 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_gc_barrier_exercise           110    # linux 110 (n=2, host-limited); darwin 25 (n=2); windows 139 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_gc_table_exercise             117    # linux 117 (n=2); darwin 28 (n=2); windows 178 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_lower_globals_exercise              2125  # linux 1812 (n=2, host-limited); darwin 558 (n=2); windows 3541 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_group_output_exercise         70    # linux 70 (n=2, host-limited); darwin 13 (n=2); windows 85 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_primitives_exercise           2292  # linux 2099 (n=2, host-limited); darwin 717 (n=2); windows 3820 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_lower_types_exercise                1695  # linux 1695 (n=2); darwin 621 (n=2); windows 2130 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_lowering_census_exercise            35    # linux 35 (n=2, host-limited); darwin 7 (n=2); windows 44 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_macros_exercise                     1958  # linux 880 (n=2, host-limited); darwin 420 (n=2, host-limited); windows 3264 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_native_process_exercise             129    # linux 129 (n=2, host-limited); darwin 60 (n=2); windows 212 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_normalizer_exercise                 118    # linux 118 (n=2); darwin 36 (n=2); windows 176 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_parser_exercise                     727   # linux 727 (n=2); darwin 235 (n=2); windows 952 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_pipeline_1_exercise                 8077  # linux 8077 (n=2, host-limited); darwin 2651 (n=2); windows 6107 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_pipeline_2_exercise                 5428  # linux 5428 (n=2, host-limited); darwin 2827 (n=2); windows 4104 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_platform_exercise                   105    # linux 105 (n=2); darwin 27 (n=2); windows 111 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_prelude_exercise                    93    # linux 74 (n=2); darwin 23 (n=2); windows 155 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_prelude_whole_exercise              34    # linux 34 (n=2); darwin 10 (n=2); windows 54 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_proc_declaration_exercise           111   # linux 111 (n=2); darwin 27 (n=2); windows 154 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_samples_exercise                    661   # linux 661 (n=2, host-limited); darwin 98 (n=2, host-limited); windows 498 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_calls_exercise             2580  # linux 2580 (n=2); darwin 1360 (n=2); windows 4061 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_declarations_exercise      2126  # linux 1970 (n=2); darwin 1181 (n=2); windows 3543 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_exercise                   3887  # linux 3234 (n=2); darwin 1090 (n=2); windows 6479 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_inline_macros_exercise     2331  # linux 2331 (n=2, host-limited); darwin 1199 (n=2); windows 3004 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_new_exercise               392   # linux 392 (n=2); darwin 74 (n=2); windows 300 (n=1); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_transform_exercise         630   # linux 630 (n=2); darwin 184 (n=2); windows 1024 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_type_nodes_exercise        547   # linux 501 (n=2); darwin 108 (n=2); windows 911 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_semantic_types_exercise             414   # linux 414 (n=2); darwin 89 (n=2); windows 652 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_spawn_share_exercise                2158  # linux 2139 (n=2); darwin 475 (n=2); windows 3597 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_stage_one_exercise                  949   # linux 949 (n=2, host-limited); darwin 373 (n=2, host-limited); windows 1150 (n=2, host-limited); the larger of runs 50036820528 and 50210606115
-selfhost_std_programs_exercise               726   # linux 726 (n=2); darwin 565 (n=2); windows 1126 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_streaming_refusals_exercise         86    # linux 85 (n=2); darwin 21 (n=2); windows 144 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_stub_refused_exercise               49    # linux 49 (n=2, host-limited); darwin 9 (n=2); windows 72 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_tests_exercise                      61    # linux 61 (n=2); darwin 25 (n=2); windows 83 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_tuple_scalar_exercise               81    # linux 76 (n=2); darwin 22 (n=2); windows 135 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_typed_bodies_exercise               601   # linux 601 (n=2); darwin 217 (n=2); windows 936 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_typed_parity_exercise               2462  # linux 2462 (n=2); darwin 1309 (n=2); windows 3888 (n=2); the larger of runs 50036820528 and 50210606115
-selfhost_types_exercise                      176   # linux 173 (n=2); darwin 52 (n=2); windows 294 (n=2); the larger of runs 50036820528 and 50210606115
+native_amd64_codegen_exercise                841   # linux 841 (n=3); darwin 7 (n=2, host-limited); windows 57 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_asm_exercise                          79    # linux 36 (n=3, host-limited); darwin 16 (n=2); windows 66 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_backend_select_exercise               164   # linux 128 (n=3, host-limited); darwin 16 (n=2); windows 137 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_codegen_exercise                      217   # linux 103 (n=3, host-limited); darwin 143 (n=2); windows 181 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_coff_exercise                         226   # linux 99 (n=3, host-limited); darwin 34 (n=2); windows 188 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_copy_fill_exercise                    44    # linux 25 (n=3, host-limited); darwin 20 (n=2); windows 37 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_elf_exercise                          274   # linux 166 (n=3, host-limited); darwin 43 (n=2, host-limited); windows 228 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_encode_exercise                       17    # linux 7 (n=3); darwin 3 (n=2); windows 14 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_first_light_exercise                  160   # linux 74 (n=3, host-limited); darwin 83 (n=2); windows 133 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_ir_exercise                           216   # linux 96 (n=3, host-limited); darwin 55 (n=2); windows 180 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_isel_fold_exercise                    96    # linux 47 (n=3, host-limited); darwin 64 (n=2); windows 69 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_link_exercise                         102   # linux 48 (n=3, host-limited); darwin 42 (n=2, host-limited); windows 85 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_llvm_roundtrip_exercise               41    # linux 21 (n=3); darwin 9 (n=2); windows 34 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_macro_exercise                        132   # linux 95 (n=3, host-limited); darwin 58 (n=2); windows 110 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_mir_clean_exercise                    225   # linux 48 (n=2, host-limited); darwin 150 (n=2); windows 121 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_naked_source_exercise                 83    # linux 62 (n=3, host-limited); darwin 10 (n=2); windows 69 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_obj_exercise                          146   # linux 49 (n=2, host-limited); darwin 97 (n=2); windows 101 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_opt_exercise                          1200  # linux 562 (n=3); darwin 227 (n=2, host-limited); windows 1000 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_opt_pipeline_exercise                 861   # linux 491 (n=3, host-limited); darwin 574 (n=2); windows 0 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_pe_exercise                           307   # linux 96 (n=3, host-limited); darwin 40 (n=2, host-limited); windows 256 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_regalloc_exercise                     1054  # linux 657 (n=3, host-limited); darwin 607 (n=2); windows 878 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_release_exercise                      255   # linux 1 (n=3, host-limited); darwin 170 (n=2); windows 0 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_selfcompile_exercise                  7565  # linux 5732 (n=3, host-limited); darwin 2522 (n=2); windows 6304 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_source_exercise                       504   # linux 218 (n=3, host-limited); darwin 95 (n=2, host-limited); windows 420 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_speed_exercise                        738   # linux 1 (n=3, host-limited); darwin 492 (n=2); windows 1 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_wasm_exercise                         82    # linux 43 (n=3, host-limited); darwin 8 (n=2, host-limited); windows 68 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_whole_program_exercise                8078  # linux 3473 (n=3, host-limited); darwin 1431 (n=2, host-limited); windows 6732 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_win64_codegen_exercise                683   # linux 84 (n=3, host-limited); darwin 28 (n=2, host-limited); windows 569 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_win64_eh_exercise                     265   # linux 102 (n=3, host-limited); darwin 24 (n=2, host-limited); windows 221 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+native_x86_64_exercise                       78    # linux 45 (n=2); darwin 9 (n=2); windows 65 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_arg_arms_exercise                   853   # linux 471 (n=3, host-limited); darwin 108 (n=2); windows 711 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_ast_exercise                        127   # linux 57 (n=3); darwin 19 (n=2); windows 106 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_bodies_1a_exercise                  6049  # linux 4912 (n=3); darwin 1216 (n=2); windows 5041 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_bodies_1b_exercise                  6316  # linux 4472 (n=3); darwin 964 (n=2); windows 5263 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_bodies_2_exercise                   5076  # linux 2680 (n=3); darwin 970 (n=2); windows 4230 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_bodies_3a_exercise                  7253  # linux 5218 (n=3, host-limited); darwin 600 (n=0, estimate: half of 1,101 s); windows 6044 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_bodies_3b_exercise                  8752  # linux 6286 (n=3, host-limited); darwin 600 (n=0, estimate: half of 1,101 s); windows 7293 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_bodies_4_exercise                   5034  # linux 3472 (n=3); darwin 904 (n=2); windows 4195 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_call_cover_exercise                 78    # linux 61 (n=3); darwin 13 (n=2); windows 65 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_captured_yield_exercise             47    # linux 34 (n=3, host-limited); darwin 11 (n=2); windows 39 (n=2, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_closures_exercise                   708   # linux 380 (n=3); darwin 138 (n=2); windows 590 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_command_exercise                    154   # linux 114 (n=3); darwin 39 (n=2); windows 128 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_compile_exercise                    3106  # linux 1961 (n=3); darwin 178 (n=2); windows 2588 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_daemon_exercise                     121   # linux 100 (n=3); darwin 33 (n=2); windows 101 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_default_values_exercise             104   # linux 71 (n=2, host-limited); darwin 14 (n=2); windows 87 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_diagnostic_total_exercise           24    # linux 18 (n=3, host-limited); darwin 4 (n=2); windows 20 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_enum_primitive_exercise             144   # linux 83 (n=3); darwin 24 (n=2); windows 120 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_external_address_exercise           156   # linux 103 (n=3); darwin 27 (n=2); windows 130 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_fixed_point_exercise                1466  # linux 1078 (n=3); darwin 260 (n=2); windows 1222 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_formatter_exercise                  1406  # linux 774 (n=3); darwin 203 (n=2); windows 1172 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_iyimod_exercise                     290   # linux 227 (n=3); darwin 52 (n=2); windows 242 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lexer_exercise                      67    # linux 22 (n=3); darwin 10 (n=2); windows 56 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_linea_corpus_exercise               910   # linux 608 (n=3); darwin 288 (n=2); windows 758 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_llvm_exercise                       26    # linux 12 (n=3); darwin 13 (n=2); windows 22 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_asm_exercise                  329   # linux 202 (n=3, host-limited); darwin 35 (n=2); windows 274 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_calls_1_exercise              6584  # linux 3672 (n=3, host-limited); darwin 998 (n=2); windows 5487 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_calls_2_exercise              5276  # linux 3410 (n=3); darwin 737 (n=2); windows 4397 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_cast_exercise                 2174  # linux 912 (n=3, host-limited); darwin 228 (n=2, host-limited); windows 1812 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_closure_exercise              1973  # linux 1430 (n=3, host-limited); darwin 257 (n=2); windows 1644 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_core_1_exercise               8513  # linux 3202 (n=3, host-limited); darwin 1109 (n=2); windows 7094 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_core_2_exercise               9287  # linux 4954 (n=3, host-limited); darwin 947 (n=2); windows 7739 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_ensure_exercise               721   # linux 419 (n=2, host-limited); darwin 86 (n=2); windows 601 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_gc_barrier_exercise           150   # linux 124 (n=3, host-limited); darwin 25 (n=2); windows 125 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_gc_table_exercise             137   # linux 111 (n=3); darwin 28 (n=2); windows 114 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_globals_exercise              4486  # linux 2438 (n=2, host-limited); darwin 558 (n=2); windows 3738 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_group_output_exercise         114   # linux 78 (n=3, host-limited); darwin 13 (n=2); windows 95 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_primitives_exercise           4607  # linux 3109 (n=3, host-limited); darwin 717 (n=2); windows 3839 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lower_types_exercise                2339  # linux 1468 (n=3); darwin 621 (n=2); windows 1949 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_lowering_census_exercise            43    # linux 36 (n=3, host-limited); darwin 7 (n=2); windows 36 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_macros_exercise                     4180  # linux 1174 (n=2, host-limited); darwin 420 (n=2, host-limited); windows 3483 (n=2, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_native_process_exercise             232   # linux 176 (n=3, host-limited); darwin 60 (n=2); windows 193 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_normalizer_exercise                 199   # linux 126 (n=3); darwin 36 (n=2); windows 166 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_parser_exercise                     1145  # linux 774 (n=3); darwin 235 (n=2); windows 954 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_pipeline_1_exercise                 4197  # linux 4197 (n=0, estimate: part 1 of 5 holds 131 of 698 mutation proofs); darwin 800 (n=0, estimate); windows 3465 (n=0, estimate: part 1 of 5 holds 131 of 698 mutation proofs)
+selfhost_pipeline_2_exercise                 4282  # linux 4282 (n=0, estimate: part 2 of 5 holds 134 of 698 mutation proofs); darwin 800 (n=0, estimate); windows 3537 (n=0, estimate: part 2 of 5 holds 134 of 698 mutation proofs)
+selfhost_pipeline_3_exercise                 4564  # linux 4564 (n=0, estimate: part 3 of 5 holds 144 of 698 mutation proofs); darwin 800 (n=0, estimate); windows 3775 (n=0, estimate: part 3 of 5 holds 144 of 698 mutation proofs)
+selfhost_pipeline_4_exercise                 4536  # linux 4536 (n=0, estimate: part 4 of 5 holds 143 of 698 mutation proofs); darwin 800 (n=0, estimate); windows 3751 (n=0, estimate: part 4 of 5 holds 143 of 698 mutation proofs)
+selfhost_pipeline_5_exercise                 4621  # linux 4621 (n=0, estimate: part 5 of 5 holds 146 of 698 mutation proofs); darwin 800 (n=0, estimate); windows 3822 (n=0, estimate: part 5 of 5 holds 146 of 698 mutation proofs)
+selfhost_pipeline_table_exercise             644   # linux 644 (n=1); darwin 400 (n=0, estimate); windows 417 (n=1)
+selfhost_platform_exercise                   137   # linux 109 (n=3); darwin 27 (n=2); windows 114 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_prelude_exercise                    208   # linux 115 (n=3); darwin 23 (n=2); windows 173 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_prelude_whole_exercise              67    # linux 49 (n=3); darwin 10 (n=2); windows 56 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_proc_declaration_exercise           204   # linux 147 (n=3); darwin 27 (n=2); windows 170 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_samples_exercise                    942   # linux 942 (n=3, host-limited); darwin 98 (n=2, host-limited); windows 519 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_calls_exercise             4334  # linux 2734 (n=3); darwin 1360 (n=2); windows 3612 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_declarations_exercise      3646  # linux 2130 (n=3); darwin 1181 (n=2); windows 3038 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_exercise                   7900  # linux 4432 (n=3); darwin 1090 (n=2); windows 6583 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_inline_macros_exercise     4006  # linux 2527 (n=3, host-limited); darwin 1199 (n=2); windows 3338 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_new_exercise               576   # linux 501 (n=3); darwin 74 (n=2); windows 480 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_transform_exercise         1450  # linux 504 (n=3); darwin 184 (n=2); windows 1208 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_type_nodes_exercise        1027  # linux 738 (n=3); darwin 108 (n=2); windows 856 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_semantic_types_exercise             688   # linux 440 (n=3); darwin 89 (n=2); windows 573 (n=2); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_spawn_share_exercise                4429  # linux 2208 (n=3); darwin 475 (n=2); windows 3691 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_stage_one_exercise                  1565  # linux 1010 (n=3, host-limited); darwin 373 (n=2, host-limited); windows 1304 (n=3, host-limited); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_std_programs_exercise               1272  # linux 1068 (n=3); darwin 565 (n=2); windows 1060 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_streaming_refusals_exercise         155   # linux 74 (n=3); darwin 21 (n=2); windows 129 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_stub_refused_exercise               94    # linux 61 (n=3, host-limited); darwin 9 (n=2); windows 78 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_tests_exercise                      82    # linux 49 (n=3); darwin 25 (n=2); windows 68 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_tuple_scalar_exercise               161   # linux 123 (n=3); darwin 22 (n=2); windows 134 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_typed_bodies_exercise               1062  # linux 689 (n=3); darwin 217 (n=2); windows 885 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_typed_parity_exercise               4872  # linux 3425 (n=3); darwin 1309 (n=2); windows 4060 (n=3); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before
+selfhost_types_exercise                      312   # linux 249 (n=3); darwin 52 (n=2); windows 260 (n=2); linux and windows: the larger of runs 50472858683, 50556237174 and 50583358814, darwin as in the rows before

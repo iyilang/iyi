@@ -1,0 +1,37 @@
+lib LibC
+  fun putchar(value : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+def mark(value : Int32) : Int32
+  LibC.putchar(value)
+  value
+end
+
+def pick(a : Int32, b : Int32, tag = __LINE__) : Int32
+  a &+ b &+ tag
+end
+
+def pick(a : Bool, b : Int32, tag = __END_LINE__, other = __LINE__) : Int32
+  b &+ tag &+ other
+end
+
+def pick(a : String, b : Int32, tag = __FILE__) : Int32
+  b
+end
+
+def either(which : Int32) : Int32 | Bool | String
+  if which == 0
+    7
+  elsif which == 1
+    false
+  else
+    "text"
+  end
+end
+
+first = pick(
+  b: mark(98), a: either(0))
+second = pick(b: mark(99), a: either(1))
+third = pick(b: mark(100), a: either(2))
+LibC.exit(first &+ second &+ third &- 200)

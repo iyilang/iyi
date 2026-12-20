@@ -11,7 +11,8 @@
 #   prove_mutation_all replaces EVERY occurrence, as sed's s/// does on each
 #                      matching line. Use it where the mutation is meant to
 #                      change every site the label names.
-#   - check exits 1 -> prints "    caught: <label>", returns 0
+#   - check exits 1 -> prints "    caught: <label>", returns 0 (after "    slow: <seconds> s: <label>" when the
+#     check took a minute or more)
 #   - any other status -> prints "    FAIL: ...", returns 1
 #   - <old> absent, or the patch changes nothing -> prints
 #     "PATCH CHANGED NOTHING: this proves nothing", exits 3
@@ -135,7 +136,7 @@ _prove_mutation_run() {
   # and a patch that changes nothing changed two bytes and ran as a mutation. And the substitution is quadratic
   # there: 2.4 seconds on a 5 KB file, more than a minute on an 82 KB one, about three quarters of an hour on the
   # parser, per mutation; the darwin gates never finished.
-  local patched backup log rc=0 monitor_was_on=0 edit_rc=0
+  local patched backup log rc=0 monitor_was_on=0 edit_rc=0 started
   patched="$(mktemp)"
   MUT_OLD="$old" MUT_NEW="$new" MUT_MODE="$mode" perl -e '
     local $/; binmode STDIN; binmode STDOUT;
@@ -176,10 +177,14 @@ _prove_mutation_run() {
   cat "$patched" > "$file"
   rm -f "$patched"
 
+  started=$SECONDS
   { "$@" > "$log" 2>&1 & } 2>/dev/null
   _PM_CHILD=$!
   wait "$_PM_CHILD" || rc=$?
   _PM_CHILD=""
+  # A proof that took a minute or more says so, with its seconds: how the proofs of a gate are dealt to its parts
+  # (MUTATION_PART) is by label alone, so the seconds are what shows a part a slow proof made heavy.
+  [ $((SECONDS - started)) -lt 60 ] || echo "    slow: $((SECONDS - started)) s: $label"
 
   _prove_mutation_disarm
   [ "$monitor_was_on" -eq 1 ] || set +m

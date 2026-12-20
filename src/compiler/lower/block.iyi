@@ -67,6 +67,23 @@ impl BranchPhi for NoReturnPhi
   end
 end
 
+# One operand of a call or yield the hosted cleanup cuts short (cleanup_transformer.cr transform(Call) and
+# transform(Yield) keep the operands up to the first NoReturn one): the operand is lowered for its value, and
+# when it never returns, the block ends in `unreachable` and the operand's value is nil. False when the operand
+# returns, so the caller goes on to the next. An operand with no type counts as one that never returns when
+# *untyped_ends* is set (a yield's, cleanup_transformer.cr:2458-2475).
+pub def lower_never_made_operand(low : Lowerer, operand : ASTNode, untyped_ends : Bool = false) : Bool
+  wants = low.needs_value
+  low.needs_value = true
+  visit_node(low, operand)
+  low.needs_value = wants
+  operand_type = low.analysed.type_of?(operand)
+  return false unless block_ended?(low) || operand_type.is_a?(NoReturnType) || (untyped_ends && operand_type.nil?)
+  low.builder.unreachable unless block_ended?(low)
+  low.last = llvm_nil(low)
+  true
+end
+
 # The hosted `alloca_non_closured_vars` for one variable: an alloca named by the variable, in the
 # function's alloca block, and the variable in the table. A NoReturn variable has no alloca and no entry (hosted
 # `# No alloca for NoReturn`; its reads and the yields that would assign it are unreachable). A void variable has
@@ -120,6 +137,15 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     pending_visit_node("a block with a splat argument (hosted codegen.cr: visit(Yield), splat_index)")
   end
 
+  # Hosted cleanup_transformer.cr:2458-2475 transform(Yield): a yield with a NoReturn (or untyped) expression never
+  # happens; it is replaced by the expressions up to that one, so no closure, scope or block argument is made for it
+  # (its block parameters have no variable: alloca_non_closured_vars, no alloca for NoReturn).
+  if node.exps.any? { |exp| (exp_type = low.analysed.type_of?(exp)).nil? || exp_type.is_a?(NoReturnType) }
+    node.exps.each do |exp|
+      return if lower_never_made_operand(low, exp, true)
+    end
+  end
+
   # Hosted `malloc_closure closured_vars, block_context, block_context.closure_parent_context`: each yield makes the
   # block's closure anew, so a proc the block body makes captures this yield's variables, not one cell every yield
   # shares.
@@ -167,17 +193,10 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
       pending_visit_node("a splat in a yield (hosted codegen.cr: visit(Yield), tuple expansion)")
     end
     visit_node(low, exp)
-    t = low.analysed.type_of?(exp)
-    # Hosted cleanup_transformer.cr:2458-2475: a yield with a NoReturn (or untyped) expression never happens; it is the
-    # expressions up to that one. Its block parameters have no variable (alloca_non_closured_vars, no alloca for NoReturn).
-    if t.nil? || t.as(Type).is_a?(NoReturnType)
-      low.needs_value = wants
-      low.builder.unreachable unless block_ended?(low)
-      low.last = llvm_nil(low)
-      return
-    end
     v = low.last
     raise "BUG: a yield's expression left no value (hosted codegen.cr: visit(Yield))" if v.nil?
+    t = low.analysed.type_of?(exp)
+    raise "BUG: the analysed program has no type for a yield's expression (hosted codegen.cr: visit(Yield))" if t.nil?
     exp_values << v.as(Value)
     exp_types << t.as(Type)
   end

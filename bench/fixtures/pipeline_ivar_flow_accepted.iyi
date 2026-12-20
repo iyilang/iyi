@@ -1,0 +1,29 @@
+# Instance variables every path of an initialize assigns are no Nil to hosted: both branches of an `if`, a later
+# assignment after a conditional one, a `case` with an `else`, an `unless` with two branches.
+class K
+  def initialize(n : Int32)
+    if n > 0
+      @a = 1
+    else
+      @a = 2
+    end
+    @b = 1 if n > 5
+    @b = 2
+    case n
+    when 1 then @c = 1
+    else        @c = 3
+    end
+    unless n > 3
+      @d = 1
+    else
+      @d = 2
+    end
+    @e = 1
+  end
+
+  def sum
+    @a + @b + @c + @d + @e
+  end
+end
+
+puts K.new(4).sum

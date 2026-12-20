@@ -1,0 +1,12 @@
+# A call that takes a block on an expression has no guess (hosted guess_type_from_method declines it).
+class K
+  def initialize
+    @v = [1].map { |q| q }
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new.v.inspect

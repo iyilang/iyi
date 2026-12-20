@@ -46,7 +46,7 @@
 # python's resource module, which Windows does not have).
 # bench/ci_plan_exercise.py holds the lanes to the rule.
 #
-# The rows of selfhost_pipeline_1_exercise and selfhost_pipeline_2_exercise are the whole gate's, from jwaldrip/iyi run 46688594534 (job
+# The rows of selfhost_pipeline_1_exercise, _2_, _3_ and _table_ are the whole gate's, from jwaldrip/iyi run 46688594534 (job
 # 142790711274, ubuntu-24.04, the gate alone at ba793c6a5b): with the
 # compile_native root, section 6's --keep-going table build is its largest
 # process, 5,555 MB resident (5,736 MB working set on windows-2025). Without
@@ -128,6 +128,8 @@ selfhost_normalizer_exercise 7146
 selfhost_parser_exercise 1354
 selfhost_pipeline_1_exercise 5555
 selfhost_pipeline_2_exercise 5555
+selfhost_pipeline_3_exercise 5555
+selfhost_pipeline_table_exercise 5555
 selfhost_platform_exercise 5095
 selfhost_prelude_exercise 2817
 selfhost_prelude_whole_exercise 2798

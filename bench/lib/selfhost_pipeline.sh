@@ -30,11 +30,19 @@
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch
 # that changes nothing.
 #
-# The gate is two gates in CI, bench/selfhost_pipeline_1_exercise.sh and bench/selfhost_pipeline_2_exercise.sh,
-# which run this script with MUTATION_PART=1/2 and 2/2 (bench/lib/mutation.sh): each part runs every check but
-# the mutation proofs the other part's share holds, so a Linux shard no longer holds all of them, which took
-# 10,800 s of its 10,800 on a slow runner (run 49898366247, cancelled at the job limit). Run by itself the
-# script makes every proof, and is the one that raises the floors and the table.
+# The gate is four gates in CI. bench/selfhost_pipeline_1_exercise.sh, bench/selfhost_pipeline_2_exercise.sh and
+# bench/selfhost_pipeline_3_exercise.sh run this script with MUTATION_PART=1/3, 2/3 and 3/3 (bench/lib/mutation.sh)
+# and PIPELINE_TABLE=skip: each part runs every check but section 6's refusal table, and but the mutation proofs the
+# other parts' shares hold. bench/selfhost_pipeline_table_exercise.sh runs it with PIPELINE_TABLE=only: the tool is
+# built and section 6 alone is made (bench/lib/selfhost_pipeline_table.sh). Between the four, every proof and every
+# check is made at least once, and the table once. It was one gate, which took 10,800 s of its 10,800 on a slow Linux
+# runner (run 49898366247, cancelled at the job limit), then two parts that each made the table: part 2 of 2 did not
+# finish in train15's run 50556237174, at the 10,800 s of its Linux job (it took 6,683 s in run 50472858683) nor in
+# the 9,000 s of its Windows job (6,708 s before), and part 1 of 2 took 7,258 s on Linux and 7,636 s on Windows. The
+# table is most of what a part spends before its first proof: the compile_native root, built with --keep-going,
+# lowers every def the program reaches (49,760), and the two Windows parts of run 50472858683, with 115 and 188
+# proofs in 5,645 and 6,708 s, fit about 3,960 s the proofs do not account for. Run by itself the script makes every
+# check and proof, and is the one that raises the floors and the table.
 #
 #   bash bench/lib/selfhost_pipeline.sh
 set -u
@@ -81,6 +89,14 @@ COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 LOADER_SRC="$REPO/src/compiler/loader.iyi"
 WORKING_DIR_SRC="$REPO/src/compiler/foundation/working_dir.iyi"
 ROOTS="samples/iyi/hello.iyi src/compiler/tools/parse.iyi src/compiler/tools/compile_native.iyi"
+# PIPELINE_TABLE: "all" (the default) makes every check, as run by itself; "skip" leaves out section 6's refusal table,
+# which bench/selfhost_pipeline_1_exercise.sh to _3_ do; "only" builds the tool and makes section 6 alone, which is
+# bench/selfhost_pipeline_table_exercise.sh.
+PIPELINE_TABLE="${PIPELINE_TABLE:-all}"
+case "$PIPELINE_TABLE" in
+  all|skip|only) ;;
+  *) echo "bench/lib/selfhost_pipeline.sh: PIPELINE_TABLE=$PIPELINE_TABLE: want all, skip or only" >&2; exit 2 ;;
+esac
 
 # The compile_native root is the compiler's own tool. Built from source as section 3 builds it (--pipeline typed
 # --prelude --probe-phase, for darwin), it reaches link; measured on 2026-12-01 (peak RSS, wall time):
@@ -107,6 +123,15 @@ esac
 SKIP_COMPILE_NATIVE=0
 [ "$HOST_GB" -lt "$ROOT_MIN_GB" ] && SKIP_COMPILE_NATIVE=1
 COMPILE_NATIVE_ROOT="src/compiler/tools/compile_native.iyi"
+
+# Whether this host owns the floor row named by $1 (section 4 explains the rows; section 6 needs it to write the table floor).
+row_is_ours() {
+  case "$1" in
+    *@"$HOST_ID") return 0 ;;
+    *@*) return 1 ;;
+    *) [ "$HOST_ID" = darwin-arm64 ] ;;
+  esac
+}
 
 rank() {
   case "$1" in
@@ -222,6 +247,18 @@ if grep -qi llvm "$WORK/dependencies.log"; then
   exit 1
 fi
 echo "  the tool builds and links no LLVM"
+
+if [ "$PIPELINE_TABLE" = only ]; then
+  echo
+  . "$REPO/bench/lib/selfhost_pipeline_table.sh"
+  echo
+  if [ "$status" -eq 0 ]; then
+    echo "== ALL CHECKS PASSED"
+  else
+    echo "== SOME CHECKS FAILED"
+  fi
+  exit "$status"
+fi
 
 echo
 echo "== 2. Each fixture: the typed pipeline against the hosted executable"
@@ -531,13 +568,6 @@ echo "== 4. The floor: no phase falls"
 # rows it runs the program for: it holds them as they are written and is the only one that writes them. Every
 # other host builds a plain row's program for darwin as far as the link and holds the row to that, without writing
 # it: what it measured is how far a cross-build goes, not what the program does on darwin.
-row_is_ours() {
-  case "$1" in
-    *@"$HOST_ID") return 0 ;;
-    *@*) return 1 ;;
-    *) [ "$HOST_ID" = darwin-arm64 ] ;;
-  esac
-}
 # other_rows FLOOR: the rows of FLOOR that are not this host's, each as it is written.
 other_rows() {
   local line
@@ -698,135 +728,10 @@ if [ "$own_failed" -gt 0 ] || { [ "$CAN_RUN_OWN" -eq 1 ] && [ "$own_run_equal_co
 fi
 
 echo
-echo "== 6. The refusal table: src/compiler/PIPELINE.md and its floor (SPEC 2.1, S3)"
-TFLOOR="$REPO/bench/selfhost_pipeline_table.floor"
-PIPE_MD="$REPO/src/compiler/PIPELINE.md"
-# The count a table summary line carries under a key (defs-reached, defs-typed-clean), or nothing.
-table_value() {
-  awk -v n="$1" -v key="$2" '$1 == "table:" && $2 == n { for (i = 3; i <= NF; i++) if (index($i, key "=") == 1) { sub(key "=", "", $i); print $i } }' "$WORK/table.lines"
-}
-: > "$WORK/table.lines"
-table_ok=1
-for root in $ROOTS; do
-  if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$root" = "$COMPILE_NATIVE_ROOT" ]; then
-    echo "  SKIPPED by host: $root needs $ROOT_MIN_GB GB, this host has $HOST_GB GB"
-    continue
-  fi
-  name="$(basename "$root" .iyi)"
-  "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$WORK_NATIVE/$name.table$EXE" --pipeline typed --prelude --probe-phase --keep-going > "$WORK/$name.table.probe" 2> "$WORK/$name.table.err"
-  table_rc=$?
-  if grep -q 'BUG:' "$WORK/$name.table.probe" "$WORK/$name.table.err" ||
-     { [ "$table_rc" -eq 0 ] && [ ! -f "$WORK/$name.table$EXE" ]; } ||
-     { [ "$table_rc" -eq 1 ] && { [ -e "$WORK/$name.table$EXE" ] || ! grep -q '^iyi-compile-native: ' "$WORK/$name.table.err"; }; } ||
-     { [ "$table_rc" -ne 0 ] && [ "$table_rc" -ne 1 ]; }; then
-    echo "  $root: invalid table probe (exit $table_rc)"
-    cat "$WORK/$name.table.probe" "$WORK/$name.table.err"
-    table_ok=0
-  fi
-  for sidecar in names refusals; do [ ! -f "$WORK/$name.table$EXE.$sidecar" ] || cp "$WORK/$name.table$EXE.$sidecar" "$ARTIFACT_DIR/"; done
-  if [ -f "$WORK/$name.table$EXE.refusals" ]; then
-    awk -F '\t' -v name="$name" '
-      ($1 == "body" || $1 == "lowering") {
-        rows++
-        if ($2 == "top level") { root++; owners[$3]++ } else { defs[$2] = 1 }
-      }
-      END {
-        for (d in defs) ndefs++
-        printf "  %s keep-going: %d rows in %d defs, %d root sites\n", name, rows, ndefs, root
-        for (owner in owners) printf "    root owner=%s sites=%d\n", owner, owners[owner]
-      }' "$WORK/$name.table$EXE.refusals"
-  fi
-  awk '/^table:/' "$WORK/$name.table.probe" | sed "s#$REPO_NATIVE/##g" >> "$WORK/table.lines"
-  if [ -z "$(table_value "$name" defs-reached)" ]; then
-    echo "  $root: no table summary line (see $WORK/$name.table.probe)"
-    table_ok=0
-  fi
-done
-if [ "$SKIP_COMPILE_NATIVE" -eq 1 ]; then
-  echo "  SKIPPED PIPELINE.md comparison and update: its table requires the full root run"
-fi
-if [ "$table_ok" -eq 1 ]; then
-  if [ "$SKIP_COMPILE_NATIVE" -eq 1 ]; then
-    :
-  elif ! awk '/<!-- table:begin/ { b++ } END { exit b != 1 }' "$PIPE_MD"; then
-    echo "  FAIL: src/compiler/PIPELINE.md has no single table block (markers missing)"
-    status=1
-  else
-    {
-      echo "<!-- table:begin: generated by bench/lib/selfhost_pipeline.sh; do not edit by hand -->"
-      echo '```text'
-      awk '{ print }' "$WORK/table.lines"
-      echo '```'
-      echo "<!-- table:end -->"
-    } > "$WORK/block.md"
-    awk -v blk="$WORK/block.md" '
-      /<!-- table:begin/ { while ((getline line < blk) > 0) print line; close(blk); skip = 1; next }
-      /<!-- table:end -->/ { skip = 0; next }
-      !skip { print }' "$PIPE_MD" > "$WORK/PIPELINE.new"
-    if cmp -s "$WORK/PIPELINE.new" "$PIPE_MD"; then
-      echo "  PIPELINE.md is current"
-    elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ] && row_is_ours plain; then
-      cp "$WORK/PIPELINE.new" "$PIPE_MD"
-      echo "  PIPELINE.md written"
-    else
-      echo "  FAIL: src/compiler/PIPELINE.md is stale (SELFHOST_PIPELINE_RAISE=1 on macOS arm64 regenerates it)"
-      status=1
-    fi
-  fi
-  # The table's rows are plain ones: the roots are built for darwin, so darwin writes them and every other host
-  # holds them without writing.
-  if [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ] && ! row_is_ours plain; then
-    echo "  table floor left as it is: its rows are darwin's"
-  elif [ "${SELFHOST_PIPELINE_RAISE:-0}" = "1" ]; then
-    : > "$TFLOOR.new"
-    echo "# selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/lib/selfhost_pipeline.sh." >> "$TFLOOR.new"
-    for root in $ROOTS; do
-      if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$root" = "$COMPILE_NATIVE_ROOT" ]; then
-        awk '$1 == "compile_native" {print}' "$TFLOOR" >> "$TFLOOR.new"
-        continue
-      fi
-      name="$(basename "$root" .iyi)"
-      r="$(table_value "$name" defs-reached)"
-      c="$(table_value "$name" defs-typed-clean)"
-      l="$(table_value "$name" defs-lowered-clean)"
-      p="$(table_value "$name" defs-probed)"
-      pr="$(awk -v n="$name" '$1 == n { print $2 }' "$TFLOOR" 2>/dev/null)"
-      pc="$(awk -v n="$name" '$1 == n { print $3 }' "$TFLOOR" 2>/dev/null)"
-      pl="$(awk -v n="$name" '$1 == n { print $4 }' "$TFLOOR" 2>/dev/null)"
-      pp="$(awk -v n="$name" '$1 == n { print $5 }' "$TFLOOR" 2>/dev/null)"
-      [ "${pr:-0}" -gt "$r" ] && r="$pr"
-      [ "${pc:-0}" -gt "$c" ] && c="$pc"
-      [ "${pl:-0}" -gt "${l:-0}" ] && l="$pl"
-      [ "${pp:-0}" -gt "${p:-0}" ] && p="$pp"
-      echo "$name $r $c ${l:-0} ${p:-0}" >> "$TFLOOR.new"
-    done
-    mv "$TFLOOR.new" "$TFLOOR"
-    echo "  table floor written"
-  fi
-  tbad=0
-  while read -r name fr fc fl fp; do
-    case "$name" in ""|\#*) continue ;; esac
-    if [ "$SKIP_COMPILE_NATIVE" -eq 1 ] && [ "$name" = compile_native ]; then continue; fi
-    gr="$(table_value "$name" defs-reached)"
-    gc="$(table_value "$name" defs-typed-clean)"
-    gl="$(table_value "$name" defs-lowered-clean)"
-    gp="$(table_value "$name" defs-probed)"
-    if [ "${gr:-0}" -lt "$fr" ] || [ "${gc:-0}" -lt "$fc" ] || [ "${gl:-0}" -lt "${fl:-0}" ] || [ "${gp:-0}" -lt "${fp:-0}" ]; then
-      echo "  $name: table count FALLS below the floor (reached ${gr:-none} < $fr, clean ${gc:-none} < $fc, lowered ${gl:-none} < ${fl:-0} or probed ${gp:-none} < ${fp:-0})"
-      tbad=$((tbad + 1))
-    elif [ "${gl:-0}" -gt "${gp:-0}" ]; then
-      echo "  $name: more defs lowered clean (${gl:-none}) than probed (${gp:-none})"
-      tbad=$((tbad + 1))
-    fi
-  done < "$TFLOOR"
-  if [ "$tbad" -gt 0 ]; then
-    status=1
-  else
-    echo "  table counts are at or above the floor"
-  fi
+if [ "$PIPELINE_TABLE" = skip ]; then
+  echo "== 6. The refusal table: made by bench/selfhost_pipeline_table_exercise.sh, not by this part"
 else
-  echo "  FAIL: a root printed no table summary"
-  status=1
+  . "$REPO/bench/lib/selfhost_pipeline_table.sh"
 fi
 echo
 echo "== 4b. Imported unit class-variable array"

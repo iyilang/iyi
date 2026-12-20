@@ -30,11 +30,11 @@
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch
 # that changes nothing.
 #
-# The gate is six gates in CI. bench/selfhost_pipeline_1_exercise.sh to bench/selfhost_pipeline_5_exercise.sh run
-# this script with MUTATION_PART=1/5 to 5/5 (bench/lib/mutation.sh) and PIPELINE_TABLE=skip: each part runs every
+# The gate is seven gates in CI. bench/selfhost_pipeline_1_exercise.sh to bench/selfhost_pipeline_6_exercise.sh run
+# this script with MUTATION_PART=1/6 to 6/6 (bench/lib/mutation.sh) and PIPELINE_TABLE=skip: each part runs every
 # check but section 6's refusal table, and but the mutation proofs the other parts' shares hold.
 # bench/selfhost_pipeline_table_exercise.sh runs it with PIPELINE_TABLE=only: the tool is built and section 6 alone is
-# made (bench/lib/selfhost_pipeline_table.sh). Between the six, every proof and every check is made at least once,
+# made (bench/lib/selfhost_pipeline_table.sh). Between the seven, every proof and every check is made at least once,
 # and the table once. It was one gate, which took 10,800 s of its 10,800 on a slow Linux runner (run 49898366247,
 # cancelled at the job limit), then two parts, then three parts and the table. Run 50583358814 measured those: the
 # table gate took 644 s on Linux and 417 s on Windows, so the proofs are the cost, and the thirds were not even:
@@ -57,6 +57,14 @@ export IYI_PATH="$REPO_NATIVE/src"
 . "$REPO/bench/floor_base.sh" || exit 1
 IYI="$REPO/bin/iyi"
 . "$REPO/bench/lib/mutation.sh"
+# The six parts' deal of the proofs (bench/lib/mutation.sh MUTATION_DEAL): the checksums modulo 50, which part holds each.
+# By checksum modulo 5 alone, as five parts, the parts took in run 50611946162 3,489 to 6,799 s on Linux (part 4 the
+# longest) and 3,195 to 5,631 s on Windows (part 1 did not finish in its shard), so some checksums of each part, and
+# one more of part 5, make a sixth part, and six move between the five: one of part 4 to part 1, two to part 2, and
+# one each of parts 1, 2 and 3 to part 5.
+case "${MUTATION_PART:-}" in
+  */6) MUTATION_DEAL="6 6 6 6 6 1 2 3 4 6 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 2 5 1 2 3 2 5 5 5 5 1 5" ;;
+esac
 . "$REPO/bench/lib/pipeline_report.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline.XXXXXX")" || exit 1
 ARTIFACT_DIR="${PIPELINE_ARTIFACT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline-artifacts.XXXXXX")}"

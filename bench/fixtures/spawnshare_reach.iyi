@@ -1318,8 +1318,8 @@ group do |g|
   g.spawn { arg_whole.n }         # hosted: stays; site: arg_whole
   g.spawn { def_name.x }          # hosted: stays; gap: macro method 'TypeNode#methods' is not ported; site: def_name
   g.spawn { quoted_id.n }         # hosted: stays; site: quoted_id
-  g.spawn { noted.n }             # hosted: stays; gap: undefined constant Note; site: annotation_read
-  g.spawn { noted_for.n }         # hosted: stays; gap: undefined constant Note
+  g.spawn { noted.n }             # hosted: stays; site: annotation_read
+  g.spawn { noted_for.n }         # hosted: stays
   g.spawn { cut.n }               # hosted: stays; gap: macro method 'TypeNode#constant' is not ported; site: cut_splice
   g.spawn { rebound.n }           # hosted: stays; gap: macro method 'TypeNode#constants' is not ported; site: rebound
   g.spawn { names.n }             # hosted: parallel; site: names_args

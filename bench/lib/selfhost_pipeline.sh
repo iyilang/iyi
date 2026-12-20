@@ -8185,7 +8185,7 @@ echo "  an imported module runs after the modules the files it requires import, 
 if init_edge_hosted && init_edge_check; then
   echo "    unmutated: pass"
   prove_mutation "a module's ordering edges leave out the imports of the files it requires" "$LOADER_SRC" \
-    '        group.each { |member| deps.concat(member.user_imports) }' \
+    '        group.each { |member| deps.concat(member.edge_imports) }' \
     '        group.each { |member| deps.concat([] of String) }' -- init_edge_check || status=1
 else
   echo "    unmutated: FAIL (the initialiser order cannot prove anything)"

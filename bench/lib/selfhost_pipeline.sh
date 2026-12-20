@@ -7706,6 +7706,67 @@ prove_mutation "a while loop drops the refusals of the passes it discards" "$REP
   '        earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }' \
   '        nil' -- loop_refusal_mutation_check || status=1
 
+echo "== 4n. A name in a body is looked up through the ancestors around it"
+# Hosted looks a type name up in Type#lookup_path_item: the type's own types, its own name, its ancestors (each through its
+# own), then the same at each namespace around it, outward (path_lookup.cr 118-176). The port took a namespace's own types
+# only, so `Marker` in `class Base < Up; class Slot` bound the top-level Marker where hosted binds `Up::Marker` (and a
+# parent's parent was not searched). A module a type includes again keeps its place among the ancestors (types.cr
+# ModuleType#include). A generic instance among the ancestors answers with its generic's types, for a body and for a type
+# restriction. pipeline_lookup_ancestors prints each lookup's answer, which hosted runs. A generic class written as a
+# superclass with no type arguments is refused (pipeline_bare_generic_superclass_broken). Each mutation puts one rule back.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_lookup_ancestors; then
+    echo "  pipeline_lookup_ancestors runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_lookup_ancestors.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_lookup_ancestors does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "the ancestors of the namespaces around a type are not searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        match = ns.lookup_type(first_name) || lookup_path_item_in_parents(ns, first_name)' \
+    '        match = ns.lookup_type(first_name)' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "the ancestors of the type itself are not searched for a first name" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      t = lookup_path_item_in_parents(current_type, first_name)' \
+    '      t = nil' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "an ancestor's own ancestors are not searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        if match = lookup_path_item_in_parents(scope, name, memo)' \
+    '        if false && (match = lookup_path_item_in_parents(scope, name, memo))' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a module included again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' \
+    '      nil' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a generic module's instance included again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '            if other != index && parents[other].object_id == resolved.object_id' \
+    '            if false && other != index && parents[other].object_id == resolved.object_id' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a generic instance's types are not found among the ancestors of a body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \
+    $'      holder = parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a generic instance's types are not found among the ancestors of a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
+    $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' \
+    $'      holder = parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+fi
+bare_generic="generic type arguments must be specified when inheriting Box(T)"
+if "$IYI" build -o "$WORK_NATIVE/pipeline_bare_generic_superclass_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_bare_generic_superclass_broken.iyi" > "$WORK/pipeline_bare_generic_superclass_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$bare_generic" "$WORK/pipeline_bare_generic_superclass_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_bare_generic_superclass_broken with '$bare_generic'"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_bare_generic_superclass_broken "$bare_generic"; then
+  echo "  pipeline_bare_generic_superclass_broken refused by hosted and native: $bare_generic"
+else
+  echo "  FAIL: the port did not refuse pipeline_bare_generic_superclass_broken with '$bare_generic'"
+  status=1
+fi
+prove_mutation "a generic class with no type arguments is a superclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if superclass.is_a?(GenericClassType)' \
+  '        if false && superclass.is_a?(GenericClassType)' -- \
+  after_typing_mutation_check pipeline_bare_generic_superclass_broken "$bare_generic" || status=1
+
 echo
 if [ "$status" -eq 0 ]; then
   echo "== ALL CHECKS PASSED"

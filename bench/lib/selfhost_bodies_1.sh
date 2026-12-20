@@ -758,6 +758,9 @@ body_prove prove_mutation "a cast no filtering of the object by its target allow
 body_prove prove_mutation "a cast of a local a loop assigns is not judged with the type before the loop's assignments" "$MAIN_VISITOR" \
   "    message = nil if message && loop_assigned_object?(node)" \
   "    nil" -- dead_untyped_literals_at_expected bodies_cast_loop_widened || status=1
+body_prove prove_mutation "a class variable assigned in a branch or block of a body keeps the last value it ran with" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'  def initializer_here? : Bool\n    @outside_def\n  end' \
+  $'  def initializer_here? : Bool\n    @outside_def && @initializer_nest == 0\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nested_runs || status=1
 body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
   "      @inert_depth = owner.inert_depth" \
   "      nil" -- dead_refusal_at_expected || status=1

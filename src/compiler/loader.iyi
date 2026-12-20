@@ -306,7 +306,7 @@ pub class Loader
   property spellings : Hash(String, String)
   # Each file's module path as its first `import` wrote it (ModuleInfo#rank_path), by loaded name.
   property import_paths : Hash(String, String)
-  # Each file's name as the first `import` of it resolved it (IyiPath#last_raw), by loaded name.
+  # Each file's name as the first `import` of it resolved it (IyiPath#import_raw), by loaded name.
   property first_raw : Hash(String, String)
   # The working directory a relative name is joined to, read once by resolve.
   property working_dir : String?

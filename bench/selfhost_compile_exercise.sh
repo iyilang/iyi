@@ -120,6 +120,7 @@ FIXTURES=(
   "bench/fixtures/compile_declarations_ok.iyi"
   "bench/fixtures/compile_new_magic.iyi"
   "bench/fixtures/compile_generic_include.iyi"
+  "bench/fixtures/compile_ivar_guess_ok.iyi"
 )
 
 matched=0
@@ -551,6 +552,14 @@ refusal_parity "a variable of an included generic module no guess gives a type" 
 refusal_parity "enum reopened with a member" bench/fixtures/compile_enum_reopen.iyi --prelude=empty
 refusal_parity "enum reopened with members a macro writes" bench/fixtures/compile_enum_reopen_macro.iyi --prelude=empty
 refusal_parity "enum reopened with another base type" bench/fixtures/compile_enum_base.iyi --prelude=empty
+# 8d. An instance variable whose assignments no hosted guess reads: a block's parameter, a parameter with no type and no
+# default, a tuple of one, a proc literal with no return type, a block in an assignment's value, one value for two.
+refusal_parity "an instance variable assigned a block parameter" bench/fixtures/compile_ivar_block_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a block in an assignment's value" bench/fixtures/compile_ivar_block_value_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter with no type" bench/fixtures/compile_ivar_untyped_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a tuple of a parameter with no type" bench/fixtures/compile_ivar_tuple_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a proc literal with no return type" bench/fixtures/compile_ivar_proc_refused.iyi --prelude=empty
+refusal_parity "two instance variables assigned one value that is no tuple" bench/fixtures/compile_ivar_multi_refused.iyi
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -920,6 +929,33 @@ check_dynamic_declarations() {
   return 0
 }
 
+# An instance variable no hosted guess reads is refused, and one a default value, a written type, a block parameter's `-> Void` proc,
+# a tuple or a proc literal with its types written does give a guess to is built (compile_ivar_guess_ok is also in the parity set).
+check_ivar_guesses() {
+  local kind rc
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rc=0
+  rm -f "$WORK/ivg_ok$EXE"
+  port_compile "$WORK_NATIVE/ivg_ok$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_guess_ok.iyi" > "$WORK/ivg_ok.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -x "$WORK/ivg_ok$EXE" ]; then
+    set_why "compile_ivar_guess_ok is refused: $(port_message "$WORK/ivg_ok.log")"
+    return 1
+  fi
+  for kind in block_param block_value untyped_param tuple proc multi; do
+    rm -f "$WORK/ivg_$kind$EXE"
+    rc=0
+    port_compile "$WORK_NATIVE/ivg_$kind$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_${kind}_refused.iyi" > "$WORK/ivg_$kind.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/ivg_$kind$EXE" ] || [ "$(port_message "$WORK/ivg_$kind.log")" != "can't infer the type of instance variable '@v' of Svc" ]; then
+      set_why "compile_ivar_${kind}_refused is not refused with the hosted sentence"
+      return 1
+    fi
+  done
+  return 0
+}
+
 # The clean compiler must pass every check a mutation below relies on, or a
 # failure under mutation would be caught for the wrong reason.
 clean_must_pass() {
@@ -956,6 +992,7 @@ clean_must_pass "enum reopen with another base type refusal" check_refusal "$REP
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 clean_must_pass "declarations in a block are refused, those a body or an expansion holds are built" check_dynamic_declarations
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
+clean_must_pass "instance variables no guess reads are refused, the guessed ones are built" check_ivar_guesses
 
 if [ "$baseline_ok" -eq 1 ]; then
 
@@ -1417,6 +1454,54 @@ mutate_compiler_source "a class variable assigned in a block of a type body is i
   '    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)' \
   '    if false' \
   -- check_dynamic_declarations
+
+# Hosted guess_type(Var) and the literals around it (instance_vars.iyi hosted_guess_nil?).
+IVAR_SRC="$REPO/src/compiler/semantic/instance_vars.iyi"
+mutate_compiler_source "a parameter with no type and no default is guessed from" \
+  "$IVAR_SRC" \
+  '      return false if name == @block_arg_name' \
+  '      return false' \
+  -- check_ivar_guesses
+mutate_compiler_source "a parameter's default value gives no guess" \
+  "$IVAR_SRC" \
+  '        return hosted_guess_nil?(default, checking)' \
+  '        return true' \
+  -- check_ivar_guesses
+mutate_compiler_source "a block parameter gives no guess" \
+  "$IVAR_SRC" \
+  '      return false if name == @block_arg_name' \
+  '      return true if name == @block_arg_name' \
+  -- check_ivar_guesses
+mutate_compiler_source "a block in an assignment's value is read for assignments" \
+  "$IVAR_SRC" \
+  '    @value_depth == 0' \
+  '    true' \
+  -- check_ivar_guesses
+mutate_compiler_source "a tuple with an element that has no guess is guessed from" \
+  "$IVAR_SRC" \
+  '    literal.elements.any? { |element| hosted_guess_nil?(element, checking) }' \
+  '    false' \
+  -- check_ivar_guesses
+mutate_compiler_source "a proc literal with no return type is guessed from" \
+  "$IVAR_SRC" \
+  '      return literal.return_type.nil? || literal.args.any? { |arg| arg.restriction.nil? }' \
+  '      return false' \
+  -- check_ivar_guesses
+mutate_compiler_source "one value for two variables is guessed from" \
+  "$IVAR_SRC" \
+  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+    end
+    nil
+  end
+
+  def visit(node : Assign) : Bool' \
+  '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
+    end
+    nil
+  end
+
+  def visit(node : Assign) : Bool' \
+  -- check_ivar_guesses
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \

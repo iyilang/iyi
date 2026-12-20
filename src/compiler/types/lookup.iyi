@@ -123,20 +123,7 @@ pub class TypeLookup
       root = program
       curr = find_item(root, path.names[0], true, true)
     else
-      # Hosted path_lookup.cr:121-170: local types and parents precede the
-      # importing file's names, which in turn precede enclosing namespaces.
-      name = path.names[0]
-      curr = find_item(root, name, true, false)
-      if found = curr
-        curr = program.imported_over_shell(found, name)
-      else
-        curr = program.imported_type?(name)
-      end
-      if curr.nil?
-        if ns = root.namespace
-          curr = unit_loses_to_program(find_item(ns, name, false, true), name)
-        end
-      end
+      curr = find_first(root, path.names[0])
     end
     i = 1
     while i < path.names.size
@@ -156,6 +143,33 @@ pub class TypeLookup
       i = i + 1
     end
     curr
+  end
+
+  # The first item of a path, looked up as hosted does: at the scope, then at each namespace around it, the scope's own
+  # types, (the scope itself only) its own name, its ancestors, and the names its imports supply. A file's imports live
+  # in the scope that wrote them, the program or the unit module the file's header made, so the first of those the
+  # walk reaches answers for them (path_lookup.cr:118-176).
+  def find_first(root : ModuleType, name : String) : Type?
+    scope : ModuleType? = root
+    own = true
+    imports_open = true
+    while scope
+      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
+      found = find_item(scope, name, own, false)
+      if found
+        found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
+      elsif hosts && imports_open
+        imports_open = false
+        found = program.imported_type?(name)
+      end
+      if found
+        return own ? found : unit_loses_to_program(found, name)
+      end
+      imports_open = false if hosts
+      own = false
+      scope = scope.namespace
+    end
+    nil
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,

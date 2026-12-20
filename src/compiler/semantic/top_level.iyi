@@ -5395,43 +5395,44 @@ pub class SemanticProgram < NonGenericModuleType
     end
 
     first_name = path.names.first
-    t = current_type.lookup_type(first_name)
-    if t
-      t = imported_over_shell(t, first_name)
-    end
-    if t.nil? && current_type.name == first_name
-      t = current_type
-    end
-    if t.nil?
-      # Hosted Type#lookup_path walks the parents, each through its own parents, and a generic instance
-      # answers its type variables: inside `impl Container for Ints`, `Elem` is the impl's answer.
-      t = lookup_path_item_in_parents(current_type, first_name)
-    end
-    if t.nil?
-      t = imported_type?(first_name)
-    end
-    if t.nil?
-      ns = current_type.namespace
-      while ns
-        break if ns.is_a?(SemanticProgram)
-        # Hosted Type#lookup_path_item: a namespace's own types, then its ancestors', then its own namespace.
-        match = ns.lookup_type(first_name) || lookup_path_item_in_parents(ns, first_name)
-        if match
-          # iyi: a sibling unit module found by walking out loses to the program's type of the same name
-          # (hosted path_lookup.cr:177-187): inside `Compiler::Lower::Asm`, `Compiler` is the program's.
-          if match.is_a?(ModuleType) && match.as(ModuleType).iyi_unit
-            if top = lookup_type(first_name)
-              match = top
-            end
-          end
-          t = match
-          break
-        end
-        ns = ns.namespace
+    # Hosted Type#lookup_path_item (path_lookup.cr 118-176), the scope that is the type and then each namespace around
+    # it: the scope's own types, (the type itself only) its own name, its ancestors through their own, the names its
+    # imports supply, and then the scope's own namespace. The imports of a file live in the scope that wrote them,
+    # the program or the unit module the file's header made, so the first of those the walk reaches answers for them
+    # and a type, or an ancestor of one, between the type and that scope comes first.
+    t : Type? = nil
+    scope : ModuleType? = current_type
+    own = true
+    imports_open = true
+    while scope
+      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
+      found = scope.lookup_type(first_name)
+      if found
+        found = imported_over_shell(found, first_name) if own || (hosts && imports_open)
+      elsif own && !scope.is_a?(SemanticProgram) && scope.name == first_name
+        found = scope
+      else
+        # A generic instance answers its type variables: inside `impl Container for Ints`, `Elem` is the impl's answer.
+        found = lookup_path_item_in_parents(scope, first_name)
       end
-    end
-    if t.nil?
-      t = lookup_type(first_name)
+      if found.nil? && hosts && imports_open
+        imports_open = false
+        found = imported_type?(first_name)
+      end
+      if found
+        # iyi: a sibling unit module found by walking out loses to the program's type of the same name
+        # (hosted path_lookup.cr:177-187): inside `Compiler::Lower::Asm`, `Compiler` is the program's.
+        if !own && found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit
+          if top = lookup_type(first_name)
+            found = top
+          end
+        end
+        t = found
+        break
+      end
+      imports_open = false if hosts
+      own = false
+      scope = scope.namespace
     end
     if t.nil?
       return nil

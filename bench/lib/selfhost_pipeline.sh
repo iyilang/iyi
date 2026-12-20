@@ -1425,10 +1425,11 @@ prove_mutation "a cast of a number to another number type is lowered" "$REPO/src
   '  nil' -- \
   cast_impossible_mutation_check "pipeline_cast_impossible_broken:can't cast Int32 to Float64" || status=1
 prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil if @program.impossible_casts.empty?
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)' \
+  '    message = impossible_cast_message(node, @typeof_nest > 0)
+    message = nil if message && loop_assigned_object?(node)' \
   '    return nil
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)' -- \
+    message = impossible_cast_message(node, @typeof_nest > 0)
+    message = nil if message && loop_assigned_object?(node)' -- \
   cast_impossible_mutation_check "pipeline_cast_unread_block_broken:can't cast Int32 to String" || status=1
 # The other shapes of an assignment with no effect, each refused by both: a parameter, an instance and a class
 # variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.

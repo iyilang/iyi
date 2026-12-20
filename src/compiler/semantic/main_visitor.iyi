@@ -736,20 +736,6 @@ end
 # cannot be typed and goes on, so one unsupported construct costs its own nodes
 # and not the file. A node with no type is never printed as typed, so it never
 # counts as matched.
-# The first cast in a tree that the declarations of `impossible` name (MainVisitor#refuse_impossible_cast_in).
-class ImpossibleCastFinder < Visitor
-  getter found : Cast?
-
-  def initialize(@impossible : Hash(UInt64, String))
-    @found = nil
-  end
-
-  def visit(node : Cast) : Bool
-    @found = node if @found.nil? && @impossible.has_key?(node.object_id)
-    true
-  end
-end
-
 pub class MainVisitor < TypeNodeHost
   # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
   SETTLE_PASSES = 32
@@ -6747,7 +6733,6 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       type_block_inputs(blk, inputs)
-      refuse_impossible_cast_in(blk)
       return nil
     end
     named = @program.remove_alias(lookup_def_return(restriction, rec_type, target_def))
@@ -6758,24 +6743,11 @@ pub class MainVisitor < TypeNodeHost
     proc_type = named.as(ProcInstanceType)
     proc_type.arg_types.each { |input| inputs << input }
     type_block_inputs(blk, inputs)
-    refuse_impossible_cast_in(blk)
     if bt = type_of?(blk)
       output = proc_type.return_type
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{output.full_name}, not #{bt.full_name}")
       end
-    end
-    nil
-  end
-
-  # Hosted's cleanup refuses an impossible cast in a block no yield runs as in any other code (`foo { |a| a.as(String) }`
-  # over `Int32`); no lowering reaches that block, so the cast it typed is looked up here.
-  def refuse_impossible_cast_in(blk : Block) : Nil
-    return nil if @program.impossible_casts.empty?
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)
-    blk.body.accept(finder)
-    if found = finder.found
-      refuse(found.as(ASTNode), @program.impossible_casts[found.as(ASTNode).object_id])
     end
     nil
   end

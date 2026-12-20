@@ -1,0 +1,262 @@
+# A name written in a type's body is looked up as hosted's Type#lookup_path_item does: the type's own types, its own
+# name, its ancestors (each through its own ancestors), and then the same at the namespace around it, outward. The
+# ancestors of an enclosing namespace answer before the names the program has at its top level, and a module a type
+# includes again keeps its place among the ancestors (ModuleType#include).
+class Marker
+  def self.tag : String
+    "top"
+  end
+end
+
+class Other
+  def self.tag : String
+    "top"
+  end
+end
+
+class Up0
+  class Marker
+    def self.tag : String
+      "Up0"
+    end
+
+    def who : String
+      "Up0 instance"
+    end
+  end
+end
+
+class Up < Up0
+  class Other
+    def self.tag : String
+      "Up"
+    end
+  end
+end
+
+# A superclass's types and its superclass's, from a class nested in the subclass, and from the subclass itself.
+class Base < Up
+  def self.probe : String
+    "#{Marker.tag} #{Other.tag}"
+  end
+
+  # A type restriction is looked up as a body's name is: the top-level Marker has no `who`.
+  def self.take(x : Marker) : String
+    x.who
+  end
+
+  class Slot
+    def self.probe : String
+      "#{Marker.tag} #{Other.tag}"
+    end
+
+    class In
+      def self.probe : String
+        "#{Marker.tag} #{Other.tag} #{Array(Marker)} #{Base.take(Marker.new)}"
+      end
+    end
+  end
+end
+
+# The type's own types, then its ancestors, then the namespaces' own, ancestors and so on outward.
+class Own < Up
+  class Marker
+    def self.tag : String
+      "Own"
+    end
+  end
+
+  class Slot
+    def self.probe : String
+      "#{Marker.tag} #{Other.tag}"
+    end
+  end
+end
+
+# Modules: included in the namespace, included by the namespace's superclass, included by an included module.
+module M0
+  class Tag
+    def self.tag : String
+      "M0"
+    end
+  end
+end
+
+module M1
+  include M0
+
+  class Mod
+    def self.tag : String
+      "M1"
+    end
+  end
+end
+
+class IncludesM1
+  include M1
+
+  class Slot
+    def self.probe : String
+      "#{Tag.tag} #{Mod.tag}"
+    end
+  end
+end
+
+class SuperIncludes < IncludesM1
+  class Slot
+    class In
+      def self.probe : String
+        "#{Tag.tag} #{Mod.tag}"
+      end
+    end
+  end
+end
+
+# A module included again keeps its place, so the module included after it still answers first.
+module R1
+  class Pick
+    def self.tag : String
+      "R1"
+    end
+  end
+end
+
+module R2
+  class Pick
+    def self.tag : String
+      "R2"
+    end
+  end
+end
+
+class Reinclude
+  include R1
+  include R2
+  include R1
+
+  class Slot
+    def self.probe : String
+      Pick.tag
+    end
+  end
+end
+
+class Reopened
+  include R1
+  include R2
+end
+
+class Reopened
+  include R1
+
+  class Slot
+    def self.probe : String
+      Pick.tag
+    end
+  end
+end
+
+# A generic superclass's and a generic module's types and constants, found through the instance.
+class Box(T)
+  class Cell
+    def self.tag : String
+      "Box"
+    end
+
+    def who : String
+      "Box cell"
+    end
+  end
+
+  K = "Box"
+end
+
+module Gen(T)
+  class Thing
+    def self.tag : String
+      "Gen"
+    end
+  end
+
+  GK = "Gen"
+end
+
+class IntBox < Box(Int32)
+  include Gen(String)
+
+  def self.take(x : Cell) : String
+    x.who
+  end
+
+  class Slot
+    def self.probe : String
+      "#{Cell.tag} #{K} #{Thing.tag} #{GK} #{IntBox.take(Cell.new)}"
+    end
+  end
+end
+
+# A generic module included again is one instance: it keeps its place, the one included after it answers first.
+module GA(T)
+  class Pick
+    def self.tag : String
+      "GA"
+    end
+  end
+end
+
+module GB(T)
+  class Pick
+    def self.tag : String
+      "GB"
+    end
+  end
+end
+
+class GenRe
+  include GA(Int32)
+  include GB(Int32)
+  include GA(Int32)
+
+  class Slot
+    def self.probe : String
+      Pick.tag
+    end
+  end
+end
+
+# An ancestor of the type itself, two levels up; the namespace around it has no ancestors.
+class Deep
+  class Slot < Base
+    def self.probe : String
+      "#{Marker.tag}"
+    end
+  end
+end
+
+# A constant is found the same way.
+class Konst
+  KC = "Konst"
+end
+
+class UsesKonst < Konst
+  class Slot
+    class In
+      def self.probe : String
+        KC
+      end
+    end
+  end
+end
+
+puts Base.probe
+puts Base::Slot.probe
+puts Base::Slot::In.probe
+puts Own::Slot.probe
+puts IncludesM1::Slot.probe
+puts SuperIncludes::Slot::In.probe
+puts Reinclude::Slot.probe
+puts Reopened::Slot.probe
+puts IntBox::Slot.probe
+puts GenRe::Slot.probe
+puts Deep::Slot.probe
+puts UsesKonst::Slot::In.probe

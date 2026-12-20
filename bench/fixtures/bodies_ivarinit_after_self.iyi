@@ -1,0 +1,13 @@
+# `self` stored in a variable before the assignment: the object may be used before the variable is set.
+class Counter
+  def initialize
+    @me = self
+    @count = 1
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new.count

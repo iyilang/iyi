@@ -296,8 +296,8 @@ class Folded
     end
   end
 
-  def self.twice(&block : Int32 -> Int32) : Int32
-    block.call(1)
+  def self.twice
+    yield 1
   end
 
   def self.blocked(v : R) : Int32 forall R

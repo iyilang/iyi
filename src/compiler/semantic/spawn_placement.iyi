@@ -1549,6 +1549,9 @@ class SpawnWitnessWalk
   @frames : Array(ClosureFrame)
   # Inside a branch hosted cleanup folded away and left untransformed: what it holds is kept as written.
   @untransformed : Bool = false
+  # Depth of blocks written in a folded branch that nobody typed (no frame) and the parameters they declare.
+  @as_written : Int32 = 0
+  @shadowed : Array(String) = [] of String
   @typeof_depth : Int32 = 0
 
   def initialize(@visitor : MainVisitor, @facts : ClosureFacts, @proc_frame : ClosureFrame, @in_def : Def?, @self_type : Type?)
@@ -1586,7 +1589,8 @@ class SpawnWitnessWalk
     unavailable(description) unless @untransformed
   end
 
-  def walk_block(block : Block) : Nil
+  # inlined: the call's operands are all typed, so hosted's typer met the block (see walk_as_written).
+  def walk_block(block : Block, inlined : Bool) : Nil
     literal = block.fun_literal
     if literal.is_a?(ProcLiteral)
       proc_def = literal.as(ProcLiteral).def
@@ -1596,7 +1600,7 @@ class SpawnWitnessWalk
         walk(proc_def.body)
         @frames.pop
       else
-        walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, "missing proc frame")
+        walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, inlined, "missing proc frame")
       end
     elsif frame = @facts.frame?(block)
       declared_as_written(block.args.map { |arg| arg.name }) unless @visitor.type_of?(block.body)
@@ -1604,21 +1608,25 @@ class SpawnWitnessWalk
       walk(block.body)
       @frames.pop
     else
-      walk_as_written(block.body, block.args.map { |arg| arg.name }, "missing block frame")
+      walk_as_written(block.body, block.args.map { |arg| arg.name }, inlined, "missing block frame")
     end
   end
 
-  # A block or proc nobody typed, in a branch hosted left as written: its body is walked as written. Its parameters are
-  # no locals of its own to hosted's walk, which lists variables by name from the def's table and meets each parameter as
-  # a Var: one named like a closured local of the enclosing code is that local, used or not. Anywhere else a block with
-  # no frame is not known.
-  def walk_as_written(body : ASTNode, params : Array(String), description : String) : Nil
+  # A block or proc nobody typed (a def that only yields has no signature to type it by), in a branch hosted left as
+  # written: its body is walked as written, a name it reads is a closured read (hosted's typer inlined the yield and met it
+  # before the first untyped node), its parameters its own - though hosted still meets each by name (declared_as_written).
+  # Anywhere else a block with no frame is not known.
+  def walk_as_written(body : ASTNode, params : Array(String), inlined : Bool, description : String) : Nil
     unless @untransformed
       unavailable(description)
       return
     end
     declared_as_written(params)
+    params.each { |name| @shadowed << name }
+    @as_written += 1 if inlined
     walk(body)
+    @as_written -= 1 if inlined
+    params.size.times { @shadowed.pop }
   end
 
   # The parameters hosted's walks meet as Vars when the block's body was never typed (see walk_as_written).
@@ -1643,9 +1651,12 @@ class SpawnWitnessWalk
     @frames.each do |frame|
       return if frame.local?(node.name)
     end
+    return if @shadowed.includes?(node.name)
     if parent = @proc_frame.parent
       if binding = parent.resolve?(node.name)
-        return unless binding.captured
+        # A block nobody typed has no closure fact of its own: hosted's typer met what it reads before the first untyped
+        # node (the yield inlined it), so a read in it is a closured read.
+        return unless binding.captured || @as_written > 0
         if known = @captures.find { |capture| capture.name == node.name }
           known.typeof_only = false if @typeof_depth == 0
           return
@@ -1708,16 +1719,20 @@ class SpawnWitnessWalk
     end
     # Hosted replaces a call with an untyped operand before it can retain any
     # reference inside the call. Check all written operands before using one.
+    # Its block was never typed then: the operands' typed children are walked, and the block by the closure facts alone.
+    operands_untyped = false
     if obj = node.obj
       unless @visitor.type_of?(obj)
         untyped("untyped call receiver")
         return unless @untransformed
+        operands_untyped = true
       end
     end
     node.args.each do |arg|
       unless @visitor.type_of?(arg)
         untyped("untyped call argument")
         return unless @untransformed
+        operands_untyped = true
       end
     end
     if named = node.named_args
@@ -1725,6 +1740,7 @@ class SpawnWitnessWalk
         unless @visitor.type_of?(arg.value)
           untyped("untyped named argument")
           return unless @untransformed
+          operands_untyped = true
         end
       end
     end
@@ -1733,6 +1749,7 @@ class SpawnWitnessWalk
         unless @visitor.type_of?(arg)
           untyped("untyped expanded argument")
           return unless @untransformed
+          operands_untyped = true
         end
       end
     end
@@ -1761,7 +1778,7 @@ class SpawnWitnessWalk
     targets = @visitor.dispatch_targets?(node)
     return unless @untransformed || @visitor.target_def?(node) || (targets && !targets.empty?) || @visitor.lib_call_target?(node)
     if block = node.block
-      walk_block(block)
+      walk_block(block, !operands_untyped)
     end
   end
 
@@ -1888,7 +1905,7 @@ class SpawnWitnessWalk
         walk(proc_def.body)
         @frames.pop
       else
-        walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, "missing proc frame")
+        walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, true, "missing proc frame")
       end
     elsif node.is_a?(Cast)
       walk(node.as(Cast).obj)

@@ -7807,6 +7807,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \
     $'      scope = nil\n    end\n    return nil unless scope.is_a?(ModuleType)' -- \
     closure_run_refusal_check pipeline_decl_path_macro_site || status=1
+  prove_mutation "the wrapper the compiler makes of an enum under a prefix names a type where it is typed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if path.names.size == 1 && path.names[0].includes?("::")' \
+    '    if false && path.names.size == 1 && path.names[0].includes?("::")' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a type variable of a generic parent is no name to a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'        if written && index\n          if solved = generic_parent_argument(scope, written, index)\n            return solved\n          end\n        end\n        next' \
     '        next' -- \

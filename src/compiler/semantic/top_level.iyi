@@ -5163,6 +5163,10 @@ pub class SemanticProgram < NonGenericModuleType
   def declared_type_of?(path : Path, current_type : ModuleType) : ModuleType?
     base : Type = path.global ? self : current_type
     scope : Type? = base
+    # The wrapper the compiler makes of an enum writes its name as one name, `Cont::X`.
+    if path.names.size == 1 && path.names[0].includes?("::")
+      return declared_type_of?(Path.new(path.names[0].split("::"), path.global), current_type)
+    end
     if path.names.size > 1
       prefix = Path.new(path.names[0, path.names.size - 1], path.global)
       scope = lookup_type_def_path(prefix, base)

@@ -192,6 +192,15 @@ class IntBox2 < Box(Int32)
   end
 end
 
+# An enum is declared under a prefix too.
+class EnumHost
+end
+
+enum EnumHost::Kind
+  A
+  B
+end
+
 # The declaration's body is typed in the type its prefix found, whatever the types the current type has
 # declared since: Late is Base2::Inner's, and Derived2's own Inner comes after.
 class Base2
@@ -231,3 +240,4 @@ puts IntBox::Slot::Item.where
 puts IntBox2.typed(Box::Slot.new)
 puts Base2::Inner::Late.to_s
 puts Derived2::Inner.own
+puts EnumHost::Kind::B.value

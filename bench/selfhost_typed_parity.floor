@@ -230,7 +230,7 @@ src/compiler/semantic/new.iyi 37
 src/compiler/semantic/normalizer.iyi 96
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 82
-src/compiler/semantic/share.iyi 73
+src/compiler/semantic/share.iyi 71
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 295
 src/compiler/semantic/top_level.iyi 1158

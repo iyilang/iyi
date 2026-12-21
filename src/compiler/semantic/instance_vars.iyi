@@ -1730,8 +1730,11 @@ def collect_module_candidates(type : ModuleType, owners : OwnerTable, pending_by
       end
     end
     if module_guesses = owner_for(owners, module_type)
+      # A generic module declares its guesses itself (declare_guessed) and the class reads that declaration, whose type
+      # may name the module's parameters: only the name is taken from it.
+      generic_module = module_type.is_a?(GenericModuleType)
       module_guesses.guesses.each do |name, guess|
-        candidates[name] = guess.type unless candidates.has_key?(name)
+        candidates[name] = generic_module ? nil : guess.type unless candidates.has_key?(name)
       end
       module_guesses.ivar_unsure.each { |name| unsure << name unless unsure.includes?(name) }
       module_guesses.ivar_unguessed.each { |name| unsure << name unless unsure.includes?(name) }

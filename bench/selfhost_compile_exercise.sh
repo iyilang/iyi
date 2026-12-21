@@ -1398,7 +1398,7 @@ mutate_compiler_source "a generic class looks its new up in its ancestors" \
   "$REPO/src/compiler/semantic/method_lookup.iyi" \
   '    return false if instance.is_a?(GenericClassType) || generic_class_instance_ancestor?(instance.as(ModuleType).parents)' \
   '    return false if false' \
-  -- check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 
 # A class takes the `initialize` of the first ancestor that has one, so a variable only another included module's
 # initialize assigns (or a method of it) is nil in the class: the class holds its own nilable copy of the module's

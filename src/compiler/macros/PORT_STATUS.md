@@ -20,7 +20,7 @@ variables and their scope, `@type`, `@top_level`, `@def`, `env`, `flag?`,
 `host_flag?` (always the host's set), `raise` (message and location), undefined
 macro variables and methods, `skip_file`, `puts`, `print`, and `debug(format: false)`.
 `yield` is written as `begin ... end`, as the hosted compiler writes it. Refused:
-`system` and the backtick with hosted's sentence, and `run` by name.
+`system` and the backtick with hosted's sentence.
 
 ## File methods and the package
 
@@ -90,7 +90,7 @@ way hosted's `Iyi.unverbatim` does.
 | 1 | `*` | NumberLiteral, StringLiteral | named |
 | 1 | `ancestors` | TypeNode | not yet |
 | 1 | `bytesize` | StringLiteral | named |
-| 1 | `filename` | ASTNode | not yet |
+| 1 | `filename` | ASTNode | named |
 | 1 | `methods` | TypeNode | not yet |
 | 1 | `of` | ArrayLiteral | not yet |
 | 1 | `tr` | StringLiteral | not yet |
@@ -216,7 +216,7 @@ way hosted's `Iyi.unverbatim` does.
 | 0 | `restriction` | Arg | not yet |
 | 0 | `return_type` | Def, FunDef, ProcLiteral | named |
 | 0 | `right` | BinaryOp | not yet |
-| 0 | `run` | MacroInterpreter | refused |
+| 0 | `run` | MacroInterpreter | named |
 | 0 | `scan` | StringLiteral | not yet |
 | 0 | `scope` | Yield | not yet |
 | 0 | `skip_file` | MacroInterpreter | named |
@@ -288,23 +288,41 @@ Annotation and Macro accessors (`args`, `name`, `type`, `var`, `exp`,
   re-prints unchanged.
 - `debug` with formatting (the default) is refused: the hosted compiler formats the
   expansion with its formatter, which the port does not have.
-- `p`, `pp`, `p!`, `pp!`, `parse_type`, `compare_versions`, `warning` and `@caller`
+- `p`, `pp`, `p!`, `pp!`, `parse_type`, `compare_versions` and `warning`
   are not ported. Each falls under the first divergence above. The hosted compiler
   on this base does not answer `ecr_process` or `ecr_process_string`.
 - With no confinement context, `read_file`, `read_file?`, `file_exists?` and `env`
   are refused. Hosted resolves the package from the macro's own file when there is
   no program context, so this is the one divergence in the file methods, and the
   gate keeps it by design.
-- `system` and the backtick are refused with hosted's sentence. `run` is refused by
-  name (`is refused`).
+- `system` and the backtick are refused with hosted's sentence.
+- `run` (`macros/runner.iyi`): the first argument is looked for as hosted looks for it (beside the file the macro is
+  written in, or down `IYI_PATH`; an absolute name gets `.cr` added, as hosted's does), must lie inside the macro's
+  package, is built by the compiler's own entry run as a child process (the compile_native tool or `iyi build`, with
+  `--release` and the iyi prelude, as hosted builds it), and is started with the other arguments' texts and
+  `IYI_RUN_INPUTS` set. What it prints is the value; a status other than 0 is hosted's `Error executing run (exit code:
+  N): COMMAND` with each stream indented. A program that declared its inputs is not run again for the same arguments
+  while they read the same; one that declared none is run each time, and the loader's and the semantic pass's
+  expansions of one site are one run. Built programs are kept under the compiler's cache directory
+  (`IYI_CACHE_DIR`, `XDG_CACHE_HOME`, `~/.cache/iyi`) as `macro_run-port-KEY`, valid while the compiler, its arguments,
+  the search path and every file the build loaded (and the source files beside them) read the same. `@caller` and
+  `filename` are answered, and the textual `#<loc:...>` pragmas a program writes are taken out of its output and made
+  marks, as std/eiy needs. Refused by name: a `.cr` program (the native compiler builds `.iyi`), a name ending `/*` or
+  `/**`, a build nested more than 4 programs deep (a program that runs itself), and `run` where no compiler is attached
+  (the engine alone, the typed dump tools). A `run` in a def a derive wrote is not refused as hosted refuses it: only the
+  derive's own expansion is. Not ported: the per-run statistics hosted keeps for `-s`, and its reuse of std/eiy's helper
+  across buffer names (the helper is run once per render).
 - The host triple is the hosted `Config.host_target` at run time: LLVM's default,
   with the macOS version from `MACOSX_DEPLOYMENT_TARGET`. Not ported: the Linux C
   library the hosted compiler detects with `ldd`, and `IYI_CONFIG_TARGET`, which the
   hosted compiler reads when it is built. The gate checks the host triple with
   `--host-target`.
 - A macro's strings and symbols are quoted by the macro engine itself
-  (`MacroMethods.string_text`, `symbol_text`), as the hosted compiler quotes them.
+  (`String#inspect`, `MacroMethods.symbol_text`), as the hosted compiler quotes them.
   The shared printer in `src/compiler/syntax/ast.iyi` is outside this slice and still
   prints symbols bare elsewhere.
-- Not started: the TypeNode model (increment 5) and the macro hooks `inherited`,
-  `included`, `extended`, `finished` and `method_missing` (increment 6).
+- The macro hooks `inherited`, `included`, `extended`, `method_added` and `finished` run in the declarations pass
+  (`TopLevelVisitor#run_inherited_hooks`, `run_module_hooks`, `visit(Def)`, `declare_finished_hooks`), in hosted's
+  order. Hosted keeps a hook's expansion on its node; the port puts it where the node is (before a class body, after
+  a def or an include, after the program's code for `finished`), so every later pass reads it as the code around it.
+- Not started: `method_missing` (increment 6).

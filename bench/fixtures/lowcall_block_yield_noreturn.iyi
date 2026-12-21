@@ -1,0 +1,19 @@
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def stop(code : Int32)
+  LibC.exit(code)
+end
+
+# The yielded expression never returns: hosted's cleanup replaces the yield by its expression, so the block's
+# argument `v` has no variable and the block's body is never lowered.
+def pass(flag : Bool, &) : Int32
+  return 1 unless flag
+  yield stop(0)
+  2
+end
+
+LibC.exit(3) unless pass(false) { |v| v &+ 1 } == 1
+pass(true) { |v| v &+ 1 }
+LibC.exit(4)

@@ -1,0 +1,3 @@
+# An unbound generic cannot be a type argument, and a splatted variable is written with its star.
+x = [] of Array(Tuple)
+puts x

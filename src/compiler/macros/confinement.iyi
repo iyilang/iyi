@@ -8,7 +8,9 @@ import std/dir::{Dir}
 # the way the hosted compiler decides it (src/compiler/iyi/macros/methods.cr
 # 40-243). The embedding program builds one MacroConfinement per compile and
 # hands it to the macro engine. It does not name the macro's file: each
-# expansion knows the file its macro was written in, and passes that in.
+# expansion knows the file of the macro that wrote it (Location#macro_origin: a
+# generated expansion belongs to the macro that wrote it, not to the package
+# that called it, as hosted's iyi_macro_origin has it), and passes that in.
 #
 # Hosted's iyi_mod_table step has no counterpart here. The port has no module
 # table, so a dependency's package is found as a standalone file's is: the
@@ -56,6 +58,26 @@ pub class MacroConfinement
   # resolve against: hosted resolves them against the process's current
   # directory.
   def initialize(@compiling_root : String, @library_roots : Array(String), @base_dir : String)
+  end
+
+  # The confinement of the compile in progress: the package of its root file is the compiling package, and the
+  # library roots are those of the search path. Every macro engine made while it is set answers `env` and the file
+  # methods under it; with none set they refuse (the engine gates expand under none).
+  @@current : MacroConfinement? = nil
+
+  def self.current : MacroConfinement?
+    @@current
+  end
+
+  def self.current=(value : MacroConfinement?) : MacroConfinement?
+    @@current = value
+  end
+
+  # The confinement for compiling *root_filename* with *search_path* (the loader's entries), relative paths taken
+  # from the process's current directory.
+  def self.for_program(root_filename : String, search_path : Array(String)) : MacroConfinement
+    base = Dir.current
+    MacroConfinement.new(standalone_root(File.expand_path(root_filename, base)), library_roots_of(search_path, base), base)
   end
 
   # hosted iyi_library_roots (methods.cr 153-170): for each search path entry

@@ -1,0 +1,22 @@
+# A class variable assigned only the result of a class method of a generic class called through its bare name:
+# hosted refuses "can't infer the type of class variable '@@b' of K".
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.of(v : T)
+    new(v)
+  end
+end
+
+class K
+  @@b = Box.of(1)
+
+  def self.b
+    @@b.v
+  end
+end
+
+puts K.b

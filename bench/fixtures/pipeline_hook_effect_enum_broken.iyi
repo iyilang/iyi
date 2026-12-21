@@ -1,0 +1,15 @@
+# `@[Effect]` is for defs in the runtime library only (hosted top_level_visitor.cr): both compilers refuse it on an enum,
+# and on what a hook writes.
+class Base
+  macro inherited
+    @[Effect(:file_read)]
+    enum Mode
+      On
+    end
+  end
+end
+
+class Leaf < Base
+end
+
+puts 1

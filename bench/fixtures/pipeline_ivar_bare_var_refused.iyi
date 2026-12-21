@@ -1,0 +1,19 @@
+# A class method of a generic class whose body is its parameter: hosted reads the name among the arguments of the
+# `initialize` it scans, not the method's, so the call has no guess: "can't infer the type of instance variable '@b' of K".
+class Foo(T)
+  def self.make(v : T)
+    v
+  end
+end
+
+class K
+  def initialize
+    @b = Foo.make(1)
+  end
+
+  def b
+    @b
+  end
+end
+
+puts K.new.b

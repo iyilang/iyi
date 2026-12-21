@@ -1,0 +1,30 @@
+@[Unsafe("reports what the cleanup read through the process exit status")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# A panic runs the `defer` cleanups' procs. Hosted types a proc's read of a variable the scope assigns again, which has no
+# declared type, as every type the scope assigns it (check_mutably_closured, iyi_defer_read?): `Array(Float64 | Int32 |
+# String)`, the Float64 overwritten before the `defer` among them, and `d` narrows from every type of `d`.
+def f
+  v0 = 2.5
+  v0 = 1
+  d = 1 > 0 ? 1 : "a"
+  w = 1
+  defer begin
+    puts [v0].class
+    puts(d.is_a?(String) ? d.size : d)
+    puts [w].class
+    w = "t"
+    puts [w].class
+    LibC.exit(7)
+  end
+  defer d = 1 > 0 ? 9 : "q"
+  v0 = "s"
+  w = 2.5
+  d = 4
+  puts d + 1
+  raise "boom"
+end
+
+f

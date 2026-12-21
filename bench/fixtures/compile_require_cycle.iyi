@@ -1,0 +1,11 @@
+# A require of a file that is being loaded loads nothing: hosted adds a file to the required ones before it parses it
+# (Program#run_requires), so a require cycle, a file requiring itself and a file requiring the entry are no-ops, and
+# every file's code runs once, where its first require is written: m, a, b, c, C, B, A, Z (mabcCBAZ,
+# bench/selfhost_compile_exercise.sh). The loader exited on any of them as an import cycle.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(109)
+require "./compile_require_cycle/a"
+LibC.putchar(90)

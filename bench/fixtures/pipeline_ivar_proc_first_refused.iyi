@@ -1,0 +1,13 @@
+# The same for a variable first written in a proc literal of its initialize: the literal's flow is not the initialize's.
+class K
+  def initialize
+    pr = ->(a : Int32) { @v = 1 }
+    pr.call(1)
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new.v.inspect

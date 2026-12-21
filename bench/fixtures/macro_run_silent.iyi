@@ -1,0 +1,6 @@
+# A failing program that wrote nothing is "Got no output."
+macro fail
+  {{ run("./macro_run/silent") }}
+end
+
+fail

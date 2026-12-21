@@ -1,6 +1,6 @@
 module compiler/macros/ast
 
-import compiler/syntax/ast::{ASTNode, StringBuilder, StringLiteral, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, Annotation, StringBuilder, StringLiteral, SymbolLiteral, Var}
 import compiler/macros/type_facts::{MacroTypeFacts}
 
 pub class MacroId < ASTNode
@@ -45,11 +45,19 @@ pub class MacroId < ASTNode
 end
 
 # An instance variable exposed to macro code, without its leading @.
+# What a `run` printed. It is an identifier like any other; it is the only text hosted's location pragmas
+# (`#<loc:push>`, `#<loc:pop>`, `#<loc:"file",line,col>`) are read in here.
+pub class MacroRunText < MacroId
+end
+
 pub class MetaMacroVar < ASTNode
   getter name : String
   getter type_name : String?
+  getter annotations : Array(Annotation)
+  getter default_value : ASTNode?
+  getter certain : Bool
 
-  def initialize(@name : String, @type_name : String?)
+  def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
 
   def to_macro_id : String
@@ -61,7 +69,7 @@ pub class MetaMacroVar < ASTNode
   end
 
   def clone_without_location : self
-    MetaMacroVar.new(@name, @type_name)
+    MetaMacroVar.new(@name, @type_name, @annotations, @default_value, @certain)
   end
 end
 

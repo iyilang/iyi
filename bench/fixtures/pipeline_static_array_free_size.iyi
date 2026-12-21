@@ -1,0 +1,17 @@
+# `forall M` binds the size of the other StaticArray, a number (hosted restrictions.cr), so `same_size?` takes the
+# StaticArray overload: `true` for two arrays of 2, `false` for 2 and 3 (the sizes differ), never `false` through
+# `same_size?(other : Object)` for both. The port binds the free variable to the number as hosted does.
+import std/static_array
+
+struct ::StaticArray(T, N)
+  def same_size?(other : StaticArray(U, M)) : Bool forall U, M
+    N == M
+  end
+
+  def same_size?(other : Object) : Bool
+    false
+  end
+end
+
+puts StaticArray(Int32, 2).new(0).same_size?(StaticArray(Int32?, 2).new(nil))
+puts StaticArray(Int32, 2).new(0).same_size?(StaticArray(Int32, 3).new(0))

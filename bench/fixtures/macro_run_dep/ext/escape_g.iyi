@@ -1,0 +1,4 @@
+import std/file
+
+puts "#<loc:\"#{File.dirname(Program.args[0])}\\w\\qy\\az\\b.iyi\",3,1>"
+puts "{{ env(\"HOME\") }}"

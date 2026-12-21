@@ -1,0 +1,2 @@
+# Ends with status 7 and writes nothing.
+exit 7

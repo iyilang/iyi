@@ -573,6 +573,21 @@ bodies_previous_def_expansion_proc.iyi	there is no previous definition of 'p'
 bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)
 bodies_with_yield_union.iyi	undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)
 bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
+bodies_named_type_args_array.iyi	can only use named arguments with NamedTuple
+bodies_named_type_args_const.iyi	can't use constant as type for NamedTuple
+bodies_named_type_args_positional.iyi	can only instantiate NamedTuple with named arguments
+bodies_type_arg_object.iyi	can't use Reference as generic type argument yet, use a more specific type
+bodies_type_arg_object_plain.iyi	can't use Number as generic type argument yet, use a more specific type
+bodies_type_arg_unbound.iyi	can't use Tuple(*T) as generic type argument yet, use a more specific type
+bodies_type_arg_underscore.iyi	can't use underscore as generic type argument
+bodies_type_arg_const_name.iyi	NTA_NAME is not a type, it's a constant
+bodies_cast_object.iyi	can't cast to Object yet
+bodies_cast_class_nilable.iyi	can't cast to Reference yet
+bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32
+bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
+bodies_free_name_cast_ambiguous_exact.iyi	ambiguous call, implicit cast of 1_u8 matches all of Int32, Int64
+bodies_free_name_cast_ambiguous_closed.iyi	ambiguous call, implicit cast of 300 matches all of Int64, Float64
+bodies_named_tuple_overload_abstract.iyi	can't use Int as a generic type argument yet, use a more specific type
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
 ROWS
@@ -613,7 +628,17 @@ bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n
 bodies_regex_literal.iyi	123\nfalse\ntrue\ntrue\nb\ntrue\nIGNORE_CASE | EXTENDED\ntrue\na/b\n1.25\nccd\nIGNORE_CASE\nc+d\n6\noo,-\ntrue\nfalse
 bodies_regex_literal_sites.iyi	num\nword\nother\nzz\nx\nabc\nqq\nrr\nee\nee\n0+\ni\n1+\ni\n2+\ni\ndflt\nBb\nxy\ntrue\n/a/
 bodies_read_ivar_generic.iyi	true\nfalse\n2\ntrue\nfalse
-bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a\/b/i\n%r()\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
+bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\nfalse\n8\n/a b/x\n/a\/b/i\n%r()\n/\ #{x}/\n/a#{x}\/b#{x}/i\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
+bodies_macro_string_text.iyi	"a#{x}c"\n8\n"a#{x.size}\\n\\"q\\"c"\n20\n"\\#{b}"\n7\n"a\\#{b}c#{x}"\n13\n"#{x}\\#{x}"\n11\n"a\\#{b}#{x}"\n12\n"tab\\there\\e[0m\\u0000end"\n25\n"é日本\\u200B😀"\n12\n"#{x ? "q\\"r" : "s"}"\n21\n"#{1 + 2}#{:a}"\n15\na#{b}c\n6\nline\nbreak\n10\n#{\n2\n\\#\n2\n"a\\#{b}"\n8\n'\\n'\n'\\''\n'"'\n'\\\\'\n'\\u0001'\n'é'\n'#'\n"\\#{b}"\n:"\\"\\\\\\#{b}\\""\n"a b\\n"\n:"\\"a b\\\\n\\""\n"ab"\n[:i, :m, :x] of ::Symbol\n"a#{x}c"\n[:m] of ::Symbol\n""\n[] of ::Symbol
+bodies_macro_expr_text.iyi	"#{arr.map do |e| "#{e}" end}"\n"#{(x\ny)}"\n"#{(->(a : Int32) do\n  a\nend).call(1)}"\narr.map do |e| e end\narr.map do |e|\n  e\nend\narr.map do |e|\n  e\n  e\nend\narr.map do |e|\n  arr.map do |f|\n    f\n  end\nend\narr.each do\nend\n(x\ny)\n(x\ny)\nbegin\n  x\n  y\nend\n->(a : Int32) do\n  a\nend\n-> do\n  x\nend\n->(a : Int32) do\n  a\n  a\nend\n->(a : Int32) : Int32 do\n  a\nend\n[1, 2].size\n([] of Int32).size\n{1 => 2}.size\n{1, 2}.size\nx[1].foo\nx[1] = 2\nx.foo = 2\n-x\n(!x).foo\n(x + 1).foo\nx + (y + 1)\n(x.as(Int32)).foo\narr.map(&.to_s)\narr.map do |e|\n  if e\n    1\n  elsif x\n    2\n  else\n    3\n  end\nend\narr.map do |e|\n  if e\n    2\n  else\n    1\n  end\nend\narr.each do |e|\n  while e\n    x\n    y\n  end\nend\narr.each do |e|\n  while !e\n    x\n  end\nend\n"#{(begin\n  x\n  y\nend)}"\n30\n10\n["a", x, "b"]\n3\n[x, y]\n2\n[1, 2]
+bodies_macro_heredoc_text.iyi	begin\n  foo("  a\\n  b")\n  "c"\nend\nbegin\n  bar("  a", "  b\\n  c")\n  "d"\nend\n[1].map do |e|\n  foo("  a")\n  e\nend\n[1].each do |e|\n  if e\n    foo("  a\\n  b")\n    e\n  end\nend
+bodies_named_type_args.iyi	7\nHash(NamedTuple(a: Int32, b: String), Int32)\n[{a: 1, b: "s"}]\nArray(NamedTuple(b: String, a: Int32))\n{a: "s", n: nil, t: {1, 'c'}}\nNamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))\ntrue\nfalse\n{a: 5}\ntrue\nArray(NamedTuple(v: Int32, w: Array(Int32)))\nArray(NamedTuple(v: String, w: Array(String)))\nArray(NamedTuple(x: Int32, y: Int32))\nArray(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))\nArray(NamedTuple("a b": Int32, if: String))\nNamedTuple("a b": Int32)\nArray(NamedTuple())\nNamedTuple(a: Int32)\nHash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))\n16
+bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring
+bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
+bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
+bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
+bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString
+bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -1013,4 +1038,211 @@ body_prove prove_mutation "an empty regex literal is written back as %r()" "$REP
 body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
   '      elsif value.is_a?(StringInterpolation)' \
   '      elsif value.is_a?(StringInterpolation) && value.expressions.empty?' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "an interpolated regex literal with a leading space is written back with its backslash" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        if first.is_a?(StringLiteral) && starts_with_space?(first.value)' \
+  '        if first.is_a?(StringLiteral) && first.value == "never written"' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "a string a macro writes back is escaped, so an interpolation's text stays text" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          @str << val.as(StringLiteral).value.inspect' \
+  '          @str << "\"" + val.as(StringLiteral).value + "\""' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "an interpolated string is written back with its #{...} pieces" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        sb << '"'"'#'"'"' << '"'"'{'"'"'
+        print_interpolated(e, sb)
+        sb << "}"
+      end
+      i += 1' \
+  '        print_interpolated(e, sb)
+      end
+      i += 1' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "the pieces of an interpolated string are escaped as one run" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        while i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)' \
+  '        while false && i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a char literal is written back as its escaped literal" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    sb << @value.inspect
+  end
+end
+
+pub class StringLiteral < ASTNode' \
+  '    sb << "'"'"'" << @value << "'"'"'"
+  end
+end
+
+pub class StringLiteral < ASTNode' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/methods.iyi" \
+  '        return rx.value' \
+  '        return NilLiteral.new' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's options are its flags" "$REPO/src/compiler/macros/methods.iyi" \
+  '        flags << SymbolLiteral.new("x") if rx.options.includes?(RegexOptions::EXTENDED)' \
+  '        flags << SymbolLiteral.new("x") if false' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a block that ends on the line it starts on is written on one line" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      single_line = body_end.line_number == start.line_number' \
+  '      single_line = false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a block's statements are written one level deeper" "$REPO/src/compiler/syntax/ast.iyi" \
+  '  sb.indent = sb.indent + 1
+  sb.append_indent unless statements
+  node.to_s(sb)' \
+  '  sb.append_indent unless statements
+  node.to_s(sb)
+  sb.indent = sb.indent + 1' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a parenthesized sequence is written one statement per line" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        sb.newline unless paren && i == @expressions.size - 1' \
+  '        sb << "; " unless paren && i == @expressions.size - 1' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a proc literal is written with its return type" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if rt = @def.return_type
+      sb << " : "
+      rt.to_s(sb)
+    end
+    sb << " do"' \
+  '    sb << " do"' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an array literal receiver is written without parentheses" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    !obj.as(ArrayLiteral).of.nil?' \
+  '    true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an index is written in brackets" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      if (@name == "[]" || @name == "[]?") && block.nil?' \
+  '      if false && block.nil?' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a setter is written with its equals sign" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if @name.size > 1 && @name.ends_with?("=") && call_name_ident?(@name)' \
+  '    if false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an unary operator is written before its receiver" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      elsif ["+", "-", "~", "&+", "&-"].includes?(@name) && @args.size == 0 && no_extras' \
+  '      elsif false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a block of the shape &.name is written as an argument" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      if b.args.size == 1 && b.args[0].name.starts_with?("__arg")' \
+  '      if false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolation's expressions are its pieces" "$REPO/src/compiler/macros/methods.iyi" \
+  '        return ArrayLiteral.new(pieces)' \
+  '        return ArrayLiteral.new([] of ASTNode)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an else holding only an if is written as elsif" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        if else_node.is_a?(If) && !else_node.as(If).ternary' \
+  '        if false && else_node.is_a?(If) && !else_node.as(If).ternary' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolated statement sequence is written in parentheses" "$REPO/src/compiler/syntax/ast.iyi" \
+  '  if exp.is_a?(Expressions) && exp.as(Expressions).keyword != Expressions::Keyword::Paren && exp.as(Expressions).expressions.size > 1' \
+  '  if false && exp.is_a?(Expressions)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a parameter is written without its external name when it has none" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if @external_name != @name' \
+  '    if true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolation holds a do block as hosted reads it" "$REPO/src/compiler/syntax/parser.iyi" \
+  '        interp_exp = preserve_stop_on_do { parse_expression }' \
+  '        interp_exp = parse_expression' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a string literal ends where its closing quote does, so a block holding it is one line" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      interpolation = StringInterpolation.new(nodes).at(location).at_end(@delimiter_end_location)' \
+  '      interpolation = StringInterpolation.new(nodes).at(location)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a heredoc ends where its terminator does" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      node.at_end(@delimiter_end_location)
+      expressions = remove_heredoc_indent' \
+  '      expressions = remove_heredoc_indent' -- typecheck_at_expected bodies_macro_heredoc_text.iyi || status=1
+body_prove prove_mutation "a NamedTuple members keep the names they were written with" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '      entries << NamedArgumentType.new(named[i].name, TypeQueries.virtual_type(arg_type))' \
+  '      entries << NamedArgumentType.new(named[0].name, TypeQueries.virtual_type(arg_type))' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
+body_prove prove_mutation "the types of a generics named arguments are typed with the others" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '      named[i].value.accept(visitor)' \
+  '      named[i].value.accept(visitor) if false' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
+body_prove prove_mutation "a generic with named arguments that is not a NamedTuple is refused with hosted sentence" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  'can only use named arguments with NamedTuple' \
+  'only a NamedTuple takes named arguments' -- typecheck_at_expected bodies_named_type_args_array.iyi || status=1
+body_prove prove_mutation "a constant is no type for a NamedTuple member" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '      if visitor.names_constant?(arg)' \
+  '      if false' -- typecheck_at_expected bodies_named_type_args_const.iyi || status=1
+body_prove prove_mutation "a constant written as a generics name is no type" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if visitor.names_constant?(node.name)' \
+  '  if false' -- typecheck_at_expected bodies_type_arg_const_name.iyi || status=1
+body_prove prove_mutation "the abstract roots cannot be stored in a type argument" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '["Object", "Reference", "Value", "Number"' \
+  '["Object", "Value", "Number"' -- typecheck_at_expected bodies_type_arg_object.iyi || status=1
+body_prove prove_mutation "a type argument written Number is refused as hosted refuses it" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '"Value", "Number", "Int"' \
+  '"Value", "Int"' -- typecheck_at_expected bodies_type_arg_object_plain.iyi || status=1
+body_prove prove_mutation "a splatted variable of an unbound generic is written with its star" "$REPO/src/compiler/types/lookup.iyi" \
+  '(splat == i ? "*#{name}" : name)' \
+  '(false ? "*#{name}" : name)' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
+body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
+  '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
+  '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
+body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/src/compiler/syntax/parser.iyi" \
+  '    if named_tuple_start? || string_literal_start?
+      named_args = parse_named_type_args(TokenKind::OP_RPAREN)' \
+  '    if named_tuple_start?
+      named_args = parse_named_type_args(TokenKind::OP_RPAREN)' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
+body_prove prove_mutation "a NamedTuple restriction is read name by name" "$REPO/src/compiler/semantic/match.iyi" \
+  ' || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' \
+  ')' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)' \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          return true if first_free || second_free' \
+  '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "a cast to Object is refused as hosted refuses it" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return "can'"'"'t cast to Object yet" if id == program.types["Object"].object_id' \
+  '  return "can'"'"'t cast to Object yet" if false' -- typecheck_at_expected bodies_cast_object.iyi || status=1
+body_prove prove_mutation "a nilable cast to Reference is refused as hosted refuses it" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if refusal = cast_target_refusal(visitor.program, to_type)
+    return visitor.refuse(node, refusal)
+  end
+  object_type = visitor.child_type(node.obj)
+  filtered = cast_filtered(visitor, object_type, to_type, false)' \
+  '  object_type = visitor.child_type(node.obj)
+  filtered = cast_filtered(visitor, object_type, to_type, false)' -- typecheck_at_expected bodies_cast_class_nilable.iyi || status=1
+body_prove prove_mutation "an alias of Class.class is stored" "$REPO/src/compiler/types/lookup.iyi" \
+  '      if found && found.as(Type).is_a?(AliasType) && found.as(Type).as(AliasType).value.is_a?(Metaclass)' \
+  '      if false' -- typecheck_at_expected bodies_alias_class_class.iyi || status=1
+body_prove prove_mutation "NamedTuple restrictions are ordered by their members, not by how they are written" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '            return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)' \
+  '            return false unless true' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
+body_prove prove_mutation "a generic owner's type variable written in a NamedTuple restriction leaves the order as written" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '              return false unless entry.value.to_s == match.as(NamedArgument).value.to_s' \
+  '              return false if false' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
+body_prove prove_mutation "two NamedTuple overloads whose member is an abstract root are refused as hosted refuses them" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          return "can'"'"'t use #{type.as(Type).full_name} as a generic type argument yet, use a more specific type"' \
+  '          return nil' -- typecheck_at_expected bodies_named_tuple_overload_abstract.iyi || status=1
+body_prove prove_mutation "NamedTuple restrictions are compared member by member under the same key" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == entry.name }' \
+  '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == candidate.name }' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
+body_prove prove_mutation "a def with a free variable is tried with each argument first" "$REPO/src/compiler/semantic/match.iyi" \
+  '    while rotation < count' \
+  '    while rotation < 1' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a later argument is a cast of the type a bare free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
+  '        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
+  '        return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
+  '      return partial[0]' \
+  '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
+  '    return arm_cast_ambiguity(matches, args) if cast' \
+  '    return arm_cast_ambiguity(matches, args) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a free variable the literal's own type binds records no cast" "$MAIN_VISITOR" \
+  '              next if names_free' \
+  '              next if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_exact.iyi || status=1
+body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
+  '        CallMatch.union_alternatives(alternative.as(Union), into)' \
+  '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a union written in parentheses beside a free name holds its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts) }' \
+  '      return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return member.subtype_of?(root.as(Type))' \
+  '        return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a literal cast to one alternative of a union is recorded as a cast" "$REPO/src/compiler/semantic/match.iyi" \
+  '    made.cast = true if union_cast' \
+  '    made.cast = true if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
+  '              if partial.size == 1' \
+  '              if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a literal that two alternatives of a retried union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
+  '      if partial.size > 1 && ambiguous.empty?' \
+  '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
+body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
+  '              elsif partial.size > 1' \
+  '              elsif false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
+body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
+  '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \
+  '    names_left = true' -- typecheck_at_expected bodies_free_name_cast_ambiguous_closed.iyi || status=1
+body_prove prove_mutation "a literal is cast to the alternative of a union of bound variables it fits, not left to the rotation that binds from it" "$REPO/src/compiler/semantic/match.iyi" \
+  '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \
+  '    names_left = true' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
+body_prove prove_mutation "an argument whose own type fits an alternative of a union of bound variables takes it as it is" "$REPO/src/compiler/semantic/match.iyi" \
+  '      return type if fits' \
+  '      return nil if fits' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
+body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
+  '      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
+  '      if false && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 bodies_verdict

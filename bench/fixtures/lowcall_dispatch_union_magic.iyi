@@ -1,0 +1,58 @@
+lib LibC
+  fun putchar(value : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+class MagicLine
+  def read(offset : Int32, value = __LINE__) : Int32
+    value &+ offset
+  end
+end
+
+class MagicEnd
+  def read(offset : Int32, value = __END_LINE__) : Int32
+    value &+ offset
+  end
+end
+
+class MagicFile
+  def read(offset : Int32, value = __FILE__) : Int32
+    value.is_a?(String) ? offset : 0
+  end
+end
+
+class MagicPlain
+  def read(offset : Int32) : Int32
+    offset
+  end
+end
+
+def pick(which : Int32)
+  if which == 0
+    MagicLine.new
+  elsif which == 1
+    MagicEnd.new
+  elsif which == 2
+    MagicFile.new
+  else
+    MagicPlain.new
+  end
+end
+
+def mark(value : Int32) : Int32
+  LibC.putchar(value)
+  value
+end
+
+def emit(receiver : MagicLine | MagicEnd | MagicFile | MagicPlain, offset : Int32)
+  receiver.read(
+    mark(offset)
+  )
+end
+
+total = 0
+total &+= emit(pick(0), 1)
+total &+= emit(pick(1), 2)
+total &+= emit(pick(2), 3)
+total &+= emit(pick(3), 4)
+LibC.exit(total &- 140)

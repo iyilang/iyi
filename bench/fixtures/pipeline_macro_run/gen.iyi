@@ -1,0 +1,21 @@
+# The program pipeline_macro_run.iyi's macros run: it prints iyi code, chosen by its first argument, from the others.
+import std/file
+
+args = Program.args
+kind = args[0]
+rest = args[1, args.size - 1]
+if kind == "greet"
+  puts "puts #{rest.join(" | ").inspect}"
+elsif kind == "flag"
+  puts "puts \"yes\""
+elsif kind == "file"
+  puts "puts #{File.basename(rest[0]).inspect}"
+elsif kind == "pragma"
+  puts "puts \"in a string #<loc:pop> kept\" # and a comment #<loc:bad>"
+elsif kind == "count"
+  puts "puts #{rest.size}"
+else
+  puts "puts #{kind.inspect}"
+end
+# Standard error is not the macro's value.
+STDERR.puts "dropped: #{kind}"

@@ -1,0 +1,73 @@
+# A NamedTuple written as a parameter's type is read name by name (hosted NamedTupleInstanceType#restrict(Generic),
+# restrictions.cr 1409-1438): the same names in any order, each member restricted by the type written for it, so
+# `Int` and `Int32 | String` take members that no `NamedTuple(...)` type argument could name, and a free variable
+# written there is bound from the argument (the overload that names it is the one that runs).
+def nta_only(x)
+  "fallback"
+end
+
+def nta_only(x : NamedTuple(a: T)) forall T
+  "free #{T}"
+end
+
+def nta_pair(x : NamedTuple(a: T, b: U)) forall T, U
+  {T, U}
+end
+
+def nta_same(x : NamedTuple(a: T), y : T) forall T
+  T
+end
+
+def nta_both(x : NamedTuple(a: T), y : NamedTuple(a: T)) forall T
+  T
+end
+
+def nta_wide(x : NamedTuple(a: Int))
+  "int"
+end
+
+def nta_union(x : NamedTuple(a: Int32 | String))
+  "union"
+end
+
+def nta_order(x : NamedTuple(b: Int32, a: Int32))
+  "order"
+end
+
+def nta_array(x : NamedTuple(a: Array(T))) forall T
+  T
+end
+
+def nta_nil(x : NamedTuple(a: T?)) forall T
+  T
+end
+
+class NtaOwner(T)
+  def take(x : NamedTuple(a: T))
+    "owner #{T}"
+  end
+end
+
+def nta_arms(x : NamedTuple(a: Int32))
+  "int32"
+end
+
+def nta_arms(x : NamedTuple(a: String))
+  "string"
+end
+
+puts nta_only({a: 1})
+puts nta_only({a: "s"})
+puts nta_only(1)
+puts nta_pair({a: 1, b: "s"})
+puts nta_same({a: 1}, 2)
+puts nta_both({a: 1}, {a: 2})
+puts nta_wide({a: 1})
+puts nta_union({a: 1})
+puts nta_union({a: "s"})
+puts nta_order({a: 1, b: 2})
+puts nta_array({a: [1]})
+puts nta_nil({a: 1})
+puts NtaOwner(Int32).new.take({a: 1})
+puts nta_arms({a: 1})
+puts nta_arms({a: "x"})

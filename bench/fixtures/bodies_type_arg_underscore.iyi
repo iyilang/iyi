@@ -1,0 +1,3 @@
+# main_visitor.cr 2196-2202.
+x = [] of Array(_)
+puts x

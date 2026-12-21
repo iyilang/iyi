@@ -1,19 +1,88 @@
 module compiler/macros/methods
 
-import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
+import compiler/foundation/location::{Location}
+import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
+import compiler/syntax/visitor::{Visitor}
 import compiler/platform/flags::{PlatformFlags}
 import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
+import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/type_facts::{MacroTypeFacts}
+import std/file::{File}
 import std/text
+import std/file::{File}
 import std/unicode::{Unicode}
+
+# Whether a node holds a string interpolation with a part that is not a literal (a heredoc, or `"a#{"b"}"`, is a
+# StringInterpolation of literals only, which hosted holds as a string). The interpreter evaluates the elements of a
+# tuple, array, hash, named tuple or range it is handed, and evaluating an interpolation folds it (x1 where hosted keeps
+# `x#{1}`), so a collection taken from an annotation, a variable's default or a def's argument default that holds one is
+# refused by name. An interpolation alone is printed as written, never evaluated.
+class InterpolationProbe < Visitor
+  getter found : Bool = false
+
+  def visit(node : StringInterpolation) : Bool
+    node.expressions.each { |part| @found = true unless part.is_a?(StringLiteral) }
+    false
+  end
+end
+
+# Whether a def's body holds a `yield` of its own (a nested def's is its own).
+class DefYieldFinder < Visitor
+  getter found : Bool = false
+
+  def visit(node : Yield) : Bool
+    @found = true
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+end
 
 pub class MacroMethods
   # A hosted method refusal (`undefined method 'size' ...`), read once by the
   # interpreter. Nil when the method is simply not ported.
   @@method_error : String? = nil
+  # Where the macro site being expanded is written, set only for a site in top-level code (not a def body), whose
+  # `{{ }}` hosted expands in source order: a type's defs or annotations written after it are not yet there for
+  # hosted (see declared_after_site?). Nil for every other expansion.
+  @@site : Location? = nil
+
+  def self.site=(value : Location?) : Location?
+    @@site = value
+  end
+
+  # Whether a declaration at *at* comes after the site in the same file (or has no place), so hosted, which reads the
+  # type where the site stands, would not have seen it.
+  def self.declared_after_site?(at : Location?) : Bool
+    site = @@site
+    return false if site.nil?
+    return true if at.nil?
+    if at.filename == site.filename
+      return true if at.expanded_line > site.expanded_line
+      return false if at.expanded_line < site.expanded_line
+      # The same line: a node an expansion wrote has only its site's line, so its place on it is not known; any other
+      # is after the site when it starts to the right of it.
+      return true if at.macro_expansion
+      return at.column_number > site.column_number
+    end
+    # Another file: hosted reads it at the require that loads it, and where that is, against the site, is the loader's
+    # order, which the port does not have here. A prelude file is loaded before every site.
+    !library_file?(at.filename)
+  end
+
+  def self.library_file?(filename : String) : Bool
+    return false unless conf = MacroConfinement.current
+    check = conf.resolve(filename)
+    return false unless check.resolved?
+    # Only the prelude's directory: hosted loads the prelude's files before any site, and a std module where its
+    # `import` is written, which can be after the site.
+    conf.library_roots.any? { |root| File.basename(root) == "iyi" && MacroConfinement.under?(check.path, root) }
+  end
 
   def self.refuse(message : String) : Nil
     @@method_error = message
@@ -89,35 +158,8 @@ pub class MacroMethods
     if plain
       ":" + value
     else
-      ":" + string_text(value)
+      ":" + value.inspect
     end
-  end
-
-  # A string literal as the hosted compiler writes it: quoted, with its quotes,
-  # backslashes and line breaks escaped.
-  def self.string_text(value : String) : String
-    sb = ::String::Builder.new(value.bytesize + 2)
-    sb << "\""
-    i = 0
-    while i < value.bytesize
-      byte = value.byte_at(i)
-      c = byte.unsafe_chr
-      if c == '"' || c == '\\'
-        sb << "\\"
-        sb << c
-      elsif c == '\n'
-        sb << "\\n"
-      elsif c == '\r'
-        sb << "\\r"
-      elsif c == '\t'
-        sb << "\\t"
-      else
-        sb.write_byte(byte)
-      end
-      i = i + 1
-    end
-    sb << "\""
-    sb.to_s
   end
 
   # The hosted compiler's name for a node's class, as `class_desc` gives it.
@@ -427,6 +469,16 @@ pub class MacroMethods
 
   # Hosted interpret_check_args (methods.cr:3731-3780) for a method that takes no block and no named
   # argument and *min* to *max* arguments: true when the call passes, else its refusal recorded.
+  # Hosted `Def#accepts_block?`, `@block_arity != nil`: the parser gives a def an arity when it has a block parameter,
+  # a `yield` in a macro, or a `yield` of its own (the port's DeclarationOrder.block_arity, which this file cannot
+  # import: top_level imports it).
+  def self.accepts_block?(definition : Def) : Bool
+    return true if definition.block_arg || definition.macro_yields
+    finder = DefYieldFinder.new
+    definition.body.accept(finder)
+    finder.found
+  end
+
   def self.plain_args?(class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?, min : Int32, max : Int32) : Bool
     if block
       refuse("macro '#{class_name}##{method}' is not expected to be invoked with a block, but a block was given")
@@ -444,6 +496,44 @@ pub class MacroMethods
       return false
     end
     true
+  end
+
+  def self.interpolated?(node : ASTNode) : Bool
+    probe = InterpolationProbe.new
+    node.accept(probe)
+    probe.found
+  end
+
+  # Whether a node handed back to the macro is a collection the interpreter evaluates again, with an interpolation in
+  # it (see InterpolationProbe).
+  def self.folds_interpolation?(node : ASTNode) : Bool
+    return false unless node.is_a?(TupleLiteral) || node.is_a?(NamedTupleLiteral) || node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral)
+    interpolated?(node)
+  end
+
+  def self.refuse_interpolation(what : String) : ASTNode?
+    refuse("#{what} holds a string interpolation, which the port would fold into its text: not ported")
+  end
+
+  # Hosted fetch_annotation (methods.cr:3907-3921) over the annotations a def or an instance variable was
+  # written with (each resolved to its type's key, Annotation#type_key): the last one of the argument's
+  # annotation type, nil when there is none. An argument that is not an annotation type the caller keyed is
+  # left unanswered (nil), so the site is refused by name.
+  def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    return nil unless plain_args?(class_name, method, args, named_args, block, 1, 1)
+    return nil unless args[0].is_a?(TypeNode)
+    wanted = args[0].as(TypeNode).facts
+    return nil if wanted.nil?
+    return nil unless wanted.as(MacroTypeFacts).is_annotation_type == true
+    key = wanted.as(MacroTypeFacts).type_key
+    found : Annotation? = nil
+    if list = carried
+      list.each do |written|
+        found = written if written.type_key == key
+      end
+    end
+    return found.as(Annotation) unless found.nil?
+    NilLiteral.new
   end
 
   # Whether type *a* implements type *b* (hosted `a.devirtualize.implements?(b.devirtualize)`): asked of
@@ -505,6 +595,14 @@ pub class MacroMethods
       return SymbolLiteral.new(node_stringify(rec))
     when "nil?"
       return BoolLiteral.new(rec.is_a?(NilLiteral) || rec.is_a?(Nop))
+    when "filename"
+      # Hosted ASTNode#interpret `filename` (methods.cr): the file the node is written in, nil for a node with no place.
+      return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
+      if loc = rec.location
+        # Hosted's locations hold absolute paths: the entry is expanded by the compiler and a required file by the search.
+        return StringLiteral.new(File.expand_path(loc.filename)) unless loc.filename.empty?
+      end
+      return NilLiteral.new
     when "!"
       return BoolLiteral.new(!truthy?(rec))
     when "=="
@@ -543,6 +641,28 @@ pub class MacroMethods
       end
     end
 
+    # Hosted MetaMacroVar#interpret `annotation` (methods.cr:1593-1596): the annotations written before the
+    # variable's declaration.
+    if rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain && (method == "annotation" || method == "default_value" || method == "has_default_value?")
+      return refuse("MetaMacroVar##{method} on #{rec.as(MetaMacroVar).name}: a variable of a generic instance, or one a module or a generic ancestor also declares, is not ported")
+    end
+
+    if rec.is_a?(MetaMacroVar) && method == "annotation"
+      return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaMacroVar", method, args, named_args, block)
+    end
+
+    # Hosted MetaMacroVar#interpret `default_value` and `has_default_value?` (methods.cr:1754-1759).
+    if rec.is_a?(MetaMacroVar) && (method == "default_value" || method == "has_default_value?")
+      return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
+      initial = rec.as(MetaMacroVar).default_value
+      return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
+      if (held = initial) && folds_interpolation?(held)
+        return refuse_interpolation("MetaMacroVar#default_value of #{rec.as(MetaMacroVar).name}")
+      end
+      return initial.as(ASTNode) unless initial.nil?
+      return NilLiteral.new
+    end
+
     if rec.is_a?(TypeNode)
       tn = rec.as(TypeNode)
       # Hosted TypeNode#interpret `<`, `<=`, `>`, `>=` (methods.cr:2536-2556): whether one type implements
@@ -563,6 +683,35 @@ pub class MacroMethods
           return BoolLiteral.new(false)
         end
         return BoolLiteral.new(answer.as(Bool))
+      end
+      # Hosted TypeNode#union? (methods.cr:2399-2400): whether the type is a union, as the caller that keyed
+      # the node worked it out.
+      if method == "union?"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if known = tn.facts
+          union = known.is_union
+          return BoolLiteral.new(union.as(Bool)) unless union.nil?
+        end
+        return nil
+      end
+      # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
+      # the argument's annotation type the type carries, nil when it carries none. An argument that is not
+      # an annotation type the caller keyed is left unanswered, so the site is refused by name.
+      if method == "annotation"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+        if (known = tn.facts) && (query = known.annotation_of) && args[0].is_a?(TypeNode)
+          if (wanted_type = args[0].as(TypeNode).facts) && wanted_type.type_key != 0_u64
+            if carried = query.call(wanted_type.type_key)
+              carried.each do |written|
+                if declared_after_site?(written.location)
+                  return refuse("TypeNode#annotation on #{tn.name}: an annotation is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
+                end
+              end
+              return carried.last? || NilLiteral.new
+            end
+          end
+        end
+        return nil
       end
       # Hosted TypeNode#nilable? (methods.cr:2407-2408): Nil, or a type Nil implements, as the caller that
       # keyed the node worked it out.
@@ -594,9 +743,15 @@ pub class MacroMethods
           facts.methods.each { |item| methods << item }
           return ArrayLiteral.new(methods)
         end
-        if facts.annotations_known && method == "annotation" && args.size == 1 && args[0].is_a?(TypeNode)
-          annotation_name = args[0].as(TypeNode).name
-          return facts.annotations[annotation_name]? || NilLiteral.new
+        if (lookup = facts.methods_lookup) && method == "methods" && args.empty?
+          methods = [] of ASTNode
+          lookup.call(!@@site.nil?).each do |item|
+            if declared_after_site?(item.location)
+              return refuse("TypeNode#methods on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
+            end
+            methods << item
+          end
+          return ArrayLiteral.new(methods)
         end
         if facts.constants_known && method == "constants" && args.empty?
           names = [] of ASTNode
@@ -621,7 +776,7 @@ pub class MacroMethods
         if facts.instance_vars_known && method == "instance_vars" && args.empty?
           variables = [] of ASTNode
           facts.instance_vars.each do |variable|
-            variables << MetaMacroVar.new(variable.name, variable.type_name)
+            variables << MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
           end
           return ArrayLiteral.new(variables)
         end
@@ -810,12 +965,16 @@ pub class MacroMethods
           end
           range = args[0].as(RangeLiteral)
           length = str.value.size
-          first = range.from.is_a?(NilLiteral) ? 0 : eval_int(range.from).to_i32
-          last = range.to.is_a?(NilLiteral) ? length - 1 : eval_int(range.to).to_i32
+          # An open end is a Nop (`"abc"[1..]`, the parser's) or a nil, which hosted interpret_to_nilable_range
+          # (methods.cr:1727-1749) reads as no bound.
+          open_begin = range.from.is_a?(NilLiteral) || range.from.is_a?(Nop)
+          open_end = range.to.is_a?(NilLiteral) || range.to.is_a?(Nop)
+          first = open_begin ? 0 : eval_int(range.from).to_i32
+          last = open_end ? length - 1 : eval_int(range.to).to_i32
           first = length + first if first < 0
           last = length + last if last < 0
           return refuse("Index out of bounds") if first < 0 || first > length
-          last = last - 1 if range.exclusive && !range.to.is_a?(NilLiteral)
+          last = last - 1 if range.exclusive && !open_end
           result = ::String::Builder.new(str.value.bytesize)
           index = 0
           str.value.each_char do |char|
@@ -926,12 +1085,19 @@ pub class MacroMethods
           other_arr.elements.each { |e| new_elems << e }
           return ArrayLiteral.new(new_elems)
         end
+      when "<<", "push"
+        # Hosted interpret_array_or_tuple_method (methods.cr:3671-3676): the element is added to the
+        # literal itself, which is answered, so a macro variable holding it sees the new element.
+        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 1, 1)
+        arr.elements << args[0]
+        return arr
       when "includes?"
         if args.size == 1
           return BoolLiteral.new(tuple_includes?(arr.elements, args[0]))
         end
       when "join"
-        sep = args.size > 0 ? to_macro_id(args[0]) : ""
+        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 1, 1)
+        sep = to_macro_id(args[0])
         sb = StringBuilder.new
         i = 0
         while i < arr.elements.size
@@ -979,6 +1145,10 @@ pub class MacroMethods
             return NilLiteral.new
           end
         end
+      when "<<", "push"
+        return nil unless plain_args?("TupleLiteral", method, args, named_args, block, 1, 1)
+        tup.elements << args[0]
+        return tup
       when "includes?"
         if args.size == 1
           return BoolLiteral.new(tuple_includes?(tup.elements, args[0]))
@@ -1074,6 +1244,7 @@ pub class MacroMethods
       return nil
     end
 
+    # Hosted methods.cr `Def#interpret` and `Arg#interpret`: what is absent is a Nop, which prints nothing.
     if rec.is_a?(Def)
       def_node = rec.as(Def)
       case method
@@ -1083,14 +1254,47 @@ pub class MacroMethods
         d_args = [] of ASTNode
         def_node.args.each { |a| d_args << a.as(ASTNode) }
         return ArrayLiteral.new(d_args)
+      when "splat_index"
+        if index = def_node.splat_index
+          return NumberLiteral.new(index.to_s, NumberKind::I32)
+        end
+        return NilLiteral.new
+      when "double_splat"
+        if splat = def_node.double_splat
+          return splat
+        end
+        return Nop.new
+      when "block_arg"
+        if block_arg = def_node.block_arg
+          return block_arg
+        end
+        return Nop.new
       when "return_type"
         if rt = def_node.return_type
           return rt
         else
-          return NilLiteral.new
+          return Nop.new
         end
+      when "free_vars"
+        names = [] of ASTNode
+        if free = def_node.free_vars
+          free.each { |free_var| names << MacroId.new(free_var) }
+        end
+        # An empty list is typed `[] of ::NoReturn` (hosted empty_no_return_array), which prints so.
+        return ArrayLiteral.new(names, names.empty? ? Path.global(["NoReturn"]) : nil)
       when "body"
         return def_node.body
+      when "annotation"
+        return keyed_annotation(def_node.annotations, "Def", method, args, named_args, block)
+      when "receiver"
+        if receiver = def_node.receiver
+          return receiver
+        end
+        return Nop.new
+      when "abstract?"
+        return BoolLiteral.new(def_node.abstract)
+      when "accepts_block?"
+        return BoolLiteral.new(MacroMethods.accepts_block?(def_node))
       end
       return nil
     end
@@ -1099,12 +1303,21 @@ pub class MacroMethods
       arg_node = rec.as(Arg)
       case method
       when "name"
+        return MacroId.new(arg_node.external_name)
+      when "internal_name"
         return MacroId.new(arg_node.name)
       when "default_value"
         if dv = arg_node.default_value
+          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)
           return dv
         else
-          return NilLiteral.new
+          return Nop.new
+        end
+      when "restriction"
+        if restriction = arg_node.restriction
+          return restriction
+        else
+          return Nop.new
         end
       end
       return nil
@@ -1119,6 +1332,109 @@ pub class MacroMethods
         return rng.to
       when "excludes_end?"
         return BoolLiteral.new(rng.exclusive)
+      end
+      return nil
+    end
+
+    # Hosted Assign#interpret (methods.cr:2988-2999).
+    if rec.is_a?(Assign)
+      assign = rec.as(Assign)
+      if method == "target"
+        return nil unless plain_args?("Assign", method, args, named_args, block, 0, 0)
+        return assign.target
+      elsif method == "value"
+        return nil unless plain_args?("Assign", method, args, named_args, block, 0, 0)
+        return assign.value
+      end
+      return nil
+    end
+
+    # Hosted Annotation#interpret (methods.cr:3198-3233): `name`, the positional and named arguments, and
+    # `[]` reading one of them.
+    if rec.is_a?(Annotation)
+      written = rec.as(Annotation)
+      if method == "args" || method == "named_args"
+        held = written.args.any? { |item| interpolated?(item) }
+        if named_written = written.named_args
+          named_written.each { |item| held = true if interpolated?(item.value) }
+        end
+        return refuse_interpolation("Annotation##{method} on #{written.path}") if held
+      end
+      case method
+      when "name"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
+        return written.path
+      when "args"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
+        positional = [] of ASTNode
+        written.args.each { |arg| positional << arg }
+        return TupleLiteral.new(positional)
+      when "named_args"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
+        annotation_entries = [] of NamedTupleLiteral::Entry
+        if written_named = written.named_args
+          written_named.each { |arg| annotation_entries << NamedTupleLiteral::Entry.new(arg.name, arg.value) }
+        end
+        return NamedTupleLiteral.new(annotation_entries)
+      when "[]"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 1, 1)
+        written_arg = args[0]
+        if written_arg.is_a?(NumberLiteral)
+          number = written_arg.as(NumberLiteral)
+          if float_kind?(number.kind) || number.value.size > 9
+            return refuse("Annotation#[] with the index #{number.value}: only a small integer index is ported (hosted truncates a float and fails on a huge one differently)")
+          end
+          written_index = eval_int(written_arg).to_i32
+          written_index = written.args.size + written_index if written_index < 0
+          if written_index >= 0 && written_index < written.args.size
+            item = written.args[written_index]
+            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)
+            return item
+          end
+          return NilLiteral.new
+        end
+        unless written_arg.is_a?(SymbolLiteral) || written_arg.is_a?(StringLiteral) || written_arg.is_a?(MacroId)
+          return refuse("argument to [] must be a number, symbol or string, not #{node_class_name(written_arg)}:\n\n#{node_stringify(written_arg)}")
+        end
+        wanted_key = to_macro_id(written_arg)
+        if written_named = written.named_args
+          written_named.each do |arg|
+            next unless arg.name == wanted_key
+            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(arg.value)
+            return arg.value
+          end
+        end
+        return NilLiteral.new
+      end
+      return nil
+    end
+
+    # Hosted RegexLiteral#interpret (methods.cr:1752-1771): the pattern node as written, and the flags as an
+    # array of symbols.
+    if rec.is_a?(RegexLiteral)
+      rx = rec.as(RegexLiteral)
+      case method
+      when "source"
+        return nil unless plain_args?("RegexLiteral", method, args, named_args, block, 0, 0)
+        return rx.value
+      when "options"
+        return nil unless plain_args?("RegexLiteral", method, args, named_args, block, 0, 0)
+        flags = [] of ASTNode
+        flags << SymbolLiteral.new("i") if rx.options.includes?(RegexOptions::IGNORE_CASE)
+        flags << SymbolLiteral.new("m") if rx.options.includes?(RegexOptions::MULTILINE)
+        flags << SymbolLiteral.new("x") if rx.options.includes?(RegexOptions::EXTENDED)
+        return ArrayLiteral.new(flags, Path.global("Symbol"))
+      end
+      return nil
+    end
+
+    # Hosted StringInterpolation#interpret (methods.cr:1262-1271): the pieces as written, strings and expressions.
+    if rec.is_a?(StringInterpolation)
+      if method == "expressions"
+        return nil unless plain_args?("StringInterpolation", method, args, named_args, block, 0, 0)
+        pieces = [] of ASTNode
+        rec.as(StringInterpolation).expressions.each { |piece| pieces << piece }
+        return ArrayLiteral.new(pieces)
       end
       return nil
     end

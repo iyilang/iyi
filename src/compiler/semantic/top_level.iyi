@@ -102,6 +102,8 @@ pub abstract class Type
   @cached_composed_name : String? = nil
   @cached_full_name : String? = nil
   @cached_full_epoch : UInt64 = 0_u64
+  @cached_arg_name : String? = nil
+  @cached_arg_epoch : UInt64 = 0_u64
   property visibility : Visibility
   property abstract : Bool
   property struct : Bool
@@ -241,6 +243,18 @@ pub abstract class Type
   def remember_full_name(name : String) : String
     @cached_full_name = name
     @cached_full_epoch = TypeNameEpoch.current
+    name
+  end
+
+  # The same for the name as a type argument, where it differs from the full name.
+  def remembered_arg_name : String?
+    return nil unless @cached_arg_epoch == TypeNameEpoch.current
+    @cached_arg_name
+  end
+
+  def remember_arg_name(name : String) : String
+    @cached_arg_name = name
+    @cached_arg_epoch = TypeNameEpoch.current
     name
   end
 
@@ -4194,6 +4208,9 @@ pub class SemanticProgram < NonGenericModuleType
   @arm_levels : Hash(UInt64, ArmLevels) = Hash(UInt64, ArmLevels).new
   @arm_levels_epoch : Int64 = -1_i64
 
+  # How many `name:ambiguous` keys the import tables of the types have been given (add_imported_type).
+  property ambiguous_type_imports : Int32 = 0
+
   # The walks Type#subtype_of? is making: one per ask in progress, an ask made while a walk is going (a parent that is
   # not a plain module answers through its own) taking the next. Each is cleared as it is taken.
   @subtype_walks : Array(SubtypeWalk) = [] of SubtypeWalk
@@ -6331,9 +6348,13 @@ pub class SemanticProgram < NonGenericModuleType
   def imported_type?(name : String) : Type?
     table = @reopen_imports || @current_imports
     found = table[name]?
+    # The key is spelled only once some import was ambiguous (noted where it is written): a lookup that found its
+    # type spelled it for every name asked.
     if found
-      if other = table["#{name}:ambiguous"]?
-        raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(found)} and #{import_unit_name(other)}. Qualify it, or narrow one of the imports' name lists."
+      if @ambiguous_type_imports > 0
+        if other = table["#{name}:ambiguous"]?
+          raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(found)} and #{import_unit_name(other)}. Qualify it, or narrow one of the imports' name lists."
+        end
       end
     end
     found
@@ -7403,6 +7424,7 @@ pub class TopLevelVisitor < Visitor
       shared = @program.headerless_imports
       if shared_first = shared[name]?
         if shared_first != found && !shared.has_key?("#{name}:ambiguous")
+          @program.ambiguous_type_imports = @program.ambiguous_type_imports + 1
           shared["#{name}:ambiguous"] = found
         end
       else
@@ -7411,6 +7433,7 @@ pub class TopLevelVisitor < Visitor
     end
     if first = @program.current_imports[name]?
       if first != found && !@program.current_imports.has_key?("#{name}:ambiguous")
+        @program.ambiguous_type_imports = @program.ambiguous_type_imports + 1
         @program.current_imports["#{name}:ambiguous"] = found
       end
     else

@@ -3688,7 +3688,7 @@ done
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for fixture in pipeline_union_metaclass_value pipeline_module_metaclass pipeline_metaclass_downcast \
                  pipeline_union_type_var pipeline_union_metaclass_restrict pipeline_union_metaclass_holder \
-                 pipeline_typeof_union_isa pipeline_typeof_union_restriction; do
+                 pipeline_typeof_union_isa pipeline_typeof_union_restriction pipeline_union_metaclass_leaf_store; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-90)"
     else
@@ -3766,9 +3766,65 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/type_nodes.iyi" \
     '    return type.as(UnionType).metaclass' '    return nil' -- \
     builds_mutation_check pipeline_union_type_var "(Int32 | String) doesn't have a metaclass" || status=1
+  prove_mutation "a union's metaclass over a leaf class is held as a virtual one" \
+    "$REPO/src/compiler/types/types.iyi" \
+    '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }' \
+    '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| true }' -- \
+    closure_run_refusal_check pipeline_union_metaclass_leaf_store || status=1
+  prove_mutation "a generic class's instance metaclass is held as a virtual one though it has no subclass" \
+    "$REPO/src/compiler/types/types.iyi" \
+    '      return virtual_type(instance).object_id != instance.object_id' '      return true' -- \
+    closure_run_refusal_check pipeline_union_metaclass_leaf_store || status=1
 else
   host_limited "selfhost_pipeline: the union metaclass run checks need a host that runs the program it builds"
 fi
+# A metaclass whose instance has a virtual type of its own (a class with subclasses, a generic class that has any) is held by
+# hosted as the virtual metaclass, so a type variable naming it, `Array(T)`'s and `Hash`'s and `Pointer(T)`'s, restricts
+# nothing to it: `[t, 1, t]` for a union's metaclass `t` over such a class is "expected (Foo | Nil).class, not
+# (Foo | Nil).class", and `[GB(Int32)]` for a generic with a subclass is the same. The port refused neither and built
+# a program hosted refuses. The leaf shapes hosted takes are the run check pipeline_union_metaclass_leaf_store above.
+for pair in "union_metaclass_virtual_store:expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]=' to be ((Foo | Nil).class | Int32), not (Foo | Nil).class" \
+            "union_metaclass_virtual_union:expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]=' to be ((Foo | Nil).class | Int32), not ((Foo | Nil).class | Int32)" \
+            "generic_metaclass_virtual_store:expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]=' to be (GB(Int32).class | Int32), not GB(Int32).class"; do
+  bad="pipeline_${pair%%:*}_broken"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+prove_mutation "a type variable holding a union's metaclass takes it though hosted holds it virtual" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      if TypeQueries.virtualizing_metaclass?(arg_type) && TypeRestrictions.names_metaclass?(arg_type, allowed.as(Type))' \
+  '      if false' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a union holding a union's metaclass is restricted member by member to the metaclass itself in a store" \
+  "$REPO/src/compiler/types/restrictions.iyi" \
+  '    return nil if TypeQueries.virtualizing_metaclass?(type) && names_metaclass?(type, restriction) && !restriction.is_a?(UnionType)' '    nil' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a generic class's instance metaclass is restricted to itself though hosted holds it virtual." \
+  "$REPO/src/compiler/types/restrictions.iyi" \
+  '    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(type)' '    if false' -- \
+  refuses_with_mutation_check pipeline_generic_metaclass_virtual_store_broken "expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]='" || status=1
+prove_mutation "a virtual metaclass is not the metaclass of the generic instance it stands for" \
+  "$REPO/src/compiler/types/restrictions.iyi" \
+  '    if restriction.is_a?(VirtualMetaclassType) && type.is_a?(GenericClassInstanceMetaclassType)' '    if false' -- \
+  refuses_with_mutation_check pipeline_generic_metaclass_virtual_store_broken "expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]='" || status=1
+prove_mutation "a store of such a metaclass is refused as no overload taking the argument" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)' '          virtual_gap = false' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a union's metaclass over a class that has a subclass is held as a plain one" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }' \
+  '      return false' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_typeof_union_named_restriction.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_typeof_union_named_restriction.iyi" > "$WORK/pipeline_typeof_union_named_restriction.hosted" 2>&1; then
   echo "  FAIL: hosted does not build pipeline_typeof_union_named_restriction"

@@ -7990,7 +7990,10 @@ pub class MainVisitor < TypeNodeHost
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
-          unless arg_t.subtype_of?(exp_t) && whole
+          # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
+          # (TypeQueries.virtualizing_metaclass?).
+          virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)
+          unless arg_t.subtype_of?(exp_t) && whole && !virtual_gap
             e_def << di
             e_index << i
             # Hosted reads the restriction with lookup_type? (call_error.cr:967), which resolves an alias: `t : AB2`

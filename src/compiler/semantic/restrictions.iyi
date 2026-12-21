@@ -5,6 +5,7 @@ import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleT
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
+import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
@@ -631,6 +632,12 @@ pub class ArgRestriction
       allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
       name = allowed.as(Type).full_name
+      # Hosted holds a metaclass whose instance has a virtual type of its own as the virtual one, which this one is not
+      # equal to (TypeQueries.virtualizing_metaclass?): the type variable that names it takes nothing of it, only
+      # Class, Value and Object do.
+      if TypeQueries.virtualizing_metaclass?(arg_type) && TypeRestrictions.names_metaclass?(arg_type, allowed.as(Type))
+        return RestrictResult.no_match unless name == "Class" || name == "Value" || name == "Object" || (allowed.is_a?(UnionType) && allowed.as(UnionType).union_types.any? { |member| (n = member.full_name) == "Class" || n == "Value" || n == "Object" })
+      end
       return RestrictResult.matched(arg_type) if allowed.as(Type) == arg_type || name == "Class" || name == "Value" || name == "Object"
       return RestrictResult.no_match unless allowed.is_a?(UnionType)
       return RestrictResult.matched(arg_type) if allowed.as(UnionType).union_types.any? { |member| member == arg_type || (n = member.full_name) == "Class" || n == "Value" || n == "Object" }

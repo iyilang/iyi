@@ -593,6 +593,8 @@ unknown = only - {name for name, _, _ in cases}
 if unknown:
     raise SystemExit(f'FAIL: no such case {sorted(unknown)}')
 tag = 'native-' + os.path.basename(compiler).replace('.exe', '')
+# bin/iyi is a shell script: native Windows Python cannot start it, Git's bash can.
+hosted = [iyi] if os.name != 'nt' or iyi.lower().endswith(('.exe', '.bat', '.cmd')) else ['bash', iyi]
 def words_of(expect):
     return expect[len('refuses '):] if expect.startswith('refuses ') else None
 def run(case):
@@ -609,7 +611,7 @@ def run(case):
         f.write(text)
     cache = os.path.join(work, name + '.hosted.txt')
     if not os.path.exists(cache):
-        h = subprocess.run([iyi, 'build', '-o', os.path.join(work, name + '.hosted'), path], capture_output=True, text=True, cwd=work, timeout=900)
+        h = subprocess.run(hosted + ['build', '-o', os.path.join(work, name + '.hosted'), path], capture_output=True, text=True, cwd=work, timeout=900)
         with open(cache, 'w') as f:
             f.write(f'{h.returncode}\n{h.stdout}{h.stderr}')
     hrc, _, htext = open(cache).read().partition('\n')

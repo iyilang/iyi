@@ -227,10 +227,21 @@ body_prove prove_mutation "a block whose declared output is _ is checked against
   "$REPO/bench/fixtures/sem_bodies_block_output.iyi" || status=1
 # `T` of Mapper(T) in a def that Other(V) runs through `include Mapper(V)`: the scope finds the includer's V, and
 # only the module instance's own T (Int32) answers it; the mutant leaves the block parameter `Int32 | V`.
+# The instance's own parameter is read by the name written (`vars[node name]`) and, failing that, by the name the scope
+# found (`vars[found.name]`): with a generic module's instance defining the scope (defining_instance) the two overlap, so
+# the proof takes both away.
 body_prove prove_mutation "a type parameter is not read as the binding instance's own parameter" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "        if bound = vars[node.as(Path).names[0]]?" \
-  '        if bound = vars[""]?' -- typed_fixture_at_floor \
+  "        if bound = vars[node.as(Path).names[0]]?
+          return bound
+        end
+      end
+      if solved = vars[found.as(TypeParameterType).name]?" \
+  '        if bound = vars[""]?
+          return bound
+        end
+      end
+      if solved = vars[""]?' -- typed_fixture_at_floor \
   "$REPO/bench/fixtures/sem_bodies_module_free_var.iyi" || status=1
 body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISITOR" \
   'literal = magic.expand_node(anchor.location, anchor.end_location).at(node)' \

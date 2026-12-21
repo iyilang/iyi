@@ -7259,7 +7259,7 @@ pub class TopLevelVisitor < Visitor
     key = TopLevelVisitor.expanded_source(file.as(String))
     @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true)
-    check_using_module(node, written, file.as(String)) if node.names || node.glob
+    unit = using_module(node, written, file.as(String)) if node.names || node.glob
     if names = node.names
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
@@ -7302,10 +7302,11 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
-  # Hosted visit(UsingDecl) (top_level_visitor.cr 376-406): the scope half of `import a/b::{x}` and `import a/b::*` names
-  # the type `A::B` its path spells (R-1: a module's path is its file's path). The type is not there when the file
-  # declares another module, or none: the file the import loaded is read for its own header and says which of the two it is.
-  def check_using_module(node : ImportDecl, written : String, file : String) : Nil
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 376-433): the scope half of `import a/b::{x}` and `import a/b::*` names
+  # the type `A::B` its path spells (R-1: a module's path is its file's path), whichever file declares it, and brings names
+  # of that type. The type is not there when the file declares another module, or none: the file the import loaded is read
+  # for its own header and says which of the two it is. A trait or a type that is no module has no names to bring.
+  def using_module(node : ImportDecl, written : String, file : String) : ModuleType
     segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
     return if @program.lookup_type_path?(Path.new(segments, true), @current_type)
     shown = TopLevelVisitor.imported_file_name(file)

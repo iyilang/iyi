@@ -92,7 +92,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 100
+src/compiler/loader.iyi 106
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 13
@@ -135,7 +135,8 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 30
 src/compiler/macros/engine.iyi 54
-src/compiler/macros/interpreter.iyi 129
+# t17 batch: t16-batch 127 (the same one declaration disagrees with the oracle); t17-macro-gaps +2 = 129; t17-file-names deleted the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation) = -9: 120, measured 120 of 121
+src/compiler/macros/interpreter.iyi 120
 src/compiler/macros/macro_parser.iyi 26
 # file shrank: the file holds 42 declarations and every one agrees; this row was 43 while the file held more
 src/compiler/macros/methods.iyi 60
@@ -224,7 +225,7 @@ src/compiler/semantic/literal_expander.iyi 71
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 23
 # t13 batch + allocate: 812 -> 813 measured; expected 811 (master 809 + allocate 2); the extra +2 is from the batch branches' main_visitor declarations whose own floors were not raised (not attributed per branch)
-src/compiler/semantic/main_visitor.iyi 962
+src/compiler/semantic/main_visitor.iyi 970
 # file shrank: the file holds 70 declarations and every one agrees; this row was 73 while the file held more
 src/compiler/semantic/match.iyi 83
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more
@@ -240,13 +241,13 @@ src/compiler/semantic/share_boundary.iyi 23
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 313
-src/compiler/semantic/top_level.iyi 1189
+src/compiler/semantic/top_level.iyi 1205
 src/compiler/semantic/type_node_host.iyi 19
 src/compiler/semantic/type_nodes.iyi 33
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1332
+src/compiler/syntax/ast.iyi 1333
 src/compiler/syntax/lexer.iyi 182
 src/compiler/syntax/parser.iyi 349
 src/compiler/syntax/token.iyi 269
@@ -278,7 +279,7 @@ src/compiler/types/filters.iyi 15
 src/compiler/types/indirection.iyi 8
 src/compiler/types/instances.iyi 17
 src/compiler/types/intersect.iyi 21
-src/compiler/types/lookup.iyi 41
+src/compiler/types/lookup.iyi 42
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 7

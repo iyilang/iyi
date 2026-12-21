@@ -93,7 +93,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 134
+src/compiler/loader.iyi 140
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 13
@@ -136,8 +136,9 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 43
 src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
-src/compiler/macros/interpreter.iyi 153
-src/compiler/macros/interpreter.iyi@windows 150
+# t17 batch: t16-batch 149; t17-macro-gaps +4 = 153; t17-file-names deleted the pragma text reader = -8: 145, measured 145
+src/compiler/macros/interpreter.iyi 145
+src/compiler/macros/interpreter.iyi@windows 142
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 41 declarations and every one agrees; this row was 42 while the file held more
 src/compiler/macros/methods.iyi 58
@@ -226,7 +227,7 @@ src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 1004
+src/compiler/semantic/main_visitor.iyi 1010
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 82
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -242,13 +243,13 @@ src/compiler/semantic/share_boundary.iyi 22
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 259
-src/compiler/semantic/top_level.iyi 1181
+src/compiler/semantic/top_level.iyi 1197
 src/compiler/semantic/type_node_host.iyi 19
 src/compiler/semantic/type_nodes.iyi 33
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1632
+src/compiler/syntax/ast.iyi 1633
 src/compiler/syntax/lexer.iyi 181
 src/compiler/syntax/parser.iyi 385
 src/compiler/syntax/token.iyi 295
@@ -280,7 +281,7 @@ src/compiler/types/filters.iyi 14
 src/compiler/types/indirection.iyi 8
 src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 21
-src/compiler/types/lookup.iyi 37
+src/compiler/types/lookup.iyi 40
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 7

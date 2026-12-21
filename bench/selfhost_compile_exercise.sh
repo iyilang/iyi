@@ -635,6 +635,8 @@ refusal_parity "explicit raise with no rescue" bench/fixtures/compile_raise_nore
 refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_raise.iyi --prelude=empty
 # 7. A rescue under the default prelude, with no prelude method redefined.
 refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
+# 7b. A generic class that includes a module including another with an initialize: `new` with no argument.
+refusal_parity "no-argument new of a generic class with an initialize reached through nested modules" bench/fixtures/compile_generic_nested_new_refused.iyi --prelude=empty
 # 8. An instance variable that no declaration names and no typed assignment gives a type to.
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
 # 8c. A declaration written inside a block, a branch or a macro's expansion in one, and an instance variable assigned in
@@ -790,7 +792,7 @@ for body in class module; do
     status=1
   fi
 done
-echo "  Refusal summary: $refusals/8 malformed scenarios refused properly"
+echo "  Refusal summary: $refusals/9 malformed scenarios refused properly"
 
 echo
 echo "== 6. Guarded mutation proofs"
@@ -1009,6 +1011,9 @@ check_refusal() {
     compile_generic_guess_refused.iyi)
       expected="can't infer the type of instance variable '@value' of GuessIncluder"
       ;;
+    compile_generic_nested_new_refused.iyi)
+      expected="wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)"
+      ;;
     compile_enum_reopen.iyi | compile_enum_reopen_macro.iyi)
       expected="can't reopen enum and add more constants to it"
       ;;
@@ -1206,6 +1211,7 @@ clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_res
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
+clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
 clean_must_pass "a parameter whose default is nil gives its variable the type Nil" check_refusal "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
@@ -1374,6 +1380,14 @@ mutate_compiler_source "a generic module's guessed variable is never declared" \
   '      if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
         declare_guessed(program, owners, og)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A generic class does not look its `new` up in its ancestors (hosted new.cr sets lookup_new_in_ancestors? on a class that is
+# not generic only): a `new` of another arity finds the argument-less one of Reference above it and builds.
+mutate_compiler_source "a generic class looks its new up in its ancestors" \
+  "$REPO/src/compiler/semantic/method_lookup.iyi" \
+  '    return false if instance.is_a?(GenericClassType) || generic_class_instance_ancestor?(instance.as(ModuleType).parents)' \
+  '    return false if false' \
+  -- check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 
 # A class takes the `initialize` of the first ancestor that has one, so a variable only another included module's
 # initialize assigns (or a method of it) is nil in the class: the class holds its own nilable copy of the module's

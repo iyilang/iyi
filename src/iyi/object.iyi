@@ -75,7 +75,14 @@ struct Symbol
 
   # True when *name* cannot be written as a bare symbol literal.
   def self.needs_quotes?(name : String) : Bool
-    return false if " + - * &+ &- &* / // == != < <= > >= <=> === =~ !~ ! & | ^ ~ ** &** << >> % [] []? []= _ ".includes?(" " + name + " ")
+    case name
+    when "+", "-", "*", "&+", "&-", "&*", "/", "//", "==", "<", "<=", ">", ">=", "!", "!=", "=~", "!~"
+      return false
+    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "[]", "<=>", "===", "[]?", "[]="
+      return false
+    when "_"
+      return false
+    end
     last = name.bytesize
     i = 0
     while i < last

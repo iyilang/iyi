@@ -9,6 +9,7 @@ test "inspects symbols as literals in the prelude" do
   assert_eq ":sort!", :sort!.inspect
   assert_eq ":empty?", :empty?.inspect
   assert_eq ":\"hello world\"", :"hello world".inspect
+  assert_eq ":\"+ -\"", :"+ -".inspect
   assert_eq ":\"123\"", :"123".inspect
   assert_eq ":\"foo-bar\"", :"foo-bar".inspect
   assert_eq ":\"a\\\"b\"", :"a\"b".inspect

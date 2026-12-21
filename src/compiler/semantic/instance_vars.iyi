@@ -1855,6 +1855,15 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
             check_redeclared(og.owner, pi.name, supervar, arg_type)
             next
           end
+          # Hosted guesses a variable an initialize parameter assigns (`@a = a` with `a : T`, `initialize(@a : T)`) as it
+          # guesses every other assignment of it: the variable's type is the merge of every assignment of the class, what
+          # each initialize passes among them (type_guess_visitor add_instance_var_type_info, Type.merge!), which the guess
+          # pass collected.
+          if arg_type && pi.virtual && !pi.explicit
+            if guess = og.guesses[pi.name]?
+              arg_type = program.type_merge(arg_type, guess.type)
+            end
+          end
           # Hosted guesses an initialize parameter's variable with the initializers that assign it (add_to_initialize_info):
           # one no initialize assigns before `self` goes out is Nil as well.
           if arg_type && pi.virtual && !pi.explicit && nilable_ivar?(og, pi.name) && !arg_type.nilable?

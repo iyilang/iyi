@@ -816,6 +816,9 @@ body_prove prove_mutation "a parameter assigned to a variable takes the variable
 body_prove prove_mutation "an `E.new(1)` whose enum has a base type other than Int32 passes the base's width, not an i32" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      base = enum_type.as(EnumType).base_type\n    end\n    if base && numeric_literal_autocast?' \
   $'      base = nil\n    end\n    if base && numeric_literal_autocast?' -- dead_untyped_literals_at_expected bodies_enum_new_base || status=1
+body_prove prove_mutation "a variable an initialize assigns takes the merge with every other assignment of the class, not the first initialize's type alone" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'            if guess = og.guesses[pi.name]?\n              arg_type = program.type_merge(arg_type, guess.type)\n            end' \
+  $'            nil' -- dead_untyped_literals_at_expected bodies_initialize_merge || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

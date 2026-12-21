@@ -765,10 +765,12 @@ class LinearScan
     @weights = [] of Int64
     @res_start = [] of Array(Int32)
     @res_end = [] of Array(Int32)
+    # Every register shares one empty list until it gets a reservation (reserve).
+    none = [] of Int32
     r = 0
     while r < 64
-      @res_start << ([] of Int32)
-      @res_end << ([] of Int32)
+      @res_start << none
+      @res_end << none
       r = r + 1
     end
     @homes = [] of Int32
@@ -1104,12 +1106,7 @@ class LinearScan
     across = bit_row(@vcount)
     b = 0
     while b < @fn.blocks.size
-      live = Array(UInt64).new(words)
-      w = 0
-      while w < words
-        live << @live_out[b][w]
-        w = w + 1
-      end
+      live = @live_out[b].dup
       insts = @fn.blocks[b].insts
       unwind = unwind_live(b)
       i = insts.size - 1
@@ -1340,8 +1337,14 @@ class LinearScan
 
   # Physical occurrences. Each reservation is an inclusive span of positions over which the register is fixed.
   def reserve(r : Int32, s : Int32, e : Int32) : Nil
-    @res_start[r] << s
-    @res_end[r] << e
+    starts = @res_start[r]
+    if starts.empty?
+      @res_start[r] = [s]
+      @res_end[r] = [e]
+    else
+      starts << s
+      @res_end[r] << e
+    end
   end
 
   def terminator_reads(opened : Array(Bool), clob : Array(Int32), pos : Int32) : Nil
@@ -1660,12 +1663,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearSc
   b = 0
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
-    live = Array(UInt64).new(words)
-    w = 0
-    while w < words
-      live << scan.live_out[b][w]
-      w = w + 1
-    end
+    live = scan.live_out[b].dup
     k = 0
     while k < kn
       conflict[k] = true if bit?(live, cand_dst[k]) && bit?(live, cand_src[k])

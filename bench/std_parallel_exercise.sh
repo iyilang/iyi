@@ -212,21 +212,22 @@ puts total"
 # ---------------------------------------------------------------------------
 
 echo
-best_us() { # best_us <workers> <binary> <workload> <n>: the best of three runs' parallel time
-  local best="" run us
-  for run in 1 2 3; do
-    us="$(IYI_WORKERS="$1" $bounded "$2" speed "$3" "$4" 1 | sed -n 's/.*: parallel \([0-9]*\) us.*/\1/p')"
-    [ -n "$us" ] || { echo "the speed run at $1 workers printed no time" >&2; return 1; }
-    if [ -z "$best" ] || [ "$us" -lt "$best" ]; then best="$us"; fi
-  done
-  echo "$best"
+# Let speed take all three samples in one process at each worker count.
+# A fresh process per sample charges every parallel sum for starting its
+# worker pool, while the one-worker sum never starts a pool.
+best_us() {
+  local report us
+  report="$(IYI_WORKERS="$1" $bounded "$2" speed "$3" "$4" 3)" || return 1
+  us="$(printf '%s\n' "$report" | sed -n 's/.*: parallel \([0-9]*\) us.*/\1/p')"
+  [ -n "$us" ] || { echo "the speed run at $1 workers printed no time" >&2; return 1; }
+  echo "$us"
 }
 K=4
 [ "$CORES" -lt "$K" ] && K="$CORES"
 # The floor is half of what the cores that compute could give.
 F="$K"
 [ "$PHYS" -lt "$F" ] && F="$PHYS"
-echo "== the speedup: a CPU-bound sum of 4,000,000 elements, release build, best of three, $CORES cores here, $PHYS of them whole cores"
+echo "== the speedup: a CPU-bound sum of 4,000,000 elements, release build, best of three calls per process, $CORES cores here, $PHYS of them whole cores"
 if [ "$F" -lt 2 ]; then
   echo "  one core here: nothing to scale onto, so the ratio is not held"
 elif [ "$status" -eq 0 ]; then

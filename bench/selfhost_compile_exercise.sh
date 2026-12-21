@@ -557,6 +557,7 @@ refusal_parity "enum reopened with another base type" bench/fixtures/compile_enu
 refusal_parity "an instance variable assigned a block parameter" bench/fixtures/compile_ivar_block_param_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned in a block in an assignment's value" bench/fixtures/compile_ivar_block_value_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned a parameter with no type" bench/fixtures/compile_ivar_untyped_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter whose default value no guess reads" bench/fixtures/compile_ivar_default_param_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned a tuple of a parameter with no type" bench/fixtures/compile_ivar_tuple_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned a proc literal with no return type" bench/fixtures/compile_ivar_proc_refused.iyi --prelude=empty
 refusal_parity "two instance variables assigned one value that is no tuple" bench/fixtures/compile_ivar_multi_refused.iyi
@@ -944,7 +945,7 @@ check_ivar_guesses() {
     set_why "compile_ivar_guess_ok is refused: $(port_message "$WORK/ivg_ok.log")"
     return 1
   fi
-  for kind in block_param block_value untyped_param tuple proc multi; do
+  for kind in block_param block_value untyped_param default_param tuple proc multi; do
     rm -f "$WORK/ivg_$kind$EXE"
     rc=0
     port_compile "$WORK_NATIVE/ivg_$kind$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_${kind}_refused.iyi" > "$WORK/ivg_$kind.log" 2>&1 || rc=$?
@@ -1459,8 +1460,13 @@ mutate_compiler_source "a class variable assigned in a block of a type body is i
 IVAR_SRC="$REPO/src/compiler/semantic/instance_vars.iyi"
 mutate_compiler_source "a parameter with no type and no default is guessed from" \
   "$IVAR_SRC" \
-  '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
-  '      return !@args.has_key?(node.as(Var).name)' \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
+  '      return true if !@args.has_key?(name)' \
+  -- check_ivar_guesses
+mutate_compiler_source "a parameter's default value with no guess gives the parameter one" \
+  "$IVAR_SRC" \
+  '        return hosted_guess_nil?(default, checking)' \
+  '        return false' \
   -- check_ivar_guesses
 mutate_compiler_source "a block in an assignment's value is read for assignments" \
   "$IVAR_SRC" \

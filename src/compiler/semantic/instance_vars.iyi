@@ -135,6 +135,9 @@ class GuessVisitor < Visitor
   # The arguments of the scanned def hosted's guess_type(Var) reads nothing from: no restriction, no default, no splat,
   # and not the block parameter.
   @args_plain : Set(String)
+  # The default values of the scanned def's parameters with no written type: hosted guess_type(Var) guesses such a
+  # parameter from its default value, so it has a guess where that value has one.
+  @arg_defaults : Hash(String, ASTNode)
   # How deep in the value of an instance or class variable's assignment the pass is: hosted reads such a value only for
   # its own guess, which does not enter a block or a proc literal.
   @value_depth : Int32 = 0
@@ -153,6 +156,7 @@ class GuessVisitor < Visitor
     @class_method = false
     @args = Hash(String, ASTNode?).new
     @args_plain = Set(String).new
+    @arg_defaults = Hash(String, ASTNode).new
     @splat_args = [] of String
   end
 
@@ -394,15 +398,20 @@ class GuessVisitor < Visitor
     saved_info = @initialize_info
     saved_args = @args
     saved_args_plain = @args_plain
+    saved_arg_defaults = @arg_defaults
     saved_splat_args = @splat_args
     @outside_def = false
     @args = Hash(String, ASTNode?).new
     @args_plain = Set(String).new
+    @arg_defaults = Hash(String, ASTNode).new
     @splat_args = [] of String
     node.args.each_with_index do |arg, index|
       @args[arg.name] = arg.restriction
       if arg.restriction.nil? && arg.default_value.nil? && node.splat_index != index
         @args_plain.add(arg.name)
+      end
+      if arg.restriction.nil? && node.splat_index != index && (default = arg.default_value)
+        @arg_defaults[arg.name] = default
       end
       if (splat = node.splat_index) && splat == index && !arg.restriction.is_a?(Splat)
         @splat_args << arg.name
@@ -432,6 +441,7 @@ class GuessVisitor < Visitor
     @initialize_info = saved_info
     @args = saved_args
     @args_plain = saved_args_plain
+    @arg_defaults = saved_arg_defaults
     @splat_args = saved_splat_args
     @outside_def = saved_outside
     @class_method = saved_class_method
@@ -666,7 +676,12 @@ class GuessVisitor < Visitor
     if node.is_a?(Var)
       return false if node.as(Var).name == "self"
       return true if @splat_args.includes?(node.as(Var).name)
-      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)
+      name = node.as(Var).name
+      return true if !@args.has_key?(name) || @args_plain.includes?(name)
+      if default = @arg_defaults[name]?
+        return hosted_guess_nil?(default, checking)
+      end
+      return false
     end
     # Hosted guess_type(ArrayLiteral): the elements that have a guess give the element type; with none, there is none.
     return array_guess_nil?(node.as(ArrayLiteral), checking) if node.is_a?(ArrayLiteral)

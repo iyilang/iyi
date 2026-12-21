@@ -811,6 +811,9 @@ body_prove prove_mutation "a class variable assigned another's assignment is gue
 body_prove prove_mutation "a yield outside any def is refused where it is typed" "$MAIN_VISITOR" \
   '      return refuse(node, "can'"'"'t use `yield` outside a method")' \
   "      return false" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a parameter assigned to a variable takes the variable's type as its restriction (hosted RestrictionsAugmenter)" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '  augment_restrictions(program)' \
+  '  nil' -- dead_untyped_literals_at_expected bodies_restriction_augment || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

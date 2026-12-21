@@ -548,6 +548,11 @@ refusal_parity "a def a macro writes in a block" bench/fixtures/compile_dynamic_
 refusal_parity "an instance variable assigned in a type body's block" bench/fixtures/compile_dynamic_ivar.iyi --prelude=empty
 refusal_parity "a class variable assigned in a type body's block" bench/fixtures/compile_dynamic_cvar.iyi --prelude=empty
 refusal_parity "a variable of an included generic module no guess gives a type" bench/fixtures/compile_generic_guess_refused.iyi --prelude=empty
+# 8f. A parameter that is assigned to a variable of its own type takes that type as its restriction, and one whose default is nil
+# gives its variable the type Nil.
+refusal_parity "a parameter assigned in both branches of a condition takes no restriction" bench/fixtures/compile_restriction_conditional_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter whose default is nil" bench/fixtures/compile_ivar_nil_default_refused.iyi --prelude=empty
+
 # 8b. An enum declared twice, the second with a member: hosted refuses "can't reopen enum and add more constants to it".
 refusal_parity "enum reopened with a member" bench/fixtures/compile_enum_reopen.iyi --prelude=empty
 refusal_parity "enum reopened with members a macro writes" bench/fixtures/compile_enum_reopen_macro.iyi --prelude=empty
@@ -884,6 +889,12 @@ check_refusal() {
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
       ;;
+    compile_restriction_conditional_refused.iyi)
+      expected="instance variable '@a' of K must be Float64, not Int32"
+      ;;
+    compile_ivar_nil_default_refused.iyi)
+      expected="instance variable @a of K was inferred to be Nil, but Nil alone provides no information"
+      ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
   message=$(port_message "$WORK/mut_refusal.log")
@@ -1030,6 +1041,8 @@ clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_res
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
+clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
+clean_must_pass "a parameter whose default is nil gives its variable the type Nil" check_refusal "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
 clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
@@ -1057,6 +1070,17 @@ prove_mutation "corrupt arithmetic operation in test fixture" \
   'v1 &- v2' \
   'v1 &+ v2' \
   -- check_fixture_rc "$REPO/bench/fixtures/compile_arith.iyi" 26 || status=1
+
+mutate_compiler_source "a parameter's default value gives no guess" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'      if default = @arg_defaults[name]?\n        return guess_type(default)\n      end' \
+  $'      nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
+mutate_compiler_source "a parameter assigned conditionally takes the restriction" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    return false unless @conditional_nest == 0' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
 
 # The search roots are read in order by IyiPath#find. Reading them backwards makes
 # the second root's module win, which compile_search's exit code shows.

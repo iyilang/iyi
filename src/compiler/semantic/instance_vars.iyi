@@ -10,6 +10,8 @@ import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require, Union}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/semantic/method_lookup::{MethodLookup}
+import compiler/syntax/ast::{While}
+import compiler/types/to_restriction::{TypeToRestriction}
 import compiler/semantic/match::{CallSignature, Match}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/types/lookup::{LookupError, TypeLookup}
@@ -139,6 +141,9 @@ class GuessVisitor < Visitor
   # The arguments of the scanned def hosted's guess_type(Var) reads nothing from: no restriction, no default, no splat,
   # and not the block parameter.
   @args_plain : Set(String)
+  # The default value of each parameter of the scanned def that has one: hosted's guess_type(Var) takes it as the guess of a
+  # parameter whose written type gives none.
+  @arg_defaults : Hash(String, ASTNode)
   # How deep in the value of an instance or class variable's assignment the pass is: hosted reads such a value only for
   # its own guess, which does not enter a block or a proc literal.
   @value_depth : Int32 = 0
@@ -159,6 +164,7 @@ class GuessVisitor < Visitor
     @class_method = false
     @args = Hash(String, ASTNode?).new
     @args_plain = Set(String).new
+    @arg_defaults = Hash(String, ASTNode).new
     @splat_args = [] of String
   end
 
@@ -404,13 +410,18 @@ class GuessVisitor < Visitor
     saved_info = @initialize_info
     saved_args = @args
     saved_args_plain = @args_plain
+    saved_arg_defaults = @arg_defaults
     saved_splat_args = @splat_args
     @outside_def = false
     @args = Hash(String, ASTNode?).new
     @args_plain = Set(String).new
+    @arg_defaults = Hash(String, ASTNode).new
     @splat_args = [] of String
     node.args.each_with_index do |arg, index|
       @args[arg.name] = arg.restriction
+      if default = arg.default_value
+        @arg_defaults[arg.name] = default
+      end
       if arg.restriction.nil? && arg.default_value.nil? && node.splat_index != index
         @args_plain.add(arg.name)
       end
@@ -436,12 +447,25 @@ class GuessVisitor < Visitor
       @initialize_info = info
     end
 
+    # `def initialize(@a = 1)`: the parameter with no written type stands for `@a = a` first in the body (a written type
+    # declares the variable already: PendingIvar).
+    unless @class_method
+      node.args.each do |arg|
+        next unless arg.name.starts_with?("@") && !arg.name.starts_with?("@@")
+        next unless arg.restriction.nil?
+        target = InstanceVar.new(arg.name)
+        target.location = arg.location
+        assign_instance_var(target, Var.new(arg.name))
+      end
+    end
+
     node.body.accept(self)
 
     @found_self = saved_found_self
     @initialize_info = saved_info
     @args = saved_args
     @args_plain = saved_args_plain
+    @arg_defaults = saved_arg_defaults
     @splat_args = saved_splat_args
     @outside_def = saved_outside
     @class_method = saved_class_method
@@ -704,7 +728,12 @@ class GuessVisitor < Visitor
     if node.is_a?(Var)
       return false if node.as(Var).name == "self"
       return true if @splat_args.includes?(node.as(Var).name)
-      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)
+      return true if !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)
+      # A parameter with a default and no written type is guessed as its default is.
+      if @args[node.as(Var).name].nil? && (default = @arg_defaults[node.as(Var).name]?)
+        return hosted_guess_nil?(default, checking)
+      end
+      return false
     end
     # Hosted guess_type(ArrayLiteral): the elements that have a guess give the element type; with none, there is none.
     return array_guess_nil?(node.as(ArrayLiteral), checking) if node.is_a?(ArrayLiteral)
@@ -934,7 +963,10 @@ class GuessVisitor < Visitor
           end
           return resolved
         end
-        return nil
+      end
+      # No written type, or one that names none: the default value gives the guess (hosted guess_type(Var)).
+      if default = @arg_defaults[name]?
+        return guess_type(default)
       end
       return nil
     end
@@ -1855,6 +1887,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     program.hosted_ivar_order[og.owner.full_name] = order
   end
   check_class_var_conflicts(program, owners)
+  augment_restrictions(program)
   program.pending_ivars.clear
   nil
 end
@@ -2188,4 +2221,160 @@ def inherited_class_var?(type : ModuleType, name : String) : MetaTypeVar?
     end
   end
   nil
+end
+
+# Hosted RestrictionsAugmenter (restrictions_augmenter.cr), which runs once the variables are declared: a parameter with no
+# written type that a def assigns, unconditionally, to an instance or class variable of the type being defined takes that
+# variable's type as its restriction (`def initialize(a = 1.5); @a = a; end` takes `a : ::Float64`, so `new(2)` is 2.0), and
+# so does the same parameter of the `new` the initialize makes.
+def augment_restrictions(program : SemanticProgram) : Nil
+  fronts = Hash(UInt64, Def).new
+  program.new_expansions.each { |expansion| fronts[expansion.original.object_id] = expansion.expanded }
+  program.type_bodies.each do |body|
+    owner = body.type
+    next if owner.is_a?(MetaclassType)
+    next unless owner.is_a?(ClassType) || owner.is_a?(GenericClassType)
+    program.current_imports = body.imports
+    body.body.accept(RestrictionsAugmenter.new(program, owner, fronts))
+  end
+  nil
+end
+
+class RestrictionsAugmenter < Visitor
+  @program : SemanticProgram
+  @owner : ModuleType
+  @fronts : Hash(UInt64, Def)
+  @def : Def?
+  @args_hash : Hash(String, Arg)?
+  @conditional_nest : Int32
+
+  def initialize(@program : SemanticProgram, @owner : ModuleType, @fronts : Hash(UInt64, Def))
+    @def = nil
+    @args_hash = nil
+    @conditional_nest = 0
+  end
+
+  # A nested type has a body of its own in the type bodies.
+  def visit(node : ClassDef) : Bool
+    false
+  end
+
+  def visit(node : ModuleDef) : Bool
+    false
+  end
+
+  # Hosted visit(Def): the unrestricted parameters, then the body; the def and the table are forgotten at its end, so a
+  # proc literal in a body (its own def) ends the outer def's chance.
+  def visit(node : Def) : Bool
+    @def = node
+    args = Hash(String, Arg).new
+    node.args.each do |arg|
+      next unless arg.restriction.nil?
+      args[arg.name] = arg
+    end
+    @args_hash = args
+    # `def initialize(@a)`: the parameter stands for `@a = a` as the first statement of the body.
+    node.args.each do |arg|
+      next unless arg.restriction.nil?
+      next unless arg.name.starts_with?("@")
+      augment_ivar(arg.name, arg, node)
+    end
+    node.body.accept(self)
+    @args_hash = nil
+    @def = nil
+    false
+  end
+
+  def visit(node : If) : Bool
+    node.cond.accept(self)
+    @conditional_nest = @conditional_nest + 1
+    node.then.accept(self)
+    node.else.accept(self)
+    @conditional_nest = @conditional_nest - 1
+    false
+  end
+
+  def visit(node : While) : Bool
+    node.cond.accept(self)
+    @conditional_nest = @conditional_nest + 1
+    node.body.accept(self)
+    @conditional_nest = @conditional_nest - 1
+    false
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    node.def.accept(self)
+    false
+  end
+
+  def visit(node : Call) : Bool
+    if expanded = node.expanded
+      expanded.accept(self)
+      return false
+    end
+    if obj = node.obj
+      obj.accept(self)
+    end
+    node.args.each { |arg| arg.accept(self) }
+    if named_args = node.named_args
+      named_args.each { |named| named.value.accept(self) }
+    end
+    if block = node.block
+      @conditional_nest = @conditional_nest + 1
+      block.accept(self)
+      @conditional_nest = @conditional_nest - 1
+    end
+    if block_arg = node.block_arg
+      block_arg.accept(self)
+    end
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    args = @args_hash
+    return false if args.nil?
+    current = @def
+    return false if current.nil?
+    target = node.target
+    value = node.value
+    if target.is_a?(Var)
+      args.delete(target.as(Var).name)
+      return false
+    end
+    return false unless @conditional_nest == 0
+    return false unless value.is_a?(Var)
+    arg = args[value.as(Var).name]?
+    return false if arg.nil?
+    if target.is_a?(InstanceVar)
+      augment_ivar(target.as(InstanceVar).name, arg, current)
+    elsif target.is_a?(ClassVar)
+      var = @owner.class_vars[target.as(ClassVar).name]?
+      augment(arg, var.type, current) if var
+    end
+    false
+  end
+
+  def augment_ivar(name : String, arg : Arg, current : Def) : Nil
+    var = @owner.instance_vars[name]?
+    return nil if var.nil?
+    augment(arg, var.as(MetaTypeVar).type, current)
+    nil
+  end
+
+  def augment(arg : Arg, type : Type, current : Def) : Nil
+    restriction = TypeToRestriction.new(@owner).convert(type)
+    return nil if restriction.nil?
+    arg.restriction = restriction
+    # An initialize also gives its restriction to the parameter of the `new` it makes.
+    return nil unless current.name == "initialize"
+    front = @fronts[current.object_id]?
+    return nil if front.nil?
+    front.args.each do |front_arg|
+      if front_arg.name == arg.name
+        front_arg.restriction = restriction.clone
+        break
+      end
+    end
+    nil
+  end
 end

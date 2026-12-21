@@ -1668,6 +1668,79 @@ class InstanceInitializerCollector < Visitor
   end
 end
 
+# Hosted hands each variable a module guesses (`@a = 5` in one of its defs) or an initialize parameter declares to every
+# class that includes it, as that class's own copy (process_owner_guessed_instance_var_declaration), nilable by the
+# class's own initializers: the class takes the `initialize` of the first ancestor that has one, so a variable only the
+# initialize of a module included before that one assigns is Nil until something sets it (`include A; include B`: `new`
+# runs B's). The port declares the variables of a generic module and an initialize parameter on the module itself and the
+# class reads them through its parents, and types a non-generic module's guessed variable where its body is typed; so the
+# copy is made here for a variable the class leaves unassigned (it holds a nilable one that replaces the module's), and
+# for a guessed one nothing declared yet. A variable a superclass holds, one a guess here cannot be sure of and a
+# written declaration (`@x : T`, whose refusal comes with the checks) are not copied.
+def declare_module_copies(program : SemanticProgram, owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar)), og : OwnerGuesses) : Nil
+  klass = og.owner
+  candidates = Hash(String, Type?).new
+  written = [] of String
+  unsure = [] of String
+  collect_module_candidates(klass, owners, pending_by_owner, candidates, written, unsure, [] of UInt64)
+  candidates.each do |name, guessed|
+    next if written.includes?(name)
+    next if klass.instance_vars.has_key?(name)
+    next if superclass_holds?(klass, name)
+    nilable = nilable_ivar?(og, name)
+    held : MetaTypeVar? = klass.lookup_instance_var?(name)
+    declared : Type? = guessed
+    initializer : ASTNode? = nil
+    if found = held
+      next unless nilable
+      declared = found.type?
+      initializer = found.initializer
+    elsif unsure.includes?(name)
+      next
+    end
+    next if declared.nil?
+    next if held && declared.nilable?
+    # Hosted raise_nil_instance_var: a variable only ever assigned nil says nothing about its type.
+    next if declared.nil_type?
+    copy = MetaTypeVar.new(name, nilable ? program.nilable_type(declared) : declared, initializer)
+    copy.owner = klass
+    klass.instance_vars[name] = copy
+  end
+  nil
+end
+
+# The variables the modules *type* includes (at any depth, the superclass's apart) guess or take from an initialize
+# parameter, with the type a module's guess gives one nothing declares (nil when it is declared); *written* collects the
+# names some module declares with a written type, *unsure* those a module assigns what no guess here reads.
+def collect_module_candidates(type : ModuleType, owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar)), candidates : Hash(String, Type?), written : Array(String), unsure : Array(String), seen : Array(UInt64)) : Nil
+  type.parents.each do |parent|
+    next if parent.is_a?(ClassType) || parent.is_a?(GenericClassInstanceType)
+    holder = parent
+    holder = parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)
+    next unless holder.is_a?(ModuleType)
+    next if holder.is_a?(ClassType)
+    next if seen.includes?(holder.object_id)
+    seen << holder.object_id
+    module_type = holder.as(ModuleType)
+    (pending_by_owner[module_type.full_name]? || [] of PendingIvar).each do |pi|
+      if pi.explicit || !pi.virtual
+        written << pi.name unless written.includes?(pi.name)
+      elsif !candidates.has_key?(pi.name)
+        candidates[pi.name] = nil
+      end
+    end
+    if module_guesses = owner_for(owners, module_type)
+      module_guesses.guesses.each do |name, guess|
+        candidates[name] = guess.type unless candidates.has_key?(name)
+      end
+      module_guesses.ivar_unsure.each { |name| unsure << name unless unsure.includes?(name) }
+      module_guesses.ivar_unguessed.each { |name| unsure << name unless unsure.includes?(name) }
+    end
+    collect_module_candidates(module_type, owners, pending_by_owner, candidates, written, unsure, seen)
+  end
+  nil
+end
+
 # Declares the guessed variables of one class, after its superclasses.
 def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGuesses) : Nil
   og.order.each do |name|
@@ -1869,6 +1942,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType) || og.owner.is_a?(GenericModuleType)
         declare_guessed(program, owners, og)
       end
+      declare_module_copies(program, owners, pending_by_owner, og) if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
     end
     depth = depth + 1
   end

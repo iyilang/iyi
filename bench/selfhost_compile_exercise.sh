@@ -122,6 +122,7 @@ FIXTURES=(
   "bench/fixtures/compile_declarations_ok.iyi"
   "bench/fixtures/compile_new_magic.iyi"
   "bench/fixtures/compile_generic_include.iyi"
+  "bench/fixtures/compile_include_nilable.iyi"
   "bench/fixtures/compile_macro_magic_default.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
 )
@@ -1199,6 +1200,7 @@ clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fi
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
 clean_must_pass "a generated new's magic defaults are the def initialize's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 clean_must_pass "a class that includes generic modules runs their initialize and defaults, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+clean_must_pass "a class holds its own nilable copy of the variable a module only an earlier initialize assigns, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
 clean_must_pass "a macro parameter's magic default is the macro call's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
@@ -1372,6 +1374,22 @@ mutate_compiler_source "a generic module's guessed variable is never declared" \
   '      if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
         declare_guessed(program, owners, og)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A class takes the `initialize` of the first ancestor that has one, so a variable only another included module's
+# initialize assigns (or a method of it) is nil in the class: the class holds its own nilable copy of the module's
+# declaration (hosted process_owner_guessed_instance_var_declaration), where the port read the module's Int32 and
+# printed its zero. compile_include_nilable writes N for the nil ones.
+mutate_compiler_source "a class reads the module's non-nilable variable where its own initializers leave it unassigned" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    klass.instance_vars[name] = copy' \
+  '    klass.lookup_instance_var?(name)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
+
+mutate_compiler_source "a non-generic module's guessed variable is not handed to the class that includes it" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '        candidates[name] = guess.type unless candidates.has_key?(name)' \
+  '        guess.type' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
 
 # A macro parameter's `__LINE__` and `__END_LINE__` default are the lines of the macro call (hosted interpreter.cr
 # `default_value.expand_node(call.location, call.end_location)`), where the port read the macro's own.

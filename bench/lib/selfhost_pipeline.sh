@@ -8885,7 +8885,7 @@ while IFS='|' read -r reopen_bad reopen_text; do
     status=1
   fi
 done <<'REOPEN_CHECKS'
-pipeline_reopen_std_broken|`Int32::Zed` already exists, and this file cannot add to it
+pipeline_reopen_std_broken|`Value::Zed` already exists, and this file cannot add to it
 pipeline_reopen_nested_std_broken|`Array::Zed` already exists (declared in `
 pipeline_reopen_type_var_broken|`Array::Deep` already exists (declared in `
 pipeline_reopen_generic_arg_broken|`T::X` already exists, and this file cannot add to it
@@ -8893,7 +8893,7 @@ pipeline_reopen_unit/imported_broken|`Base::Extra` already exists (declared in `
 pipeline_reopen_unit/ancestor_broken|`Slot::In` already exists (declared in `
 pipeline_reopen_unit/namespace_broken|`Slot::In` already exists (declared in `
 REOPEN_CHECKS
-reopen_text_std='`Int32::Zed` already exists, and this file cannot add to it'
+reopen_text_std='`Value::Zed` already exists, and this file cannot add to it'
 reopen_text_array='`Array::Deep` already exists (declared in `'
 reopen_text_slot='`Slot::In` already exists (declared in `'
 reopen_text_base='`Base::Extra` already exists (declared in `'

@@ -274,6 +274,7 @@ pub struct UUID
     0
   end
 
+  # True when both UUIDs hold the same sixteen bytes.
   def ==(other : UUID) : Bool
     (self <=> other) == 0
   end
@@ -357,6 +358,8 @@ pub struct UUID
 end
 
 impl Comparable for UUID
+  # The order of `UUID#<=>`, which gives UUIDs `<`, `>`, `clamp` and the
+  # rest.
   def <=>(other : self) : Int32
     self <=> other
   end

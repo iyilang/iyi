@@ -518,9 +518,11 @@ prove_mutation "a search root loses the spelling it was written with" "$REPO/src
   'roots << {entry, @written_entries[index]}' \
   'roots << {entry, entry}' \
   -- names_mutant_check || names_status=1
-prove_mutation "a second spelling of a file loaded once names it another way" "$REPO/src/compiler/foundation/working_dir.iyi" \
-  '    @@files[HostNames.path_of(internal)]?' \
-  '    nil' \
+prove_mutation "a second spelling of a file loaded once names it another way" "$REPO/src/compiler/loader.iyi" \
+  '    if first = @spellings[key]?
+      return first' \
+  '    if first = @spellings[key]?
+      return fn' \
   -- names_mutant_check || names_status=1
 prove_mutation "an imported file's name takes the header root of the first module with a header" "$REPO/src/compiler/loader.iyi" \
   '    # The name hosted gives the file (HostNames): the first load names it' \
@@ -591,9 +593,12 @@ prove_mutation "a location pragma of no form is a comment" "$REPO/src/compiler/s
   $'    else\n      raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\\"...\\">")\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   $'    else\n      nil\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   -- names_mutant_check || names_status=1
+# The loader's own resolution (Loader#import_files) answers an import first, so the proof takes it away with the entry's directory.
 prove_mutation "the entry's directory is not searched for an import before the header root" "$REPO/src/compiler/compiler.iyi" \
-  '    prog.entry_dir = dir_of(entry.filename)' \
-  '    prog.entry_dir = nil' \
+  '    prog.entry_dir = dir_of(entry.filename)
+    prog.import_files = loader.import_files' \
+  '    prog.entry_dir = nil
+    prog.import_files = Hash(String, String).new' \
   -- names_mutant_check || names_status=1
 prove_mutation "an inline site after a pragma is written in the file the pragma names" "$REPO/src/compiler/semantic/inline_macros.iyi" \
   '    parser.pragma_named = written.pragma_file' \

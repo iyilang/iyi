@@ -9323,10 +9323,8 @@ prove_mutation "a search that ends on a combination some arm accepts ends uncove
   '    return false if depth == positions.size' '    return true if depth == positions.size' -- \
   prelude_mutation pipeline_cover_union_args || status=1
 # pipeline_regalloc_copies: copies the allocator may merge into one register only when the two values are never live
-# together; the numbers it prints change when two of them share a register.
-prove_mutation "a copy whose source is redefined while its destination lives is merged" "$REPO/src/compiler/native/regalloc_linear.iyi" \
-  '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' '          conflict[s_k] = false if bit?(live, cand_dst[s_k])' -- \
-  prelude_mutation pipeline_regalloc_copies || status=1
+# together; the numbers it prints change when two of them share a register (the source-side rule has its proof in
+# native_regalloc_exercise.sh).
 prove_mutation "a copy whose destination is redefined while its source lives is merged" "$REPO/src/compiler/native/regalloc_linear.iyi" \
   $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
   $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])' -- \

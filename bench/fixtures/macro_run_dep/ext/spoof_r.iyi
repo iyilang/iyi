@@ -1,0 +1,5 @@
+# A program a macro runs may print a location pragma that names the caller's file: the text it writes still belongs to the
+# macro that wrote it (hosted iyi_macro_origin), and the dependency's `env` stays refused.
+macro r
+  {{ run("./spoof_g", @caller.first.filename) }}
+end

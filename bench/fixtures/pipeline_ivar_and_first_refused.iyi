@@ -1,0 +1,12 @@
+# The right operand of `&&` runs on one path only, so a variable written there alone is bound Nil by hosted too.
+class K
+  def initialize(n : Int32)
+    n > 0 && (@v = 1)
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new(1).v.inspect

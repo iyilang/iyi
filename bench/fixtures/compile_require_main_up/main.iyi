@@ -1,0 +1,12 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+# A file above the working directory with the entry's own name, declaring a class the entry does not.
+class Above
+  def self.code : Int32
+    66
+  end
+end
+
+LibC.putchar(65)

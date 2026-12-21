@@ -1,0 +1,9 @@
+# The 301st type an alias target makes is too nested: hosted refuses it (GenericType#instantiate), and so does the port, with hosted's sentence.
+
+alias L0 = Int32
+{% for i in (0...301) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+x = uninitialized L301
+puts 7

@@ -1,0 +1,62 @@
+# Types made by LOOKUP, nested exactly 300 deep, are not too nested: hosted builds this program, and so does the port.
+# Each site below makes a generic instance 300 deep and none 301: an alias target (L300), the instance variables a
+# generic copies onto each of its instances (S, P, A), a return annotation (w), a generic module included (C), a generic
+# superclass (D) and a generic trait implemented (U). The next fixtures, pipeline_nest_lookup_*_refused, are each one
+# level deeper at one site.
+@[Unsafe("the pointers are made and never read")]
+module pipeline_nest_lookup_builds
+
+alias L0 = Int32
+{% for i in (0...300) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+class S(T)
+  @x : Array(Array(T))? = nil
+end
+
+class P(T)
+  @p : Pointer(Pointer(T))? = nil
+end
+
+class A(T)
+  @a : StaticArray(Array(T), 2)? = nil
+end
+
+module M(T)
+end
+
+class C(T)
+  include M(Array(T))
+end
+
+class Base(T)
+end
+
+class D(T) < Base(Array(T))
+end
+
+trait Tr(T)
+end
+
+class U
+end
+
+impl Tr(L299) for U
+end
+
+def w : Array(L299)
+  raise "never called"
+end
+
+if 1 == 2
+  w
+end
+
+x = uninitialized L300
+S(L298).new
+P(L298).new
+A(L298).new
+C(L298).new
+D(L298).new
+puts 7

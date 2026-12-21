@@ -1,0 +1,9 @@
+# `method_added` takes the def it was set off by (hosted types.cr add_hook, check_macro_param_count): both compilers
+# refuse one written with none.
+class Base
+  macro method_added
+    puts "added"
+  end
+end
+
+puts 1

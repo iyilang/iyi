@@ -1,0 +1,15 @@
+# A generic superclass one level deeper than its subclass is the 301st level for D(L299): refused by hosted and by the port.
+
+alias L0 = Int32
+{% for i in (0...299) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+class Base(T)
+end
+
+class D(T) < Base(Array(T))
+end
+
+D(L299).new
+puts 7

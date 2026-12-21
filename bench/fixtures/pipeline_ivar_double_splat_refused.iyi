@@ -1,0 +1,13 @@
+# An unrestricted double splat has no guess in hosted (guess_type(Var) reads a restriction, or the block parameter's
+# Proc), so `@opts = opts` is an instance variable it cannot infer.
+class K
+  def initialize(**opts)
+    @opts = opts
+  end
+
+  def opts
+    @opts
+  end
+end
+
+puts K.new(a: 1).opts

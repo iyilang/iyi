@@ -1,0 +1,15 @@
+# Hosted's guess visitor leaves an instance variable out of what an initialize assigns once it has met `self` in the
+# assigned value (check_has_self), so the variable is nilable and a proc literal that writes it first binds Nil to it
+# without a refusal.
+class K
+  def initialize(n : Int32)
+    pr = ->(a : Int32) { @v = self }
+    pr.call(n)
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new(1).v.inspect

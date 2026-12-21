@@ -1,0 +1,4 @@
+# A constant written as the name of a generic is no type (main_visitor.cr 328-331).
+NTA_NAME = 1
+x = [] of NTA_NAME(Int32)
+puts x

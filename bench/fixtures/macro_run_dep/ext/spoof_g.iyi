@@ -1,0 +1,2 @@
+puts "#<loc:\"#{Program.args[0]}\",1,1>"
+puts "{{ env(\"HOME\") }}"

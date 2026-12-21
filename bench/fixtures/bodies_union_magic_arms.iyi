@@ -1,0 +1,51 @@
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+class UnionMagicLine
+  def read(value = __LINE__)
+    value
+  end
+end
+
+class UnionMagicEnd
+  def read(value = __END_LINE__)
+    value
+  end
+end
+
+class UnionMagicFile
+  def read(value = __FILE__)
+    value
+  end
+end
+
+class UnionMagicDir
+  def read(value = __DIR__)
+    value
+  end
+end
+
+def pick(which : Int32)
+  if which == 0
+    UnionMagicLine.new
+  elsif which == 1
+    UnionMagicEnd.new
+  elsif which == 2
+    UnionMagicFile.new
+  else
+    UnionMagicDir.new
+  end
+end
+
+def emit(receiver : UnionMagicLine | UnionMagicEnd | UnionMagicFile | UnionMagicDir)
+  got = receiver
+    .read
+  LibC.putchar(got.is_a?(Int32) ? got : 60)
+end
+
+emit(pick(0))
+emit(pick(1))
+emit(pick(2))
+emit(pick(3))

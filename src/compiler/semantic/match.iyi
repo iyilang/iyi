@@ -50,6 +50,11 @@ pub class Match
   getter declared : Array(Type)
   getter bound : Hash(String, Type)
 
+  # The match was found only once arguments were cast to the type a free variable is bound to (CallMatch.attempt's
+  # retry), or took a literal as one alternative of a union; the call's lookup keeps the first match of each receiver
+  # when none of its arguments is ambiguous.
+  property cast : Bool = false
+
   def initialize(@definition : Def, @arg_types : Array(Type), @owner : Type, @defining : ModuleType, @exact : Bool, @named_arg_types : Array(NamedArgumentType) = [] of NamedArgumentType, @declared : Array(Type) = [] of Type, @bound : Hash(String, Type) = Hash(String, Type).new)
   end
 end
@@ -87,6 +92,15 @@ pub class MatchAttempt
 
   def self.matched(match : Match) : MatchAttempt
     MatchAttempt.new(match, nil)
+  end
+end
+
+# The call signature `CallMatch.cast_to_free_names` makes, with the ambiguous call a literal met while it was made.
+pub class FreeCast
+  getter signature : CallSignature
+  getter ambiguity : String?
+
+  def initialize(@signature : CallSignature, @ambiguity : String?)
   end
 end
 
@@ -132,66 +146,6 @@ pub class CallMatch
     named_only = definition.splat_index
     return nil unless named_only.nil? || tuple || definition.args[named_only.as(Int32)].name.empty?
     generic
-  end
-
-  # What hosted gives a bare free variable (`a : T, b : T`) whose arguments all meet the numeric autocast (any integer
-  # or float typed argument, restrictions.cr NumberAutocastType): it binds the variable to the AutocastType of the
-  # first, and each later argument restricts that to its own type. The first's type stays unless a later argument does
-  # not fit it and the first fits the later argument's type, which then is the variable's (`Math.gcd(4, wide)` and
-  # `Math.gcd(i, u)` are Int64 and Int32 as `Math.gcd(wide, 4)` and `Math.gcd(u, i)`; `Math.gcd(4, 6_i64)` stays
-  # Int32, the second literal fitting it). Every argument must then fit the chosen type. Marks those arguments in
-  # *skipped* (FreeBindings.of_def leaves them unbound) and answers the names with their types; nil when no variable
-  # qualifies or one of them has no type every argument fits.
-  def self.autocast_free_types(definition : Def, arg_types : Array(Type), nodes : Array(ASTNode), free : Array(String), splat : Int32?, skipped : Array(Bool)) : Hash(String, Type)?
-    prefix = splat ? splat.as(Int32) : definition.args.size
-    limit = arg_types.size < prefix ? arg_types.size : prefix
-    names = [] of String
-    k = 0
-    while k < limit
-      written = definition.args[k].restriction
-      name = written ? FreeBindings.bare_free_name(written.as(ASTNode), free) : nil
-      names << (name || "")
-      skipped << false
-      k += 1
-    end
-    result = Hash(String, Type).new
-    names.each do |name|
-      next if name.empty? || result.has_key?(name)
-      indexes = [] of Int32
-      qualifies = true
-      k = 0
-      while k < names.size
-        if names[k] == name
-          indexes << k
-          type = arg_types[k]
-          qualifies = false unless k < nodes.size && NumericAutocast.numeric?(type)
-        end
-        k += 1
-      end
-      next unless qualifies
-      first = indexes[0]
-      origin_type = arg_types[first]
-      chosen = origin_type
-      n = 1
-      while n < indexes.size
-        x = indexes[n]
-        x_type = arg_types[x]
-        fits_origin = x_type.full_name == origin_type.full_name || NumericAutocast.accepts?(nodes[x], x_type, origin_type)
-        origin_fits = NumericAutocast.accepts?(nodes[first], origin_type, x_type)
-        return nil unless fits_origin || origin_fits
-        unless x_type.full_name == chosen.full_name || NumericAutocast.accepts?(nodes[x], x_type, chosen)
-          chosen = x_type
-        end
-        n += 1
-      end
-      indexes.each do |j|
-        j_type = arg_types[j]
-        return nil unless j_type.full_name == chosen.full_name || NumericAutocast.accepts?(nodes[j], j_type, chosen)
-      end
-      indexes.each { |j| skipped[j] = true }
-      result[name] = chosen
-    end
-    result.empty? ? nil : result
   end
 
   # A union's metaclass (`typeof(x)` of a union), alone or held by a union, passed where a restriction is written.
@@ -258,6 +212,193 @@ pub class CallMatch
   # A lookup that already checked the block can reuse that result for this attempt. A *self_type* is what `self` in a
   # restriction names instead of the receiver (hosted MatchContext#self_restriction_type, method_lookup.cr:149).
   def self.attempt(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
+    first = CallMatch.attempt_in_order(ts, signature, definition, owner, defining, block_checked, self_type)
+    nodes = signature.autocast_nodes
+    free = definition.free_vars
+    return first if nodes.nil? || free.nil? || free.as(Array(String)).empty?
+    return first unless first.match.nil? && first.error.nil?
+    # Hosted Type#lookup_matches_without_parents: a def with free variables that fails with numeric autocast on is tried
+    # again with each positional argument restricted first, the ones before it after the rest, and the first order that
+    # matches is the match. The first argument restricted binds a bare free name to its own type; each later argument
+    # for that name must equal it or be cast to it (`Math.gcd(4, wide)` takes T from `wide`, `Math.max(2, 2.5)` from
+    # 2.5). A cast argument is given the bound type, which is what the def is then matched with.
+    rotation = 0
+    count = signature.arg_types.size
+    while rotation < count
+      cast = CallMatch.cast_to_free_names(ts, defining, owner, self_type, signature, definition, free.as(Array(String)), nodes.as(Array(ASTNode)), rotation)
+      unless cast.nil?
+        retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type)
+        if found = retried.match
+          # A literal that two alternatives of a union take, or a bound variable and a written type, is the hosted
+          # ambiguous call once the order that matched is the one that counts.
+          if text = cast.as(FreeCast).ambiguity
+            return MatchAttempt.refused(text)
+          end
+          found.cast = true
+          return retried
+        end
+        return retried if retried.hard
+      end
+      rotation += 1
+    end
+    first
+  end
+
+  # The signature with the arguments of *definition* that name a free variable bare (`a : T`) cast to the type the
+  # variable is bound to, the arguments taken in hosted's order from *rotation* (positional ones, then the named ones
+  # in the order the call wrote them). Nil when an argument is neither the bound type nor a cast of it, or when no
+  # argument needed a cast, which leaves the call as the plain attempt saw it. The cast signature carries the ambiguity
+  # a literal met on the way (`FreeCast#ambiguity`), which counts only when this order is the one that matches.
+  def self.cast_to_free_names(ts : TypeSystem, defining : ModuleType, owner : Type, self_type : Type?, signature : CallSignature, definition : Def, free : Array(String), nodes : Array(ASTNode), rotation : Int32) : FreeCast?
+    ambiguous = [] of String
+    prefix = definition.splat_index ? definition.splat_index.as(Int32) : definition.args.size
+    count = signature.arg_types.size < prefix ? signature.arg_types.size : prefix
+    types = signature.arg_types.dup
+    bound = Hash(String, Type).new
+    changed = false
+    order = [] of Int32
+    i = rotation
+    while i < count
+      order << i
+      i += 1
+    end
+    i = 0
+    while i < rotation && i < count
+      order << i
+      i += 1
+    end
+    order.each do |j|
+      restriction = definition.args[j].restriction
+      next if restriction.nil?
+      node = j < nodes.size ? nodes[j] : nil
+      verdict = CallMatch.cast_one(ts, defining, owner, self_type, restriction.as(ASTNode), types[j], node, free, bound, ambiguous)
+      return nil if verdict.nil?
+      if verdict.as(Type).full_name != types[j].full_name
+        types[j] = verdict.as(Type)
+        changed = true
+      end
+    end
+    named_types : Array(NamedArgumentType)? = nil
+    if named = signature.named_args
+      named_nodes = signature.named_autocast_nodes
+      collected = [] of NamedArgumentType
+      k = 0
+      while k < named.size
+        entry = named[k]
+        type = entry.type
+        param_index = definition.args.index { |arg| arg.external_name == entry.name }
+        if param_index && (restriction = definition.args[param_index.as(Int32)].restriction)
+          node = (named_nodes && k < named_nodes.size) ? named_nodes[k] : nil
+          verdict = CallMatch.cast_one(ts, defining, owner, self_type, restriction.as(ASTNode), type, node, free, bound, ambiguous)
+          return nil if verdict.nil?
+          if verdict.as(Type).full_name != type.full_name
+            type = verdict.as(Type)
+            changed = true
+          end
+        end
+        collected << NamedArgumentType.new(entry.name, type)
+        k += 1
+      end
+      named_types = collected
+    end
+    return nil unless changed
+    cast = CallSignature.new(signature.name, types, named_types, signature.block)
+    cast.autocast_nodes = nodes
+    cast.named_autocast_nodes = signature.named_autocast_nodes
+    cast.infer_class_vars = signature.infer_class_vars
+    FreeCast.new(cast, ambiguous.empty? ? nil : ambiguous[0])
+  end
+
+  # One argument of cast_to_free_names: the type it counts as against *restriction*. A bare free name takes the type
+  # it is bound to when the argument is a cast of it, and binds to the argument's own type when unbound; any other
+  # restriction naming a free variable binds from the argument as a plain match does. A union restriction offers the
+  # argument to each alternative, a parenthesised union's alternatives among them (hosted AutocastType#restrict(Union)
+  # restricts the literal by each in turn): the argument's own type fits one, else each alternative it can be cast to
+  # is a partial match, and two of them are an ambiguous call, reported through *ambiguous*. Nil when the argument
+  # cannot be that.
+  def self.cast_one(ts : TypeSystem, defining : ModuleType, owner : Type, self_type : Type?, restriction : ASTNode, type : Type, node : ASTNode?, free : Array(String), bound : Hash(String, Type), ambiguous : Array(String)) : Type?
+    if restriction.is_a?(Path)
+      names = restriction.as(Path).names
+      if names.size == 1 && FreeBindings.free?(names[0], free)
+        existing = bound[names[0]]?
+        if existing.nil?
+          bound[names[0]] = type
+          return type
+        end
+        return type if existing.as(Type).full_name == type.full_name
+        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))
+        return nil
+      end
+    end
+    return type unless FreeBindings.mentions?(restriction, free)
+    # A union that writes only names bound already has none left to bind, so binding it succeeds for any argument:
+    # whether the argument fits is the alternatives' to say (hosted restricts the literal by each in turn).
+    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }
+    trial = bound.dup
+    if names_left && FreeBindings.bind(restriction, type, free, trial, ts)
+      trial.each { |name, bound_type| bound[name] = bound_type }
+      return type
+    end
+    if restriction.is_a?(Union)
+      partial = [] of Type
+      fits = false
+      alternatives = [] of ASTNode
+      CallMatch.union_alternatives(restriction.as(Union), alternatives)
+      alternatives.each do |alternative|
+        allowed : Type? = nil
+        if alternative.is_a?(Path) && alternative.as(Path).names.size == 1 && FreeBindings.free?(alternative.as(Path).names[0], free)
+          allowed = bound[alternative.as(Path).names[0]]?
+        elsif !FreeBindings.mentions?(alternative, free)
+          found = ArgRestriction.lookup_free(ts, defining, alternative, owner, bound, self_type)
+          allowed = found.as(Type) unless found.is_a?(LookupError)
+        end
+        next if allowed.nil?
+        # An alternative the argument's own type fits takes it as it is; the casts to the others do not count.
+        if ts.restrict(type, allowed.as(Type))
+          fits = true
+          next
+        end
+        next unless node && NumericAutocast.accepts?(node.as(ASTNode), type, allowed.as(Type))
+        partial << allowed.as(Type) unless partial.any? { |seen| seen.full_name == allowed.as(Type).full_name }
+      end
+      return type if fits
+      return nil if partial.empty?
+      if partial.size > 1 && ambiguous.empty?
+        ambiguous << NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })
+      end
+      return partial[0]
+    end
+    nil
+  end
+
+  # The names of the types *partial* in the order the union *written* lists them, which is the order hosted records a
+  # literal's casts in (the union type itself is kept sorted).
+  def self.in_written_order(written : ASTNode?, partial : Array(Type)) : Array(String)
+    names = partial.map { |member| member.full_name }
+    return names unless written.is_a?(Union)
+    alternatives = [] of ASTNode
+    CallMatch.union_alternatives(written.as(Union), alternatives)
+    texts = alternatives.map { |alternative| alternative.to_s }
+    ordered = [] of String
+    texts.each do |text|
+      ordered << text if names.includes?(text) && !ordered.includes?(text)
+    end
+    names.each { |name| ordered << name unless ordered.includes?(name) }
+    ordered
+  end
+
+  # The alternatives of a union restriction in written order, a union written inside it (`b : (T | Nil)`) opened.
+  def self.union_alternatives(node : Union, into : Array(ASTNode)) : Nil
+    node.types.each do |alternative|
+      if alternative.is_a?(Union)
+        CallMatch.union_alternatives(alternative.as(Union), into)
+      else
+        into << alternative
+      end
+    end
+  end
+
+  def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
     free_names = [] of String
     if definition.free_vars
       free_names = definition.free_vars.as(Array(String))
@@ -314,19 +455,6 @@ pub class CallMatch
     end
     if match_free.size > 0
       maybe_bound = FreeBindings.of_def(definition, signature.arg_types, ts, class_vars)
-      autocast_bound : Hash(String, Type)? = nil
-      if maybe_bound.nil? && (nodes = signature.autocast_nodes)
-        skipped = [] of Bool
-        autocast_bound = CallMatch.autocast_free_types(definition, signature.arg_types, nodes, match_free, splat, skipped)
-        maybe_bound = FreeBindings.of_def(definition, signature.arg_types, ts, class_vars, nil, skipped) unless autocast_bound.nil?
-        if bound_now = maybe_bound
-          autocast_bound.as(Hash(String, Type)).each do |name, type|
-            existing = bound_now[name]?
-            return MatchAttempt.none if existing && existing.full_name != type.full_name
-            bound_now[name] = type
-          end
-        end
-      end
       return MatchAttempt.none if maybe_bound.nil?
       bound = maybe_bound.as(Hash(String, Type))
       unbound = [] of String
@@ -376,12 +504,14 @@ pub class CallMatch
     # The free names the restrictions of the arguments before this one bound (hosted's has_unbound_free_var? is false
     # for them), for the union restriction that writes two names that are still unbound.
     opened = [] of String
+    ambiguity : String? = nil
+    union_cast = false
     i = 0
     while i < given && i < prefix
       arg = definition.args[i]
       arg_type = signature.arg_types[i]
       written = arg.restriction
-      if written && (FreeBindings.mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))
+      if written && (FreeBindings.mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))
         if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)
           return MatchAttempt.hard("can't specify more than one free var in union restriction")
         end
@@ -450,8 +580,21 @@ pub class CallMatch
         restricted = ArgRestriction.restrict_instance(ts, arg_type, allowed.as(Type)) if restricted.nil? && !written.is_a?(Generic)
         if restricted.nil?
           nodes = signature.autocast_nodes
-          if nodes && i < nodes.size && NumericAutocast.accepts?(nodes[i], arg_type, allowed.as(Type))
-            restricted = allowed.as(Type)
+          if nodes && i < nodes.size
+            if NumericAutocast.accepts?(nodes[i], arg_type, allowed.as(Type))
+              restricted = allowed.as(Type)
+            else
+              # Hosted AutocastType#restrict(Union): the literal is cast to the alternative it fits; one that fits two is
+              # an ambiguous call, which counts once the whole def matches.
+              partial = NumericAutocast.union_partials(nodes[i], arg_type, allowed.as(Type))
+              if partial.size == 1
+                restricted = partial[0]
+                union_cast = true
+              elsif partial.size > 1
+                ambiguity ||= NumericAutocast.ambiguity(nodes[i].to_s, CallMatch.in_written_order(written, partial))
+                restricted = allowed.as(Type)
+              end
+            end
           end
         end
         return MatchAttempt.none if restricted.nil?
@@ -697,7 +840,14 @@ pub class CallMatch
     # A successful numeric autocast is a covering match: the hosted second pass
     # treats a partial number match as compatible, which sets cover_all.
     exact = true if signature.autocast_nodes
-    MatchAttempt.matched(Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound))
+    if text = ambiguity
+      return MatchAttempt.refused(text)
+    end
+    made = Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound)
+    # A literal cast to one alternative of a union is recorded as the retry's casts are: the call's lookup orders its
+    # matches by that record and keeps the first of each receiver.
+    made.cast = true if union_cast
+    MatchAttempt.matched(made)
   end
 
   # The failure of a restriction that does not resolve for an argument of type *arg_type*. A path to a private or
@@ -971,6 +1121,17 @@ pub class NumericAutocast
     when "UInt128" then NumberKind::U128
     else                nil
     end
+  end
+
+  # The members of *allowed* (a union) *node* is cast to: each numeric one it fits, in the union's order.
+  def self.union_partials(node : ASTNode, type : Type, allowed : Type) : Array(Type)
+    partial = [] of Type
+    return partial unless allowed.is_a?(UnionType)
+    allowed.as(UnionType).union_types.each do |member|
+      next unless NumericAutocast.accepts?(node, type, member)
+      partial << member unless partial.any? { |seen| seen.full_name == member.full_name }
+    end
+    partial
   end
 
   def self.ambiguity(value : String, names : Array(String)) : String

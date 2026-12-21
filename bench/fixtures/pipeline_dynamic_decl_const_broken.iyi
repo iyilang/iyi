@@ -1,0 +1,8 @@
+# A constant assigned in a call's block is refused as a declaration inside an expression, though nothing reads it.
+def run_once(&)
+  yield
+end
+
+run_once { INNER_LIMIT = 5 }
+
+puts 1

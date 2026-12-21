@@ -1,0 +1,3 @@
+# A program that has a macro of its own which runs another program: the compile of this one runs gen.
+args = Program.args
+puts "puts #{({{ run("./gen", "greet", "inner").stringify }}.strip + " / " + args.join(",")).inspect}"

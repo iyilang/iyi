@@ -1,0 +1,17 @@
+# A `skip_file` whose condition reads a constant, which the loader cannot read, followed by calls and a macro: hosted prints a
+# and drops the rest of the file. The calls and the macro load no file, so the loader must not take them for files read past
+# the site (the declarations pass refuses a site only when files below it were loaded).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+K = 1
+LibC.putchar(97)
+{% skip_file if K == 1 %}
+
+macro later
+  LibC.putchar(98)
+end
+
+LibC.putchar(99)
+later

@@ -1,0 +1,67 @@
+# Blocks nested eighteen deep that each widen the captured `x` to another type. Hosted binds each block's entry
+# to what the block leaves; the port types a block again with the entry it learned, so the time grows with the depth
+# and not as two to the power of it (the gate bounds the compile at ten seconds).
+def y(&)
+  yield
+end
+
+def run
+  x = 1
+  y do
+    y do
+      y do
+        y do
+          y do
+            y do
+              y do
+                y do
+                  y do
+                    y do
+                      y do
+                        y do
+                          y do
+                            y do
+                              y do
+                                y do
+                                  y do
+                                    y do
+                                      puts typeof(x)
+                                      x = 'c'
+                                    end
+                                    x = :a
+                                  end
+                                  x = 2.5
+                                end
+                                x = "s"
+                              end
+                              x = 9.0_f32
+                            end
+                            x = 8_u64
+                          end
+                          x = 7_u32
+                        end
+                        x = 6_i8
+                      end
+                      x = 5_u16
+                    end
+                    x = 4_i16
+                  end
+                  x = 3_u8
+                end
+                x = 2_i64
+              end
+              x = nil
+            end
+            x = true
+          end
+          x = 'c'
+        end
+        x = :a
+      end
+      x = 2.5
+    end
+    x = "s"
+  end
+end
+
+run

@@ -56,6 +56,8 @@ pub abstract class Type
   @cached_composed_prefix : String? = nil
   @cached_composed_suffix : String? = nil
   @cached_composed_name : String? = nil
+  @cached_full_name : String? = nil
+  @cached_full_epoch : UInt64 = 0_u64
   property visibility : Visibility
   property abstract : Bool
   property struct : Bool
@@ -182,6 +184,20 @@ pub abstract class Type
     @cached_base_name = result
     @cached_base_epoch = TypeNameEpoch.current
     result
+  end
+
+  # The name a composite type spelled from its components, kept until a type is renamed (TypeNameEpoch): the
+  # components of a tuple, a named tuple or a proc are never changed, so a spelling stands until some name does. A
+  # tuple of n elements was spelled again at each of the many asks of a call's key, n names joined each time.
+  def remembered_full_name : String?
+    return nil unless @cached_full_epoch == TypeNameEpoch.current
+    @cached_full_name
+  end
+
+  def remember_full_name(name : String) : String
+    @cached_full_name = name
+    @cached_full_epoch = TypeNameEpoch.current
+    name
   end
 
   # Cache composite spellings by their actual component, so renames and

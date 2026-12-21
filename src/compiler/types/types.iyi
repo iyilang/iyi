@@ -786,8 +786,11 @@ pub class TupleInstanceType < GenericClassInstanceType
   end
 
   def full_name : String
+    if remembered = remembered_full_name
+      return remembered
+    end
     types_s = @tuple_types.map { |t| t.devirtualize.arg_full_name }
-    "Tuple(#{types_s.join(", ")})"
+    remember_full_name("Tuple(#{types_s.join(", ")})")
   end
 
   def to_s : String
@@ -900,8 +903,11 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
 
   # Hosted NamedTupleInstanceType#to_s_with_options: `NamedTuple("+": Int32, b: String)`.
   def full_name : String
+    if remembered = remembered_full_name
+      return remembered
+    end
     entries_s = @entries.map { |e| "#{quote_for_named_argument(e.name)}: #{e.type.devirtualize.arg_full_name}" }
-    "NamedTuple(#{entries_s.join(", ")})"
+    remember_full_name("NamedTuple(#{entries_s.join(", ")})")
   end
 
   def to_s : String
@@ -987,10 +993,13 @@ pub class ProcInstanceType < GenericClassInstanceType
   end
 
   def full_name : String
+    if remembered = remembered_full_name
+      return remembered
+    end
     all_parts = [] of String
     @arg_types.each { |a| all_parts << a.devirtualize.full_name }
     all_parts << @return_type.devirtualize.full_name
-    "Proc(#{all_parts.join(", ")})"
+    remember_full_name("Proc(#{all_parts.join(", ")})")
   end
 
   def to_s : String

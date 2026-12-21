@@ -1,0 +1,19 @@
+# The variables a `return` leaves unset are listed in the order hosted declares them: @a is guessed from the first
+# assignment, @b from the parameter assigned after it.
+class W
+  def initialize(x : Int32, s : String, flag : Bool)
+    if flag
+      @a = x
+    else
+      return
+    end
+    @b = s
+  end
+
+  def show
+    puts @a
+    puts @b
+  end
+end
+
+W.new(3, "s", true).show

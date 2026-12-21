@@ -48,7 +48,7 @@ bench/std_ini_exercise.iyi	passes
 bench/std_int_exercise.iyi	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered in this slice
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	passes
-bench/std_json_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
+bench/std_json_exercise.iyi	passes
 bench/std_kernel_exercise.iyi	passes
 bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
@@ -77,7 +77,7 @@ bench/std_path_exercise.iyi	passes
 bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
-bench/std_reference_storage_exercise.iyi	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
+bench/std_reference_storage_exercise.iyi	passes
 bench/std_regex_exercise.iyi	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi	passes
 bench/std_rsa_exercise.iyi	passes
@@ -164,7 +164,7 @@ bench/std_ini_exercise.iyi@linux-x86_64	passes
 bench/std_int_exercise.iyi@linux-x86_64	passes
 bench/std_io_exercise.iyi@linux-x86_64	passes
 bench/std_iterator_exercise.iyi@linux-x86_64	passes
-bench/std_json_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
+bench/std_json_exercise.iyi@linux-x86_64	passes
 bench/std_kernel_exercise.iyi@linux-x86_64	passes
 bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes
@@ -193,7 +193,7 @@ bench/std_path_exercise.iyi@linux-x86_64	passes
 bench/std_png_exercise.iyi@linux-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@linux-x86_64	passes
 bench/std_random_exercise.iyi@linux-x86_64	passes
-bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
+bench/std_reference_storage_exercise.iyi@linux-x86_64	passes
 bench/std_regex_exercise.iyi@linux-x86_64	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi@linux-x86_64	passes
 bench/std_rsa_exercise.iyi@linux-x86_64	passes
@@ -280,7 +280,7 @@ bench/std_ini_exercise.iyi@windows-x86_64	passes
 bench/std_int_exercise.iyi@windows-x86_64	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered for x86_64
 bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	passes
-bench/std_json_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
+bench/std_json_exercise.iyi@windows-x86_64	passes
 bench/std_kernel_exercise.iyi@windows-x86_64	passes
 bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
@@ -309,7 +309,7 @@ bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a call to the def stdout inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
 bench/std_random_exercise.iyi@windows-x86_64	passes
-bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
+bench/std_reference_storage_exercise.iyi@windows-x86_64	passes
 bench/std_regex_exercise.iyi@windows-x86_64	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi@windows-x86_64	passes
 bench/std_rsa_exercise.iyi@windows-x86_64	passes

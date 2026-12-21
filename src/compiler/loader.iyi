@@ -150,6 +150,28 @@ pub class IyiPath
     nil
   end
 
+  # The name hosted gives the file `find` answered for an `import` of *mod_path* (*found*): the root that holds it as hosted
+  # holds that root (program.cr iyi_import_candidates: the entry's directory, made absolute; the header root, made
+  # absolute; an IYI_PATH entry as written), joined to `mod_path.iyi` or `.cr`. Two names are one file to the loader, and two
+  # names to hosted when they are written with different roots: `import lib/pkg/z` through the entry's directory and
+  # `import pkg/z` through IYI_PATH=lib.
+  def import_raw(mod_path : String, relative_to : String?, header_root : String?, abs_dir : String?, found : String) : String?
+    roots = [] of Tuple(String, String)
+    if rel = relative_to
+      roots << {rel, Loader.collapse(Loader.absolute(rel, abs_dir))}
+    end
+    if hr = header_root
+      roots << {hr, Loader.collapse(Loader.absolute(hr, abs_dir))}
+    end
+    @entries.each { |entry| roots << {entry, entry} }
+    roots.each do |root|
+      [".iyi", ".cr"].each do |ext|
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
+      end
+    end
+    nil
+  end
+
   # Every file a `require` of *mod_path* loads, in the order hosted loads them (IyiPath#find, iyi_path.cr), or nil when it
   # names none. A relative name ending with `/*` or `/**` is a glob: the `.cr` files of the directory it names, sorted by
   # name, and with `**` the files of each subdirectory after them, the subdirectories sorted and walked the same way. A
@@ -228,6 +250,11 @@ pub class ModuleInfo
   property ast : ASTNode
   property imports : Array(String)
   property user_imports : Array(String)
+  # The imports of *user_imports* that are an ordering edge: hosted keys an edge by the name the import resolved the
+  # file to, and the file's initialiser by the name it was loaded under, so an import that reaches a file already
+  # loaded by another spelling of its path (`import lib/pkg/z` and `import pkg/z` with `lib` on IYI_PATH) names a
+  # file with no initialiser and orders nothing.
+  property edge_imports : Array(String)
   # The files this file's `require`s load first, by the text each is written with: hosted expands a require in place
   # and a file only the first time (semantic_visitor.cr visit(Require)), so a file's top-level code runs at the require
   # that loads it first (Loader.run_order).
@@ -246,6 +273,10 @@ pub class ModuleInfo
   # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
   property header : Int32
   property header_requires : Int32
+  # The module path the first `import` of the file wrote (`mods/m1`), the text hosted ranks an initialiser by
+  # (semantic_visitor.cr `iyi_module_paths`, reorder_iyi_module_initialisers): the same wherever the entry is and
+  # whichever search root holds the file. The display name stands in for a file no import reached.
+  property rank_path : String
 
   def initialize(
     @name : String,
@@ -255,12 +286,14 @@ pub class ModuleInfo
     @imports : Array(String) = [] of String,
     @user_imports : Array(String) = [] of String,
   )
+    @edge_imports = [] of String
     @loads = {} of String => Array(String)
     @widths = [] of Int32
     @body_loads = {} of String => Bool
     @requires = {} of String => Array(String)
     @header = Loader.header_entries(@ast)
     @header_requires = Loader.header_entries(@ast, true)
+    @rank_path = @name
   end
 
   # How many of ModuleInfo#imports the first *entries* requires and imports name.
@@ -291,6 +324,10 @@ pub class Loader
   # File.expand_path (semantic_visitor.cr `requires`): the name joined to the working directory, then collapsed, so a
   # relative and an absolute spelling of one file are one key. The first spelling names the file.
   property spellings : Hash(String, String)
+  # Each file's module path as its first `import` wrote it (ModuleInfo#rank_path), by loaded name.
+  property import_paths : Hash(String, String)
+  # Each file's name as the first `import` of it resolved it (IyiPath#import_raw), by loaded name.
+  property first_raw : Hash(String, String)
   # The working directory a relative name is joined to, read once by resolve.
   property working_dir : String?
   property header_root : String?
@@ -310,6 +347,8 @@ pub class Loader
     @import_stack = [] of String
     @import_chain = [] of String
     @spellings = Hash(String, String).new
+    @import_paths = Hash(String, String).new
+    @first_raw = Hash(String, String).new
     @working_dir = nil
     @header_root = nil
     @project_root = nil
@@ -325,6 +364,8 @@ pub class Loader
     @import_stack = [] of String
     @import_chain = [] of String
     @spellings = Hash(String, String).new
+    @import_paths = Hash(String, String).new
+    @first_raw = Hash(String, String).new
     @working_dir = hosted_working_dir
     @header_root = nil
 
@@ -345,6 +386,9 @@ pub class Loader
     result = [] of ModuleInfo
     @order.each do |fn|
       if info = @modules[fn]?
+        if written = @import_paths[fn]?
+          info.rank_path = written
+        end
         result << info
       end
     end
@@ -554,6 +598,7 @@ pub class Loader
     body_loads = {} of String => Bool
     required = {} of String => Array(String)
     user_imported_filenames = [] of String
+    edge_filenames = [] of String
     relative_dir = Loader.dirname(clean_fn)
 
     expansions = 0
@@ -586,9 +631,11 @@ pub class Loader
       # A require's path is read from the directory of the file that writes it; an import's module path from the entry
       # file's, whichever file writes it (hosted Program#iyi_import_root), as the declarations pass reads it.
       found : Array(String)? = nil
+      import_raw : String? = nil
       if entry.is_import
         if one = @iyi_path.find(mod_path, @project_root, @header_root, false)
           found = [one]
+          import_raw = @iyi_path.import_raw(mod_path, @project_root, @header_root, @working_dir, one)
         end
       else
         found = @iyi_path.find_all(mod_path, relative_dir, @header_root)
@@ -600,9 +647,19 @@ pub class Loader
       widths << found.size
       named = [] of String
       found.as(Array(String)).each do |res_fn|
-        clean_res = spelling(Loader.clean_path(res_fn))
+        written = Loader.clean_path(res_fn)
+        clean_res = spelling(written)
         named << clean_res
-        user_imported_filenames << clean_res if entry.is_import
+        if entry.is_import
+          user_imported_filenames << clean_res
+          # Hosted keys an edge by the name the import resolved the file to and the file's initialiser by the first such
+          # name: a later import that names the file another way orders nothing.
+          raw = import_raw || written
+          first = @first_raw[clean_res]? || raw
+          @first_raw[clean_res] = first
+          edge_filenames << clean_res if first == raw
+          @import_paths[clean_res] = mod_path unless @import_paths.has_key?(clean_res)
+        end
         imported_filenames << clean_res
         # A require reaching a file for the first time is the one that runs its code: not one already loaded or being
         # loaded (hosted adds a file to the required ones before it reads it).
@@ -625,6 +682,7 @@ pub class Loader
     info.widths = widths
     info.body_loads = body_loads
     info.requires = required
+    info.edge_imports = edge_filenames
     @modules[clean_fn] = info
     @order << clean_fn
   end
@@ -704,6 +762,12 @@ pub class Loader
     else
       a + "/" + b
     end
+  end
+
+  # Crystal's File.join of a directory and a relative name: one separator between them, whatever the directory ends with.
+  def self.file_join(dir : String, name : String) : String
+    return name if dir.empty?
+    dir.ends_with?('/') ? dir + name : dir + "/" + name
   end
 
   # *path* joined to *dir* unless it is absolute, as hosted File.expand_path reads a relative name against the working
@@ -852,10 +916,10 @@ pub class Loader
     modules.each do |info|
       next unless imported.has_key?(info.filename)
       by_file[info.filename] = info
-      rank[info.filename] = Loader.init_rank(seed, info.name)
-      deps = info.imports.dup
+      rank[info.filename] = Loader.init_rank(seed, info.rank_path)
+      deps = info.edge_imports.dup
       if group = groups[info.filename]?
-        group.each { |member| deps.concat(member.imports) }
+        group.each { |member| deps.concat(member.edge_imports) }
       end
       edges[info.filename] = deps
       pending << info.filename
@@ -868,7 +932,7 @@ pub class Loader
       while j < pending.size
         candidate = by_file[pending[j]]
         if Loader.imports_placed?(edges[candidate.filename], by_file, placed)
-          if chosen < 0 || Loader.rank_before?(rank[candidate.filename], candidate.name, rank[pending[chosen]], by_file[pending[chosen]].name)
+          if chosen < 0 || Loader.rank_before?(rank[candidate.filename], candidate.rank_path, rank[pending[chosen]], by_file[pending[chosen]].rank_path)
             chosen = j
           end
         end
@@ -1065,18 +1129,37 @@ pub class Loader
     hash ^ (hash >> 31)
   end
 
-  # IYI_INIT_SEED as a decimal number; anything else, or no value, is 0.
+  # IYI_INIT_SEED as hosted's String#to_u64? reads it: decimal digits that fit a UInt64, an optional leading `+`, and
+  # ASCII whitespace around the number are all accepted (`+5` and ` 5\n` are 5); anything else, a value above
+  # 18446744073709551615 included, or no value, is 0.
   def self.init_seed : UInt64
+    text = Program.env("IYI_INIT_SEED")
+    return 0_u64 if text.nil?
+    bytes = text.to_unsafe
+    first = 0
+    last = text.bytesize
+    while first < last && Loader.seed_space?(bytes[first])
+      first = first + 1
+    end
+    while last > first && Loader.seed_space?(bytes[last - 1])
+      last = last - 1
+    end
+    first = first + 1 if first < last && bytes[first] == 43_u8
+    return 0_u64 if first >= last
     seed = 0_u64
-    if text = Program.env("IYI_INIT_SEED")
-      i = 0
-      while i < text.size
-        c = text.to_unsafe[i]
-        return 0_u64 if c < 48_u8 || c > 57_u8
-        seed = seed &* 10_u64 &+ (c - 48_u8).to_u64
-        i = i + 1
-      end
+    while first < last
+      c = bytes[first]
+      return 0_u64 if c < 48_u8 || c > 57_u8
+      digit = (c - 48_u8).to_u64
+      return 0_u64 if seed > (0xffffffffffffffff_u64 - digit) // 10_u64
+      seed = seed &* 10_u64 &+ digit
+      first = first + 1
     end
     seed
+  end
+
+  # The bytes String#to_u64? skips around a number: space, tab, newline, vertical tab, form feed, carriage return.
+  def self.seed_space?(byte : UInt8) : Bool
+    byte == 32_u8 || (byte >= 9_u8 && byte <= 13_u8)
   end
 end

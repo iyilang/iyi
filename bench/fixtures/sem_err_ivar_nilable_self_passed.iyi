@@ -1,0 +1,17 @@
+# Once `self` is used, the variables assigned after it no longer count for that `initialize`: the first one assigns
+# @x, the second hands `self` out before it does.
+class Registry
+  def self.add(r)
+  end
+end
+
+class Point
+  def initialize
+    @x = 1
+  end
+
+  def initialize(y : Int32)
+    Registry.add(self)
+    @x = y
+  end
+end

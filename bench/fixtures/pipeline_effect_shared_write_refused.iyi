@@ -1,0 +1,7 @@
+# `shared_write` is a kind hosted knows and disallows on an annotation (validated before it asks where the def is).
+@[Effect(:shared_write)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

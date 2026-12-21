@@ -140,10 +140,14 @@ for case_name in specializations generic_module; do
   echo "  $case_name initializers: first=7,second=13"
 done
 
-# A generic module's parameter shadows a same-named class parameter. Current
-# hosted builds reject this valid case; accept a future hosted fix as well.
+# A generic module's parameter shadows a same-named class parameter. Current hosted builds reject this case (they read the
+# module's `T.new` in the including class, where T is Holder's own); the port reads the name the same way and refuses it with
+# hosted's sentence about the same variable. A future hosted fix that builds it is accepted as well: then the port must
+# build it, to value=7.
 shadow="$REPO/bench/fixtures/ivar_initializer_module_shadow.iyi"
+shadow_builds=0
 if run_monitored "$IYI" build -o "$WORK/shadow-hosted$EXE" "$shadow" > "$WORK/shadow-hosted.build" 2>&1; then
+  shadow_builds=1
   if ! run_timed 120 "$WORK/shadow-hosted$EXE" > "$WORK/shadow-hosted.out" 2> "$WORK/shadow-hosted.err" ||
      [ "$(cat "$WORK/shadow-hosted.out")" != 'value=7' ]; then
     echo 'FAIL: hosted module shadow result'; cat "$WORK/shadow-hosted.out" "$WORK/shadow-hosted.err"; exit 1
@@ -151,8 +155,16 @@ if run_monitored "$IYI" build -o "$WORK/shadow-hosted$EXE" "$shadow" > "$WORK/sh
 elif ! grep -F 'must be First, not Second' "$WORK/shadow-hosted.build" >/dev/null; then
   echo 'FAIL: unexpected hosted module shadow refusal'; cat "$WORK/shadow-hosted.build"; exit 1
 fi
-check_port_ir "$shadow" shadow || exit 1
-if [ "$HOST_ID" = darwin-arm64 ]; then
+if [ "$shadow_builds" = 1 ]; then
+  check_port_ir "$shadow" shadow || exit 1
+elif run_monitored "$WORK/typed$EXE" "$shadow" -o "$WORK/shadow.ir" --pipeline typed --prelude --emit ir >"$WORK/shadow-ir.log" 2>&1 ||
+     [ -e "$WORK/shadow.ir" ] ||
+     ! grep -F "instance variable '@marked' of Holder(Second) must be First, not" "$WORK/shadow-ir.log" >/dev/null; then
+  echo 'FAIL: the port did not refuse the module shadow case as hosted does'; cat "$WORK/shadow-ir.log"; exit 1
+else
+  echo '  shadowed module type parameter: refused as hosted refuses it'
+fi
+if [ "$HOST_ID" = darwin-arm64 ] && [ "$shadow_builds" = 1 ]; then
   if ! run_monitored "$WORK/stage1$EXE" build -o "$WORK/shadow-native" "$shadow" > "$WORK/shadow-native.build" 2>&1 ||
      ! codesign -v --strict "$WORK/shadow-native"; then
     echo 'FAIL: native module shadow fixture did not build and sign'; cat "$WORK/shadow-native.build"; exit 1

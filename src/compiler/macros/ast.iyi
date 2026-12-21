@@ -56,6 +56,8 @@ pub class MetaMacroVar < ASTNode
   getter annotations : Array(Annotation)
   getter default_value : ASTNode?
   getter certain : Bool
+  # What the caller knows of the variable's type, carried by the node `type` answers.
+  property type_facts : MacroTypeFacts? = nil
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
@@ -69,7 +71,9 @@ pub class MetaMacroVar < ASTNode
   end
 
   def clone_without_location : self
-    MetaMacroVar.new(@name, @type_name, @annotations, @default_value, @certain)
+    copy = MetaMacroVar.new(@name, @type_name, @annotations, @default_value, @certain)
+    copy.type_facts = @type_facts
+    copy
   end
 end
 

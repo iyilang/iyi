@@ -670,6 +670,9 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
     end
     refused << "spawn\t#{verdict.site}\t#{placement}\t#{verdict.placement}\t#{verdict.reason}"
   end
+  spawn_analysis.boundary_ordered.each do |verdict|
+    refused << "boundary\t#{verdict.site}\t#{verdict.target == SpawnTarget::Refused ? "refused" : "unproven"}\t#{verdict.placement}\t#{verdict.reason}"
+  end
   # The first spawn the pool reach walk reaches that is not kept as written, and whether the pool was proven
   # (sidecar only).
   if first_site = spawn_analysis.first_site

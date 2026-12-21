@@ -1,0 +1,16 @@
+# An enum already declared takes no more members: hosted refuses the second `enum Color` ("can't reopen enum and add
+# more constants to it"), and the pure compiler must refuse it too, not build a program with both (bench/selfhost_compile_exercise.sh).
+enum Color
+  Red
+  Green
+end
+
+enum Color
+  Blue
+end
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(Color::Blue.value + 65)

@@ -737,7 +737,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the expansion is parsed with no file, so its declarations are not the file's" "$MUT_INL" \
   "parser = Parser.new(text, parse_file, nil, scopes)" \
   "parser = Parser.new(text, \"\", nil, scopes)" \
-  -- check_inline_fixtures_diverge || status=1
+  -- check_inline_fixtures_diverge src/compiler/semantic/top_level.iyi '^@\[Effect\] is only permitted on defs in runtime library files' || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "no spliced inline macro expansion is ever declared (top-level and type-body sites)" "$MUT_INL" \

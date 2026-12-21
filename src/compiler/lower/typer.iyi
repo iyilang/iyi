@@ -286,10 +286,10 @@ pub class LowerTyper
 
   # The hosted `create_llvm_type` overloads, dispatched in their resolution order.
   def create_llvm_type(type : Type, wants_size : Bool) : IrType
-    # Hosted lays `ReferenceStorage(T)` out as the instance of T (llvm_typer.cr 269, ReferenceStorageType); the port would
-    # lay it out as the empty struct it is declared as, so a value of it holds no bytes: refused by name until ported.
-    if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).generic_type.full_name == "Std::ReferenceStorage::ReferenceStorage"
-      raise "lower: the layout of #{type.full_name} (hosted llvm_typer.cr ReferenceStorageType: the size of the instance) is not ported yet"
+    # Hosted `create_llvm_type(ReferenceStorageType)` (llvm_typer.cr 310): `ReferenceStorage(T)` is laid out as the
+    # instance struct of T, the size of an object built in it.
+    if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage?
+      return llvm_struct_type(type.as(GenericClassInstanceType).reference_type, wants_size)
     end
     if type.is_a?(NoReturnType) || type.is_a?(VoidType)
       return @table.void

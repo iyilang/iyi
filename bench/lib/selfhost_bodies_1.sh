@@ -526,10 +526,15 @@ dead_refusal_at_expected() {
     rc=0
     "$WORK/dead_refusal_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_refuse_$name.port$EXE" --pipeline typed --prelude > "$WORK/dead_refuse_$name.port.out" 2> "$WORK/dead_refuse_$name.port.err" || rc=$?
     # A class variable assigned in a def at the top level is refused by the declarations' scan of every such def (hosted's guess
-    # pass refuses it, called or not), before any typing reaches the dead block that holds it.
-    site=src/compiler/semantic/main_visitor.iyi
-    [ "$name" = cvar_top ] && site=src/compiler/semantic/instance_vars.iyi
-    if ! expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" "$site" "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+    # pass refuses it, called or not), before any typing reaches the dead block that holds it: the refusal is the declarations'.
+    if [ "$name" = cvar_top ]; then
+      refused_as_expected=1
+      [ "$rc" -eq 1 ] && grep -Fxq "iyi-compile-native: declarations: $message" "$WORK/dead_refuse_$name.port.err" && refused_as_expected=0
+    else
+      refused_as_expected=1
+      expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$" && refused_as_expected=0
+    fi
+    if [ "$refused_as_expected" -ne 0 ]; then
       echo "decisive: the port did not refuse bodies_dead_refuse_$name as hosted does (exit $rc)"
       return 1
     fi

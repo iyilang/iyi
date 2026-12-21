@@ -241,9 +241,11 @@ src/compiler/semantic/share_boundary.iyi 23
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 313
-src/compiler/semantic/top_level.iyi 1205
+# t17 batch: 1205 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1204, measured 1204 of 1205 (the one that differs is the std Enumerable panic, as on t16-batch)
+src/compiler/semantic/top_level.iyi 1204
 src/compiler/semantic/type_node_host.iyi 19
-src/compiler/semantic/type_nodes.iyi 33
+# file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
+src/compiler/semantic/type_nodes.iyi 32
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 4

@@ -244,6 +244,45 @@ print(f'empty-snapshot: wrote empty snapshot with identity from {from_file} to {
 " "$from_file" "$out_file"
 }
 
+# Both receipt comparators read the same miss names and Build encoding.
+# The runner reports the first difference, so a linker miss on its own
+# says nothing about the other inputs. Only the audit has both snapshots.
+receipt_build_checks() {
+  cat <<'PYEOF'
+import hashlib
+import re
+
+LINKER = ('linker path', 'linker version line', 'linker sha256')
+CORE = {'build inputs', 'iyi version', 'compiler description', 'compiler sha256', *LINKER}
+LLVM = ({'LLVM library path', 'LLVM library sha256'}, {'LLVM linked static'})
+BUILD_FIELDS = ('toolchain', 'behavior', 'callpath', 'link', 'cenv')
+
+def linker_parts(reason):
+    prefix = 'toolchain changed ('
+    if not isinstance(reason, str) or not reason.startswith(prefix) or not reason.endswith(')'):
+        return ()
+    names = tuple(reason[len(prefix):-1].split(', '))
+    return names if names == tuple(k for k in LINKER if k in names) else ()
+
+def digest(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+def valid_build(build):
+    if not isinstance(build, dict) or not all(digest(build.get(k)) for k in BUILD_FIELDS):
+        return False
+    parts = build.get('toolchain_parts')
+    if not isinstance(parts, dict) or not CORE <= parts.keys() or parts.keys() - CORE not in LLVM:
+        return False
+    if not all(digest(v) for v in parts.values()):
+        return False
+    # check.cr's portable Build, encoded by Stale.d and Encoder#digest.
+    h = hashlib.sha256(b'iyi.stale.v1.build\x00')
+    for k in BUILD_FIELDS:
+        h.update(b'\x07' + bytes.fromhex(build[k]))
+    return h.hexdigest() == build.get('build')
+PYEOF
+}
+
 # 3. assert-hits: require imported hits, optionally allowing profile refusals
 assert_hits() {
   local json_file=""
@@ -268,6 +307,7 @@ assert_hits() {
 
   "$PY" -c "
 import json, sys, os
+$(receipt_build_checks)
 
 json_file = sys.argv[1]
 snapshot_file = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else ''
@@ -295,21 +335,6 @@ def extract_test_id(obj):
 def profile_fp(profile):
     return profile.get('fp') if isinstance(profile, dict) else profile
 
-# The linker a toolchain digest names is the runner image's own. A producer on
-# another image of the same pool misses as toolchain changed, naming only the
-# linker's parts, because a miss names the toolchain before the profile that
-# differs with it. That refusal is the profile's as well. A receipt that
-# differs in any other component is still not excused.
-IMAGE_LINKER_PARTS = {'linker path', 'linker version line', 'linker sha256'}
-
-def profile_refusal(reason):
-    if reason == 'profile changed':
-        return True
-    head = 'toolchain changed ('
-    if not (isinstance(reason, str) and reason.startswith(head) and reason.endswith(')')):
-        return False
-    return all(part.strip() in IMAGE_LINKER_PARTS for part in reason[len(head):-1].split(','))
-
 seen_test_ids = set()
 for t in tests:
     tid = extract_test_id(t)
@@ -323,6 +348,7 @@ for t in tests:
 
 exported_ids = None
 snap_fp = {}
+snap_build = {}
 snap_ns = expected_ns
 if snapshot_file and os.path.exists(snapshot_file):
     with open(snapshot_file) as f:
@@ -340,6 +366,7 @@ if snapshot_file and os.path.exists(snapshot_file):
             sys.exit(1)
         exported_ids.add(rid)
         snap_fp[rid] = profile_fp(r.get('profile'))
+        snap_build[rid] = r.get('build')
 
 non_hits = []
 excused = []
@@ -369,11 +396,19 @@ for t in tests:
         hit_ids.add(tid)
         continue
 
-    # A refusal is its profile's alone, or its profile's with the runner image's linker
-    # moved as well: one whose build differs in another component names that instead.
-    if differs and allow_profile_refusal and profile_refusal(t.get('reason')):
-        refused[tid] = (r_fp, t_fp)
-        continue
+    if differs and allow_profile_refusal:
+        reason = t.get('reason')
+        if reason == 'profile changed':
+            refused[tid] = (r_fp, t_fp)
+            continue
+        # This is an uncached execution, never a hit. The shadow audit
+        # must still substantiate the named linker change.
+        if (linker_parts(reason) and reuse == 'miss' and cached is False
+                and not t.get('blocked') and t.get('status') == 'pass'
+                and valid_build(snap_build[tid]) and digest(t.get('portable_build'))
+                and t['portable_build'] != snap_build[tid]['build']):
+            refused[tid] = (r_fp, t_fp)
+            continue
 
     if exported_ids is not None and reuse == 'not reusable' and tid not in exported_ids:
         excused.append((tid, t.get('reason', '')))
@@ -455,6 +490,7 @@ shadow_audit() {
 
   "$PY" -c "
 import json, sys, os
+$(receipt_build_checks)
 
 cached_file, fresh_file, cached_snapshot_file, fresh_snapshot_file = sys.argv[1:5]
 expected_ns = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5] else ''
@@ -479,18 +515,6 @@ def profile_fp(profile):
 
 def profile_parts(profile):
     return {k: v for k, v in profile.items() if k != 'fp'} if isinstance(profile, dict) else None
-
-# What assert-hits excuses as a refusal: the profile's alone, or the profile
-# with only the runner image's linker moving as well.
-IMAGE_LINKER_PARTS = {'linker path', 'linker version line', 'linker sha256'}
-
-def profile_refusal(reason):
-    if reason == 'profile changed':
-        return True
-    head = 'toolchain changed ('
-    if not (isinstance(reason, str) and reason.startswith(head) and reason.endswith(')')):
-        return False
-    return all(part.strip() in IMAGE_LINKER_PARTS for part in reason[len(head):-1].split(','))
 
 cached_tests = {}
 for t in cached_data.get('tests', []):
@@ -552,6 +576,7 @@ refused_checked = 0
 parity_fields = {'kernel', 'rlimits', 'cgroup_mem', 'loader_vars'}
 differences = set()
 kernel_pairs = set()
+linker_refusals = 0
 
 for tid, c_test in cached_tests.items():
     tid_str = f\"{tid[0]}:{tid[1]}\"
@@ -561,6 +586,7 @@ for tid, c_test in cached_tests.items():
     differs = bool(producer_fp and runner_fp and producer_fp != runner_fp)
     hit = bool(c_test.get('cached') and c_test.get('reuse') == 'hit')
     refused = bool(not hit and c_record and differs)
+    linker = linker_parts(c_test.get('reason')) if refused else ()
     if not hit and not refused:
         continue
 
@@ -578,13 +604,10 @@ for tid, c_test in cached_tests.items():
         refused_checked += 1
         if c_test.get('reuse') != 'miss' or c_test.get('cached') is not False:
             disagreements.append(f'{tid_str}: profile refusal was not an uncached miss')
-        # Every miss names its reason; a refusal's is its profile alone, or with
-        # the runner image's linker besides, so a build that differs in another
-        # component is not hidden behind the refusal.
         refusal_reason = c_test.get('reason')
         if not refusal_reason:
             disagreements.append(f'{tid_str}: profile refusal names no reason')
-        elif not profile_refusal(refusal_reason):
+        elif refusal_reason != 'profile changed' and not linker:
             disagreements.append(f'{tid_str}: profile refusal names a reason other than its profile ({refusal_reason})')
         if c_test.get('blocked') is True:
             disagreements.append(f'{tid_str}: profile refusal has a blocker')
@@ -645,10 +668,30 @@ for tid, c_test in cached_tests.items():
         f_r_build = f_record.get('build', {})
         c_b_hash = c_r_build.get('build') if isinstance(c_r_build, dict) else c_r_build
         f_b_hash = f_r_build.get('build') if isinstance(f_r_build, dict) else f_r_build
-        if c_b_hash != f_b_hash or (refused and (not c_b_hash or not f_b_hash)):
-            disagreements.append(f\"{tid_str}: portable Build mismatch in snapshots ({c_b_hash} != {f_b_hash})\")
-        if refused and ((c_build and c_build != c_b_hash) or (f_build and f_build != c_b_hash)):
-            disagreements.append(f'{tid_str}: portable Build mismatch between result and snapshot')
+        if linker:
+            # Both runs executed here. Their Build must match this runner's
+            # export, not the producer's rejected receipt.
+            if not valid_build(c_r_build) or not valid_build(f_r_build):
+                disagreements.append(f'{tid_str}: missing or inconsistent portable Build components')
+            else:
+                before_parts = c_r_build['toolchain_parts']
+                after_parts = f_r_build['toolchain_parts']
+                moved = {k for k in before_parts.keys() | after_parts.keys()
+                         if before_parts.get(k) != after_parts.get(k)}
+                if moved != set(linker) or c_r_build['toolchain'] == f_r_build['toolchain']:
+                    disagreements.append(f'{tid_str}: toolchain parts do not match the linker refusal')
+                for k in BUILD_FIELDS[1:]:
+                    if c_r_build[k] != f_r_build[k]:
+                        disagreements.append(f'{tid_str}: Build also differs in {k}')
+                if c_build != f_b_hash or f_build != f_b_hash:
+                    disagreements.append(f'{tid_str}: portable Build mismatch between result and snapshot')
+                differences.update(linker)
+                linker_refusals += 1
+        else:
+            if c_b_hash != f_b_hash or (refused and (not c_b_hash or not f_b_hash)):
+                disagreements.append(f\"{tid_str}: portable Build mismatch in snapshots ({c_b_hash} != {f_b_hash})\")
+            if refused and ((c_build and c_build != c_b_hash) or (f_build and f_build != c_b_hash)):
+                disagreements.append(f'{tid_str}: portable Build mismatch between result and snapshot')
         c_obs = c_record.get('trace', {}).get('observations')
         f_obs = f_record.get('trace', {}).get('observations')
         if c_obs != f_obs or (refused and (not isinstance(c_obs, list) or not isinstance(f_obs, list))):
@@ -666,7 +709,8 @@ if disagreements:
     sys.exit(1)
 
 detail = f\" (differs: {'; '.join(sorted(differences))})\" if differences else ''
-print(f\"shadow-audit PASSED: {hits_checked} cached hits verified against fresh execution; {refused_checked} receipts refused for this runner's profile matched fresh execution in verdict, Build and ordered observations{detail}.\")
+build_detail = f'Build except for the image linker on {linker_refusals}' if linker_refusals else 'Build'
+print(f\"shadow-audit PASSED: {hits_checked} cached hits verified against fresh execution; {refused_checked} receipts refused for this runner's profile matched fresh execution in verdict, {build_detail} and ordered observations{detail}.\")
 if refused_checked and os.environ.get('GITHUB_ACTIONS') == 'true':
     kernels = '; '.join(f'{before} -> {after}' for before, after in sorted(kernel_pairs)) or '<unknown> -> <unknown>'
     notice = f'Producer kernel -> auditor kernel: {kernels}. Hits on profile-refused producer receipts were not exercised on this runner.'
@@ -1302,7 +1346,7 @@ test_comparator_negatives() {
   prog="$(mktemp /tmp/comparator-negatives.XXXXXX)"
   [ "$WINDOWS" -eq 0 ] || prog="$(cygpath -m "$prog")"
   cat > "$prog" <<'PYEOF'
-import os, sys, json, tempfile, subprocess, shutil
+import hashlib, os, sys, json, tempfile, subprocess, shutil
 repo = sys.argv[1]
 stale_ci = os.path.join(repo, 'bench/stale_ci.sh')
 
@@ -1592,29 +1636,6 @@ assert_negative('assert-hits', ['--json', missing_profile_miss, '--snapshot', mi
 assert_negative('assert-hits', ['--json', write_fixture('profile_refusal_link', {'tests': [changed(refusal_test, reason='link changed')]}),
                               '--snapshot', profile_snapshot, '--allow-profile-refusal'], 'reason=link changed profile differs')
 
-# A producer on another image of the runner pool misses as toolchain changed,
-# naming the linker alone: the profile's refusal, and only beside the profile.
-def refusal_for(name, reason, **updates):
-    return write_fixture(name, {'tests': [changed(refusal_test, reason=reason, **updates)]})
-
-linker_refusal = refusal_for('profile_refusal_linker', 'toolchain changed (linker sha256)')
-assert_positive('assert-hits', ['--json', linker_refusal, '--snapshot', profile_snapshot, '--allow-profile-refusal'])
-assert_positive('assert-hits', ['--json', refusal_for('profile_refusal_linker_parts',
-                                                      'toolchain changed (linker path, linker version line, linker sha256)'),
-                              '--snapshot', profile_snapshot, '--allow-profile-refusal'])
-assert_negative('assert-hits', ['--json', linker_refusal, '--snapshot', profile_snapshot], 'did not hit')
-for index, reason in enumerate(['toolchain changed (compiler sha256)',
-                                'toolchain changed (linker sha256, compiler sha256)',
-                                'toolchain changed (LLVM library sha256)',
-                                'toolchain changed (the receipt keeps no components)',
-                                'toolchain changed']):
-    assert_negative('assert-hits', ['--json', refusal_for(f'profile_refusal_toolchain_{index}', reason),
-                                  '--snapshot', profile_snapshot, '--allow-profile-refusal'],
-                    f'reason={reason} profile differs')
-assert_negative('assert-hits', ['--json', refusal_for('profile_refusal_linker_equal', 'toolchain changed (linker sha256)',
-                                                      profile='pA'),
-                              '--snapshot', profile_snapshot, '--allow-profile-refusal'], 'did not hit')
-
 # One run can contain both a valid hit and a profile refusal.
 other_identity = {'root': 'src', 'path': 'b.iyi'}
 other_record = changed(audit_record, test=other_identity)
@@ -1644,6 +1665,64 @@ def shadow_negative(name, cached, fresh, producer, audit, message):
     assert_negative('shadow-audit', args, message, cwd=sa_dir)
     assert os.path.exists(marker), f'shadow-audit {name} must write .disagreement_marker'
     os.remove(marker)
+
+# The linker changes the toolchain and therefore the portable Build. A
+# fixture that reuses the producer's hash cannot exercise that refusal.
+def image_build(linker, **overrides):
+    sha = lambda value: hashlib.sha256(value.encode()).hexdigest()
+    parts = {k: sha(k) for k in ('build inputs', 'iyi version', 'compiler description', 'compiler sha256',
+                                'LLVM linked static', 'linker path', 'linker version line')}
+    parts['linker sha256'] = sha(linker)
+    fields = ['toolchain', 'behavior', 'callpath', 'link', 'cenv']
+    b = {k: sha(k) for k in fields}
+    b.update(toolchain=sha('tools:' + linker), toolchain_parts=parts, **overrides)
+    encoded = b''.join(b'\x07' + bytes.fromhex(b[k]) for k in fields)
+    b['build'] = hashlib.sha256(b'iyi.stale.v1.build\x00' + encoded).hexdigest()
+    return b
+
+old_image = changed(producer_record, build=image_build('old'))
+new_image = changed(audit_record, build=image_build('new'))
+linker_miss = changed(refusal_test, reason='toolchain changed (linker sha256)', portable_build=new_image['build']['build'])
+local_run = changed(fresh_test, portable_build=linker_miss['portable_build'])
+image_snapshot = write_fixture('image_snapshot', {'namespace': 'run:100', 'records': [old_image]})
+
+def image_args(name, **updates):
+    result = write_fixture(name, {'tests': [changed(linker_miss, **updates)]})
+    return ['--json', result, '--snapshot', image_snapshot]
+
+allow = ['--allow-profile-refusal']
+assert_positive('assert-hits', image_args('image_linker') + allow)
+assert_negative('assert-hits', image_args('image_strict'), 'did not hit')
+assert_negative('assert-hits', image_args('image_equal', profile='pA') + allow, 'did not hit')
+assert_negative('assert-hits', image_args('image_same_build', portable_build=old_image['build']['build']) + allow, 'did not hit')
+for i, reason in enumerate(['linker sha256, compiler sha256', 'LLVM library path', 'linker sha256, linker path', '']):
+    assert_negative('assert-hits', image_args(f'image_bad_{i}', reason=f'toolchain changed ({reason})') + allow, 'did not hit')
+assert_positive('shadow-audit', shadow_fixture('linker_and_hit', [linker_miss, other_hit], [local_run, other_fresh],
+                                              [old_image, other_record], [new_image, other_record]), cwd=sa_dir)
+
+def reject_image(name, expected, audit=new_image, cached=linker_miss, fresh=local_run, producer=old_image):
+    shadow_negative(name, [cached], [fresh], [producer], [audit], expected)
+
+reject_image('image_wrong_reason', 'toolchain parts do not match',
+             cached=changed(linker_miss, reason='toolchain changed (linker path)'))
+reject_image('image_not_linker', 'portable Build mismatch in snapshots',
+             cached=changed(linker_miss, reason='profile changed'))
+reject_image('image_wrong_build', 'portable Build mismatch between result and snapshot',
+             cached=changed(linker_miss, portable_build=old_image['build']['build']),
+             fresh=changed(local_run, portable_build=old_image['build']['build']))
+reject_image('image_trace', 'ordered trace observation mismatch',
+             audit=changed(new_image, trace={'observations': list(reversed(observations))}))
+reject_image('image_hash', 'inconsistent portable Build',
+             audit=changed(new_image, build=changed(new_image['build'], build=old_image['build']['build'])))
+reject_image('image_missing_parts', 'inconsistent portable Build', producer=producer_record)
+mixed_parts = changed(new_image['build']['toolchain_parts'], **{'compiler sha256': 'a' * 64})
+reject_image('image_compiler', 'toolchain parts do not match',
+             audit=changed(new_image, build=changed(new_image['build'], toolchain_parts=mixed_parts)))
+for key in ('behavior', 'callpath', 'link', 'cenv'):
+    extra = image_build('new', **{key: 'b' * 64})
+    reject_image('image_' + key, 'Build also differs in ' + key, audit=changed(new_image, build=extra),
+                 cached=changed(linker_miss, portable_build=extra['build']),
+                 fresh=changed(local_run, portable_build=extra['build']))
 
 refused_args = shadow_fixture('refused_ok', [refusal_test], [fresh_test], [producer_record], [audit_record])
 assert_positive('shadow-audit', refused_args, cwd=sa_dir)
@@ -1690,10 +1769,6 @@ shadow_negative('refused_cached_miss', [changed(refusal_test, cached=True)], [fr
 shadow_negative('refused_incomplete', [changed(refusal_test, reason='trace incomplete')], [fresh_test],
                 [producer_record], [audit_record], 'profile refusal names a reason other than its profile')
 shadow_negative('refused_link', [changed(refusal_test, reason='link changed')], [fresh_test],
-                [producer_record], [audit_record], 'profile refusal names a reason other than its profile')
-assert_positive('shadow-audit', shadow_fixture('refused_linker', [changed(refusal_test, reason='toolchain changed (linker sha256)')],
-                                               [fresh_test], [producer_record], [audit_record]), cwd=sa_dir)
-shadow_negative('refused_compiler', [changed(refusal_test, reason='toolchain changed (compiler sha256)')], [fresh_test],
                 [producer_record], [audit_record], 'profile refusal names a reason other than its profile')
 shadow_negative('refused_unnamed', [{k: v for k, v in refusal_test.items() if k != 'reason'}], [fresh_test],
                 [producer_record], [audit_record], 'profile refusal names no reason')

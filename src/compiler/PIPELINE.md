@@ -21,6 +21,21 @@ way. `IYI_VERIFY_PASSES=1` also verifies each function a pass changed, after tha
 the tier either way. `IYI_TIME_PASSES=1` prints each pass's time. `bench/native_opt_pipeline_exercise.sh` holds all
 of this.
 
+`IYI_GC_GROWTH=<percent>` in the environment sets the growth of the compiler's own collector for that run: what the
+compiler may allocate before its next collection, in hundredths of what survived the last one. Unset, it is 200, the
+runtime's default. The tool and the command read it before they compile (`compiler/collector_growth.iyi`). A program
+they build does not read it, and what they write does not depend on it. A value that is not a whole percentage from
+1 to 100000 is refused by name with nothing written. A compile keeps most of what it allocates, so a larger growth
+trades memory for the collector's work. Measured on macOS arm64 (18 cores), the tool built at the release tier
+compiling the compiler's own source at `-O0`, five runs unset and four at each setting: unset, 31.1 to 33.4 s of
+processor time and a peak of 4.9 to 5.2 GB; at 400, 23.2 to 24.2 s and 5.5 to 5.7 GB; at 800, 22.2 to 22.6 s and 7.7
+to 7.8 GB; at 1600, 19.6 to 21.1 s and 7.7 to 7.8 GB. The compile thread's work stays within 3% (260.5 to 267.2
+billion instructions). The saving is the collector's marker threads (86 to 92 billion instructions unset, 54 to 61
+billion at 400, 37 to 38 billion at 1600), so with cores to spare the wall time barely moves (14.1 to 14.7 s unset,
+13.5 to 13.8 s at the three settings). The executable is byte-identical at every setting.
+`bench/native_opt_pipeline_exercise.sh` holds the setting, the refusal and that the output does not depend on it; it
+does not hold the figures.
+
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
 the refusal table below: the body refusals, then the lowering column, one `table:` line per row. Lowering of the
@@ -237,7 +252,7 @@ table: hello defs-reached=980 defs-typed-clean=980 root-refusals=0 refusal-sites
 table: hello defs-lowered-clean=801 defs-probed=801 lowering-refusal-sites=0
 table: parse defs-reached=5180 defs-typed-clean=5180 root-refusals=0 refusal-sites=0
 table: parse defs-lowered-clean=4467 defs-probed=4467 lowering-refusal-sites=0
-table: compile_native defs-reached=49760 defs-typed-clean=49760 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=44951 defs-probed=44951 lowering-refusal-sites=0
+table: compile_native defs-reached=49762 defs-typed-clean=49762 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=44953 defs-probed=44953 lowering-refusal-sites=0
 ```
 <!-- table:end -->

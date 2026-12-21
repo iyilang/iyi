@@ -6334,6 +6334,10 @@ jobs:
   # of its host's job limit (bench/selfhost_gates.weights), the parts' from the
   # last run alone: by them no Windows lane holds two gates of more than 4,000
   # s and the longest shard is 139 minutes on Linux and 134 on Windows.
+  # The limits here are 240 minutes on Linux and Windows and 180 on darwin, so
+  # the longest shards projected above, 139 minutes on Linux and 134 on
+  # Windows, have 1.7 and 1.8 times their time. Those runs had master's limits
+  # of 180 minutes on Linux and 150 on Windows.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]

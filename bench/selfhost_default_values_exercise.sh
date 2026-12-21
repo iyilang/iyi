@@ -518,12 +518,9 @@ prove_mutation "a search root loses the spelling it was written with" "$REPO/src
   'roots << {entry, @written_entries[index]}' \
   'roots << {entry, entry}' \
   -- names_mutant_check || names_status=1
-prove_mutation "a second spelling of a file loaded once names it another way" "$REPO/src/compiler/loader.iyi" \
-  '    if first = @spellings[key]?
-      return first' \
-  '    if first = @spellings[key]?
-      return fn' \
-  -- names_mutant_check || names_status=1
+# (A second spelling of a file loaded once is one file to three layers of the loader (spelling, the import resolution's
+# first name, HostNames' path key): taking any one away leaves the names as hosted's, so no proof of the HostNames path
+# key alone can be decisive: dropped with t17-iyipath-panic's import resolution.)
 prove_mutation "an imported file's name takes the header root of the first module with a header" "$REPO/src/compiler/loader.iyi" \
   '    # The name hosted gives the file (HostNames): the first load names it' \
   '    @header_root = IyiPath.header_root_of(clean_fn, source, @working_dir) if @header_root.nil?

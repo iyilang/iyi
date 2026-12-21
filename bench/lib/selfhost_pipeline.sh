@@ -3700,12 +3700,7 @@ ivar_first_refusals() {
   local file="$REPO/src/compiler/semantic/main_visitor.iyi"
   local rule='    refuse(node, "instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.full_name}, not Nil")'
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the flow rule's refusal is not where the check switches it off" >&2; return 2; }
-  local keep rc=0
-  keep=$(mktemp) && cp "$file" "$keep" || return 2
-  awk -v old="$rule" '$0 == old { $0 = "    nil" } { print }' "$keep" > "$file" || { cp "$keep" "$file"; rm -f "$keep"; return 2; }
-  ivar_guess_refusals "$@" || rc=$?
-  cp "$keep" "$file"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$file" "$rule" "    nil" ivar_guess_refusals "$@"
 }
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
@@ -5197,12 +5192,7 @@ prelude_mutation_no_binds() {
   local rule="    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })"
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the binds rule is not where the check switches it off" >&2; return 2; }
   # A clean baseline may call this too: the file is put back as it was found.
-  local keep rc=0
-  keep=$(mktemp) && cp "$file" "$keep" || return 2
-  awk -v old="$rule" '$0 == old { $0 = "    binds = true" } { print }' "$keep" > "$file" || { cp "$keep" "$file"; rm -f "$keep"; return 2; }
-  prelude_mutation "$@" || rc=$?
-  cp "$keep" "$file"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$file" "$rule" "    binds = true" prelude_mutation "$@"
 }
 # Fixtures whose hosted output is undefined behaviour (hosted frees what a ReferenceStorage field's object points at): the
 # port is memory-safe, so each prints bench/fixtures/NAME.expected, never hosted's output.

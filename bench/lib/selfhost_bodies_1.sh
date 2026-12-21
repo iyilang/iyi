@@ -571,12 +571,7 @@ dead_untyped_no_retype_at_expected() {
   local rule="      if block_typed_before && yielded.any? { |given| given.nil? }" off="      if false && yielded.any? { |given| given.nil? }"
   grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the retyping rule is not where the check switches it off" >&9; return 2; }
   # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
-  local keep rc=0
-  keep=$(mktemp) && cp "$MAIN_VISITOR" "$keep" || return 2
-  awk -v old="$rule" -v new="$off" '$0 == old { $0 = new } { print }' "$keep" > "$MAIN_VISITOR" || { cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"; return 2; }
-  dead_untyped_literals_at_expected "$@" || rc=$?
-  cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$MAIN_VISITOR" "$rule" "$off" dead_untyped_literals_at_expected "$@"
 }
 
 # nested_blocks_bounded_at_expected FIXTURE SECONDS: the port compiles FIXTURE (blocks nested deep that each widen a
@@ -1406,12 +1401,7 @@ ivarinit_at_expected() {
   local rule='    return nil if d.nil? || d.name != "initialize" || !d.receiver.nil?' off='    return nil'
   grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the first-assignment rule is not where the check switches it off" >&9; return 2; }
   # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
-  local keep rc=0
-  keep=$(mktemp) && cp "$MAIN_VISITOR" "$keep" || return 2
-  awk -v old="$rule" -v new="$off" '$0 == old { $0 = new } { print }' "$keep" > "$MAIN_VISITOR" || { cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"; return 2; }
-  ivarinit_flow_at_expected "$@" || rc=$?
-  cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$MAIN_VISITOR" "$rule" "$off" ivarinit_flow_at_expected "$@"
 }
 ivarinit_flow_at_expected() {
   local target=() runs=1

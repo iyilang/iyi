@@ -6302,6 +6302,7 @@ pub class SemanticProgram < NonGenericModuleType
       if message = private_path_error?(path, current_type)
         return nil if @total_mode || @private_paths_unresolved
         raise message
+    return nil if file_private_elsewhere?(found, path, current_type)
       end
     end
     found
@@ -6311,6 +6312,48 @@ pub class SemanticProgram < NonGenericModuleType
   def lookup_type_path_any?(path : Path, current_type : ModuleType) : Type?
     # A metaclass resolves names in its instance type's scope.
     if current_type.is_a?(MetaclassType)
+  # Hosted keeps a private top-level type or constant in the scope of the file that wrote it: a name another file wrote is
+  # no name here (`puts OP` for a `private class OP` or `private OP = 5` of an imported or required file is an undefined
+  # constant). Only a path the program wrote in a `.iyi` file (no macro wrote it), and a type whose every place is known: one a
+  # macro wrote, or one with no place, is taken for the file's own.
+  def file_private_elsewhere?(found : Type, path : Path, current_type : ModuleType) : Bool
+    # Most paths reach nothing private: climb to the type held by the program, and stop unless it is private.
+    top = found
+    guard = 0
+    while (outer = top.namespace) && !outer.is_a?(SemanticProgram) && guard < 64
+      top = outer
+      guard = guard + 1
+    end
+    return false unless top.private? && top.namespace.is_a?(SemanticProgram)
+    loc = path.location
+    return false if loc.nil? || path.iyi_synthetic || loc.macro_expansion || !loc.filename.ends_with?(".iyi")
+    candidate = found
+    if path.global || path.names.size > 1
+      first = path.global ? lookup_path_names([path.names[0]], self) : lookup_type_path_any?(Path.new([path.names[0]], false), current_type)
+      return false if first.nil?
+      candidate = first.as(Type)
+    end
+    return false unless candidate.private? && candidate.namespace.is_a?(SemanticProgram)
+    # `::OP` names a type of the program, which holds no private top-level type of any file, the file's own included.
+    return true if path.global
+    places = candidate.locations
+    return false if places.nil? || places.empty?
+    written_in = TopLevelVisitor.expanded_source(loc.filename)
+    return false if places.any? { |place| place.macro_expansion || TopLevelVisitor.expanded_source(place.filename) == written_in }
+    # The port keeps one type for a private `Hidden` of another file and a public `Hidden` this file makes by declaring under
+    # it (`class Hidden::Zed`, where hosted has two): a file that declares inside the type has its own.
+    !declares_inside?(candidate, written_in, 0)
+  end
+
+  # Whether a type nested in *type*, at any depth, has a place in the file *written_in*.
+  def declares_inside?(type : Type, written_in : String, depth : Int32) : Bool
+    return false if depth > 8 || !type.is_a?(ModuleType)
+    type.as(ModuleType).types.each_value do |inner|
+      return true if declared_in_file?(inner, written_in) || declares_inside?(inner, written_in, depth + 1)
+    end
+    false
+  end
+
       instance = current_type.as(MetaclassType).instance_type
       if instance.is_a?(ModuleType)
         return lookup_type_path_any?(path, instance.as(ModuleType))

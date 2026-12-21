@@ -3766,7 +3766,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/type_nodes.iyi" \
     '    return type.as(UnionType).metaclass' '    return nil' -- \
     builds_mutation_check pipeline_union_type_var "(Int32 | String) doesn't have a metaclass" || status=1
-  prove_mutation "a union's metaclass over a leaf class is held as a virtual one" \
+  prove_mutation "a union's metaclass over a class with no subclass is held as virtual" \
     "$REPO/src/compiler/types/types.iyi" \
     '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }' \
     '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| true }' -- \
@@ -3799,20 +3799,20 @@ for pair in "union_metaclass_virtual_store:expected argument #2 to 'Pointer((Foo
     status=1
   fi
 done
-prove_mutation "a type variable holding a union's metaclass takes it though hosted holds it virtual" \
+prove_mutation "a union's metaclass held by a type variable is taken though hosted holds it virtual" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      if TypeQueries.virtualizing_metaclass?(arg_type) && TypeRestrictions.names_metaclass?(arg_type, allowed.as(Type))' \
   '      if false' -- \
   refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
-prove_mutation "a union holding a union's metaclass is restricted member by member to the metaclass itself in a store" \
+prove_mutation "a union holding a union's metaclass takes it member by member" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    return nil if TypeQueries.virtualizing_metaclass?(type) && names_metaclass?(type, restriction) && !restriction.is_a?(UnionType)' '    nil' -- \
   refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
-prove_mutation "a generic class's instance metaclass is restricted to itself though hosted holds it virtual." \
+prove_mutation "a generic instance's metaclass is restricted to itself though hosted holds it virtual" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(type)' '    if false' -- \
   refuses_with_mutation_check pipeline_generic_metaclass_virtual_store_broken "expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]='" || status=1
-prove_mutation "a virtual metaclass is not the metaclass of the generic instance it stands for" \
+prove_mutation "a virtual metaclass is taken for the metaclass of the generic instance it stands for" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    if restriction.is_a?(VirtualMetaclassType) && type.is_a?(GenericClassInstanceMetaclassType)' '    if false' -- \
   refuses_with_mutation_check pipeline_generic_metaclass_virtual_store_broken "expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]='" || status=1
@@ -3820,7 +3820,7 @@ prove_mutation "a store of such a metaclass is refused as no overload taking the
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)' '          virtual_gap = false' -- \
   refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
-prove_mutation "a union's metaclass over a class that has a subclass is held as a plain one" \
+prove_mutation "a union metaclass over a class that has a subclass is held as a plain one" \
   "$REPO/src/compiler/types/types.iyi" \
   '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }' \
   '      return false' -- \

@@ -1,0 +1,12 @@
+# The superclass's `initialize` assigns @id; a subclass `initialize` that does not call `super` leaves it unset.
+class Base
+  def initialize
+    @id = 1
+  end
+end
+
+class Sub < Base
+  def initialize
+    @name = "s"
+  end
+end

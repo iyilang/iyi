@@ -1,0 +1,12 @@
+# A def a user's macro writes is the user's file's, wherever the macro came from: hosted asks where the macro was called
+# (the location's expansion), and refuses the `@[Effect]` it carries ("only permitted on defs in runtime library files").
+macro make_clock(name)
+  @[Effect(:clock)]
+  def {{name.id}} : Int32
+    1
+  end
+end
+
+make_clock now
+
+puts now

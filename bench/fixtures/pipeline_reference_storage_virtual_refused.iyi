@@ -1,0 +1,14 @@
+# A class with subclasses is the virtual type `Animal+` as a type argument, which hosted refuses as a reference type.
+@[Unsafe("the storage is declared only to be refused")]
+module pipeline_reference_storage_virtual_refused
+
+import std/reference_storage::{ReferenceStorage}
+
+class Animal
+end
+
+class Dog < Animal
+end
+
+storage = uninitialized ReferenceStorage(Animal)
+puts sizeof(ReferenceStorage(Animal))

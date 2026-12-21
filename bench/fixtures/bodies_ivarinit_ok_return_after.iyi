@@ -1,0 +1,15 @@
+# A `return` after every variable is assigned is an early exit only.
+class Counter
+  def initialize(skip : Bool)
+    @count = 1
+    return if skip
+    @count = 2
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new(true).count
+puts Counter.new(false).count

@@ -15,6 +15,32 @@
 
 ### Added
 
+- **The self-hosted compiler's own collector takes its growth from `IYI_GC_GROWTH`.**
+  Growth is what the compiler may allocate before its next collection, in
+  hundredths of what survived the last one: 200 when the variable is unset,
+  the runtime's default. The runtime does not change, and a program the
+  compiler builds does not read the variable. `iyi-compile-native` and the
+  command (`iyi build`, `iyi run`) read it before they compile
+  (`compiler/collector_growth.iyi`). A value that is not a whole percentage
+  from 1 to 100000 is refused by name with nothing written, and what the
+  compiler writes does not depend on the setting. A compile keeps most of
+  what it allocates, so a larger growth trades memory for the collector's
+  work. Measured on macOS arm64 (18 cores), the tool built at the release
+  tier compiling the compiler's own source at `-O0`, five runs unset and
+  four at each setting: unset, 31.1 to 33.4 s of processor time and a peak
+  of 4.9 to 5.2 GB; at 400, 23.2 to 24.2 s and 5.5 to 5.7 GB; at 800, 22.2
+  to 22.6 s and 7.7 to 7.8 GB; at 1600, 19.6 to 21.1 s and 7.7 to 7.8 GB.
+  The compile thread's work stays within 3% (260.5 to 267.2 billion
+  instructions). The saving is the collector's marker threads (86 to 92
+  billion instructions unset, 54 to 61 billion at 400, 37 to 38 billion at
+  1600), so with cores to spare the wall time barely moves (14.1 to 14.7 s
+  unset, 13.5 to 13.8 s at the three settings).
+  `bench/native_opt_pipeline_exercise.sh` holds the setting on macOS arm64
+  and Linux x86_64: a program that calls the setter alone reads the growth
+  back, the tool's IR and stage one's executable are the same with the
+  variable set, the refusals, and a mutation proof that a setter which
+  checks the value and never hands it to the collector is caught.
+
 - **The self-hosted compiler builds, as the hosted one does, programs it
   refused or built differently** (sdogruyol). The loader takes a program
   that requires the prelude itself, a require cycle (a file being loaded
@@ -43,9 +69,39 @@
   (`pre_initialize`) and a top-level enum's class variables are typed and
   lowered as hosted's. A runaway instantiation (a type argument growing one
   level per call) stops at hosted's type nesting bound of 300 with its "too
-  nested" message, and plain instantiation chains up to 1024 deep build.
-  Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`,
-  `ArrayLiteral#<<`, `RegexLiteral#source`/`#options`,
+  nested" message, and plain instantiation chains up to 1024 deep build. A
+  tuple or named tuple of more than 300 elements (a literal, or the splat
+  parameter a call's arguments make) is refused with hosted's "tuple size
+  cannot be greater than 300" instead of built, and `def f(*a); f(*a, 1);
+  end` ends there in seconds rather than running for minutes and gigabytes.
+  `@[Effect]` on a def in a file the runtime library does not own is refused
+  with hosted's sentence, and a malformed one with the reason hosted gives.
+  An `initialize`'s omitted `__END_LINE__` (and `__LINE__`, `__FILE__`,
+  `__DIR__`) called through `new` is the def's own end line, as hosted gives
+  it (it was built as 0), and a `return` written at the top level, in a
+  block there, or in a branch that never runs is refused with hosted's
+  "can't return from top level". A declaration written with a path prefix
+  (`class Inner::Extra` inside a subclass, or in a type that includes a
+  module) is made in the type the prefix finds through the type's ancestors,
+  as hosted does, instead of in a new module under the current type; a class
+  body is typed in the type its declaration found, so a recursive `inherited`
+  hook is refused at depth 64 as hosted refuses it, in under a second
+  instead of running for minutes. A class or struct that includes a generic
+  module (`include M(Int32)`) runs the module's `initialize` and instance
+  variable defaults as hosted does (`K.new(7)` and defaults that name the
+  module's type parameter no longer refuse or print the wrong value), and a
+  module reached through another module is not searched for a `new`.
+  Imported modules' initialisers run in the order hosted gives them: ranked
+  by the module path their `import` wrote, not by the file's name below the
+  entry's directory, and a `require` between modules is no ordering edge; an
+  enum declared twice with a new member is refused as hosted refuses it.
+  Programs that build objects in `ReferenceStorage(T)` (`std/reference_storage`,
+  with its field-by-field `==` and `hash`) build, and macros can ask
+  `T.instance_vars` of a type parameter's class and `class?`/`struct?` of
+  any type.
+  Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`/
+  `#union_types`, `ArrayLiteral#<<`/`#select`/`#reject`,
+  `RegexLiteral#source`/`#options`,
   `StringInterpolation#expressions`, the `env`/`skip_file` programs and
   annotation and instance-variable default reads as hosted does, and a node
   a macro writes back is hosted's text: blocks, parentheses, proc literals,
@@ -1114,6 +1170,22 @@
   declared type is now typed where the declaration stands, as hosted types
   it. Fixtures: `pipeline_typeof_declaration` and its broken copy (pipeline
   sections 4i, 4i-c).
+
+- **The self-hosted compiler refuses a block that crosses a thread or a
+  unit with a value that is not Share, as the hosted one does** (Serdar
+  Dogruyol). `g.spawn(unit: :new) { }`, `g.spawn(in: unit) { }`,
+  `IyiThread.start { }`, the block of a `@[Share]` def and the block an
+  owning type runs behind its lock (`Mutex#lock`, `Unit.new`) built whatever
+  they captured: a `Box` with a setter, an array, a constant or class
+  variable that is not Share, `self`, a proc passed as the block, a local
+  assigned after the block crosses. Each is refused with hosted's sentence,
+  and so are what a task of a `Unit` or a block behind a lock answers, the
+  arguments a `@[Share(crossing: ...)]` def hands to other threads and the
+  values a `@[Share(elements: ...)]` def hands its block. A def's
+  `@[Share(serial:, crossing:, elements:)]` is read, and a malformed one
+  refused, as on hosted. A block that only writes the keyword
+  `self` (`self.helper`) no longer counts as capturing it, so a plain spawn
+  it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
 
 ### Changed
 

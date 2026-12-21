@@ -1,0 +1,7 @@
+# An operation `file_write` does not know (validated before it asks where the def is).
+@[Effect(:file_write, :truncate)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

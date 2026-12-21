@@ -340,10 +340,12 @@ macro_ivars_at_floor() {
   [ "$matched" -ge 10 ]
 }
 body_prove prove_mutation "instance variable facts are not passed to the body splice" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  "      facts.instance_vars_known = true
-      owner.as(ModuleType).all_instance_vars.each" \
-  "      facts.instance_vars_known = false
-      owner.as(ModuleType).all_instance_vars.each" -- macro_ivars_at_floor || status=1
+  "      collect_ancestors(owner.as(ModuleType), facts)
+      facts.instance_vars_known = true
+      instance_var_facts(owner).each" \
+  "      collect_ancestors(owner.as(ModuleType), facts)
+      facts.instance_vars_known = false
+      instance_var_facts(owner).each" -- macro_ivars_at_floor || status=1
 macro_annotations_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
   fixture="$REPO/bench/fixtures/sem_bodies_macro_annotations.iyi"

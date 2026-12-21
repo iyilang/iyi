@@ -1,0 +1,1093 @@
+#=== common
+# Cases of the Share boundary (hosted cleanup_transformer.cr check_share_boundary), one program each, split at the
+# `#=== name: expectation` lines by bench/selfhost_spawn_share_exercise.sh with this section in front of each:
+#   builds                  hosted compiles the case, and so must the native compiler
+#   refuses <words>         hosted refuses the case with a message holding <words>, and the native compiler must refuse
+#                           it with a message holding the same words
+# A case opening with `@[Unsafe(...)]` and/or `module name` lines has them above the common section, as the program's
+# first statements.
+import std/mutex::{Mutex}
+import std/unit::{Unit}
+import std/parallel
+
+class Box
+  property n : Int32
+  def initialize(@n : Int32)
+  end
+end
+
+class Frozen
+  getter n : Int32
+  def initialize(@n : Int32)
+  end
+end
+
+class Wrap(T)
+  getter v : T
+  def initialize(@v : T)
+  end
+end
+
+LIMIT = 10
+ITEMS = [1, 2, 3]
+
+#=== new_box_local: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `b : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)
+b = Box.new(1)
+group do |g|
+  g.spawn(unit: :new) { b.n }
+  nil
+end
+
+#=== new_share_local: builds
+x = 5
+f = Frozen.new(1)
+group do |g|
+  g.spawn(unit: :new) { x + f.n }
+  nil
+end
+
+#=== new_generic_wrap: refuses captures `w : Wrap(Array(Int32))`, which is not Share: Wrap(Array(Int32))'s field @v : Array(Int32) is not shareable
+w = Wrap(Array(Int32)).new([1])
+group do |g|
+  g.spawn(unit: :new) { w.v.size }
+  nil
+end
+
+#=== new_generic_share: builds
+w = Wrap(Int32).new(1)
+group do |g|
+  g.spawn(unit: :new) { w.v }
+  nil
+end
+
+#=== new_const_array: refuses names the constant `ITEMS : Array(Int32)`, which is not Share: Array(Int32)'s field @size is assigned in `append` (SPEC.md III.4.5)
+group do |g|
+  g.spawn(unit: :new) { ITEMS.size }
+  nil
+end
+
+#=== new_const_share: builds
+group do |g|
+  g.spawn(unit: :new) { LIMIT }
+  nil
+end
+
+#=== new_assigned_after: refuses is assigned here, after the task was spawned, and the block spawn(unit: :new) runs in a unit of its own, on another thread (line
+x = 1
+group do |g|
+  g.spawn(unit: :new) { x }
+  nil
+end
+x = 2
+
+#=== new_assigned_in_group: refuses is assigned here, in a loop or a block that spawns the task again, and the block spawn(unit: :new) runs in a unit of its own, on another thread (line
+x = 1
+group do |g|
+  g.spawn(unit: :new) { x }
+  x = 2
+  nil
+end
+
+#=== new_assigned_inside: refuses runs in a unit of its own, on another thread assigns `x`, a local of the code that spawned the task, so the task and its spawner share one mutable cell: a data race (SPEC.md III.4.4). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)
+x = 1
+group do |g|
+  g.spawn(unit: :new) { x = 2 }
+  nil
+end
+
+#=== new_in_loop: refuses in a loop or a block that spawns the task again
+x = 1
+group do |g|
+  3.times do |i|
+    g.spawn(unit: :new) { x }
+    x = i
+  end
+  nil
+end
+
+#=== new_assigned_in_proc: refuses in a block or a proc that may run after the task was spawned
+x = 1
+later = -> { x = 3 }
+group do |g|
+  g.spawn(unit: :new) { x }
+  nil
+end
+
+#=== new_self_ivar: refuses captures `self : Svc`, which is not Share: Svc's field @items : Array(Int32) is not shareable
+class Svc
+  @items = [] of Int32
+
+  def go
+    group do |g|
+      g.spawn(unit: :new) { @items.size }
+      nil
+    end
+  end
+end
+Svc.new.go
+
+#=== new_self_call: refuses captures `self : Svc`, which is not Share
+class Svc
+  @items = [] of Int32
+
+  def helper : Int32
+    1
+  end
+
+  def go
+    group do |g|
+      g.spawn(unit: :new) { helper }
+      nil
+    end
+  end
+end
+Svc.new.go
+
+#=== new_self_keyword: builds
+class Svc
+  @items = [] of Int32
+
+  def helper : Int32
+    1
+  end
+
+  def go
+    group do |g|
+      g.spawn(unit: :new) { self.helper }
+      nil
+    end
+  end
+end
+Svc.new.go
+
+#=== new_self_share: builds
+class Svc
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def go
+    group do |g|
+      g.spawn(unit: :new) { @n }
+      nil
+    end
+  end
+end
+Svc.new(1).go
+
+#=== new_forwarded_proc: refuses is given a proc, `&blk`, and what a proc captured is not written in its type: give it the block itself, written here, so what it captures is checked (SPEC.md III.4.4)
+blk = -> { 1 }
+group do |g|
+  g.spawn(unit: :new, &blk)
+  nil
+end
+
+#=== new_class_var_written: refuses names the class variable `@@c`, which is written after its initializer (in `bump`)
+class Counter
+  @@c = 5
+
+  def self.bump
+    @@c = 6
+  end
+
+  def self.go
+    group do |g|
+      g.spawn(unit: :new) { @@c }
+      nil
+    end
+  end
+end
+Counter.bump
+Counter.go
+
+#=== new_class_var_assigned: refuses assigns `@@c`, a class variable, so every thread that reaches it shares one mutable cell
+class Counter
+  @@c = 5
+
+  def self.go
+    group do |g|
+      g.spawn(unit: :new) { @@c = 7 }
+      nil
+    end
+  end
+end
+Counter.go
+
+#=== new_class_var_array: refuses names the class variable `@@c : Array(Int32)`, which is not Share
+class Counter
+  @@c = [1]
+
+  def self.go
+    group do |g|
+      g.spawn(unit: :new) { @@c.size }
+      nil
+    end
+  end
+end
+Counter.go
+
+#=== new_class_var_share: builds
+class Counter
+  @@c = 5
+
+  def self.go
+    group do |g|
+      g.spawn(unit: :new) { @@c }
+      nil
+    end
+  end
+end
+Counter.go
+
+#=== new_nested_inner: refuses the block IyiThread.start runs on another thread captures `b : Box`
+b = Box.new(1)
+group do |g|
+  g.spawn(unit: :new) do
+    IyiThread.start { b.n; nil }.join
+    nil
+  end
+  nil
+end
+
+#=== new_nested_inner_unit: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `b : Box`
+b = Box.new(1)
+IyiThread.start do
+  group do |g|
+    g.spawn(unit: :new) { b.n }
+    nil
+  end
+  nil
+end.join
+
+#=== new_block_local_box: builds
+group do |g|
+  g.spawn(unit: :new) do
+    z = Box.new(1)
+    z.n
+  end
+  nil
+end
+
+#=== new_param_shadow: builds
+b = Box.new(1)
+group do |g|
+  g.spawn(unit: :new) { [1].each { |b| b + 1 } }
+  nil
+end
+
+#=== new_generic_def: refuses captures `x : Box`, which is not Share
+def run(x : T) : Nil forall T
+  group do |g|
+    g.spawn(unit: :new) { x; nil }
+    nil
+  end
+end
+run(1)
+run(Box.new(1))
+
+#=== new_dead_untyped_branch: builds
+def run(x : T) : Nil forall T
+  group do |g|
+    g.spawn(unit: :new) do
+      v = x
+      if v.is_a?(String)
+        v << "a"
+      end
+      nil
+    end
+    nil
+  end
+end
+run(1)
+
+#=== untyped_parent_thread: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      bx.n + v.size
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_new: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `arr : Array(Int32)`, which is not Share
+def run(v : R) : Nil forall R
+  arr = [] of Int32
+  group do |g|
+    g.spawn(unit: :new) do
+      if v.is_a?(String)
+        arr << v.size
+      end
+      nil
+    end
+    nil
+  end
+end
+run(3)
+
+#=== untyped_parent_lock: refuses the block Mutex#lock runs behind the Mutex's lock captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  mu = Mutex.new { 0 }
+  mu.lock do |n|
+    if v.is_a?(String)
+      bx.n + v.size
+    end
+    nil
+  end
+end
+run(3)
+
+#=== untyped_parent_else: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  group do |g|
+    g.spawn(unit: :new) do
+      if v.is_a?(Int32)
+        1
+      else
+        bx.n + v.size
+      end
+      nil
+    end
+    nil
+  end
+end
+run(3)
+
+#=== untyped_parent_own_local: builds
+def run(v : R) : Nil forall R
+  group do |g|
+    g.spawn(unit: :new) do
+      failure = [] of Int32
+      if v.is_a?(String)
+        failure << v.size
+      end
+      nil
+    end
+    nil
+  end
+end
+run(3)
+
+#=== subclass_owning_receiverless: builds
+@[Unsafe("the cell is an owning type of its own, as a Mutex is")]
+@[Share(owns: true)]
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def with_value(&block : T -> Int32) : Int32
+    block.call(@value)
+  end
+end
+
+class SubCell < Cell(Int32)
+  def extra(&block : Int32 -> Int32) : Int32
+    with_value(&block)
+  end
+end
+
+puts SubCell.new(1).extra { |n| n + 1 }
+
+#=== owning_receiverless_forwarded: refuses the block Cell#with_value runs behind the Cell's lock is given a proc, `&block`
+@[Unsafe("the cell is an owning type of its own, as a Mutex is")]
+@[Share(owns: true)]
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def with_value(&block : T -> Int32) : Int32
+    block.call(@value)
+  end
+
+  def extra(&block : T -> Int32) : Int32
+    with_value(&block)
+  end
+end
+
+puts Cell.new(1).extra { |n| n + 1 }
+
+#=== sdef_serial_parenthesised: builds
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared((1)) { b.n; nil }
+
+#=== sdef_serial_parenthesised_two: refuses or pass `workers: 1` so the block runs on one thread
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared((2)) { b.n; nil }
+
+#=== untyped_parent_call_itself: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      v.foo(bx)
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_if_cond: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      if v.size > 0
+        bx.n
+      end
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_while_cond: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      while v.size > 0
+        bx.n
+      end
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_statement: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      v.foo(bx)
+      nil
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_assign: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      y = v.size + bx.n
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_tuple: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      {bx.n, v.size}
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_operand: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      bx.foo(v.size)
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_block: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| bx.n + v.size }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_block_sig: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def twice(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| bx.n + v.size }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_block_param: builds
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |bx| bx + v.size }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_block_param_sig: builds
+def twice(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |bx| bx + v.size }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_block_param_closured_yield: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  keep = -> { bx.n }
+  keep.call
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |bx| v.size + 1 }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_block_param_closured: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def twice(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  keep = -> { bx.n }
+  keep.call
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |bx| v.size + 1 }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_nested_block_param: builds
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| twice { |bx| bx + v.size } }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_nested_block_param_closured: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  keep = -> { bx.n }
+  keep.call
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| twice { |bx| bx + v.size } }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== macro_sibling_in_folded_branch: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      {{ 1 }} + v.size
+      bx.n
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_operand_block: builds
+def both(a : Int32)
+  yield a
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      both(v.size) { |i| bx.n + i }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== owning_module_helper: builds
+@[Unsafe("the cell is an owning type of its own, as a Mutex is")]
+module owning_helper
+@[Share(owns: true)]
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def run(b : Box) : Int32
+    helper_with { |n| n + b.n }
+  end
+end
+
+def helper_with(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+puts Cell.new(1).run(Box.new(2))
+
+#=== module_function_name: refuses the block SdefFile.each_shared keeps, which may run on other threads captures `b : SdefFile::Box`, which is not Share
+module sdef_file
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end
+
+class User
+  def go
+    b = Box.new(1)
+    each_shared { b.n; nil }
+  end
+end
+
+User.new.go
+
+#=== in_box_local: refuses the block spawn(in: counter) runs in another unit captures `b : Box`, which is not Share
+b = Box.new(1)
+counter = Unit.new { 0 }
+group do |g|
+  g.spawn(in: counter) { |n| b.n }
+  nil
+end
+
+#=== in_share_local: builds
+x = 5
+counter = Unit.new { 0 }
+group do |g|
+  g.spawn(in: counter) { |n| n + x }
+  nil
+end
+
+#=== in_answer_array: refuses spawn(in: counter) answers `Array(Int32)`, which is not Share
+counter = Unit.new { 0 }
+group do |g|
+  g.spawn(in: counter) { |n| [n] }
+  nil
+end
+
+#=== in_answer_int: builds
+counter = Unit.new { Box.new(1) }
+group do |g|
+  g.spawn(in: counter) { |b| b.n }
+  nil
+end
+
+#=== in_forwarded_proc: refuses the block spawn(in: counter) runs in another unit is given a proc, `&blk`
+x = 5
+counter = Unit.new { 0 }
+blk = ->(n : Int32) { n + x }
+group do |g|
+  g.spawn(in: counter, &blk)
+  nil
+end
+
+#=== unit_new_box: refuses the block Unit.new makes the Unit's value in captures `b : Box`, which is not Share
+b = Box.new(1)
+counter = Unit.new { b.n }
+
+#=== unit_new_share: builds
+x = 5
+counter = Unit.new { x }
+
+#=== thread_box: refuses the block IyiThread.start runs on another thread captures `b : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)
+b = Box.new(1)
+IyiThread.start { b.n; nil }.join
+
+#=== thread_share: builds
+x = 5
+IyiThread.start { x; nil }.join
+
+#=== thread_assigned_after: refuses is assigned here, after the thread has started, and the block IyiThread.start runs on another thread (line
+x = 1
+t = IyiThread.start { x; nil }
+x = 2
+t.join
+
+#=== thread_assigned_inside: refuses assigns `x`, a local of the code that started the thread, so the two threads share one mutable cell: a data race (SPEC.md III.4.4). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)
+x = 1
+IyiThread.start { x = 2; nil }.join
+
+#=== thread_const_array: refuses the block IyiThread.start runs on another thread names the constant `ITEMS : Array(Int32)`
+IyiThread.start { ITEMS.size; nil }.join
+
+#=== thread_self_ivar: refuses the block IyiThread.start runs on another thread captures `self : Svc`
+class Svc
+  @items = [] of Int32
+
+  def go
+    IyiThread.start { @items.size; nil }.join
+  end
+end
+Svc.new.go
+
+#=== thread_forwarded: refuses the block IyiThread.start runs on another thread is given a proc, `&blk`
+x = 5
+blk = -> { x; nil }
+IyiThread.start(&blk).join
+
+#=== thread_proc_argument: refuses `IyiThread.class#start` promises "the proc's captures are Share and it reaches no module state that is not Share or claimed"
+x = 5
+IyiThread.start(-> { x; nil }).join
+
+#=== lock_box_capture: refuses the block Mutex#lock runs behind the Mutex's lock captures `b : Box`, which is not Share: Box's field @n is given a setter `n=`; whatever the block can reach, the value behind the lock can reach, and the lock no longer guards it (SPEC.md III.4.4)
+b = Box.new(1)
+mu = Mutex.new { 0 }
+mu.lock { |v| b.n; nil }
+
+#=== lock_share_assign: builds
+x = 5
+mu = Mutex.new { 0 }
+mu.lock { |v| x = v; nil }
+
+#=== lock_const_array: refuses the block Mutex#lock runs behind the Mutex's lock names the constant `ITEMS : Array(Int32)`, which is not Share
+mu = Mutex.new { 0 }
+mu.lock { |v| ITEMS << v; nil }
+
+#=== lock_forwarded: refuses the block Mutex#lock runs behind the Mutex's lock is given a proc, `&blk`
+x = 5
+blk = ->(v : Int32) { x; nil }
+mu = Mutex.new { 0 }
+mu.lock(&blk)
+
+#=== get_answer_box: refuses Mutex#get answers `(Box | Cancelled)`, which is not Share: (Box | Cancelled) may be Box: Box's field @n is given a setter `n=`; what a block behind the Mutex's lock answers leaves the lock
+mu = Mutex.new { Box.new(1) }
+mu.get { |b| b }
+
+#=== get_answer_int: builds
+mu = Mutex.new { Box.new(1) }
+mu.get { |b| b.n }
+
+#=== mutex_new_array: refuses the block Mutex.new makes the Mutex's value in captures `a : Array(Int32)`
+a = [1]
+mu = Mutex.new { a }
+
+#=== mutex_array_value: builds
+mu = Mutex.new { [1, 2] }
+mu.lock { |v| v << 3; nil }
+
+#=== lock_self_ivar: refuses the block Mutex#lock runs behind the Mutex's lock captures `self : Svc`
+class Svc
+  @items = [] of Int32
+
+  def go
+    mu = Mutex.new { 0 }
+    mu.lock { |v| @items << v; nil }
+  end
+end
+Svc.new.go
+
+#=== sdef_box: refuses the block each_shared keeps, which may run on other threads captures `b : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared { b.n; nil }
+
+#=== sdef_share: builds
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end
+x = 5
+each_shared { x; nil }
+
+#=== sdef_assigned_inside: refuses the block each_shared keeps, which may run on other threads assigns `x`, a local of the code that gave each_shared its block, so the block and that code share one mutable cell
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end
+x = 5
+each_shared { x = 2; nil }
+
+#=== sdef_serial_two: refuses captures `b : Box`, which is not Share: Box's field @n is given a setter `n=`. Put it behind a lock, a `Mutex(Box)` (std/mutex), or pass `workers: 1` so the block runs on one thread (SPEC.md III.4.4)
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared(workers: 2) { b.n; nil }
+
+#=== sdef_serial_one: builds
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared(workers: 1) { b.n; nil }
+
+#=== sdef_serial_positional_one: builds
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared(1) { b.n; nil }
+
+#=== sdef_serial_variable: refuses or pass `workers: 1` so the block runs on one thread
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+w = 1
+each_shared(workers: w) { b.n; nil }
+
+#=== sdef_serial_default: refuses or pass `workers: 1` so the block runs on one thread
+@[Share(serial: workers)]
+def each_shared(workers : Int32 = 4, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared { b.n; nil }
+
+#=== sdef_crossing_box: refuses each_serve hands `cfg : Box` to other threads, several at once, and it is not Share: Box's field @n is given a setter `n=`. Pass the frozen copy (SPEC.md III.4.4)
+@[Share(crossing: {cfg: "Pass the frozen copy"})]
+def each_serve(cfg : Box) : Nil
+  nil
+end
+each_serve(Box.new(1))
+
+#=== sdef_crossing_share: builds
+@[Share(crossing: {cfg: "Pass the frozen copy"})]
+def each_serve(cfg : Frozen) : Nil
+  nil
+end
+each_serve(Frozen.new(1))
+
+#=== sdef_crossing_serial_box: refuses each_serve hands `cfg : Box` to other threads, several at once, and it is not Share: Box's field @n is given a setter `n=`. Pass the frozen copy, or pass `workers: 1` so it stays on one thread (SPEC.md III.4.4)
+@[Share(serial: workers, crossing: {cfg: "Pass the frozen copy"})]
+def each_serve(cfg : C, workers : Int32 = 2) : Nil forall C
+  nil
+end
+each_serve(Box.new(1))
+
+#=== sdef_crossing_serial_one: builds
+@[Share(serial: workers, crossing: {cfg: "Pass the frozen copy"})]
+def each_serve(cfg : C, workers : Int32 = 2) : Nil forall C
+  nil
+end
+each_serve(Box.new(1), workers: 1)
+
+#=== sdef_crossing_named: refuses each_serve hands `cfg : Box` to other threads
+@[Share(serial: workers, crossing: {cfg: "Pass the frozen copy"})]
+def each_serve(cfg : C, workers : Int32 = 2) : Nil forall C
+  nil
+end
+each_serve(cfg: Box.new(1))
+
+#=== sdef_crossing_trusted: builds
+@[Share(crossing: {cfg: "Pass the frozen copy"})]
+def each_serve(cfg : Frozen) : Nil
+  IyiThread.start { cfg.n; nil }.join
+end
+each_serve(Frozen.new(1))
+
+#=== sdef_elements_box: refuses each_el hands its block `Box` on other threads, several at once, and it is not Share: Box's field @n is given a setter `n=`. Make the elements Share (SPEC.md III.4.4)
+@[Share(elements: "Make the elements Share")]
+def each_el(items : Array(Box), &block : Box -> Nil) : Nil
+  items.each { |b| block.call(b) }
+end
+each_el([Box.new(1)]) { |b| nil }
+
+#=== sdef_elements_int: builds
+@[Share(elements: "Make the elements Share")]
+def each_el(items : Array(Int32), &block : Int32 -> Nil) : Nil
+  items.each { |b| block.call(b) }
+end
+each_el([1]) { |b| nil }
+
+#=== sdef_elements_twin: refuses each_parallel hands its block `Box` on other threads, several at once, and it is not Share
+@[Share(elements: "Make the elements Share")]
+def each_parallel(items : Array(Box), &block : Box -> Nil) : Nil
+  items.each { |b| block.call(b) }
+end
+each_parallel([Box.new(1)]) { |b| nil }
+
+#=== sdef_forwarded: refuses the block each_shared keeps, which may run on other threads is given a proc, `&blk`
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end
+blk = -> { 1; nil }
+each_shared(&blk)
+
+#=== sdef_trusted_block: builds
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  IyiThread.start(&block).join
+end
+x = 5
+each_shared { x; nil }
+
+#=== sdef_block_reassigned: refuses the block IyiThread.start runs on another thread is given a proc, `&block`
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  block = -> { 1; nil }
+  IyiThread.start(&block).join
+end
+x = 5
+each_shared { x; nil }
+
+#=== sdef_inner_box: refuses the block IyiThread.start runs on another thread captures `b : Box`
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  b = Box.new(1)
+  IyiThread.start { b.n; nil }.join
+end
+each_shared { 1; nil }
+
+#=== parallel_box_element: refuses Array#map_parallel hands its block `Box` on other threads, several at once, and it is not Share
+items = [Box.new(1), Box.new(2)]
+items.map_parallel { |b| b.n }
+
+#=== parallel_box_capture: refuses the block Array#map_parallel keeps, which may run on other threads captures `b : Box`
+b = Box.new(1)
+[1, 2].map_parallel { |i| b.n + i }
+
+#=== parallel_int: builds
+[1, 2].map_parallel { |i| i + 1 }
+
+#=== parallel_forwarded_box: refuses Array#map_parallel hands its block `Box` on other threads
+items = [Box.new(1)]
+blk = ->(b : Box) { b.n }
+items.map_parallel(&blk)
+
+#=== plain_self_keyword: builds
+class Svc
+  @items = [] of Int32
+
+  def helper : Int32
+    1
+  end
+
+  def go
+    group do |g|
+      g.spawn { self.helper }
+      nil
+    end
+  end
+end
+Svc.new.go
+
+#=== plain_box_stays: builds
+b = Box.new(1)
+group do |g|
+  g.spawn { b.n }
+  nil
+end
+
+#=== share_serial_unknown: refuses Share's 'serial' names a parameter of `each_shared`, as `serial: workers`
+@[Share(serial: nope)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+
+#=== share_crossing_unknown: refuses Share's 'crossing' names parameters of `each_serve` it hands to other threads
+@[Share(crossing: {nope: "x"})]
+def each_serve(cfg : Int32) : Nil
+  nil
+end
+
+#=== share_elements_no_block: refuses Share's 'elements' says the values `each_el` hands its block are read on other threads
+@[Share(elements: "x")]
+def each_el(items : Array(Int32)) : Nil
+  nil
+end
+
+#=== share_no_block: refuses Share on a def says the block it keeps may run on other threads, and `each_shared` keeps no block: name one
+@[Share]
+def each_shared(x : Int32) : Nil
+  nil
+end
+
+#=== share_unknown_argument: refuses unknown Share named argument on a def, valid arguments are: 'serial', 'crossing', 'elements'
+@[Share(what: 1)]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end
+
+#=== share_positional: refuses Share on a def takes only named arguments, 'serial', 'crossing' and 'elements'
+@[Share(1)]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end

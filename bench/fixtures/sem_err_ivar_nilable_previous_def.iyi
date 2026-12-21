@@ -1,0 +1,13 @@
+# A def that is replaced by one that calls `previous_def` still runs, so its initializer counts: it leaves @b unset.
+class Thing
+  def initialize
+    @a = 1
+  end
+end
+
+class Thing
+  def initialize
+    previous_def
+    @b = 2
+  end
+end

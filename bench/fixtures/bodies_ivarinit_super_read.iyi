@@ -1,0 +1,19 @@
+# A subclass `initialize` that reads an inherited variable before `super` assigns it.
+class Base
+  def initialize
+    @id = 1
+  end
+end
+
+class Sub < Base
+  def initialize
+    puts @id
+    super
+  end
+
+  def id : Int32
+    @id
+  end
+end
+
+puts Sub.new.id

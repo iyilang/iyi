@@ -1,0 +1,15 @@
+# A `while true` that a `break` can leave before the assignment: the variable is not set on that path.
+class W
+  def initialize(x : Int32, flag : Bool)
+    while true
+      break if flag
+      @a = x
+    end
+  end
+
+  def show : Int32
+    @a
+  end
+end
+
+puts W.new(1, true).show

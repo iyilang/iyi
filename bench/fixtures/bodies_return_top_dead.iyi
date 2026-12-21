@@ -1,0 +1,10 @@
+# A `return` in a branch that never runs is refused too: hosted types both branches of an `if false`, and a block
+# written in a class body has no def either.
+class BodiesReturnDead
+  [1].each { |x| return x } if false
+end
+
+if false
+  [1, 2].each { |x| return }
+end
+puts "after"

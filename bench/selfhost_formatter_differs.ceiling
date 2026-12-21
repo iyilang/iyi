@@ -48,6 +48,7 @@ bench/fixtures/pipeline_closure_block_stale.iyi
 bench/fixtures/pipeline_closure_yield_widen.iyi
 bench/fixtures/pipeline_std_tail.iyi
 bench/fixtures/pipeline_with_yield_scopes.iyi
+bench/fixtures/spawnshare_cleanup.iyi
 bench/fixtures/spawnshare_corpus.iyi
 bench/fixtures/syntax_type_list_line_breaks.iyi
 src/compiler/command/driver.iyi

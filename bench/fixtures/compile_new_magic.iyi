@@ -1,0 +1,106 @@
+# `__LINE__` and `__END_LINE__` defaults of an `initialize` called through the generated `new` are the `def initialize`'s
+# own first and last line (hosted `new_def.at(initialize)`): wherever the `new` is written, as written or inherited, on a
+# class, a generic class, a struct, or with a double splat. Each putchar writes one such line.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+class NewMagic
+  @first : Int32
+  @last : Int32
+
+  def initialize(@first : Int32 = __LINE__, @last : Int32 = __END_LINE__)
+    @first = @first &+ 0
+    @last = @last &+ 0
+  end
+
+  def first
+    @first
+  end
+
+  def last
+    @last
+  end
+end
+
+class NewMagicKid < NewMagic
+end
+
+class NewMagicBox(T)
+  @last : Int32
+
+  def initialize(@last : Int32 = __END_LINE__)
+    @last = @last &+ 0
+  end
+
+  def last
+    @last
+  end
+end
+
+class NewMagicTyped < NewMagicBox(Int32)
+end
+
+struct NewMagicPair
+  @first : Int32
+  @last : Int32
+
+  def initialize(
+    @first : Int32 = __LINE__,
+    @last : Int32 = __END_LINE__,
+  )
+    @first = @first &+ 0
+  end
+
+  def first
+    @first
+  end
+
+  def last
+    @last
+  end
+end
+
+class NewMagicSplat
+  @first : Int32
+  @last : Int32
+
+  def initialize(@first : Int32 = __LINE__, @last : Int32 = __END_LINE__, **options)
+    @first = @first &+ 0
+  end
+
+  def first
+    @first
+  end
+
+  def last
+    @last
+  end
+end
+
+class NewMagicSplatKid < NewMagicSplat
+end
+
+a = NewMagic.new
+b = NewMagic.new
+c = NewMagicKid.new
+d = NewMagic.new(1)
+LibC.putchar(a.first)
+LibC.putchar(a.last)
+LibC.putchar(b.last)
+LibC.putchar(c.last)
+LibC.putchar(d.last)
+LibC.putchar(d.first)
+LibC.putchar(NewMagicBox(Int32).new.last)
+LibC.putchar(NewMagicTyped.new.last)
+pair = NewMagicPair.new
+LibC.putchar(pair.first)
+LibC.putchar(pair.last)
+e = NewMagicSplat.new
+f = NewMagicSplat.new
+g = NewMagicSplatKid.new
+LibC.putchar(e.first)
+LibC.putchar(e.last)
+LibC.putchar(f.last)
+LibC.putchar(g.first)

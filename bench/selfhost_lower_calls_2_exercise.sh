@@ -328,8 +328,8 @@ prove_mutation "typing mutates the written argument list" "$REPO/src/compiler/se
 prove_mutation "named argument match types are dropped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      result << arg.type' '      result << arg.type if false' -- lower_calls_check || status=1
 prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      arguments << materialized_magic(node, value.as(MagicConstant))' \
-  '      arguments.unshift(materialized_magic(node, value.as(MagicConstant)))' -- lower_calls_check || status=1
+  '      arguments << materialized_magic(node, value.as(MagicConstant), @program.generated_new?(definition) ? definition : node)' \
+  '      arguments.unshift(materialized_magic(node, value.as(MagicConstant), @program.generated_new?(definition) ? definition : node))' -- lower_calls_check || status=1
 prove_mutation "lowering ignores recorded argument order" "$REPO/src/compiler/lower/call.iyi" \
   '  low.analysed.call_arguments[node]? || node.args' '  node.args' -- lower_calls_check '^lower: visit\(a call with default arguments or a splat \(hosted call\.cr\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "recursion keys omit the written overload signature" "$REPO/src/compiler/semantic/main_visitor.iyi" \

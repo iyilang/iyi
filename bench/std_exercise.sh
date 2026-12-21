@@ -536,11 +536,11 @@ for source in "$REPO"/bench/std_*_exercise.iyi "$REPO"/bench/std_*_test.iyi; do
   if [ "$source_status" -ne "$artifact_status" ]; then
     unconsumable="$unconsumable $name"
     echo "  $name: exits $artifact_status from its artifacts and $source_status from source"
-    # The end of the run that failed, which is where its check is named:
-    # the head of the one that passed said nothing about why.
+    # On darwin the source location and stack frames can fill the last
+    # six lines without the panic that names the failed check.
     failed_out="$work/source.out"
     [ "$artifact_status" -ne 0 ] && failed_out="$work/artifact.out"
-    tail -n 6 "$failed_out" | sed 's/^/    /'
+    { grep -m 1 -A 6 '^iyi: panic:' "$failed_out" || tail -n 6 "$failed_out"; } | sed 's/^/    /'
     continue
   fi
   # Four exercises print something no two builds can agree on, and for them

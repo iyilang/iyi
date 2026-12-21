@@ -1,0 +1,292 @@
+# A class or struct that includes a generic module instance runs the module's `initialize` through the `new` the
+# module's initialize makes, and the module's instance variable defaults at every allocation (hosted lookup of a `new`
+# walks the metaclasses of the instance's parents, a generic module instance's included). Each putchar writes one value
+# as a letter: 'A' is zero. A `new` is found only on a parent of the includer itself: a module the includer reaches
+# through another module is never searched, so its initialize does not run (the last two).
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+# Defaults only, then an initialize with a default argument, then one typed by the module's parameter.
+module Defaults(T)
+  @a : Int32 = 5
+  @b = 7
+
+  def a
+    @a &+ 0
+  end
+
+  def b
+    @b &+ 0
+  end
+end
+
+module Args(T)
+  @a : Int32 = 1
+  @b : Int32 = 2
+
+  def initialize(@a : Int32 = 3, @b : Int32 = 4)
+  end
+
+  def a
+    @a &+ 0
+  end
+
+  def b
+    @b &+ 0
+  end
+end
+
+module Typed(T)
+  @value : T
+
+  def initialize(@value : T)
+  end
+
+  def value
+    @value
+  end
+end
+
+module Untyped(T)
+  def initialize(first : Int32)
+    @first = first
+    @second = 9
+  end
+
+  def first
+    @first &+ 0
+  end
+
+  def second
+    @second &+ 0
+  end
+end
+
+module Tail(T)
+  @tail : Int32 = 6
+
+  def tail
+    @tail &+ 0
+  end
+end
+
+# Two modules that both name their parameter T: hosted types each default in the including class, where `T` is the
+# parameter of the last included module (the first parent that has one), so both read the same size.
+module SizeA(T)
+  @size_a : Int32 = sizeof(T)
+
+  def size_a
+    @size_a &+ 0
+  end
+end
+
+module SizeB(T)
+  @size_b : Int32 = sizeof(T)
+
+  def size_b
+    @size_b &+ 0
+  end
+end
+
+class CollideLast
+  include SizeA(Int32)
+  include SizeB(Int64)
+end
+
+class CollideFirst
+  include SizeB(Int64)
+  include SizeA(Int32)
+end
+
+# An alias named as the module's (or the superclass's) argument is the type it stands for.
+alias Count = Int32
+
+class WithAlias
+  include Typed(Count)
+end
+
+class AliasBase(T)
+  @value : T
+
+  def initialize(@value : T)
+  end
+
+  def value
+    @value
+  end
+end
+
+class AliasKid < AliasBase(Count)
+end
+
+# A parameter named differently at each level of a chain of modules, and a concrete argument in the middle of one: hosted
+# reads the default's `T` as each level's argument, however deep.
+module DeepA(T)
+  @size_deep : Int32 = sizeof(T)
+
+  def size_deep
+    @size_deep &+ 0
+  end
+end
+
+module DeepB(U)
+  include DeepA(U)
+end
+
+module DeepC(V)
+  include DeepB(V)
+end
+
+module DeepFixed(W)
+  include DeepB(Int64)
+end
+
+class DeepK(X)
+  include DeepC(X)
+end
+
+class DeepConstant(Y)
+  include DeepFixed(Y)
+end
+
+class WithDefaults
+  include Defaults(Int32)
+end
+
+class WithArgs
+  include Args(Int32)
+end
+
+class WithTyped32
+  include Typed(Int32)
+end
+
+class WithTypedBool
+  include Typed(Bool)
+end
+
+class WithUntyped
+  include Untyped(Int32)
+end
+
+struct StructArgs
+  include Args(Bool)
+end
+
+class GenericArgs(U)
+  include Typed(U)
+end
+
+class BelowArgs < WithArgs
+end
+
+class SecondModule
+  include Defaults(Int32)
+  include Args(Int32)
+  include Tail(Int32)
+end
+
+class ArgsOwnInitialize
+  include Args(Int32)
+
+  def initialize(@extra : Int32)
+    @a = 8
+  end
+
+  def extra
+    @extra &+ 0
+  end
+end
+
+class ReopenedLater
+end
+
+class ReopenedLater
+  include Args(Int32)
+end
+
+module Late(T)
+  @a : Int32 = 1
+
+  def initialize(@a : Int32 = 5)
+  end
+
+  def a
+    @a &+ 0
+  end
+end
+
+class IncludedAfter
+  include Late(Int32)
+end
+
+module Wrapper
+  include Args(Int32)
+end
+
+class Wrapped
+  include Wrapper
+end
+
+def out(value : Int32)
+  LibC.putchar(65 &+ value)
+  nil
+end
+
+d = WithDefaults.new
+out(d.a)
+out(d.b)
+args = WithArgs.new
+out(args.a)
+out(args.b)
+args = WithArgs.new(5)
+out(args.a)
+out(args.b)
+args = WithArgs.new(6, 7)
+out(args.a)
+out(args.b)
+out(WithTyped32.new(2).value)
+out(WithTypedBool.new(true).value ? 1 : 0)
+untyped = WithUntyped.new(4)
+out(untyped.first)
+out(untyped.second)
+s = StructArgs.new(1)
+out(s.a)
+out(s.b)
+g = GenericArgs(Int32).new(5)
+out(g.value)
+gb = GenericArgs(Bool).new(false)
+out(gb.value ? 1 : 0)
+out(BelowArgs.new.a)
+out(BelowArgs.new(2).b)
+two = SecondModule.new
+out(two.a)
+out(two.b)
+out(two.tail)
+own = ArgsOwnInitialize.new(3)
+out(own.extra)
+out(own.a)
+out(own.b)
+late = ReopenedLater.new(2)
+out(late.a)
+out(late.b)
+after = IncludedAfter.new
+out(after.a)
+after = IncludedAfter.new(2)
+out(after.a)
+collide = CollideLast.new
+out(collide.size_a)
+out(collide.size_b)
+collide = CollideFirst.new
+out(collide.size_a)
+out(collide.size_b)
+out(WithAlias.new(6).value)
+out(AliasKid.new(7).value)
+out(DeepK(Int64).new.size_deep)
+out(DeepK(Bool).new.size_deep)
+out(DeepConstant(Bool).new.size_deep)
+wrapped = Wrapped.new
+out(wrapped.a)
+out(wrapped.b)

@@ -1,0 +1,23 @@
+# A branch the call's argument types leave dead still assigns the variable: `Node.new(nil)` types only the else branch, and
+# the variable is set on every path that is typed, as hosted types it.
+class Node
+  def initialize(label : String?, size : Int32?)
+    if label
+      @name = label.upcase
+    else
+      @name = "none"
+    end
+    if size.is_a?(Int32)
+      @size = size + 1
+    else
+      @size = 0
+    end
+  end
+
+  def show : String
+    "#{@name} #{@size}"
+  end
+end
+
+puts Node.new("a", 1).show
+puts Node.new(nil, nil).show

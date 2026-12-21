@@ -119,8 +119,10 @@ FIXTURES=(
   "bench/fixtures/compile_resolve_order.iyi"
   "bench/fixtures/compile_ivar_infer.iyi"
   "bench/fixtures/compile_stdout.iyi"
+  "bench/fixtures/compile_declarations_ok.iyi"
   "bench/fixtures/compile_new_magic.iyi"
   "bench/fixtures/compile_generic_include.iyi"
+  "bench/fixtures/compile_ivar_guess_ok.iyi"
 )
 
 matched=0
@@ -633,13 +635,50 @@ refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_
 refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
 # 8. An instance variable that no declaration names and no typed assignment gives a type to.
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
+# 8c. A declaration written inside a block, a branch or a macro's expansion in one, and an instance variable assigned in
+# a type body's block, are refused with the hosted sentences: a def, a class, a constant, an include.
+refusal_parity "a def in a block" bench/fixtures/compile_dynamic_def.iyi --prelude=empty
+refusal_parity "a class in a branch" bench/fixtures/compile_dynamic_class.iyi --prelude=empty
+refusal_parity "a constant in a block" bench/fixtures/compile_dynamic_const.iyi --prelude=empty
+refusal_parity "an include in a branch" bench/fixtures/compile_dynamic_include.iyi --prelude=empty
+refusal_parity "a def a macro writes in a block" bench/fixtures/compile_dynamic_macro.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a type body's block" bench/fixtures/compile_dynamic_ivar.iyi --prelude=empty
+refusal_parity "a class variable assigned in a type body's block" bench/fixtures/compile_dynamic_cvar.iyi --prelude=empty
 refusal_parity "a variable of an included generic module no guess gives a type" bench/fixtures/compile_generic_guess_refused.iyi --prelude=empty
+# 8f. A parameter that is assigned to a variable of its own type takes that type as its restriction, and one whose default is nil
+# gives its variable the type Nil.
+refusal_parity "a parameter assigned in both branches of a condition takes no restriction" bench/fixtures/compile_restriction_conditional_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter whose default is nil" bench/fixtures/compile_ivar_nil_default_refused.iyi --prelude=empty
+
 # 8b. An enum declared twice, the second with a member: hosted refuses "can't reopen enum and add more constants to it".
 refusal_parity "enum reopened with a member" bench/fixtures/compile_enum_reopen.iyi --prelude=empty
 refusal_parity "enum reopened with members a macro writes" bench/fixtures/compile_enum_reopen_macro.iyi --prelude=empty
 refusal_parity "enum reopened with another base type" bench/fixtures/compile_enum_base.iyi --prelude=empty
 refusal_parity "enum with an alias of a String as its base type" bench/fixtures/compile_enum_alias_refused.iyi --prelude=empty
 refusal_parity "enum with an alias of a namespaced Int32 as its base type" bench/fixtures/compile_enum_alias_named_refused.iyi --prelude=empty
+# 8d. An instance variable whose assignments no hosted guess reads: a block's parameter, a parameter with no type and no
+# default, a tuple of one, a proc literal with no return type, a block in an assignment's value, one value for two.
+refusal_parity "an instance variable assigned a block parameter" bench/fixtures/compile_ivar_block_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a block in an assignment's value" bench/fixtures/compile_ivar_block_value_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter with no type" bench/fixtures/compile_ivar_untyped_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter whose default value no guess reads" bench/fixtures/compile_ivar_default_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a tuple of a parameter with no type" bench/fixtures/compile_ivar_tuple_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a proc literal with no return type" bench/fixtures/compile_ivar_proc_refused.iyi --prelude=empty
+refusal_parity "two instance variables assigned one value that is no tuple" bench/fixtures/compile_ivar_multi_refused.iyi
+# 8e. What hosted's guess pass refuses whether or not the code runs: a class variable a top-level def assigns, an instance
+# variable a class method assigns, a class variable assigned in another's assignment, and a cast to a type no variable holds.
+refusal_parity "a class variable assigned in a top-level def" bench/fixtures/compile_toplevel_def_cvar_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a class method" bench/fixtures/compile_class_method_ivar_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a class method defined at the top level" bench/fixtures/compile_toplevel_receiver_def_ivar_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned in another class variable's value" bench/fixtures/compile_cvar_nested_value_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a cast to Object" bench/fixtures/compile_ivar_cast_object_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a cast to a union with Object" bench/fixtures/compile_ivar_cast_union_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned an array of Object" bench/fixtures/compile_ivar_array_of_object_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned an element of a tuple variable" bench/fixtures/compile_ivar_tuple_index_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a call on a constant" bench/fixtures/compile_ivar_constant_call_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned the value of an assignment to another" bench/fixtures/compile_cvar_opassign_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned in the value of a typed one" bench/fixtures/compile_cvar_typed_value_refused.iyi --prelude=empty
+refusal_parity "an instance variable read in a class method" bench/fixtures/compile_class_method_ivar_read_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -977,9 +1016,45 @@ check_refusal() {
     compile_enum_alias_refused.iyi | compile_enum_alias_named_refused.iyi)
       expected="enum base type must be an integer type"
       ;;
+    compile_toplevel_def_cvar_refused.iyi)
+      expected="can't use class variables at the top level"
+      ;;
+    compile_class_method_ivar_refused.iyi | compile_toplevel_receiver_def_ivar_refused.iyi)
+      expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+      ;;
+    compile_cvar_nested_value_refused.iyi)
+      expected="class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer"
+      ;;
+    compile_ivar_cast_object_refused.iyi)
+      expected="can't use Object as the type of instance variable '@v' of K, use a more specific type"
+      ;;
+    compile_ivar_cast_union_refused.iyi)
+      expected="can't use Object in unions yet, use a more specific type"
+      ;;
+    compile_ivar_array_of_object_refused.iyi)
+      expected="can't use Object as the type of instance variable '@v' of K, use a more specific type"
+      ;;
+    compile_ivar_tuple_index_refused.iyi | compile_ivar_constant_call_refused.iyi)
+      expected="can't infer the type of instance variable '@v' of K"
+      ;;
+    compile_cvar_opassign_refused.iyi)
+      expected="can't infer the type of class variable '@@y' of K"
+      ;;
+    compile_cvar_typed_value_refused.iyi)
+      expected="can't infer the type of class variable '@@x' of K"
+      ;;
+    compile_class_method_ivar_read_refused.iyi)
+      expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
+      ;;
+    compile_restriction_conditional_refused.iyi)
+      expected="instance variable '@a' of K must be Float64, not Int32"
+      ;;
+    compile_ivar_nil_default_refused.iyi)
+      expected="instance variable @a of K was inferred to be Nil, but Nil alone provides no information"
       ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
@@ -1035,6 +1110,68 @@ mutate_compiler_source() {
   rebuild_clean_compile
 }
 
+# The declarations a block, a branch or a value holds are refused with the hosted sentences, and the ones a type body, a
+# list, a parenthesis, a macro's expansion or a flag holds are built (compile_declarations_ok is also in the parity set).
+check_dynamic_declarations() {
+  local kind rc expected
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rc=0
+  rm -f "$WORK/dyn_ok$EXE"
+  port_compile "$WORK_NATIVE/dyn_ok$EXE" "$REPO_NATIVE/bench/fixtures/compile_declarations_ok.iyi" > "$WORK/dyn_ok.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -x "$WORK/dyn_ok$EXE" ]; then
+    set_why "compile_declarations_ok is refused: $(port_message "$WORK/dyn_ok.log")"
+    return 1
+  fi
+  for kind in def class const include macro ivar cvar; do
+    case "$kind" in
+      def | macro) expected="can't declare def dynamically" ;;
+      class) expected="can't declare class dynamically" ;;
+      const) expected="can't declare constant dynamically" ;;
+      include) expected="can't include dynamically" ;;
+      ivar) expected="can't use instance variables at the top level" ;;
+      cvar) expected="class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer" ;;
+    esac
+    rm -f "$WORK/dyn_$kind$EXE"
+    rc=0
+    port_compile "$WORK_NATIVE/dyn_$kind$EXE" "$REPO_NATIVE/bench/fixtures/compile_dynamic_$kind.iyi" > "$WORK/dyn_$kind.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/dyn_$kind$EXE" ] || [ "$(port_message "$WORK/dyn_$kind.log")" != "$expected" ]; then
+      set_why "compile_dynamic_$kind is not refused with the hosted sentence"
+      return 1
+    fi
+  done
+  return 0
+}
+
+# An instance variable no hosted guess reads is refused, and one a written type gives a guess to is
+# built (compile_ivar_guess_ok is also in the parity set).
+check_ivar_guesses() {
+  local kind rc
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rc=0
+  rm -f "$WORK/ivg_ok$EXE"
+  port_compile "$WORK_NATIVE/ivg_ok$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_guess_ok.iyi" > "$WORK/ivg_ok.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -x "$WORK/ivg_ok$EXE" ]; then
+    set_why "compile_ivar_guess_ok is refused: $(port_message "$WORK/ivg_ok.log")"
+    return 1
+  fi
+  for kind in block_param block_value untyped_param default_param tuple proc multi; do
+    rm -f "$WORK/ivg_$kind$EXE"
+    rc=0
+    port_compile "$WORK_NATIVE/ivg_$kind$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_${kind}_refused.iyi" > "$WORK/ivg_$kind.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/ivg_$kind$EXE" ] || [ "$(port_message "$WORK/ivg_$kind.log")" != "can't infer the type of instance variable '@v' of Svc" ]; then
+      set_why "compile_ivar_${kind}_refused is not refused with the hosted sentence"
+      return 1
+    fi
+  done
+  return 0
+}
+
 # The clean compiler must pass every check a mutation below relies on, or a
 # failure under mutation would be caught for the wrong reason.
 clean_must_pass() {
@@ -1065,13 +1202,29 @@ clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_res
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
+clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
+clean_must_pass "a parameter whose default is nil gives its variable the type Nil" check_refusal "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
 clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
 clean_must_pass "enum with an alias of a String as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
 clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
+clean_must_pass "declarations in a block are refused, those a body or an expansion holds are built" check_dynamic_declarations
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
+clean_must_pass "instance variables no guess reads are refused, the guessed ones are built" check_ivar_guesses
+clean_must_pass "a class variable a top-level def assigns is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_def_cvar_refused.iyi"
+clean_must_pass "an instance variable a class method assigns is refused" check_refusal "$REPO/bench/fixtures/compile_class_method_ivar_refused.iyi"
+clean_must_pass "an instance variable a top-level class method assigns is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_receiver_def_ivar_refused.iyi"
+clean_must_pass "a class variable assigned in another's value has no initializer" check_refusal "$REPO/bench/fixtures/compile_cvar_nested_value_refused.iyi"
+clean_must_pass "a cast to Object gives no type to an instance variable" check_refusal "$REPO/bench/fixtures/compile_ivar_cast_object_refused.iyi"
+clean_must_pass "a cast to a union with Object is refused" check_refusal "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
+clean_must_pass "an array of Object gives no type to an instance variable" check_refusal "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
+clean_must_pass "an element of a typed tuple gives no guess" check_refusal "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
+clean_must_pass "a call on a constant gives no guess" check_refusal "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
+clean_must_pass "an assignment's value is its target's guess" check_refusal "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
+clean_must_pass "a typed class variable's value is read for nothing" check_refusal "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
+clean_must_pass "an instance variable read in a class method is refused" check_refusal "$REPO/bench/fixtures/compile_class_method_ivar_read_refused.iyi"
 
 if [ "$baseline_ok" -eq 1 ]; then
 
@@ -1080,6 +1233,17 @@ prove_mutation "corrupt arithmetic operation in test fixture" \
   'v1 &- v2' \
   'v1 &+ v2' \
   -- check_fixture_rc "$REPO/bench/fixtures/compile_arith.iyi" 26 || status=1
+
+mutate_compiler_source "a parameter's default value gives no guess" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'      if default = @arg_defaults[name]?\n        return guess_type(default)\n      end' \
+  $'      nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
+mutate_compiler_source "a parameter assigned conditionally takes the restriction" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    return false unless @conditional_nest == 0' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
 
 # The search roots are read in order by IyiPath#find. Reading them backwards makes
 # the second root's module win, which compile_search's exit code shows.
@@ -1650,6 +1814,173 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
   '          l[i] = a_def' \
   '          l[i] = old' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_resolve_order.iyi" 20
+
+# A declaration inside an expression is refused (hosted check_outside_exp); a type body, a list, a macro's expansion and a
+# constant's own assignment are not expressions around what they declare.
+TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
+mutate_compiler_source "a declaration in a block, a branch or a value is accepted" \
+  "$TOP_LEVEL_SRC" \
+  $'    if @in_expression > 0\n      if what = TopLevelVisitor.declaration_name(node)' \
+  $'    if false\n      if what = TopLevelVisitor.declaration_name(node)' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a macro's expansion is read inside the call that wrote it" \
+  "$TOP_LEVEL_SRC" \
+  '    @in_expression = @in_expression - 1 if call_site' \
+  '    nil' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a list of declarations is an expression around them" \
+  "$TOP_LEVEL_SRC" \
+  '    return false if node.is_a?(Expressions) || node.is_a?(LibDef)' \
+  '    return false if node.is_a?(LibDef)' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a constant written in an expression is not refused" \
+  "$TOP_LEVEL_SRC" \
+  '    return "can'"'"'t declare constant dynamically" if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)' \
+  '    nil' \
+  -- check_dynamic_declarations
+mutate_compiler_source "an instance variable assigned in a type body's block is accepted" \
+  "$TOP_LEVEL_SRC" \
+  '    if node.target.is_a?(InstanceVar) && @in_expression > 1' \
+  '    if false' \
+  -- check_dynamic_declarations
+
+# A class variable assigned in a block of a type body is no initializer (hosted ClassVarsInitializerVisitor reaches
+# statements, calls and macros, not blocks).
+# The nesting test is read twice (initializer_here?, which keeps the value of a variable's declaration, and the test that
+# marks the variable as directly assigned): the proof takes both away.
+mutate_compiler_source "a class variable assigned in a block of a type body is its initializer" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '  def initializer_here? : Bool
+    @outside_def && @initializer_nest == 0
+  end
+
+  # Hosted type_guess_visitor.cr:296-307 records only guesses for class
+  # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
+  def assign_class_var(target : ClassVar, value : ASTNode) : Nil
+    return nil if @og.owner.class_vars[target.name]?
+    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)' \
+  '  def initializer_here? : Bool
+    @outside_def
+  end
+
+  # Hosted type_guess_visitor.cr:296-307 records only guesses for class
+  # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
+  def assign_class_var(target : ClassVar, value : ASTNode) : Nil
+    return nil if @og.owner.class_vars[target.name]?
+    if @outside_def && !@og.class_direct.includes?(target.name)' \
+  -- check_dynamic_declarations
+
+# Hosted guess_type(Var) and the literals around it (instance_vars.iyi hosted_guess_nil?).
+IVAR_SRC="$REPO/src/compiler/semantic/instance_vars.iyi"
+mutate_compiler_source "a parameter with no type and no default is guessed from" \
+  "$IVAR_SRC" \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
+  '      return true if !@args.has_key?(name)' \
+  -- check_ivar_guesses
+mutate_compiler_source "a parameter's default value with no guess gives the parameter one" \
+  "$IVAR_SRC" \
+  '        return hosted_guess_nil?(default, checking)' \
+  '        return false' \
+  -- check_ivar_guesses
+mutate_compiler_source "a block in an assignment's value is read for assignments" \
+  "$IVAR_SRC" \
+  '    return true if @value_depth == 0' \
+  '    return true' \
+  -- check_ivar_guesses
+mutate_compiler_source "a tuple with an element that has no guess is guessed from" \
+  "$IVAR_SRC" \
+  '    literal.elements.any? { |element| hosted_guess_nil?(element, checking) }' \
+  '    false' \
+  -- check_ivar_guesses
+mutate_compiler_source "a proc literal with no return type is guessed from" \
+  "$IVAR_SRC" \
+  '      return literal.return_type.nil? || literal.args.any? { |arg| arg.restriction.nil? }' \
+  '      return false' \
+  -- check_ivar_guesses
+mutate_compiler_source "one value for two variables is guessed from" \
+  "$IVAR_SRC" \
+  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+    end
+    nil
+  end
+
+  def visit(node : Assign) : Bool' \
+  '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
+    end
+    nil
+  end
+
+  def visit(node : Assign) : Bool' \
+  -- check_ivar_guesses
+
+# The guess pass reads a def written at the top level, and refuses what hosted's refuses there, called or not.
+mutate_compiler_source "a top-level def is not read by the guess pass" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    body.body.accept(TopLevelDefScan.new)' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_def_cvar_refused.iyi"
+mutate_compiler_source "a top-level class method's instance variable is not refused" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead" if target.is_a?(InstanceVar) && @class_method\n' \
+  $'    nil\n' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_receiver_def_ivar_refused.iyi"
+mutate_compiler_source "an instance variable a class method assigns is not refused" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'  def refuse_metaclass_ivar(target : ASTNode) : Nil\n    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"\n  end' \
+  $'  def refuse_metaclass_ivar(target : ASTNode) : Nil\n    nil\n  end' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_refused.iyi"
+mutate_compiler_source "a class variable assigned in another's value is its initializer" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'    @initializer_nest = @initializer_nest + 1 if target.is_a?(ClassVar)\n    value.accept(self)\n    @initializer_nest = @initializer_nest - 1 if target.is_a?(ClassVar)\n' \
+  $'    value.accept(self)\n' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_nested_value_refused.iyi"
+mutate_compiler_source "a cast to a type no variable holds is not refused" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '  check_cant_use_types(owners)' \
+  '  nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_object_refused.iyi"
+mutate_compiler_source "a cast to a union with Object is not refused" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '        if found && abstract_root_type?(@program, found.as(Type))' \
+  '        if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
+
+mutate_compiler_source "an array of Object is a guess" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '            if element = guess_lookup(element_node)' \
+  '            if element = @program.lookup_type_node?(element_node, @og.owner)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
+mutate_compiler_source "a call on a guessed receiver with no declared return type is unsure" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '          return guess_from_method_nil?(receiver.as(Type), call)' \
+  '          return false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
+mutate_compiler_source "a call on a constant is unsure" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return true if obj_type.is_a?(Const)' \
+  '      nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
+mutate_compiler_source "an assignment's value is unsure whatever it assigns" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return hosted_guess_nil?(assign.value, checking)' \
+  '      return false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
+mutate_compiler_source "a typed class variable's value is read for its assignments" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'    if var.is_a?(ClassVar) && @outside_def && (value = node.value)\n      note_hidden_assigns(value, true)\n    end' \
+  $'    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
+mutate_compiler_source "an instance variable read in a class method is typed as an instance's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
+  $'    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_read_refused.iyi"
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \

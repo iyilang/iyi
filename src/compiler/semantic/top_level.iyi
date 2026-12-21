@@ -4245,9 +4245,20 @@ pub class SemanticProgram < NonGenericModuleType
   # The class-variable values (object_id) a later value of the same name replaced, each with the value that replaced
   # it: hosted never types them, and keeps the last value of the name as the class variable's initializer.
   getter replaced_initializers : Hash(UInt64, ASTNode) = Hash(UInt64, ASTNode).new
+  # The values (object_id) of the class-variable assignments in a class body that hosted's initializer pass reaches, and
+  # the last such value of each class variable (owner full name, space, name). The others (one in a branch, a block, a loop
+  # or a value) are no initializer: they run as plain stores when the body runs.
+  getter class_var_initializer_values : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+  getter class_var_last_initializer : Hash(String, ASTNode) = Hash(String, ASTNode).new
   # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
   # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
   getter uninferable_class_vars : Set(String) = Set(String).new
+  # The class variables only assigned where hosted's initializer pass does not reach (in a branch or a block of a type body):
+  # they have no initializer, so a non-nilable one is refused.
+  getter nested_only_class_vars : Set(String) = Set(String).new
+  # The defs written at the top level (hosted's type guess visitor reads each, called or not), with the imports they were
+  # written under: `@@x = 1` in one is refused where hosted refuses it, "can't use class variables at the top level".
+  getter top_level_def_bodies : Array(TypeBody) = Array(TypeBody).new
   # The instance variables (owner full name, space, name) every assignment of which is a call no guess reads in hosted
   # either: hosted refuses them, "can't infer the type of instance variable".
   getter uninferable_ivars : Set(String) = Set(String).new
@@ -10218,6 +10229,7 @@ pub class TopLevelVisitor < Visitor
         raise("can't define abstract def on non-abstract #{target_type.type_desc}")
       end
     end
+    @program.top_level_def_bodies << TypeBody.new(@program, node, @program.current_imports) if @current_type.is_a?(SemanticProgram)
 
     if iyi_unexported?(@current_type, node.visibility)
       node.visibility = Visibility::Private
@@ -10347,6 +10359,11 @@ pub class TopLevelVisitor < Visitor
     end
     declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
+    # Hosted type_assign (top_level_visitor.cr 2606-2620): more than the assignment's own expression around an instance
+    # variable's write.
+    if node.target.is_a?(InstanceVar) && @in_expression > 1
+      raise("can't use instance variables at the top level")
+    end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
       scope = lookup_type_def_scope(node, path)

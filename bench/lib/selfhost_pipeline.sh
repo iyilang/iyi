@@ -1429,10 +1429,11 @@ prove_mutation "a cast of a number to another number type is lowered" "$REPO/src
   '  nil' -- \
   cast_impossible_mutation_check "pipeline_cast_impossible_broken:can't cast Int32 to Float64" || status=1
 prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil if @program.impossible_casts.empty?
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)' \
+  '    message = impossible_cast_message(node, @typeof_nest > 0)
+    message = nil if message && loop_assigned_object?(node)' \
   '    return nil
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)' -- \
+    message = impossible_cast_message(node, @typeof_nest > 0)
+    message = nil if message && loop_assigned_object?(node)' -- \
   cast_impossible_mutation_check "pipeline_cast_unread_block_broken:can't cast Int32 to String" || status=1
 # The other shapes of an assignment with no effect, each refused by both: a parameter, an instance and a class
 # variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.
@@ -3849,10 +3850,12 @@ bare_variable_refusals() {
   return $rc
 }
 prove_mutation "an instance variable assigned only a call no guess reads is declared by the assignment" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
+  '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
+      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
+      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
   bare_variable_refusals || status=1
 prove_mutation "a name that is no argument of the scanned def is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return !@args.has_key?(node.as(Var).name)' '      return false' -- \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' '      return true if @args_plain.includes?(name)' -- \
   bare_variable_refusals || status=1
 prove_mutation "an array literal of unguessed elements is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }' '    false' -- \
@@ -3912,8 +3915,8 @@ ivar_first_refusals() {
   mutation_with_line "$file" "$rule" "    nil" ivar_guess_refusals "$@"
 }
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
-  '      return !@args.has_key?(node.as(Var).name)' -- \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
+  '      return true if !@args.has_key?(name)' -- \
   ivar_guess_refusals "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "a call on an expression that takes a block is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \

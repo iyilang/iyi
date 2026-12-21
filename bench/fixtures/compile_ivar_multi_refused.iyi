@@ -1,0 +1,20 @@
+def one
+  yield 1
+end
+
+class Pair
+  def [](i : Int32) : Int32
+    i
+  end
+end
+
+class Svc
+  def initialize
+    @v, @w = Pair.new
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  Svc.new
+  0
+end

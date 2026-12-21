@@ -867,6 +867,18 @@ body_prove prove_mutation "replacing a type parameter by a class of the same nam
 body_prove prove_mutation "a list of type arguments replaced by classes named like the parameters is a replacement" "$REPO/src/compiler/types/types.iyi" \
   $'      return false unless a[i].object_id == b[i].object_id' \
   $'      return false unless a[i] == b[i]' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "a module member of a union receiver is looked up over its includers" "$MAIN_VISITOR" \
+  $'        if TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' \
+  $'        if false && TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a module nothing includes has no arm in a union receiver" "$MAIN_VISITOR" \
+  $'          next if includers.object_id == member.object_id' \
+  $'' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a generic module nothing includes is i1, so a nilable variable of it is typed" "$REPO/src/compiler/lower/typer.iyi" \
+  $'      return @table.int1\n    end\n    if (type.is_a?(NonGenericModuleType)' \
+  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"\n    end\n    if (type.is_a?(NonGenericModuleType)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a symbol literal that initializes a class variable of an enum type is that member" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?' \
+  $'  if false && literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

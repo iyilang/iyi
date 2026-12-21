@@ -222,11 +222,12 @@ end
 # expanded as an inline site is, with a fresh interpreter that names *scope_name* for `@type`, and parsed in *file*,
 # the file the node that set the hook off is written in. The expansion, or the failure that stopped it (a `raise`, a
 # macro method this engine does not port, a `skip_file`). Not recorded in the ledger: a hook is no site of the file.
-pub def expand_hook_body(body : ASTNode, at : ASTNode, file : String, scope_name : String, normalizer : NormalizerProgram, locals : Array(String), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?)?) : ASTNode | MacroFailure
+pub def expand_hook_body(body : ASTNode, at : ASTNode, file : String, scope_name : String, normalizer : NormalizerProgram, locals : Array(String), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?)?, finished : Bool = false) : ASTNode | MacroFailure
   engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
   engine.adopt(normalizer)
   engine.in_derive = InlineMacroLedger.expanding_derive?
-  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true)
+  # A hook runs where the node that set it off stands; a `finished` hook once everything is declared.
+  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)
   if f = report.failure
     return f
   end

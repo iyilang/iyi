@@ -1,0 +1,2 @@
+# `first` takes no argument in a macro (hosted ArrayLiteral#first): the port refuses a count as hosted does.
+puts({{ [1, 2, 3].first(2).stringify }})

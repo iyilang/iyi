@@ -135,16 +135,16 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 44
 src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
-src/compiler/macros/interpreter.iyi 149
+src/compiler/macros/interpreter.iyi 153
 src/compiler/macros/interpreter.iyi@windows 150
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 41 declarations and every one agrees; this row was 42 while the file held more
-src/compiler/macros/methods.iyi 47
+src/compiler/macros/methods.iyi 58
 src/compiler/macros/runner.iyi 82
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
-src/compiler/macros/type_facts.iyi 68
+src/compiler/macros/type_facts.iyi 87
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
@@ -225,7 +225,7 @@ src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 993
+src/compiler/semantic/main_visitor.iyi 999
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 82
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -241,13 +241,14 @@ src/compiler/semantic/share_boundary.iyi 22
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 259
-src/compiler/semantic/top_level.iyi 1149
+src/compiler/semantic/top_level.iyi 1181
 src/compiler/semantic/type_node_host.iyi 19
 src/compiler/semantic/type_nodes.iyi 33
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1630
+src/compiler/syntax/ast.iyi 1632
+src/compiler/semantic/share_boundary.iyi 22
 src/compiler/syntax/lexer.iyi 169
 src/compiler/syntax/parser.iyi 383
 src/compiler/syntax/token.iyi 291
@@ -285,7 +286,7 @@ src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 7
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 297
+src/compiler/types/types.iyi 304
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

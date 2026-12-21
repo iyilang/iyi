@@ -1969,7 +1969,7 @@ pub class Lexer
     when '&'
       case next_char
       when '+' then next_char_and_symbol("&+")
-      when '-' then next_char_and_symbol("&--")
+      when '-' then next_char_and_symbol("&-")
       when '*'
         case next_char
         when '*' then next_char_and_symbol("&**")

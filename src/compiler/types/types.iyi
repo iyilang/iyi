@@ -331,6 +331,29 @@ pub class GenericClassInstanceType < GenericInstanceType
     @generic_type.abstract?
   end
 
+  def macro_links? : Bool
+    true
+  end
+
+  def macro_superclass : Type?
+    @superclass
+  end
+
+  def macro_subclasses : Array(Type)
+    @subclasses
+  end
+
+  # Hosted GenericClassInstanceType#defs is its generic type's.
+  def macro_defs_named(name : String, found : Array(Def)) : Nil
+    if generic = @generic_type.as?(ModuleType)
+      if own = generic.defs[name]?
+        own.each { |held| found << held }
+      end
+    end
+    parents.each { |parent| parent.macro_defs_named(name, found) }
+    nil
+  end
+
   def register_subclass(sub : Type) : Nil
     @subclasses << sub
     @generic_type.register_subclass(sub)
@@ -548,6 +571,25 @@ pub class GenericModuleInstanceType < GenericInstanceType
 
   def module? : Bool
     true
+  end
+
+  def macro_links? : Bool
+    true
+  end
+
+  def macro_includers : Array(Type)
+    @including_types
+  end
+
+  # Hosted GenericInstanceType#defs is its generic type's.
+  def macro_defs_named(name : String, found : Array(Def)) : Nil
+    if generic = @generic_type.as?(ModuleType)
+      if own = generic.defs[name]?
+        own.each { |held| found << held }
+      end
+    end
+    parents.each { |parent| parent.macro_defs_named(name, found) }
+    nil
   end
 
   # Records a type that includes this instance, as hosted GenericModuleInstanceType#add_including_type does: an

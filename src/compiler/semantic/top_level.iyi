@@ -14,6 +14,7 @@ import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
+import compiler/macros/methods::{MacroMethods}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -218,13 +219,45 @@ pub abstract class Type
   # answers `<`, `<=` and `nilable?` (MacroTypeKeys), and a generic type gives its name without generic
   # arguments.
   def macro_name_facts : MacroTypeFacts
-    MacroTypeKeys.keyed(self, MacroTypeFacts.new)
+    MacroTypeLinks.named(self, MacroTypeKeys.keyed(self, MacroTypeFacts.new))
   end
 
   # The defs this type itself holds, in declaration order of their names (hosted `type.defs` flattened).
   # *top_site*: the macro site stands in top-level code, where hosted has not typed the program yet.
   def macro_methods(top_site : Bool) : Array(Def)
     [] of Def
+  end
+
+  # Whether a macro can read this type's relatives (superclass, subclasses, includers, types table) as hosted's
+  # TypeNode methods do. A kind that overrides these below says yes; every other is refused by name.
+  def macro_links? : Bool
+    false
+  end
+
+  # Hosted `Type#superclass`: nil for a type with none.
+  def macro_superclass : Type?
+    nil
+  end
+
+  # Hosted `Type#subclasses` (its own list, in the order they were added).
+  def macro_subclasses : Array(Type)
+    [] of Type
+  end
+
+  # Hosted `raw_including_types` of a module: the types that include it, in order.
+  def macro_includers : Array(Type)
+    [] of Type
+  end
+
+  # Hosted `Type#types`: constants, nested types, aliases and annotation types by name, in declaration order. Nil for
+  # a type that has no such table (hosted refuses a generic instance's).
+  def macro_types : Hash(String, Type)?
+    nil
+  end
+
+  # The defs by *name* this type or a type it inherits from holds (hosted `has_def?` asks whether there are any).
+  def macro_defs_named(name : String, found : Array(Def)) : Nil
+    nil
   end
 
   # The name this type takes inside a union. The hosted printer devirtualizes
@@ -562,11 +595,45 @@ pub abstract class ModuleType < NamedType
     methods = [] of Def
     defs.each_value do |overloads|
       overloads.each do |method|
-        next if top_site && struct? && @program.generated_initialize?(method)
+        # Hosted adds the argless `new` and `initialize` and a generic's `new`s when the program is typed, after the
+        # top-level sites.
+        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))
+        # A primitive value type's metaclass has no `allocate` in hosted (only a class's has, types.cr:1595-1597).
+        next if method.name == "allocate" && method.body.is_a?(Primitive) && macro_primitive_metaclass?
         methods << method
       end
     end
     methods
+  end
+
+  def macro_links? : Bool
+    true
+  end
+
+  # Whether this is the metaclass of a primitive value type (Nil, Bool, Char, Symbol, the integers and floats).
+  def macro_primitive_metaclass? : Bool
+    return false unless self.is_a?(MetaclassType)
+    instance = self.as(MetaclassType).instance_type
+    return false unless instance.namespace.is_a?(SemanticProgram)
+    ["Nil", "Bool", "Char", "Symbol", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128", "Float32", "Float64"].includes?(instance.name)
+  end
+
+  # A class and an enum have no includers list, only a module does (hosted TypeNode.includers).
+  def macro_includers : Array(Type)
+    return [] of Type if self.is_a?(ClassType) || self.is_a?(EnumType)
+    @including_types
+  end
+
+  def macro_types : Hash(String, Type)?
+    @types
+  end
+
+  def macro_defs_named(name : String, found : Array(Def)) : Nil
+    if own = @defs[name]?
+      own.each { |held| found << held }
+    end
+    @parents.each { |parent| parent.macro_defs_named(name, found) }
+    nil
   end
 
   # The names this unit marked `pub` in any of their declarations (hosted ModuleType#exported_names,
@@ -2495,6 +2562,14 @@ pub abstract class ClassType < ModuleType
   property superclass_scope : ModuleType?
   getter subclasses : Array(Type)
 
+  def macro_superclass : Type?
+    @superclass
+  end
+
+  def macro_subclasses : Array(Type)
+    @subclasses
+  end
+
   def register_subclass(sub : Type) : Nil
     @subclasses << sub
     nil
@@ -2770,7 +2845,7 @@ pub class GenericClassType < ClassType
   end
 
   def macro_name_facts : MacroTypeFacts
-    facts = MacroTypeKeys.keyed(self, MacroTypeFacts.new)
+    facts = MacroTypeLinks.named(self, MacroTypeKeys.keyed(self, MacroTypeFacts.new))
     facts.bare_name = full_name
     facts
   end
@@ -3004,7 +3079,7 @@ pub class GenericModuleType < ModuleType
   end
 
   def macro_name_facts : MacroTypeFacts
-    facts = MacroTypeKeys.keyed(self, MacroTypeFacts.new)
+    facts = MacroTypeLinks.named(self, MacroTypeKeys.keyed(self, MacroTypeFacts.new))
     facts.bare_name = full_name
     facts
   end
@@ -3126,6 +3201,52 @@ pub class EnumType < ModuleType
 
   def type_desc : String
     "enum"
+  end
+
+  # Where each member is written, and where each generated predicate's name was first added (the member's place; nil for
+  # `none?` of a @[Flags] enum): hosted adds a predicate where its member is visited, so the name is listed there even when
+  # a def of the body replaces the predicate.
+  getter member_locations : Hash(String, Location) = Hash(String, Location).new
+  getter predicate_name_places : Hash(String, Location?) = Hash(String, Location?).new
+
+  # Hosted lists `value`, then each member's predicate and each def of the body in the order they are written, then
+  # `none?` of a @[Flags] enum (top_level_visitor.cr:2327-2420).
+  def macro_methods(top_site : Bool) : Array(Def)
+    listed = super
+    keyed = [] of Tuple(Int32, Int32, Int32, Int32, Def)
+    listed.each_with_index do |held, index|
+      group = 1
+      line = 0
+      column = 0
+      if held.name == "value" && held.body.is_a?(Primitive)
+        group = 0
+      elsif @predicate_name_places.has_key?(held.name)
+        if place = @predicate_name_places[held.name]
+          line = place.expanded_line
+          column = place.column_number
+        else
+          group = 3
+        end
+      elsif place = held.location
+        line = place.expanded_line
+        column = place.column_number
+      else
+        group = 2
+      end
+      keyed << {group, line, column, index, held}
+    end
+    keyed = keyed.sorted do |a, b|
+      if a[0] != b[0]
+        a[0] <=> b[0]
+      elsif a[1] != b[1]
+        a[1] <=> b[1]
+      elsif a[2] != b[2]
+        a[2] <=> b[2]
+      else
+        a[3] <=> b[3]
+      end
+    end
+    keyed.map { |entry| entry[4] }
   end
 
   def add_member(name : String, val_node : ASTNode) : Const
@@ -3702,6 +3823,263 @@ pub class MacroTypeKeys
   end
 end
 
+# What a macro reads of a type besides its own name: abstract?, superclass, subclasses, includers, the constants and
+# nested types, all_methods, has_method? and class (hosted macros/methods.cr:2397-2806). A top-level site (hosted
+# expands it before the declarations written after it) that would read a type, constant or def declared after it
+# answers nil, so the site is refused by name; at any other site everything is declared.
+pub class MacroTypeLinks
+  # The node a macro reads for a type: its printed name and the facts a path to it gets.
+  # *scope* is the type whose body the macro site is written in, as hosted's top-level visitor sees it.
+  def self.node(found : Type, scope : ModuleType? = nil) : TypeNode
+    node = TypeNode.new(found.is_a?(ModuleType) ? found.as(ModuleType).macro_scope_name : found.to_s)
+    facts = found.macro_name_facts
+    add(found, facts, scope) if scope
+    node.facts = facts
+    node
+  end
+
+  # *facts* of a type by name: what its methods, relatives and tables are when the macro asks (hosted TypeNode
+  # methods read the type itself).
+  def self.named(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    if type.is_a?(ModuleType)
+      holder = type.as(ModuleType)
+      facts.methods_lookup = ->(top_site : Bool) : Array(Def) { holder.macro_methods(top_site) }
+      return add(type, facts, holder)
+    end
+    add(type, facts)
+  end
+
+  def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
+    return facts unless type.macro_links?
+    facts.abstract = type.abstract?
+    facts.superclass_of = ->() : ASTNode? { superclass_node(type, scope) }
+    facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { subclass_nodes(type, all, scope) }
+    facts.includers_of = ->() : Array(ASTNode)? { includer_nodes(type, scope) }
+    facts.constant_names = ->() : Array(String)? { constant_names(type) }
+    facts.constant_of = ->(name : String) : ASTNode? { constant_node(type, name, scope) }
+    facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(type, top_site) }
+    facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
+      found = [] of Def
+      type.macro_defs_named(name, found)
+      # The defs the program's typing adds (the default `new` and `initialize`) are not there yet at a top-level site.
+      found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.typing_new?(held)) }
+    end
+    facts.instance_of = ->() : ASTNode? { instance_node(type, scope) }
+    facts.metaclass_of = ->() : ASTNode? { metaclass_node(type, scope) }
+    facts
+  end
+
+  # Whether hosted, which reads a top-level site where it stands, has not yet seen the declaration of *type*.
+  # Where a type is declared against the site (MacroMethods.site_order). A type with no place is one the compiler made
+  # before any source was read.
+  def self.type_order(type : Type) : Int32
+    locations = type.locations
+    held = locations ? locations.first? : nil
+    return 0 if held.nil?
+    MacroMethods.site_order(held)
+  end
+
+  # The types hosted has read at the site: one declared after it in its own file is left out, one it cannot place
+  # refuses the list (nil).
+  def self.visible_types(types : Array(Type)) : Array(Type)?
+    seen = [] of Type
+    types.each do |member|
+      # A generic instance is made when hosted or the port first types a use of it, and the two do not agree on when.
+      return nil if member.generic_base
+      case type_order(member)
+      when 2
+        return nil
+      when 0
+        seen << member
+      end
+    end
+    seen
+  end
+
+  # The types whose bodies the site stands in: the type it is written in and the namespaces around it. Hosted adds a
+  # class to its superclass's subclasses after its body, so these are not there yet; the port has them all. Nil for a
+  # site in a def's body (everything is declared by then) and when one of them was reopened (it may be registered).
+  def self.open_types(scope : ModuleType?) : Array(Type)?
+    return [] of Type if scope.nil? || !MacroMethods.top_site? || MacroMethods.all_declared?
+    open = [] of Type
+    current : Type? = scope
+    while step = current
+      break if step.is_a?(SemanticProgram)
+      return nil if reopened?(step)
+      open << step
+      current = step.namespace
+    end
+    open
+  end
+
+  def self.type_nodes(types : Array(Type), scope : ModuleType?) : Array(ASTNode)
+    nodes = [] of ASTNode
+    types.each do |member|
+      nodes << node(member, scope)
+    end
+    nodes
+  end
+
+  # Whether a type's body was written more than once.
+  def self.reopened?(type : Type) : Bool
+    if places = type.locations
+      return places.size > 1
+    end
+    false
+  end
+
+  # The includers: hosted lists each at its `include`, which is not recorded, so a class the site stands in or a reopened
+  # one cannot be placed against it.
+  def self.includer_nodes(type : Type, scope : ModuleType?) : Array(ASTNode)?
+    open = open_types(scope)
+    return nil if open.nil?
+    listed = [] of Type
+    # A generic module is included through each instance, and the port records them where the program is typed.
+    return nil if type.is_a?(GenericModuleType)
+    type.macro_includers.each do |member|
+      return nil if member.generic_base
+      return nil if MacroMethods.top_site? && !MacroMethods.all_declared? && (open.any? { |held| held.object_id == member.object_id } || reopened?(member))
+      listed << member
+    end
+    seen = visible_types(listed)
+    return nil if seen.nil?
+    type_nodes(seen, scope)
+  end
+
+  def self.superclass_node(type : Type, scope : ModuleType?) : ASTNode?
+    # A superclass written as a generic instance is held here as its generic, which hosted prints with its arguments.
+    if type.is_a?(ClassType) && type.as(ClassType).superclass_node
+      return nil
+    end
+    if sc = type.macro_superclass
+      return nil if sc.is_a?(GenericClassType)
+      return node(sc, scope)
+    end
+    NilLiteral.new
+  end
+
+  def self.subclass_nodes(type : Type, all : Bool, scope : ModuleType?) : Array(ASTNode)?
+    open = open_types(scope)
+    return nil if open.nil?
+    found = [] of Type
+    collect_subclasses(type, all, found, open)
+    # The port registers a subclass written under a generic after its body, hosted before it (the generic's list); the
+    # ones whose body holds the site follow the others, as they were registered last.
+    open.each do |held|
+      next unless written_generic?(held)
+      next unless held.is_a?(ClassType) && (parent = held.as(ClassType).macro_superclass) && parent.object_id == type.object_id
+      next if found.any? { |known| known.object_id == held.object_id }
+      found << held
+      collect_subclasses(held, all, found, open) if all
+    end
+    seen = visible_types(found)
+    return nil if seen.nil?
+    type_nodes(seen, scope)
+  end
+
+  def self.collect_subclasses(type : Type, all : Bool, found : Array(Type), open : Array(Type)) : Nil
+    type.macro_subclasses.each do |sub|
+      # A subclass of a generic instance is in the generic's list before its body; the others after it.
+      next if open.any? { |held| held.object_id == sub.object_id } && !written_generic?(sub)
+      found << sub
+      collect_subclasses(sub, all, found, open) if all
+    end
+    nil
+  end
+
+  def self.written_generic?(type : Type) : Bool
+    type.is_a?(ClassType) && !type.as(ClassType).superclass_node.nil?
+  end
+
+  def self.constant_names(type : Type) : Array(String)?
+    names = [] of String
+    if type.is_a?(EnumType)
+      type.as(EnumType).members.each_key { |name| names << name }
+      return names
+    end
+    table = type.macro_types
+    return nil if table.nil?
+    table.as(Hash(String, Type)).each do |name, entry|
+      case entry_order(entry)
+      when 2
+        return nil
+      when 0
+        names << name
+      end
+    end
+    names
+  end
+
+  # Where a table entry is declared against the site (MacroMethods.site_order): a constant by its own place, else its
+  # value's; a compiler-made one (no place) is as old as the program.
+  def self.entry_order(entry : Type) : Int32
+    if entry.is_a?(Const)
+      locations = entry.locations
+      held = locations ? locations.first? : nil
+      held = entry.as(Const).value.location if held.nil?
+      return 0 if held.nil?
+      return MacroMethods.site_order(held)
+    end
+    type_order(entry)
+  end
+
+  def self.constant_node(type : Type, name : String, scope : ModuleType?) : ASTNode?
+    if type.is_a?(EnumType)
+      member = type.as(EnumType).members[name]?
+      return NilLiteral.new if member.nil?
+      return Parser.new(member.value.to_s).parse
+    end
+    table = type.macro_types
+    return nil if table.nil?
+    entry = table.as(Hash(String, Type))[name]?
+    return NilLiteral.new if entry.nil?
+    case entry_order(entry)
+    when 2
+      return nil
+    when 1
+      return NilLiteral.new
+    end
+    return entry.as(Const).value if entry.is_a?(Const)
+    node(entry, scope)
+  end
+
+  # The defs of the type then of each ancestor, as hosted `all_methods`.
+  def self.all_methods(type : Type, top_site : Bool) : Array(Def)?
+    return nil unless type.is_a?(ModuleType)
+    defs = type.as(ModuleType).macro_methods(top_site)
+    ancestors = [] of Type
+    collect_ancestors(type, ancestors)
+    ancestors.each do |ancestor|
+      holder = ancestor.generic_base || ancestor
+      return nil unless holder.is_a?(ModuleType)
+      defs = defs + holder.as(ModuleType).macro_methods(top_site)
+    end
+    defs
+  end
+
+  def self.collect_ancestors(type : Type, found : Array(Type)) : Nil
+    type.macro_parents.each do |parent|
+      found << parent
+      collect_ancestors(parent, found)
+    end
+    nil
+  end
+
+  # Hosted TypeNode#instance: the instance type of a metaclass, a type itself otherwise.
+  def self.instance_node(type : Type, scope : ModuleType?) : ASTNode?
+    return node(type.as(MetaclassType).instance_type, scope) if type.is_a?(MetaclassType)
+    return nil unless type.macro_links?
+    node(type, scope)
+  end
+
+  def self.metaclass_node(type : Type, scope : ModuleType?) : ASTNode?
+    return nil unless type.is_a?(ModuleType)
+    # A generic's metaclass holds hosted's `allocate`, which the port does not make for one.
+    return nil if type.is_a?(GenericClassType)
+    node(type.as(ModuleType).metaclass, scope)
+  end
+end
+
 # The call-lookup levels kept for one looked-up type (MainVisitor#declared_arm_levels), by
 # method name, one table per walk. Holding the type keeps its object id, the cache key,
 # from being reused while the entry lives.
@@ -4112,6 +4490,7 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
+  @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
   # The owners and names of def lists placed before an alias of a union in their restrictions could resolve as
   # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
@@ -4490,6 +4869,19 @@ pub class SemanticProgram < NonGenericModuleType
     @generated_news.includes?(definition.node_id)
   end
 
+  # The `new`s the default-new pass makes (the argless one of a class with no `initialize` in its ancestry, one for each
+  # `initialize` a generic or a subclass of a generic instance inherits, a copy of an ancestor's written `new`): hosted adds
+  # them when the program is typed, where the `new` of a class's own written `initialize` is there as soon as it is.
+  def record_typing_new(definition : Def) : Nil
+    keep_recorded(definition)
+    @typing_news.add(definition.node_id)
+    nil
+  end
+
+  def typing_new?(definition : Def) : Bool
+    @typing_news.includes?(definition.node_id)
+  end
+
   def record_generated_initialize(definition : Def) : Nil
     keep_recorded(definition)
     @generated_initializes.add(definition.node_id)
@@ -4503,6 +4895,7 @@ pub class SemanticProgram < NonGenericModuleType
   def record_defaulted_protected(definition : Def) : Nil
     keep_recorded(definition)
     @defaulted_protected.add(definition.node_id)
+    MacroMethods.defaulted_public.add(definition.node_id)
     nil
   end
 
@@ -4931,6 +5324,7 @@ pub class SemanticProgram < NonGenericModuleType
     @replacing_funs = [] of LibFun
     @def_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
+    @typing_news = Set(UInt64).new
     @generated_initializes = Set(UInt64).new
     @new_defaults_done = Set(UInt64).new
     @defaulted_protected = Set(UInt64).new
@@ -5868,13 +6262,9 @@ pub class SemanticProgram < NonGenericModuleType
       if found.is_a?(Const)
         found.as(Const).value
       elsif found.is_a?(ModuleType)
-        # Hosted interpreter.cr:555-568: a type reads as TypeNode.new(type), which `<`, `<=` and `nilable?` ask.
-        node = TypeNode.new(found.as(ModuleType).macro_scope_name)
-        facts = found.as(ModuleType).macro_name_facts
-        # Its methods are the ones it holds when the macro asks (hosted TypeNode#methods).
-        facts.methods_lookup = ->(top_site : Bool) : Array(Def) { found.as(ModuleType).macro_methods(top_site) }
-        node.facts = facts
-        node
+        # Hosted interpreter.cr:555-568: a type reads as TypeNode.new(type), which `<`, `<=` and `nilable?` ask, and
+        # whose methods, constants, relatives and the rest are read when the macro asks.
+        MacroTypeLinks.node(found.as(ModuleType), scope)
       elsif found.is_a?(NoReturnType) || found.is_a?(VoidType)
         node = TypeNode.new(found.to_s)
         node.facts = found.macro_name_facts
@@ -9157,15 +9547,16 @@ pub class TopLevelVisitor < Visitor
           none_member.add_location(node_location)
         end
         body = Call.new(Call.new(nil, "value"), "==", NumberLiteral.new("0")).at(node)
-        none_def = Def.new("none?", body: body, return_type: Path.new("Bool"))
+        none_def = Def.new("none?", body: body, return_type: Path.global("Bool"))
         none_def.location = node.location
         enum_type.add_def(none_def)
+        enum_type.predicate_name_places["none?"] = nil
       elsif user_none = enum_type.defs["none?"]?
         # Hosted generates none? first. The user's def then replaces it and
         # add_def keeps the generated def as previous. The body was visited
         # first here, so link that generated def onto the one already recorded.
         body = Call.new(Call.new(nil, "value"), "==", NumberLiteral.new("0")).at(node)
-        generated_none = Def.new("none?", body: body, return_type: Path.new("Bool"))
+        generated_none = Def.new("none?", body: body, return_type: Path.global("Bool"))
         generated_none.location = node.location
         i = 0
         while i < user_none.size
@@ -9197,12 +9588,14 @@ pub class TopLevelVisitor < Visitor
       method_name = @enum_flags ? "includes?" : "=="
       body = Call.new(Var.new("self"), method_name, Path.new(mname)).at(node)
       if enum_type.defs[pname]?.nil?
-        predicate = Def.new(pname, body: body, return_type: Path.new("Bool"))
+        predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))
         predicate.location = node.location
         enum_type.add_def(predicate)
+        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
       else
+        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
         if user_preds = enum_type.defs[pname]?
-          generated = Def.new(pname, body: body, return_type: Path.new("Bool"))
+          generated = Def.new(pname, body: body, return_type: Path.global("Bool"))
           generated.location = node.location
           i = 0
           while i < user_preds.size
@@ -9241,10 +9634,19 @@ pub class TopLevelVisitor < Visitor
         else
           value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)
         end
+        # Hosted visit_enum_member (top_level_visitor.cr:2455-2460): None and All of a @[Flags] enum are autogenerated.
+        if @enum_flags && !enum_type.namespace.is_a?(LibType)
+          if mname == "None" && value.decimal != "0"
+            raise("flags enum can't redefine None member to non-0")
+          elsif mname == "All"
+            raise("flags enum can't redefine All member. None and All are autogenerated")
+          end
+        end
         member = enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))
         # Hosted top_level_visitor.cr 2477-2480: a member is declared where it is written.
         if member_location = arg.location
           member.add_location(member_location)
+          enum_type.member_locations[mname] = member_location
         end
         direct_names << mname unless in_macro
         previous = value
@@ -10075,7 +10477,7 @@ pub class TopLevelVisitor < Visitor
       if loc = node.location
         file = loc.filename
       end
-      expanded = expand_hook_body(a_macro.body, node, file, scope.macro_scope_name, @program.normalizer, @program.top_level_locals, scope.macro_name_facts, lookup)
+      expanded = expand_hook_body(a_macro.body, node, file, scope.macro_scope_name, @program.normalizer, @program.top_level_locals, scope.macro_name_facts, lookup, node.is_a?(Macro))
     end
     if expanded.is_a?(MacroFailure)
       failure = expanded.as(MacroFailure)

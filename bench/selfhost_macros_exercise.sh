@@ -2021,9 +2021,9 @@ prove_mutation "hash size counts one entry too many" "$METHODS" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "symbols print bare whatever their text" "$METHODS" \
-  "plain = false" \
-  "plain = true" \
+prove_mutation "symbols print bare whatever their text" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    needs_quotes?(value) ? ":" + value.inspect : ":" + value' \
+  '    ":" + value' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

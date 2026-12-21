@@ -66,7 +66,11 @@ case "${MUTATION_PART:-}" in
   */6) MUTATION_DEAL="6 6 6 6 6 1 2 3 4 6 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 2 5 1 2 3 2 5 5 5 5 1 5" ;;
 esac
 . "$REPO/bench/lib/pipeline_report.sh"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline.XXXXXX")" || exit 1
+# macOS's TMPDIR ends with a `/`; a work directory spelled with `//` is a path hosted names collapsed (the R-3 sentence through a
+# linked working directory prints it so), so the directory is made under the name without the trailing separator.
+WORK_ROOT="${TMPDIR:-/tmp}"
+WORK_ROOT="${WORK_ROOT%/}"
+WORK="$(mktemp -d "${WORK_ROOT:-/}/iyi-pipeline.XXXXXX")" || exit 1
 ARTIFACT_DIR="${PIPELINE_ARTIFACT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline-artifacts.XXXXXX")}"
 mkdir -p "$ARTIFACT_DIR"
 echo "  table sidecars: $ARTIFACT_DIR"
@@ -3700,12 +3704,7 @@ ivar_first_refusals() {
   local file="$REPO/src/compiler/semantic/main_visitor.iyi"
   local rule='    refuse(node, "instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.full_name}, not Nil")'
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the flow rule's refusal is not where the check switches it off" >&2; return 2; }
-  local keep rc=0
-  keep=$(mktemp) && cp "$file" "$keep" || return 2
-  awk -v old="$rule" '$0 == old { $0 = "    nil" } { print }' "$keep" > "$file" || { cp "$keep" "$file"; rm -f "$keep"; return 2; }
-  ivar_guess_refusals "$@" || rc=$?
-  cp "$keep" "$file"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$file" "$rule" "    nil" ivar_guess_refusals "$@"
 }
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
@@ -5197,12 +5196,7 @@ prelude_mutation_no_binds() {
   local rule="    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })"
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the binds rule is not where the check switches it off" >&2; return 2; }
   # A clean baseline may call this too: the file is put back as it was found.
-  local keep rc=0
-  keep=$(mktemp) && cp "$file" "$keep" || return 2
-  awk -v old="$rule" '$0 == old { $0 = "    binds = true" } { print }' "$keep" > "$file" || { cp "$keep" "$file"; rm -f "$keep"; return 2; }
-  prelude_mutation "$@" || rc=$?
-  cp "$keep" "$file"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$file" "$rule" "    binds = true" prelude_mutation "$@"
 }
 # Fixtures whose hosted output is undefined behaviour (hosted frees what a ReferenceStorage field's object points at): the
 # port is memory-safe, so each prints bench/fixtures/NAME.expected, never hosted's output.
@@ -6213,7 +6207,10 @@ done
 # Which files are the runtime's: five rules, each a tree of its own under $WORK/effect_rules (a toolchain is a directory with
 # `iyi/prelude.iyi` and `std/`; a fake prelude file is enough for the rules that look for one beside a file). A case is a program
 # in that tree built by hosted and by the tool, which must agree: both build it, or both refuse it with the sentence.
-EFFECT_DIR="$WORK/effect_rules"
+# The tree is built under the resolved name of the work directory: hosted compares a file's path as spelled with the
+# prelude's directory as resolved (Effects.real_posix), so under a symlinked temporary directory (macOS: /var is
+# /private/var) rules 1 and 2 would test the symlink, not the rule.
+EFFECT_DIR="$(cd "$WORK" && pwd -P)/effect_rules"
 EFFECT_SEP=":"
 [ "$HOST_OS" = windows ] && EFFECT_SEP=";"
 effect_rules_setup() {

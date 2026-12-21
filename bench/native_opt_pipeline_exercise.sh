@@ -15,15 +15,19 @@
 #      --release and -O3 are byte-identical, run the opt phase after verify, and equal `iyi-opt run --verify-each
 #      release` applied to the unoptimized IR; the four other levels are refused. With no --pipeline typed the tool
 #      takes --release and -O3 the same way; on an IR input it refuses them by name. A program that reads the `release`
-#      compile-time flag prints true built with --release, and false built with no flag, -O0 or -O3
+#      compile-time flag prints true built with --release, and false built with no flag, -O0 or -O3. IYI_GC_GROWTH
+#      sets the growth of the compiler's own collector (compiler/collector_growth): a program that calls the setter
+#      alone reads the growth back, the tool's IR does not depend on it, and a value that is not a whole percentage
+#      from 1 to 100000 is refused by name with nothing written
 #   3. stage one builds the same fixtures: no flag and -O 0 are one executable, --release and -O 3 are one
-#      executable and a different one, and each exits as the fixture computes
+#      executable and a different one, and each exits as the fixture computes. With IYI_GC_GROWTH set stage one
+#      builds the same executable, and it refuses the value the tool refuses
 #   4. every samples/iyi/*.iyi program: stage one builds it plain and at --release, the release build verifying the
 #      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
 #      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
 #      gate's floor (bench/selfhost_samples.floor), not this gate's.
-#   5. mutation proofs, one for each place a tier is chosen or run, one for the refusal on an IR input
-#      and one for the release flag
+#   5. mutation proofs, one for each place a tier is chosen or run, one for the refusal on an IR input,
+#      one for the release flag and one for the collector's growth
 #   6. the release tier compiles the compiler: the tool builds its own source at --release, that compiler builds it
 #      again, and the two are byte-identical
 #
@@ -61,12 +65,14 @@ FIX="$REPO/bench/fixtures/native_opt_pipeline"
 COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
 EXECUTE_SRC="$REPO/src/compiler/command/execute.iyi"
+GROWTH_SRC="$REPO/src/compiler/collector_growth.iyi"
+GROWTH_RULE="it is the collector's growth while the compiler runs, a whole percentage from 1 to 100000 (200 when unset)"
 PLAIN_PHASES='parse declarations bodies lower verify'
 RELEASE_PHASES='parse declarations bodies lower verify opt'
 export IYI_PATH="$REPO/src"
 export IYI_CACHE_DIR="$WORK/cache"
-unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES
-mkdir -p "$WORK/bin" "$WORK/ir" "$WORK/mutant" "$WORK/runs" "$WORK/samples/plain" "$WORK/samples/release"
+unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES IYI_GC_GROWTH
+mkdir -p "$WORK/bin" "$WORK/ir" "$WORK/mutant" "$WORK/runs" "$WORK/samples/plain" "$WORK/samples/release" "$WORK/growth/exe"
 
 failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
@@ -271,6 +277,66 @@ for spec in 'release-o0:false' 'o3-single:true' 'single-o3:true'; do
     echo "  the release flag, stage one built ${spec%%:*}: $printed"
   fi
 done
+# IYI_GC_GROWTH names the growth of the compiler's own collector (compiler/collector_growth): what the compiler may
+# allocate before its next collection, in hundredths of what survived the last one. A program that calls the setter
+# alone prints the growth the collector then has, or the refusal. What the tool writes does not depend on the
+# setting, and a value that is not a whole percentage from 1 to 100000 is refused by name with nothing written.
+cat >"$WORK/growth/readback.iyi" <<'IYI'
+import compiler/collector_growth::{set_collector_growth}
+
+if refusal = set_collector_growth
+  puts "refused: #{refusal}"
+else
+  puts "growth #{IyiMark.growth}"
+end
+IYI
+# growth_read <readback> [value]: what the program prints with IYI_GC_GROWTH unset, or set to <value>.
+growth_read() {
+  if [ "$#" -eq 1 ]; then
+    "$1" 2>&1
+  else
+    IYI_GC_GROWTH="$2" "$1" 2>&1
+  fi
+}
+if ! "$IYI" build -o "$WORK/growth/readback" "$WORK/growth/readback.iyi" >"$WORK/growth/readback.build.log" 2>&1; then
+  cat "$WORK/growth/readback.build.log"
+  fail 'the hosted compiler did not build the program that reads the growth back'
+else
+  growth_before="$failures"
+  printed="$(growth_read "$WORK/growth/readback")"
+  [ "$printed" = 'growth 200' ] || fail "with IYI_GC_GROWTH unset the collector's growth read '$printed'; expected 'growth 200'"
+  for spec in ':200' '1:1' '400:400' '0800:800' '100000:100000'; do
+    printed="$(growth_read "$WORK/growth/readback" "${spec%%:*}")"
+    [ "$printed" = "growth ${spec##*:}" ] || fail "IYI_GC_GROWTH='${spec%%:*}' read '$printed'; expected 'growth ${spec##*:}'"
+  done
+  for value in 0 100001 1000000 4x -1 ' 400' 4.5; do
+    printed="$(growth_read "$WORK/growth/readback" "$value")"
+    [ "$printed" = "refused: IYI_GC_GROWTH is $value; $GROWTH_RULE" ] || fail "IYI_GC_GROWTH='$value' read '$printed'; expected the refusal"
+  done
+  [ "$failures" -ne "$growth_before" ] ||
+    echo '  IYI_GC_GROWTH: unset and empty leave 200, a whole percentage from 1 to 100000 is set, 7 other values are refused'
+fi
+rm -f "$WORK/growth/tier.ir"
+if ! IYI_GC_GROWTH=800 "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/tier.ir" --pipeline typed --probe-phase --emit ir >"$WORK/growth/tier.trace" 2>&1; then
+  cat "$WORK/growth/tier.trace"
+  fail 'the tool did not emit IR with IYI_GC_GROWTH=800'
+elif ! cmp -s "$WORK/growth/tier.ir" "$WORK/ir/tier.plain.ir"; then
+  fail 'the tool emitted different IR with IYI_GC_GROWTH=800'
+else
+  echo '  the tool with IYI_GC_GROWTH=800: the IR it emits with the variable unset'
+fi
+for value in 0 many; do
+  rm -f "$WORK/growth/refused.ir"
+  rc=0
+  IYI_GC_GROWTH="$value" "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/refused.ir" --pipeline typed --emit ir >"$WORK/growth/refused.out" 2>"$WORK/growth/refused.err" || rc=$?
+  if [ "$rc" -ne 1 ] || [ -e "$WORK/growth/refused.ir" ] ||
+     ! grep -Fxq "iyi-compile-native: IYI_GC_GROWTH is $value; $GROWTH_RULE" "$WORK/growth/refused.err"; then
+    fail "the tool did not refuse IYI_GC_GROWTH=$value by name without output (exit $rc)"
+    cat "$WORK/growth/refused.err"
+  else
+    echo "  the tool with IYI_GC_GROWTH=$value: refused by name, nothing written"
+  fi
+done
 
 echo '== 3. stage one: executables at each flag'
 for fixture in tier release; do
@@ -302,6 +368,26 @@ for fixture in tier release; do
     fi
   fi
 done
+# The command reads IYI_GC_GROWTH as the tool does: the same executable with it set, and the tool's refusal.
+rm -f "$WORK/growth/exe/probe"
+if ! IYI_GC_GROWTH=800 "$STAGE1" build --prelude empty -o "$WORK/growth/exe/probe" "$FIX/tier.iyi" >"$WORK/growth/exe/build.log" 2>&1; then
+  cat "$WORK/growth/exe/build.log"
+  fail 'stage one did not build with IYI_GC_GROWTH=800'
+elif ! cmp -s "$WORK/growth/exe/probe" "$WORK/exe/tier/plain/probe"; then
+  fail 'stage one built a different executable with IYI_GC_GROWTH=800'
+else
+  echo '  stage one with IYI_GC_GROWTH=800: the executable it builds with the variable unset'
+fi
+rm -f "$WORK/growth/exe/probe"
+rc=0
+IYI_GC_GROWTH=0 "$STAGE1" build --prelude empty -o "$WORK/growth/exe/probe" "$FIX/tier.iyi" >"$WORK/growth/exe/refused.out" 2>"$WORK/growth/exe/refused.err" || rc=$?
+if [ "$rc" -ne 1 ] || [ -e "$WORK/growth/exe/probe" ] || [ -s "$WORK/growth/exe/refused.out" ] ||
+   ! grep -Fxq "Error: IYI_GC_GROWTH is 0; $GROWTH_RULE" "$WORK/growth/exe/refused.err"; then
+  fail "stage one did not refuse IYI_GC_GROWTH=0 by name without output (exit $rc)"
+  cat "$WORK/growth/exe/refused.err"
+else
+  echo '  stage one with IYI_GC_GROWTH=0: refused by name, nothing written'
+fi
 
 echo '== 4. every sample: the plain and the release build agree'
 # The comparison is shown to tell two runs apart by each thing it reads, on shell scripts run as a sample is.
@@ -475,6 +561,23 @@ prove_mutation 'the tool takes a tier flag on an IR input' "$TOOL_SRC" \
 prove_mutation 'the tool does not pass --release on as the flag' "$TOOL_SRC" \
   '      config.release = opt_tier == OptTier::Release && single_module' \
   '      config.release = false' -- check_release_flag_unset || fail 'mutation: the tool does not pass --release on as the flag'
+# The setter checks the value and must also hand it to the collector: a mutant that only checks reads back 200.
+check_growth_not_set() {
+  [ -x "$WORK/growth/readback" ] || { echo 'INVALID: the readback baseline is missing'; return 2; }
+  "$IYI" build -o "$WORK/mutant/readback" "$WORK/growth/readback.iyi" >"$WORK/mutant/readback.build.log" 2>&1 || { cat "$WORK/mutant/readback.build.log"; return 2; }
+  local printed
+  printed="$(growth_read "$WORK/mutant/readback" 400)"
+  if [ "$printed" = 'growth 200' ]; then
+    echo 'decisive: with IYI_GC_GROWTH=400 the collector kept a growth of 200'
+    return 1
+  fi
+  [ "$printed" = 'growth 400' ] && return 0
+  echo "INVALID: the mutant readback printed '$printed'"
+  return 2
+}
+prove_mutation 'IYI_GC_GROWTH is checked and never handed to the collector' "$GROWTH_SRC" \
+  '    IyiMark.growth = percent' \
+  '    percent' -- check_growth_not_set || fail 'mutation: IYI_GC_GROWTH is checked and never handed to the collector'
 
 echo '== 6. the release tier compiles the compiler'
 ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"

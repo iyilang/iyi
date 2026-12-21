@@ -858,6 +858,15 @@ body_prove prove_mutation "a symbol literal initializer is no mismatch with its 
 body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
   $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "an instance of a generic made with a class named like a type parameter (`Array(T)` of `class T`) is no instance of the parameter" "$REPO/src/compiler/types/types.iyi" \
+  $'    type.is_a?(TypeParameterType) ? "\'" + type.full_name : type.full_name' \
+  $'    type.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "replacing a type parameter by a class of the same name is a replacement, not no change" "$REPO/src/compiler/types/types.iyi" \
+  $'      return inst if replaced.object_id == element.object_id' \
+  $'      return inst if replaced == element' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "a list of type arguments replaced by classes named like the parameters is a replacement" "$REPO/src/compiler/types/types.iyi" \
+  $'      return false unless a[i].object_id == b[i].object_id' \
+  $'      return false unless a[i] == b[i]' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

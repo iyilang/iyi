@@ -21,8 +21,9 @@
 # * `File.info`, `File.info?`: size, kind, permissions, times, owner;
 #   `File.file?`, `File.directory?`, `File.symlink?`, `File.readable?`
 #   and the other questions;
-# * `File.open?`, `File.read?`, `File.write?`: the prelude's `open`,
-#   `read` and `write` answering an `IOError` value;
+# * `File.open?`, `File.read?`, `File.write?`, `File.delete?`: the
+#   prelude's `open`, `read`, `write` and `delete` answering an `IOError`
+#   value;
 # * `File.rename`, `File.link`, `File.symlink`, `File.readlink`,
 #   `File.real_path`, `File.chmod`, `File.chown`, `File.truncate`,
 #   `File.touch`: change the file system;
@@ -717,6 +718,25 @@ class ::File
     refused = io.write?(contents)
     closing = io.close?
     refused.nil? ? closing : refused
+  end
+
+  # `delete`, with a removal the system refuses - nothing there, a
+  # directory, a directory this user may not write - answered rather than
+  # raised. A read-only file is removed, on Windows too, as `delete`
+  # removes it.
+  #
+  #
+  # ```iyi
+  # import std/file::{File, IOError}
+  #
+  # gone = File.delete?("/no/such/iyi-doc/file")
+  # gone.is_a?(IOError) && gone.not_found? # => true
+  # ```
+  def self.delete?(path : String | Path) : Nil | Std::File::IOError
+    p = path.to_s
+    result = __iyi_unlink(c_path(p))
+    return Std::File::IOError.last("delete", p, result) if result < 0_i64
+    nil
   end
 
   # What kind of thing a path names, as `File.info` reports it. `Unknown`
@@ -2939,9 +2959,10 @@ end
 # What the system answered when it refused a file: the operation, the
 # path, and the platform's number for why - errno on Linux and darwin,
 # `GetLastError` on Windows - which `reason` puts in words. `File.open?`,
-# `File.read?`, `File.write?` and a `FileIO`'s `write?`, `flush?` and
-# `close?` answer one where `File.open`, `File.read`, `File.write` and the
-# stream's `write`, `flush` and `close` panic. Its `message` is what the
+# `File.read?`, `File.write?`, `File.delete?` and a `FileIO`'s `write?`,
+# `flush?` and `close?` answer one where `File.open`, `File.read`,
+# `File.write`, `File.delete` and the stream's `write`, `flush` and
+# `close` panic. Its `message` is what the
 # file's own panic says, and why: `cannot open /srv/up/a: no such file or
 # directory`.
 #
@@ -2955,7 +2976,7 @@ end
 # refused.reason     # => "no such file or directory"
 # ```
 pub struct IOError
-  # "open", "read" or "write": what was asked of the system.
+  # "open", "read", "write" or "delete": what was asked of the system.
   getter operation : String
   # The path the operation was asked of.
   getter path : String

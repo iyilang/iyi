@@ -1365,6 +1365,13 @@ prove_mutation "enum value loses its base integer result" "$MUT_SEM" \
   '    program.record_primitive_return_type(value_def, self)' \
   -- check_enum_primitives_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# An enum's base type written as an alias is the integer type it names (semdecl_enum_alias_base): not following the alias
+# refuses the fixture, which the oracle declares.
+prove_mutation "an enum base type is not looked through an alias" "$MUT_SEM" \
+  $'    seen = Set(UInt64).new\n    while found.is_a?(AliasType)' \
+  $'    seen = Set(UInt64).new\n    while false' \
+  -- check_decl_fixtures_diverge src/compiler/semantic/top_level.iyi "^enum base type must be an integer type\$" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "class variable generic arguments are not re-resolved" "$MUT_SEM" \
   '    @declared_cvars.each do |dc|' \
   '    ([] of DeclaredIvar).each do |dc|' \

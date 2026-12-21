@@ -9058,7 +9058,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    @pending_generic_includes.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' -- \
     closure_run_refusal_check pipeline_decl_path_ancestors || status=1
   prove_mutation "an instance written the same twice is the same instance, whatever its names are" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '          same = false unless now && before && now.object_id == before.object_id' \
+    '          same = false unless now && before && now.macro_same?(before)' \
     '          same = false unless argument.to_s == other.to_s' -- \
     closure_run_refusal_check pipeline_decl_path_ancestors || status=1
   prove_mutation "an include's argument is looked up in the namespace when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \

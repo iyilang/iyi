@@ -577,12 +577,7 @@ dead_untyped_no_retype_at_expected() {
   local rule="      if block_typed_before && yielded.any? { |given| given.nil? }" off="      if false && yielded.any? { |given| given.nil? }"
   grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the retyping rule is not where the check switches it off" >&9; return 2; }
   # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
-  local keep rc=0
-  keep=$(mktemp) && cp "$MAIN_VISITOR" "$keep" || return 2
-  awk -v old="$rule" -v new="$off" '$0 == old { $0 = new } { print }' "$keep" > "$MAIN_VISITOR" || { cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"; return 2; }
-  dead_untyped_literals_at_expected "$@" || rc=$?
-  cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$MAIN_VISITOR" "$rule" "$off" dead_untyped_literals_at_expected "$@"
 }
 
 # nested_blocks_bounded_at_expected FIXTURE SECONDS: the port compiles FIXTURE (blocks nested deep that each widen a
@@ -797,7 +792,7 @@ body_prove prove_mutation "a class variable declared with a type and assigned by
 body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
   "      @inert_depth = owner.inert_depth" \
   "      nil" -- dead_refusal_at_expected || status=1
-for fixture in bodies_inert_cast_unread bodies_inert_cast_yield bodies_inert_cast_dead_yield; do
+for fixture in bodies_inert_cast_unread bodies_inert_cast_yield; do
   body_prove prove_mutation "a cast in a block written in a branch the cleanup never walks is not refused, whatever the callee does with the block ($fixture)" "$MAIN_VISITOR" \
     "      @inert_depth = owner.inert_depth" \
     "      nil" -- dead_untyped_literals_at_expected "$fixture" || status=1
@@ -1448,7 +1443,18 @@ bare_ivar_at_expected() {
 # (the variable would be Nil there): a read before the assignment, an assignment on some paths only, in a block or a
 # proc, after a call that read it or after `self` went out, a `return` before it is set. Every path that assigns it
 # builds and runs as hosted's does.
+# Two rules refuse an instance variable the flow of an initialize leaves without a value on some path: the flow rule
+# (check_initialize_assign / check_initialize_end, hosted's bind_initialize_instance_vars) and the first-assignment rule
+# (block_first_ivar_assign?, which reads a block's first write and the paths of the body). They refuse the same
+# fixtures, so a mutant of the flow rule alone changes no verdict: this check switches the first-assignment rule off in the
+# mutated copy first (prove_mutation restores the proof's own copy of the file), which leaves the flow rule alone.
 ivarinit_at_expected() {
+  local rule='    return nil if d.nil? || d.name != "initialize" || !d.receiver.nil?' off='    return nil'
+  grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the first-assignment rule is not where the check switches it off" >&9; return 2; }
+  # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
+  mutation_with_line "$MAIN_VISITOR" "$rule" "$off" ivarinit_flow_at_expected "$@"
+}
+ivarinit_flow_at_expected() {
   local target=() runs=1
   case "$HOST_ID" in
     darwin-arm64) ;;

@@ -2383,10 +2383,11 @@ require "./file"
       OFF_LIVE = 48_u64
       # The words set when the arena is mapped and never written again -
       # its chunk, the grid's origin and reciprocal, the mark table's
-      # address - on a line of their own: the mark's helpers read them
-      # for every pointer they shade, and beside the cursor the carve
-      # moves they were fetched again from the carving core's cache at
-      # every shade. `OFF_MARKS` is the mark table's address, a byte per
+      # address - on a line of their own, which only Windows' table
+      # bound shares, written once a slab (`OFF_TABLE_END`): the mark's
+      # helpers read them for every pointer they shade, and beside the
+      # cursor the carve moves they came from the carving core's cache
+      # each time. `OFF_MARKS` is the mark table's address, a byte per
       # chunk, `WHITE` or the mark's colour, after the entries.
       OFF_CHUNK = 1736_u64
       OFF_GRID = 1744_u64
@@ -4415,12 +4416,13 @@ require "./file"
 
       # Windows charges a committed page to the commit limit whether it is
       # touched or not, so an arena is committed as it is used: its head
-      # and tables and first slab when it is mapped, a slab at a time as
-      # the frontier moves (`next_slab`). Committed whole, an arena was
-      # 16 MiB of charge from its first object: `puts 1` held 128 MiB, and
-      # eight threads of thirty short strings 995 MiB, out of memory under
-      # a 200 MB job limit with a few kilobytes live. Elsewhere an
-      # untouched page is charged nothing, and this is no call.
+      # and first slab when it is mapped, a slab at a time as the frontier
+      # moves (`next_slab`), and with each slab the tables of its chunks
+      # (`commit_tables`). Committed whole, an arena was 16 MiB of charge
+      # from its first object: `puts 1` held 128 MiB, and eight threads of
+      # thirty short strings 995 MiB, out of memory under a 200 MB job
+      # limit with a few kilobytes live. Elsewhere an untouched page is
+      # charged nothing, and this is no call.
       @[Effect(:collector)]; def self.commit(low : UInt64, high : UInt64) : Nil
         {% if flag?(:win32) %}
           IyiRoots.fatal("iyi: out of memory\n") if LibC.VirtualAlloc(Pointer(Void).new(low), high - low, 0x1000_i32, 4_i32).address == 0_u64
@@ -4448,6 +4450,8 @@ require "./file"
       # no one else has yet. Elsewhere no call, and no bound.
       @[Effect(:collector)]; def self.commit_tables(arena : UInt64, chunk : UInt64, from : UInt64, to : UInt64) : Nil
         {% if flag?(:win32) %}
+          # Nothing new: a commit of no bytes is one Windows refuses.
+          return if to <= from
           low = from.unsafe_div(chunk)
           high = to.unsafe_div(chunk)
           mask = 0_u64 &- PAGE

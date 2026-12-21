@@ -717,7 +717,9 @@ go, and `shade_word` and the barrier refuse a word past it before they
 read; it is stored after the pages are committed and never lowered, on
 the line of the grid's origin, which both have read by then. Sixteen
 threads with 36 MB live held 510 MB of arena commit with the tables
-whole, 364 MB of it tables, and hold 158 MB (iyilang/iyi#390).
+whole, 364 MB of it tables, and hold 158 MB (iyilang/iyi#390). A
+partition's arena (`-Dheap_partitions`) still commits its tables whole,
+and its bound is its whole grid.
 A chunk is on a released page when its head is; such a chunk is on no
 list, reads as zero, and the mark, the sweep and the root walk refuse it
 by the bit. Three things the build found. Every free list is dropped at

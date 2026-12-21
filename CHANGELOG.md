@@ -2442,10 +2442,14 @@
   live, 93 MB to 34; a program before its first allocation, 28 MB to 17.
   `bench/parallel_mark.iyi`'s mark reads the same before and after (21.5
   and 20.8 ms alone, 8.0 and 7.8 with helpers, medians of ten).
-  `bench/windows_exercise.sh` holds sixteen threads of small strings
-  under 250 MB of private bytes, which read 397 to 430 MB before and 91
-  to 116 after. Linux and macOS charge nothing for an untouched page and
-  compile the code they did.
+  `bench/windows_exercise.sh` counts what stands committed ahead of each
+  arena's grid, by `VirtualQuery`: 14 to 16 KB an arena, where the whole
+  tables read 598 to 696 KB, on sixteen cores and on four alike, and the
+  bar is 64 KB. The same program hands the mark and the write barrier
+  words that land past an arena's tables, and a copy of the prelude
+  without either bound dies of a memory fault there. A partition's arena
+  (`-Dheap_partitions`) keeps its tables whole. Linux and macOS charge
+  nothing for an untouched page and compile the code they did.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,

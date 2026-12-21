@@ -215,7 +215,7 @@ src/compiler/semantic/default_arguments.iyi 25
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 79
-src/compiler/semantic/instance_vars.iyi 185
+src/compiler/semantic/instance_vars.iyi 222
 src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
@@ -234,7 +234,7 @@ src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 295
-src/compiler/semantic/top_level.iyi 1187
+src/compiler/semantic/top_level.iyi 1190
 src/compiler/semantic/type_node_host.iyi 28
 src/compiler/semantic/type_nodes.iyi 49
 src/compiler/semantic/typed.iyi 198

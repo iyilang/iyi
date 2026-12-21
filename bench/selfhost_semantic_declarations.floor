@@ -47,9 +47,9 @@ src/compiler/compiler.iyi 69
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
-src/compiler/foundation/location.iyi 42
+src/compiler/foundation/location.iyi 44
 src/compiler/foundation/string_pool.iyi 10
-src/compiler/foundation/working_dir.iyi 14
+src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 132
 src/compiler/ir/function.iyi 80
 src/compiler/ir/inst.iyi 230
@@ -91,7 +91,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 94
+src/compiler/loader.iyi 100
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 13
@@ -130,10 +130,12 @@ src/compiler/lower/type_id.iyi 31
 src/compiler/lower/typer.iyi 55
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
-src/compiler/macros/ast.iyi 37
+# file shrank: the file holds 36 declarations and every one agrees; this row was 37 while the file held more
+src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 30
 src/compiler/macros/engine.iyi 54
-src/compiler/macros/interpreter.iyi 127
+# the file lost the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation: 8 declarations), and one declaration disagrees with the oracle as before
+src/compiler/macros/interpreter.iyi 118
 src/compiler/macros/macro_parser.iyi 26
 # file shrank: the file holds 42 declarations and every one agrees; this row was 43 while the file held more
 src/compiler/macros/methods.iyi 49
@@ -245,9 +247,9 @@ src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 4
 src/compiler/syntax/ast.iyi 1331
-src/compiler/syntax/lexer.iyi 162
+src/compiler/syntax/lexer.iyi 182
 src/compiler/syntax/parser.iyi 349
-src/compiler/syntax/token.iyi 267
+src/compiler/syntax/token.iyi 269
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 337
 src/compiler/tools/bind.iyi 102

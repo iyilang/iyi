@@ -479,7 +479,7 @@ names_mutant_check() {
     names_case mutant_pragma_relative "$names_path" 'magic_names/pragma.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_pragma_site "$names_path" 'magic_names/pragma_site.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_pragma_require "$names_path" 'magic_names/pragma_require.iyi' >> "$WORK/names.mutant.out" &&
-    names_case mutant_pragma_import "$names_path" 'magic_names/pragma_import.iyi' >> "$WORK/names.mutant.out" &&
+    ( names_case mutant_pragma_import "$names_path" 'magic_names/pragma_import.iyi' >> "$WORK/names.mutant.out"; r=$?; exit $(( r == 2 ? 1 : r )) ) &&
     names_place mutant_place_empty 'magic_names/pragma_cast_empty.iyi' >> "$WORK/names.mutant.out" &&
     names_lines mutant_pragma_lines 'magic_names/pragma_lines.iyi' >> "$WORK/names.mutant.out" &&
     names_refused mutant_pragma_bad 'magic_names/pragma_bad.iyi' >> "$WORK/names.mutant.out" &&

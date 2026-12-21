@@ -101,7 +101,16 @@ pub class Lexer
   # by name). `{% if %}` contents are not rescued by hosted, so their error is hosted's own.
   property macro_body_kept : Bool = false
   # Whether the source is a macro's expansion: every location read from it says so.
-  property macro_expansion : Bool = false
+  getter macro_expansion : Bool = false
+  # Whether this lexer reads a macro's expansion, whatever the place it is at now (a pragma moves the place out of the
+  # expansion, never the text): the places of an expansion belong to the macro that wrote it, however many pragmas it holds.
+  @reads_expansion : Bool = false
+
+  def macro_expansion=(value : Bool) : Bool
+    @macro_expansion = value
+    @reads_expansion = true if value
+    value
+  end
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
   property macro_site_line : Int32 = 0
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
@@ -392,7 +401,7 @@ pub class Lexer
     @filename = file
     @line_number = line
     @column_number = column
-    @origin = @macro_expansion ? "" : @source_name
+    @origin = @reads_expansion ? "" : @source_name
     @macro_expansion = false
     @macro_site_line = 0
     @pragma_file = true

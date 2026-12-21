@@ -2340,8 +2340,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a place pragma sets no place" "$LEXER" \
   '    @line_number = line
     @column_number = column
-    @origin = @macro_expansion ? "" : @source_name' \
-  '    @origin = @macro_expansion ? "" : @source_name' \
+    @origin = @reads_expansion ? "" : @source_name' \
+  '    @origin = @reads_expansion ? "" : @source_name' \
   -- check_plain_exercise_passes || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -503,7 +503,7 @@ prove_mutation "a location pragma is a comment" "$REPO/src/compiler/syntax/lexer
   '    return false' \
   -- names_mutant_check || names_status=1
 prove_mutation "a pragma in a file moves the package that owns its macros" "$REPO/src/compiler/syntax/lexer.iyi" \
-  '    @origin = @macro_expansion ? "" : @source_name' \
+  '    @origin = @reads_expansion ? "" : @source_name' \
   '    @origin = ""' \
   -- names_mutant_check || names_status=1
 prove_mutation "a location pragma of no form is a comment" "$REPO/src/compiler/syntax/lexer.iyi" \

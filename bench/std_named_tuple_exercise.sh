@@ -129,25 +129,25 @@ else
   "$PY" - <<PY
 from pathlib import Path
 src = Path("$REPO/src/std/named_tuple.iyi").read_text()
-old = """    if value.responds_to?(:clone)
-      value.clone
-    elsif value.responds_to?(:dup)
+old = """    elsif value.responds_to?(:dup)
       value.dup
-    else
-      value
-    end"""
+"""
 if old not in src:
     raise SystemExit("clone patch site missing")
-Path("$WORK/patched_clone/std/named_tuple.iyi").write_text(src.replace(old, "    value", 1))
+Path("$WORK/patched_clone/std/named_tuple.iyi").write_text(src.replace(old, "", 1))
 PY
   if [ $? -ne 0 ]; then
     echo "  the clone patch did not apply"
     status=1
   elif IYI_PATH="$WORK/patched_clone${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IYI" run "$REPO/bench/std_named_tuple_exercise.iyi" >"$WORK/mut_clone.out" 2>&1; then
-    echo "  the exercise PASSED on a clone that shares values"
+    echo "  the exercise PASSED on a clone that shares values without clone"
+    status=1
+  elif ! grep -q "clone copies an array value" "$WORK/mut_clone.out"; then
+    echo "  the exercise failed, but not on the array copy check:"
+    cat "$WORK/mut_clone.out"
     status=1
   else
-    echo "  a clone that shares values is caught"
+    echo "  a clone that shares array values is caught"
   fi
 fi
 

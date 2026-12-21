@@ -523,16 +523,17 @@ prove_mutation "a second spelling of a file loaded once names it another way" "$
   '    nil' \
   -- names_mutant_check || names_status=1
 prove_mutation "an imported file's name takes the header root of the first module with a header" "$REPO/src/compiler/loader.iyi" \
-  '          host_raw = @iyi_path.host_import_name(mod_path, @project_root, @entry_header_root, @working_dir) || import_raw' \
-  '          host_raw = import_raw' \
+  '    # The name hosted gives the file (HostNames): the first load names it' \
+  '    @header_root = IyiPath.header_root_of(clean_fn, source, @working_dir) if @header_root.nil?
+    # The name hosted gives the file (HostNames): the first load names it' \
   -- names_mutant_check || names_status=1
 prove_mutation "the command driver's search roots are named by their cleaned text" "$REPO/src/compiler/loader.iyi" \
   '          written << normalized' \
   '          written << cleaned' \
   -- names_stage1_check || names_status=1
 prove_mutation "a relative entry with a module header is rooted nowhere" "$REPO/src/compiler/loader.iyi" \
-  '            if from_root.ends_with?(suffix)' \
-  '            if from_root.ends_with?(suffix + "x")' \
+  '      unless IyiPath.header_suffix?(expanded, suffix)' \
+  '      unless IyiPath.header_suffix?(expanded, suffix + "x")' \
   -- names_mutant_check || names_status=1
 prove_mutation "a statement's __FILE__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
   'file = @host_paths && !loc.pragma_file ? HostNames.of(loc.filename) : loc.filename' \

@@ -2379,7 +2379,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    annotations.dup' '    annotations' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        next if top_site && (@program.generated_initialize?(method) || @program.generated_new?(method))' '        nil' -- \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
@@ -2515,7 +2515,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       '          mark_shared(constant)' '          nil' -- \
       refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
     prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '            if declared_after_site?(item.location)' '            if false' -- \
+      '            if def_after_site?(item)
+              return refuse("TypeNode#methods on #{tn.name}' '            if false
+              return refuse("TypeNode#methods on #{tn.name}' -- \
       refused_mutation pipeline_macro_methods_later "a def is written after this top-level site" || status=1
     prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
       'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
@@ -2542,7 +2544,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
       refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1
     prove_mutation "another file's declarations are read" "$REPO/src/compiler/macros/methods.iyi" \
-      '    !library_file?(at.filename)' '    false' -- \
+      '    library_file?(at.filename) ? 0 : 2' '    0' -- \
       refused_mutation pipeline_macro_cross_file "in another file, whose order against it the port does not know" || status=1
     prove_mutation "an uncertain variable answers its default value" "$REPO/src/compiler/macros/methods.iyi" \
       'rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain &&' 'rec.is_a?(MetaMacroVar) && false &&' -- \
@@ -2711,12 +2713,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return NilLiteral.new if entry.is_a?(Const)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "has_constant? answers false" "$REPO/src/compiler/macros/methods.iyi" \
-    '          return BoolLiteral.new(names.includes?(to_macro_id(args[0])))' \
+    '          return BoolLiteral.new(names_has_constant.includes?(to_macro_id(args[0])))' \
     '          return BoolLiteral.new(false)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "has_method? answers the opposite" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return BoolLiteral.new(!found.empty?)' \
-    '        return BoolLiteral.new(found.empty?)' -- \
+    '        return BoolLiteral.new(!found_has_method.empty?)' \
+    '        return BoolLiteral.new(found_has_method.empty?)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \
@@ -2727,11 +2729,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    node(type, scope)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "the defs typing adds are listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        next if top_site && (@program.generated_initialize?(method) || @program.generated_new?(method))' \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' \
     '        nil' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "has_method? finds the defs typing adds at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.generated_new?(held)) }' \
+    '      found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.typing_new?(held)) }' \
     '      found' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a primitive's metaclass has an allocate" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -2864,7 +2866,7 @@ prove_mutation "an array's first takes a count" "$REPO/src/compiler/macros/metho
   '      when "first"' -- \
   after_typing_mutation_check pipeline_macro_first_arity_broken "wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)" || status=1
 prove_mutation "a class body's value no guess reads is assigned to a class variable only the superclass declares" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          if @scope.nil? && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")' \
+  '          if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")' \
   '          if false' -- \
   after_typing_mutation_check pipeline_cvar_subclass_broken "can't infer the type of class variable '@@n' of B" || status=1
 prove_mutation "a flags enum may write All" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -4587,7 +4589,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_std_tail "Experimental is not an annotation" || status=1
   prove_mutation "a top-level macro expansion is read in its site's file" \
     "$REPO/src/compiler/semantic/inline_macros.iyi" \
-    '      parse_file = at.filename' '      parse_file = ""' -- \
+    '    parse_file = at.filename if parse_file.empty? || at.pragma_file' '    parse_file = "" if parse_file.empty? || at.pragma_file' -- \
     builds_mutation_check pipeline_macro_site_file "undefined constant Signal::TERM" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
@@ -6795,8 +6797,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
       -- macro_run_mutation macro_run_dep/app/dep_env || status=1
     # A macro a derive calls is the derive's code; `run` is available to it when only the derive's own expansion is.
     prove_mutation "a macro a derive calls may run a program" "$REPO/src/compiler/semantic/top_level.iyi" \
-      'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
-      'scope.macro_name_facts, @program.top_level_locals, in_derive: false)' \
+      'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' \
+      'scope.macro_name_facts, @program.top_level_locals, in_derive: false, inside_type: @current_type.macro_scope_name != "<Program>")' \
       -- macro_run_mutation pipeline_macro_run_derive || status=1
     # A location pragma in a program's output names a file for display only: the dependency's text is still its own.
     prove_mutation "a location pragma gives a macro's text the file it names" "$REPO/src/compiler/macros/engine.iyi" \
@@ -7329,8 +7331,8 @@ if [ "$macro_local_baseline" -eq 1 ]; then
     '    parser = Parser.new(rep.output, file, nil, scopes)' '    parser = Parser.new(rep.output, file)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level macro's expansion is parsed without the top-level locals" "$TOP_LEVEL_SRC" \
-    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
-    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, in_derive: InlineMacroLedger.expanding_derive?)' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level block's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
     '      block.args.each { |arg| declare_local(arg) }' '      nil' \
@@ -9262,8 +9264,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return if node.is_a?(ModuleDef) && node.as(ModuleDef).iyi_unit' '    return if false' -- \
     closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
   prove_mutation "a private type of another file is a type here" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram) && !declared_in_file?(item, written_in)' \
-    '      if false' -- \
+    '        return nil unless declared_in_file?(item, written_in)' \
+    '        nil' -- \
     closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
   prove_mutation "a type nested in a public type that shares a private type's name belongs to the other file" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)' \
@@ -9286,8 +9288,8 @@ prove_mutation "the namespaces around the type are searched" "$REPO/src/compiler
   '      return nil if outer.nil?' '      return nil if outer.nil? || curr.is_a?(ModuleType)' -- \
   after_typing_mutation_check pipeline_reopen_unit/namespace_broken "$reopen_text_slot" || status=1
 prove_mutation "the ancestors of a type are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if found = lookup_type_def_path_item(curr, name, own, true, holds_imports)' \
-  '      if found = ((curr.is_a?(NamedType) ? curr.as(NamedType).lookup_type(name) : nil) || (holds_imports ? imported_type?(name) : nil))' -- \
+  '      found = lookup_type_def_path_item(curr, name, own, true, holds_imports)' \
+  '      found = ((curr.is_a?(NamedType) ? curr.as(NamedType).lookup_type(name) : nil) || (holds_imports ? imported_type?(name) : nil))' -- \
   reopen_two_refusals_check pipeline_reopen_unit/ancestor_broken "$reopen_text_slot" pipeline_reopen_generic_arg_broken "$reopen_text_arg" || status=1
 prove_mutation "the imports of every file with no module header are the program's" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      @reopen_imports = headerless_imports if curr.is_a?(SemanticProgram)' '      nil' -- \

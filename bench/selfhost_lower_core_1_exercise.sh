@@ -1248,15 +1248,15 @@ prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/s
 # in `finish`'s expansion (it reads a call's arguments, as hosted); the typing expands those in `typed`'s body. The
 # top-level pass raises a failed expansion itself (a skipped one it drops), so its refusal comes from top_level.iyi.
 prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def)' \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant (LIMIT|CONST)$' || status=1
 prove_mutation "a macro on a type's path reads constants from the calling scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant LIMIT$' || status=1
 prove_mutation "a statement macro the top-level pass expands reads no constant" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/top_level.iyi '^undefined constant CONST$' || status=1
 prove_mutation "a macro on a type's path the top-level pass expands reads constants from the calling scope" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          scope = macro_scope.as(ModuleType)' '          nil' -- fixture_mutant_check lower_macro_const_read \
@@ -1334,8 +1334,8 @@ prove_mutation "an enum member's UInt64 literal is lowered by its type only" "$R
   '    if typ.full_name == "UInt64" || value.as(NumberLiteral).kind == NumberKind::U64' \
   '    if typ.full_name == "UInt64"' -- u64_member_check || status=1
 prove_mutation "an enum member's literal is made without the base type's kind" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))' \
-  '        enum_type.add_member(mname, NumberLiteral.new(value.decimal))' -- u64_member_check || status=1
+  '        member = enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))' \
+  '        member = enum_type.add_member(mname, NumberLiteral.new(value.decimal))' -- u64_member_check || status=1
 
 # A generic subclass with no initialize (lower_new_inherited_generic) takes its `new` from the superclass written as an
 # instance (proved by the pipeline gate, where compile_native gives hosted's overload words), and the inherited

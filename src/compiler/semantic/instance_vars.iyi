@@ -2230,6 +2230,7 @@ end
 def augment_restrictions(program : SemanticProgram) : Nil
   fronts = Hash(UInt64, Def).new
   program.new_expansions.each { |expansion| fronts[expansion.original.object_id] = expansion.expanded }
+  saved_imports = program.current_imports
   program.type_bodies.each do |body|
     owner = body.type
     next if owner.is_a?(MetaclassType)
@@ -2237,6 +2238,7 @@ def augment_restrictions(program : SemanticProgram) : Nil
     program.current_imports = body.imports
     body.body.accept(RestrictionsAugmenter.new(program, owner, fronts))
   end
+  program.current_imports = saved_imports
   nil
 end
 

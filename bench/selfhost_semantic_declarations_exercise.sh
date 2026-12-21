@@ -1018,8 +1018,25 @@ prove_mutation "lib fun drops its varargs flag" "$MUT_SEM" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "guessed instance variables lose their defining file's imports" "$MUT_IVARS" \
-  '    program.current_imports = body.imports' \
-  '    program.current_imports = saved_imports' \
+  '    program.current_imports = body.imports
+    owner = owner_guesses_for(owners, body.type)' \
+  '    program.current_imports = saved_imports
+    owner = owner_guesses_for(owners, body.type)' \
+  -- check_decl_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# The restrictions augmenter reads each body under its own imports and puts the program's back: an alias a later
+# declaration resolves (semdecl_shadow_builtin: `alias Mine = Array(Int32)` under `import lib::{Array}`) is read under the
+# imports the augmenter last left.
+prove_mutation "the restrictions augmenter leaves the last body's imports in place" "$MUT_IVARS" \
+  '  program.current_imports = saved_imports
+  nil
+end
+
+class RestrictionsAugmenter' \
+  '  nil
+end
+
+class RestrictionsAugmenter' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

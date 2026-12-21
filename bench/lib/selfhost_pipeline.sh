@@ -6590,13 +6590,13 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a location pragma gives a macro's text the file it names" "$REPO/src/compiler/macros/engine.iyi" \
       '      if loc.macro_origin.empty?' '      if loc.macro_expansion && loc.macro_origin.empty?' \
       -- macro_run_mutation macro_run_dep/app/dep_spoof || status=1
-    # The file name in a location pragma is a string literal: `\a` and `\b` are control characters, and a backslash before
-    # any other character drops (Windows paths printed into a pragma read as hosted reads them).
-    prove_mutation "a location pragma's file name reads the control escapes of a string literal" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '        elsif escaped == 97_u8' '        elsif false' \
+    # The file name in a location pragma is a string literal (the lexer reads it as one): `\a` and `\b` are control characters,
+    # and a backslash before any other character drops (Windows paths printed into a pragma read as hosted reads them).
+    prove_mutation "a location pragma's file name reads the control escapes of a string literal" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'          when \'a\'\n            string_token_escape_value("\\a")' $'          when \'A\'\n            string_token_escape_value("\\a")' \
       -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
-    prove_mutation "a location pragma's file name drops a backslash before a character with no escape" "$REPO/src/compiler/macros/interpreter.iyi" \
-      $'          step = 1\n        end\n        i = i + step' $'          return nil\n        end\n        i = i + step' \
+    prove_mutation "a location pragma's file name drops a backslash before a character with no escape" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'            @token.value = current_char.to_s\n            unless delimiter_state.kind.array? && char.ascii_whitespace?' $'            @token.value = "\\\\" + current_char.to_s\n            unless delimiter_state.kind.array? && char.ascii_whitespace?' \
       -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
     # One evaluation that runs a program three times runs it three times.
     prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
@@ -6618,11 +6618,9 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
       '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \
       -- prelude_mutation pipeline_macro_run_class || status=1
-    # A location pragma in a string of a program's code is text.
-    prove_mutation "a location pragma in a string of a macro's code is read" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '      elsif byte == 34_u8
-        in_string = true' '      elsif byte == 34_u8
-        in_string = false' \
+    # A location pragma in the text a program writes is read where the lexer reads a comment's start, not inside a comment.
+    prove_mutation "a location pragma inside a comment of a macro's code is read" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'  private def skip_comment\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'  private def skip_comment\n    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
       -- prelude_mutation pipeline_macro_pragma_text || status=1
   fi
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.

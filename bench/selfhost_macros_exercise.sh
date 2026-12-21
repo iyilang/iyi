@@ -58,6 +58,7 @@ fi
 IYI="$REPO/bin/iyi"
 HOSTED_COMPILER="$REPO/bin/crystal"
 INTERP="$REPO/src/compiler/macros/interpreter.iyi"
+LEXER="$REPO/src/compiler/syntax/lexer.iyi"
 PARSER="$REPO/src/compiler/macros/macro_parser.iyi"
 SYNTAX_PARSER="$REPO/src/compiler/syntax/parser.iyi"
 ENGINE="$REPO/src/compiler/macros/engine.iyi"
@@ -110,7 +111,8 @@ for phrase in \
   "testing @type as the enclosing class's TypeNode... ok" \
   "testing that an expansion's nodes are in the calling file... ok" \
   "testing macro search path separators... ok" \
-  "testing macro run quoting, pragmas and refusals... ok" \
+  "testing macro run quoting and refusals... ok" \
+  "testing location pragmas read by the lexer... ok" \
   "testing macro expansion shares normalizer counters and prelude flag... ok" \
   "ALL SELFHOST MACRO CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
@@ -2335,9 +2337,33 @@ prove_mutation "@caller holds nothing" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a place pragma sets no place" "$INTERP" \
-  "        @str.add_mark(LocMark.set(@str.bytesize, pragma.as(MacroLocation).place))" \
-  "        @str.add_mark(LocMark.push(@str.bytesize))" \
+prove_mutation "a place pragma sets no place" "$LEXER" \
+  '    @line_number = line
+    @column_number = column
+    @origin = @macro_expansion ? "" : @source_name' \
+  '    @origin = @macro_expansion ? "" : @source_name' \
+  -- check_plain_exercise_passes || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a pragma's file is not marked as one a pragma wrote" "$LEXER" \
+  '    @pragma_file = true
+    sync_token_place' \
+  '    sync_token_place' \
+  -- check_plain_exercise_passes || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a pop does not restore the column a push saved" "$LEXER" \
+  '    @column_number = @stacked_column_number
+    @macro_expansion = @stacked_macro_expansion
+    @macro_site_line = @stacked_site_line
+    @pragma_file = @stacked_pragma_file
+    @origin = @stacked_origin
+    sync_token_place' \
+  '    @macro_expansion = @stacked_macro_expansion
+    @macro_site_line = @stacked_site_line
+    @pragma_file = @stacked_pragma_file
+    @origin = @stacked_origin
+    sync_token_place' \
   -- check_plain_exercise_passes || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

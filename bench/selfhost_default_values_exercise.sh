@@ -281,12 +281,36 @@ if [ "$HOST_OS" = windows ]; then
   names_case dot_root "$REPO_NATIVE/src;./magic_names/lib" 'magic_names/main.iyi'
   names_case dot_backslash_root "$REPO_NATIVE/src;.\\magic_names\\lib" 'magic_names/main.iyi'
   names_case dot_dir_root "$REPO_NATIVE/src;magic_names/../magic_names/lib/" 'magic_names/main.iyi'
+  names_case double_root "$REPO_NATIVE/src;magic_names/lib//" 'magic_names/main.iyi'
   for want in '.\magic_names\lib\where\names.iyi' 'magic_names\..\magic_names\lib\where\inner.iyi'; do
     if ! cat "$WORK/names.dot_root.hosted" "$WORK/names.dot_dir_root.hosted" | grep -F "$want" > /dev/null; then
       echo "file names: hosted does not name an imported file '$want'"
       exit 1
     fi
   done
+  # The ported command driver builds its search path with an origin (command/execute.iyi), not as compile_native does: the
+  # program it runs prints what hosted prints for a root written `./lib`.
+  names_stage1_check() {
+    local stage1="$WORK_NATIVE/names-stage1$EXE"
+    rm -f "$stage1"
+    if ! "$IYI" build -o "$stage1" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/names.stage1.build" 2>&1; then
+      echo "stage one did not build:"
+      tail -5 "$WORK/names.stage1.build"
+      return 2
+    fi
+    if ! (cd "$names_dir" && IYI_PATH="$REPO_NATIVE/src;./magic_names/lib" "$stage1" run magic_names/main.iyi) > "$WORK/names.stage1.out" 2> "$WORK/names.stage1.err"; then
+      echo "stage one cannot run the fixture:"
+      tail -5 "$WORK/names.stage1.err"
+      return 2
+    fi
+    if ! cmp -s <(tr -d '\r' < "$WORK/names.stage1.out") <(tr -d '\r' < "$WORK/names.dot_root.hosted"); then
+      echo "file names (stage one): the program prints other names than hosted does for a root written ./lib:"
+      diff <(tr -d '\r' < "$WORK/names.dot_root.hosted") <(tr -d '\r' < "$WORK/names.stage1.out") | head -10
+      return 1
+    fi
+    return 0
+  }
+  names_stage1_check || exit 1
   names_case dup "$names_path" './magic_names/dup/main.iyi'
   names_case case_entry "$names_path" 'magic_names/MAIN.iyi'
   if ! grep -F 'magic_names\main.iyi' "$WORK/names.case_entry.hosted" > /dev/null; then
@@ -352,7 +376,7 @@ if [ "$HOST_OS" = windows ]; then
     'if named = HostNames.recorded("")' \
     -- names_mutant_check || names_status=1
   prove_mutation "an imported file's name takes the header root of the first module with a header" "$REPO/src/compiler/loader.iyi" \
-    '            host_raw = @iyi_path.import_raw(mod_path, @project_root, @entry_header_root, @working_dir, one) || import_raw' \
+    '            host_raw = @iyi_path.host_import_name(mod_path, @project_root, @entry_header_root, @working_dir) || import_raw' \
     '            host_raw = import_raw' \
     -- names_mutant_check || names_status=1
   prove_mutation "a search root is named by its cleaned text" "$REPO/src/compiler/loader.iyi" \
@@ -363,6 +387,10 @@ if [ "$HOST_OS" = windows ]; then
     '      return @@by_file[File.expand_path(internal)]?' \
     '      return @@by_file[""]?' \
     -- names_mutant_check || names_status=1
+  prove_mutation "the command driver's search roots are named by their cleaned text" "$REPO/src/compiler/loader.iyi" \
+    '            written << normalized' \
+    '            written << cleaned' \
+    -- names_stage1_check || names_status=1
   prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.disk_case(File.expand_path(clean_fn)))' \
     'HostNames.record(clean_fn, File.expand_path(clean_fn))' \

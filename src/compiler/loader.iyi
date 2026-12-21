@@ -52,6 +52,7 @@ pub class IyiPath
 
     if base = origin
       expanded = [] of String
+      written = [] of String
       @entries.each do |part|
         normalized = part
         {% if flag?(:win32) %}
@@ -59,15 +60,23 @@ pub class IyiPath
         {% end %}
         if normalized == "$ORIGIN"
           expanded << Loader.clean_path(base)
+          written << expanded.last
         elsif normalized.starts_with?("$ORIGIN/")
           expanded << Loader.clean_path(Loader.join(base, normalized[8, normalized.size - 8]))
+          written << expanded.last
         else
           cleaned = Loader.clean_path(normalized)
-          expanded << cleaned unless cleaned.empty?
+          next if cleaned.empty?
+          expanded << cleaned
+          {% if flag?(:win32) %}
+            written << normalized
+          {% else %}
+            written << cleaned
+          {% end %}
         end
       end
       @entries = expanded
-      @written_entries = expanded.dup
+      @written_entries = written
     elsif entries.nil?
       cleaned = [] of String
       written = [] of String
@@ -179,6 +188,31 @@ pub class IyiPath
   # names to hosted when they are written with different roots: `import lib/pkg/z` through the entry's directory and
   # `import pkg/z` through IYI_PATH=lib.
   def import_raw(mod_path : String, relative_to : String?, header_root : String?, abs_dir : String?, found : String) : String?
+    roots = import_roots(relative_to, header_root, abs_dir)
+    roots.each do |root|
+      [".iyi", ".cr"].each do |ext|
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
+      end
+    end
+    nil
+  end
+
+  # The name hosted gives the file an `import` of *mod_path* finds, by hosted's own search: the entry's directory, the
+  # entry's header root (*header_root*), then each search root as written, the `.iyi` of a root before its `.cr`, the
+  # first file that exists (program.cr iyi_import_candidates). `find` searches with the header root of the first module
+  # that has one, so the file it answers may be another's; the name is this search's.
+  def host_import_name(mod_path : String, relative_to : String?, header_root : String?, abs_dir : String?) : String?
+    import_roots(relative_to, header_root, abs_dir).each do |root|
+      [".iyi", ".cr"].each do |ext|
+        candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if File.exists?(candidate) && !Dir.exists?(candidate)
+      end
+    end
+    nil
+  end
+
+  # The roots an `import` searches, each as the path to test and the name hosted gives a file under it.
+  private def import_roots(relative_to : String?, header_root : String?, abs_dir : String?) : Array(Tuple(String, String))
     roots = [] of Tuple(String, String)
     if rel = relative_to
       roots << {rel, Loader.collapse(Loader.absolute(rel, abs_dir))}
@@ -187,12 +221,7 @@ pub class IyiPath
       roots << {hr, Loader.collapse(Loader.absolute(hr, abs_dir))}
     end
     @entries.each_with_index { |entry, index| roots << {entry, root_name(index)} }
-    roots.each do |root|
-      [".iyi", ".cr"].each do |ext|
-        return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
-      end
-    end
-    nil
+    roots
   end
 
   # Every file a `require` of *mod_path* loads, in the order hosted loads them (IyiPath#find, iyi_path.cr), or nil when it
@@ -685,7 +714,7 @@ pub class Loader
           # Hosted takes the header root from the entry's header alone: the name it gives the file is that search's.
           host_raw = import_raw
           {% if flag?(:win32) %}
-            host_raw = @iyi_path.import_raw(mod_path, @project_root, @entry_header_root, @working_dir, one) || import_raw
+            host_raw = @iyi_path.host_import_name(mod_path, @project_root, @entry_header_root, @working_dir) || import_raw
           {% end %}
         end
       else

@@ -71,6 +71,7 @@ end
 
 class Easel
   @@pick : Color = Color::Red
+  @@tone : Color = :blue
 
   def self.pick
     @@pick
@@ -78,6 +79,10 @@ class Easel
 
   def self.choose
     @@pick = :foo_bar
+  end
+
+  def self.tone
+    @@tone
   end
 
   def lay(c : Color)
@@ -120,3 +125,4 @@ Easel.choose
 puts Easel.pick
 [Easel.new, Stand.new].each { |e| puts e.lay(:blue) }
 puts b.shade
+puts Easel.tone

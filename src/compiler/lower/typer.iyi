@@ -387,11 +387,13 @@ pub class LowerTyper
       concrete = TypeIndirection.includers_value_type(type)
       return llvm_type(concrete, wants_size) unless concrete.object_id == type.object_id
     end
-    # An instance of a generic module with includers is the union of them as well (hosted remove_indirection); one
-    # without any reaches `create_llvm_type(Type)` in hosted, a BUG there too.
+    # An instance of a generic module with includers is the union of them as well (hosted remove_indirection).
     if type.is_a?(GenericModuleInstanceType)
       implementors = module_implementors(type)
       return module_union_struct(type, implementors, wants_size) unless implementors.empty?
+      # Nothing includes it: no value of it exists, and a union with Nil that names it holds only Nil (hosted builds
+      # `@m : Gm(Int32)?` that nothing assigns); it answers `i1`, as a module without includers does.
+      return @table.int1
     end
     if (type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)) && !type.is_a?(LibType)
       # A namespace or trait has no implementors and answers `i1`: the hosted typer's answer for a

@@ -50,7 +50,8 @@ import compiler/lower/fun::{block_ended?}
 import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType, symbol_enum_target}
+import compiler/lower/const::{symbol_enum_member_value}
 import compiler/types/types::{GenericInstanceType, MixedUnionType, NilableProcType}
 
 # The scope a class variable name is looked up in: the type of the function being lowered, or else the class
@@ -435,6 +436,11 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   v = low.last
   if v.nil?
     refuse_port("lower: class variable #{cvar.name} has no value to store (hosted class_var.cr: create_initialize_class_var_function)")
+  end
+  # A symbol that initializes a variable of an enum type is the member it names (check_automatic_cast).
+  literal = cleaned_literal(node)
+  if literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?
+    v = symbol_enum_member_value(low, literal, cvar.type)
   end
   val = v.as(Value)
   if (ir.int? || ir.float?) && val.is_a?(Inst) && (val.as(Inst).op == Op::ConstInt || val.as(Inst).op == Op::ConstFloat)

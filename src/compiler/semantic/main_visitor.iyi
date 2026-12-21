@@ -4513,9 +4513,9 @@ pub class MainVisitor < TypeNodeHost
           # Hosted check_automatic_cast: the symbol is the member it names (main_visitor.cr 1182-1193).
           node.value = member.as(Path)
           val_type = type_of(member.as(Path))
-        elsif node.var.is_a?(InstanceVar) && (enum_type = symbol_enum_target(val, decl_type))
-          # An instance variable's initializer stays the literal, which the allocation lowers as that member
-          # (instance_vars_initializer_visitor check_automatic_cast, types.cr 2063).
+        elsif (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))
+          # An instance or class variable's initializer stays the literal, which the allocation (or the global's initializer)
+          # lowers as that member (instance_vars_initializer_visitor, class_vars_initializer_visitor check_automatic_cast).
           val_type = enum_type
         end
       end
@@ -12169,6 +12169,13 @@ pub class MainVisitor < TypeNodeHost
     if receiver.is_a?(UnionType)
       result = [] of Match
       receiver.as(UnionType).union_types.each do |member|
+        # A module member of a union is looked up over its includers, as a module receiver alone is (hosted
+        # lookup_matches_in(NonGenericModuleType | GenericModuleInstanceType)); a module nothing includes has no arm.
+        if TypeIndirection.includer_dispatch?(member)
+          includers = TypeIndirection.includers_value_type(member)
+          next if includers.object_id == member.object_id
+          member = includers
+        end
         arms = receiver_dispatch_arms(node, member, infer_class_vars)
         return nil if arms.nil?
         arms.as(Array(Match)).each { |arm| result << arm }

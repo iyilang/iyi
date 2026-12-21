@@ -51,6 +51,7 @@ end
 class Box(U)
   getter u : U
   getter k : UInt8 = 1_u8
+
   def initialize(@u : U)
   end
 end

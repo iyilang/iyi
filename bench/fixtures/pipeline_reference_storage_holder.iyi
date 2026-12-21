@@ -13,6 +13,7 @@ import std/reference_storage::{ReferenceStorage}
 
 class Leaf
   property text : String
+
   def initialize(@text : String)
   end
 end
@@ -21,6 +22,7 @@ class W
   property name : String
   property leaf : Leaf
   property tags : Array(String)
+
   def initialize(@name : String, @leaf : Leaf, @tags : Array(String))
   end
 
@@ -32,6 +34,7 @@ end
 class Outer
   property tag : Int32
   @inner : ReferenceStorage(W)
+
   def initialize(@tag : Int32, @inner : ReferenceStorage(W))
   end
 
@@ -54,12 +57,14 @@ end
 
 struct Slot
   getter store : ReferenceStorage(W)
+
   def initialize(@store : ReferenceStorage(W))
   end
 end
 
 class Direct
   @s : ReferenceStorage(W)
+
   def initialize(@s : ReferenceStorage(W))
   end
 
@@ -70,6 +75,7 @@ end
 
 class InStruct
   @slot : Slot
+
   def initialize(@slot : Slot)
   end
 
@@ -80,6 +86,7 @@ end
 
 class Generic(T)
   @s : ReferenceStorage(T)
+
   def initialize(@s : ReferenceStorage(T))
   end
 
@@ -90,6 +97,7 @@ end
 
 class Parent
   @s : ReferenceStorage(W)
+
   def initialize(@s : ReferenceStorage(W))
   end
 
@@ -104,6 +112,7 @@ end
 
 class InTuple
   @t : Tuple(Int32, ReferenceStorage(W))
+
   def initialize(@t : Tuple(Int32, ReferenceStorage(W)))
   end
 
@@ -114,6 +123,7 @@ end
 
 class Maybe
   @s : ReferenceStorage(W)?
+
   def initialize(@s : ReferenceStorage(W)?)
   end
 
@@ -128,6 +138,7 @@ end
 
 class Either
   @s : ReferenceStorage(W) | Int32
+
   def initialize(@s : ReferenceStorage(W) | Int32)
   end
 
@@ -143,6 +154,7 @@ end
 
 class Pair
   @a : StaticArray(ReferenceStorage(W), 2)
+
   def initialize(first : ReferenceStorage(W), second : ReferenceStorage(W))
     @a = StaticArray(ReferenceStorage(W), 2).new(first)
     @a[1] = second
@@ -155,6 +167,7 @@ end
 
 class Nested
   @o : ReferenceStorage(Outer)
+
   def initialize(@o : ReferenceStorage(Outer))
   end
 

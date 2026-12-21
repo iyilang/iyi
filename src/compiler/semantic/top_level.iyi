@@ -2729,6 +2729,7 @@ pub class GenericClassType < ClassType
   def reference_storage_refusal(t : Type) : String
     "Can't instantiate ReferenceStorage(#{@type_vars[0]}) with #{@type_vars[0]} = #{t.full_name} (#{@type_vars[0]} must be a reference type)"
   end
+
   # The built-in instances (tuple, named tuple, proc, pointer, static array) by spelling. The
   # TypeQueries factories (types.iyi) make each once, as the hosted generic's instance table does.
   getter builtin_instances : Hash(String, Type)
@@ -10126,7 +10127,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   # The kinds `@[Effect(:kind)]` names (hosted EffectKind.from_symbol?); `shared_write` is the one kind hosted knows and disallows.
-  EFFECT_KINDS = ["file_read", "file_stat", "file_exists", "dir_list", "env_get", "env_all", "cwd", "host", "stdio", "exit", "file_write", "clock", "entropy", "timer", "network", "process", "signal", "runtime_timing", "code_location", "dir_stream", "host_state", "memory", "collector", "threads", "scheduler", "self_image", "console", "panic_backtrace", "temp_name", "observation_channel", "primitive"]
+  EFFECT_KINDS   = ["file_read", "file_stat", "file_exists", "dir_list", "env_get", "env_all", "cwd", "host", "stdio", "exit", "file_write", "clock", "entropy", "timer", "network", "process", "signal", "runtime_timing", "code_location", "dir_stream", "host_state", "memory", "collector", "threads", "scheduler", "self_image", "console", "panic_backtrace", "temp_name", "observation_channel", "primitive"]
   FILE_WRITE_OPS = ["create", "delete", "rename", "mkdir", "link", "symlink", "touch", "chmod"]
 
   # Hosted Effects.validate_annotation (effects.cr:127-167): the arguments of an `@[Effect]`.

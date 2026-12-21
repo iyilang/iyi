@@ -286,6 +286,7 @@ class SelfHolder
     end
   end
 end
+
 holder = SelfHolder.new
 puts holder.keyword + holder.keyword_nested + holder.receiverless + holder.ivar
 
@@ -300,7 +301,7 @@ class Folded
     end
   end
 
-  def self.twice
+  def self.twice(&)
     yield 1
   end
 
@@ -322,4 +323,5 @@ class Folded
     end
   end
 end
+
 puts Folded.plain(3) + Folded.blocked(3) + Folded.own(3)

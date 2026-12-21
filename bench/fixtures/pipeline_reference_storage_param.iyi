@@ -7,6 +7,7 @@ import std/reference_storage::{ReferenceStorage}
 
 class Item
   getter v : Int32
+
   def initialize(@v : Int32)
   end
 end
@@ -41,6 +42,7 @@ end
 
 struct Slot(T)
   getter store : ReferenceStorage(T)
+
   def initialize(@store : ReferenceStorage(T))
   end
 

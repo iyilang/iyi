@@ -48,7 +48,7 @@ struct NewMagicPair
 
   def initialize(
     @first : Int32 = __LINE__,
-    @last : Int32 = __END_LINE__
+    @last : Int32 = __END_LINE__,
   )
     @first = @first &+ 0
   end
@@ -83,8 +83,7 @@ class NewMagicSplatKid < NewMagicSplat
 end
 
 a = NewMagic.new
-b = NewMagic.new(
-)
+b = NewMagic.new
 c = NewMagicKid.new
 d = NewMagic.new(1)
 LibC.putchar(a.first)
@@ -99,8 +98,7 @@ pair = NewMagicPair.new
 LibC.putchar(pair.first)
 LibC.putchar(pair.last)
 e = NewMagicSplat.new
-f = NewMagicSplat.new(
-)
+f = NewMagicSplat.new
 g = NewMagicSplatKid.new
 LibC.putchar(e.first)
 LibC.putchar(e.last)

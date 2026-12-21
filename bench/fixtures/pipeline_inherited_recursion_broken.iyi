@@ -7,6 +7,8 @@ class A
     end
   end
 end
+
 class B < A
 end
+
 puts 1

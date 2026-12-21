@@ -22,6 +22,7 @@ class Wide
   property name : String = "wide"
   property leaf : Leaf
   property maybe : String?
+
   def initialize(@leaf : Leaf)
   end
 end
@@ -37,12 +38,14 @@ end
 
 class Box(T)
   getter v : T
+
   def initialize(@v : T)
   end
 end
 
 struct Shelf
   getter store : ReferenceStorage(Tally)
+
   def initialize(@store : ReferenceStorage(Tally))
   end
 end

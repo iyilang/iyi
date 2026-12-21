@@ -572,7 +572,7 @@ mkdir -p "$boundary_dir"
 # prints a line per case, exit 1 when the native side differs from the expectation, 2 when hosted does.
 run_boundary_cases() {
   local compiler="$1"; shift
-  "$PY" - "$(native_path "$IYI")" "$(native_path "$compiler")" "$(native_path "$REPO/bench/fixtures/shareboundary_cases.iyi")" "$(native_path "$boundary_dir")" "$@" <<'PY'
+  "$PY" - "$(native_path "$IYI")" "$(native_path "$compiler")" "$(native_path "$REPO/bench/fixtures/shareboundary_cases.fixture")" "$(native_path "$boundary_dir")" "$@" <<'PY'
 import concurrent.futures, os, re, subprocess, sys
 iyi, compiler, fixture, work = sys.argv[1:5]
 only = set(sys.argv[5:])

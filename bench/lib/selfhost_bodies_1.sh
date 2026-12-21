@@ -922,8 +922,8 @@ body_prove prove_mutation "a narrowed-out yield with an untyped value binds none
 # (bodies_block_entry_widen): hosted binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)),
 # for a callee that yields once as for one that yields in a loop.
 body_prove prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start" "$MAIN_VISITOR" \
-  "            revisit = true unless after.subtype_of?(entry)" \
-  "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+  "          revisit = true unless after.subtype_of?(entry)" \
+  "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 body_prove prove_mutation "the flow at a next of a block is not joined to the block's start" "$MAIN_VISITOR" \
   "      @block_next_states << @vars.dup" \
   "      nil" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
@@ -937,8 +937,8 @@ body_prove prove_mutation "a block that widens a chain of captured variables is 
 # The widening write may sit in a branch or loop the run does not reach, in a nested block after a read, or in a generic def
 # (bodies_block_entry_branch): the block's start is what the block leaves, not what the writes the run reaches leave.
 body_prove prove_mutation "a block that leaves a captured variable with another type in a branch is typed again with it at its start" "$MAIN_VISITOR" \
-  "            revisit = true unless after.subtype_of?(entry)" \
-  "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_branch || status=1
+  "          revisit = true unless after.subtype_of?(entry)" \
+  "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_branch || status=1
 # Nested blocks that each widen a captured variable are typed in time that grows with the depth (bodies_block_entry_nested):
 # a block remembers the entry it learned within the typing of the outermost block it is written in.
 if nested_blocks_bounded_at_expected bodies_block_entry_nested 10; then
@@ -947,6 +947,18 @@ else
   echo "  FAIL: bodies_block_entry_nested does not compile in the bound"
   status=1
 fi
+# A block a loop yields to is typed again only when what it left a captured variable is wider than what it started with
+# (bodies_block_nested_maps): typed again whatever it left, each level of nested `map`s doubled the typing of the levels
+# inside it, 2^14 times for these fourteen.
+if nested_blocks_bounded_at_expected bodies_block_nested_maps 15; then
+  echo "  bodies_block_nested_maps compiles in the bound"
+else
+  echo "  FAIL: bodies_block_nested_maps does not compile in the bound"
+  status=1
+fi
+body_prove prove_mutation "a block in a loop-yielding def is typed again whatever it left a captured variable" "$MAIN_VISITOR" \
+  $'    revisit = false\n    if ctx = callee_context_vars' \
+  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_maps 15 || status=1
 body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
   "    @block_hints[blk.object_id] = entry_now" \
   "    nil" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1

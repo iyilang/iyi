@@ -1,0 +1,2 @@
+# A size that is no integer at all is refused the same way.
+alias Half = StaticArray(Int32, 3.5)

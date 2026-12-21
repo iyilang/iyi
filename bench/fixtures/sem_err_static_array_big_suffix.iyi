@@ -1,0 +1,2 @@
+# The same for a size written with a suffix: the refusal names the literal as written.
+alias Big = StaticArray(Int32, 5000000000_i64)

@@ -1,0 +1,3 @@
+# A StaticArray size past an Int32 is no integer to the hosted instantiation ("N must be an integer"), even for a type
+# nothing uses: the alias is refused where it is written.
+alias Big = StaticArray(Int32, 5000000000)

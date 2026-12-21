@@ -575,12 +575,6 @@ pub class Loader
   private def spelling(fn : String) : String
     key = Loader.collapse(Loader.absolute(fn, @working_dir))
     if first = @spellings[key]?
-      # A file loaded under another spelling is the same file: hosted names it once, as its first load did.
-      {% if flag?(:win32) %}
-        if first != fn && (named = HostNames.recorded(first))
-          HostNames.record(fn, named)
-        end
-      {% end %}
       return first
     end
     @spellings[key] = fn

@@ -359,9 +359,9 @@ if [ "$HOST_OS" = windows ]; then
     '      return @written_entries[index] if @written_entries.size == @entries.size' \
     '      return @entries[index] if @written_entries.size == @entries.size' \
     -- names_mutant_check || names_status=1
-  prove_mutation "a file loaded under another spelling has no name" "$REPO/src/compiler/loader.iyi" \
-    '          HostNames.record(fn, named)' \
-    '          HostNames.record(fn, fn)' \
+  prove_mutation "a file the declarations pass finds under another spelling has no name" "$REPO/src/compiler/foundation/working_dir.iyi" \
+    '      return @@by_file[File.expand_path(internal)]?' \
+    '      return @@by_file[""]?' \
     -- names_mutant_check || names_status=1
   prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.disk_case(File.expand_path(clean_fn)))' \

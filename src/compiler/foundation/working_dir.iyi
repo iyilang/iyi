@@ -1,7 +1,7 @@
 module compiler/foundation/working_dir
 
 import std/file
-import std/dir
+import std/dir::{Dir}
 
 # The working directory as the hosted compiler reads it, Crystal's Dir.current (crystal/system/unix/dir.cr): PWD when
 # it is absolute and is the same file as `.`, spelled as PWD spells it (a directory reached through a symbolic link
@@ -45,10 +45,14 @@ end
 # loader) stays as it is. No other host spells a file differently from the front end, and records nothing.
 pub class HostNames
   @@names = Hash(String, String).new
+  # The same names by the expanded name of the file (File.expand_path), so a spelling of a loaded file the loader did not
+  # see (the declarations pass finds a file again, `C:/x/lib/m.iyi` for the `../lib/m.iyi` a require loaded) is that file.
+  @@by_file = Hash(String, String).new
 
   # Forgets every name: a compile records the files it loads from the start.
   def self.clear : Nil
     @@names = Hash(String, String).new
+    @@by_file = Hash(String, String).new
   end
 
   # Records *host* as the name hosted gives the file the front end calls *internal*. The first record stands, as the
@@ -56,27 +60,36 @@ pub class HostNames
   def self.record(internal : String, host : String) : Nil
     {% if flag?(:win32) %}
       @@names[internal] = host unless @@names.has_key?(internal)
+      @@by_file[File.expand_path(internal)] = host unless @@by_file.has_key?(File.expand_path(internal))
     {% end %}
   end
 
-  # The name hosted gives *internal* when the loader recorded one.
+  # The name hosted gives *internal* when the loader recorded one, under this spelling or another of the same file.
   def self.recorded(internal : String) : String?
-    @@names[internal]?
+    if named = @@names[internal]?
+      return named
+    end
+    {% if flag?(:win32) %}
+      return nil if @@by_file.empty? || internal.empty?
+      return @@by_file[File.expand_path(internal)]?
+    {% else %}
+      nil
+    {% end %}
   end
 
   # *internal* as a program sees it: the name hosted gave the file, or *internal* itself when nothing recorded one.
   def self.of(internal : String) : String
-    @@names[internal]? || internal
+    recorded(internal) || internal
   end
 
   # *internal* as a macro reads a node's file (`filename`): the name hosted gave the file, else File.expand_path's.
   def self.expanded(internal : String) : String
-    @@names[internal]? || File.expand_path(internal)
+    recorded(internal) || File.expand_path(internal)
   end
 
   # The directory of the name hosted gave *internal* (`__DIR__`), or nil when nothing recorded one.
   def self.dir_of(internal : String) : String?
-    if host = @@names[internal]?
+    if host = recorded(internal)
       return File.dirname(host)
     end
     nil

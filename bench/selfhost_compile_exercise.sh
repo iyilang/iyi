@@ -122,6 +122,7 @@ FIXTURES=(
   "bench/fixtures/compile_declarations_ok.iyi"
   "bench/fixtures/compile_new_magic.iyi"
   "bench/fixtures/compile_generic_include.iyi"
+  "bench/fixtures/compile_macro_magic_default.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
 )
 
@@ -1198,6 +1199,7 @@ clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fi
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
 clean_must_pass "a generated new's magic defaults are the def initialize's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 clean_must_pass "a class that includes generic modules runs their initialize and defaults, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+clean_must_pass "a macro parameter's magic default is the macro call's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
@@ -1370,6 +1372,20 @@ mutate_compiler_source "a generic module's guessed variable is never declared" \
   '      if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
         declare_guessed(program, owners, og)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A macro parameter's `__LINE__` and `__END_LINE__` default are the lines of the macro call (hosted interpreter.cr
+# `default_value.expand_node(call.location, call.end_location)`), where the port read the macro's own.
+mutate_compiler_source "a macro parameter's magic default is the line of the macro definition" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return default.as(MagicConstant).expand_node(call.location, call.end_location)' \
+  '      return default.as(MagicConstant).expand_node(default.location, default.end_location)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
+
+mutate_compiler_source "a macro parameter's __END_LINE__ default is the first line of the macro call" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return default.as(MagicConstant).expand_node(call.location, call.end_location)' \
+  '      return default.as(MagicConstant).expand_node(call.location, call.location)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
 
 # Hosted types a module's default in the including class and reads its parameter's name there (the last included
 # module's `T` wins): SizeA and SizeB both read the size of the one `T`.

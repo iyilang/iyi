@@ -5811,7 +5811,8 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   # Whether *owner* includes an instance of *base* written *written* already, the same instance: each argument names
-  # the same type where it is written (a Foo before and after a class Foo is declared is two).
+  # the same type where it is written (a Foo before and after a class Foo is declared is two; a type variable of the owner is
+  # a new object at each lookup, so it is the same when it has the same name).
   def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : Bool
     probe = PendingGenericInclude.new(owner, written, base, @current_imports, ancestors, own_names)
     @pending_generic_includes.any? do |entry|
@@ -5823,7 +5824,7 @@ pub class SemanticProgram < NonGenericModuleType
         if argument.is_a?(Path) && other.is_a?(Path)
           now = parent_argument_type?(argument, owner, written, probe)
           before = parent_argument_type?(other, owner, entry.node, entry)
-          same = false unless now && before && now.object_id == before.object_id
+          same = false unless now && before && now.macro_same?(before)
         else
           same = false unless argument.to_s == other.to_s
         end

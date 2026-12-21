@@ -8899,6 +8899,7 @@ pipeline_reopen_generic_arg_broken|`T::X` already exists, and this file cannot a
 pipeline_reopen_unit/imported_broken|`Base::Extra` already exists (declared in `
 pipeline_reopen_unit/ancestor_broken|`Slot::In` already exists (declared in `
 pipeline_reopen_unit/namespace_broken|`Slot::In` already exists (declared in `
+pipeline_reopen_unit/headerless_broken|`Base::Extra` already exists (declared in `
 REOPEN_CHECKS
 reopen_text_std='`Value::Zed` already exists, and this file cannot add to it'
 reopen_text_array='`Array::Deep` already exists (declared in `'
@@ -8954,6 +8955,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram) && !declared_in_file?(item, written_in)' \
     '      if false' -- \
     closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+  prove_mutation "a type nested in a public type that shares a private type's name belongs to the other file" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)' \
+    '        if false' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
 else
   host_limited "selfhost_pipeline: the run checks of R-3 need a host that runs the programs it builds"
 fi
@@ -8974,6 +8979,9 @@ prove_mutation "the ancestors of a type are searched" "$REPO/src/compiler/semant
   '      if found = lookup_type_def_path_item(curr, name, own, true, holds_imports)' \
   '      if found = ((curr.is_a?(NamedType) ? curr.as(NamedType).lookup_type(name) : nil) || (holds_imports ? imported_type?(name) : nil))' -- \
   reopen_two_refusals_check pipeline_reopen_unit/ancestor_broken "$reopen_text_slot" pipeline_reopen_generic_arg_broken "$reopen_text_arg" || status=1
+prove_mutation "the imports of every file with no module header are the program's" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      @reopen_imports = headerless_imports if curr.is_a?(SemanticProgram)' '      nil' -- \
+  after_typing_mutation_check pipeline_reopen_unit/headerless_broken "$reopen_text_base" || status=1
 prove_mutation "the names a file imports are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      holds_imports = curr.is_a?(SemanticProgram) || (curr.is_a?(ModuleType) && curr.as(ModuleType).iyi_unit)' \
   '      holds_imports = false' -- \

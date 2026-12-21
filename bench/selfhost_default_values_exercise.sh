@@ -409,6 +409,8 @@ names_case dup "$names_path" './magic_names/dup/main.iyi'
 # A file found beside the entry (the entry's directory is a search root) is named absolutely, a relative entry or not.
 names_case entrydir "$names_path" 'magic_names/entrydir_main.iyi'
 names_case entrydir_dot "$names_path" './magic_names/entrydir_main.iyi'
+# An entry with a `module` header finds what lies beside it before the header's root.
+names_case entrydir_header "$names_path" 'magic_names/entrydir_header.iyi'
 # The ported command driver builds its search path with an origin (command/execute.iyi), not as compile_native does: the
 # program it runs prints what hosted prints for a root written `./lib`.
 names_stage1_check() {
@@ -468,7 +470,7 @@ names_mutant_check() {
   fi
   names_tool="$mutant"
   # The hosted answers are the ones already taken, kept under each mutant label's name.
-  for label in relative dot_root relative_root dot_dir_root dup entrydir twice reached header pragma_relative pragma_site pragma_require pragma_import pragma_lines; do
+  for label in relative dot_root relative_root dot_dir_root dup entrydir entrydir_header twice reached header pragma_relative pragma_site pragma_require pragma_import pragma_lines; do
     cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
   done
   local rc=0
@@ -484,6 +486,7 @@ names_mutant_check() {
     names_case mutant_dot_dir_root "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib/" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_dup "$names_path" './magic_names/dup/main.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_entrydir "$names_path" 'magic_names/entrydir_main.iyi' >> "$WORK/names.mutant.out" &&
+    names_case_or_refused mutant_entrydir_header "$names_path" 'magic_names/entrydir_header.iyi' >> "$WORK/names.mutant.out" &&
     names_refusal mutant_pragma "$names_path" 'magic_names/refused_pragma.iyi' >> "$WORK/names.mutant.out" &&
     names_refusal mutant_spoof "$names_path" 'magic_names/refused_spoof.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_twice "$names_path" 'magic_names/twice.iyi' >> "$WORK/names.mutant.out" &&
@@ -586,6 +589,10 @@ prove_mutation "a pragma in a file moves the package that owns its macros" "$REP
 prove_mutation "a location pragma of no form is a comment" "$REPO/src/compiler/syntax/lexer.iyi" \
   $'    else\n      raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\\"...\\">")\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   $'    else\n      nil\n    end\n  end\n\n  # A pragma names a source file\'s place' \
+  -- names_mutant_check || names_status=1
+prove_mutation "the entry's directory is not searched for an import before the header root" "$REPO/src/compiler/compiler.iyi" \
+  '    prog.entry_dir = dir_of(entry.filename)' \
+  '    prog.entry_dir = nil' \
   -- names_mutant_check || names_status=1
 prove_mutation "an inline site after a pragma is written in the file the pragma names" "$REPO/src/compiler/semantic/inline_macros.iyi" \
   '    parser.pragma_named = written.pragma_file' \

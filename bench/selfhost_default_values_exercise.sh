@@ -275,6 +275,24 @@ if [ "$HOST_OS" = windows ]; then
     exit 1
   fi
   names_refusal relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/refused.iyi'
+  # A root written `./lib` or `.\lib` keeps its `.\`; a second import found under one relative root is named as the first
+  # (hosted takes the header root from the entry's header alone); a file both required by a relative path and imported
+  # through an absolute root is one file; the entry's last component has the case the file system holds.
+  names_case dot_root "$REPO_NATIVE/src;./magic_names/lib" 'magic_names/main.iyi'
+  names_case dot_backslash_root "$REPO_NATIVE/src;.\\magic_names\\lib" 'magic_names/main.iyi'
+  names_case dot_dir_root "$REPO_NATIVE/src;magic_names/../magic_names/lib/" 'magic_names/main.iyi'
+  for want in '.\magic_names\lib\where\names.iyi' 'magic_names\..\magic_names\lib\where\inner.iyi'; do
+    if ! cat "$WORK/names.dot_root.hosted" "$WORK/names.dot_dir_root.hosted" | grep -F "$want" > /dev/null; then
+      echo "file names: hosted does not name an imported file '$want'"
+      exit 1
+    fi
+  done
+  names_case dup "$names_path" './magic_names/dup/main.iyi'
+  names_case case_entry "$names_path" 'magic_names/MAIN.iyi'
+  if ! grep -F 'magic_names\main.iyi' "$WORK/names.case_entry.hosted" > /dev/null; then
+    echo "file names: hosted does not name the entry with the case the file system holds"
+    exit 1
+  fi
 else
   host_limited 'file names: the relative entries and the relative IYI_PATH root are checked on Windows, where the port names a file as hosted does; elsewhere the port keeps a relative entry as written and a macro reads a relative root'"'"'s file as File.expand_path'
 fi
@@ -290,10 +308,10 @@ names_mutant_check() {
     return 2
   fi
   names_tool="$mutant"
-  for label in absolute relative relative_root; do
+  for label in absolute relative relative_root dot_root dot_dir_root dup case_entry; do
     cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
   done
-  names_case mutant_absolute "$names_path" "$names_main" > "$WORK/names.mutant.out" && names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_refusal mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/refused.iyi' >> "$WORK/names.mutant.out"
+  names_case mutant_absolute "$names_path" "$names_main" > "$WORK/names.mutant.out" && names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_refusal mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/refused.iyi' >> "$WORK/names.mutant.out" && names_case mutant_dot_root "$REPO_NATIVE/src;./magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_dot_dir_root "$REPO_NATIVE/src;magic_names/../magic_names/lib/" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_dup "$names_path" './magic_names/dup/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_case_entry "$names_path" 'magic_names/MAIN.iyi' >> "$WORK/names.mutant.out"
   local rc=$?
   names_tool="$WORK/native$EXE"
   [ "$rc" = 2 ] && return 2
@@ -332,6 +350,22 @@ if [ "$HOST_OS" = windows ]; then
   prove_mutation "a macro's site is the expanded name of a file an import found" "$REPO/src/compiler/macros/interpreter.iyi" \
     'if named = HostNames.recorded(file)' \
     'if named = HostNames.recorded("")' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "an imported file's name takes the header root of the first module with a header" "$REPO/src/compiler/loader.iyi" \
+    '            host_raw = @iyi_path.import_raw(mod_path, @project_root, @entry_header_root, @working_dir, one) || import_raw' \
+    '            host_raw = import_raw' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a search root is named by its cleaned text" "$REPO/src/compiler/loader.iyi" \
+    '      return @written_entries[index] if @written_entries.size == @entries.size' \
+    '      return @entries[index] if @written_entries.size == @entries.size' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a file loaded under another spelling has no name" "$REPO/src/compiler/loader.iyi" \
+    '          HostNames.record(fn, named)' \
+    '          HostNames.record(fn, fn)' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
+    'HostNames.record(clean_fn, HostNames.disk_case(File.expand_path(clean_fn)))' \
+    'HostNames.record(clean_fn, File.expand_path(clean_fn))' \
     -- names_mutant_check || names_status=1
   [ "$names_status" = 0 ] || exit 1
 else

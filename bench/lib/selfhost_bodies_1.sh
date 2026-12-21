@@ -1397,7 +1397,23 @@ bare_ivar_at_expected() {
 # (the variable would be Nil there): a read before the assignment, an assignment on some paths only, in a block or a
 # proc, after a call that read it or after `self` went out, a `return` before it is set. Every path that assigns it
 # builds and runs as hosted's does.
+# Two rules refuse an instance variable the flow of an initialize leaves without a value on some path: the flow rule
+# (check_initialize_assign / check_initialize_end, hosted's bind_initialize_instance_vars) and the first-assignment rule
+# (block_first_ivar_assign?, which reads a block's first write and the paths of the body). They refuse the same
+# fixtures, so a mutant of the flow rule alone changes no verdict: this check switches the first-assignment rule off in the
+# mutated copy first (prove_mutation restores the proof's own copy of the file), which leaves the flow rule alone.
 ivarinit_at_expected() {
+  local rule='    return nil if d.nil? || d.name != "initialize" || !d.receiver.nil?' off='    return nil'
+  grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the first-assignment rule is not where the check switches it off" >&9; return 2; }
+  # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
+  local keep rc=0
+  keep=$(mktemp) && cp "$MAIN_VISITOR" "$keep" || return 2
+  awk -v old="$rule" -v new="$off" '$0 == old { $0 = new } { print }' "$keep" > "$MAIN_VISITOR" || { cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"; return 2; }
+  ivarinit_flow_at_expected "$@" || rc=$?
+  cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"
+  return "$rc"
+}
+ivarinit_flow_at_expected() {
   local target=() runs=1
   case "$HOST_ID" in
     darwin-arm64) ;;

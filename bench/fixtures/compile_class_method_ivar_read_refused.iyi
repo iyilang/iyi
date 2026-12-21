@@ -1,0 +1,10 @@
+class Q
+  def self.f
+    @a
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  Q.f
+  0
+end

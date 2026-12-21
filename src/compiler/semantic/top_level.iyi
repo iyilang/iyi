@@ -3877,6 +3877,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The class variables only assigned where hosted's initializer pass does not reach (in a branch or a block of a type body):
   # they have no initializer, so a non-nilable one is refused.
   getter nested_only_class_vars : Set(String) = Set(String).new
+  # The defs written at the top level (hosted's type guess visitor reads each, called or not), with the imports they were
+  # written under: `@@x = 1` in one is refused where hosted refuses it, "can't use class variables at the top level".
+  getter top_level_def_bodies : Array(TypeBody) = Array(TypeBody).new
   # The instance variables (owner full name, space, name) every assignment of which is a call no guess reads in hosted
   # either: hosted refuses them, "can't infer the type of instance variable".
   getter uninferable_ivars : Set(String) = Set(String).new
@@ -9629,6 +9632,7 @@ pub class TopLevelVisitor < Visitor
         raise("can't define abstract def on non-abstract #{target_type.type_desc}")
       end
     end
+    @program.top_level_def_bodies << TypeBody.new(@program, node, @program.current_imports) if @current_type.is_a?(SemanticProgram)
 
     if iyi_unexported?(@current_type, node.visibility)
       node.visibility = Visibility::Private

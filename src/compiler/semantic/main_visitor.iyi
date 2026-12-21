@@ -3092,6 +3092,10 @@ pub class MainVisitor < TypeNodeHost
       return refuse(node, "can't use instance variables at the top level")
     end
     target_scope = @scope || @current_type
+    # Hosted lookup_instance_var (types.cr:803-815): a class method's scope is a metaclass, which holds none.
+    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?
+      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")
+    end
     target_type = if target_scope.is_a?(MetaclassType)
                     target_scope.as(MetaclassType).instance_type
                   else
@@ -3992,7 +3996,9 @@ pub class MainVisitor < TypeNodeHost
           if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
             return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
           end
-          cvar = MetaTypeVar.new(cvar_node.name, val_type, node.value)
+          # Only a statement of the body is an initializer: the value of an assignment in a def (`@@a = a`) is read where
+          # the def runs, with its own locals.
+          cvar = MetaTypeVar.new(cvar_node.name, val_type, @current_def.nil? ? node.value : nil)
           replace_class_var(mod_type, cvar_node.name, cvar)
           set_type(cvar_node, val_type)
         end

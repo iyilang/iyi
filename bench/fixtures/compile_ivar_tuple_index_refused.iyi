@@ -1,0 +1,12 @@
+class K
+  @t : Tuple(Int32, String) = {1, "a"}
+
+  def initialize
+    @v = @t[0]
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  K.new
+  0
+end

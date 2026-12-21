@@ -805,6 +805,9 @@ done
 body_prove prove_mutation "a cast to Object, Reference or Class is refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  return "can'"'"'t cast to Object yet" if target == program.object_type' \
   "  nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a class variable assigned another's assignment is guessed as its value is" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var) || assigned.is_a?(ClassVar) || assigned.is_a?(InstanceVar)' \
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var)' -- dead_untyped_literals_at_expected bodies_cvar_assign_value || status=1
 body_prove prove_mutation "a yield outside any def is refused where it is typed" "$MAIN_VISITOR" \
   '      return refuse(node, "can'"'"'t use `yield` outside a method")' \
   "      return false" -- dead_refusal_at_expected || status=1

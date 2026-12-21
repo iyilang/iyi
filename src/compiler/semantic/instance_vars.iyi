@@ -2,17 +2,17 @@ module compiler/semantic/instance_vars
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var}
-import compiler/syntax/ast::{AlignOf, And, Block, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
+import compiler/syntax/ast::{AlignOf, And, Block, OpAssign, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, declare_finished_hooks}
+import compiler/semantic/top_level::{Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, abstract_root_type?, declare_finished_hooks}
 import compiler/semantic/call_error::{CallError}
-import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require}
+import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require, Union}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/match::{CallSignature, Match}
 import compiler/semantic/restrictions::{ArgRestriction}
-import compiler/types/lookup::{LookupError}
+import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, PointerInstanceType, TupleInstanceType, TypeQueries}
 
 # Instance variables typed only by assignment, as the hosted front end declares
@@ -96,6 +96,9 @@ pub class OwnerGuesses
   getter macro_declared : Array(String)
   # The variables the owner's written declarations name, the ones this pass could not declare included.
   getter declared_names : Array(String)
+  # Hosted `@errors`: the variables (`@x`, `@@x`) whose guess named a type that cannot be stored (Object, Class, ...), with
+  # the type: refused unless the variable is declared some other way.
+  getter cant_use : Hash(String, String)
   # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
   property macro_def : Bool
 
@@ -116,6 +119,7 @@ pub class OwnerGuesses
     @nilable_infos = Hash(String, InitializeInfo).new
     @macro_declared = [] of String
     @declared_names = [] of String
+    @cant_use = Hash(String, String).new
     @macro_def = false
   end
 end
@@ -142,6 +146,8 @@ class GuessVisitor < Visitor
   # restriction's type (hosted guess_type(Var) guesses them only from a splat restriction).
   @splat_args : Array(String)
   @class_method : Bool
+  # Hosted `@error`: the type the guess of the value being read named that cannot be stored.
+  @cant_use : String? = nil
   # The type whose class method's body hosted's guess reads (its `@type_override`), nil in the owner's own body.
   @guess_current : Type?
 
@@ -246,8 +252,8 @@ class GuessVisitor < Visitor
 
   # What hosted does not read assigns nothing it sees: a variable written only there has no guess (nor an `unsure` one,
   # which only a value this pass cannot judge gives), so it is refused as hosted's undeclared one is.
-  def note_hidden_assigns(node : ASTNode) : Nil
-    return nil if @outside_def
+  def note_hidden_assigns(node : ASTNode, in_body : Bool = false) : Nil
+    return nil if @outside_def && !in_body
     scan = HiddenAssignScan.new
     node.accept(scan)
     scan.ivars.each { |name| @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name) }
@@ -320,6 +326,7 @@ class GuessVisitor < Visitor
   # and guesses it as T.
   def visit(node : UninitializedVar) : Bool
     var = node.var
+    refuse_metaclass_ivar(var) if var.is_a?(InstanceVar) && @class_method
     if var.is_a?(InstanceVar) && !@class_method
       name = var.as(InstanceVar).name
       note_assigned(name)
@@ -327,7 +334,10 @@ class GuessVisitor < Visitor
         @og.outside << name
       end
       return false if @og.owner.instance_vars[name]?
-      if found = @program.lookup_type_node?(node.declared_type, @og.owner)
+      # Hosted records no error for an uninitialized value (process_uninitialized_instance_var): a type that cannot be stored gives no guess.
+      found = guess_lookup(node.declared_type)
+      @cant_use = nil
+      if found
         type = found
         if hook = @program.merge_hook
           type = hook.virtual_of(found)
@@ -450,6 +460,7 @@ class GuessVisitor < Visitor
       i = 0
       while i < node.targets.size
         target = node.targets[i]
+        refuse_metaclass_ivar(target) if target.is_a?(InstanceVar) && @class_method
         if target.is_a?(InstanceVar) && !@class_method
           assign_instance_var(target.as(InstanceVar), node.values[i])
         elsif target.is_a?(ClassVar)
@@ -459,6 +470,7 @@ class GuessVisitor < Visitor
       end
     else
       node.targets.each do |target|
+        refuse_metaclass_ivar(target) if target.is_a?(InstanceVar) && @class_method
         if target.is_a?(InstanceVar) && !@class_method
           note_assigned(target.as(InstanceVar).name)
           note_unpaired_guess(target.as(InstanceVar).name, node.values.size == 1 ? node.values[0] : nil)
@@ -508,6 +520,7 @@ class GuessVisitor < Visitor
       @args.delete(target.as(Var).name)
     end
     check_has_self(value)
+    refuse_metaclass_ivar(target) if target.is_a?(InstanceVar) && @class_method
     if target.is_a?(InstanceVar) && !@class_method
       assign_instance_var(target.as(InstanceVar), value)
     elsif target.is_a?(ClassVar)
@@ -528,9 +541,17 @@ class GuessVisitor < Visitor
   # Hosted process_assign reads the value only of a local's assignment, and of an instance variable the owner declares
   # (process_assign_instance_var): the value of any other is looked at for its guess alone.
   def accept_value(target : ASTNode, value : ASTNode) : Nil
+    # Hosted answers a class variable a declaration already holds with its type, and reads nothing of the value.
+    if target.is_a?(ClassVar) && @og.owner.class_vars[target.as(ClassVar).name]?
+      note_hidden_assigns(value, true)
+      return nil
+    end
     guess_only = target.is_a?(ClassVar) || (target.is_a?(InstanceVar) && !@og.owner.instance_vars[target.as(InstanceVar).name]?)
     @value_depth = @value_depth + 1 if guess_only
+    # Hosted's initializer pass does not read the value of a class variable's assignment: one assigned in it is no initializer.
+    @initializer_nest = @initializer_nest + 1 if target.is_a?(ClassVar)
     value.accept(self)
+    @initializer_nest = @initializer_nest - 1 if target.is_a?(ClassVar)
     @value_depth = @value_depth - 1 if guess_only
     nil
   end
@@ -546,6 +567,11 @@ class GuessVisitor < Visitor
         check_has_self(value)
         assign_instance_var(var.as(InstanceVar), value)
       end
+    end
+    refuse_metaclass_ivar(var) if var.is_a?(InstanceVar) && @class_method && !node.value.nil?
+    # A class variable written with a type is answered by it and its value read for nothing (process_assign_class_var).
+    if var.is_a?(ClassVar) && @outside_def && (value = node.value)
+      note_hidden_assigns(value, true)
     end
     false
   end
@@ -566,7 +592,10 @@ class GuessVisitor < Visitor
     if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)
       @og.class_direct << target.name
     end
-    if type = guess_type(value)
+    @cant_use = nil
+    type = guess_type(value)
+    note_cant_use(target.name)
+    if type
       if @outside_def && !@og.class_outside.includes?(target.name)
         @og.class_outside << target.name
       end
@@ -621,9 +650,18 @@ class GuessVisitor < Visitor
       return false if obj.is_a?(Generic)
       # Hosted guess_type_from_method (type_guess_visitor.cr:846): a call on an expression that takes a block has no guess.
       return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)
-      return hosted_guess_nil?(obj, checking) unless obj.is_a?(Path)
+      unless obj.is_a?(Path)
+        # Hosted guess_type_call_with_type_annotation: a receiver whose type is guessed is asked for the return type the
+        # matching defs declare (guess_type_from_method); one with none gives no guess, as a Tuple's `[]` or `size`.
+        if receiver = guess_type(obj)
+          return guess_from_method_nil?(receiver.as(Type), call)
+        end
+        return hosted_guess_nil?(obj, checking)
+      end
       return false if call.name == "malloc"
       obj_type = @program.lookup_type_node?(obj, @og.owner)
+      # A constant is no type (hosted lookup_type_no_check? finds none): a call on it has no guess.
+      return true if obj_type.is_a?(Const)
       return false unless obj_type.is_a?(ModuleType) && !obj_type.is_a?(LibType)
       defs = [] of Def
       collect_class_defs(obj_type.as(ModuleType).metaclass, call.name, defs, Set(UInt64).new)
@@ -692,7 +730,17 @@ class GuessVisitor < Visitor
     end
     return false if node.is_a?(RegexLiteral) || node.is_a?(Cast) || node.is_a?(NilableCast)
     return false if node.is_a?(UninitializedVar) || node.is_a?(InstanceVar)
-    return false if node.is_a?(Path) || node.is_a?(Assign) || node.is_a?(Not) || node.is_a?(IsA)
+    # Hosted guess_type(Assign): a local's is its value's guess; any other is what process_assign answers, the type of a
+    # variable already declared, or else its value's guess (a global or a constant gives none).
+    if node.is_a?(Assign)
+      assign = node.as(Assign)
+      target = assign.target
+      return false if target.is_a?(ClassVar) && @og.owner.class_vars[target.as(ClassVar).name]?
+      return false if target.is_a?(InstanceVar) && @og.owner.instance_vars[target.as(InstanceVar).name]?
+      return true unless target.is_a?(Var) || target.is_a?(ClassVar) || target.is_a?(InstanceVar)
+      return hosted_guess_nil?(assign.value, checking)
+    end
+    return false if node.is_a?(Path) || node.is_a?(Not) || node.is_a?(IsA)
     return false if node.is_a?(RespondsTo) || node.is_a?(SizeOf) || node.is_a?(InstanceSizeOf) || node.is_a?(AlignOf)
     return false if node.is_a?(InstanceAlignOf) || node.is_a?(OffsetOf) || node.is_a?(Nop)
     # Hosted guess_type(node : ASTNode) is nil for every other node (a class variable read, a loop, a yield).
@@ -723,10 +771,14 @@ class GuessVisitor < Visitor
     end
     note_assigned(name)
 
-    # An explicit declaration of the owner wins over any guess.
+    # An explicit declaration of the owner wins over any guess (hosted reads the value for the assignments in it, not for a guess).
     return nil if @og.owner.instance_vars[name]?
+    return nil if @program.pending_ivars.any? { |pi| pi.explicit && pi.name == name && pi.owner == @og.owner }
 
-    if type = guess_type(value)
+    @cant_use = nil
+    type = guess_type(value)
+    note_cant_use(name)
+    if type
       if existing = @og.guesses[name]?
         existing.type = @program.type_merge(existing.type, type)
         existing.outside_def = true if @outside_def
@@ -777,7 +829,7 @@ class GuessVisitor < Visitor
       if literal.name.nil?
         if element_node = literal.of
           if hook = @program.merge_hook
-            if element = @program.lookup_type_node?(element_node, @og.owner)
+            if element = guess_lookup(element_node)
               array = hook.instantiate_type(@program.types["Array"], [hook.virtual_of(element)] of Type)
               return hook.virtual_of(array)
             end
@@ -808,11 +860,62 @@ class GuessVisitor < Visitor
     if node.is_a?(Not) || node.is_a?(IsA)
       return @program.bool_type
     end
+    # Hosted guess_type(HashLiteral) of `{} of K => V`: its two written types, each looked up as a guess looks one up.
+    if node.is_a?(HashLiteral) && node.as(HashLiteral).name.nil? && (written = node.as(HashLiteral).of)
+      key = guess_lookup(written.key)
+      return nil if key.nil?
+      value = guess_lookup(written.value)
+      return nil if value.nil?
+      if hook = @program.merge_hook
+        hash = hook.instantiate_type(@program.types["Hash"], [hook.virtual_of(key.as(Type)), hook.virtual_of(value.as(Type))] of Type)
+        return hook.virtual_of(hash)
+      end
+      return nil
+    end
+    # Hosted guess_type(Assign): a local's assignment is its value's guess; an instance or class variable's is the type it has,
+    # or else its value's guess.
+    if node.is_a?(Assign)
+      assigned = node.as(Assign).target
+      if assigned.is_a?(ClassVar)
+        declared = @og.owner.class_vars[assigned.as(ClassVar).name]?
+        return declared.type if declared
+      elsif assigned.is_a?(InstanceVar)
+        declared = @og.owner.instance_vars[assigned.as(InstanceVar).name]?
+        return declared.type if declared
+      end
+      return guess_type(node.as(Assign).value) if assigned.is_a?(Var) || assigned.is_a?(ClassVar) || assigned.is_a?(InstanceVar)
+    end
+    if node.is_a?(TupleLiteral)
+      types = [] of Type
+      node.as(TupleLiteral).elements.each do |element|
+        return nil if element.is_a?(Splat)
+        found = guess_type(element)
+        return nil if found.nil?
+        types << found.as(Type)
+      end
+      return nil if types.empty?
+      return type_node_system(@program).instances.tuple_of(types)
+    end
+    if node.is_a?(NamedTupleLiteral)
+      entries = [] of NamedArgumentType
+      node.as(NamedTupleLiteral).entries.each do |entry|
+        found = guess_type(entry.value)
+        return nil if found.nil?
+        entries << NamedArgumentType.new(entry.key, found.as(Type))
+      end
+      return nil if entries.empty?
+      return type_node_system(@program).instances.named_tuple_of(entries)
+    end
     if node.is_a?(Nop)
       return @program.nil_type
     end
     if node.is_a?(Cast)
-      return @program.lookup_type_node?(node.as(Cast).to, @og.owner)
+      return guess_lookup(node.as(Cast).to)
+    end
+    if node.is_a?(NilableCast)
+      # Hosted guesses the nilable of the cast's type; here the type alone says its refusal (guess_lookup).
+      guess_lookup(node.as(NilableCast).to)
+      return nil
     end
     if node.is_a?(Var)
       name = node.as(Var).name
@@ -876,6 +979,42 @@ class GuessVisitor < Visitor
     nil
   end
 
+  # Hosted lookup_type? (type_guess_visitor.cr:1131-1165) of a type a value's guess writes: a union with one of the abstract
+  # roots in it raises ("in unions yet"), and any other type that cannot be stored (Object, Class, ...) gives no type and
+  # leaves the error the variable is refused with unless it is declared some other way (note_cant_use).
+  def guess_lookup(to : ASTNode) : Type?
+    if to.is_a?(Union)
+      to.as(Union).types.each do |member|
+        next unless member.is_a?(Path)
+        found = @program.lookup_type_node?(member, @og.owner)
+        if found && abstract_root_type?(@program, found.as(Type))
+          raise "can't use #{found.as(Type).full_name} in unions yet, use a more specific type"
+        end
+      end
+    end
+    found = @program.lookup_type_node?(to, @og.owner)
+    return nil if found.nil?
+    unless TypeLookup.new(type_node_system(@program).instances).can_be_stored?(found.as(Type))
+      @cant_use = found.as(Type).full_name
+      return nil
+    end
+    found
+  end
+
+  # Hosted type_guess_visitor.cr (process_assign, process_multi_assign, visit(UninitializedVar)): an instance variable
+  # assigned in a class method's body is refused, called or not.
+  def refuse_metaclass_ivar(target : ASTNode) : Nil
+    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+  end
+
+  def note_cant_use(key : String) : Nil
+    if type_name = @cant_use
+      @og.cant_use[key] = type_name unless @og.cant_use.has_key?(key)
+    end
+    @cant_use = nil
+    nil
+  end
+
   # A constructor's class is the default guess (hosted type_guess_visitor.cr:640-651).
   # The constructor's explicit return annotation is not yet resolved here.
   def guess_call(node : Call) : Type?
@@ -883,6 +1022,10 @@ class GuessVisitor < Visitor
       return guess_type(expanded)
     end
     obj = node.obj
+    # Hosted looks the receiver of `T.new` up as a guess does: one that cannot be stored is the variable's error.
+    if node.name == "new" && obj && (obj.is_a?(Path) || obj.is_a?(Generic))
+      return nil if guess_lookup(obj.as(ASTNode)).nil? && !@cant_use.nil?
+    end
     if node.name == "new" && obj && obj.is_a?(Path)
       found = @program.lookup_type_node?(obj, @og.owner)
       if found && found.is_a?(NonGenericClassType)
@@ -1034,6 +1177,21 @@ class GuessVisitor < Visitor
     merged
   end
 
+  # Whether hosted certainly guesses nothing for *node* on a receiver of this type: guess_from_method finds no declared
+  # return type, and every argument it needs is guessed or certainly not.
+  def guess_from_method_nil?(receiver : Type, node : Call) : Bool
+    return false unless guess_from_method(receiver, node).nil?
+    node.args.each do |arg|
+      return false if guess_type(arg).nil? && !hosted_guess_nil?(arg, [] of UInt64)
+    end
+    if named_args = node.named_args
+      named_args.each do |named|
+        return false if guess_type(named.value).nil? && !hosted_guess_nil?(named.value, [] of UInt64)
+      end
+    end
+    true
+  end
+
   def merge_guesses(first : Type?, second : Type?) : Type?
     if a = first
       if b = second
@@ -1098,6 +1256,65 @@ class HiddenAssignScan < Visitor
     elsif target.is_a?(ClassVar)
       @cvars << target.as(ClassVar).name
     end
+    nil
+  end
+end
+
+# Hosted type_guess_visitor.cr read over a def written at the top level, which no type body holds: the guess pass reads it
+# whether or not anything calls it, and refuses a class variable it assigns (class_var_owner: the program has none) and an
+# instance variable a class method (`def Q.f`) assigns. Only those refusals are taken from it; no guess is made.
+class TopLevelDefScan < Visitor
+  @class_method : Bool = false
+
+  def visit(node : Def) : Bool
+    if (replacement = node.next) && !replacement.calls_previous_def?
+      return false
+    end
+    @class_method = !node.receiver.nil?
+    node.body.accept(self)
+    @class_method = false
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    assigned(target)
+    # A variable's value is read; the value of an instance or class variable only for its guess.
+    return !(target.is_a?(InstanceVar) || target.is_a?(ClassVar) || target.is_a?(Path))
+  end
+
+  def visit(node : OpAssign) : Bool
+    assigned(node.target)
+    false
+  end
+
+  def visit(node : MultiAssign) : Bool
+    if node.targets.size == node.values.size
+      node.targets.each { |target| assigned(target) }
+    else
+      node.targets.each { |target| metaclass_ivar(target) }
+    end
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    assigned(node.var) unless node.value.nil?
+    false
+  end
+
+  def visit(node : UninitializedVar) : Bool
+    metaclass_ivar(node.var)
+    false
+  end
+
+  def assigned(target : ASTNode) : Nil
+    raise "can't use class variables at the top level" if target.is_a?(ClassVar)
+    metaclass_ivar(target)
+    nil
+  end
+
+  def metaclass_ivar(target : ASTNode) : Nil
+    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead" if target.is_a?(InstanceVar) && @class_method
     nil
   end
 end
@@ -1521,6 +1738,10 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     end
     owned << pi
   end
+  program.top_level_def_bodies.each do |body|
+    program.current_imports = body.imports
+    body.body.accept(TopLevelDefScan.new)
+  end
   program.type_bodies.each do |body|
     program.current_imports = body.imports
     owner = owner_guesses_for(owners, body.type)
@@ -1620,6 +1841,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   # Hosted process_instance_vars_declarations comes before check_class_var_errors, so a refusal here is the first.
   check_uninitialized_explicit(owners, pending_by_owner)
   check_nilable_instance_vars(owners)
+  check_cant_use_types(owners)
   # The order hosted declares each owner's variables in: the written declarations, then the guesses as the bodies assign them.
   owners.each do |og|
     order = [] of String
@@ -1668,6 +1890,21 @@ def check_uninitialized_explicit(owners : OwnerTable, pending_by_owner : Hash(St
       declared = og.owner.instance_vars[pi.name]?
       next if declared.nil?
       check_declared_initialized(owners, og, pi.name, declared.type)
+    end
+  end
+  nil
+end
+
+# Hosted check_cant_use_type_errors (type_declaration_processor.cr): a variable whose value's guess named a type that cannot be
+# stored is refused unless a declaration (written, or another guess) removed the error; a class variable's error stays.
+def check_cant_use_types(owners : OwnerTable) : Nil
+  owners.each do |og|
+    og.cant_use.each do |key, type_name|
+      if key.starts_with?("@@")
+        raise "can't use #{type_name} as the type of class variable '#{key}' of #{og.owner.full_name}, use a more specific type"
+      end
+      next if og.guesses.has_key?(key) || og.owner.instance_vars[key]?
+      raise "can't use #{type_name} as the type of instance variable '#{key}' of #{og.owner.full_name}, use a more specific type"
     end
   end
   nil

@@ -5910,7 +5910,13 @@ pub class SemanticProgram < NonGenericModuleType
     scope : Type? = base
     # The wrapper the compiler makes of an enum writes its name as one name, `Cont::X`.
     if path.names.size == 1 && path.names[0].includes?("::")
-      return declared_type_of?(Path.new(path.names[0].split("::"), path.global), current_type)
+      written = path.names[0]
+      global = path.global
+      if written.starts_with?("::")
+        written = written[2, written.bytesize - 2]
+        global = true
+      end
+      return declared_type_of?(Path.new(written.split("::"), global), current_type)
     end
     if path.names.size > 1
       prefix = Path.new(path.names[0, path.names.size - 1], path.global)

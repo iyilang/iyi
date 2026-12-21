@@ -65,9 +65,9 @@ end
 
 # The hosted `Location#to_s` (location.cr:117) of a place, its file named as the host names it: the name hosted gave
 # the file (HostNames), else the front end's spelling in the host's separator.
-pub def host_location_text(filename : String, line : Int32, column : Int32, windows : Bool) : String
+pub def host_location_text(filename : String, line : Int32, column : Int32, windows : Bool, pragma_file : Bool = false) : String
   return "#{line}:#{column}" if filename.empty?
-  named = windows ? (HostNames.recorded(filename) || host_filename(filename, windows)) : filename
+  named = pragma_file ? filename : (HostNames.recorded(filename) || host_filename(filename, windows))
   "#{named}:#{line}:#{column}"
 end
 

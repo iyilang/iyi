@@ -13,7 +13,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
-import compiler/foundation/working_dir::{hosted_working_dir, HostNames}
+import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, HostNames}
 import std/dir::{Dir}
 
 lib LibC
@@ -31,9 +31,13 @@ pub class IyiPath
   {% end %}
 
   property entries : Array(String)
+  # Each of *entries* as it was written (`./lib` where the entry is `lib`): hosted names a file an `import` finds under a
+  # root by the root as written, so the front end's cleaned spelling is not the name.
+  getter written_entries : Array(String)
 
   def initialize(entries : Array(String)? = nil, origin : String? = nil, config_path : String? = nil)
     @entries = [] of String
+    @written_entries = [] of String
     if supplied = entries
       @entries = supplied
     elsif env_path = Program.env("IYI_PATH") || Program.env("CRYSTAL_PATH")
@@ -66,17 +70,25 @@ pub class IyiPath
       @entries = expanded
     elsif entries.nil?
       cleaned = [] of String
+      written = [] of String
       @entries.each do |part|
         path = Loader.clean_path(part)
-        cleaned << path unless path.empty?
+        unless path.empty?
+          cleaned << path
+          written << part
+        end
       end
       @entries = cleaned
+      @written_entries = written
     end
+    @written_entries = @entries.dup if @written_entries.empty?
   end
 
   # Determines the project root from an entry file header if it names one:
   # `module calc/parser` in `/p/calc/parser.iyi` -> `/p`.
-  def self.header_root_of(path : String, text : String) : String?
+  # *absolute*: the file's absolute name, for a *path* written relative to the working directory: hosted roots the module
+  # path in the directory the absolute name gives (`x/hdr.iyi` with `module x/hdr` is rooted at the working directory).
+  def self.header_root_of(path : String, text : String, absolute : String? = nil) : String?
     header : String? = nil
     lines = text.split('\n')
     lines.each do |line|
@@ -93,6 +105,12 @@ pub class IyiPath
           if path.ends_with?(suffix)
             root = path[0, path.size - suffix.size]
             return root.empty? ? "/" : root
+          end
+          if from_root = absolute
+            if from_root.ends_with?(suffix)
+              root = from_root[0, from_root.size - suffix.size]
+              return root.empty? ? "/" : root
+            end
           end
         end
       end
@@ -163,7 +181,7 @@ pub class IyiPath
     if hr = header_root
       roots << {hr, Loader.collapse(Loader.absolute(hr, abs_dir))}
     end
-    @entries.each { |entry| roots << {entry, entry} }
+    @entries.each_with_index { |entry, index| roots << {entry, @written_entries[index]} }
     roots.each do |root|
       [".iyi", ".cr"].each do |ext|
         return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
@@ -368,7 +386,7 @@ pub class Loader
     @first_raw = Hash(String, String).new
     @working_dir = hosted_working_dir
     @header_root = nil
-    HostNames.clear
+    HostNames.clear(@working_dir)
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
     @project_root = Loader.dirname(cleaned_root)
@@ -583,16 +601,14 @@ pub class Loader
 
     source = File.read(clean_fn)
     if @header_root.nil?
-      @header_root = IyiPath.header_root_of(clean_fn, source)
+      @header_root = IyiPath.header_root_of(clean_fn, source, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
     end
     # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's.
-    {% if flag?(:win32) %}
-      if import_name = found_as
-        HostNames.record(clean_fn, HostNames.native(import_name))
-      else
-        HostNames.record(clean_fn, File.expand_path(clean_fn))
-      end
-    {% end %}
+    if import_name = found_as
+      HostNames.record(clean_fn, HostNames.native(import_name))
+    else
+      HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
+    end
 
     @import_stack << clean_fn
     @import_chain << clean_fn if by_import
@@ -867,7 +883,11 @@ pub class Loader
       s = windows_separators(path)
     {% end %}
     while s.starts_with?("./")
-      s = s[2, s.size - 2]
+      s = s[2, s.bytesize - 2]
+      # `.//x` is `x`, not `/x`.
+      while s.starts_with?("/")
+        s = s[1, s.bytesize - 1]
+      end
     end
     s
   end

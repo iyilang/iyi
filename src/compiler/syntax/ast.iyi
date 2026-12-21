@@ -1319,16 +1319,18 @@ pub class MagicConstant < ASTNode
     end
   end
 
-  # `__FILE__`: the file the node is written in, named as hosted names it (HostNames: on a Windows host the
-  # File.expand_path name, `\` throughout, however the command line spelled the path).
+  # `__FILE__`: the file the node is written in, named as hosted names it (HostNames: the File.expand_path name, `\`
+  # throughout on a Windows host, however the command line spelled the path), or as a `#<loc:...>` pragma wrote it.
   def self.expand_file(location : Location?) : String
     return "?" unless location
+    return location.filename if location.pragma_file
     HostNames.of(location.filename)
   end
 
   # `__DIR__`: the directory of the file the node is written in, of the name hosted gives that file (HostNames).
   def self.expand_host_dir(location : Location?) : String
     return "?" unless location
+    return MagicConstant.expand_dir(location) if location.pragma_file
     if dir = HostNames.dir_of(location.filename)
       return dir
     end

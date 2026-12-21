@@ -629,7 +629,7 @@ pub class Compiler
     entry = resolved[resolved.size - 1]
     prog.entry_file = entry.filename
     prog.search_path = loader.iyi_path.entries
-    prog.project_root = IyiPath.header_root_of(entry.filename, entry.source) || dir_of(entry.filename)
+    prog.project_root = IyiPath.header_root_of(entry.filename, entry.source, File.expand_path(entry.filename, hosted_current_dir)) || dir_of(entry.filename)
     # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
     # prelude first, as the program's first require, then the entry, and every other file where the require or import
     # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a

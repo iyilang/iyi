@@ -363,6 +363,8 @@ INIT_SPELLING_PATH="lib${path_separator}$REPO_NATIVE/src"
 INIT_ABS_DIR="$REPO/bench/fixtures/compile_path_abs"
 INIT_ABS_NATIVE="$REPO_NATIVE/bench/fixtures/compile_path_abs"
 INIT_ABS_PATH="$INIT_ABS_NATIVE/lib${path_separator}$INIT_ABS_NATIVE/lib/pkg${path_separator}$REPO_NATIVE/src"
+DOT_ROOT_DIR="$REPO/bench/fixtures/compile_init_dot_root"
+DOT_ROOT_PATH="./lib${path_separator}lib/pkg${path_separator}$REPO_NATIVE/src"
 HEADER_CWD_DIR="$REPO/bench/fixtures/compile_header_cwd"
 # compile_header_forms: entries run from their own directory whose header is written with a byte order mark (bom), with an
 # @[Unsafe] mark and a comment above it (guard, built with the prelude, as an @[Unsafe] mark needs one) and with CRLF line
@@ -429,6 +431,7 @@ check_init_rank_run() {
     && init_rank_port init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
     && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
     && init_rank_port path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+    && init_rank_port dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
     && init_rank_port header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
     && init_rank_port header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
     && init_rank_port header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
@@ -445,6 +448,8 @@ if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && [ "$(cat "$WORK/out_cr_init_require.txt")" = eaZ ] \
    && [ "$(cat "$WORK/out_cr_init_spelling.txt")" = UZYVE ] && [ "$(cat "$WORK/out_cr_init_seed_wrap.txt")" = ZUYVE ] \
    && init_rank_shipped path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+   && init_rank_shipped dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
+   && [ "$(cat "$WORK/out_cr_dot_root.txt")" = YZWE ] \
    && init_rank_shipped header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
    && init_rank_shipped header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
    && init_rank_shipped header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
@@ -456,7 +461,7 @@ if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_header_guard.txt")" = "$(printf 'U\nE3')" ] \
    && [ "$(cat "$WORK/out_cr_header_cwd_up.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_in.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_dots.txt")" = UQE ] \
    && check_init_rank_run; then
-  echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling, compile_path_abs, compile_header_cwd: identical stdout ($(cat "$WORK/out_cr_path_abs.txt"), $(cat "$WORK/out_cr_header_cwd_in.txt"), $(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
+  echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling, compile_path_abs, compile_init_dot_root, compile_header_cwd: identical stdout ($(cat "$WORK/out_cr_path_abs.txt"), $(cat "$WORK/out_cr_dot_root.txt"), $(cat "$WORK/out_cr_header_cwd_in.txt"), $(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
 else
   echo "  FAIL: the initialiser order diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_init_rank.log" "$WORK/cr_init_rank_root.log" 2>/dev/null
@@ -1635,6 +1640,13 @@ mutate_compiler_source "the declarations pass looks an import up again" \
   "$LOADER_SRC" \
   '          @import_files[mod_path] = clean_res unless @import_files.has_key?(mod_path)' \
   '          nil' \
+  -- check_init_rank
+# A search root written `./lib` names its files as written (compile_init_dot_root): cleaned to `lib`, the file lib/pkg/z that
+# lib/w imports as `pkg/z` and lib/pkg/y as `z` has one name, y's edge to it orders z before y, and z runs first.
+mutate_compiler_source "a search root is named as cleaned, not as written" \
+  "$LOADER_SRC" \
+  '          written << part' \
+  '          written << path' \
   -- check_init_rank
 # An entry's header names its root from the entry's path made absolute too (compile_header_cwd): `app/main.iyi` run from
 # `src` ends with no `/app/main.iyi` as written.

@@ -6527,20 +6527,18 @@ pub class MainVisitor < TypeNodeHost
     # writes): a read before the block's own write sees the entry type joined with what the block leaves, in a def
     # that yields once as in one that yields in a loop. A block that leaves a captured name with another type is
     # revisited too.
-    revisit = @block_may_repeat
-    unless revisit
-      if ctx = callee_context_vars
-        ctx.each do |name, _|
-          next if blk.args.any? { |arg| arg.name == name }
-          # The type the block started with: a `next` already merged its flow into the writer's.
-          next unless entry = block_entry[name]?
-          if after = @vars[name]?
+    revisit = false
+    if ctx = callee_context_vars
+      ctx.each do |name, _|
+        next if blk.args.any? { |arg| arg.name == name }
+        # The type the block started with: a `next` already merged its flow into the writer's.
+        next unless entry = block_entry[name]?
+        if after = @vars[name]?
+          revisit = true unless after.subtype_of?(entry)
+        end
+        @block_next_states.each do |state|
+          if after = state[name]?
             revisit = true unless after.subtype_of?(entry)
-          end
-          @block_next_states.each do |state|
-            if after = state[name]?
-              revisit = true unless after.subtype_of?(entry)
-            end
           end
         end
       end

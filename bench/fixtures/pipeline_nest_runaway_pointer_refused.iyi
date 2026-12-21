@@ -1,0 +1,10 @@
+# A recursion whose argument is a pointer to the last one: hosted stops it at the nesting bound of 300 ("generic type too
+# nested: Pointer(...)" from Pointer#instantiate), and so does the port, in the time of 300 calls, not of its 1024-deep bound.
+@[Unsafe("the pointers are made and never read")]
+module pipeline_nest_runaway_pointer_refused
+
+def f(x)
+  f(pointerof(x))
+end
+
+f(1)

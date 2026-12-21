@@ -52,7 +52,7 @@ import compiler/ir/inst::{CallAux, CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer}
+import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer, lower_never_made_operand}
 import compiler/lower/locals::{LocalOrder, reset_nil_slot, reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar, MarkEvent, MarkRecord, MarkStep, MarkWindow}
@@ -61,7 +61,7 @@ import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
-import compiler/lower/helpers::{block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
+import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
 import compiler/lower/const::{fun_const_mark, replay_folded_read, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
@@ -190,17 +190,6 @@ def never_made_call?(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Bool
     return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }
   end
   false
-end
-
-def lower_never_made_operand(low : Lowerer, operand : ASTNode) : Bool
-  wants = low.needs_value
-  low.needs_value = true
-  visit_node(low, operand)
-  low.needs_value = wants
-  return false unless block_ended?(low) || low.analysed.type_of?(operand).is_a?(NoReturnType)
-  low.builder.unreachable unless block_ended?(low)
-  low.last = llvm_nil(low)
-  true
 end
 
 # Hosted cleanup_transformer.cr:700-718 retains only the operands evaluated
@@ -381,14 +370,14 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     if single_dispatch && !recv_type.is_a?(VirtualType)
       recv_type = checked_dispatch_receiver(low, node, recv_type, single_dispatch.as(DispatchTarget).definition)
     end
-    if recv_type.is_a?(GenericClassInstanceMetaclassType) && (bare = bare_generic_path_new(low, node))
+    if recv_type.is_a?(GenericClassInstanceMetaclassType) && (bare = bare_generic_path_call(low, node))
       # A `new` called on the bare generic class's path (`Cell.new(6)`), its instance inferred by typing: the path is
       # the plain metaclass `Cell(T).class`, which hosted passed_as_self? never passes (codegen/types.cr:6-19), so no
       # self is passed and the path is not evaluated; the def is named after the bare class (`*Cell(T)::new<Int32>`).
       # A generated `new` allocates the inferred instance, as a receiverless one there does (below). A `self.new` the
       # class writes is typed on the bare class, so its body's self is the plain metaclass too, and a receiverless call
       # in it (`pick(v)`) passes no self either.
-      if written_generic_new?(low, bare.as(ModuleType).metaclass.as(MetaclassType), node)
+      if written_generic_def?(low, bare.as(ModuleType).metaclass.as(MetaclassType), node)
         class_owner = bare
       else
         class_owner = recv_type.as(MetaclassType).instance_type
@@ -454,7 +443,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
         # (the caller's owner is the plain metaclass), names the def after the bare class and allocates the instance.
         # With none recorded the owner cannot be guessed.
         inferred = false
-        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)
+        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)
           recorded = low.analysed.call_receiver?(node)
           if recorded.is_a?(GenericClassInstanceMetaclassType)
             class_owner = recorded.as(MetaclassType).instance_type
@@ -731,16 +720,21 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     pending_visit_node("previous_def dispatched over #{runtime_type.full_name}")
   end
   # `x.crystal_type_id` / `x.class` on a nilable whose not-nil type is a generic class or a union
-  # (`pb(i).as?(GB)`, 2274-co-v2d): hosted answers the static id of the not-nil type for every non-nil
-  # value (type_id.cr NilableType), which no arm of this dispatch over the including types matches; the
-  # header-id reading that would match prints different ids than hosted's. Refuse by name.
+  # (`pb(i).as?(GB)`, 2274-co-v2d): a hosted defect with undefined behaviour. Hosted answers the static id of the not-nil
+  # type for every non-nil value (type_id.cr NilableType), no arm of its dispatch over the including types matches it, and
+  # the dispatch ends in `unreachable`: what runs next is the -O0 block layout of hosted's LLVM (the output is garbage, or a
+  # crash), not a result the port can reproduce. The header-id reading that would match prints other ids. Refuse by name.
   if (node.name == "class" || node.name == "crystal_type_id") && runtime_type.is_a?(NilableType)
     inner = TypeIndirection.remove_indirection(runtime_type.as(NilableType).not_nil_type)
     if inner.is_a?(GenericClassType) || inner.is_a?(UnionType)
-      raise "not ported: #{node.name} on #{runtime_type.full_name}, whose not-nil type is a generic class or union (hosted codegen/type_id.cr NilableType answers its static id; the port's dispatch over its including types diverges, 2274-co-v2d)"
+      raise "not ported: #{node.name} on #{runtime_type.full_name}, whose not-nil type is a generic class or union (hosted defect, undefined behaviour there: codegen/type_id.cr NilableType answers the static id of the generic class, which no dispatch arm matches, and the dispatch ends in unreachable; 2274-co-v2d)"
     end
   end
-  arguments = call_args(low, node)
+  # The written arguments, evaluated once for every arm (hosted codegen_dispatch's `%argN`). An arm's magic defaults
+  # follow them and are the arm's own (hosted prepare_call_args appends them per target def), so they are not here:
+  # the call's arguments are the first arm's, which ends in that arm's.
+  expanded = call_args(low, node)
+  arguments = expanded[0, expanded.size - (targets[0].magic || [] of ASTNode).size]
   receiver_dynamic = runtime_type.is_a?(UnionType) || runtime_type.is_a?(VirtualType)
   arg_types = [] of Type
   arguments.each do |arg|
@@ -774,10 +768,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         pending_visit_node("a dispatched primitive def #{arm.definition.name} on #{arm.receiver.full_name} requires AST operands")
       end
     end
-    if node.block && arm.definition.uses_block_arg?
-      pending_visit_node("a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)")
-    end
-    if arguments.size != arm.definition.args.size || !arm.definition.splat_index.nil?
+    if arguments.size + (arm.magic || [] of ASTNode).size != arm.definition.args.size || !arm.definition.splat_index.nil?
       pending_visit_node("a dispatched call with default arguments or a splat")
     end
   end
@@ -945,6 +936,15 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       arm_values << passed
       i += 1
     end
+    if magic = arm.magic
+      magic.each do |literal|
+        low.needs_value = true
+        visit_node(low, literal)
+        value = low.last
+        raise "BUG: a dispatched arm's magic default left no value" if value.nil?
+        arm_values << value.as(Value)
+      end
+    end
     low.needs_value = phi_wants
     # Hosted codegen_dispatch types the arm's call as the arm def's type, merged with the block's `break` type when
     # it has one (call.cr:510-514); the semantic call_result is that merge.
@@ -965,7 +965,22 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       # Hosted codegen_dispatch (call.cr:452-517) re-issues the call with its block for each arm: the arm's def
       # inlines with the block (codegen_call_with_block), and the arm's value joins the phi as the arm call's type.
       self_type = passed_self.nil? ? nil : arm.receiver
-      codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, address)
+      if (literal = block.fun_literal) && arm.definition.uses_block_arg?
+        # Hosted codegen_dispatch re-issues the call, and visit(Call) takes codegen_call_with_block_as_fun_literal for an arm whose
+        # def names its block: the literal is made again for each such arm (`~proc2...`), and passed last.
+        low.needs_value = true
+        visit_node(low, literal)
+        low.needs_value = phi_wants
+        unless block_ended?(low)
+          literal_value = low.last
+          raise "BUG: captured block literal produced no value" if literal_value.nil?
+          arm_values << literal_value.as(Value)
+          func = target_def_fun(low, arm.definition, self_type, params, arm_ret, arm_class_owner)
+          emit_def_call(low, node, arm.definition, func, passed_self, arm_values, arm_ret)
+        end
+      else
+        codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, address)
+      end
     else
       self_type = passed_self.nil? ? nil : arm.receiver
       emit_single_call(low, node, arm.definition, arm_ret, self_type, passed_self, arm_class_owner, params, arm_values, address)
@@ -1139,26 +1154,28 @@ pub def implicit_self_value(low : Lowerer) : Value
   sv.as(LowerVar).pointer
 end
 
-# The bare generic class a `new` is called on through its path (`Cell.new(6)`, where `Cell` is the plain metaclass
-# `Cell(T).class`) when typing inferred the instance from the arguments, or nil for any other receiver.
-def bare_generic_path_new(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type?
+# The bare generic class a class method is called on through its path (`Cell.new(6)`, `Box.pair(1, 2)`, where `Cell` is
+# the plain metaclass `Cell(T).class`) when typing inferred the instance from the arguments, or nil for any other
+# receiver.
+def bare_generic_path_call(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type?
   obj = node.obj
-  return nil unless node.name == "new" && obj.is_a?(Path)
+  return nil unless obj.is_a?(Path)
   t = low.analysed.type_of?(obj.as(ASTNode))
   return nil unless t.is_a?(MetaclassType) && !t.is_a?(GenericClassInstanceMetaclassType)
   instance = t.as(MetaclassType).instance_type
   instance.is_a?(GenericClassType) ? instance : nil
 end
 
-# Whether the call's target is a `self.new` the generic class writes itself: one of its plain metaclass's own defs, and
-# not a generated one. A generated `new`, or one inherited from a superclass (`Hold(T) < Base`), is the typing gap.
+# Whether the call's target is a class method the generic class writes itself (a `self.new`, a `self.pair`): one of its
+# plain metaclass's own defs, and not a generated one. A generated `new`, or one inherited from a superclass
+# (`Hold(T) < Base`), is the typing gap.
 # Typing calls an instantiated copy of the def, which keeps the written def's location.
-def written_generic_new?(low : Lowerer, meta : MetaclassType, node : Compiler::Syntax::Ast::Call) : Bool
+def written_generic_def?(low : Lowerer, meta : MetaclassType, node : Compiler::Syntax::Ast::Call) : Bool
   target = low.analysed.target_def?(node)
   return false if target.nil?
   at = target.as(Def).location
   return false if at.nil?
-  own = meta.defs["new"]?
+  own = meta.defs[node.name]?
   return false if own.nil?
   own.each do |d|
     if dl = d.location
@@ -1204,7 +1221,7 @@ def checked_metaclass_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call
   # (hosted new.cr fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that
   # instance as the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
   # A `self.new` the class writes (`Mutex.new { ... }`, forall U) is an ordinary class method of the plain metaclass.
-  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner, node)
+  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, owner, node)
     pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
   end
   # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
@@ -1948,9 +1965,12 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     check_lib_aggregate(ret, "result")
     fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)
     import_from = lib_import_library(low, node)
-    func = low.module.get_function?(real)
+    # Hosted External#mangled_name (semantic/ast.cr, codegen/fun.cr target_def_fun): a fun named `__crystal_main` or
+    # `__iyi_main` is the program's own top-level code, whichever prelude's name the lib spelled.
+    callee = real == "__crystal_main" || real == "__iyi_main" ? abi_name(low, "main") : real
+    func = low.module.get_function?(callee)
     if func.nil?
-      made = low.module.add_function(real, fn_type, CallConv::C)
+      made = low.module.add_function(callee, fn_type, CallConv::C)
       made.import_library = import_from
       func = made
     else

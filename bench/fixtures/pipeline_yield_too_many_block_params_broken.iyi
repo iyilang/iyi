@@ -1,0 +1,7 @@
+# Broken: `yield 1` gives the block one value and it names two parameters. Hosted refuses it whether or not `b` is read
+# (bindings.cr: a block takes no more parameters than its yield gives it); the port accepted it when `b` was not read.
+def one(&block : Int32 -> Int32) : Int32
+  yield 1
+end
+
+puts one { |a, b| a }

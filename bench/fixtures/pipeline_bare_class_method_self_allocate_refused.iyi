@@ -1,0 +1,9 @@
+# The same through `self.allocate`.
+class Box(T)
+  def self.of(v : T)
+    b = self.allocate
+    b
+  end
+end
+
+puts typeof(Box.of(1))

@@ -1,0 +1,13 @@
+# A def written in a block is a declaration inside an expression: hosted refuses it when it declares, `can't declare
+# def dynamically`, whether or not the block ever runs.
+def run_once(&)
+  yield
+end
+
+run_once do
+  def inner
+    1
+  end
+end
+
+puts 1

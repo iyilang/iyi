@@ -1,8 +1,8 @@
 module compiler/types/lookup
 
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
-import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, SemanticProgram, Type, TypeParameterType}
-import compiler/semantic/top_level::{iyi_not_exported}
+import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
+import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported}
 import compiler/types/types::{NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
@@ -330,11 +330,33 @@ pub class TypeLookup
     TypeQueries.virtual_type(scope)
   end
 
+  # `can_be_stored?` for the type a type argument's node names. Hosted stores `alias A = Class.class` as a type
+  # argument although it refuses `Class` and `Class.class` written out: the alias's type is not the class type itself.
+  def type_arg_stored?(scope : ModuleType, node : ASTNode, type : Type) : Bool
+    if type.is_a?(MetaclassType) && node.is_a?(Path)
+      found = find_path(instance_scope(scope), node.as(Path), false)
+      if found && found.as(Type).is_a?(AliasType) && found.as(Type).as(AliasType).value.is_a?(Metaclass)
+        return true
+      end
+    end
+    can_be_stored?(type)
+  end
+
   # Whether a type may be written in a union or a type argument (hosted
-  # `Type#can_be_stored?`): an unbound generic may not.
+  # `Type#can_be_stored?`): an unbound generic may not, nor the abstract roots the program marks
+  # (program.cr 1492-1571: Object, Reference, Value, Number, Int, Float, Struct, Enum and Class).
   def can_be_stored?(type : Type) : Bool
     if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
       return false
+    end
+    if type.is_a?(AliasType)
+      aliased = type.as(AliasType).aliased_type
+      return can_be_stored?(aliased.as(Type)) unless aliased.nil?
+      return true
+    end
+    return false if abstract_root_type?(program, type)
+    if type.is_a?(MetaclassType)
+      return false if type.object_id == program.types["Class"].object_id
     end
     true
   end
@@ -547,6 +569,10 @@ pub class TypeLookup
 
   # The unbound generic as hosted prints it: `Box(T)`.
   def generic_text(base : Type) : String
-    "#{base.full_name}(#{generic_type_vars(base).join(", ")})"
+    vars = generic_type_vars(base)
+    splat = base.is_a?(GenericClassType) ? base.as(GenericClassType).splat_index : base.as(GenericModuleType).splat_index
+    parts = [] of String
+    vars.each_with_index { |name, i| parts << (splat == i ? "*#{name}" : name) }
+    "#{base.full_name}(#{parts.join(", ")})"
   end
 end

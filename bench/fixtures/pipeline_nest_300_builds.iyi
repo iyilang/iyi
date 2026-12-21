@@ -1,0 +1,13 @@
+# A tuple type nested exactly 300 deep is not too nested: hosted builds this chain, each def one tuple deeper than the
+# last (the tuple in n_299 is the 300th), and so does the port. One more def would be refused ("tuple type too nested").
+{% for i in (0...300) %}
+def n_{{i}}(x)
+  n_{{i + 1}}({x})
+end
+{% end %}
+
+def n_300(x)
+  7
+end
+
+puts n_0(1)

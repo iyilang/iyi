@@ -1,0 +1,57 @@
+# A def with a free variable that fails with numeric autocast on is tried again with each positional argument
+# restricted first, the ones before it after the rest (hosted Type#lookup_matches_without_parents), and a bare free
+# name takes a later argument that is a cast of the type it is bound to: `Math.gcd(4, wide * 2)` is an Int64,
+# `Math.gcd(4, 6_i64)` an Int32 (the literal fits), `Math.max(2, 2.5)` a Float64.
+import std/int
+import std/float
+import std/math::{Math}
+
+def nta_pair(a : T, b : T) forall T
+  a
+end
+
+def nta_triple(a : T, b : T, c : T) forall T
+  a
+end
+
+def nta_maybe(a : T, b : T?) forall T
+  a
+end
+
+def nta_either(a : T, b : T | String) forall T
+  a
+end
+
+wide = -5_i64
+small = 12_i8
+byte = 255_u8
+count = 4
+
+puts "#{Math.gcd(4, wide * 2)} #{typeof(Math.gcd(4, wide * 2))}"
+puts "#{Math.gcd(4, 6_i64)} #{typeof(Math.gcd(4, 6_i64))}"
+puts "#{Math.gcd(6_i64, 4)} #{typeof(Math.gcd(6_i64, 4))}"
+puts "#{Math.gcd(count, 18_i64)} #{typeof(Math.gcd(count, 18_i64))}"
+puts "#{Math.gcd(18_i64, count)} #{typeof(Math.gcd(18_i64, count))}"
+puts "#{Math.lcm(count, wide)} #{typeof(Math.lcm(count, wide))}"
+puts "#{Math.max(2, 2.5)} #{typeof(Math.max(2, 2.5))}"
+puts "#{Math.max(count, 0.5)} #{typeof(Math.max(count, 0.5))}"
+puts "#{Math.min(byte, 300)} #{typeof(Math.min(byte, 300))}"
+puts typeof(nta_pair(small, count))
+puts typeof(nta_pair(count, small))
+puts typeof(nta_pair(count, wide))
+puts typeof(nta_pair(wide, count))
+puts typeof(nta_pair(1, 2_i64))
+puts typeof(nta_pair(1_i64, 2))
+puts typeof(nta_pair(1, 2.5))
+puts typeof(nta_pair(1_f32, 2))
+puts typeof(nta_pair(1_u64, 2))
+puts typeof(nta_pair(byte, 300))
+puts typeof(nta_pair(small, -128))
+puts typeof(nta_pair(a: 1, b: 2_i64))
+puts typeof(nta_pair(b: 1_i64, a: 2))
+puts typeof(nta_triple(1, 2_i64, 3_i8))
+puts typeof(nta_triple(1_i8, 2_i64, 3))
+puts typeof(nta_maybe(1, 2_i64))
+puts typeof(nta_maybe(1_i64, 2))
+puts typeof(nta_either(1, 2_i64))
+puts typeof(nta_either(1_i64, 2))

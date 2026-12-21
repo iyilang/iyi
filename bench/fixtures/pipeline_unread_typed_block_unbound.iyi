@@ -1,0 +1,35 @@
+# A block with a parameter past the inputs of its block parameter's restriction (`{ |a, b| ... }` for `Int32 -> Int32`):
+# `one` never calls the block, so hosted binds no value to `b` and what reads it is left untyped (call.cr 1320-1325),
+# never refused. Hosted prints 6 for each. The port typed the block's other nodes and refused any read of `b`
+# ("block parameter 'b' takes no value"); before that, "read before assignment to local variable 'b'".
+def one(x = 6, &block : Int32 -> Int32) : Int32
+  x
+end
+
+def none(x = 6, &block : -> Int32) : Int32
+  x
+end
+
+def two(x = 6, &block : Int32, Int32 -> Int32) : Int32
+  x
+end
+
+y = 0
+puts one { |a, b| b }
+puts one { |a, b| b.foo }
+puts one { |a, b| a + 1 }
+puts one { |a, b| b + 1 }
+puts one { |a, b| puts b; 1 }
+puts one { |a, b| if a > 0
+  b
+else
+  1
+end }
+puts one { |a, b| next b }
+puts one { |a, b| y = b; 1 }
+puts one { |a, b| [b]; 1 }
+puts one { |a, b, c| c }
+puts one { |a, b| b = 3; b }
+puts none { |a| a }
+puts two { |a, b, c| c }
+puts y

@@ -1,0 +1,51 @@
+# `pre_initialize` builds an object in memory the caller owns: the memory is cleared, the declared defaults of the class and
+# its superclasses run, and `initialize` is run by the caller (hosted visit_pre_initialize, codegen_primitive_pre_initialize).
+# `unsafe_construct` is `pre_initialize` and `initialize` in one.
+@[Unsafe("it builds objects in raw memory it allocates itself")]
+module pipeline_pre_initialize
+
+import std/reference_storage::{ReferenceStorage}
+
+class Node
+  getter id : Int64
+  getter tag : UInt8 = 5_u8
+  getter active : Bool = true
+  getter label : String = "unset"
+
+  def initialize(@id : Int64)
+  end
+end
+
+class Leaf < Node
+  getter depth : Int32 = 3
+  getter name : String = "leaf"
+end
+
+raw = Pointer(UInt8).malloc(256_u64)
+# Memory that is not zero, so a field no default sets is read as the clearing left it.
+filled = 0
+while filled < 256
+  raw[filled] = 170_u8
+  filled += 1
+end
+node = Node.pre_initialize(raw + 8_i64)
+puts node.tag
+puts node.active
+puts node.label
+puts node.id
+node.initialize(1001_i64)
+puts node.id
+puts node.label
+
+leaf = Leaf.pre_initialize(raw + 64_i64)
+puts leaf.depth
+puts leaf.name
+puts leaf.tag
+puts leaf.id
+
+built = Node.unsafe_construct(raw + 128_i64, 77_i64)
+puts built.id
+puts built.active
+leaf2 = Leaf.unsafe_construct(raw + 192_i64, 5_i64)
+puts leaf2.id
+puts leaf2.depth

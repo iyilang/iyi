@@ -5,6 +5,7 @@ import compiler/command/test_runner::{TestRunner}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/loader::{Loader, IyiPath}
 import compiler/ir/opt/pipeline::{OptTier}
+import compiler/macros/runner::{MacroRunBuild}
 import compiler/platform/target::{Target}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/file
@@ -216,6 +217,8 @@ pub class CommandExecutor
     # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
     config.release = opts.optimization_mode == "3" && opts.single_module
     config.flags = opts.flags
+    # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
+    config.macro_run = MacroRunBuild.cli(executable, opts.flags)
     compiler = Compiler.new(config, loader)
     previous = File.info?(output)
     compiler.compile(opts.filenames[0])

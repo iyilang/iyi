@@ -1,0 +1,15 @@
+# The same for a variable written only in the body of a loop of its initialize, which may run no time.
+class K
+  def initialize(n : Int32)
+    while n < 0
+      @v = "s"
+      n += 1
+    end
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new(1).v.inspect

@@ -558,7 +558,8 @@ else
 fi
 
 # A write to a declared local that only a macro expanded while typing makes, after a read: hosted types the read with
-# every value written to the local; the port meets the write too late to type the read again, and refuses by name.
+# every value written to the local; the port meets the write too late to type the read again, so this driver, which
+# types once, refuses by name (the compiler types the program again, pipeline_declared_macro_write).
 DECLARED_MACRO_REFUSAL="local 'c' is read as Int32 before a write the port met only while typing widens it to (Int32 | String) (hosted types the reads its declaration reaches with every value written to it), not ported"
 "$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_declared_macro_write.iyi" --expr > "$WORK/declared_macro.out" 2>&1
 declared_macro_err=$(grep "iyi: panic:" "$WORK/declared_macro.out" | head -1 | sed 's/.*iyi: panic: //')
@@ -568,21 +569,6 @@ else
   echo "  bench/fixtures/sem_local_declared_macro_write.iyi: NOT REFUSED BY NAME: ${declared_macro_err:-accepted}"
   status=1
 fi
-
-# 35 locals each widened by the next one's write need more passes than the port types, and are refused by name.
-DECLARED_UNSETTLED_REFUSAL="the types of the locals declared from here did not settle after 32 passes"
-for named in "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
-  named_fixture=${named%%:*}
-  named_reason=${named#*:}
-  "$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/$named_fixture.iyi" --expr > "$WORK/$named_fixture.out" 2>&1
-  named_err=$(grep "iyi: panic:" "$WORK/$named_fixture.out" | head -1 | sed 's/.*iyi: panic: //')
-  if [ "$named_err" = "$named_reason" ]; then
-    echo "  bench/fixtures/$named_fixture.iyi: refused by name ($named_err)"
-  else
-    echo "  bench/fixtures/$named_fixture.iyi: NOT REFUSED BY NAME: ${named_err:-accepted}"
-    status=1
-  fi
-done
 
 # Each level of sem_expr_declared_chain declares a local its block writes and calls the next level, inside the block
 # or with a block of its own, which yields, reads a local of its writer, writes the widening local or reads it, or
@@ -1007,8 +993,8 @@ check_case_in_dead_diverge() {
   return 0
 }
 
-# A superclass's `macro inherited` is not expanded by the port: the class that inherits it
-# is refused by name, never checked as if the hook wrote nothing (hosted accepts it).
+# A superclass's `macro inherited` is expanded by the port (hosted run_hooks): the def it writes implements the
+# abstract one, so the class that inherits it is accepted as hosted accepts it, not checked as if the hook wrote nothing.
 cat > "$WORK/abstract_def_inherited.iyi" <<'ABSTRACT_DEF_INHERITED'
 abstract class Base
   abstract def f : Int32
@@ -1023,13 +1009,13 @@ end
 class Leaf < Base
 end
 ABSTRACT_DEF_INHERITED
-check_inherited_refused_diverge() {
+check_inherited_hook_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-inherited$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
     return 0
   fi
-  if ! "$WORK/mut-inherited$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -qF "the 'inherited' hook of Base (hosted top_level_visitor.cr run_hooks) is not ported yet"; then
-    echo "decisive: the mutant does not refuse the inherited hook by name"
+  if "$WORK/mut-inherited$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -q "iyi: panic:"; then
+    echo "decisive: the mutant refuses a class whose inherited hook writes the abstract def"
     return 1
   fi
   return 0
@@ -1769,8 +1755,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "== Dead code the hosted cleanup skips, the reach of live code through callees, and the inherited hook"
 if "$WORK/dump_hosted$EXE" "$WORK_NATIVE/case_in_dead_transitive.iyi" --expr 2>&1 | grep -q "^ERROR:" &&
    ! "$WORK/dump_hosted$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -q "^ERROR:"; then
-  if check_case_in_transitive_diverge >/dev/null && check_case_in_dead_diverge >/dev/null && check_inherited_refused_diverge >/dev/null; then
-    echo "  the transitive g(Char) is refused, lower_case_exhaustive_dead is accepted, and the inherited hook is refused by name"
+  if check_case_in_transitive_diverge >/dev/null && check_case_in_dead_diverge >/dev/null && check_inherited_hook_diverge >/dev/null; then
+    echo "  the transitive g(Char) is refused, lower_case_exhaustive_dead is accepted, and the inherited hook's def is read"
   else
     echo "  FAIL: the unmutated driver misses the transitive case, refuses lower_case_exhaustive_dead, or checks the inherited hook's class"
     status=1
@@ -1879,10 +1865,10 @@ prove_mutation "a question method on the implicit object is not made a call on t
   -- check_case_in_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "the inherited hook is not refused" "$SEM" \
-  "      if hook_holder.is_a?(ModuleType) && hook_holder.as(ModuleType).macros[\"inherited\"]?" \
-  "      if false" \
-  -- check_inherited_refused_diverge || status=1
+prove_mutation "the inherited hook is not expanded" "$SEM" \
+  "      inherited_nodes = run_inherited_hooks(inherited_from, node, type)" \
+  "      inherited_nodes = [] of ASTNode" \
+  -- check_inherited_hook_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "only a literal condition leaves a branch unwalked" "$SEM_MAIN" \
@@ -2211,8 +2197,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # given, whose flow widens: when the clone is typed again in place, the instance holds only for the entry of that block
 # (sem_expr_declared_forward: every level's call and yield are (Int32 | String), as hosted's).
 prove_mutation "a forwarding block's instance holds whatever the block its yields run reads" "$SEM_MAIN" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil)" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, nil)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2256,10 +2242,12 @@ prove_mutation "a pass thrown away takes back the writes of an instance it keeps
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "declarations still widening after 32 passes are accepted" "$SEM_MAIN" \
-  "          refuse(widened.node, \"the types of the locals declared from here did not settle after 32 passes\")" \
-  "          nil" \
-  -- check_err_text_diverge sem_local_declared_unsettled.iyi "$DECLARED_UNSETTLED_REFUSAL" || status=1
+# sem_expr_declared_unsettled: 35 declared locals each widened by the next one's write, a pass per link of the chain;
+# the passes a list may settle in grow with the locals it declares (the typed trees equal hosted's, section 3).
+prove_mutation "a list settles in 32 passes whatever the locals it declares" "$SEM_MAIN" \
+  "    @declared_settle_limit[node] = SETTLE_PASSES + declared" \
+  "    @declared_settle_limit[node] = SETTLE_PASSES" \
+  -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

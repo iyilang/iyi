@@ -1,0 +1,16 @@
+macro assign_parts(a, b, *rest)
+  puts({{ a.target.stringify }})
+  puts({{ a.value.stringify }})
+  puts({{ a.class_name }})
+  puts({{ b.target.stringify }})
+  puts({{ b.value.stringify }})
+  {% for item in rest %}
+    {% if item.is_a?(Assign) %}
+      puts({{ item.target.id.stringify }})
+    {% else %}
+      puts({{ item.id.stringify }})
+    {% end %}
+  {% end %}
+end
+
+assign_parts first = 1 + 2, @second = "s", plain, with_default = 3, other

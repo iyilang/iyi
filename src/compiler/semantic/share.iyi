@@ -1,16 +1,20 @@
 module compiler/semantic/share
 
-import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, Expressions, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, OpAssign, PointerOf, StringBuilder}
+import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, OpAssign, PointerOf}
+import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/syntax/visitor::{Visitor}
-import compiler/syntax/lexer::{Lexer}
+import compiler/macros/engine::{MacroEngine}
+import compiler/macros/interpreter::{MacroFailure}
+import compiler/semantic/inline_macros::{probe_inline_macro}
+import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/top_level::{AliasType, ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, Type, TypeDefType, TypeParameterType, UnionType, VoidType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 
 # A nil answer means no witness was found, not that the type is Share. This
-# subset does not expand macros per type, scan typed-instance fallbacks, track
-# artifact provenance, or add the declaring-module suffix to a reason. Where it
-# skipped what hosted Share.reason reads, `proof` says so: a spawn's placement
-# rests on a nil answer only when nothing was skipped.
+# subset does not scan the typed instances hosted falls back to for macro code that does
+# not expand on the type alone, track artifact provenance, or add the declaring-module
+# suffix to a reason. Where it skipped what hosted Share.reason reads, `proof` says so:
+# a spawn's placement rests on a nil answer only when nothing was skipped.
 pub class ShareProof
   getter reason : String?
   getter uncertain : String?
@@ -23,13 +27,13 @@ pub class ShareFacts
   @mutations : Hash(UInt64, Hash(String, String))
   @unexpanded : Hash(UInt64, String)
 
-  def initialize
+  def initialize(@visitor : MainVisitor)
     @mutations = Hash(UInt64, Hash(String, String)).new
     @unexpanded = Hash(UInt64, String).new
   end
 
   # Hosted Iyi::Share.reason, with what this subset could not read: the witness, or nil with the first
-  # type whose answer is not exact (macro code in a def that hosted expands on the type, a type kind
+  # type whose answer is not exact (macro code that did not expand on the type alone, a type kind
   # without a rule here).
   def proof(type : Type) : ShareProof
     walk = ShareWitness.new(self)
@@ -37,7 +41,7 @@ pub class ShareFacts
     ShareProof.new(reason, reason ? nil : walk.uncertain)
   end
 
-  # The def of *type* or an ancestor whose macro code the mutation scan skipped, as words; nil when none.
+  # The def of *type* or an ancestor whose macro code did not expand on the type alone, as words; nil when none.
   def unexpanded(type : Type) : String?
     mutations(type)
     @unexpanded[type.object_id]?
@@ -55,14 +59,6 @@ pub class ShareFacts
 
     owners = [] of Type
     collect_owners(type, owners, Set(UInt64).new)
-    macro_names = Set(String).new
-    type.program.macros.each { |name, _| macro_names.add(name) }
-    owners.each do |owner|
-      if module_owner = definition_owner(owner)
-        module_owner.macros.each { |name, _| macro_names.add(name) }
-      end
-    end
-
     found = Hash(String, String).new
     owners.each do |owner|
       if module_owner = definition_owner(owner)
@@ -73,10 +69,21 @@ pub class ShareFacts
               found[field] = "given a setter `#{name}`" unless found.has_key?(field)
             end
             next if name == "initialize"
-            scanner = MutationScanner.new(type, macro_names, definition.args.all? { |arg| arg.external_name == arg.name })
+            scanner = MutationScanner.new(type, module_owner, definition, @visitor.expansions)
             definition.body.accept(scanner)
-            if scanner.unexpanded && !@unexpanded.has_key?(id)
-              @unexpanded[id] = "#{owner}##{name} holds macro code hosted expands on #{type} to find its writes"
+            # A macro that needs more than the type to expand (one reading a `forall` variable) is read in the
+            # instances the typer kept on the type, where it has expanded (hosted share.cr). A block-taking
+            # instance is kept by its call site rather than by the type, and is not read here.
+            if scanner.unexpanded
+              @visitor.typed_instances.each do |instance|
+                next unless instance.kept_by_type
+                next unless (origin = instance.definition.origin) && origin.object_id == definition.object_id
+                next unless (self_type = instance.self_type) && self_type.devirtualize.object_id == type.object_id
+                instance.definition.body.accept(scanner)
+              end
+            end
+            if scanner.unsure && !@unexpanded.has_key?(id)
+              @unexpanded[id] = "#{owner}##{name} holds macro code that does not expand on #{type} alone (#{scanner.stopped_by}), which hosted reads in the instances it typed, to find its writes"
             end
             scanner.fields.each do |field|
               found[field] = "assigned in `#{name}`" unless found.has_key?(field)
@@ -130,22 +137,32 @@ pub class ShareFacts
   end
 end
 
-# Read original def bodies only. A macro argument is not necessarily executed,
-# and a typed clone may have been expanded for a different instantiation.
+# Every instance variable a def body assigns, by any spelling, macro code included. Hosted Share's MutationScanner
+# (share.cr): the macro code of an original def body is read as what it expands to on the type asked about, not as
+# written - `@n += 1` inside `{% if true %}`, or in a macro the method calls, writes the field. A typed clone may
+# have been expanded for another instantiation, so a node's `expanded` is not read either: every site is expanded
+# again here, on the type.
 class MutationScanner < Visitor
   getter fields : Set(String)
   getter addressed : Set(String)
+  # Some macro code here did not expand on the type alone (a `forall` variable it reads, `skip_file`, a refusal of the
+  # engine) or nests past `NESTING`: hosted reads the instances the typer kept (`mutations`).
   getter unexpanded : Bool = false
+  # An expansion failed in a def with no `forall` variable to blame: the engine's refusal of what hosted expands (a
+  # macro method it does not port) is not told apart from hosted's own failure, so the answer is not exact.
+  getter unsure : Bool = false
+  # Why the first expansion that did not read stopped.
+  getter stopped_by : String? = nil
 
-  # The receiverless calls hosted's normalizer builds by name while an expansion is read: `defer` pushes and runs its
-  # cleanup (normalizer.cr 178-179), `.or_panic` raises (normalizer.cr 639).
-  NORMALIZED_CALLS = ["raise", "__iyi_defer_push", "__iyi_defer_pop_run"]
+  # A macro that keeps calling itself is the typer's to refuse; the scan stops instead (hosted share.cr NESTING).
+  NESTING = 32
 
-  # *args_spelled_alike*: every parameter of the def read has one spelling outside and inside (`def f(x)`, not
-  # `def f(inc x)`), so a parameter's `.name` is one of the def's locals (`printed_safe?`).
-  def initialize(@scope : Type, @macro_names : Set(String), @args_spelled_alike : Bool)
+  # *scope* is the type asked about, *owner* the type its def is written in (hosted's path lookup of a site), *definition*
+  # the def read.
+  def initialize(@scope : Type, @owner : ModuleType, @definition : Def, @expansions : NodeMap(ASTNode))
     @fields = Set(String).new
     @addressed = Set(String).new
+    @nesting = 0
   end
 
   def note(target : ASTNode) : Nil
@@ -174,18 +191,36 @@ class MutationScanner < Visitor
     true
   end
 
+  def visit(node : MacroIf) : Bool
+    read_site(node)
+    false
+  end
+
+  def visit(node : MacroFor) : Bool
+    read_site(node)
+    false
+  end
+
+  def visit(node : MacroExpression) : Bool
+    read_site(node)
+    false
+  end
+
+  # Hosted share.cr visit(Call): a macro the call names is read as what it expands to; any other call is read as
+  # written, its arguments and block with it.
   def visit(node : Call) : Bool
-    return false if node.expanded
+    if expanded = node.expanded
+      expanded.accept(self)
+      return false
+    end
     if node.obj.nil? && !node.super? && !node.previous_def?
-      if @macro_names.includes?(node.name)
-        @unexpanded = true
-        return false
-      end
       scope = @scope
       scope = scope.as(GenericInstanceType).generic_type if scope.is_a?(GenericInstanceType)
-      if scope.is_a?(ModuleType) && scope.as(ModuleType).lookup_call_macro?(node)
-        @unexpanded = true
-        return false
+      if scope.is_a?(ModuleType)
+        if the_macro = scope.as(ModuleType).lookup_call_macro?(node)
+          read_call(the_macro, node, scope.as(ModuleType))
+          return false
+        end
       end
     end
     true
@@ -203,350 +238,60 @@ class MutationScanner < Visitor
     false
   end
 
-  # Macro code hosted expands on the type before reading it (share.cr:317-325). This port does not expand it here;
-  # it reads the code's text (`macro_text`), and code whose text can write nothing - no assignment of any spelling,
-  # no `pointerof`, nothing that splices code in (`yield`, a `.body`, a macro) - writes no field whatever it expands
-  # to. Anything else is not known.
-  def macro_code(node : ASTNode) : Nil
-    @unexpanded = true unless write_free_text?(macro_text(node))
-  end
-
-  # *node* as written: its pieces joined as hosted joins what they expand to. `to_s` puts a newline between a macro
-  # body's pieces and around a `{% for %}` body, which would part text glued to a splice or a tag (`glued?`). A macro
-  # variable prints as the fresh name hosted gives it (`__temp_<n>`; the number is hosted's to pick), so text glued
-  # to it is glued to a word.
-  def macro_text(node : ASTNode) : String
-    sb = StringBuilder.new
-    print_macro(node, sb)
-    sb.to_s
-  end
-
-  def print_macro(node : ASTNode, sb : StringBuilder) : Nil
-    if node.is_a?(Expressions)
-      node.as(Expressions).expressions.each { |piece| print_macro(piece, sb) }
-    elsif node.is_a?(MacroLiteral)
-      sb << node.as(MacroLiteral).value
-    elsif node.is_a?(MacroExpression)
-      splice = node.as(MacroExpression)
-      sb << (splice.output ? "{{ " : "{% ")
-      splice.exp.to_s(sb)
-      sb << (splice.output ? " }}" : " %}")
-    elsif node.is_a?(MacroIf)
-      branch = node.as(MacroIf)
-      sb << "{% if "
-      branch.cond.to_s(sb)
-      sb << " %}"
-      print_macro(branch.then, sb)
-      sb << "{% else %}"
-      print_macro(branch.else, sb)
-      sb << "{% end %}"
-    elsif node.is_a?(MacroFor)
-      repeat = node.as(MacroFor)
-      sb << "{% for "
-      repeat.vars.each_with_index do |var, index|
-        sb << ", " if index > 0
-        var.to_s(sb)
-      end
-      sb << " in "
-      repeat.exp.to_s(sb)
-      sb << " %}"
-      print_macro(repeat.body, sb)
-      sb << "{% end %}"
-    elsif node.is_a?(MacroVar)
-      sb << "__temp_"
-    else
-      node.to_s(sb)
-    end
+  def stopped(why : String) : Nil
+    @unexpanded = true
+    @stopped_by = why if @stopped_by.nil?
+    @unsure = true unless (free = @definition.free_vars) && !free.empty?
     nil
   end
 
-  # Text that writes no field whatever it expands to: no assignment of any spelling (`<<=` and `>>=` included), no
-  # `pointerof`, no name of a macro it could call - written (`calls_macro?`), or made by joining pieces (`glued?`) -
-  # nothing spliced in (`yield`, a `.body`, a `{{ }}` that may print code: `spliced_from_type?`). A macro variable
-  # prints a fresh `__temp_<n>` whose number is hosted's to pick, so beside a macro whose name holds `__temp_` the
-  # text may call it.
-  def write_free_text?(text : String) : Bool
-    return false if text.includes?("pointerof") || text.includes?("macro") || text.includes?("yield") || text.includes?(".body")
-    return false if text.includes?("__temp_") && @macro_names.any? { |name| name.includes?("__temp_") }
-    chars = text.chars
-    chars.each_with_index do |char, index|
-      next unless char == '='
-      before = index > 0 ? chars[index - 1] : ' '
-      earlier = index > 1 ? chars[index - 2] : ' '
-      after = index + 1 < chars.size ? chars[index + 1] : ' '
-      next if after == '=' || after == '>' || after == '~'
-      next if before == '=' || before == '!'
-      next if (before == '<' || before == '>') && earlier != before
-      return false
+  def locals : Array(String)
+    names = [] of String
+    @definition.args.each { |arg| names << arg.name }
+    names
+  end
+
+  def file : String
+    if at = @definition.location
+      return at.filename
     end
-    return false if glued?(chars)
-    return false unless spliced_from_type?(text)
-    !calls_macro?(text, chars)
+    ""
   end
 
-  # Whether *text* may call a macro without a receiver. Hosted reads an expansion parsed and normalized
-  # (macros.cr parse_macro_source). Its parser builds such a call only from an identifier (parser.cr
-  # parse_var_or_call) and from a command literal (`` `ls` `` or `%x(ls)`: a call of `` ` ``); every other name
-  # check_valid_def_op_name lets a macro take is called on a receiver. Its normalizer builds such calls by names no
-  # text spells (`NORMALIZED_CALLS`), so beside a macro of one of those names any text may call it. An identifier is a
-  # run of `Lexer.ident_part?` chars with no such char before it (a number or a regex's options glued before it is a
-  # parse error in hosted), and the one `?` or `!` behind it may be its own (scan_ident). A `?` or `!` before a run
-  # (`!inc`, `c ?inc : 2`) is no part of it.
-  def calls_macro?(text : String, chars : Array(Char)) : Bool
-    return true if NORMALIZED_CALLS.any? { |name| @macro_names.includes?(name) }
-    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))
-    chars.each_with_index do |char, start|
-      next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))
-      word = ""
-      stop = start
-      while stop < chars.size && Lexer.ident_part?(chars[stop])
-        word = word + chars[stop].to_s
-        stop += 1
-      end
-      return true if @macro_names.includes?(word)
-      return true if stop < chars.size && (chars[stop] == '?' || chars[stop] == '!') && @macro_names.includes?(word + chars[stop].to_s)
+  def read_site(node : ASTNode) : Nil
+    if expanded = @expansions[node]?
+      expanded.accept(self)
+      return
     end
-    false
-  end
-
-  # Text glued to a splice or a tag (`bump{{ i }}`, `{% for i in 0...2 %}bump{% end %}`): its expansion joins pieces
-  # into one word, which may name a macro no word of the text spells. Pieces join across tags, which print nothing,
-  # so it is enough to look where a piece ends: a word, or a splice, right before a splice or a tag, and a splice
-  # right before a word or a `?` (a macro's name may end in `?`, not in `!`).
-  def glued?(chars : Array(Char)) : Bool
-    last = chars.size - 1
-    chars.each_with_index do |char, index|
-      next if index == last
-      following = chars[index + 1]
-      if char == '{' && (following == '{' || following == '%')
-        return true if index > 0 && Lexer.ident_part?(chars[index - 1])
-      elsif char == '}' && following == '}' && index + 2 <= last
-        after = chars[index + 2]
-        return true if Lexer.ident_part?(after) || after == '?'
-        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')
-      end
+    if @nesting >= NESTING
+      stopped("it nests more than #{NESTING} deep")
+      return
     end
-    false
+    program = @scope.program
+    result = probe_inline_macro(node, @scope.macro_scope_name, file, program.normalizer, locals, MacroBindings.of(@scope, Hash(String, Type).new), MacroBindings.facts(@scope), program.macro_path_lookup(@owner), @definition)
+    read_expansion(result)
   end
 
-  # Every `{{ }}` in *text* prints no code (`printed_safe?`): a value read off `@type`, `@def`, or a variable a
-  # `{% for %}` in *text* binds over such a read or over an integer range. The reads taken are an allow-list
-  # (`read_kind`): any other read - a default value, a restriction, an annotation, a constant - may print code the
-  # user wrote elsewhere, and so does a def or an Arg printed whole.
-  def spliced_from_type?(text : String) : Bool
-    bound = Hash(String, String).new
-    text.split("{% for ").each_with_index do |part, index|
-      next if index == 0
-      head, _, rest = part.partition(" in ")
-      iterable = rest.split("%}").first.strip
-      element = "number"
-      unless integer_range?(iterable)
-        list = expression_kind(iterable, bound) || ""
-        return false unless list.starts_with?("list:")
-        element = list[5, list.size - 5]
-      end
-      head.split(',').each_with_index do |name, position|
-        kind = position == 0 ? element : "number"
-        # One spelling bound twice over different reads: this text scan cannot tell which a `{{ }}` sees.
-        return false if bound.has_key?(name.strip) && bound[name.strip] != kind
-        bound[name.strip] = kind
-      end
+  def read_call(the_macro : Macro, node : Call, lookup : ModuleType) : Nil
+    if @nesting >= NESTING
+      stopped("it nests more than #{NESTING} deep")
+      return
     end
-    parts = text.split("{{")
-    parts.each_with_index do |part, index|
-      next if index == 0
-      exp, _, after = part.partition("}}")
-      kind = expression_kind(exp.strip, bound)
-      # Only spaces before the next `{{`: what follows is another splice.
-      follow = index == parts.size - 1 ? after : after + "{{"
-      return false unless kind && printed_safe?(kind, parts[index - 1].ends_with?('@'), follow)
+    program = @scope.program
+    engine = MacroEngine.new(program.normalizer.macro_flags)
+    result = engine.expand_or_failure(the_macro, node, program.normalizer, program.macro_path_lookup(lookup), @scope.macro_scope_name, MacroBindings.facts(@scope), locals, @definition, @definition)
+    read_expansion(result)
+  end
+
+  def read_expansion(result : ASTNode | MacroFailure) : Nil
+    if result.is_a?(MacroFailure)
+      stopped(result.message)
+      return
     end
-    true
-  end
-
-  # Whether a `{{ }}` printing a value of *kind* (`read_kind`) prints no code: no call a macro of the type could
-  # answer (share.cr macro_called). A type's name, a number and a quoted literal are no call. A variable's name is
-  # one only right behind `@` (`@{{ v.id }}`). A parameter's name is a local of the def, which hosted parses the
-  # expansion with (share.cr read_expansion), unless what follows makes it a call (`local_follow?`); `.name` is its
-  # outside spelling, a local only when every parameter spells both alike. Any other identifier - another def's
-  # parameter, a name whose case changed - may be a macro's name. A list prints its elements between `[` and `]`.
-  def printed_safe?(kind : String, behind_at : Bool, follow : String) : Bool
-    return printed_safe?(kind[5, kind.size - 5], false, "]") if kind.starts_with?("list:")
-    case kind
-    when "type", "typename", "number", "quoted"
-      true
-    when "var", "varname"
-      behind_at
-    when "local"
-      local_follow?(follow)
-    when "extlocal"
-      @args_spelled_alike && local_follow?(follow)
-    else
-      kind.starts_with?("q:")
-    end
-  end
-
-  # What may follow a local and leave it a variable: the end, a newline, `;`, `.`, `,`, a closing bracket or an
-  # operator. A block (`{`, `do`, `&.`) makes it a call (parser.cr parse_var_or_call).
-  def local_follow?(follow : String) : Bool
-    rest = follow.lstrip(" \t")
-    rest.empty? || "\n;.,)]}+-=<>".includes?(rest[0, 1])
-  end
-
-  # The kind *exp* gives when it is `@type`, `@def` or a *bound* variable followed by reads (`.read`, `.read(...)`;
-  # an index prints as `.[](n)`, a receiver called with arguments as `(...)`) each of which `read_kind` takes; nil
-  # for anything else.
-  def expression_kind(exp : String, bound : Hash(String, String)) : String?
-    chars = exp.chars
-    index = 0
-    kind = nil
-    if chars.size > 0 && chars[0] == '('
-      index = past_brackets(chars, 0)
-      kind = expression_kind(exp[1, index - 2], bound)
-    else
-      root = ""
-      while index < chars.size && (chars[index] == '@' || chars[index].ascii_alphanumeric? || chars[index] == '_')
-        root = root + chars[index].to_s
-        index += 1
-      end
-      kind = root == "@type" ? "type" : root == "@def" ? "owndef" : bound[root]?
-    end
-    while kind && index < chars.size && chars[index] == '.'
-      index += 1
-      name = ""
-      if index + 1 < chars.size && chars[index] == '[' && chars[index + 1] == ']'
-        name = "[]"
-        index += 2
-      end
-      while index < chars.size && (chars[index].ascii_alphanumeric? || chars[index] == '_' || chars[index] == '?')
-        name = name + chars[index].to_s
-        index += 1
-      end
-      index = past_brackets(chars, index) if index < chars.size && chars[index] == '('
-      kind = read_kind(kind, name)
-    end
-    index == chars.size ? kind : nil
-  end
-
-  # The index just past the parenthesized arguments opening at *start*; past the end when they never close (a `}}`
-  # inside them cut the splice short), so the read chain does not end where *exp* does.
-  def past_brackets(chars : Array(Char), start : Int32) : Int32
-    depth = 0
-    index = start
-    while index < chars.size
-      char = chars[index]
-      depth += 1 if char == '(' || char == '['
-      depth -= 1 if char == ')' || char == ']'
-      index += 1
-      return index if depth == 0
-    end
-    chars.size + 1
-  end
-
-  # What hosted's macro method *name* (macros/methods.cr) gives on a value of *kind*: "type" (a TypeNode), "var" (a
-  # MetaVar), "owndef" (`@def`) or "def" (another), "ownarg" (an Arg of `@def`) or "arg", a name - "typename" (a
-  # type's or constant's, capitalised), "varname" (a variable's, bare), "local" (an Arg of `@def`'s inside
-  # spelling), "extlocal" (its outside spelling), "ident" (any other identifier), "defname" (a def's, which may be
-  # `x=`) -, "q:<kind>" (a string or symbol literal holding that), "quoted" (one of any text), "number" (a number
-  # or boolean), or "list:<kind>". A read not listed - `default_value`, `restriction`, `annotation(s)`, `constant`,
-  # `body`, `return_type` and every other - is nil: it may give code.
-  def read_kind(kind : String, name : String) : String?
-    if kind.starts_with?("list:")
-      return kind[5, kind.size - 5] if name == "[]" || name == "first" || name == "last"
-      return name == "size" ? "number" : nil
-    end
-    return "number" if name == "size"
-    return "q:typename" if name == "class_name"
-    if name == "stringify" || name == "symbolize"
-      return kind == "quoted" || code_kind?(kind) ? "quoted" : "q:#{kind}"
-    end
-    if name == "downcase" || name == "upcase" || name == "capitalize" || name == "camelcase" || name == "underscore"
-      # A changed case may turn a constant's name into a macro's: `INC` into `inc`.
-      return kind.starts_with?("q:") ? "q:ident" : kind == "quoted" ? "quoted" : name_kind?(kind) ? "ident" : nil
-    end
-    return kind[2, kind.size - 2] if name == "id" && kind.starts_with?("q:")
-    case "#{kind}.#{name}"
-    when "type.name", "type.id", "typename.id"
-      "typename"
-    when "var.name", "var.id", "varname.id"
-      "varname"
-    when "ownarg.internal_name", "local.id"
-      "local"
-    when "ownarg.name", "extlocal.id"
-      "extlocal"
-    when "arg.name", "arg.internal_name", "ident.id"
-      "ident"
-    when "type.superclass", "type.class", "type.instance", "var.type"
-      "type"
-    when "type.type_vars", "type.ancestors", "type.union_types", "type.subclasses", "type.all_subclasses", "type.includers"
-      "list:type"
-    when "type.instance_vars", "type.class_vars"
-      "list:var"
-    when "type.constants", "owndef.free_vars", "def.free_vars"
-      "list:typename"
-    when "type.methods", "type.all_methods"
-      "list:def"
-    when "owndef.args"
-      "list:ownarg"
-    when "def.args"
-      "list:arg"
-    when "owndef.name", "def.name", "defname.id"
-      "defname"
-    when "owndef.splat_index", "def.splat_index", "owndef.abstract?", "def.abstract?", "owndef.accepts_block?",
-         "def.accepts_block?", "var.has_default_value?"
-      "number"
-    else
-      nil
-    end
-  end
-
-  # A kind whose printed form is code: a def or an Arg (its default value, its restriction).
-  def code_kind?(kind : String) : Bool
-    return code_kind?(kind[5, kind.size - 5]) if kind.starts_with?("list:")
-    kind == "def" || kind == "owndef" || kind == "arg" || kind == "ownarg"
-  end
-
-  def name_kind?(kind : String) : Bool
-    kind == "typename" || kind == "varname" || kind == "local" || kind == "extlocal" || kind == "ident" || kind == "defname"
-  end
-
-  # `a...b` or `a..b` whose ends are names, numbers or calls without arguments (`0...T.size`): its variable is an
-  # integer, which spliced in writes nothing.
-  def integer_range?(exp : String) : Bool
-    ends = exp.includes?("...") ? exp.split("...") : exp.split("..")
-    return false unless ends.size == 2
-    ends.all? do |side|
-      word = side.strip
-      !word.empty? && word.chars.all? { |char| char.ascii_alphanumeric? || char == '_' || char == '.' || char == '@' }
-    end
-  end
-
-  def visit(node : MacroExpression) : Bool
-    macro_code(node)
-    false
-  end
-
-  def visit(node : MacroFor) : Bool
-    macro_code(node)
-    false
-  end
-
-  def visit(node : MacroIf) : Bool
-    macro_code(node)
-    false
-  end
-
-  def visit(node : MacroLiteral) : Bool
-    false
-  end
-
-  def visit(node : MacroVar) : Bool
-    false
-  end
-
-  def visit(node : MacroVerbatim) : Bool
-    @unexpanded = true
-    false
+    @nesting += 1
+    result.accept(self)
+    @nesting -= 1
+    nil
   end
 end
 

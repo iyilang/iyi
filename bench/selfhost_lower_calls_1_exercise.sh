@@ -157,40 +157,6 @@ elif ! grep -Fq "expected argument #1 to 'consume'" "$WORK/uncovered.hosted.log"
   echo "  uncovered union: expected argument diagnostic missing"
   status=1
 fi
-free_dispatch="$REPO/bench/fixtures/lowcallwait_dispatch_free_vars_block.iyi"
-if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/free_dispatch.hosted$EXE" "$(native_path "$free_dispatch")" > "$WORK/free_dispatch.hosted.log" 2>&1; then
-  echo "  block-bound free-variable dispatch: hosted compiler unexpectedly refused"
-  status=1
-elif "$WORK/port$EXE" emit "$(native_path "$free_dispatch")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/free_dispatch.out" 2> "$WORK/free_dispatch.err"; then
-  echo "  block-bound free-variable dispatch: port unexpectedly accepted"
-  status=1
-elif ! grep -Fq 'not ported: a dispatch whose arms bind free variables from the block they share (hosted semantic/call.cr match_block_arg binds them per match from the merged block)' "$WORK/free_dispatch.err"; then
-  echo "  block-bound free-variable dispatch: expected port limitation missing"
-  status=1
-else
-  echo "  block-bound free-variable dispatch: hosted accepted; port explicitly refused"
-fi
-# `@type` in an `inherited` and an `included` hook run for a generic class names it `Box(T)` in hosted (exit 255).
-# The port does not run either hook yet; it refuses the program by the hook's name, never expanding it wrongly.
-hooks_fixture="$REPO/bench/fixtures/lowcallwait_macro_type_hooks.iyi"
-hooks_message="the 'inherited' hook of Base (hosted top_level_visitor.cr run_hooks) is not ported yet"
-if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/macro_type_hooks.hosted$EXE" "$(native_path "$hooks_fixture")" > "$WORK/macro_type_hooks.hosted.log" 2>&1; then
-  echo "  generic type name in hooks: hosted compiler unexpectedly refused"
-  status=1
-elif "$WORK/macro_type_hooks.hosted$EXE"; [ "$?" -ne 255 ]; then
-  echo "  generic type name in hooks: the hosted program does not exit 255"
-  status=1
-elif "$WORK/port$EXE" emit "$(native_path "$hooks_fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/macro_type_hooks.out" 2> "$WORK/macro_type_hooks.err"; then
-  echo "  generic type name in hooks: port unexpectedly accepted"
-  status=1
-elif ! grep -Fq "$hooks_message" "$WORK/macro_type_hooks.err"; then
-  echo "  generic type name in hooks: the refusal does not name the hook"
-  cat "$WORK/macro_type_hooks.err"
-  status=1
-else
-  echo "  generic type name in hooks: hosted accepted; port refused by the hook's name"
-fi
-
 # `T` read in a class method called through the bare generic name: both compilers refuse it by hosted's name.
 bare_type_param_message="can't infer the type parameter T for the generic class Cell(T). Please provide it explicitly"
 bare_type_param_check() {
@@ -420,34 +386,18 @@ for name in lowcallinfer_generic_new lowcallinfer_explicit_struct lowcallwait_ge
     echo "  $name: native and hosted status 7, stdout identical"
   fi
 done
-generic_wait_reason() {
-  case "$1" in
-    lowcallwait_generic_handwritten_make) printf "%s" "expected argument #1 to 'Maker.make' to be T, not Int32" ;;
-  esac
-}
-for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make; do
-  fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
-  rm -f "$WORK/$name.native"
-  if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
-    echo "  $name: expected refusal without an executable"
-    status=1
-  elif [ "$name" = lowcallwait_uninferred_generic_new ]; then
-    if grep -Fq 'the receiver of new is the uninstantiated generic Hold(T).class: typing has not instantiated the owner' "$WORK/$name.native.log"; then
-      echo "  $name: uninstantiated generic refused without an executable"
-    else
-      echo "  $name: unexpected refusal"
-      status=1
-    fi
-  elif ! "$IYI" build --prelude empty --no-codegen "$fixture" > "$WORK/$name.hosted.log" 2>&1; then
-    echo "  $name: hosted compiler unexpectedly refused"
-    status=1
-  elif ! grep -Fq "$(generic_wait_reason "$name")" "$WORK/$name.native.log"; then
-    echo "  $name: unexpected port refusal"
-    status=1
-  else
-    echo "  $name: hosted accepted; port refuses unbound generic T"
-  fi
-done
+name=lowcallwait_uninferred_generic_new
+fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
+rm -f "$WORK/$name.native"
+if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
+  echo "  $name: expected refusal without an executable"
+  status=1
+elif grep -Fq "can't create instance of generic class Hold(T) without specifying its type vars" "$WORK/$name.native.log"; then
+  echo "  $name: uninstantiated generic refused in typing without an executable"
+else
+  echo "  $name: unexpected refusal"
+  status=1
+fi
 if "$IYI" build --prelude empty -o "$WORK_NATIVE/uninferred.hosted$EXE" "$REPO_NATIVE/bench/fixtures/lowcallwait_uninferred_generic_new.iyi" > "$WORK/uninferred.hosted.log" 2>&1; then
   echo "  uninferred generic: hosted compiler unexpectedly accepted"
   status=1
@@ -639,18 +589,6 @@ generic_constructor_check() {
     result="$(< "$WORK/constructor.check.status")"
     [ "$result" -eq 7 ] && cmp -s "$WORK/constructor.check.out" "$WORK/$name.hosted.out" || return 1
   done
-  for name in lowcallwait_generic_handwritten_make; do
-    fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
-    rm -f "$WORK/constructor.check.ir"
-    "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir > "$WORK/constructor.check.log" 2>&1
-    result=$?
-    if [ "$result" -eq 0 ] && [ -s "$WORK/constructor.check.ir" ]; then return 1; fi
-    if [ "$result" -ne 1 ] || [ -e "$WORK/constructor.check.ir" ] || ! grep -Fq "$(generic_wait_reason "$name")" "$WORK/constructor.check.log"; then
-      echo "INVALID MUTANT: $name did not reach its named refusal"
-      cat "$WORK/constructor.check.log"
-      return 2
-    fi
-  done
 }
 
 constructor_prove() {
@@ -668,8 +606,6 @@ rm -f "$WORK/constructor.invalid"
 if generic_constructor_check && [ ! -e "$WORK/constructor.invalid" ]; then
   echo "  constructor mutation baseline passed"
   : > "$WORK/constructor.baseline"
-  constructor_prove "non-constructor methods infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
-    '    return nil unless definition.name == "new"' '    nil' || status=1
   CONSTRUCTOR_REFUSAL=inferred constructor_prove "lowering ignores the inferred receiver" "$REPO/src/compiler/lower/call.iyi" \
     '  if recorded = low.analysed.call_receiver?(node)' \
     '  if recorded = (node.obj.nil? ? low.analysed.call_receiver?(node) : nil)' || status=1
@@ -1059,7 +995,7 @@ block_loop_rw_check() {
   summary_check "$WORK/block-loop-rw-mut.out"
 }
 prove_mutation "a loop yield sees only the first block invocation" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @block_may_repeat' '    if false && @block_may_repeat' -- block_loop_rw_check || status=1
+  '    while revisit && (ctx = callee_context_vars)' '    while false && revisit && (ctx = callee_context_vars)' -- block_loop_rw_check || status=1
 
 block_branch_rw_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-branch-rw-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-branch-rw-mut.build.log" 2>&1; then
@@ -1379,51 +1315,6 @@ if ! lower_calls_check; then
   echo "  baseline: the unmutated port does not match the hosted module, so no mutation below is counted"
   exit 1
 fi
-# A constructor through the bare generic name (`Hold.new(7)`, where nothing binds `T`) is a typing gap: hosted refuses
-# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. A mutant that
-# loses the diagnostic is caught when the fixture then lowers, or fails on the bare owner it took
-# (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
-generic_gap_check() {
-  "$IYI" build -o "$WORK_NATIVE/generic-gap.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/generic-gap.build.log" 2>&1 || { invalid_mutation "$WORK/generic-gap.build.log"; return 2; }
-  local spec name owner result
-  for spec in lowcallwait_uninferred_generic_new:Hold; do
-    name="${spec%%:*}" owner="${spec#*:}"
-    rm -f "$WORK/generic-gap.ir"
-    "$WORK/generic-gap.tool$EXE" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$WORK_NATIVE/generic-gap.ir" --pipeline typed --emit ir > "$WORK/generic-gap.log" 2> "$WORK/generic-gap.err"
-    result=$?
-    if expected_refusal "$result" "$WORK/generic-gap.err" src/compiler/lower/pending.iyi "^lower: visit\\(the receiver of new is the uninstantiated generic $owner\\(T\\)\\.class: typing has not instantiated the owner\\) \\(hosted codegen\\.cr\\) is not ported yet\$"; then continue; fi
-    if [ ! -f "$WORK/generic.baseline" ]; then
-      echo "INVALID: $name: uninstantiated generic constructor did not reach its named refusal"
-      cat "$WORK/generic-gap.log" "$WORK/generic-gap.err"
-      return 2
-    fi
-    if [ "$result" -eq 0 ]; then
-      echo "decisive: $name: an uninstantiated generic constructor was lowered"
-      return 1
-    fi
-    if ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic-gap.err" &&
-       OWNER="$owner" awk 'NR == 1 { exit !($0 ~ ("^iyi: panic: .*[^A-Za-z_(]" ENVIRON["OWNER"] "([^A-Za-z_(]|$)")) }' "$WORK/generic-gap.err"; then
-      echo "decisive: $name: the typing-gap diagnostic was replaced by a failure on the guessed owner: $(refusal_note "$result" "$WORK/generic-gap.err")"
-      return 1
-    fi
-    echo "INVALID: $name: the typing-gap diagnostic changed its text"
-    cat "$WORK/generic-gap.err"
-    return 2
-  done
-  return 0
-}
-if ! generic_gap_check; then
-  echo "  baseline: uninstantiated generic diagnostic did not match"
-  exit 1
-fi
-: > "$WORK/generic.baseline"
-prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner, node)' '  if false' -- generic_gap_check || status=1
-prove_mutation "a constructor through the bare generic name is taken for one the class writes" "$REPO/src/compiler/lower/call.iyi" \
-  '  own = meta.defs["new"]?' '  return true
-  own = meta.defs["new"]?' -- generic_gap_check || status=1
-prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
-  '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
 # A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new, and
 # lowcall_generic_bare_default_new, the first fixture a mutant of it stops at): typing infers `Cell(Int32)` and the
 # call passes that metaclass as self, as hosted does.
@@ -1431,7 +1322,7 @@ prove_mutation "a receiverless generated new in a bare generic class method igno
   '          if recorded.is_a?(GenericClassInstanceMetaclassType)' '          if false' -- lower_calls_check \
   '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_default_new || status=1
 prove_mutation "a receiverless generated new in a bare generic class method takes the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
-  '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
+  '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
   '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_default_new src/compiler/lower/typer.iyi || status=1
 prove_mutation "a receiverless generated new in a bare generic class method is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
   '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1
@@ -1440,7 +1331,7 @@ prove_mutation "a receiverless generated new in a bare generic class method is n
 # path is the plain metaclass, so hosted passes no self and names the def after the bare class. A written `self.new`
 # is typed on the bare class, so the receiverless `pick(v)` in its body passes no self either.
 prove_mutation "a new on the bare generic path passes the inferred instance's metaclass as self" "$REPO/src/compiler/lower/call.iyi" \
-  '  return nil unless node.name == "new" && obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
+  '  return nil unless obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
 prove_mutation "a new on the bare generic path is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
   '        name_owner = bare' '        name_owner = nil' -- lower_calls_check || status=1
 prove_mutation "a written self.new on the bare generic path is lowered in the inferred instance" "$REPO/src/compiler/lower/call.iyi" \

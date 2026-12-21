@@ -1,0 +1,12 @@
+# An argument with no restriction and no default has no guess either: hosted refuses the variable it is assigned to.
+class K
+  def initialize(u)
+    @v = u
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new(1).v.inspect

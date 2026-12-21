@@ -1,0 +1,20 @@
+# `previous_def` in an initialize makes every instance variable an assigned local from there on (hosted
+# check_super_or_previous_def_in_initialize), so a block that writes one afterwards binds no Nil.
+class A
+  @w : Int32
+
+  def initialize
+    @w = 1
+  end
+
+  def initialize
+    previous_def
+    1.times { @w = 2 }
+  end
+
+  def w
+    @w
+  end
+end
+
+puts A.new.w

@@ -1,0 +1,4 @@
+# A bare `return` among the top-level statements: hosted refuses it ("can't return from top level").
+puts "before"
+return
+puts "after"

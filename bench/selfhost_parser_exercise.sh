@@ -803,6 +803,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
   "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
   "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+  "$REPO"/bench/fixtures/syntax_local_block.iyi \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
@@ -1243,6 +1244,10 @@ done
 echo "== Refusal text parity: both parsers refuse each source with the same message"
 # Each row is a source and the message both refusals must carry. The blocks above compare accept and reject only;
 # these rows compare the text too.
+# A source row writes a carriage return as @CR@: a `$'\r'` in this array lost its byte under Git for Windows' bash.
+write_refusal_source() {
+  printf '%s\n' "$1" | awk '{ gsub(/@CR@/, "\r") } 1' > "$2"
+}
 refusal_text_sources=(
   '->(x):Int32 { 1 }'
   '-> :Int32 { 1 }'
@@ -1254,6 +1259,11 @@ refusal_text_sources=(
   'x = {} of String, (a + b) => Int32'
   'x = {} of String, self.name => Int32'
   'x = {} of String, ::Foo.new => Int32'
+  'x = "a@CR@b"'
+  'x = %r(a@CR@b)'
+  'x = 1 \@CR@y'
+  'x = [] of NamedTuple(a: Int32, a: String)'
+  'x = [] of NamedTuple("": Int32)'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1266,11 +1276,16 @@ refusal_texts=(
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
+  "expecting '\\n' after '\\r'"
+  "expecting '\\n' after '\\r'"
+  "expecting '\\n' after '\\r'"
+  "duplicated key: a"
+  "named argument cannot have an empty name"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
   want="${refusal_texts[$i]}"
-  printf '%s\n' "$bad" > "$WORK/refusal-text.iyi"
+  write_refusal_source "$bad" "$WORK/refusal-text.iyi"
   if "$WORK/exercise-plain$EXE" "$WORK_NATIVE/refusal-text.iyi" > "$WORK/refusal-text-port.log" 2>&1; then
     echo "  native accepted invalid: $bad"
     status=1
@@ -1491,14 +1506,26 @@ generic_refusal_sources=(
   $'->1\n'
   $'[1, 2 3]\n'
   $'class A\n  1\nensure\n  2\nend\n'
+  $'def f\n  yield {1, 2}\nend\n'
+  $'def f\n  yield {a: 1}\nend\n'
 )
 generic_refusal_texts=(
   "unexpected token: \"1\""
   "expecting token ']', not '3'; the array literal that began at line 1 is still open"
   "expecting identifier 'end', not 'ensure'"
+  "unexpected token: \"{\""
+  "unexpected token: \"{\""
 )
+# `yield` reads its arguments without `allow_curly` (hosted parse_yield), so a tuple needs parentheses after it, where
+# `return`, `break` and `next` take one bare.
 generic_accepted_sources=(
   $'def f\nend\n'
+  $'def f\n  yield({1, 2})\nend\n'
+  $'def f\n  yield 1, 2\nend\n'
+  $'def f\n  yield [1, 2]\nend\n'
+  $'def f\n  return {1, 2}\nend\n'
+  $'[1].each { |x| next {x, 1} }\n'
+  $'[1].each { |x| break {x, 1} }\n'
 )
 if refusal_rows_run "$WORK/exercise-plain$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources; then
   echo "  port: ${#generic_refusal_sources[@]} refusals name the token as hosted does"
@@ -2073,6 +2100,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
     "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
     "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+    "$REPO"/bench/fixtures/syntax_local_block.iyi \
     "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_line_breaks.iyi \
@@ -2122,7 +2150,7 @@ refusal_text_hold() {
   for i in "${!refusal_text_sources[@]}"; do
     bad="${refusal_text_sources[$i]}"
     want="${refusal_texts[$i]}"
-    printf '%s\n' "$bad" > "$WORK/mut-text.iyi"
+    write_refusal_source "$bad" "$WORK/mut-text.iyi"
     if "$WORK/mut-exercise$EXE" "$WORK_NATIVE/mut-text.iyi" > "$WORK/mut-text.log" 2>&1; then
       return 1
     fi
@@ -2167,6 +2195,11 @@ run_proof_in "mutation 25: a begin block gets the paren keyword" "$PARSER" \
   "      node.keyword = Expressions::Keyword::Begin" "      node.keyword = Expressions::Keyword::Paren"
 run_proof_in "mutation 26: &.name with a local of that name reads the local" "$PARSER" \
   "      if is_var && !call_only" "      if is_var"
+run_proof_in "mutation 26b: a brace block after a local does not make it a call" "$PARSER" \
+  "        if @token.type == TokenKind::OP_LCURLY
+          # hosted parser.cr 6380-6402" \
+  "        if false && @token.type == TokenKind::OP_LCURLY
+          # hosted parser.cr 6380-6402"
 run_proof_in "mutation 27: a comma does not continue a call across the line break" "$PARSER" \
   $'        next_token_skip_space_or_newline\n        if (@token.keyword == Keyword::END' \
   $'        next_token_skip_space\n        if (@token.keyword == Keyword::END'
@@ -2520,6 +2553,27 @@ run_proof_in "mutation 83: a type list's line does not break after a bar" "$PARS
   '      line_may_break = comma || bar' '      line_may_break = comma'
 run_proof_in "mutation 84: a string inside a type list's bracket ends the look" "$PARSER" \
   '        result = false unless depth > 0 && delimited_literal_ahead?' '        result = false'
+# Mutation 85: `yield` takes a curly-brace tuple bare, as `return` does.
+generic_rows_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  refusal_rows_run "$WORK/mut-exercise$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources
+}
+prove_mutation "mutation 85: yield takes a curly-brace tuple argument without parentheses" "$PARSER" \
+  '    call_args = preserve_stop_on_do { parse_call_args(control: true) }
+    exps = [] of ASTNode' \
+  '    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
+    exps = [] of ASTNode' -- generic_rows_hold || status=1
+prove_mutation "mutation 86: a key written twice in a NamedTuple type is accepted" "$PARSER" \
+  $'      if named_args.any? { |arg| arg.name == name }\n        syntax_error("duplicated key: #{name}", @token.location)' \
+  $'      if false\n        syntax_error("duplicated key: #{name}", @token.location)' \
+  -- refusal_text_hold || status=1
+prove_mutation "mutation 87: a NamedTuple type key may be empty" "$PARSER" \
+  $'      if name.empty?\n        syntax_error("named argument cannot have an empty name", name_location)' \
+  $'      if false\n        syntax_error("named argument cannot have an empty name", name_location)' \
+  -- refusal_text_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

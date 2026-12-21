@@ -638,7 +638,7 @@ pub class SpawnProofs
   @unresolved_writes : Set(String)
 
   def initialize(@visitor : MainVisitor, @root : ASTNode)
-    @share = ShareFacts.new
+    @share = ShareFacts.new(@visitor)
     @reach = ShareReach.new(@visitor, @root)
     @unresolved_writes = Set(String).new
   end

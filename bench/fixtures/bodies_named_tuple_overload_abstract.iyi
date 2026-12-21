@@ -1,0 +1,12 @@
+# Overloads are ordered by resolving their NamedTuple restrictions (`owner.lookup_type?`), which refuses a member that
+# is one of the abstract roots: two overloads naming `Int` there are refused (a single one is not: the argument is
+# restricted member by member without making the type).
+def nta_abstract(x : NamedTuple(a: Int))
+  :wide
+end
+
+def nta_abstract(x : NamedTuple(a: Int32))
+  :narrow
+end
+
+puts nta_abstract({a: 1})

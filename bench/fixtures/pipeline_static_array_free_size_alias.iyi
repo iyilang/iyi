@@ -1,0 +1,17 @@
+# `forall M` binds the size of the other StaticArray, a number (hosted restrictions.cr), so the StaticArray overload is
+# taken and this prints `true`. pipeline_static_array_free_size's kin, with StaticArray named through an alias.
+import std/static_array
+
+alias SA = ::StaticArray
+
+struct ::StaticArray(T, N)
+  def ss?(other : SA(U, M)) : Bool forall U, M
+    true
+  end
+
+  def ss?(other : Object) : Bool
+    false
+  end
+end
+
+puts StaticArray(Int32, 2).new(0).ss?(StaticArray(Int32, 2).new(0))

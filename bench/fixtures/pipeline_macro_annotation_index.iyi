@@ -1,0 +1,8 @@
+import std/annotations::{Experimental}
+
+@[Experimental("first")]
+class Marked
+end
+
+# Hosted truncates a float index to 1 and answers a huge one with an error of its own; the port refuses both by name.
+puts({{ Marked.annotation(Experimental)[0.5] }})

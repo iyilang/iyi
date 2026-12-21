@@ -1,0 +1,6 @@
+# A program that is not there.
+macro gen
+  {{ run("./macro_run/nothere") }}
+end
+
+gen

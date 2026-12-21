@@ -1,0 +1,4 @@
+# A cast whose operand shares no type with its target is refused where hosted's cleanup meets it, `can't cast Int32 to
+# Float64`: a number is not another number's type, so `.as(Float64)` of an Int32 is no conversion.
+count = 3
+puts count.as(Float64)

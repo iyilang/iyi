@@ -76,6 +76,18 @@ pub class MacroMethods
     @@all_declared = value
   end
 
+  def self.all_declared? : Bool
+    @@all_declared
+  end
+
+  # The defs whose own visibility the port made protected (an `initialize` hosted keeps public, and gives its `new`):
+  # `Def#visibility` answers public for them.
+  @@defaulted_public : Set(UInt64) = Set(UInt64).new
+
+  def self.defaulted_public : Set(UInt64)
+    @@defaulted_public
+  end
+
   # Where a declaration at *at* stands against the site: 0 when hosted, which reads a top-level site where it stands,
   # has read it; 1 when it is written after the site in the site's own file, which hosted has not read; 2 when that
   # cannot be told (no place; another file, whose load order against the site is the loader's and the port does not
@@ -1477,6 +1489,7 @@ pub class MacroMethods
         # Hosted visibility_to_symbol (methods.cr:3798-3809).
         return nil unless plain_args?("Def", method, args, named_args, block, 0, 0)
         shown = def_node.visibility
+        shown = Visibility::Public if @@defaulted_public.includes?(def_node.node_id)
         return SymbolLiteral.new("private") if shown == Visibility::Private
         return SymbolLiteral.new("protected") if shown == Visibility::Protected
         return SymbolLiteral.new("public")

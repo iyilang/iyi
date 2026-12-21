@@ -21,7 +21,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, ex
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/loader::{Loader}
-import compiler/foundation/working_dir::{hosted_working_dir, relative_to}
+import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 
 pub class TypeException
   getter message : String
@@ -7259,6 +7259,7 @@ pub class TopLevelVisitor < Visitor
     return false unless exported
     units = @import_macros[name]?
     if units.nil?
+    check_using_module(node, written, file.as(String)) if node.names || node.glob
       units = [] of ModuleType
       @import_macros[name] = units
     end
@@ -7301,6 +7302,37 @@ pub class TopLevelVisitor < Visitor
   end
 
   # Whether the file this visitor reads has no `module` header (hosted keeps such a file's imports in the program's own
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 376-406): the scope half of `import a/b::{x}` and `import a/b::*` names
+  # the type `A::B` its path spells (R-1: a module's path is its file's path). The type is not there when the file
+  # declares another module, or none: the file the import loaded is read for its own header and says which of the two it is.
+  def check_using_module(node : ImportDecl, written : String, file : String) : Nil
+    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
+    return if @program.lookup_type_path?(Path.new(segments, true), @current_type)
+    shown = TopLevelVisitor.imported_file_name(file)
+    header = nil
+    text = File.read?(file)
+    if text.is_a?(String)
+      text.as(String).each_line do |line|
+        stripped = line.strip
+        next unless stripped.starts_with?("module ")
+        header = stripped.split[1]?
+        break
+      end
+    end
+    if header && header != written
+      raise("`#{written}` is imported, but #{shown} declares `module #{header}`: change that line to `module #{written}`, or move the file to `#{header}.iyi` and import that path (SPEC.md R-1)")
+    end
+    raise("`#{written}` is imported, but #{shown} has no `module #{written}` header, and an import's names are the `pub` ones under it: write `module #{written}` at its top (SPEC.md R-1)")
+  end
+
+  # The file as a message of hosted names it (Iyi.relative_filename): the name hosted gave it, the working directory
+  # and its separator taken off the front.
+  def self.imported_file_name(file : String) : String
+    spelled = TopLevelVisitor.host_spelling(HostNames.recorded(file) || file)
+    return spelled unless cwd = hosted_working_dir
+    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), {% if flag?(:win32) %} true {% else %} false {% end %})
+  end
+
   # scope), read from the file's first Expressions; true until that is seen.
   @file_headerless : Bool = true
   @file_expressions_seen : Bool = false

@@ -252,6 +252,15 @@ names_case() {
   return 0
 }
 
+# names_case_or_refused LABEL IYI_PATH ENTRY: names_case, where a mutant tool that cannot build the program is as decisive as
+# one that names it wrongly.
+names_case_or_refused() {
+  local r=0
+  names_case "$@" || r=$?
+  [ "$r" = 2 ] && r=1
+  return "$r"
+}
+
 # names_refusal LABEL IYI_PATH ENTRY: the site a macro's refusal names (a macro in an imported file reads outside its
 # package), where both compilers refuse magic_names/refused.iyi.
 names_refusal() {
@@ -397,6 +406,9 @@ if ! grep -F "$names_inner_want" "$WORK/names.dot_dir_root.hosted" > /dev/null; 
   exit 1
 fi
 names_case dup "$names_path" './magic_names/dup/main.iyi'
+# A file found beside the entry (the entry's directory is a search root) is named absolutely, a relative entry or not.
+names_case entrydir "$names_path" 'magic_names/entrydir_main.iyi'
+names_case entrydir_dot "$names_path" './magic_names/entrydir_main.iyi'
 # The ported command driver builds its search path with an origin (command/execute.iyi), not as compile_native does: the
 # program it runs prints what hosted prints for a root written `./lib`.
 names_stage1_check() {
@@ -456,7 +468,7 @@ names_mutant_check() {
   fi
   names_tool="$mutant"
   # The hosted answers are the ones already taken, kept under each mutant label's name.
-  for label in relative dot_root relative_root dot_dir_root dup twice reached header pragma_relative pragma_site pragma_require pragma_import pragma_lines; do
+  for label in relative dot_root relative_root dot_dir_root dup entrydir twice reached header pragma_relative pragma_site pragma_require pragma_import pragma_lines; do
     cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
   done
   local rc=0
@@ -471,15 +483,16 @@ names_mutant_check() {
     names_refusal mutant_relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/refused.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_dot_dir_root "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib/" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_dup "$names_path" './magic_names/dup/main.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_entrydir "$names_path" 'magic_names/entrydir_main.iyi' >> "$WORK/names.mutant.out" &&
     names_refusal mutant_pragma "$names_path" 'magic_names/refused_pragma.iyi' >> "$WORK/names.mutant.out" &&
     names_refusal mutant_spoof "$names_path" 'magic_names/refused_spoof.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_twice "$names_path" 'magic_names/twice.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_reached "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib" 'magic_names/reached.iyi' >> "$WORK/names.mutant.out" &&
-    ( names_case mutant_header "$names_path" 'magic_names/hdr.iyi' >> "$WORK/names.mutant.out"; r=$?; exit $(( r == 2 ? 1 : r )) ) &&
+    names_case_or_refused mutant_header "$names_path" 'magic_names/hdr.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_pragma_relative "$names_path" 'magic_names/pragma.iyi' >> "$WORK/names.mutant.out" &&
-    names_case mutant_pragma_site "$names_path" 'magic_names/pragma_site.iyi' >> "$WORK/names.mutant.out" &&
-    names_case mutant_pragma_require "$names_path" 'magic_names/pragma_require.iyi' >> "$WORK/names.mutant.out" &&
-    ( names_case mutant_pragma_import "$names_path" 'magic_names/pragma_import.iyi' >> "$WORK/names.mutant.out"; r=$?; exit $(( r == 2 ? 1 : r )) ) &&
+    names_case_or_refused mutant_pragma_site "$names_path" 'magic_names/pragma_site.iyi' >> "$WORK/names.mutant.out" &&
+    names_case_or_refused mutant_pragma_require "$names_path" 'magic_names/pragma_require.iyi' >> "$WORK/names.mutant.out" &&
+    names_case_or_refused mutant_pragma_import "$names_path" 'magic_names/pragma_import.iyi' >> "$WORK/names.mutant.out" &&
     names_place mutant_place_empty 'magic_names/pragma_cast_empty.iyi' >> "$WORK/names.mutant.out" &&
     names_lines mutant_pragma_lines 'magic_names/pragma_lines.iyi' >> "$WORK/names.mutant.out" &&
     names_refused mutant_pragma_bad 'magic_names/pragma_bad.iyi' >> "$WORK/names.mutant.out" &&

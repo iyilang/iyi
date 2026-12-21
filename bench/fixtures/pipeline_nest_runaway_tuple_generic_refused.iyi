@@ -1,0 +1,8 @@
+# A tuple type written as a generic (`Tuple(typeof(x))`) one level deeper per call: hosted refuses the 301st at the node
+# (Generic#update; a Tuple has no check in GenericType#instantiate), and so does the port, with hosted's sentence.
+def f(x)
+  y = uninitialized Tuple(typeof(x))
+  f(y)
+end
+
+f(1)

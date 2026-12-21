@@ -1,0 +1,7 @@
+# `@caller.first.filename` is the file the macro was called from, as an absolute path.
+macro gen
+  {{ run("./macro_run/emit", @caller.first.filename || "none") }}
+  {{ @caller.first.filename }}
+end
+
+gen

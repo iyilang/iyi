@@ -268,8 +268,8 @@ prove_mutation 'autocast compares every viable overload' "$REPO/src/compiler/sem
   '          return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?' \
   '          return Matches.new(matches, true) if arm.exact' -- check_arms || status=1
 prove_mutation 'multiple union arms with the same numeric cast are not ambiguous' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes)' \
-  '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes) || "ambiguity"' -- check_arms || status=1
+  '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast })' \
+  '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast }) || "ambiguity"' -- check_arms || status=1
 prove_mutation 'widened calls preserve coverage of every union member' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return Matches.new(widened.matches, cover)' \
   '      return Matches.new(widened.matches, true)' -- check_arms || status=1

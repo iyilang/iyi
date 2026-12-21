@@ -1,0 +1,57 @@
+# The `finished` hook (hosted top_level_visitor.cr 1607-1611 and process_finished_hooks 3316-3327, codegen.cr
+# process_finished_hooks): each one is expanded once every file is read, in the scope of the type it is written in,
+# against the whole program, and what it writes is run after the program's own code, in the order the macros were read.
+macro finished
+  puts "top finished"
+
+  def from_finished : String
+    "from finished"
+  end
+
+  class Generated
+    def self.id : String
+      "generated"
+    end
+  end
+end
+
+class Counter
+  macro finished
+    puts "counter finished {{ @type.name }}"
+
+    def total : Int32
+      value + extra
+    end
+  end
+
+  macro finished
+    puts "counter again"
+  end
+
+  def value : Int32
+    40
+  end
+end
+
+class Counter
+  def extra : Int32
+    2
+  end
+end
+
+module Namespace
+  class Inner
+    macro finished
+      def self.where : String
+        "{{ @type.name }}"
+      end
+    end
+  end
+end
+
+puts "main start"
+puts from_finished
+puts Generated.id
+puts Counter.new.total
+puts Namespace::Inner.where
+puts "main end"

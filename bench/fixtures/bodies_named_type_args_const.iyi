@@ -1,0 +1,4 @@
+# A constant is no type for a NamedTuple member (hosted Generic#update, bindings.cr 660-663).
+NTA_LIMIT = 1
+x = [] of NamedTuple(a: NTA_LIMIT)
+puts x

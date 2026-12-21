@@ -14,8 +14,12 @@ pub struct Location
   # For a location in the text of an inline macro (`{% if %}`, `{% for %}`), the line that text was written on in
   # its file (hosted VirtualFile#line_origins); 0 for any other location.
   getter origin_line : Int32
+  # For a location a macro's expansion wrote, the file of the macro that wrote it ("" when not known). A macro's package
+  # is judged from this and not from the filename, which is the call's (hosted `iyi_macro_origin`: a generated
+  # expansion belongs to the macro that wrote it, not to the package that happened to call it).
+  getter macro_origin : String
 
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0)
+  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0, @macro_origin : String = "")
   end
 
   # The line `__LINE__` and `__END_LINE__` name here (hosted MagicConstant.expand_line): the line an inline macro's

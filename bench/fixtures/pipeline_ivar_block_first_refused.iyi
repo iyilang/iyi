@@ -1,0 +1,13 @@
+# The first assignment of an instance variable in an initialize, when written in a block, binds Nil to it in hosted, which a
+# variable guessed Int32 refuses: "instance variable '@v' of K must be Int32, not Nil".
+class K
+  def initialize
+    [1].each { |a| @v = 1 }
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new.v.inspect

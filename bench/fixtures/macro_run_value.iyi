@@ -1,0 +1,11 @@
+# `run("./program", args...)` (hosted interpret_run): the program is built, started with the texts of the other
+# arguments, and what it prints is the value. Its standard error is dropped. The program is looked for beside the
+# file the macro is written in.
+macro value
+  {{ run("./macro_run/emit", "a", 1, :s, 'c', "it's \"q\"", "", [1, 2]) }}
+  {% x = run("./macro_run/emit", "second") %}{{ x.size }} {{ x.stringify }} {{ x.class_name }}
+  {% if run("./macro_run/emit", "flag") == "yes\n" %}branch yes{% else %}branch no{% end %}
+  {% for n in [1, 2] %}{{ run("./macro_run/emit", n).id }}{% end %}
+end
+
+value

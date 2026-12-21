@@ -1,0 +1,112 @@
+# The free-variable retry (bodies_free_name_cast.iyi) records the types a literal is cast to as hosted does
+# (AutocastType): a match that takes the literal as its own type is exact, which drops the casts recorded before it, so
+# a def with a free variable beside a def with concrete types is no ambiguity; a union written in parentheses
+# (`b : (T | Nil)`) offers the literal to its alternatives as the unparenthesised one does; a union of numbers that the
+# literal fits one of takes that one.
+import std/int
+import std/float
+import std/tuple
+
+def nta_free_wide(a : T, b : T) forall T
+  {a, b}
+end
+
+def nta_free_wide(a : Int32, b : Int32)
+  :int32
+end
+
+def nta_free_first(a : Int32, b : Int32)
+  :int32
+end
+
+def nta_free_first(a : T, b : T) forall T
+  {a, b}
+end
+
+def nta_free_float(a : Float32, b : Int | Float)
+  :float32
+end
+
+def nta_free_float(a : T, b : T) forall T
+  :free
+end
+
+def nta_paren(a : T, b : (T | Nil)) forall T
+  {a, b}
+end
+
+def nta_plain(a : T, b : T | Nil) forall T
+  {a, b}
+end
+
+def nta_small(x : Int8 | String)
+  x
+end
+
+def nta_union_first(a : Int32 | Float64, b : Int32 | Float64)
+  :first
+end
+
+def nta_union_first(a : String, b : String)
+  :string
+end
+
+def nta_union_first(a : Float32, b : Float32)
+  :float32
+end
+
+def nta_exact_nested(a : T, b : T | (Int64 | Float64)) forall T
+  :nested
+end
+
+def nta_abstract_alt(a : T, b : T | Int | Float64) forall T
+  :abstract
+end
+
+def nta_number_alt(a : T, b : T | Number) forall T
+  :number
+end
+
+def nta_nested_alt(a : T, b : T | (Int8 | Int16)) forall T
+  :nested
+end
+
+def nta_nested_nil(a : T, b : (Int | Nil) | T) forall T
+  :nested
+end
+
+def nta_nested_only(b : T | (Int8 | Int16)) forall T
+  T
+end
+
+def nta_abstract_only(b : T | Int) forall T
+  T
+end
+
+def nta_tuple_dash(x : Int32 | String)
+  x
+end
+
+puts nta_free_wide(2_i64, 3)
+puts nta_free_wide(300_i64, 3)
+puts nta_free_first(2_i64, 3)
+puts nta_free_float(3_u8, 7_i16)
+puts typeof(nta_paren(4_i64, 3))
+puts typeof(nta_paren(4, 3_i64))
+puts typeof(nta_paren(4_u64, 3_u8))
+puts typeof(nta_plain(4_u64, 3_u8))
+puts typeof(nta_small(2))
+puts typeof(nta_tuple_dash(2_i16))
+puts nta_union_first(1, 2.5_f32)
+puts nta_exact_nested(1, 2_i64)
+i64 = 6_i64
+i16 = 7_i16
+puts nta_abstract_alt(2.5, 2)
+puts nta_abstract_alt(i64, i16)
+puts nta_number_alt(i64, 7_i16)
+puts nta_nested_alt(i64, 7_i16)
+puts nta_nested_alt(i64, i16)
+puts nta_nested_nil(i64, i16)
+union_arg = [7_i16, "s"][0]
+puts nta_nested_only(union_arg)
+puts nta_abstract_only(union_arg)

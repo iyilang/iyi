@@ -1,0 +1,12 @@
+# A macro a derive calls is the derive's code, and `run` is not available to it.
+macro helper
+  {{ run("./macro_run/emit", "x") }}
+end
+
+pub macro dd(declaration)
+  helper
+end
+
+class A
+  derive dd
+end

@@ -1,0 +1,5 @@
+# `alias A = Class.class` is a type hosted stores, where the written `Class` is not (can_be_stored?).
+alias NtaMeta = Class.class
+puts Array(NtaMeta)
+x = [] of NtaMeta
+puts typeof(x)

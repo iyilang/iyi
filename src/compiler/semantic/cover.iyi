@@ -11,8 +11,13 @@ pub class CallCover
   # A module already expanded on this walk is not expanded again (visited), as in
   # TypeIntersect.add_including_types: an includer graph with diamonds would
   # otherwise append a shared module's includers once per path to it.
+  @@visited : Array(UInt64) = [] of UInt64
+
+  # The one list serves every walk: a walk ends before the next begins (nothing below blocks), and it was made new
+  # for each of the many types a call's cover expands.
   def self.append(type : Type, result : Array(Type)) : Nil
-    append(type, result, [] of UInt64)
+    @@visited.clear
+    append(type, result, @@visited)
   end
 
   private def self.append(type : Type, result : Array(Type), visited : Array(UInt64)) : Nil

@@ -3644,7 +3644,7 @@ prove_mutation "an instance variable assigned only a call no guess reads is decl
   '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
   bare_variable_refusals || status=1
 prove_mutation "a name that is no argument of the scanned def is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return true if !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' '      return true if @args_plain.includes?(node.as(Var).name)' -- \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' '      return true if @args_plain.includes?(name)' -- \
   bare_variable_refusals || status=1
 prove_mutation "an array literal of unguessed elements is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }' '    false' -- \
@@ -3698,8 +3698,8 @@ prove_mutation "a block parameter assigned to an instance variable is guessed" "
   '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral)) && hosted_guess_nil?(value, [] of UInt64)' -- \
   ivar_guess_refusals "pipeline_ivar_block_param_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return true if !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
-  '      return true if !@args.has_key?(node.as(Var).name)' -- \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
+  '      return true if !@args.has_key?(name)' -- \
   ivar_guess_refusals "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "a call on an expression that takes a block is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \

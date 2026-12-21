@@ -819,6 +819,12 @@ body_prove prove_mutation "an `E.new(1)` whose enum has a base type other than I
 body_prove prove_mutation "a variable an initialize assigns takes the merge with every other assignment of the class, not the first initialize's type alone" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   $'            if guess = og.guesses[pi.name]?\n              arg_type = program.type_merge(arg_type, guess.type)\n            end' \
   $'            nil' -- dead_untyped_literals_at_expected bodies_initialize_merge || status=1
+body_prove prove_mutation "a class variable of type Nil is the empty Nil struct" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  return ir if cvar.type.is_a?(NilType)' \
+  $'  nil' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
+body_prove prove_mutation "a class variable of any type declared without a value is zero, as hosted's get_global_var makes it" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if !nilable_reference_type?(cvar.type)\n    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)\n  end' \
+  $'  if !nilable_reference_type?(cvar.type)\n    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

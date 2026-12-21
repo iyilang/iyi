@@ -1004,6 +1004,9 @@ pub class Compiler
       cdef = ClassDef.new(Path.new(enum_name), nil, nil, nil, true)
       body_nodes = [] of ASTNode
       val = 0
+      # The wrapper stands where the enum is written, so the lookups that meet it again read names as the enum's file
+      # does (`enum Base::Slot::Extra` for an imported `Base`).
+      cdef.location = ed.location
       ed.members.each do |m|
         if m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)
           # `@@counter = 0` in an enum body (hosted parse_enum_body_expressions): a class variable the declarations pass

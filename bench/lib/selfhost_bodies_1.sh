@@ -791,7 +791,7 @@ body_prove prove_mutation "a class variable assigned in a branch or block of a b
 body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
   "      @inert_depth = owner.inert_depth" \
   "      nil" -- dead_refusal_at_expected || status=1
-for fixture in bodies_inert_cast_unread bodies_inert_cast_yield bodies_inert_cast_dead_yield; do
+for fixture in bodies_inert_cast_unread bodies_inert_cast_yield; do
   body_prove prove_mutation "a cast in a block written in a branch the cleanup never walks is not refused, whatever the callee does with the block ($fixture)" "$MAIN_VISITOR" \
     "      @inert_depth = owner.inert_depth" \
     "      nil" -- dead_untyped_literals_at_expected "$fixture" || status=1

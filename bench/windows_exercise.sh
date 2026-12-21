@@ -261,6 +261,59 @@ EOF
       fi
     fi
 
+    # 2a'+. What an arena's tables cost. An arena is one thread's and one
+    # class's, and it committed its tables whole when it was mapped: four
+    # bytes for every chunk 16 MiB could hold, 4 MiB for the 16-byte
+    # class, charged from the arena's first object. Sixteen threads
+    # building strings of 1 to 112 bytes, fifteen classes each, held 397
+    # to 430 MB with 0.2 MB of them kept (iyilang/iyi#390). The tables
+    # are committed with the slabs now (`IyiHeap.commit_tables`), and the
+    # same program holds 91 to 116 MB; it must stay under 250 MB, measured
+    # from outside by PowerShell as the parked tasks are.
+    echo
+    echo "== Sixteen threads of small strings =="
+    cat > "$WORK/tables.iyi" <<'EOF'
+module tables
+
+def small(task : Int64) : Int64
+  kept = [] of String
+  round = 0_i64
+  while round < 30000_i64
+    text = "x" * (((round &+ task) % 112_i64).to_i32 + 1)
+    kept << text if round % 512_i64 == 0_i64
+    round = round &+ 1_i64
+  end
+  kept.size.to_i64
+end
+
+IyiWorkers.count = 16
+total = 0_i64
+group do |g|
+  handles = [] of IyiTask(Int64)
+  64.times { |t| handles << g.spawn(unit: :new) { small(t.to_i64) } }
+  handles.each do |handle|
+    got = handle.value
+    total = total &+ got if got.is_a?(Int64)
+  end
+end
+sleep(1500)
+puts "tables and done: #{total}"
+EOF
+    if ! "$IYI" build --release -o "$WORK/tables.exe" "$WORK/tables.iyi" > "$WORK/tables.log" 2>&1; then
+      echo "  the arena-table probe did not build"
+      tail -5 "$WORK/tables.log"
+      status=1
+    else
+      peak="$(powershell -NoProfile -Command "\$p = Start-Process -FilePath '$(cygpath -w "$WORK/tables.exe")' -PassThru -NoNewWindow -RedirectStandardOutput '$(cygpath -w "$WORK/tables.out")'; \$max = 0; while (-not \$p.HasExited) { try { \$p.Refresh(); if (\$p.PrivateMemorySize64 -gt \$max) { \$max = \$p.PrivateMemorySize64 } } catch {}; Start-Sleep -Milliseconds 100 }; [int](\$max / 1MB)" | tr -d '\r')"
+      if [ -n "$peak" ] && [ "$peak" -lt 250 ] && grep -q "tables and done: 3776" "$WORK/tables.out"; then
+        echo "  sixteen threads of small strings committed ${peak} MB"
+      else
+        echo "  sixteen threads of small strings committed ${peak:-?} MB, over the 250 MB bar, or did not finish:"
+        sed -n '1,3p' "$WORK/tables.out"
+        status=1
+      fi
+    fi
+
     # 2a''. A program past its job's memory limit ends. A failed arena
     # commit was retried whatever its error, and the reservation before it
     # still succeeds once the commit charge is spent: under a 300 MB job

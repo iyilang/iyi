@@ -4501,15 +4501,21 @@ require "./file"
         stop = first + slab_for(chunk)
         stop = base + MAP if stop > base + MAP
         count = (stop - first).unsafe_div(chunk)
-        # The header page, then the first slab and the tables that stand
-        # behind it (`commit_tables`, which reads `OFF_MARKS`).
-        commit(base, base + HEAD)
-        commit(first, first + count * chunk)
+        # On Windows the header page, then the first slab and the tables
+        # that stand behind it (`commit_tables`, which reads `OFF_MARKS`).
+        {% if flag?(:win32) %}
+          commit(base, base + HEAD)
+          commit(first, first + count * chunk)
+        {% else %}
+          commit(base, first + count * chunk)
+        {% end %}
         write64(base + OFF_MAP, MAP)
         write64(base + OFF_CHUNK, chunk)
         write64(base + OFF_GRID, first_offset.unsafe_shl(GRID_SHIFT) | magic)
         write64(base + OFF_MARKS, base + META + chunks * META_ENTRY)
-        commit_tables(base, chunk, 0_u64, count * chunk)
+        {% if flag?(:win32) %}
+          commit_tables(base, chunk, 0_u64, count * chunk)
+        {% end %}
         write64(base + OFF_CURSOR, first)
         write64(base + OFF_CURSOR_BYTE, base + META)
         write64(base + OFF_LEFT, count)

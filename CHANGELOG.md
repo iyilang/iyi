@@ -2427,6 +2427,26 @@
 
 ### Fixed
 
+- **Windows: an arena's tables are committed with its slabs, not whole
+  (#390).** An arena committed four bytes for every chunk its 16 MiB could
+  hold when it was mapped - 4 MiB for the 16-byte class - because the mark
+  reads the entry of any word that lands in an arena, and Windows charges a
+  committed page whether it is touched or not. An arena is one thread's and
+  one class's, so the charge grew with threads times classes and not with
+  what the program kept. The entries and colour bytes are committed with
+  the slab they stand behind now (`IyiHeap.commit_tables`), and the mark
+  and the write barrier refuse a word past them by a word of the arena's
+  header (`OFF_TABLE_END`) that they read from a line they had already
+  read. Measured on Windows 10 x86_64, 16 cores, release: sixteen threads
+  with 36 MB live, private bytes 534 MB to 182; two threads with 1 MB
+  live, 93 MB to 34; a program before its first allocation, 28 MB to 17.
+  `bench/parallel_mark.iyi`'s mark reads the same before and after (21.5
+  and 20.8 ms alone, 8.0 and 7.8 with helpers, medians of ten).
+  `bench/windows_exercise.sh` holds sixteen threads of small strings
+  under 250 MB of private bytes, which read 397 to 430 MB before and 91
+  to 116 after. Linux and macOS charge nothing for an untouched page and
+  compile the code they did.
+
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
   the CHANGELOG has said since 0.15.1 that a consumer's `import` reads that

@@ -134,6 +134,15 @@ enum H
   B
 end
 
-puts({{ [E, F, G3, H].map { |t| t.methods.map(&.name) }.stringify }})
+enum U
+  A
+  B
+
+  def a?
+    false
+  end
+end
+
+puts({{ [E, F, G3, H, U].map { |t| t.methods.map(&.name) }.stringify }})
 puts({{ E.methods.map(&.return_type).stringify }})
 E::A.show

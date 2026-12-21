@@ -3202,10 +3202,11 @@ pub class EnumType < ModuleType
     "enum"
   end
 
-  # Where each member is written, and the predicate defs the declaration generated (def id, the member's place; nil for
-  # `none?` of a @[Flags] enum): hosted adds a predicate where its member is visited, so `methods` lists it there.
+  # Where each member is written, and where each generated predicate's name was first added (the member's place; nil for
+  # `none?` of a @[Flags] enum): hosted adds a predicate where its member is visited, so the name is listed there even when
+  # a def of the body replaces the predicate.
   getter member_locations : Hash(String, Location) = Hash(String, Location).new
-  getter predicate_places : Hash(UInt64, Location?) = Hash(UInt64, Location?).new
+  getter predicate_name_places : Hash(String, Location?) = Hash(String, Location?).new
 
   # Hosted lists `value`, then each member's predicate and each def of the body in the order they are written, then
   # `none?` of a @[Flags] enum (top_level_visitor.cr:2327-2420).
@@ -3218,8 +3219,8 @@ pub class EnumType < ModuleType
       column = 0
       if held.name == "value" && held.body.is_a?(Primitive)
         group = 0
-      elsif @predicate_places.has_key?(held.node_id)
-        if place = @predicate_places[held.node_id]
+      elsif @predicate_name_places.has_key?(held.name)
+        if place = @predicate_name_places[held.name]
           line = place.expanded_line
           column = place.column_number
         else
@@ -9399,7 +9400,7 @@ pub class TopLevelVisitor < Visitor
         none_def = Def.new("none?", body: body, return_type: Path.global("Bool"))
         none_def.location = node.location
         enum_type.add_def(none_def)
-        enum_type.predicate_places[none_def.node_id] = nil
+        enum_type.predicate_name_places["none?"] = nil
       elsif user_none = enum_type.defs["none?"]?
         # Hosted generates none? first. The user's def then replaces it and
         # add_def keeps the generated def as previous. The body was visited
@@ -9437,8 +9438,9 @@ pub class TopLevelVisitor < Visitor
         predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))
         predicate.location = node.location
         enum_type.add_def(predicate)
-        enum_type.predicate_places[predicate.node_id] = enum_type.member_locations[mname]?
+        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
       else
+        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
         if user_preds = enum_type.defs[pname]?
           generated = Def.new(pname, body: body, return_type: Path.global("Bool"))
           generated.location = node.location

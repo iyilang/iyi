@@ -2796,8 +2796,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        shown = Visibility::Public if @@defaulted_public.includes?(def_node.node_id)' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "an enum's predicates are listed before its defs" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'        if place = @predicate_places[held.node_id]\n' \
-    $'        if false && (place = @predicate_places[held.node_id])\n' -- \
+    $'        if place = @predicate_name_places[held.name]\n' \
+    $'        if false && (place = @predicate_name_places[held.name])\n' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "none? of a flags enum is listed with the members" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'        else\n          group = 3\n' \
@@ -2860,7 +2860,7 @@ prove_mutation "a macro site's expansion is not read as the body's own" "$REPO/s
   '    return nil unless @body_cvar_sites.includes?(node.object_id)' \
   '    return nil' -- \
   after_typing_mutation_check pipeline_cvar_subclass_macro_broken "can't infer the type of class variable '@@n' of Q" || status=1
-prove_mutation "a begin in a class body is not read as its statements" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+prove_mutation "a class body of several statements, a begin among them, is not read" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)' \
   '    node.is_a?(Call) || node.is_a?(VisibilityModifier)' -- \
   after_typing_mutation_check pipeline_cvar_subclass_begin_broken "can't infer the type of class variable '@@n' of Q" || status=1

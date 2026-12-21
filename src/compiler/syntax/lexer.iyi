@@ -710,9 +710,16 @@ pub class Lexer
     SyntaxException.new(msg, line, col, filename).to_s
   end
 
+  # Hosted check_nul_byte: `current_char` answers '\0' past the last byte, and every loop takes a '\0' for the end, so a
+  # NUL byte short of the end of the source is refused where the lexer reaches it, not taken for the end.
+  private def check_nul_byte : Nil
+    return unless current_pos < @source.bytesize
+    raise_syntax_error("unexpected NUL byte: source is UTF-8 text, which holds none (a UTF-16 file holds one in every ASCII character)")
+  end
+
   def unknown_token : NoReturn
     char = current_char
-    raise_syntax_error("unknown token: '#{char}'")
+    raise_syntax_error("unknown token: #{char.inspect}")
   end
 
   def next_token : Token
@@ -744,6 +751,7 @@ pub class Lexer
 
     case ch = current_char
     when '\0'
+      check_nul_byte
       @token.type = TokenKind::EOF
     when ' ', '\t'
       consume_whitespace
@@ -1893,14 +1901,21 @@ pub class Lexer
       @token.value = raw_num
     else
       # Convert base 2, 8, 16 to base 10 string
-      dec_val = convert_base_to_decimal_string(raw_num, base)
+      converted = convert_base_to_decimal_string(raw_num, base)
+      if converted.nil?
+        # Hosted keeps no value for a number past a UInt128 and refuses it here, by the suffix's type or the widest.
+        if suffix_size == 0
+          integer_doesnt_fit(string_range(start_pos, pos_before_suffix), negative ? "Int64" : "UInt64", nil)
+        end
+        integer_doesnt_fit(string_range(start_pos, pos_before_suffix), integer_type_name(@token.number_kind), nil)
+      end
+      dec_val = converted.as(String)
       first_b = @source[start_pos].to_s
       if first_b == "+" || first_b == "-"
         dec_val = first_b + dec_val
       end
       @token.value = dec_val
       raw_num = dec_val
-      number_size = dec_val.bytesize
     end
 
     if is_decimal
@@ -1915,9 +1930,9 @@ pub class Lexer
 
     # Integer magnitude and suffix checks
     if suffix_size == 0
-      @token.number_kind = determine_default_integer_kind(raw_num, negative)
+      @token.number_kind = determine_default_integer_kind(significant_digits(raw_num), negative, string_range(start_pos, pos_before_suffix))
     else
-      check_integer_fits_in_kind(raw_num, @token.number_kind, negative)
+      check_integer_fits_in_kind(raw_num, @token.number_kind, negative, string_range(start_pos, pos_before_suffix))
     end
   end
 
@@ -1934,24 +1949,60 @@ pub class Lexer
     res
   end
 
-  private def convert_base_to_decimal_string(s : String, base : Int32) : String
-    val = 0_u64
+  # The decimal digits of *s* written in *base*, as hosted reads them (`to_u64?` then `to_u128?`): nil when the value
+  # does not fit in a UInt128. Done on digits, so no width wraps.
+  private def convert_base_to_decimal_string(s : String, base : Int32) : String?
+    digits = [0]
     i = 0
     while i < s.bytesize
       ch = s[i]
       if ch != '_'
-        d = char_to_digit(ch)
-        val = val * base.to_u64 + d.to_u64
+        carry = char_to_digit(ch)
+        j = 0
+        while j < digits.size
+          v = digits[j] * base + carry
+          digits[j] = v % 10
+          carry = v // 10
+          j = j + 1
+        end
+        while carry > 0
+          digits << carry % 10
+          carry = carry // 10
+        end
       end
       i = i + 1
     end
-    val.to_s
+    text = ""
+    k = digits.size - 1
+    while k >= 0
+      text = text + digits[k].to_s
+      k = k - 1
+    end
+    return nil if text.bytesize > 39 || (text.bytesize == 39 && compare_numeric_strings(text, "340282366920938463463374607431768211455") > 0)
+    text
   end
 
-  private def determine_default_integer_kind(s : String, negative : Bool) : NumberKind
-    # Number of digits:
-    num_str = s.starts_with?("-") || s.starts_with?("+") ? s[1, s.bytesize - 1] : s
+  # The digits of *s* without sign or leading zeros (one `0` when it is all zeros): hosted's number_size counts these.
+  private def significant_digits(s : String) : String
+    from = s.starts_with?("-") || s.starts_with?("+") ? 1 : 0
+    while from < s.bytesize - 1 && s[from] == '0'
+      from = from + 1
+    end
+    s[from, s.bytesize - from]
+  end
+
+  private def integer_doesnt_fit(literal : String, type : String, alternative : String?) : NoReturn
+    if alternative
+      raise_syntax_error("#{literal} doesn't fit in an #{type}, try using the suffix #{alternative}")
+    end
+    raise_syntax_error("#{literal} doesn't fit in an #{type}")
+  end
+
+  # Hosted lexer.cr scan_number, a literal with no suffix: its kind by the number of its digits, and a literal past a
+  # UInt64 (an Int64 when negative) is refused, with the suffix that would take it. *num_str* is significant_digits.
+  private def determine_default_integer_kind(num_str : String, negative : Bool, literal : String) : NumberKind
     sz = num_str.bytesize
+    limit_type = negative ? "Int64" : "UInt64"
 
     if sz < 10
       NumberKind::I32
@@ -1967,20 +2018,29 @@ pub class Lexer
       if fits_in_i64?(num_str, negative)
         NumberKind::I64
       elsif negative
-        NumberKind::I128
+        integer_doesnt_fit(literal, "Int64", "i128")
       else
         NumberKind::U64
       end
     elsif sz == 20
-      if negative
-        NumberKind::I128
-      elsif fits_in_u64?(num_str)
+      integer_doesnt_fit(literal, "Int64", "i128") if negative
+      if fits_in_u64?(num_str)
         NumberKind::U64
       else
-        NumberKind::I128
+        integer_doesnt_fit(literal, "UInt64", "i128")
+      end
+    elsif sz < 39
+      integer_doesnt_fit(literal, limit_type, "i128")
+    elsif sz == 39
+      if compare_numeric_strings(num_str, negative ? "170141183460469231731687303715884105728" : "170141183460469231731687303715884105727") <= 0
+        integer_doesnt_fit(literal, limit_type, "i128")
+      elsif !negative && compare_numeric_strings(num_str, "340282366920938463463374607431768211455") <= 0
+        integer_doesnt_fit(literal, "UInt64", "u128")
+      else
+        integer_doesnt_fit(literal, limit_type, nil)
       end
     else
-      NumberKind::I128
+      integer_doesnt_fit(literal, limit_type, nil)
     end
   end
 
@@ -2019,8 +2079,30 @@ pub class Lexer
     end
   end
 
-  private def check_integer_fits_in_kind(s : String, kind : NumberKind, negative : Bool)
-    num_str = s.starts_with?("-") || s.starts_with?("+") ? s[1, s.bytesize - 1] : s
+  # The type name hosted's range errors use for a suffix (`gen_check_int_fits_in_size`).
+  private def integer_type_name(kind : NumberKind) : String
+    case kind
+    when NumberKind::I8 then "Int8"
+    when NumberKind::U8 then "UInt8"
+    when NumberKind::I16 then "Int16"
+    when NumberKind::U16 then "UInt16"
+    when NumberKind::I32 then "Int32"
+    when NumberKind::U32 then "UInt32"
+    when NumberKind::I64 then "Int64"
+    when NumberKind::U64 then "UInt64"
+    when NumberKind::I128 then "Int128"
+    else "UInt128"
+    end
+  end
+
+  # Hosted lexer.cr gen_check_int_fits_in_size, a literal with a suffix: an unsigned kind refuses a negative literal,
+  # and a value past the kind's range is refused, both naming the literal as written.
+  private def check_integer_fits_in_kind(s : String, kind : NumberKind, negative : Bool, literal : String)
+    num_str = significant_digits(s)
+    type_name = integer_type_name(kind)
+    if negative && (kind == NumberKind::U8 || kind == NumberKind::U16 || kind == NumberKind::U32 || kind == NumberKind::U64 || kind == NumberKind::U128)
+      raise_syntax_error("Invalid negative value #{literal} for #{type_name}")
+    end
     fits = case kind
            when NumberKind::I8
              compare_numeric_strings(num_str, negative ? "128" : "127") <= 0
@@ -2038,14 +2120,16 @@ pub class Lexer
              fits_in_i64?(num_str, negative)
            when NumberKind::U64
              !negative && fits_in_u64?(num_str)
-           when NumberKind::I128, NumberKind::U128
-             true
+           when NumberKind::I128
+             compare_numeric_strings(num_str, negative ? "170141183460469231731687303715884105728" : "170141183460469231731687303715884105727") <= 0
+           when NumberKind::U128
+             compare_numeric_strings(num_str, "340282366920938463463374607431768211455") <= 0
            else
              true
            end
 
     unless fits
-      raise_syntax_error("#{s} doesn't fit in an #{kind.to_s}")
+      raise_syntax_error("#{literal} doesn't fit in an #{type_name}")
     end
   end
 
@@ -2923,6 +3007,7 @@ pub class Lexer
     start_pos = current_pos
 
     if current_char == '\0'
+      check_nul_byte
       @token.type = TokenKind::EOF
       return @token
     end

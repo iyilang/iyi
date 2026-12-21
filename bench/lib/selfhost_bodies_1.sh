@@ -408,6 +408,37 @@ emitted_names_at_expected() {
   fi
 }
 
+# A variable first assigned in a block a loop yields to is not a variable of the def's entry: hosted stores no nil into it
+# before its first assignment, and the block is typed once more only when a captured name grew. Typed again whatever it
+# left, the port started such a variable from the first typing's type and stored a nil into it at the def's entry (and at
+# the block's start), where hosted stores none. The nil tags each side loads in the one function
+# bench/fixtures/bodies_block_local_init.iyi runs through (`S#run`) must be as many.
+block_local_init_at_expected() {
+  local base=bodies_block_local_init name='*S#run<Bool>:Int32' hosted_n port_n
+  "$IYI" build -o "$WORK_NATIVE/local_init_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/local_init_build.log" 2>&1 || { body_build_failed "$WORK/local_init_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/local_init_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/$base.iyi"
+  rm -f "$WORK/${base}_hosted.ll" "$WORK/$base.port.ll"
+  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${base}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$base.err" 2>&1 || { cat "$WORK/$base.err" >&9; return 2; }
+  if ! "$WORK/local_init_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed --prelude --emit ir > "$WORK/$base.err" 2>&1; then
+    echo "decisive: the port refused $base: $(grep -m1 -E 'Error|panic|refused' "$WORK/$base.err")"
+    return 1
+  fi
+  hosted_n="$(awk -v n="$name" 'index($0, "define") == 1 && index($0, "@\"" n "\"") { p = 1 } p { print } p && /^}/ { exit }' "$WORK/${base}_hosted.ll" | grep -c 'Nil:type_id')"
+  port_n="$(awk -v n="$name" 'index($0, "define") == 1 && index($0, "@\"" n "\"") { p = 1 } p { print } p && /^}/ { exit }' "$WORK/$base.port.ll" | grep -c 'Nil:type_id')"
+  if [ "$hosted_n" = 0 ]; then
+    echo "INVALID PROOF: hosted's $name has no nil tag at all in $base" >&9
+    return 2
+  fi
+  if [ "$hosted_n" != "$port_n" ]; then
+    echo "decisive: $name loads $port_n nil tags in the port and $hosted_n in hosted"
+    return 1
+  fi
+}
+
 # A callee first typed from a branch a type filter narrowed out is typed on its own, as hosted types it: its live
 # return widens it, its error is the program's even when only the narrowed-out branch reaches it, and its exhaustive
 # case gets the `raise "Unhandled case: ..."` arm hosted's cleanup adds (an unreachable branch's own case gets none).
@@ -959,6 +990,15 @@ fi
 body_prove prove_mutation "a block in a loop-yielding def is typed again whatever it left a captured variable" "$MAIN_VISITOR" \
   $'    revisit = false\n    if ctx = callee_context_vars' \
   $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_maps 15 || status=1
+if block_local_init_at_expected; then
+  echo "  bodies_block_local_init: a variable first assigned in a block gets no nil before its assignment, as hosted's"
+else
+  echo "  FAIL: bodies_block_local_init: the port stores a nil hosted does not"
+  status=1
+fi
+body_prove prove_mutation "a block in a loop-yielding def is typed again, and its variables start from the first typing's" "$MAIN_VISITOR" \
+  $'    revisit = false\n    if ctx = callee_context_vars' \
+  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- block_local_init_at_expected || status=1
 body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
   "    @block_hints[blk.object_id] = entry_now" \
   "    nil" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1

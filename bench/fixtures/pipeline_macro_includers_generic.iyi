@@ -1,0 +1,14 @@
+# The types that include a generic module are recorded where hosted includes it; the port records them where it types the
+# program, so a site that asks is refused by name.
+module Mo(T)
+end
+
+class A
+  include Mo(Int32)
+end
+
+class B
+  include Mo(String)
+end
+
+puts({{ Mo.includers.stringify }})

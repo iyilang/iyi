@@ -31,6 +31,8 @@ macro show
   puts({{ "#{ann[0].stringify}" }})
   puts({{ "#{ann[0].id} #{ann.args}" }})
   puts({{ Color.methods.map(&.return_type).stringify }})
+  puts({{ [:"&-", :"&+", :"&*", :"&**", :&].stringify }})
+  puts({{ :"&-" }}.to_s)
   puts({{ Pr.annotation(Pair).args.stringify }})
   puts({{ "#{Pr.annotation(Pair).args}|#{Pr.annotation(Pair)[0]}|#{Pr.annotation(Pair)[1]}|#{Pr.annotation(Pair)[2]}" }})
 end
@@ -44,3 +46,4 @@ class Probe
 end
 
 Probe.new.show
+puts :&-.to_s

@@ -1,0 +1,12 @@
+# A `begin` is read as its statements (hosted ClassVarsInitializerVisitor): refused as a plain statement is.
+class P
+  @@n = 0
+end
+
+class Q < P
+  begin
+    @@n += 1
+  end
+end
+
+puts 1

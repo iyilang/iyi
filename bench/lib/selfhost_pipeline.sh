@@ -1520,6 +1520,8 @@ pipeline_hook_method_added_arity_broken|wrong number of parameters for macro 'me
 pipeline_hook_effect_class_broken|@[Effect] is only permitted on defs in runtime library files
 pipeline_hook_effect_enum_broken|@[Effect] is only permitted on defs in runtime library files
 pipeline_cvar_subclass_broken|can't infer the type of class variable '@@n' of B
+pipeline_cvar_subclass_macro_broken|can't infer the type of class variable '@@n' of Q
+pipeline_cvar_subclass_begin_broken|can't infer the type of class variable '@@n' of Q
 pipeline_macro_first_arity_broken|wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)
 pipeline_decl_path_alias_instance_broken|Real(Int32) can't be used as a namespace
 pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer
@@ -2642,6 +2644,16 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_macro_ann_value is not refused by name"
     status=1
   fi
+  if refused_with "$WORK/tool$EXE" pipeline_macro_includers_generic "TypeNode#includers"; then
+    echo "  pipeline_macro_includers_generic is refused by name"
+  else
+    echo "  FAIL: pipeline_macro_includers_generic is not refused by name"
+    status=1
+  fi
+  prove_mutation "a generic module's includers are read from the port's own list" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return nil if type.is_a?(GenericModuleType)' \
+    '    nil' -- \
+    refused_mutation pipeline_macro_includers_generic "TypeNode#includers" || status=1
   prove_mutation "an annotation read as a value is typed no value" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    refuse(node, "not ported: the annotation #{node} written where a value is read' \
     '    false && refuse(node, "not ported: the annotation #{node} written where a value is read' -- \
@@ -2655,7 +2667,7 @@ fi
 # the site is not yet its superclass's subclass) and in a def. The port refused each by name. A site that would read a
 # type, constant or def declared after it is refused by name, as methods already was.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for links_fixture in pipeline_macro_links pipeline_macro_text; do
+  for links_fixture in pipeline_macro_links pipeline_macro_links2 pipeline_macro_text pipeline_cvar_subclass_flow; do
     if closure_run_check "$WORK/tool$EXE" "$links_fixture"; then
       echo "  $links_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$links_fixture.runcheck.typed.out" | cut -c1-240)"
     else
@@ -2759,6 +2771,50 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    space = first.is_a?(TupleLiteral) || first.is_a?(NamedTupleLiteral) || first.is_a?(HashLiteral)' \
     '    space = false' -- \
     closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "a finished hook leaves out the type whose body holds it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return [] of Type if scope.nil? || !MacroMethods.top_site? || MacroMethods.all_declared?' \
+    '    return [] of Type if scope.nil? || !MacroMethods.top_site?' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "a subclass written under a generic is left out of its own body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      next unless written_generic?(held)\n' \
+    $'      next if true\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "the new a written initialize makes is not listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.argless_new?(method))' \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.generated_new?(method))' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "has_method? misses the new a written initialize makes" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '(type.program.generated_initialize?(held) || type.program.argless_new?(held))' \
+    '(type.program.generated_initialize?(held) || type.program.generated_new?(held))' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "initialize reads protected at a top-level site" "$REPO/src/compiler/macros/methods.iyi" \
+    '        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
+    '        shown = Visibility::Public if false' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "initialize reads public in a def" "$REPO/src/compiler/macros/methods.iyi" \
+    '        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
+    '        shown = Visibility::Public if @@defaulted_public.includes?(def_node.node_id)' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "an enum's predicates are listed before its defs" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        if place = @predicate_places[held.node_id]\n' \
+    $'        if false && (place = @predicate_places[held.node_id])\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "none? of a flags enum is listed with the members" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        else\n          group = 3\n' \
+    $'        else\n          group = 1\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "an enum's methods at a def's site are listed unsorted" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    owner.macro_methods(false).each { |method| methods << method }' \
+    '    owner.defs.each_value { |overloads| overloads.each { |method| methods << method } }' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "a class variable assignment in an if is read as the body's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)' \
+    '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier) || node.is_a?(If)' -- \
+    closure_run_refusal_check pipeline_cvar_subclass_flow || status=1
+  prove_mutation "a symbol operator &- is lexed as &--" "$REPO/src/compiler/syntax/lexer.iyi" \
+    '      when '\''-'\'' then next_char_and_symbol("&-")' \
+    '      when '\''-'\'' then next_char_and_symbol("&--")' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
   prove_mutation "an enum's predicate is declared to return a relative Bool" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))' \
     '        predicate = Def.new(pname, body: body, return_type: Path.new("Bool"))' -- \
@@ -2800,6 +2856,14 @@ prove_mutation "a class body's value no guess reads is assigned to a class varia
   '          if @scope.nil? && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")' \
   '          if false' -- \
   after_typing_mutation_check pipeline_cvar_subclass_broken "can't infer the type of class variable '@@n' of B" || status=1
+prove_mutation "a macro site's expansion is not read as the body's own" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil unless @body_cvar_sites.includes?(node.object_id)' \
+  '    return nil' -- \
+  after_typing_mutation_check pipeline_cvar_subclass_macro_broken "can't infer the type of class variable '@@n' of Q" || status=1
+prove_mutation "a begin in a class body is not read as its statements" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)' \
+  '    node.is_a?(Call) || node.is_a?(VisibilityModifier)' -- \
+  after_typing_mutation_check pipeline_cvar_subclass_begin_broken "can't infer the type of class variable '@@n' of Q" || status=1
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
 # variable only cleanups close over keeps the scope's narrowing, since a cleanup runs as the scope is left, and a

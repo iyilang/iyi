@@ -4131,6 +4131,12 @@ pub class SemanticProgram < NonGenericModuleType
   # The names this file imports, name to type: `import a/b::{Name}` adds one. The
   # hosted pass keeps a scope per file; the port keeps the importing file's table here.
   property current_imports : Hash(String, Type)
+  # Hosted keeps the imports of every file with no `module` header in the program's own scope (`using_modules?` of the
+  # program), whichever of them wrote them: the names those files imported so far, same shape as current_imports.
+  getter headerless_imports : Hash(String, Type) = Hash(String, Type).new
+  # While a lookup for the not-reopening check stands in the program, the table imported_type? reads in place of the
+  # current file's (nil otherwise).
+  property reopen_imports : Hash(String, Type)? = nil
   # The lowercase names the importing file imports (`import a/b::{refuse_port}`), as
   # the defs they name. Swapped per file like current_imports.
   property current_import_defs : Hash(String, Array(Def))
@@ -5202,6 +5208,71 @@ pub class SemanticProgram < NonGenericModuleType
     base.is_a?(ModuleType) && base.as(ModuleType).iyi_unit
   end
 
+  # Hosted `Type#lookup_path(path)` (path_lookup.cr 36-77) with its defaults, from *base* (the program for a global
+  # path): the first name is looked up in the type's own types, its own name, its ancestors, the file's imports and
+  # then each namespace around it in turn (a generic's type variable ends the search), every later name in the type
+  # before it and not through a private one. iyi_check_not_reopening asks it. Nil when nothing is found.
+  def lookup_reopen_path(path : Path, base : Type, written_in : String) : Type?
+    start : Type = path.global ? self : base
+    names = path.names
+    curr : Type = start
+    file_private : Type? = nil
+    i = 0
+    while i < names.size
+      item = i == 0 ? lookup_reopen_first(curr, names[0]) : lookup_type_def_path_item(curr, names[i], false, false, false)
+      return nil if item.nil?
+      # A private top-level type is its file's alone (hosted keeps it in the file's scope, not the program's).
+      if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram)
+        return nil unless declared_in_file?(item, written_in)
+        file_private = item
+      end
+      # The port keeps one type for a private `Foo` and a public `Foo` of another file, where hosted has two: a type
+      # nested in it that none of this file's declarations wrote belongs to the other.
+      if i > 0 && file_private
+        member_of = item.namespace
+        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)
+          return nil
+        end
+      end
+      curr = item
+      i = i + 1
+    end
+    curr
+  end
+
+  # Whether one of *type*'s locations is in the file *written_in* (an expanded name), and no macro wrote it (hosted
+  # compares `read_from`, which is a virtual file for a macro's expansion).
+  def declared_in_file?(type : Type, written_in : String) : Bool
+    locations = type.locations
+    return false if locations.nil?
+    locations.any? { |l| !l.macro_expansion && TopLevelVisitor.expanded_source(l.filename) == written_in }
+  end
+
+  def lookup_reopen_first(start : Type, name : String) : Type?
+    curr : Type = start
+    own = true
+    while true
+      if curr.is_a?(ModuleType) && curr.generic_base.nil?
+        vars = curr.as(ModuleType).generic_type_vars
+        return nil if vars && vars.includes?(name)
+      end
+      holds_imports = curr.is_a?(SemanticProgram) || (curr.is_a?(ModuleType) && curr.as(ModuleType).iyi_unit)
+      @reopen_imports = headerless_imports if curr.is_a?(SemanticProgram)
+      found = lookup_type_def_path_item(curr, name, own, true, holds_imports)
+      @reopen_imports = nil
+      if found
+        return found
+      end
+      return nil if curr.is_a?(SemanticProgram)
+      gb = curr.generic_base
+      outer = gb.nil? ? curr.namespace : gb.namespace
+      return nil if outer.nil?
+      curr = outer
+      own = false
+    end
+    nil
+  end
+
   # Hosted Type#lookup_path (path_lookup.cr 48-77) with lookup_in_namespace false: the first name looks for the
   # type's own name too, every later name is found in the type the name before it is, and a private type is
   # found only as the first name.
@@ -5752,9 +5823,10 @@ pub class SemanticProgram < NonGenericModuleType
   # (recorded by `add_imported_type`) is an error here, at the point of use: hosted
   # `Type#lookup_using_path_item` (iyi/semantic/path_lookup.cr:195-222).
   def imported_type?(name : String) : Type?
-    found = @current_imports[name]?
+    table = @reopen_imports || @current_imports
+    found = table[name]?
     if found
-      if other = @current_imports["#{name}:ambiguous"]?
+      if other = table["#{name}:ambiguous"]?
         raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(found)} and #{import_unit_name(other)}. Qualify it, or narrow one of the imports' name lists."
       end
     end
@@ -6554,6 +6626,11 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Expressions) : Bool
+    unless @file_expressions_seen
+      @file_expressions_seen = true
+      # The file's own statements: a `module app/x` header makes the rest of the file a unit, whose imports are its own.
+      @file_headerless = !node.expressions.any? { |exp| exp.is_a?(ModuleDef) && exp.as(ModuleDef).iyi_unit }
+    end
     @exp_nest = @exp_nest + 1
     has_inline = node.expressions.any? { |exp| exp.is_a?(MacroIf) || exp.is_a?(MacroFor) || exp.is_a?(MacroExpression) }
     if has_inline
@@ -6807,6 +6884,11 @@ pub class TopLevelVisitor < Visitor
     chosen
   end
 
+  # Whether the file this visitor reads has no `module` header (hosted keeps such a file's imports in the program's own
+  # scope), read from the file's first Expressions; true until that is seen.
+  @file_headerless : Bool = true
+  @file_expressions_seen : Bool = false
+
   # Two imports supplying the same name are not an error where the imports are written:
   # hosted `Type#lookup_using_path_item` (iyi/semantic/path_lookup.cr:195-222) and
   # `Call#lookup_using_matches` (iyi/semantic/call.cr:546-563) raise at the point of
@@ -6814,6 +6896,16 @@ pub class TopLevelVisitor < Visitor
   # first other module that also supplies it is recorded under `name:ambiguous`, a key no
   # written name can collide with, so the per-file tables carry the clash to the lookup.
   def add_imported_type(name : String, found : Type) : Nil
+    if @file_headerless && @current_type.is_a?(SemanticProgram)
+      shared = @program.headerless_imports
+      if shared_first = shared[name]?
+        if shared_first != found && !shared.has_key?("#{name}:ambiguous")
+          shared["#{name}:ambiguous"] = found
+        end
+      else
+        shared[name] = found
+      end
+    end
     if first = @program.current_imports[name]?
       if first != found && !@program.current_imports.has_key?("#{name}:ambiguous")
         @program.current_imports["#{name}:ambiguous"] = found
@@ -6908,9 +7000,45 @@ pub class TopLevelVisitor < Visitor
       path.global ? @program : @current_type
     else
       prefix = Path.new(path.names[0, path.names.size - 1], path.global)
+      check_not_reopening(node, path, prefix)
       scope = lookup_type_def_name_creating_modules(prefix, path)
       check_type_is_type_container(scope, path)
     end
+  end
+
+  # Hosted iyi_check_not_reopening (top_level_visitor.cr 3190-3262), R-3: a `.iyi` file may not declare under a path
+  # whose prefix (or the path itself) names a type this file did not declare, found as a type position finds it from
+  # the current type and then from the program. Not a node a macro wrote (a virtual file there), not a `module app/x`
+  # header, not a type one of whose locations is this file.
+  def check_not_reopening(node : ASTNode, path : Path, prefix : Path) : Nil
+    location = path.location
+    return if location.nil? || path.iyi_synthetic || location.macro_expansion
+    filename = location.filename
+    return unless filename.ends_with?(".iyi")
+    return if node.is_a?(ModuleDef) && node.as(ModuleDef).iyi_unit
+
+    written_in = TopLevelVisitor.expanded_source(filename)
+    existing : Type? = nil
+    [prefix, path].each do |candidate|
+      found = @program.lookup_reopen_path(candidate, @current_type, written_in) || @program.lookup_reopen_path(candidate, @program, written_in)
+      existing = found if existing.nil? && found
+    end
+    return if existing.nil?
+
+    declared_in = ""
+    if locations = existing.locations
+      return if @program.declared_in_file?(existing, written_in)
+      if first = locations.first?
+        declared_in = " (declared in `#{TopLevelVisitor.host_spelling(TopLevelVisitor.expanded_source(first.filename))}`)" unless first.macro_expansion
+      end
+    end
+
+    raise("`#{path}` already exists#{declared_in}, and this file cannot add to it\n\n" \
+          "R-3: iyi has no open classes. A type's methods are the ones its own module\n" \
+          "declares, which is what lets a consumer answer \"does this type implement\n" \
+          "that trait?\" by reading one `.iyimod` instead of the whole program.\n\n" \
+          "Add the method where the type is declared, or write `impl Trait for #{path}`\n" \
+          "here, which R-3 allows when the trait is this module's.")
   end
 
   # Hosted check_type_is_type_container (top_level_visitor.cr 3276-3282).
@@ -9007,7 +9135,10 @@ pub class TopLevelVisitor < Visitor
 
     if @enum_flags
       if enum_type.members["None"]?.nil?
-        enum_type.add_member("None", NumberLiteral.new("0"))
+        none_member = enum_type.add_member("None", NumberLiteral.new("0"))
+        if node_location = node.location
+          none_member.add_location(node_location)
+        end
         body = Call.new(Call.new(nil, "value"), "==", NumberLiteral.new("0")).at(node)
         none_def = Def.new("none?", body: body, return_type: Path.new("Bool"))
         none_def.location = node.location
@@ -9038,7 +9169,10 @@ pub class TopLevelVisitor < Visitor
           raise(parsed.as(MathError).message) if parsed.is_a?(MathError)
           all_value = MathInterpreter.wrap(all_value.bits | parsed.as(MathValue).bits, kind)
         end
-        enum_type.add_member("All", NumberLiteral.new(all_value.decimal, kind))
+        all_member = enum_type.add_member("All", NumberLiteral.new(all_value.decimal, kind))
+        if node_location = node.location
+          all_member.add_location(node_location)
+        end
       end
     end
     direct_names.each do |mname|
@@ -9090,7 +9224,11 @@ pub class TopLevelVisitor < Visitor
         else
           value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)
         end
-        enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))
+        member = enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))
+        # Hosted top_level_visitor.cr 2477-2480: a member is declared where it is written.
+        if member_location = arg.location
+          member.add_location(member_location)
+        end
         direct_names << mname unless in_macro
         previous = value
       elsif node.is_a?(MacroIf)

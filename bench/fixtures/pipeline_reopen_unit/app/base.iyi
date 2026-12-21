@@ -1,0 +1,6 @@
+module app/base
+
+pub class Base
+  pub class Slot
+  end
+end

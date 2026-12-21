@@ -1,0 +1,3 @@
+# A file with no `module` header and no import of its own: it sees the imports of the file that required it.
+class Base::Extra
+end

@@ -1,0 +1,19 @@
+# A union type written in a spawned block (`{} of Int32 | String => Bool` expands to `Hash(Int32 | String, Bool).new`):
+# hosted's walks meet the types it joins as a generic's arguments, and place the spawn. The port's witness walk
+# refused the Union node, and with it the whole spawn classification (std_json_exercise, corpus 2072).
+group do |g|
+  task = g.spawn do
+    keys = {} of Int32 | String => Bool
+    keys[1] = true
+    keys["1"] = false
+    keys.size
+  end
+  puts task.value
+  other = g.spawn do
+    list = [] of Int32 | String | Nil
+    list << 1
+    list << nil
+    list.size
+  end
+  puts other.value
+end

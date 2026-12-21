@@ -124,11 +124,13 @@ puts "  connect, send, and receive"
 # socket", "cannot receive from UDP socket" - where Windows is told not to
 # report it and went on. The send it is reported to did not go out, so it
 # goes again, and a peer that binds afterwards hears it.
+# Keep the peer's port reserved while the OS picks the sender's port.
+# Otherwise the sender can get that same port and hear its own datagram.
 gone = UdpSocket.bind("127.0.0.1", 0)
 gone_port = gone.local_port
-gone.close
 asker = UdpSocket.bind("127.0.0.1", 0)
 asker.connect("127.0.0.1", gone_port)
+gone.close
 asker.send("nobody")
 sleep(50)
 assert_int 6, asker.send("nobody"), "a send after a refusal sends"
@@ -215,9 +217,10 @@ puts "\n== a connected peer that refused: nothing queued, and the next send goes
 # platform.
 gone = UdpSocket.bind("127.0.0.1", 0)
 gone_port = gone.local_port
-gone.close
 talker = UdpSocket.client
+# For an unbound client, connect picks the local port. It sends nothing.
 talker.connect("127.0.0.1", gone_port)
+gone.close
 assert_int 1, talker.send("x"), "the first send to a port nobody holds"
 sleep(100)
 assert_int 1, talker.send("y"), "the send after the peer's port-unreachable"

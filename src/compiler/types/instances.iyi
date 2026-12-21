@@ -31,6 +31,14 @@ pub class TypeInstances
       i = i + 1
     end
 
+    if generic_type.reference_storage
+      # Hosted GenericReferenceStorageType#new_generic_instance (types.cr 3073-3083).
+      t = type_args[0]
+      unless generic_type.reference_storage_argument?(t)
+        raise(generic_type.reference_storage_refusal(t))
+      end
+    end
+
     # Cache the child before resolving its generic parent: substitution can
     # instantiate another type and must see this same child on re-entry.
     inst = GenericClassInstanceType.new(@program, generic_type, tv_map, type_args)

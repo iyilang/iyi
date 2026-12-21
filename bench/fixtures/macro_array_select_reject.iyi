@@ -1,0 +1,13 @@
+macro array_select_reject
+  puts({{ [1, 2, 3, 4].select { |item| item > 2 }.size }})
+  puts({{ [1, 2, 3, 4].reject { |item| item > 2 }.size }})
+  puts({{ [1, 2, 3, 4].select { |item| item > 2 }.splat(" + 0") }})
+  puts({{ [1, 2, 3, 4].reject { |item| item > 2 }.splat(" + 0") }})
+  puts({{ [1, 2].select { |item| item > 5 }.empty? }})
+  puts({{ [1, 2].reject { |item| true }.empty? }})
+  puts({{ {1, 2, 3}.select { |item| item != 2 }.splat(" + 0") }})
+  puts({{ {1, 2, 3}.reject { |item| item != 2 }.splat(" + 0") }})
+  puts({{ ["a", "bb", "c"].reject { |item| item.size > 1 }.join(",") }})
+end
+
+array_select_reject

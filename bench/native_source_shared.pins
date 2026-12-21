@@ -3,7 +3,14 @@
 # the port prints for a refusal made before its phases. A shared refusal not named here, or refused with another line,
 # fails bench/native_source_exercise.sh; a name the run no longer finds is printed as a ratchet. The same on every host.
 # Measured on linux-x86_64 at 017ea86a5.
+cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
+cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
+cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
 compile_cwd_spelling Error: can't find module 'compile_cwd_mod'. A module's path is its file's path, so this one is `compile_cwd_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_enum_base iyi-compile-native: declarations: enum Color's base type is UInt8, not Int32
+compile_enum_reopen iyi-compile-native: declarations: can't reopen enum and add more constants to it
+compile_enum_reopen_macro iyi-compile-native: declarations: can't reopen enum and add more constants to it
+compile_generic_guess_refused iyi-compile-native: bodies: can't infer the type of instance variable '@value' of GuessIncluder
 compile_implicit_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
 compile_ivar_untyped_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
 compile_missing_import Error: can't find module 'nonexistent/missing_mod'. A module's path is its file's path, so this one is `nonexistent/missing_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
@@ -13,6 +20,3 @@ compile_require_again_module_refused iyi-compile-native: declarations: can't run
 compile_rescue_refused Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 compile_search Error: can't find module 'compile_shadow'. A module's path is its file's path, so this one is `compile_shadow.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
 compile_undefined_type Error: undefined constant UndefinedTypeInGeneric
-cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
-cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
-cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level

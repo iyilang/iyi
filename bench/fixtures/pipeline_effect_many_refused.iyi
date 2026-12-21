@@ -1,0 +1,7 @@
+# A kind other than `file_write` takes one argument (validated before it asks where the def is).
+@[Effect(:clock, :timer)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

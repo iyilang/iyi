@@ -180,6 +180,10 @@ group do |g|
 end
 puts union_test
 
+macro site_one(x)
+  1
+end
+
 nn = nil
 nil_test = 0
 group do |g|
@@ -188,7 +192,7 @@ group do |g|
       arr.size
     else
       h = {"q" => base}
-      h.size
+      h.size + site_one(h)
     end
   end
   nil_test = t.value.or(0)
@@ -244,3 +248,80 @@ group do |g|
 end
 puts hashed
 puts Tally.spawn_reading(2)
+
+# The keyword `self` written in a block is no capture hosted lists: only an instance variable, or a receiverless call of
+# a method that takes self, reaches it.
+class SelfHolder
+  @items = [] of Int32
+
+  def helper : Int32
+    1
+  end
+
+  def keyword : Int32
+    group do |g|
+      t = g.spawn { self.helper } # hosted: parallel; site: self_keyword
+      t.value.or(0)
+    end
+  end
+
+  def keyword_nested : Int32
+    group do |g|
+      t = g.spawn { [1].map { |i| self.helper + i }.size } # hosted: parallel; site: self_keyword_nested
+      t.value.or(0)
+    end
+  end
+
+  def receiverless : Int32
+    group do |g|
+      t = g.spawn { helper } # hosted: stays; site: self_receiverless
+      t.value.or(0)
+    end
+  end
+
+  def ivar : Int32
+    group do |g|
+      t = g.spawn { @items.size } # hosted: stays; site: self_ivar
+      t.value.or(0)
+    end
+  end
+end
+
+holder = SelfHolder.new
+puts holder.keyword + holder.keyword_nested + holder.receiverless + holder.ivar
+
+# In a branch hosted folded away (R = Int32: `v.is_a?(String)` is false) a call is untyped, but the local its typed
+# operand reads is a capture still: the spawn stays in its unit. A local the block made itself is none.
+class Folded
+  def self.plain(v : R) : Int32 forall R
+    box = [1]
+    group do |g|
+      t = g.spawn { v.is_a?(String) ? box.size + v.size : 0 } # hosted: stays; site: untyped_parent
+      t.value.or(0)
+    end
+  end
+
+  def self.twice(&)
+    yield 1
+  end
+
+  def self.blocked(v : R) : Int32 forall R
+    box = [1]
+    group do |g|
+      t = g.spawn { v.is_a?(String) ? Folded.twice { |i| box.size + v.size } : 0 } # hosted: stays; site: untyped_block
+      t.value.or(0)
+    end
+  end
+
+  def self.own(v : R) : Int32 forall R
+    group do |g|
+      t = g.spawn { # hosted: parallel; site: untyped_own
+        made = [1]
+        v.is_a?(String) ? made.size + v.size : 0
+      }
+      t.value.or(0)
+    end
+  end
+end
+
+puts Folded.plain(3) + Folded.blocked(3) + Folded.own(3)

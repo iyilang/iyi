@@ -1,0 +1,102 @@
+# A block's captured variable starts the block with what the block leaves it, also when the write that widens it sits in a
+# branch or a loop the run never reaches, and when the callee yields once (not in a loop). Hosted binds the block's entry
+# variable to its exit variable, so every read in the block sees the widened union.
+class Box(T)
+  def initialize(@v : T)
+  end
+
+  def inspect(io : IO) : Nil
+    io << "Box"
+  end
+end
+
+def y(&)
+  yield
+end
+
+# The block reads the variable and writes another type last.
+def written_last
+  v = :a
+  y do
+    puts typeof(v)
+    v = 1_i64
+  end
+end
+
+# The widening write is in a loop in a branch of a `case` the run does not take; the read is in the other branch.
+def branch_loop(flag : Bool)
+  v = true
+  y do
+    case flag
+    when true
+      n = 0
+      while n < 2
+        v = Box.new(1)
+        n += 1
+      end
+    else
+      puts [v, 1].class
+    end
+  end
+end
+
+# The same in a def generic in the argument the variable starts from.
+def generic_loop(flag : Bool, g : T) forall T
+  v = g
+  case flag
+  when true
+    y do
+      puts [v].class
+      n = 0
+      while n < 2
+        v = :a
+        n += 1
+      end
+    end
+  else
+    puts [v].class
+  end
+end
+
+# The writes sit in blocks inside the yielded block, after a read of the variable.
+def nested_blocks
+  v = 1
+  y do
+    puts [v].class
+    [1].each do |_i|
+      [2].each { |_j| v = 2.5 }
+    end
+    [1, 2].each do |q|
+      next if q == 1
+      v = "s"
+    end
+  end
+  puts typeof(v)
+end
+
+# The widening write follows a `raise` that does not fire, in a block in a branch; the read is in the other branch.
+def branch_each(flag : Bool)
+  v = [1]
+  y do
+    puts [v, 1].class
+    case flag
+    when true
+      2.times { v = 1 }
+      [1].each do |_i|
+        raise "e" if !flag
+        v = Box.new(1)
+      end
+    else
+      puts [v].class
+    end
+  end
+end
+
+written_last
+branch_loop(true)
+branch_loop(false)
+generic_loop(true, 2.5)
+generic_loop(false, 2.5)
+nested_blocks
+branch_each(true)
+branch_each(false)

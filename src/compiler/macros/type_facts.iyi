@@ -12,6 +12,8 @@ pub class MacroInstanceVarFact
   # False when the port cannot tell what hosted answers for the variable's annotations and default value (a variable of
   # a generic instance, or one a module or a generic ancestor also declares): those methods are then refused by name.
   getter certain : Bool
+  # What the caller knows of the variable's type (`ivar.type` carries it), nil when it is not keyed.
+  property type_facts : MacroTypeFacts? = nil
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
@@ -22,6 +24,9 @@ pub class MacroTypeFacts
   getter constants : Hash(String, String)
   property constants_known : Bool = false
   property instance_vars_known : Bool = false
+  # The variables of a type a binding named, worked out when the macro asks (`T.instance_vars`); nil when the caller
+  # supplies none.
+  property instance_vars_lookup : Proc(Array(MacroInstanceVarFact))? = nil
   getter instance_vars : Array(MacroInstanceVarFact)
   property ancestors_known : Bool = false
   property methods_known : Bool = false
@@ -42,6 +47,14 @@ pub class MacroTypeFacts
   # Hosted TypeNode#union? (methods.cr:2399-2400): whether the type is a UnionType. Nil when the caller did
   # not key the node.
   property is_union : Bool? = nil
+  # Hosted TypeNode#union_types (methods.cr:2409-2410, 2739-2747): the members of a union, each as the node
+  # `TypeNode.new(member)` is. Nil when the caller did not work them out (a union it did not key through
+  # a binding or a derive); the method is then left unanswered. A type that is not a union answers itself.
+  property union_members : Array(MacroMemberNode)? = nil
+  # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406): a class type that is not a struct, and one that is.
+  # Nil when the caller did not key the node or the type is a described one it did not make.
+  property is_class : Bool? = nil
+  property is_struct : Bool? = nil
   # Whether the type is an annotation type, which `annotation` takes as its argument. Nil when the caller did
   # not key the node.
   property is_annotation_type : Bool? = nil
@@ -66,6 +79,19 @@ pub class MacroTypeFacts
     @instance_vars = [] of MacroInstanceVarFact
     @ancestors = [] of MacroAncestorFact
     @methods = [] of Def
+  end
+end
+
+# What a macro type node is made from (name, tuple type arguments, the facts of its type): a union member
+# the caller keyed, which `union_types` hands to the macro as a node.
+pub class MacroMemberNode
+  getter name : String
+  getter type_args : Array(String)
+  getter sized : Bool
+  getter facts : MacroTypeFacts
+  getter member_facts : Array(MacroTypeFacts)
+
+  def initialize(@name : String, @type_args : Array(String), @sized : Bool, @facts : MacroTypeFacts, @member_facts : Array(MacroTypeFacts))
   end
 end
 

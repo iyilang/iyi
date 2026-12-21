@@ -1,0 +1,39 @@
+module compiler/collector_growth
+
+# The collector's growth for the compiler's own run, named by the environment variable IYI_GC_GROWTH.
+#
+# Growth is what a program may allocate before its next collection, in hundredths of what survived the last one
+# (`IyiMark.growth` in the prelude; 200 when nothing sets it, a heap three times the live set at its peak). A compile
+# keeps most of what it allocates, so a larger growth buys fewer collections with memory; src/compiler/PIPELINE.md
+# has the measured trade. The command (`iyi build`, `iyi run`) and the tool (tools/compile_native.iyi) read the
+# variable before they compile. Nothing else does: a program the compiler builds keeps the runtime's default, and
+# what the compiler writes does not depend on the setting. bench/native_opt_pipeline_exercise.sh holds this.
+
+# Sets the growth IYI_GC_GROWTH names and answers nil, or answers the refusal for a value that is not a whole
+# percentage from 1 to 100000. Unset and empty leave the default.
+pub def set_collector_growth : String?
+  text = Program.env("IYI_GC_GROWTH")
+  return nil unless text
+  return nil if text.empty?
+  percent = 0_u64
+  whole = text.bytesize <= 6
+  index = 0
+  while whole && index < text.bytesize
+    byte = text.byte_at(index)
+    if byte >= 48_u8 && byte <= 57_u8
+      percent = percent * 10_u64 + (byte - 48_u8).to_u64
+    else
+      whole = false
+    end
+    index = index + 1
+  end
+  unless whole && percent >= 1_u64 && percent <= 100000_u64
+    return "IYI_GC_GROWTH is #{text}; it is the collector's growth while the compiler runs, a whole percentage from 1 to 100000 (200 when unset)"
+  end
+  # The collector that has a budget is the one these targets have: the condition is the prelude's own around
+  # `IyiMark.growth=`.
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    IyiMark.growth = percent
+  {% end %}
+  nil
+end

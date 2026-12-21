@@ -1,0 +1,22 @@
+# `self` used once every variable is assigned.
+class Counter
+  @@all = [] of Counter
+
+  def initialize
+    @count = 1
+    @@all << self
+    @me = self
+  end
+
+  def count : Int32
+    @count
+  end
+
+  def self.size : Int32
+    @@all.size
+  end
+end
+
+Counter.new
+puts Counter.new.count
+puts Counter.size

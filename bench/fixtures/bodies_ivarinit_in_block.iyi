@@ -1,0 +1,12 @@
+# An assignment inside a block is not one the `initialize` can count on.
+class Counter
+  def initialize
+    [1].each { @count = 1 }
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new.count

@@ -6,6 +6,7 @@ src/compiler/backend/llvm/emit.iyi parse
 src/compiler/backend/llvm/import.iyi parse
 src/compiler/backend/llvm/translate.iyi parse
 src/compiler/backend/native.iyi verify
+src/compiler/collector_growth.iyi verify
 src/compiler/command/daemon.iyi verify
 src/compiler/command/driver.iyi verify
 src/compiler/command/execute.iyi verify
@@ -181,6 +182,7 @@ src/compiler/semantic/normalizer.iyi verify
 src/compiler/semantic/recursive_struct_checker.iyi declarations
 src/compiler/semantic/restrictions.iyi verify
 src/compiler/semantic/share.iyi verify
+src/compiler/semantic/share_boundary.iyi declarations
 src/compiler/semantic/share_reach.iyi verify
 src/compiler/semantic/spawn_placement.iyi verify
 src/compiler/semantic/top_level.iyi declarations

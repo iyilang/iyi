@@ -1,0 +1,13 @@
+# An annotation a program declares under the name `Effect` is its own, not the runtime library's: hosted builds a def that
+# carries it, and so does the port.
+module Mine
+  annotation Effect
+  end
+
+  @[Effect(:clock)]
+  def self.now : Int32
+    1
+  end
+end
+
+puts Mine.now

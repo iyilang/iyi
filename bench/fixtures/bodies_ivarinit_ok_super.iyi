@@ -1,0 +1,38 @@
+# `super` assigns the variables of the ancestors: they are set from there on, and `previous_def` all of them.
+class Base
+  def initialize
+    @id = 1
+  end
+end
+
+class Sub < Base
+  def initialize
+    super
+    puts @id
+    @name = 2
+  end
+
+  def sum : Int32
+    @id + @name
+  end
+end
+
+class Replaced
+  def initialize
+    @a = 1
+  end
+end
+
+class Replaced
+  def initialize
+    previous_def
+    puts @a
+  end
+
+  def a : Int32
+    @a
+  end
+end
+
+puts Sub.new.sum
+puts Replaced.new.a

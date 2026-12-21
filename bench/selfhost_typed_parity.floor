@@ -278,7 +278,7 @@ src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 18
 src/compiler/types/instances.iyi 23
 src/compiler/types/intersect.iyi 33
-src/compiler/types/lookup.iyi 53
+src/compiler/types/lookup.iyi 54
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 23
 src/compiler/types/restrictions.iyi 23

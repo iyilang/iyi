@@ -6700,7 +6700,7 @@ pub class MainVisitor < TypeNodeHost
   def block_input_type(path : Path, scope : ModuleType) : Type?
     saved = @program.current_imports
     if location = path.location
-      imports = @program.file_imports[location.filename]? || @program.file_imports[normalize_path(location.filename)]?
+      imports = @program.file_imports[location.import_file]? || @program.file_imports[normalize_path(location.import_file)]?
       @program.current_imports = imports || Hash(String, Type).new
     end
     found = @program.lookup_type_path_any?(path, scope)
@@ -8751,7 +8751,7 @@ pub class MainVisitor < TypeNodeHost
   # is computed only when the raw one misses (normalize_path allocates).
   def enter_file_scope(node : ASTNode, required : Bool = false) : Nil
     if loc = node.location
-      raw = loc.filename
+      raw = loc.import_file
       imports = @program.file_imports[raw]?
       defs = @program.file_import_defs[raw]?
       if imports.nil? || defs.nil?

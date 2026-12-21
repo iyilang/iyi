@@ -5348,7 +5348,7 @@ fi
 # and objects built in `ReferenceStorage(T)`, storage the size of an instance of T, with `T.instance_vars` and `class?` /
 # `struct?` of each variable's type asked by macro (pipeline_reference_storage, pipeline_reference_storage_param,
 # pipeline_macro_type_instance_vars).
-PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
@@ -5487,7 +5487,7 @@ fi
 # with no name, an argument that is undefined, and one outside the macro's package (macro_run_missing, macro_run_noargs,
 # macro_run_undefined, macro_run_outside). Hosted's text is its first `Error:` to the end of its output and the port's the
 # refusal (its phase and `macro control expansion` words dropped) to the end of its.
-MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_dep/app/dep_spoof macro_run_dep/app/dep_escape pipeline_macro_run_derive"
+MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_dep/app/dep_spoof macro_run_dep/app/dep_escape macro_run_dep/app/dep_two_env macro_run_dep/app/dep_two_read pipeline_macro_run_derive"
 # macro_run_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with hosted's sentence ($WORK/FIXTURE.mrr.hosted.log) and writes
 # nothing; 1 when it builds it or says another sentence; 2 otherwise.
 macro_run_refusal() {
@@ -6799,14 +6799,23 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a location pragma gives a macro's text the file it names" "$REPO/src/compiler/macros/engine.iyi" \
       '      if loc.macro_origin.empty?' '      if loc.macro_expansion && loc.macro_origin.empty?' \
       -- macro_run_mutation macro_run_dep/app/dep_spoof || status=1
-    # The file name in a location pragma is a string literal: `\a` and `\b` are control characters, and a backslash before
-    # any other character drops (Windows paths printed into a pragma read as hosted reads them).
-    prove_mutation "a location pragma's file name reads the control escapes of a string literal" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '        elsif escaped == 97_u8' '        elsif false' \
+    # The file name in a location pragma is a string literal (the lexer reads it as one): `\a` and `\b` are control characters,
+    # and a backslash before any other character drops (Windows paths printed into a pragma read as hosted reads them).
+    prove_mutation "a location pragma's file name reads the control escapes of a string literal" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'          when \'a\'\n            string_token_escape_value("\\a")' $'          when \'A\'\n            string_token_escape_value("\\a")' \
       -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
-    prove_mutation "a location pragma's file name drops a backslash before a character with no escape" "$REPO/src/compiler/macros/interpreter.iyi" \
-      $'          step = 1\n        end\n        i = i + step' $'          return nil\n        end\n        i = i + step' \
+    prove_mutation "a location pragma's file name drops a backslash before a character with no escape" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'            @token.value = current_char.to_s\n            unless delimiter_state.kind.array? && char.ascii_whitespace?' $'            @token.value = "\\\\" + current_char.to_s\n            unless delimiter_state.kind.array? && char.ascii_whitespace?' \
       -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
+    # Every place of a dependency macro's text is the macro's, however many location pragmas the text holds: a second pragma
+    # found the lexer out of the expansion's place and gave what followed the calling file as its owner.
+    prove_mutation "a second location pragma gives a macro's text the calling file as its owner" "$REPO/src/compiler/syntax/lexer.iyi" \
+      '    @origin = @reads_expansion ? "" : @source_name' '    @origin = @macro_expansion ? "" : @source_name' \
+      -- macro_run_mutation macro_run_dep/app/dep_two_env || status=1
+    # Two sites a pragma gives one place are two sites, each running its program.
+    prove_mutation "a site's runs are answered from the site at the same place" "$REPO/src/compiler/macros/engine.iyi" \
+      '|#{site.object_id}"' '"' \
+      -- prelude_mutation pipeline_macro_run_pragma || status=1
     # One evaluation that runs a program three times runs it three times.
     prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
       '    return known[index] if index < known.size' '    return known[0] if known.size > 0' \
@@ -6827,11 +6836,9 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
       '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \
       -- prelude_mutation pipeline_macro_run_class || status=1
-    # A location pragma in a string of a program's code is text.
-    prove_mutation "a location pragma in a string of a macro's code is read" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '      elsif byte == 34_u8
-        in_string = true' '      elsif byte == 34_u8
-        in_string = false' \
+    # A location pragma in the text a program writes is read where the lexer reads a comment's start, not inside a comment.
+    prove_mutation "a location pragma inside a comment of a macro's code is read" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'  private def skip_comment\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'  private def skip_comment\n    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
       -- prelude_mutation pipeline_macro_pragma_text || status=1
   fi
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.

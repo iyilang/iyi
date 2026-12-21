@@ -16,10 +16,19 @@ pub struct Location
   getter origin_line : Int32
   # For a location a macro's expansion wrote, the file of the macro that wrote it ("" when not known). A macro's package
   # is judged from this and not from the filename, which is the call's (hosted `iyi_macro_origin`: a generated
-  # expansion belongs to the macro that wrote it, not to the package that happened to call it).
+  # expansion belongs to the macro that wrote it, not to the package that happened to call it). For a place a pragma in a
+  # source file named, the file that holds the pragma: a pragma changes the name shown, never the file that owns a macro.
   getter macro_origin : String
+  # The filename is one a `#<loc:"file",line,column>` pragma wrote, kept exactly as written (hosted names it as a plain
+  # String), where a file the front end loaded is named as hosted names it (HostNames).
+  getter pragma_file : Bool
 
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0, @macro_origin : String = "")
+  # The file whose `import`s a name written here sees: the file read, which a pragma's name does not change.
+  def import_file : String
+    @pragma_file && !@macro_origin.empty? ? @macro_origin : @filename
+  end
+
+  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0, @macro_origin : String = "", @pragma_file : Bool = false)
   end
 
   # The line `__LINE__` and `__END_LINE__` name here (hosted MagicConstant.expand_line): the line an inline macro's

@@ -1,0 +1,7 @@
+# One file imported by two spellings: hosted parses it once, under the name the first import found it by
+# (bench/selfhost_default_values_exercise.sh, "file names"). `where/plain` is found through IYI_PATH, `lib/where/plain`
+# through this file's directory.
+import where/plain::{plain_names}
+import lib/where/plain
+
+plain_names

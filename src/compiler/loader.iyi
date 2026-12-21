@@ -13,7 +13,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
-import compiler/foundation/working_dir::{hosted_working_dir}
+import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, HostNames}
 import std/dir::{Dir}
 
 lib LibC
@@ -31,9 +31,13 @@ pub class IyiPath
   {% end %}
 
   property entries : Array(String)
+  # The search roots as written, separators aside (`.\lib` is `./lib`), by the index of *entries*, which cleans each
+  # (`./` taken off, empty roots dropped). Hosted names an imported file with the root as written (import_roots).
+  @written_entries : Array(String) = [] of String
 
   def initialize(entries : Array(String)? = nil, origin : String? = nil, config_path : String? = nil)
     @entries = [] of String
+    @written_entries = [] of String
     if supplied = entries
       @entries = supplied
     elsif env_path = Program.env("IYI_PATH") || Program.env("CRYSTAL_PATH")
@@ -49,6 +53,7 @@ pub class IyiPath
 
     if base = origin
       expanded = [] of String
+      written = [] of String
       @entries.each do |part|
         normalized = part
         {% if flag?(:win32) %}
@@ -56,21 +61,36 @@ pub class IyiPath
         {% end %}
         if normalized == "$ORIGIN"
           expanded << Loader.clean_path(base)
+          written << expanded.last
         elsif normalized.starts_with?("$ORIGIN/")
           expanded << Loader.clean_path(Loader.join(base, normalized[8, normalized.bytesize - 8]))
+          written << expanded.last
         else
           cleaned = Loader.clean_path(normalized)
-          expanded << cleaned unless cleaned.empty?
+          next if cleaned.empty?
+          expanded << cleaned
+          written << normalized
         end
       end
       @entries = expanded
+      @written_entries = written
     elsif entries.nil?
       cleaned = [] of String
+      written = [] of String
       @entries.each do |part|
         path = Loader.clean_path(part)
-        cleaned << path unless path.empty?
+        next if path.empty?
+        cleaned << path
+        {% if flag?(:win32) %}
+          written << Loader.windows_separators(part)
+        {% else %}
+          written << part
+        {% end %}
       end
       @entries = cleaned
+      @written_entries = written
+    else
+      @written_entries = @entries.dup
     end
   end
 
@@ -205,6 +225,31 @@ pub class IyiPath
   # names to hosted when they are written with different roots: `import lib/pkg/z` through the entry's directory and
   # `import pkg/z` through IYI_PATH=lib.
   def import_raw(mod_path : String, relative_to : String?, header_root : String?, abs_dir : String?, found : String) : String?
+    roots = import_roots(relative_to, header_root, abs_dir)
+    roots.each do |root|
+      [".iyi", ".cr"].each do |ext|
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
+      end
+    end
+    nil
+  end
+
+  # The name hosted gives the file an `import` of *mod_path* finds, by hosted's own search: the entry's directory, the
+  # entry's header root (*header_root*), then each search root as written, the `.iyi` of a root before its `.cr`, the
+  # first file that exists (program.cr iyi_import_candidates). `find` searches with the header root of the first module
+  # that has one, so the file it answers may be another's; the name is this search's.
+  def host_import_name(mod_path : String, relative_to : String?, header_root : String?, abs_dir : String?) : String?
+    import_roots(relative_to, header_root, abs_dir).each do |root|
+      [".iyi", ".cr"].each do |ext|
+        candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if File.exists?(candidate) && !Dir.exists?(candidate)
+      end
+    end
+    nil
+  end
+
+  # The roots an `import` searches, each as the path to test and the name hosted gives a file under it.
+  private def import_roots(relative_to : String?, header_root : String?, abs_dir : String?) : Array(Tuple(String, String))
     roots = [] of Tuple(String, String)
     if rel = relative_to
       roots << {rel, Loader.collapse(Loader.absolute(rel, abs_dir))}
@@ -212,13 +257,8 @@ pub class IyiPath
     if hr = header_root
       roots << {hr, Loader.collapse(Loader.absolute(hr, abs_dir))}
     end
-    @entries.each { |entry| roots << {entry, entry} }
-    roots.each do |root|
-      [".iyi", ".cr"].each do |ext|
-        return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
-      end
-    end
-    nil
+    @entries.each_with_index { |entry, index| roots << {entry, @written_entries[index]} }
+    roots
   end
 
   # Every file a `require` of *mod_path* loads, in the order hosted loads them (IyiPath#find, iyi_path.cr), or nil when it
@@ -274,7 +314,20 @@ pub class ImportEntry
   # The type a macro is written in (`module Mod` ... `macro inc`): `Mod.inc` calls it. Empty for a top-level macro.
   property macro_owner : String = ""
 
+  # For a `require` written after a `#<loc:"file",...>` pragma: the directory of the name the pragma wrote, which hosted reads
+  # the path from (nil: the directory of the file the loader is reading).
+  property base_dir : String? = nil
+
   def initialize(@path : String, @is_import : Bool, @in_body : Bool = false)
+  end
+
+  # The entry of a `require` of *path* written at *node*.
+  def self.of_require(path : String, node : ASTNode, in_body : Bool) : ImportEntry
+    entry = ImportEntry.new(path, false, in_body)
+    if loc = node.location
+      entry.base_dir = Loader.dirname(Loader.clean_path(loc.filename)) if loc.pragma_file
+    end
+    entry
   end
 
   def self.of_macro(a_macro : Macro, owner : String = "") : ImportEntry
@@ -429,6 +482,7 @@ pub class Loader
     if entry_text.is_a?(String)
       @header_root = IyiPath.header_root_of(root_file, entry_text.as(String), @working_dir)
     end
+    HostNames.clear(@working_dir)
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
     @project_root = Loader.dirname(cleaned_root)
@@ -494,12 +548,12 @@ pub class Loader
       into << ImportEntry.new(path, true, in_body)
       user_imports << path
     elsif node.is_a?(Require)
-      into << ImportEntry.new(node.as(Require).string, false, in_body)
+      into << ImportEntry.of_require(node.as(Require).string, node, in_body)
     elsif node.is_a?(Call)
       call_node = node.as(Call)
       if call_node.name == "require" && call_node.args.size == 1
         if call_node.args[0].is_a?(StringLiteral)
-          into << ImportEntry.new(call_node.args[0].as(StringLiteral).value, false, in_body)
+          into << ImportEntry.of_require(call_node.args[0].as(StringLiteral).value, call_node, in_body)
         end
       elsif !in_body && (call_node.obj.nil? || call_node.obj.is_a?(Path))
         into << ImportEntry.of_call(call_node)
@@ -515,7 +569,9 @@ pub class Loader
         if text.bytesize > 0
           scopes = [Set(String).new] of Set(String)
           locals.each { |name| scopes[0].add(name) }
-          parsed = Parser.new(text, filename, nil, scopes).parse
+          expansion_parser = Parser.new(text, filename, nil, scopes)
+          expansion_parser.host_paths = true
+          parsed = expansion_parser.parse
           collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body)
           # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
           collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)
@@ -612,7 +668,8 @@ pub class Loader
   end
 
   # Loads *filename*. *by_import*: the entry or an `import` reaches it (the file joins import_chain while it loads).
-  private def resolve_file(filename : String, importing_file : String?, by_import : Bool) : Nil
+  # *found_as*: the name hosted gives the file an `import` found (IyiPath#import_raw), nil for the entry and a `require`.
+  private def resolve_file(filename : String, importing_file : String?, by_import : Bool, found_as : String? = nil) : Nil
     clean_fn = spelling(Loader.clean_path(filename))
     return if @modules.has_key?(clean_fn)
 
@@ -639,11 +696,26 @@ pub class Loader
     end
 
     source = File.read(clean_fn)
+    # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's, with the
+    # last component of the entry in the case the file system holds it (Windows only: elsewhere a name of another case is
+    # another file).
+    if import_name = found_as
+      HostNames.record(clean_fn, HostNames.native(import_name))
+    elsif importing_file.nil? && by_import
+      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
+      {% if flag?(:win32) %}
+        named = HostNames.disk_case(named)
+      {% end %}
+      HostNames.record(clean_fn, named)
+    else
+      HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
+    end
 
     @import_stack << clean_fn
     @import_chain << clean_fn if by_import
 
     parser = Parser.new(source, clean_fn)
+    parser.host_paths = true
     ast = parser.parse
 
     import_paths = [] of ImportEntry
@@ -690,13 +762,16 @@ pub class Loader
       # file's, whichever file writes it (hosted Program#iyi_import_root), as the declarations pass reads it.
       found : Array(String)? = nil
       import_raw : String? = nil
+      host_raw : String? = nil
       if entry.is_import
         if one = @iyi_path.find(mod_path, @project_root, @header_root, false)
           found = [one]
           import_raw = @iyi_path.import_raw(mod_path, @project_root, @header_root, @working_dir, one)
+          # Hosted takes the header root from the entry's header alone: the name it gives the file is that search's.
+          host_raw = @iyi_path.host_import_name(mod_path, @project_root, @header_root, @working_dir) || import_raw
         end
       else
-        found = @iyi_path.find_all(mod_path, relative_dir, @header_root)
+        found = @iyi_path.find_all(mod_path, entry.base_dir || relative_dir, @header_root)
       end
       unless found
         STDERR.puts "Error: can't find module '#{mod_path}'. A module's path is its file's path, so this one is `#{mod_path}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
@@ -728,7 +803,7 @@ pub class Loader
           loads[mod_path] = list
           body_loads[mod_path] = true if entry.in_body
         end
-        resolve_file(clean_res, clean_fn, entry.is_import)
+        resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)
       end
       required[mod_path] = named unless entry.is_import || required.has_key?(mod_path)
     end
@@ -754,7 +829,9 @@ pub class Loader
     report = @macro_engine.report(a_macro, call)
     return written if report.failure || report.skipped
     return written if report.output.bytesize == 0
-    parsed = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String)).parse
+    written_parser = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String))
+    written_parser.host_paths = true
+    parsed = written_parser.parse
     Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)
     written
   end

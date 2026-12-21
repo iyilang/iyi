@@ -1653,8 +1653,8 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \
-  'resolve_file(clean_res, clean_fn, entry.is_import)' \
-  '# resolve_file(clean_res, clean_fn, entry.is_import)' \
+  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
+  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 
 # Each unit's top-level code is what the program runs: dropping it leaves compile_top_level's exit status at 0.

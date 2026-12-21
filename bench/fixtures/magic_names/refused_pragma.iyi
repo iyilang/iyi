@@ -1,0 +1,4 @@
+# A macro that reads outside its package is refused, and the refusal names the file that owns the macro and where the
+# pragma moved it (bench/selfhost_default_values_exercise.sh, "file names").
+#<loc:"magic_names/virtual/r.iyi",50,1>
+puts {{ read_file("nothere/x.txt") }}

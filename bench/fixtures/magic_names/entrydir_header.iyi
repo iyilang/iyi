@@ -1,0 +1,7 @@
+module magic_names/entrydir_header
+
+# An entry with a `module` header imports what lies beside it: the declarations pass searches the entry's directory before the
+# header's root, as hosted does (bench/selfhost_default_values_exercise.sh, "file names").
+import entrydir/e::{e_names}
+
+e_names

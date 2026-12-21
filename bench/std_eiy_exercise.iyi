@@ -193,15 +193,12 @@ latin1 = Eiy.process_string("caf\xE9 ☕ \xED\xA0\x80\xC0\xAF.", "", "out")
 assert_text("out.print(\"caf\\xE9 ☕ \\xED\\xA0\\x80\\xC0\\xAF.\")\n", latin1, "text that is not UTF-8 is written as \\x escapes")
 
 template_path = Eiy.locate("std_eiy_exercise.eiy", __FILE__)
-# The directory part comes from `__FILE__`, so it carries the separator the
-# path was spelled with: `bench/` here, and on Windows `bench\` where the
-# compiler writes the file's name as File.expand_path does and `bench/` where it
-# keeps the path as the command line gave it (a `__FILE__` written in a
-# statement, not as a default). The check is that the template sits beside its
-# caller, whichever the spelling.
+# The directory part comes from `__FILE__`, which the compiler names as hosted
+# does (File.expand_path): `bench/` here, `bench\` on Windows, whatever the
+# separators of the command line's path. The check is that the template sits
+# beside its caller.
 beside = {% if flag?(:win32) %}"bench\\std_eiy_exercise.eiy"{% else %}"bench/std_eiy_exercise.eiy"{% end %}
-beside_posix = "bench/std_eiy_exercise.eiy"
-assert_true(template_path.ends_with?(beside) || template_path.ends_with?(beside_posix), "locate puts the template beside its caller: #{template_path}")
+assert_true(template_path.ends_with?(beside), "locate puts the template beside its caller: #{template_path}")
 assert_text("/abs/t.eiy", Eiy.locate("/abs/t.eiy", "/elsewhere/main.iyi"), "locate keeps an absolute path")
 assert_text("t.eiy", Eiy.locate("t.eiy", "main.iyi"), "locate with a caller in the current directory")
 from_file = Eiy.process_file(template_path, "io")

@@ -1,0 +1,6 @@
+# Two sites a location pragma gives the same place are two sites: each runs its program, as hosted does (1, then 2), and
+# neither is answered from the other's run. A `run` after a pragma reads its path from the directory the pragma names.
+#<loc:"bench/fixtures/virtual/k.iyi",5,5>
+puts {{ run("../macro_run/counter", "u") }}
+#<loc:"bench/fixtures/virtual/k.iyi",5,5>
+puts {{ run("../macro_run/counter", "u") }}

@@ -1,0 +1,7 @@
+# A file required, then imported through a search root written with a `..`: the declarations pass finds the import by the
+# root as written, and the name is still the one the require gave the file (bench/selfhost_default_values_exercise.sh,
+# "file names").
+require "./lib/where/plain"
+import where/plain::{plain_names}
+
+plain_names

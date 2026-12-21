@@ -20,6 +20,7 @@ import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{SyntaxException}
 import compiler/foundation/enums
 import compiler/foundation/string_pool::{StringPool}
+import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/ast::{ASTNode, Expressions, Nop, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral, StringInterpolation, SymbolLiteral, ArrayLiteral, HashLiteral, TupleLiteral, NamedTupleLiteral, RangeLiteral, RegexLiteral, Var, InstanceVar, ClassVar, Global, Path, Generic, Self, Underscore, ImplicitObj, Return, Break, Next, Yield, If, Unless, While, Until, Case, When, Assign, OpAssign, MultiAssign, And, Or, Out, Not, Splat, DoubleSplat, Cast, NilableCast, IsA, RespondsTo, TypeOf, NamedArgument, Block, Call, Def, Arg, ClassDef, ModuleDef, EnumDef, Alias, Include, Extend, TraitDef, ImplDef, AssocTypeDecl, AnnotationDef, Annotation, TypeDeclaration, UninitializedVar, VisibilityModifier, LibDef, FunDef, TypeDef, CStructOrUnionDef, ExternalVar, ProcNotation, Union, Metaclass, Visibility, ModuleHeader, SizeOf, InstanceSizeOf, AlignOf, InstanceAlignOf, OffsetOf, PointerOf, Defer, Recover, ImportDecl, UsingDecl, Propagate, ExceptionHandler, Rescue, ProcLiteral, ProcPointer, Macro, MacroExpression, MacroLiteral, MacroIf, MacroFor, MacroVar, MacroVerbatim, MagicConstant, StringBuilder, ReadInstanceVar, Require, Asm, AsmOperand, Select}
@@ -132,6 +133,12 @@ pub class Parser < Lexer
   # `UsingDecl`.
   property iyi_source_only : Bool = false
 
+  # `__FILE__` and `__DIR__` written in a statement read the name hosted gives the file (HostNames, which only a Windows
+  # host spells other than the front end does) instead of the name the parser was given. Set by the compile pipeline,
+  # whose hosted counterpart parses each file under that name; a parser run on its own (the parse and typed-dump tools,
+  # whose oracle parses the name as given) keeps the name as it was written.
+  property host_paths : Bool = false
+
   # The flags the regex literal most recently consumed by `consume_delimiter` carried (hosted
   # consume_delimiter returns them with the delimiter state): `/a/i`, `/a b/x`.
   @regex_options : RegexOptions = RegexOptions::None
@@ -174,7 +181,7 @@ pub class Parser < Lexer
   end
 
   def token_end_location : Location
-    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here)
+    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file)
   end
 
   def set_slash_is_regex(val : Bool) : Nil
@@ -1240,10 +1247,12 @@ pub class Parser < Lexer
       syntax_error("__END_LINE__ can only be used in default parameter value", @token.location)
     when TokenKind::MAGIC_FILE
       loc = @token.location
-      node_and_next_token(StringLiteral.new(loc.filename).at(loc))
+      file = @host_paths && !loc.pragma_file ? HostNames.of(loc.filename) : loc.filename
+      node_and_next_token(StringLiteral.new(file).at(loc))
     when TokenKind::MAGIC_DIR
       loc = @token.location
-      node_and_next_token(StringLiteral.new(MagicConstant.expand_dir(loc)).at(loc))
+      dir = @host_paths && !loc.pragma_file ? MagicConstant.expand_host_dir(loc) : MagicConstant.expand_dir(loc)
+      node_and_next_token(StringLiteral.new(dir).at(loc))
     when TokenKind::OP_AT_LSQUARE
       parse_annotation
     when TokenKind::INSTANCE_VAR
@@ -3199,6 +3208,8 @@ pub class Parser < Lexer
     t.line_number = tok.line_number
     t.column_number = tok.column_number
     t.filename = tok.filename
+    t.pragma_file = tok.pragma_file
+    t.macro_origin = tok.macro_origin
     t.macro_expansion = tok.macro_expansion
     t.macro_site_line = tok.macro_site_line
     t.origin_line = tok.origin_line

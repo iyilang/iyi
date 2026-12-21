@@ -49,7 +49,7 @@ pub class MacroOrigin < Visitor
   def visit_any(node : ASTNode) : Bool
     if loc = node.location
       if loc.macro_origin.empty?
-        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin)
+        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file)
       end
     end
     true
@@ -194,7 +194,8 @@ pub class MacroEngine
   # by. "" when the node has no location.
   def site_run_key(site : ASTNode) : String
     if loc = site.location
-      return "#{loc.macro_origin}|#{loc.filename}:#{loc.line_number}:#{loc.column_number}"
+      # The site itself too: a pragma can give two sites the same place.
+      return "#{loc.macro_origin}|#{loc.filename}:#{loc.line_number}:#{loc.column_number}|#{site.object_id}"
     end
     ""
   end
@@ -295,8 +296,10 @@ pub class MacroEngine
     file = ""
     site_line = 0
     site_column = 0
+    written = false
     if loc = call.location
       file = loc.filename
+      written = loc.pragma_file
       site_line = loc.expanded_line
       site_column = loc.column_number
     end
@@ -311,6 +314,8 @@ pub class MacroEngine
     scopes = [Set(String).new] of Set(String)
     locals.each { |name| scopes[0].add(name) }
     parser = Parser.new(rep.output, file, nil, scopes)
+    parser.host_paths = true
+    parser.pragma_named = written
     parser.macro_expansion = true
     parser.def_nest = 1 if in_def
     # Hosted parse_macro_source reads an expansion with `type_nest = 1` when the call is written inside a type, any but the

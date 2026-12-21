@@ -2058,7 +2058,7 @@ pub class RestrictionResolver
   def written_path(path : Path, scope : ModuleType, written : ASTNode) : Type?
     saved = @program.current_imports
     if location = written.location
-      imports = @program.file_imports[location.filename]? || @program.file_imports[normalize_path(location.filename)]?
+      imports = @program.file_imports[location.import_file]? || @program.file_imports[normalize_path(location.import_file)]?
       @program.current_imports = imports || Hash(String, Type).new
     end
     found = @program.lookup_type_path?(path, scope)
@@ -4563,7 +4563,9 @@ pub class SemanticProgram < NonGenericModuleType
     if tree = @unit_trees[file]?
       return tree
     end
-    Parser.new(File.read(file), file).parse
+    reparsed = Parser.new(File.read(file), file)
+    reparsed.host_paths = true
+    reparsed.parse
   end
 
   def value_type : ClassType
@@ -6120,7 +6122,7 @@ pub class SemanticProgram < NonGenericModuleType
   def lookup_written_type?(node : ASTNode, current_type : ModuleType, written : ASTNode = node) : Type?
     saved = @current_imports
     if location = written.location
-      imports = @file_imports[location.filename]? || @file_imports[normalize_path(location.filename)]?
+      imports = @file_imports[location.import_file]? || @file_imports[normalize_path(location.import_file)]?
       @current_imports = imports || Hash(String, Type).new
     end
     found = lookup_type_node?(node, current_type)
@@ -9816,7 +9818,9 @@ pub class TopLevelVisitor < Visitor
     if loc = location
       file = loc.filename
     end
-    wrapped = Parser.new("enum Branch\n#{text.to_s}\nend\n", file).parse
+    branch_parser = Parser.new("enum Branch\n#{text.to_s}\nend\n", file)
+    branch_parser.host_paths = true
+    wrapped = branch_parser.parse
     wrapped_def = expressions_of(wrapped)[0].as(EnumDef)
     wrapped_def.members
   end

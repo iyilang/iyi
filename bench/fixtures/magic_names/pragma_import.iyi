@@ -1,0 +1,6 @@
+# What this file imports is seen after a `#<loc:...>` pragma too: the file read owns the imports, not the name the pragma wrote
+# (bench/selfhost_default_values_exercise.sh, "file names").
+import where/plain::{plain_names}
+
+#<loc:"magic_names/virtual/i.iyi",5,1>
+plain_names

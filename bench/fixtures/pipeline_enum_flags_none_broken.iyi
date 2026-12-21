@@ -1,0 +1,9 @@
+# A @[Flags] enum's None member is 0: one written first takes the value 1 and is refused.
+@[Flags]
+enum E
+  None
+  A
+  B
+end
+
+puts E::A.a?

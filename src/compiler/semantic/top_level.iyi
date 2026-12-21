@@ -3233,7 +3233,7 @@ pub class EnumType < ModuleType
       end
       keyed << {group, line, column, index, held}
     end
-    keyed.sort! do |a, b|
+    keyed = keyed.sorted do |a, b|
       if a[0] != b[0]
         a[0] <=> b[0]
       elsif a[1] != b[1]

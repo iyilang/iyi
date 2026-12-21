@@ -4273,11 +4273,6 @@ pub class SemanticProgram < NonGenericModuleType
     @thread_local_class_vars.includes?("#{owner.full_name} #{name}")
   end
 
-  # The casts (object_id) whose operand's type has nothing in common with the target, each with hosted's refusal
-  # (cleanup_transformer.cr transform(Cast): `can't cast Int32 to Float64`). Hosted refuses in code that survives its
-  # cleanup; the port's lowering refuses the ones it reaches, and a block no callee invokes is checked where it is typed.
-  getter impossible_casts : Hash(UInt64, String) = Hash(UInt64, String).new
-
   def add_symbol(name : String) : Nil
     return if @symbol_indexes.has_key?(name)
     @symbol_indexes[name] = @symbols.size

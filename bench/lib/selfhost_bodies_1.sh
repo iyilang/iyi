@@ -525,7 +525,11 @@ dead_refusal_at_expected() {
     fi
     rc=0
     "$WORK/dead_refusal_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_refuse_$name.port$EXE" --pipeline typed --prelude > "$WORK/dead_refuse_$name.port.out" 2> "$WORK/dead_refuse_$name.port.err" || rc=$?
-    if ! expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+    # A class variable assigned in a def at the top level is refused by the declarations' scan of every such def (hosted's guess
+    # pass refuses it, called or not), before any typing reaches the dead block that holds it.
+    site=src/compiler/semantic/main_visitor.iyi
+    [ "$name" = cvar_top ] && site=src/compiler/semantic/instance_vars.iyi
+    if ! expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" "$site" "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
       echo "decisive: the port did not refuse bodies_dead_refuse_$name as hosted does (exit $rc)"
       return 1
     fi
@@ -814,11 +818,9 @@ body_prove prove_mutation "an instance variable written in a def at the top leve
         return refuse(node, "can'"'"'t use instance variables at the top level")' \
   '      if false
         return refuse(node, "can'"'"'t use instance variables at the top level")' -- dead_refusal_at_expected || status=1
-body_prove prove_mutation "a class variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
-  '      if target_type.is_a?(SemanticProgram)
-        return refuse(node, "can'"'"'t use class variables at the top level")' \
-  '      if false
-        return refuse(node, "can'"'"'t use class variables at the top level")' -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a class variable written in a def at the top level is refused where it is assigned" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    raise "can'"'"'t use class variables at the top level" if target.is_a?(ClassVar)' \
+  '    nil if target.is_a?(ClassVar)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
   "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
   "    nil" -- dead_refusal_at_expected || status=1

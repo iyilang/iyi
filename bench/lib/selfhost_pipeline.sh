@@ -1422,11 +1422,9 @@ for fixture in pipeline_cast_impossible_broken pipeline_cast_unread_block_broken
     status=1
   fi
 done
-prove_mutation "a cast of a number to another number type is lowered" "$REPO/src/compiler/lower/lower.iyi" \
-  '  if refusal = low.analysed.program.impossible_casts[node.object_id]?
-    refuse_port(refusal)
-  end' \
-  '  nil' -- \
+prove_mutation "a cast of a number to another number type is refused where it is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    refuse_impossible_cast(node)' \
+  '    nil' -- \
   cast_impossible_mutation_check "pipeline_cast_impossible_broken:can't cast Int32 to Float64" || status=1
 prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    message = impossible_cast_message(node, @typeof_nest > 0)

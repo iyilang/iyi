@@ -2003,10 +2003,6 @@ end
 # The hosted `visit(Cast)` (codegen.cr:1945-1986): pointer casts, upcasts,
 # and checked downcasts using the runtime type id.
 pub def codegen_cast(low : Lowerer, node : Cast) : Nil
-  # Hosted refuses a cast whose operand shares no type with its target (cleanup_transformer.cr transform(Cast)).
-  if refusal = low.analysed.program.impossible_casts[node.object_id]?
-    refuse_port(refusal)
-  end
   # Hosted visit(Cast) keeps the operand's `@last` unless it upcasts: with the cast's address wanted,
   # `b.s.as(SC).bump` changes the field.
   cast_address = low.address_node == node.object_id

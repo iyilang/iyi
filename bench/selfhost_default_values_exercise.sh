@@ -434,6 +434,10 @@ names_case header_absolute "$names_path" "$names_dir/magic_names/hdr.iyi"
 names_case pragma_absolute "$names_path" "$names_dir/magic_names/pragma.iyi"
 names_case pragma_relative "$names_path" 'magic_names/pragma.iyi'
 names_case pragma_dot "$names_path" './magic_names/pragma.iyi'
+names_case pragma_site "$names_path" 'magic_names/pragma_site.iyi'
+names_case pragma_require "$names_path" 'magic_names/pragma_require.iyi'
+names_case pragma_import "$names_path" 'magic_names/pragma_import.iyi'
+names_place place_empty 'magic_names/pragma_cast_empty.iyi'
 names_lines pragma_lines 'magic_names/pragma_lines.iyi'
 names_refused pragma_bad 'magic_names/pragma_bad.iyi'
 names_place place_absolute "$names_dir/magic_names/casts.iyi"
@@ -452,7 +456,7 @@ names_mutant_check() {
   fi
   names_tool="$mutant"
   # The hosted answers are the ones already taken, kept under each mutant label's name.
-  for label in relative dot_root relative_root dot_dir_root dup twice reached header pragma_relative pragma_lines; do
+  for label in relative dot_root relative_root dot_dir_root dup twice reached header pragma_relative pragma_site pragma_require pragma_import pragma_lines; do
     cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
   done
   local rc=0
@@ -473,6 +477,10 @@ names_mutant_check() {
     names_case mutant_reached "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib" 'magic_names/reached.iyi' >> "$WORK/names.mutant.out" &&
     ( names_case mutant_header "$names_path" 'magic_names/hdr.iyi' >> "$WORK/names.mutant.out"; r=$?; exit $(( r == 2 ? 1 : r )) ) &&
     names_case mutant_pragma_relative "$names_path" 'magic_names/pragma.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_pragma_site "$names_path" 'magic_names/pragma_site.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_pragma_require "$names_path" 'magic_names/pragma_require.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_pragma_import "$names_path" 'magic_names/pragma_import.iyi' >> "$WORK/names.mutant.out" &&
+    names_place mutant_place_empty 'magic_names/pragma_cast_empty.iyi' >> "$WORK/names.mutant.out" &&
     names_lines mutant_pragma_lines 'magic_names/pragma_lines.iyi' >> "$WORK/names.mutant.out" &&
     names_refused mutant_pragma_bad 'magic_names/pragma_bad.iyi' >> "$WORK/names.mutant.out" &&
     names_place mutant_place_relative 'magic_names/casts.iyi' >> "$WORK/names.mutant.out" &&
@@ -565,6 +573,26 @@ prove_mutation "a pragma in a file moves the package that owns its macros" "$REP
 prove_mutation "a location pragma of no form is a comment" "$REPO/src/compiler/syntax/lexer.iyi" \
   $'    else\n      raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\\"...\\">")\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   $'    else\n      nil\n    end\n  end\n\n  # A pragma names a source file\'s place' \
+  -- names_mutant_check || names_status=1
+prove_mutation "an inline site after a pragma is written in the file the pragma names" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '    parser.pragma_named = written.pragma_file' \
+  '    parser.pragma_named = false' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a macro call after a pragma is written in the file the pragma names" "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.pragma_named = written' \
+  '    parser.pragma_named = false' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a require after a pragma is read from the file read" "$REPO/src/compiler/loader.iyi" \
+  'found = @iyi_path.find_all(mod_path, entry.base_dir || relative_dir, @header_root)' \
+  'found = @iyi_path.find_all(mod_path, relative_dir, @header_root)' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a file's imports are keyed by the name a pragma wrote" "$REPO/src/compiler/foundation/location.iyi" \
+  '    @pragma_file && !@macro_origin.empty? ? @macro_origin : @filename' \
+  '    @filename' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a pragma that names no file leaves a failed cast with no file" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  return "#{line}:#{column}" if filename.empty? && !pragma_file' \
+  '  return "#{line}:#{column}" if filename.empty?' \
   -- names_mutant_check || names_status=1
 prove_mutation "a pop does not go back to the line a push saved" "$REPO/src/compiler/syntax/lexer.iyi" \
   '    @line_number = @stacked_line_number

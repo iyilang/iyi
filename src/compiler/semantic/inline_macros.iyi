@@ -184,10 +184,9 @@ def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, 
   # top-level site (no def, so *filename* is "") parses its expansion under the site's own file, or a block it writes
   # (`g.spawn do Signal.wait(...) end` inside `{% unless flag?(:win32) %}`) is typed with no imports at all.
   parse_file = filename
-  if parse_file.empty?
-    if at = site.location
-      parse_file = at.filename
-    end
+  if at = site.location
+    # A site written after a pragma is in the file the pragma names (the expansion's imports are the file read's: Location#import_file).
+    parse_file = at.filename if parse_file.empty? || at.pragma_file
   end
   parse_site_text(text, parse_file, site, line, in_lib, normalizer, locals, in_def, marks)
 end
@@ -207,6 +206,7 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
   site_line = line
   if written = site.location
     site_line = written.expanded_line
+    parser.pragma_named = written.pragma_file
   end
   parser.macro_site_line = site_line
   parser.location_marks = marks

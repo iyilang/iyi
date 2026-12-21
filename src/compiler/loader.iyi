@@ -273,7 +273,20 @@ pub class ImportEntry
   # The type a macro is written in (`module Mod` ... `macro inc`): `Mod.inc` calls it. Empty for a top-level macro.
   property macro_owner : String = ""
 
+  # For a `require` written after a `#<loc:"file",...>` pragma: the directory of the name the pragma wrote, which hosted reads
+  # the path from (nil: the directory of the file the loader is reading).
+  property base_dir : String? = nil
+
   def initialize(@path : String, @is_import : Bool, @in_body : Bool = false)
+  end
+
+  # The entry of a `require` of *path* written at *node*.
+  def self.of_require(path : String, node : ASTNode, in_body : Bool) : ImportEntry
+    entry = ImportEntry.new(path, false, in_body)
+    if loc = node.location
+      entry.base_dir = Loader.dirname(Loader.clean_path(loc.filename)) if loc.pragma_file
+    end
+    entry
   end
 
   def self.of_macro(a_macro : Macro, owner : String = "") : ImportEntry
@@ -487,12 +500,12 @@ pub class Loader
       into << ImportEntry.new(path, true, in_body)
       user_imports << path
     elsif node.is_a?(Require)
-      into << ImportEntry.new(node.as(Require).string, false, in_body)
+      into << ImportEntry.of_require(node.as(Require).string, node, in_body)
     elsif node.is_a?(Call)
       call_node = node.as(Call)
       if call_node.name == "require" && call_node.args.size == 1
         if call_node.args[0].is_a?(StringLiteral)
-          into << ImportEntry.new(call_node.args[0].as(StringLiteral).value, false, in_body)
+          into << ImportEntry.of_require(call_node.args[0].as(StringLiteral).value, call_node, in_body)
         end
       elsif !in_body && (call_node.obj.nil? || call_node.obj.is_a?(Path))
         into << ImportEntry.of_call(call_node)
@@ -714,7 +727,7 @@ pub class Loader
           host_raw = @iyi_path.host_import_name(mod_path, @project_root, @entry_header_root, @working_dir) || import_raw
         end
       else
-        found = @iyi_path.find_all(mod_path, relative_dir, @header_root)
+        found = @iyi_path.find_all(mod_path, entry.base_dir || relative_dir, @header_root)
       end
       unless found
         STDERR.puts "Error: can't find module '#{mod_path}'. A module's path is its file's path, so this one is `#{mod_path}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"

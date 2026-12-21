@@ -106,6 +106,13 @@ pub class Lexer
   # expansion, never the text): the places of an expansion belong to the macro that wrote it, however many pragmas it holds.
   @reads_expansion : Bool = false
 
+  # The text's file name is one a `#<loc:...>` pragma wrote (an expansion parsed in the file name of a site a pragma named).
+  def pragma_named=(value : Bool) : Bool
+    @pragma_file = value
+    @token.pragma_file = value
+    value
+  end
+
   def macro_expansion=(value : Bool) : Bool
     @macro_expansion = value
     @reads_expansion = true if value

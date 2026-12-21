@@ -5144,7 +5144,7 @@ fi
 # and objects built in `ReferenceStorage(T)`, storage the size of an instance of T, with `T.instance_vars` and `class?` /
 # `struct?` of each variable's type asked by macro (pipeline_reference_storage, pipeline_reference_storage_param,
 # pipeline_macro_type_instance_vars).
-PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
@@ -6610,6 +6610,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a second location pragma gives a macro's text the calling file as its owner" "$REPO/src/compiler/syntax/lexer.iyi" \
       '    @origin = @reads_expansion ? "" : @source_name' '    @origin = @macro_expansion ? "" : @source_name' \
       -- macro_run_mutation macro_run_dep/app/dep_two_env || status=1
+    # Two sites a pragma gives one place are two sites, each running its program.
+    prove_mutation "a site's runs are answered from the site at the same place" "$REPO/src/compiler/macros/engine.iyi" \
+      '|#{site.object_id}"' '"' \
+      -- prelude_mutation pipeline_macro_run_pragma || status=1
     # One evaluation that runs a program three times runs it three times.
     prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
       '    return known[index] if index < known.size' '    return known[0] if known.size > 0' \

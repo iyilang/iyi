@@ -1489,7 +1489,9 @@ pub class MacroMethods
         # Hosted visibility_to_symbol (methods.cr:3798-3809).
         return nil unless plain_args?("Def", method, args, named_args, block, 0, 0)
         shown = def_node.visibility
-        shown = Visibility::Public if @@defaulted_public.includes?(def_node.node_id)
+        # Hosted keeps `initialize` public until it types the program, where `new` makes it protected: a top-level site reads
+        # it public, a def's site protected.
+        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)
         return SymbolLiteral.new("private") if shown == Visibility::Private
         return SymbolLiteral.new("protected") if shown == Visibility::Protected
         return SymbolLiteral.new("public")

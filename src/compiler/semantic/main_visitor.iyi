@@ -767,6 +767,7 @@ pub class MainVisitor < TypeNodeHost
   @double_splat_calls : Set(UInt64) = Set(UInt64).new
   # The class variable assignments a class body's statements hold where hosted's initializer pass reads them (ClassBodyCvarAssigns).
   @body_cvar_assigns : Set(UInt64) = Set(UInt64).new
+  @body_cvar_sites : Set(UInt64) = Set(UInt64).new
   # The named arguments a double splat stood for, which hosted's Call#named_args does not hold.
   @double_splat_entries : Set(UInt64) = Set(UInt64).new
   # How many arguments a call wrote when a splat or double splat is among them: hosted's `a_def.match(args)` counts each
@@ -1881,6 +1882,14 @@ pub class MainVisitor < TypeNodeHost
   # it is visited, retain the expansion and type the site from that tree. An
   # expansion that fails raises there, a statement whose value nobody reads
   # (`{{ foo }}` alone on a line) included, so the port refuses it there too.
+  # A site that is a statement of a class body is read where hosted reads the statement it wrote
+  # (ClassBodyCvarAssigns): its expansion's class variable assignments count as the body's own.
+  def scan_body_expansion(node : ASTNode, expanded : ASTNode) : Nil
+    return nil unless @body_cvar_sites.includes?(node.object_id)
+    expanded.accept(ClassBodyCvarAssigns.new(@body_cvar_assigns, @body_cvar_sites))
+    nil
+  end
+
   def visit(node : MacroIf) : Bool
     if saved = InlineMacroLedger.sites(node).first?
       if reason = saved.reason
@@ -1898,6 +1907,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @expansions[node] = expanded
     end
+    scan_body_expansion(node, expanded)
     expanded.accept(self)
     if et = child_type(expanded)
       set_type(node, et)
@@ -1922,6 +1932,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @expansions[node] = expanded
     end
+    scan_body_expansion(node, expanded)
     expanded.accept(self)
     if et = child_type(expanded)
       set_type(node, et)
@@ -1946,6 +1957,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @expansions[node] = expanded
     end
+    scan_body_expansion(node, expanded)
     expanded.accept(self)
     if et = child_type(expanded)
       set_type(node, et)
@@ -6041,7 +6053,7 @@ pub class MainVisitor < TypeNodeHost
   # A type's body. Its statements read their own file's imports (SPEC.md R-2b), which visit(Expressions) enters for each
   # statement of a list; a body that is one statement is no list, so it enters its file here.
   def accept_type_body(body : ASTNode) : Nil
-    scan = ClassBodyCvarAssigns.new(@body_cvar_assigns)
+    scan = ClassBodyCvarAssigns.new(@body_cvar_assigns, @body_cvar_sites)
     body.accept(scan)
     if body.is_a?(Expressions) || !@current_def.nil?
       body.accept(self)
@@ -14157,7 +14169,7 @@ end
 # it can leave the flow (`exits`: a return, break, next, raise, exit or abort). A nested def, proc literal or type is
 # another scope, and is not entered.
 class ClassBodyCvarAssigns < Visitor
-  def initialize(@found : Set(UInt64))
+  def initialize(@found : Set(UInt64), @sites : Set(UInt64))
   end
 
   # Hosted ClassVarsInitializerVisitor#visit_any (class_vars_initializer_visitor.cr:137-148): it reads a class variable
@@ -14165,6 +14177,10 @@ class ClassBodyCvarAssigns < Visitor
   # an `if`, `unless`, `case`, loop, `&&`, `||`, a block or a proc. A nested type or def is a scope of its own.
   def visit_any(node : ASTNode) : Bool
     return node.as(Assign).target.is_a?(ClassVar) if node.is_a?(Assign)
+    if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      @sites.add(node.object_id)
+      return false
+    end
     return false if node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(EnumDef) || node.is_a?(Def) || node.is_a?(Macro)
     node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)
   end

@@ -3961,6 +3961,15 @@ pub class MacroTypeLinks
     return nil if open.nil?
     found = [] of Type
     collect_subclasses(type, all, found, open)
+    # The port registers a subclass written under a generic after its body, hosted before it (the generic's list); the
+    # ones whose body holds the site follow the others, as they were registered last.
+    open.each do |held|
+      next unless written_generic?(held)
+      next unless held.is_a?(ClassType) && (parent = held.as(ClassType).macro_superclass) && parent.object_id == type.object_id
+      next if found.any? { |known| known.object_id == held.object_id }
+      found << held
+      collect_subclasses(held, all, found, open) if all
+    end
     seen = visible_types(found)
     return nil if seen.nil?
     type_nodes(seen, scope)

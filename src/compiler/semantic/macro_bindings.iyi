@@ -176,11 +176,7 @@ pub class MacroBindings
   end
 
   def self.collect_methods(owner : ModuleType, methods : Array(Def)) : Nil
-    owner.defs.each_value do |overloads|
-      overloads.each do |method|
-        methods << method
-      end
-    end
+    owner.macro_methods(false).each { |method| methods << method }
   end
 
   def self.collect_ancestors(owner : ModuleType, facts : MacroTypeFacts) : Nil

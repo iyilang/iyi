@@ -48,7 +48,7 @@ src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
 src/compiler/foundation/location.iyi 40
 src/compiler/foundation/string_pool.iyi 8
-src/compiler/foundation/working_dir.iyi 7
+src/compiler/foundation/working_dir.iyi 21
 src/compiler/ir/builder.iyi 154
 src/compiler/ir/function.iyi 70
 src/compiler/ir/inst.iyi 109

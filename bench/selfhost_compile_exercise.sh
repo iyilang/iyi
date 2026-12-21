@@ -343,7 +343,7 @@ echo "== 2f. The initialisers run in the hash order of the module paths the impo
 # differently.
 INIT_RANK_DIR="$REPO/bench/fixtures/compile_init_rank"
 INIT_RANK_ROOT_DIR="$REPO/bench/fixtures/compile_init_rank_root"
-INIT_RANK_ROOT_PATH="$INIT_RANK_ROOT_DIR/lib${path_separator}$REPO_NATIVE/src"
+INIT_RANK_ROOT_PATH="$REPO_NATIVE/bench/fixtures/compile_init_rank_root/lib${path_separator}$REPO_NATIVE/src"
 INIT_REQUIRE_DIR="$REPO/bench/fixtures/compile_init_require"
 # compile_init_spelling is built from its directory with IYI_PATH=lib (written relative, as the entry's directory is not),
 # under two seeds hosted reads: " +1" is 1 (String#to_u64? takes a sign and surrounding whitespace) and 18446744073709551617

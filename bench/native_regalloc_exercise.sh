@@ -1882,8 +1882,8 @@ prove_mutation "crossing: a value live into a block with a boundary counts as cr
   '        live << (@live_out[b][w] | @live_in[b][w])'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
-  '          conflict[k] = true if op.reg == cand_src[k] && bit?(live, cand_dst[k])' \
-  '          conflict[k] = false if op.reg == cand_src[k] && bit?(live, cand_dst[k])'
+  '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \
+  '          conflict[s_k] = false if bit?(live, cand_dst[s_k])'
 prove_mutation "spilled copy: a copy between a spilled value and a fixed register goes through scratch" \
   src/compiler/native/regalloc_linear.iyi check_spill_copies \
   '      if d.kind == OperandKind::Physical && d.reg >= 0 && d.reg < 31 && !member?(regs.reserved, d.reg) && s.kind == OperandKind::Virtual && spilled_gpr?(fn, s.reg)' \

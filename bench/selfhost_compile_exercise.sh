@@ -358,6 +358,10 @@ INIT_ABS_DIR="$REPO/bench/fixtures/compile_path_abs"
 INIT_ABS_NATIVE="$REPO_NATIVE/bench/fixtures/compile_path_abs"
 INIT_ABS_PATH="$INIT_ABS_NATIVE/lib${path_separator}$INIT_ABS_NATIVE/lib/pkg${path_separator}$REPO_NATIVE/src"
 HEADER_CWD_DIR="$REPO/bench/fixtures/compile_header_cwd"
+# compile_header_forms: entries run from their own directory whose header is written with a byte order mark (bom), with an
+# @[Unsafe] mark and a comment above it (guard, built with the prelude, as an @[Unsafe] mark needs one) and with CRLF line
+# ends and a blank line above it (crlf): each names its root, found beside a header-less reading, so its import is found.
+HEADER_FORMS_DIR="$REPO/bench/fixtures/compile_header_forms"
 # init_rank_build TAG CWD ENTRY [IYI_PATH]: the shipped build (to $WORK/cr_TAG) and the pure compiler's (to $WORK/iyi_TAG).
 # 0 when the shipped build ran, 1 otherwise.
 init_rank_shipped() {
@@ -394,6 +398,25 @@ init_rank_port() {
   printf '%s\n' "$tag printed $(cat "$WORK/out_iyi_$tag.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_$tag.txt")" > "$WORK/why"
   return 1
 }
+# header_guard_shipped / header_guard_port: the guard entry built with the prelude by the shipped build and by the pure
+# compiler, run from its own directory. 0 when both build and print what the shipped build prints.
+header_guard_shipped() {
+  rm -f "$WORK/cr_header_guard$EXE"
+  (cd "$HEADER_FORMS_DIR/src/guard" && IYI_PATH="$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/cr_header_guard$EXE" main.iyi) > "$WORK/cr_header_guard.log" 2>&1 || return 1
+  "$WORK/cr_header_guard$EXE" > "$WORK/out_cr_header_guard.txt" 2> /dev/null
+}
+header_guard_port() {
+  local run_rc=0
+  rm -f "$WORK/iyi_header_guard$EXE"
+  (cd "$HEADER_FORMS_DIR/src/guard" && IYI_PATH="$REPO_NATIVE/src" "$COMPILE" main.iyi -o "$WORK_NATIVE/iyi_header_guard$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_header_guard.log" 2>&1 || {
+    printf '%s\n' "header_guard is refused: $(port_message "$WORK/iyi_header_guard.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_header_guard$EXE" > "$WORK/out_iyi_header_guard.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_header_guard.txt" "$WORK/out_cr_header_guard.txt" && return 0
+  printf '%s\n' "header_guard printed $(cat "$WORK/out_iyi_header_guard.txt") (rc=$run_rc), the shipped build $(cat "$WORK/out_cr_header_guard.txt")" > "$WORK/why"
+  return 1
+}
 check_init_rank_run() {
   init_rank_port init_rank "$INIT_RANK_DIR" main.iyi && init_rank_port init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
     && init_rank_port init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
@@ -402,7 +425,10 @@ check_init_rank_run() {
     && init_rank_port path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
     && init_rank_port header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
     && init_rank_port header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
-    && init_rank_port header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi
+    && init_rank_port header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
+    && init_rank_port header_bom "$HEADER_FORMS_DIR/src/bom" main.iyi \
+    && init_rank_port header_crlf "$HEADER_FORMS_DIR/src/crlf" main.iyi \
+    && header_guard_port
 }
 if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
@@ -417,6 +443,11 @@ if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
    && init_rank_shipped header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
    && [ "$(cat "$WORK/out_cr_path_abs.txt")" = ZUYE ] \
+   && init_rank_shipped header_bom "$HEADER_FORMS_DIR/src/bom" main.iyi \
+   && init_rank_shipped header_crlf "$HEADER_FORMS_DIR/src/crlf" main.iyi \
+   && header_guard_shipped \
+   && [ "$(cat "$WORK/out_cr_header_bom.txt")" = BE ] && [ "$(cat "$WORK/out_cr_header_crlf.txt")" = CE ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_header_guard.txt")" = "$(printf 'U\nE3')" ] \
    && [ "$(cat "$WORK/out_cr_header_cwd_up.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_in.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_dots.txt")" = UQE ] \
    && check_init_rank_run; then
   echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling, compile_path_abs, compile_header_cwd: identical stdout ($(cat "$WORK/out_cr_path_abs.txt"), $(cat "$WORK/out_cr_header_cwd_in.txt"), $(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
@@ -592,6 +623,31 @@ else
   cat "$WORK/pointers.log"
   status=1
 fi
+
+# 10b. A StaticArray size written with a suffix or a sign: hosted names the type with the literal as written, and `2_u8` and
+# `2` are two types there; the pure compiler names an instance by its number, so it refuses such a size by name (the shipped
+# compiler builds both, so this is a gap, not parity).
+check_static_array_spelled() {
+  local fixture rc literal
+  for fixture in compile_static_array_suffix:2_u8 compile_static_array_signed:+2; do
+    literal="${fixture#*:}"; fixture="${fixture%%:*}"
+    rc=0
+    rm -f "$WORK/spelled$EXE"
+    port_compile "$WORK_NATIVE/spelled$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/spelled.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/spelled$EXE" ] || ! grep -qF "a StaticArray size written as $literal is not ported" "$WORK/spelled.log"; then
+      set_why "$fixture was not refused by name (rc=$rc): $(port_message "$WORK/spelled.log")"
+      return 1
+    fi
+  done
+  return 0
+}
+if check_static_array_spelled; then
+  echo "  gap refused by name: a StaticArray size written 2_u8 and +2"
+else
+  echo "  FAIL: a StaticArray size with a suffix or a sign: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 
 # 11. A file first required by a macro in a class or module body and required again at the top level. Hosted refuses
 # the program (can't require inside type declarations); the port has no place for a require in a body, and placing r
@@ -1257,6 +1313,46 @@ mutate_compiler_source "an entry's header root is asked of the path as written o
   '      expanded = Loader.collapse(Loader.absolute(written, working_dir))' \
   '      expanded = written' \
   -- check_init_rank
+
+# An entry's header is read past a byte order mark, past a module's @[Unsafe] mark and past blank lines with CRLF line ends
+# (compile_header_forms): each reading dropped finds no header, so no root, and the entry's import is not found.
+mutate_compiler_source "an entry's header is not read past a byte order mark" \
+  "$LOADER_SRC" \
+  '    body = text.starts_with?("\u{FEFF}") ? text[3, text.bytesize - 3] : text' \
+  '    body = text' \
+  -- check_init_rank
+mutate_compiler_source "an entry's header is not read past an @[Unsafe] mark" \
+  "$LOADER_SRC" \
+  '    (line == "@[Unsafe]" || line.starts_with?("@[Unsafe(")) && !line.includes?("call:")' \
+  '    false' \
+  -- check_init_rank
+mutate_compiler_source "an entry's header lines are not stripped of their line ends" \
+  "$LOADER_SRC" \
+  $'      trimmed = line.strip\n      next if trimmed.empty?' \
+  $'      trimmed = line\n      next if trimmed.empty?' \
+  -- check_init_rank
+
+# A StaticArray size written with a suffix or a sign is refused (compile_static_array_suffix, _signed): taking its number
+# builds the type under the name `StaticArray(Int32, 2)`, where hosted names it `StaticArray(Int32, 2_u8)`.
+check_static_array_spelled_rebuilt() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/why"
+  check_static_array_spelled
+}
+mutate_compiler_source "a StaticArray size written with a suffix is taken by its number" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    return true if literal.to_s != literal.value' \
+  '    return false' \
+  -- check_static_array_spelled_rebuilt
+
+mutate_compiler_source "a StaticArray size written with a sign is taken by its number" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    !number.nil? && number.to_s != literal.value' \
+  '    false' \
+  -- check_static_array_spelled_rebuilt
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.

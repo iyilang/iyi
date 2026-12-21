@@ -138,7 +138,7 @@ src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
 # t17 batch: t16-batch 149; t17-macro-gaps +4 = 153; t17-file-names deleted the pragma text reader = -8: 145, measured 145
 src/compiler/macros/interpreter.iyi 145
-src/compiler/macros/interpreter.iyi@windows 142
+src/compiler/macros/interpreter.iyi@windows 146
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 41 declarations and every one agrees; this row was 42 while the file held more
 src/compiler/macros/methods.iyi 58

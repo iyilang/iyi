@@ -946,15 +946,32 @@ elif group_check; then
   prove_mutation "a relative require keeps its ./ in the file's name" "$REPO/src/compiler/loader.iyi" \
     '      cleaned = Loader.collapse(cleaned) if expand' \
     '      cleaned = Loader.collapse(cleaned) if false' -- group_check || status=1
+  # An import's file is named by the root it is found through, as written: import_roots gives each root's name
+  # (host_import_name, import_raw), which the loader records (HostNames) whatever spelling its own search answers. The
+  # candidate `find` collapses for an import only feeds the loader's own name, so the proof takes away both.
+  import_name_collapsed() {
+    mutation_with_line "$REPO/src/compiler/loader.iyi" \
+      '    @entries.each_with_index { |entry, index| roots << {entry, @written_entries[index]} }' \
+      '    @entries.each_with_index { |entry, index| roots << {entry, Loader.collapse(@written_entries[index])} }' \
+      group_check
+  }
   prove_mutation "an import's candidate is collapsed" "$REPO/src/compiler/loader.iyi" \
     '      cleaned = Loader.collapse(cleaned) if expand' \
-    '      cleaned = Loader.collapse(cleaned) if true' -- group_check || status=1
+    '      cleaned = Loader.collapse(cleaned) if true' -- import_name_collapsed || status=1
   prove_mutation "a .. in a required path takes nothing off" "$REPO/src/compiler/loader.iyi" \
     '          parts.pop' \
     '          parts << seg' -- group_check || status=1
+  # The root is named twice over: by the loader's own name (cleaned_root) and by the name HostNames records for it
+  # (File.expand_path of that name, which collapses whatever the first leaves), so the proof takes away both.
+  root_name_uncollapsed() {
+    mutation_with_line "$REPO/src/compiler/loader.iyi" \
+      '      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)' \
+      '      named = clean_fn' \
+      group_check
+  }
   prove_mutation "the root file keeps its . and .. in its name" "$REPO/src/compiler/loader.iyi" \
     '    cleaned_root = Loader.collapse(Loader.clean_path(root_file))' \
-    '    cleaned_root = Loader.clean_path(root_file)' -- group_check || status=1
+    '    cleaned_root = Loader.clean_path(root_file)' -- root_name_uncollapsed || status=1
   prove_mutation "a proc literal a macro wrote is named after its line in the expansion" "$REPO/src/compiler/lower/proc.iyi" \
     '":" + loc.expanded_line.to_s' \
     '":" + loc.line_number.to_s' -- group_check || status=1

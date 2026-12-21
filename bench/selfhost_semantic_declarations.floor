@@ -233,7 +233,7 @@ src/compiler/semantic/normalizer.iyi 79
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 65
 # file shrank: the file holds 65 declarations and every one agrees; this row was 72 while the file held more
-src/compiler/semantic/share.iyi 72
+src/compiler/semantic/share.iyi 65
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 313

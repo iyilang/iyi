@@ -63,6 +63,8 @@ import compiler/lower/context::{BodyVisit, LowerContext}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/instance_var::{instance_var_pointer, instance_var_type}
 import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/const::{symbol_enum_member_value}
+import compiler/semantic/top_level::{symbol_enum_target}
 
 # An integer operand as the hosted codegen reads it: its width in bytes, its signedness and
 # its IR type. A mixed-signedness operation biases one operand to the other signedness at the
@@ -2044,7 +2046,14 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       raise "BUG: instance variable initializer #{init.name} left no value" if value.nil?
       value_type = low.analysed.type_of?(init.value)
       raise "BUG: instance variable initializer #{init.name} has no type" if value_type.nil?
-      assign(low, instance_var_pointer(low, real, init.name, ptr), instance_var_type(real, init.name), value_type.as(Type), value.as(Value))
+      declared = instance_var_type(real, init.name)
+      # A symbol literal initializes a variable of an enum type with the member it names (hosted
+      # instance_vars_initializer_visitor check_automatic_cast).
+      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))
+        value = member
+        value_type = enum_type
+      end
+      assign(low, instance_var_pointer(low, real, init.name, ptr), declared, value_type.as(Type), value.as(Value))
       low.last = saved_last
     end
   end

@@ -1,10 +1,10 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, Union, Yield}
+import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter}
-import compiler/semantic/top_level::{AliasType, GenericClassType, MetaclassType, ModuleType, NonGenericModuleType, NoReturnType, SemanticProgram, Type, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, EnumType, GenericClassType, MetaclassType, ModuleType, NonGenericModuleType, NoReturnType, SemanticProgram, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/lookup::{LookupError, TypeLookup}
@@ -645,6 +645,12 @@ pub class CallMatch
               restricted = generic_match.type
             end
             restricted = ArgRestriction.restrict_instance(ts, element, allowed.as(Type)) if restricted.nil? && !splat_restriction.is_a?(Generic)
+            if restricted.nil?
+              nodes = signature.autocast_nodes
+              if nodes && i < nodes.size && NumericAutocast.accepts?(nodes[i], element, allowed.as(Type))
+                restricted = allowed.as(Type)
+              end
+            end
             return MatchAttempt.none if restricted.nil?
             # An element the restriction narrows is no exact match (hosted Matches#matches_exactly? compares every
             # argument type, a splatted one too), so the call is covered only by the arms that take the rest.
@@ -1002,8 +1008,8 @@ end
 
 # The hosted numeric autocast rules (semantic/ast.cr:19-35, restrictions.cr:1831-1844,
 # types.cr:1684-1687). A number literal matches a parameter when its value fits.
-# A typed integer matches when its whole range fits. Symbol autocast is not this
-# increment.
+# A typed integer matches when its whole range fits. A symbol literal matches an enum
+# type that has a member of its name (restrictions.cr SymbolAutocastType).
 pub class NumericAutocast
   def self.any?(nodes : Array(ASTNode), types : Array(Type)) : Bool
     i = 0
@@ -1017,7 +1023,7 @@ pub class NumericAutocast
   # A number literal always may. Other typed numeric expressions may when their
   # integer range is supported, or when their type is Float32.
   def self.supports?(node : ASTNode, type : Type) : Bool
-    return true if node.is_a?(NumberLiteral)
+    return true if node.is_a?(NumberLiteral) || node.is_a?(SymbolLiteral)
     bits = NumericAutocast.integer_bits(type)
     return bits > 0 && bits <= 64 if bits > 0
     type.full_name == "Float32"
@@ -1027,6 +1033,9 @@ pub class NumericAutocast
   # The two lines the mutations patch are the literal value check and the
   # typed-integer range check.
   def self.accepts?(node : ASTNode, type : Type, target : Type) : Bool
+    if node.is_a?(SymbolLiteral)
+      return target.is_a?(EnumType) && !target.as(EnumType).find_member(node.as(SymbolLiteral).value).nil?
+    end
     if node.is_a?(NumberLiteral)
       return NumericAutocast.value_fits?(node.as(NumberLiteral), target)
     end

@@ -62,7 +62,7 @@ import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
 import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
-import compiler/lower/const::{fun_const_mark, replay_folded_read, unsettle_fun_consts}
+import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_member_value, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
@@ -919,6 +919,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       if arg_types[i].full_name != params[i].full_name
         if numeric_literal_autocast?(arguments[i], arg_types[i], params[i])
           passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])
+        elsif member = symbol_enum_member_value(low, arguments[i], params[i])
+          passed = member.as(Value)
         elsif !arg_types[i].is_a?(NoReturnType) && arg_types[i].implements?(params[i])
           passed = upcast(low, passed, arg_types[i], params[i])
         else
@@ -2048,6 +2050,8 @@ pub def lower_args(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node :
     converted : Value
     if at.full_name != target_type.full_name && numeric_literal_autocast?(arg_node, at, target_type)
       converted = lib_number_value(low, arg_node.as(NumberLiteral), target_type)
+    elsif at.full_name != target_type.full_name && (member = symbol_enum_member_value(low, arg_node, target_type))
+      converted = member.as(Value)
     elsif at.full_name != target_type.full_name && !at.is_a?(NoReturnType) && at.implements?(target_type)
       converted = upcast(low, passed, at, target_type)
     else

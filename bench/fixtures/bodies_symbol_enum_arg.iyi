@@ -1,0 +1,122 @@
+# A symbol literal given where a parameter is an enum is the member of that name, underscored on both sides (hosted's
+# automatic cast, main_visitor.cr check_automatic_cast): a call's argument, a named or default one, a splat's elements, a
+# setter, an assignment to a typed variable, a union alternative.
+enum Color
+  Red
+  FooBar
+  Blue
+end
+
+enum Other
+  Red
+  Green
+end
+
+def paint(c : Color)
+  c
+end
+
+def two(a : Color, b : Color)
+  {a, b}
+end
+
+def named(x : Int32, c : Color)
+  {x, c}
+end
+
+def dflt(c : Color = :blue)
+  c
+end
+
+def many(*cs : Color)
+  cs
+end
+
+def either(c : Color | Int32)
+  c
+end
+
+def pick(c : Color)
+  "color"
+end
+
+def pick(s : String)
+  "string"
+end
+
+class Brush
+  property color : Color = Color::Red
+  @shade : Color = :foo_bar
+  @tint : Color
+
+  def initialize(@tint : Color)
+  end
+
+  def tint
+    @tint
+  end
+
+  def shade
+    @shade
+  end
+
+  def swap(c : Color)
+    @tint = c
+  end
+
+  def retint
+    @tint = :blue
+  end
+end
+
+class Easel
+  @@pick : Color = Color::Red
+
+  def self.pick
+    @@pick
+  end
+
+  def self.choose
+    @@pick = :foo_bar
+  end
+
+  def lay(c : Color)
+    "easel #{c}"
+  end
+end
+
+class Stand < Easel
+  def lay(c : Color)
+    "stand #{c}"
+  end
+end
+
+puts paint(:red)
+puts paint(:foo_bar)
+puts paint(:FooBar)
+puts two(:red, :blue)
+puts named(3, :foo_bar)
+puts named(c: :blue, x: 4)
+puts dflt
+puts dflt(:red)
+puts many(:red, :blue, :foo_bar)
+puts either(:blue)
+puts either(5)
+puts pick(:red)
+puts pick("x")
+b = Brush.new(:foo_bar)
+puts b.tint
+b.color = :blue
+puts b.color
+b.swap(:red)
+puts b.tint
+c : Color = :foo_bar
+puts c
+c = :blue
+puts c
+b.retint
+puts b.tint
+Easel.choose
+puts Easel.pick
+[Easel.new, Stand.new].each { |e| puts e.lay(:blue) }
+puts b.shade

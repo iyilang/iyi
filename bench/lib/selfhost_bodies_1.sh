@@ -831,6 +831,33 @@ body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method
 body_prove prove_mutation "a StaticArray method's written return type reads the instance's own N beside a free U" "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]' \
   $'          elsif false' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
+body_prove prove_mutation "a symbol literal matches a parameter that is an enum with a member of its name" "$REPO/src/compiler/semantic/match.iyi" \
+  $'      return target.is_a?(EnumType) && !target.as(EnumType).find_member(node.as(SymbolLiteral).value).nil?' \
+  $'      return false' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol passed to an enum parameter is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
+  $'    elsif at.full_name != target_type.full_name && (member = symbol_enum_member_value(low, arg_node, target_type))' \
+  $'    elsif false && (member = symbol_enum_member_value(low, arg_node, target_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol passed to an enum parameter of a dispatched call is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
+  $'        elsif member = symbol_enum_member_value(low, arguments[i], params[i])' \
+  $'        elsif false && (member = symbol_enum_member_value(low, arguments[i], params[i]))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal default of an enum parameter is the member of that name" "$MAIN_VISITOR" \
+  $'      if member = symbol_enum_member_path(node.value, allowed_type)' \
+  $'      if false && (member = symbol_enum_member_path(node.value, allowed_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal assigned to a variable of an enum type is the member of that name" "$MAIN_VISITOR" \
+  $'    if assign && (member = symbol_enum_member_path(value, declared))' \
+  $'    if false && assign && (member = symbol_enum_member_path(value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that declares a local of an enum type is the member of that name" "$MAIN_VISITOR" \
+  $'        elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' \
+  $'        elsif false && node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is accepted as that member" "$MAIN_VISITOR" \
+  $'        elsif node.var.is_a?(InstanceVar) && (enum_type = symbol_enum_target(val, decl_type))' \
+  $'        elsif false && node.var.is_a?(InstanceVar) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
+  $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
+  $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
+  $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
+  $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

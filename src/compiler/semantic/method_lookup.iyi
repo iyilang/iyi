@@ -1,6 +1,6 @@
 module compiler/semantic/method_lookup
 
-import compiler/syntax/ast::{ASTNode, Def, Nop, NumberLiteral}
+import compiler/syntax/ast::{ASTNode, Def, Nop, NumberLiteral, SymbolLiteral}
 import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NonGenericModuleType, TraitType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, VirtualType}
 import compiler/types/type_system::{TypeSystem}
@@ -466,6 +466,9 @@ pub class MethodLookup
     while i < nodes.size
       if nodes[i].is_a?(NumberLiteral)
         value = nodes[i].as(NumberLiteral).value
+        break
+      elsif nodes[i].is_a?(SymbolLiteral)
+        value = nodes[i].to_s
         break
       end
       i += 1

@@ -4559,6 +4559,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The files each unit's requires name, by the unit's normalised path and the text of the require, as the loader found
   # them (ModuleInfo#requires), under normalised paths. A unit with no row here was not read through the loader.
   getter unit_requires : Hash(String, Hash(String, Array(String)))
+  # The same for the requires a `macro finished` written in the unit expands to (ModuleInfo#finished), by the unit's
+  # normalised path and the text of the require (the text under `!` for a file the hook would be the first to load).
+  getter unit_finished : Hash(String, Hash(String, Array(String)))
 
   def object_type : ClassType
     @object_type.as(ClassType)
@@ -5360,6 +5363,7 @@ pub class SemanticProgram < NonGenericModuleType
     @loaded_units = Hash(String, ModuleType).new
     @unit_trees = Hash(String, ASTNode).new
     @unit_requires = Hash(String, Hash(String, Array(String))).new
+    @unit_finished = Hash(String, Hash(String, Array(String))).new
     @object_type = nil
     @value_type = nil
     @reference_type = nil
@@ -6298,20 +6302,16 @@ pub class SemanticProgram < NonGenericModuleType
   def lookup_type_path?(path : Path, current_type : ModuleType) : Type?
     found = lookup_type_path_any?(path, current_type)
     return nil if found.nil?
+    return nil if file_private_elsewhere?(found, path, current_type)
     if path.names.size > 1 && !path.iyi_synthetic && path.location
       if message = private_path_error?(path, current_type)
         return nil if @total_mode || @private_paths_unresolved
         raise message
-    return nil if file_private_elsewhere?(found, path, current_type)
       end
     end
     found
   end
 
-  # The type *path* names, private items after the first included.
-  def lookup_type_path_any?(path : Path, current_type : ModuleType) : Type?
-    # A metaclass resolves names in its instance type's scope.
-    if current_type.is_a?(MetaclassType)
   # Hosted keeps a private top-level type or constant in the scope of the file that wrote it: a name another file wrote is
   # no name here (`puts OP` for a `private class OP` or `private OP = 5` of an imported or required file is an undefined
   # constant). Only a path the program wrote in a `.iyi` file (no macro wrote it), and a type whose every place is known: one a
@@ -6354,6 +6354,10 @@ pub class SemanticProgram < NonGenericModuleType
     false
   end
 
+  # The type *path* names, private items after the first included.
+  def lookup_type_path_any?(path : Path, current_type : ModuleType) : Type?
+    # A metaclass resolves names in its instance type's scope.
+    if current_type.is_a?(MetaclassType)
       instance = current_type.as(MetaclassType).instance_type
       if instance.is_a?(ModuleType)
         return lookup_type_path_any?(path, instance.as(ModuleType))
@@ -7163,12 +7167,16 @@ pub class TopLevelVisitor < Visitor
   # does. A library name is not part of this unit and is refused.
   def visit(node : Require) : Bool
     name = node.string
-    unless name.starts_with?(".")
-      refuse_port("require \"#{name}\" names a library; a unit reaches its files with a relative require or an import")
-    end
     here = @file
+    refuse_plain_require(name, here || @hook_file) unless name.starts_with?(".")
+    if here.nil? && (hook = @hook_file)
+      return visit_finished_require(name, hook.as(String))
+    end
     record = here.nil? ? nil : @program.unit_requires[here.as(String)]?
     if record.nil?
+      unless name.starts_with?(".")
+        refuse_port("require \"#{name}\" names a library; a unit reaches its files with a relative require, an import or a name on IYI_PATH the loader reads")
+      end
       # A unit the loader did not read (a probe declaring one file): the file the name spells, relative to this one.
       base = here.nil? ? "." : dir_of(here.as(String))
       load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit)
@@ -7184,6 +7192,53 @@ pub class TopLevelVisitor < Visitor
     end
     files.as(Array(String)).each do |file|
       load_file(file, @imported_unit)
+    end
+    false
+  end
+
+  # Hosted visit(Require) (semantic_visitor.cr 40-70): a program built with iyi's prelude reads no library by name from a
+  # `.iyi` file, a plain `require "json"` included. Hosted says so before it looks for the file, and names the standard
+  # library's own module when there is one (`std/<name>` on a search root that holds iyi's prelude). Without the prelude a
+  # plain name is a file on IYI_PATH (the loader reads it).
+  def refuse_plain_require(name : String, written_in : String?) : Nil
+    return if @program.iyi_prelude_dir.nil?
+    return if written_in.nil? || !written_in.as(String).ends_with?(".iyi")
+    own = @program.search_path.any? do |entry|
+      candidate = "#{entry}/std/#{name}.iyi"
+      at = TopLevelVisitor.last_index_of(candidate, "/std/")
+      File.file?(candidate) && !at.nil? && File.file?("#{candidate[0, at.as(Int32)]}/iyi/prelude.iyi")
+    end
+    if own
+      raise("iyi has no `require`: iyi's own `#{name}` is a module of its standard library, reached with `import std/#{name}` (SPEC.md R-1). `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal")
+    end
+    raise("iyi has no `require`. A module is reached with `import #{name}`, and it is a path to a file rather than a library name (SPEC.md R-1). There is no standard library to require: the prelude is what a program gets, and README.md says what is in it. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal")
+  end
+
+  # The place of the last *needle* in *text*, or nil.
+  def self.last_index_of(text : String, needle : String) : Int32?
+    i = text.bytesize - needle.bytesize
+    while i >= 0
+      return i if text[i, needle.bytesize] == needle
+      i = i - 1
+    end
+    nil
+  end
+
+  # The file a `macro finished` hook was written in, while its expansion is declared: a require it writes is read as the
+  # file's own (hosted names the file from the macro's directory).
+  property hook_file : String?
+
+  # A `require` a `macro finished` hook writes (hosted process_finished_hooks expands the hook once every file is declared, and
+  # a require there loads a file the program has not loaded and nothing for one it has). The loader read the hook's text
+  # (ModuleInfo#finished): a require of files all loaded already is nothing here; one that would load a file for the first time
+  # is not ported, the file's declarations and code would belong where the hook runs.
+  def visit_finished_require(name : String, hook : String) : Bool
+    row = @program.unit_finished[normalize_path(hook)]?
+    if row && (first = row["!#{name}"]?)
+      refuse_port("can't load #{first.first} where hosted loads it: the `macro finished` hook in #{hook} requires \"#{name}\", a file nothing else requires or imports, and hosted reads it where the hook runs, after the program's code")
+    end
+    if row.nil? || !row.has_key?(name)
+      refuse_port("require \"#{name}\" in the `macro finished` hook in #{hook} was not resolved by the loader: the loader reads a hook's text before the program is declared, and this hook reads what only the declarations know")
     end
     false
   end
@@ -7204,6 +7259,7 @@ pub class TopLevelVisitor < Visitor
     key = TopLevelVisitor.expanded_source(file.as(String))
     @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true)
+    check_using_module(node, written, file.as(String)) if node.names || node.glob
     if names = node.names
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
@@ -7244,6 +7300,37 @@ pub class TopLevelVisitor < Visitor
       unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
     false
+  end
+
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 376-406): the scope half of `import a/b::{x}` and `import a/b::*` names
+  # the type `A::B` its path spells (R-1: a module's path is its file's path). The type is not there when the file
+  # declares another module, or none: the file the import loaded is read for its own header and says which of the two it is.
+  def check_using_module(node : ImportDecl, written : String, file : String) : Nil
+    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
+    return if @program.lookup_type_path?(Path.new(segments, true), @current_type)
+    shown = TopLevelVisitor.imported_file_name(file)
+    header = nil
+    text = File.read?(file)
+    if text.is_a?(String)
+      text.as(String).each_line do |line|
+        stripped = line.strip
+        next unless stripped.starts_with?("module ")
+        header = stripped.split[1]?
+        break
+      end
+    end
+    if header && header != written
+      raise("`#{written}` is imported, but #{shown} declares `module #{header}`: change that line to `module #{written}`, or move the file to `#{header}.iyi` and import that path (SPEC.md R-1)")
+    end
+    raise("`#{written}` is imported, but #{shown} has no `module #{written}` header, and an import's names are the `pub` ones under it: write `module #{written}` at its top (SPEC.md R-1)")
+  end
+
+  # The file as a message of hosted names it (Iyi.relative_filename): the name hosted gave it, the working directory
+  # and its separator taken off the front.
+  def self.imported_file_name(file : String) : String
+    spelled = TopLevelVisitor.host_spelling(HostNames.recorded(file) || file)
+    return spelled unless cwd = hosted_working_dir
+    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), {% if flag?(:win32) %} true {% else %} false {% end %})
   end
 
   # Hosted Type#exported_name? (types.cr 1121-1136) for a type: a unit exports the names any of
@@ -7302,7 +7389,6 @@ pub class TopLevelVisitor < Visitor
     return false unless exported
     units = @import_macros[name]?
     if units.nil?
-    check_using_module(node, written, file.as(String)) if node.names || node.glob
       units = [] of ModuleType
       @import_macros[name] = units
     end
@@ -7345,37 +7431,6 @@ pub class TopLevelVisitor < Visitor
   end
 
   # Whether the file this visitor reads has no `module` header (hosted keeps such a file's imports in the program's own
-  # Hosted visit(UsingDecl) (top_level_visitor.cr 376-406): the scope half of `import a/b::{x}` and `import a/b::*` names
-  # the type `A::B` its path spells (R-1: a module's path is its file's path). The type is not there when the file
-  # declares another module, or none: the file the import loaded is read for its own header and says which of the two it is.
-  def check_using_module(node : ImportDecl, written : String, file : String) : Nil
-    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
-    return if @program.lookup_type_path?(Path.new(segments, true), @current_type)
-    shown = TopLevelVisitor.imported_file_name(file)
-    header = nil
-    text = File.read?(file)
-    if text.is_a?(String)
-      text.as(String).each_line do |line|
-        stripped = line.strip
-        next unless stripped.starts_with?("module ")
-        header = stripped.split[1]?
-        break
-      end
-    end
-    if header && header != written
-      raise("`#{written}` is imported, but #{shown} declares `module #{header}`: change that line to `module #{written}`, or move the file to `#{header}.iyi` and import that path (SPEC.md R-1)")
-    end
-    raise("`#{written}` is imported, but #{shown} has no `module #{written}` header, and an import's names are the `pub` ones under it: write `module #{written}` at its top (SPEC.md R-1)")
-  end
-
-  # The file as a message of hosted names it (Iyi.relative_filename): the name hosted gave it, the working directory
-  # and its separator taken off the front.
-  def self.imported_file_name(file : String) : String
-    spelled = TopLevelVisitor.host_spelling(HostNames.recorded(file) || file)
-    return spelled unless cwd = hosted_working_dir
-    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), {% if flag?(:win32) %} true {% else %} false {% end %})
-  end
-
   # scope), read from the file's first Expressions; true until that is seen.
   @file_headerless : Bool = true
   @file_expressions_seen : Bool = false
@@ -11687,6 +11742,7 @@ pub def declare_finished_hooks(prog : SemanticProgram) : Nil
     prog.current_imports = imports
     visitor = TopLevelVisitor.new(prog)
     visitor.current_type = found.scope
+    visitor.hook_file = file
     expansion = visitor.expand_hook(found.a_macro, found.a_macro, found.scope, nil)
     visitor.finish
     unless found.scope.is_a?(SemanticProgram)

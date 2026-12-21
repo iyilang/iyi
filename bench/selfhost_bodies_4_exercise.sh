@@ -227,22 +227,20 @@ body_prove prove_mutation "a block whose declared output is _ is checked against
   "$REPO/bench/fixtures/sem_bodies_block_output.iyi" || status=1
 # `T` of Mapper(T) in a def that Other(V) runs through `include Mapper(V)`: the scope finds the includer's V, and
 # only the module instance's own T (Int32) answers it; the mutant leaves the block parameter `Int32 | V`.
-# The instance's own parameter is read by the name written (`vars[node name]`) and, failing that, by the name the scope
-# found (`vars[found.name]`): with a generic module's instance defining the scope (defining_instance) the two overlap, so
-# the proof takes both away.
-body_prove prove_mutation "a type parameter is not read as the binding instance's own parameter" \
+# The instance's own parameter is read in three places that overlap, and either left alone still answers `T`: by
+# `instance.type_vars[name]` when the scope is the generic type's own (a generic module's instance defining the scope
+# reaches it), by `vars[name]` of the binding once the scope's answer is a type parameter, and by the name that answer
+# carries (`vars[found.name]`; the scope's `T` is Mapper's own). The proof takes `vars[node.as(Path).names[0]]?` away at
+# both its sites (prove_mutation_all) and the last read in the check, just before it builds.
+module_free_var_reads_off() {
+  mutation_with_line "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      if solved = vars[found.as(TypeParameterType).name]?' '      if solved = vars[""]?' \
+    typed_fixture_at_floor "$REPO/bench/fixtures/sem_bodies_module_free_var.iyi"
+}
+body_prove prove_mutation_all "a type parameter is not read as the binding instance's own parameter" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "        if bound = vars[node.as(Path).names[0]]?
-          return bound
-        end
-      end
-      if solved = vars[found.as(TypeParameterType).name]?" \
-  '        if bound = vars[""]?
-          return bound
-        end
-      end
-      if solved = vars[""]?' -- typed_fixture_at_floor \
-  "$REPO/bench/fixtures/sem_bodies_module_free_var.iyi" || status=1
+  'vars[node.as(Path).names[0]]?' \
+  'vars[""]?' -- module_free_var_reads_off || status=1
 body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISITOR" \
   'literal = magic.expand_node(anchor.location, anchor.end_location).at(node)' \
   'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1

@@ -1800,6 +1800,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     end
   end
   owners.each do |og|
+    og.guesses.keys.each { |name| program.guessed_ivars.add("#{og.owner.full_name} #{name}") }
     og.ivar_unguessed.each do |name|
       next if og.guesses.has_key?(name) || og.ivar_unsure.includes?(name) || og.owner.lookup_instance_var?(name)
       program.uninferable_ivars.add("#{og.owner.full_name} #{name}")

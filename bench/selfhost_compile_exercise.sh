@@ -123,6 +123,7 @@ FIXTURES=(
   "bench/fixtures/compile_new_magic.iyi"
   "bench/fixtures/compile_generic_include.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
+  "bench/fixtures/compile_macro_ivar_declared.iyi"
 )
 
 matched=0
@@ -687,6 +688,10 @@ refusal_parity "a local declared a union holding Reference" bench/fixtures/compi
 refusal_parity "a local declared nilable Value" bench/fixtures/compile_union_object_nilable_refused.iyi --prelude=empty
 refusal_parity "an instance variable declared a union holding Object" bench/fixtures/compile_union_object_ivar_refused.iyi --prelude=empty
 refusal_parity "a return type that is a union holding Object" bench/fixtures/compile_union_object_return_refused.iyi --prelude=empty
+# 8e. An instance variable only the code a macro writes into a def assigns: hosted's guess reads the def as written.
+refusal_parity "an instance variable assigned only by a macro call in a def" bench/fixtures/compile_macro_ivar_call_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned only by a macro site in a def" bench/fixtures/compile_macro_ivar_site_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned only by a generic class's macro" bench/fixtures/compile_macro_ivar_generic_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -1066,6 +1071,12 @@ check_refusal() {
     compile_union_object_nilable_refused.iyi)
       expected="can't use Value in unions yet, use a more specific type"
       ;;
+    compile_macro_ivar_call_refused.iyi | compile_macro_ivar_site_refused.iyi)
+      expected="can't infer the type of instance variable '@x' of Holder"
+      ;;
+    compile_macro_ivar_generic_refused.iyi)
+      expected="can't infer the type of instance variable '@x' of Holder(Int32)"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -1283,6 +1294,33 @@ mutate_compiler_source "a generic with no arguments in a union is named without 
   '    "can'"'"'t use #{type.full_name} in unions yet, use a more specific type"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_generic_alias_refused.iyi"
 
+# What a macro writes into a def is no declaration: an instance variable only it assigns is refused, whether the macro
+# is a call or an inline site, and one anything else declares is not.
+mutate_compiler_source "a macro call's assignments in a def are noted as hidden" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_call_refused.iyi"
+mutate_compiler_source "an inline macro site's assignments in a def are noted as hidden" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '  InlineMacroLedger.note_def_expansion(expanded) unless in_def.nil?' \
+  '  nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_site_refused.iyi"
+mutate_compiler_source "the defs of a generic's instance find the generic's macros" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
+  '      elsif false && lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_generic_refused.iyi"
+mutate_compiler_source "a hidden assignment refuses a variable a module's guess typed" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name))' \
+  'InlineMacroLedger.def_hidden_assign?(node)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
+mutate_compiler_source "the guess pass notes no variable it typed" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    og.guesses.keys.each { |name| program.guessed_ivars.add("#{og.owner.full_name} #{name}") }' \
+  '    nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
 
 # The search roots are read in order by IyiPath#find. Reading them backwards makes
 # the second root's module win, which compile_search's exit code shows.

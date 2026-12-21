@@ -4265,6 +4265,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The instance variables (owner full name, space, name) every assignment of which is a call no guess reads in hosted
   # either: hosted refuses them, "can't infer the type of instance variable".
   getter uninferable_ivars : Set(String) = Set(String).new
+  # The instance variables (owner full name, space, name) the guess pass gave a type, written declarations aside: a module
+  # holds these lazily, so an assignment finds none on the module until it is typed.
+  getter guessed_ivars : Set(String) = Set(String).new
   # Each owner's instance variables in the order hosted declares them (written declarations, then guesses), by the owner's full name.
   getter hosted_ivar_order : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # The class variables (owner full name, space, name) an `@[ThreadLocal]` annotation precedes where they are
@@ -6181,13 +6184,13 @@ pub class SemanticProgram < NonGenericModuleType
       u.types.each do |subnode|
         t = lookup_type_node?(subnode, current_type)
         return nil if t.nil?
-        if hook = @merge_hook
-          plain = recursive_alias_now?(t) ? t : remove_alias?(t)
-          return nil if plain.nil?
         # Hosted lookup(Union) raises for a member that cannot be stored whether or not the lookup is the raising one.
         if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))
           raise(message)
         end
+        if hook = @merge_hook
+          plain = recursive_alias_now?(t) ? t : remove_alias?(t)
+          return nil if plain.nil?
           resolved << hook.virtual_of(plain.as(Type))
         else
           resolved << t

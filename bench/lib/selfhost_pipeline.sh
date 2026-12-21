@@ -6203,7 +6203,10 @@ done
 # Which files are the runtime's: five rules, each a tree of its own under $WORK/effect_rules (a toolchain is a directory with
 # `iyi/prelude.iyi` and `std/`; a fake prelude file is enough for the rules that look for one beside a file). A case is a program
 # in that tree built by hosted and by the tool, which must agree: both build it, or both refuse it with the sentence.
-EFFECT_DIR="$WORK/effect_rules"
+# The tree is built under the resolved name of the work directory: hosted compares a file's path as spelled with the
+# prelude's directory as resolved (Effects.real_posix), so under a symlinked temporary directory (macOS: /var is
+# /private/var) rules 1 and 2 would test the symlink, not the rule.
+EFFECT_DIR="$(cd "$WORK" && pwd -P)/effect_rules"
 EFFECT_SEP=":"
 [ "$HOST_OS" = windows ] && EFFECT_SEP=";"
 effect_rules_setup() {

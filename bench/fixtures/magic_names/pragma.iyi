@@ -24,9 +24,12 @@ names
 caller_text
 #<loc:pop>
 puts __FILE__
-# A pragma that names the file's own spelling: `__FILE__` is that text, not the name hosted gives the file.
+# A pragma that names the file's own spelling, three ways: `__FILE__` is that text, not the name hosted gives the file. Each
+# surface has a spelling of its own, so a constant of one cannot stand for another.
 #<loc:"magic_names/pragma.iyi",1,1>
 puts __FILE__
 puts __DIR__
+#<loc:"./magic_names/pragma.iyi",1,1>
 names
+#<loc:"magic_names//pragma.iyi",1,1>
 caller_text

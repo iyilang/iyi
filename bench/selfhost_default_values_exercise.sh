@@ -215,7 +215,7 @@ names_tool="$WORK/native$EXE"
 # keeps its `/`; only a `\` is written `\5c`.
 names_const() {
   case "$1" in
-    magic_names*) printf '%s' "$1" | sed 's|\\|\\5c|g' ;;
+    magic_names*|./magic_names*) printf '%s' "$1" | sed 's|\\|\\5c|g' ;;
     *) file_in_ir "$1" ;;
   esac
 }
@@ -301,7 +301,7 @@ names_place() {
     echo "file names ($label): the hosted program $entry names no place for its failed cast"
     exit 1
   fi
-  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/place.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
+  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
     echo "file names ($label): the port cannot build $entry:"
     tail -5 "$WORK/names.$label.log"
     return 2
@@ -423,7 +423,7 @@ names_mutant_check() {
     names_refusal mutant_spoof "$names_path" 'magic_names/refused_spoof.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_twice "$names_path" 'magic_names/twice.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_reached "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib" 'magic_names/reached.iyi' >> "$WORK/names.mutant.out" &&
-    names_case mutant_header "$names_path" 'magic_names/hdr.iyi' >> "$WORK/names.mutant.out" &&
+    ( names_case mutant_header "$names_path" 'magic_names/hdr.iyi' >> "$WORK/names.mutant.out"; r=$?; exit $(( r == 2 ? 1 : r )) ) &&
     names_case mutant_pragma_relative "$names_path" 'magic_names/pragma.iyi' >> "$WORK/names.mutant.out" &&
     names_lines mutant_pragma_lines 'magic_names/pragma_lines.iyi' >> "$WORK/names.mutant.out" &&
     names_refused mutant_pragma_bad 'magic_names/pragma_bad.iyi' >> "$WORK/names.mutant.out" &&

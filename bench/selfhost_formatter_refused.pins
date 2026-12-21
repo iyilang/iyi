@@ -16,6 +16,7 @@ bench/fixtures/bodies_type_arg_object.iyi
 bench/fixtures/bodies_union_magic_arms.iyi
 bench/fixtures/cg_exceptions.iyi
 bench/fixtures/cg_raise.iyi
+bench/fixtures/compile_enum_reopen_macro.iyi
 bench/fixtures/compile_new_magic.iyi
 bench/fixtures/compile_rescue_refused.iyi
 bench/fixtures/decl_classes_and_structs.iyi
@@ -78,12 +79,16 @@ bench/fixtures/native_cg/asm_yield.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
 bench/fixtures/pipeline_block_nest_lexical_builds.iyi
+bench/fixtures/pipeline_decl_path_macro_site.iyi
+bench/fixtures/pipeline_decl_path_site_cvar_broken.iyi
 bench/fixtures/pipeline_double_splat_restricted.iyi
 bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_macro_local_declared.iyi
+bench/fixtures/pipeline_macro_union_types.iyi
 bench/fixtures/pipeline_named_tuple_type.iyi
 bench/fixtures/pipeline_primitive_splat_refused.iyi
+bench/fixtures/pipeline_tuple_type_301_builds.iyi
 bench/fixtures/pipeline_type_names.iyi
 bench/fixtures/pipeline_unread_typed_block.iyi
 bench/fixtures/pipeline_unread_typed_block_splat_arity_broken.iyi

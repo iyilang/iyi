@@ -66,7 +66,11 @@ case "${MUTATION_PART:-}" in
   */6) MUTATION_DEAL="6 6 6 6 6 1 2 3 4 6 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 2 5 1 2 3 2 5 5 5 5 1 5" ;;
 esac
 . "$REPO/bench/lib/pipeline_report.sh"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline.XXXXXX")" || exit 1
+# macOS's TMPDIR ends with a `/`; a work directory spelled with `//` is a path hosted names collapsed (the R-3 sentence through a
+# linked working directory prints it so), so the directory is made under the name without the trailing separator.
+WORK_ROOT="${TMPDIR:-/tmp}"
+WORK_ROOT="${WORK_ROOT%/}"
+WORK="$(mktemp -d "${WORK_ROOT:-/}/iyi-pipeline.XXXXXX")" || exit 1
 ARTIFACT_DIR="${PIPELINE_ARTIFACT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline-artifacts.XXXXXX")}"
 mkdir -p "$ARTIFACT_DIR"
 echo "  table sidecars: $ARTIFACT_DIR"

@@ -69,6 +69,13 @@ prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/c
     low.builder.unreachable" -- lower_calls_check || status=1
 prove_mutation "a block argument is never stored at a yield" "$REPO/src/compiler/lower/block.iyi" \
   "        store_local(low, var.as(LowerVar), exp_types[i], exp_values[i])" "        low.last = low.last" -- lower_calls_check || status=1
+prove_mutation "a yield of an expression that never returns is lowered as a yield" "$REPO/src/compiler/lower/block.iyi" \
+  "  if node.exps.any? { |exp| (exp_type = low.analysed.type_of?(exp)).nil? || exp_type.is_a?(NoReturnType) }" "  if node.exps.any? { |exp| (exp_type = low.analysed.type_of?(exp)).nil? || exp_type.is_a?(NoReturnType) }
+    pending_visit_node(\"a yield of a never-returning expression\")
+  end
+  if false" -- lower_calls_check '^lower: visit\(a yield of a never-returning expression\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_yield_noreturn || status=1
+prove_mutation "a block argument of the NoReturn type gets no variable" "$REPO/src/compiler/lower/block.iyi" \
+  $'  if t.is_a?(NoReturnType)\n    return\n  end\n  if t.is_a?(VoidType)' $'  pending_visit_node("a NoReturn local #{name}") if t.is_a?(NoReturnType)\n  if t.is_a?(VoidType)' -- lower_calls_check '^lower: visit\(a NoReturn local v\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_yield_noreturn || status=1
 prove_mutation "a block call's value is merged as a non-final branch" "$REPO/src/compiler/lower/call.iyi" \
   "  phi.add(low, low.last, true)" "  phi.add(low, low.last, false)" -- lower_calls_check || status=1
 prove_mutation "a block call allocates an extra variable" "$REPO/src/compiler/lower/call.iyi" \
@@ -293,6 +300,14 @@ prove_mutation "dispatch drops the argument downcast" "$REPO/src/compiler/lower/
 prove_mutation "dispatch evaluates an argument in every arm" "$REPO/src/compiler/lower/call.iyi" \
   '      passed = values[i]' '      visit_node(low, arguments[i])
       passed = values[i]' -- lower_calls_check || status=1
+# Arms that default differently each take their own def's magic defaults (hosted prepare_call_args appends them per
+# target def). The first fixture to dispatch over such arms is lowcall_dispatch_union_magic.
+prove_mutation "dispatch arms share the first arm's magic defaults" "$REPO/src/compiler/lower/call.iyi" \
+  '    if magic = arm.magic' '    if magic = targets[0].magic' -- lower_calls_check || status=1
+prove_mutation "dispatch arms lose their magic defaults" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    magic = arguments[written_count, arguments.size - written_count]' '    magic = [] of ASTNode' -- lower_calls_check '^lower: visit\(a dispatched call with default arguments or a splat\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_union_magic || status=1
+prove_mutation "dispatch evaluates the first arm's magic defaults for every arm" "$REPO/src/compiler/lower/call.iyi" \
+  '  arguments = expanded[0, expanded.size - (targets[0].magic || [] of ASTNode).size]' '  arguments = expanded' -- lower_calls_check '^lower: visit\(a dispatched call with default arguments or a splat\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_union_magic || status=1
 prove_mutation "named arguments lose written order" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      named.each { |arg| arguments << arg.value }' '      named.reverse_each { |arg| arguments << arg.value }' -- lower_calls_check '^lower: visit\(downcast Int32 to Bool \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_named_arg || status=1
 prove_mutation "generic bindings ignore matched argument types" "$REPO/src/compiler/semantic/main_visitor.iyi" \

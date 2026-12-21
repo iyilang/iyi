@@ -1,0 +1,13 @@
+# Text a macro writes is not read for location pragmas: `#<loc:push>` in a string, a comment or a heredoc stays text, as
+# hosted's lexer reads it. A program `run` makes is read for them only where hosted's lexer would (a string of its code
+# that holds one keeps it).
+macro text
+  {{ "puts \"a #<loc:push> b\"".id }}
+end
+
+macro text_run
+  {{ run("./pipeline_macro_run/gen", "pragma") }}
+end
+
+text
+text_run

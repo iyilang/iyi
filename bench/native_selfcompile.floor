@@ -96,6 +96,7 @@ src/compiler/macros/engine.iyi verify
 src/compiler/macros/interpreter.iyi verify
 src/compiler/macros/macro_parser.iyi verify
 src/compiler/macros/methods.iyi verify
+src/compiler/macros/runner.iyi verify
 src/compiler/macros/site_scan.iyi verify
 src/compiler/macros/target_flags.iyi declarations
 src/compiler/macros/type_facts.iyi verify
@@ -168,8 +169,8 @@ src/compiler/semantic/definition_typing.iyi verify
 src/compiler/semantic/exhaustiveness.iyi declarations
 src/compiler/semantic/inline_macros.iyi verify
 src/compiler/semantic/instance_vars.iyi verify
-src/compiler/semantic/lib_call.iyi verify
 src/compiler/semantic/late_instances.iyi declarations
+src/compiler/semantic/lib_call.iyi verify
 src/compiler/semantic/literal_expander.iyi verify
 src/compiler/semantic/macro_bindings.iyi declarations
 src/compiler/semantic/main_visitor.iyi verify
@@ -180,7 +181,7 @@ src/compiler/semantic/new.iyi verify
 src/compiler/semantic/normalizer.iyi verify
 src/compiler/semantic/recursive_struct_checker.iyi declarations
 src/compiler/semantic/restrictions.iyi verify
-src/compiler/semantic/share.iyi declarations
+src/compiler/semantic/share.iyi verify
 src/compiler/semantic/share_reach.iyi verify
 src/compiler/semantic/spawn_placement.iyi verify
 src/compiler/semantic/top_level.iyi declarations
@@ -188,7 +189,7 @@ src/compiler/semantic/type_node_host.iyi declarations
 src/compiler/semantic/type_nodes.iyi verify
 src/compiler/semantic/typed.iyi verify
 src/compiler/semantic/unsafe_check.iyi verify
-src/compiler/stage1.iyi declarations
+src/compiler/stage1.iyi bodies
 src/compiler/syntax/ast.iyi verify
 src/compiler/syntax/lexer.iyi verify
 src/compiler/syntax/parser.iyi verify

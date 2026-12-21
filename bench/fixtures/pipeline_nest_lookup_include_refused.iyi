@@ -1,0 +1,16 @@
+# A generic module included at one level deeper than the includer is the 301st level for C(L299): refused by hosted and by the port.
+
+alias L0 = Int32
+{% for i in (0...299) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+module M(T)
+end
+
+class C(T)
+  include M(Array(T))
+end
+
+C(L299).new
+puts 7

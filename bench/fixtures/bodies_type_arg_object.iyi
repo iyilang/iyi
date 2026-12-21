@@ -1,0 +1,3 @@
+# The abstract roots cannot be a type argument (Type#can_be_stored?, program.cr 1492-1571).
+x = [] of NamedTuple(a: Int32, b: Reference)
+puts x

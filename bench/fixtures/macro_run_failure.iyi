@@ -1,0 +1,7 @@
+# A program that ends with a status other than 0 is the macro's error: its command, status, and what it wrote to each
+# stream, each line indented.
+macro fail
+  {{ run("./macro_run/fail", "a b", "it's", "") }}
+end
+
+fail

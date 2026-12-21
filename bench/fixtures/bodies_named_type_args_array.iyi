@@ -1,0 +1,3 @@
+# Named type arguments belong to NamedTuple alone (hosted visit(Generic), main_visitor.cr 321-331).
+x = [] of Array(a: Int32)
+puts x

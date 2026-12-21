@@ -1,0 +1,18 @@
+# A chain of captured variables: the block reads `a`, assigns it `b`, then widens `b`. Hosted binds each entry variable
+# to the variable the block leaves and propagates until nothing changes, so the read sees `Float64 | Int32 | String`:
+# `b`'s widened entry reaches `a` only on the second revisit.
+def y(&)
+  yield
+end
+
+def run
+  a = 1
+  b = "s"
+  y do
+    puts typeof(a)
+    a = b
+    b = 2.5
+  end
+end
+
+run

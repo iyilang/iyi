@@ -1,0 +1,4 @@
+# Ends with status 3 after writing to both of its standard streams.
+puts "partial"
+STDERR.puts "bad\nthing\n\nfourth"
+exit 3

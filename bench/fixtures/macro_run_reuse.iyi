@@ -1,0 +1,11 @@
+# A program that declared the files its output depends on is not run again for the same arguments while they read the
+# same; one that declared nothing is run each time (the counter says how many runs there were).
+macro reuse
+  {{ run("./macro_run/counter", "undeclared") }}
+  {{ run("./macro_run/counter", "undeclared") }}
+  {{ run("./macro_run/counter", "declared") }}
+  {{ run("./macro_run/counter", "declared") }}
+  {{ run("./macro_run/counter", "declared", "other") }}
+end
+
+reuse

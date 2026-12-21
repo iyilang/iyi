@@ -1,0 +1,8 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+RK = 1
+LibC.putchar(114)
+{% skip_file if RK == 1 %}
+LibC.putchar(98)

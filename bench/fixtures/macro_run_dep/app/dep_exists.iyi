@@ -1,0 +1,3 @@
+require "../ext/exists_r"
+
+puts r.inspect

@@ -44,8 +44,8 @@
 bench/fixtures/bodies_macro_expr_text.iyi
 bench/fixtures/bodies_macro_string_text.iyi
 bench/fixtures/expr_combined.iyi
-bench/fixtures/pipeline_closure_block_stale_refused.iyi
-bench/fixtures/pipeline_closure_yield_widen_refused.iyi
+bench/fixtures/pipeline_closure_block_stale.iyi
+bench/fixtures/pipeline_closure_yield_widen.iyi
 bench/fixtures/pipeline_std_tail.iyi
 bench/fixtures/pipeline_with_yield_scopes.iyi
 bench/fixtures/spawnshare_corpus.iyi

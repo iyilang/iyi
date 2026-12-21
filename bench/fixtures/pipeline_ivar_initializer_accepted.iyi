@@ -1,0 +1,33 @@
+# An instance variable with an initializer in the class body is no Nil to hosted whatever an initialize does with it
+# (has_instance_var_initializer?): a block of the initialize that writes it first binds nothing.
+class K
+  @v = 0
+
+  def initialize(n : Int32)
+    if n > 0
+      @v = 1
+    end
+    [1].each { @v = 2 }
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new(1).v
+
+# The same in a generic class: each instance takes the generic's initializer along with its variables.
+class G(T)
+  @n = 0
+
+  def initialize(xs : Array(T))
+    xs.each { |x| @n = @n + 1 }
+  end
+
+  def n
+    @n
+  end
+end
+
+puts G.new([1, 2]).n

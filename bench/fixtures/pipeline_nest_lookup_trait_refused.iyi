@@ -1,0 +1,17 @@
+# A generic trait implemented at the 301st level (Tr(L300)) is too nested: refused by hosted and by the port.
+
+alias L0 = Int32
+{% for i in (0...300) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+trait Tr(T)
+end
+
+class U
+end
+
+impl Tr(L300) for U
+end
+
+puts 7

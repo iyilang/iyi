@@ -1,0 +1,5 @@
+# A macro outside the package being compiled writes a macro call of its own: it is judged as the macro that wrote it,
+# not as the package that called it (hosted iyi_macro_origin).
+macro r
+  {{ "{{ file_exists?(\"app/data.txt\") }}".id }}
+end

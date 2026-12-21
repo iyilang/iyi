@@ -40,6 +40,8 @@ import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader}
 import compiler/backend/backend::{Backend}
+import compiler/macros/runner::{MacroRunBuild}
+import std/process::{Process}
 import std/file
 
 lib LibC
@@ -209,6 +211,10 @@ module CompileNative
       config.stub_also = stub_also
       config.opt_tier = opt_tier
       config.release = opt_tier == OptTier::Release && single_module
+      # A macro's `run` builds the program it names by asking this tool again.
+      if executable = Process.executable
+        config.macro_run = MacroRunBuild.tool(executable)
+      end
       loader = Loader.new
       loader.load_prelude = prelude
       compiler = Compiler.new(config, loader)

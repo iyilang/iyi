@@ -1,0 +1,17 @@
+# The entry of compile_require_main_up, built from this directory with the path `main.iyi`: it requires `../main`, another
+# file of the same name one directory up. The declarations pass keyed both by a path that dropped the leading `..`, so the
+# two were one file: the parent's class went missing (`undefined constant Above`). Both run, once each: A (the parent's code),
+# B (Above.code), M (this file's code): ABM.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+class Here
+  def self.code : Int32
+    77
+  end
+end
+
+require "../main"
+LibC.putchar(Above.code)
+LibC.putchar(Here.code)

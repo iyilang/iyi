@@ -110,6 +110,8 @@ FIXTURES=(
   "bench/fixtures/compile_require_glob.iyi"
   "bench/fixtures/compile_require_name.iyi"
   "bench/fixtures/compile_require_dirname.iyi"
+  "bench/fixtures/compile_require_header.iyi"
+  "bench/fixtures/compile_require_macro_scope.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -410,6 +412,52 @@ fi
 rm -f "$WORK/why"
 
 echo
+echo "== 2g. A require of a name with a non-ASCII character, and one with a .// prefix"
+# `./ü/ö` is the file ü/ö.iyi: hosted reads a path as bytes, and the loader cut its candidates by character count (the
+# string's `[]` counts bytes), looking for `ü/ö.iy`. Built on a host whose file names are UTF-8 (not Windows, whose
+# ANSI file calls are not asked here) from a directory of the gate's own, and compared with the shipped compiler's build.
+# Built by its relative name `main.iyi`, `.//ñ` is `ñ.iyi` as hosted's File.expand_path reads it (the empty name between
+# the separators is none), not the absolute `/ñ.iyi`: the separators after a leading `./` go with it.
+UTF8_DIR="$WORK/utf8_name"
+check_utf8_name_run() {
+  local run_rc=0
+  rm -f "$WORK/iyi_utf8$EXE"
+  (cd "$UTF8_DIR" && port_compile "$WORK_NATIVE/iyi_utf8$EXE" main.iyi) > "$WORK/iyi_utf8.log" 2>&1 || {
+    printf '%s\n' "the utf8 name fixture is refused: $(port_message "$WORK/iyi_utf8.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_utf8$EXE" > "$WORK/out_iyi_utf8.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_utf8.txt" "$WORK/out_cr_utf8.txt" && return 0
+  printf '%s\n' "the utf8 name fixture printed $(cat "$WORK/out_iyi_utf8.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_utf8.txt")" > "$WORK/why"
+  return 1
+}
+if [ "$HOST_OS" = windows ]; then
+  echo "  host-limited: not built on $HOST_ID"
+else
+  rm -rf "$UTF8_DIR"
+  mkdir -p "$UTF8_DIR/ü"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nrequire "./ü/ö"\nrequire "./é"\nrequire ".//ñ"\nrequire "./ü/*"\nLibC.putchar(90)\n' > "$UTF8_DIR/main.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(111)\n' > "$UTF8_DIR/ü/ö.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(101)\n' > "$UTF8_DIR/é.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(110)\n' > "$UTF8_DIR/ñ.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(97)\n' > "$UTF8_DIR/ü/ä.cr"
+  set +e
+  (cd "$UTF8_DIR" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_utf8$EXE" main.iyi) > "$WORK/cr_utf8.log" 2>&1
+  shipped_utf8_build=$?
+  "$WORK/cr_utf8$EXE" > "$WORK/out_cr_utf8.txt" 2> /dev/null
+  shipped_utf8_rc=$?
+  set -e
+  if [ "$shipped_utf8_build" -eq 0 ] && [ "$shipped_utf8_rc" -eq 0 ] && check_utf8_name_run; then
+    echo "  non-ASCII names: identical stdout ($(cat "$WORK/out_cr_utf8.txt")) from ./ü/ö, ./é, .//ñ and ./ü/*"
+  else
+    echo "  FAIL: the non-ASCII name fixture diverged: shipped build=$shipped_utf8_build rc=$shipped_utf8_rc; $(cat "$WORK/why" 2>/dev/null)"
+    cat "$WORK/cr_utf8.log"
+    status=1
+  fi
+  rm -f "$WORK/why"
+fi
+
+echo
 echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
 floor_matched=0
 for fixture in "${FIXTURES[@]}"; do
@@ -573,21 +621,54 @@ else
   status=1
 fi
 
-# 11. A file first required by a macro in a class or module body and required again at the top level. Hosted refuses
-# the program (can't require inside type declarations); the port has no place for a require in a body, and placing r
-# at the second require compiled it to abrZ, so it refuses r by name. Not counted in the refusal summary.
+# 10b. A file first required below the first code of a module header, which hosted reads inside that module (its
+# declarations are the module's: `Mm::D`). The port declares a required file's at the top level, so it refuses the
+# program by name, whether the file runs code (section 9) or only declares (require_header_first_refused). Not
+# compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
+require_header_first_refused() {
+  local rc=0
+  rm -f "$WORK/header_first$EXE"
+  port_compile "$WORK_NATIVE/header_first$EXE" "$REPO_NATIVE/bench/fixtures/require_header_first_refused.iyi" > "$WORK/header_first.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/header_first$EXE" ] &&
+    grep -q "can't declare .*require_header_first_refused/d\.iyi where hosted declares it: .*require_header_first_refused\.iyi requires \"\./require_header_first_refused/d\" in the body of its \`module\` header" "$WORK/header_first.log"
+}
+if require_header_first_refused; then
+  echo "  properly refused: a file that declares first required in a module header's body, by name"
+else
+  echo "  FAIL: a file that declares first required in a module header's body was not refused by name"
+  cat "$WORK/header_first.log"
+  status=1
+fi
+
+# 11. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
+# at the require (can't require inside type declarations: it reads a macro's expansion in a type with type_nest set), and
+# so does the port, with the same bare sentence. Not counted in the refusal summary.
 require_again_refused() {
   local rc=0
   rm -f "$WORK/again_$1$EXE"
   port_compile "$WORK_NATIVE/again_$1$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_again_$1_refused.iyi" > "$WORK/again_$1.log" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
-    grep -q "can't run .*compile_require_again/r\.iyi's top-level code where hosted runs it: .*compile_require_again_$1_refused\.iyi requires \"\./compile_require_again/r\" inside a class or module body" "$WORK/again_$1.log"
+    grep -q "^iyi-compile-native: declarations: can't require inside type declarations$" "$WORK/again_$1.log"
 }
+require_macro_call_refused() {
+  local rc=0
+  rm -f "$WORK/macro_call_type$EXE"
+  port_compile "$WORK_NATIVE/macro_call_type$EXE" "$REPO_NATIVE/bench/fixtures/require_macro_call_type_refused.iyi" > "$WORK/macro_call_type.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/macro_call_type$EXE" ] &&
+    grep -q "^iyi-compile-native: declarations: can't require inside type declarations$" "$WORK/macro_call_type.log"
+}
+if require_macro_call_refused; then
+  echo "  properly refused: a require a macro call writes in a class body, with hosted's sentence"
+else
+  echo "  FAIL: a require a macro call writes in a class body was not refused with hosted's sentence"
+  cat "$WORK/macro_call_type.log"
+  status=1
+fi
 for body in class module; do
   if require_again_refused "$body"; then
-    echo "  properly refused: a file first required in a $body body and again at the top level, by name"
+    echo "  properly refused: a file first required in a $body body and again at the top level, with hosted's sentence"
   else
-    echo "  FAIL: a file first required in a $body body and again at the top level was not refused by name"
+    echo "  FAIL: a file first required in a $body body and again at the top level was not refused with hosted's sentence"
     cat "$WORK/again_$body.log"
     status=1
   fi
@@ -1148,6 +1229,43 @@ mutate_compiler_source "a require does not look for name/name.cr" \
   '        candidates << "#{written}/#{Loader.basename(stem)}.crx"' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 
+# A trailing separator is no name (compile_require_name: `./s/` is s/s.cr, File.basename reads `s/` as `s`): without that the
+# loader looks for `s//.cr`.
+mutate_compiler_source "a require of a name with a trailing separator keeps its .cr" \
+  "$LOADER_SRC" \
+  '        stem = last_name.ends_with?(".cr") ? last_name[0, last_name.bytesize - 3] : last_name' \
+  '        stem = last_name' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+mutate_compiler_source "a require of a name with a trailing separator ends in an empty name" \
+  "$LOADER_SRC" \
+  '    while stop > 1 && path.byte_at(stop - 1) == 47_u8' \
+  '    while false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+
+# A non-ASCII name (section 2g): cutting a path by its character count instead of its bytes drops the end of a name that
+# holds one.
+check_utf8_name() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  check_utf8_name_run
+}
+if [ "$HOST_OS" = windows ]; then
+  echo "    host-limited: the non-ASCII name proof is not run on $HOST_ID"
+else
+  mutate_compiler_source "a path is cut by its character count" \
+    "$LOADER_SRC" \
+    '      s = s[2, s.bytesize - 2]' \
+    '      s = s[2, s.size - 2]' \
+    -- check_utf8_name
+  mutate_compiler_source "a leading ./ keeps the separators after it" \
+    "$LOADER_SRC" \
+    "      while s.starts_with?('/')" \
+    '      while false' \
+    -- check_utf8_name
+fi
+
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
 # module twice, once by its absolute and once by its relative name, and runs its code twice.
 check_cwd_spelling() {
@@ -1311,23 +1429,77 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if false' \
   -- check_require_body_refused
 
-# A file first required in a body has no place, a later top-level require of it included: placing compile_require_again's
-# r at its second require compiles both fixtures to abrZ instead of refusing r by name. Caught only when both see it.
+# A macro's expansion in a type is read with type_nest set, as hosted reads it (inline_macros.iyi expand_inline_macro), so a
+# require it writes is refused with hosted's sentence. Without it the expansion's require is read and the port refuses r by
+# another sentence (the loader's, for a file with no place), which the check does not take for the same refusal.
 check_require_again_refused() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
     return 2
   fi
-  require_again_refused class && { set_why "compile_require_again_class_refused is still refused by name"; return 0; }
-  require_again_refused module && { set_why "compile_require_again_module_refused is still refused by name"; return 0; }
-  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused by name"
+  require_again_refused class && { set_why "compile_require_again_class_refused is still refused with hosted's sentence"; return 0; }
+  require_again_refused module && { set_why "compile_require_again_module_refused is still refused with hosted's sentence"; return 0; }
+  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused with hosted's sentence"
   return 1
 }
-mutate_compiler_source "a file first required in a body runs at a later top-level require" \
-  "$LOADER_SRC" \
-  '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
-  '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+mutate_compiler_source "a require a macro writes in a type is read as one at the top level" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '  parser.type_nest = 1 if in_type' \
+  '  nil' \
   -- check_require_again_refused
+
+# A macro call written in a class body, whose macro writes a require, is refused with hosted's sentence
+# (require_macro_call_type_refused): without type_nest on the call's expansion the port reads the require, finds r no place
+# and refuses it by another sentence.
+check_require_macro_call_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_macro_call_refused && { set_why "require_macro_call_type_refused is still refused with hosted's sentence"; return 0; }
+  set_why "require_macro_call_type_refused is not refused with hosted's sentence"
+  return 1
+}
+mutate_compiler_source "a require a macro call writes in a type is read as one at the top level" \
+  "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.type_nest = 1 if inside_type' \
+  '    nil' \
+  -- check_require_macro_call_refused
+
+# A macro call is read inside a type by where the call is written, not by the type its macro is written in
+# (compile_require_macro_scope prints arZ): keyed on the macro's own type, `Mo.rq` at the top level is refused as a require
+# written in a type.
+mutate_compiler_source "a macro call is read inside the type its macro is written in" \
+  "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.type_nest = 1 if inside_type' \
+  '    parser.type_nest = 1 unless scope_name == "<Program>"' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_scope.iyi" "$WORK/out_cr_compile_require_macro_scope.txt"
+
+# A require of a file already loaded, written below a module header's first code, loads nothing: the module's lowering
+# leaves it out (compile_require_header prints ceaMZ). Left in, it stops the lowering at the Require.
+mutate_compiler_source "a require left in a module's body reaches the lowering" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      next if child.is_a?(Require)' \
+  '      next if false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_header.iyi" "$WORK/out_cr_compile_require_header.txt"
+
+# A file that declares and is first required below a module header's first code is refused by name
+# (require_header_first_refused): without the refusal the port builds it and declares the file's types at the top
+# level, where hosted declares them in the module.
+check_require_header_first_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_header_first_refused && { set_why "require_header_first_refused is still refused by name"; return 0; }
+  set_why "require_header_first_refused is not refused by name"
+  return 1
+}
+mutate_compiler_source "a file that declares, first required in a module header's body, is not refused" \
+  "$LOADER_SRC" \
+  '            if code.none? { |node| !node.is_a?(Require) } && Loader.declares?(dep)' \
+  '            if false' \
+  -- check_require_header_first_refused
 
 # The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
 # declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the

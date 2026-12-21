@@ -21,10 +21,12 @@ compile_require_body_refused
 compile_require_cycle
 compile_require_dirname
 compile_require_glob
+compile_require_header
 compile_require_late_mark
 compile_require_macro_call
 compile_require_macro_if
 compile_require_macro_mixed
+compile_require_macro_scope
 compile_require_name
 compile_require_order_mark
 compile_require_skip_site

@@ -2985,6 +2985,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted expands the call with `macro_scope || @scope || current_type` as `@type` (semantic_visitor.cr:2124):
     # the path's type for `Foo.mac`, else the scope of the call.
     scope_name = def_inline_scope_name
+    call_in_type = scope_name != "<Program>"
     facts = def_inline_facts
     if obj.is_a?(Path)
       scope_name = expansion_scope.macro_scope_name
@@ -2995,7 +2996,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @current_def
       in_derive_def = owner.from_derive
     end
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true

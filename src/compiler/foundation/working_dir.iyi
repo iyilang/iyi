@@ -26,7 +26,7 @@ end
 # follow in `filename`, takes nothing off. The separator is `/`, and on a Windows host `\` as well.
 pub def relative_to(filename : String, base : String, windows : Bool) : String
   return filename unless filename.starts_with?(base)
-  rest = filename[base.size, filename.size - base.size]
-  return rest[1, rest.size - 1] if rest.starts_with?("/") || (windows && rest.starts_with?("\\"))
+  rest = filename[base.bytesize, filename.bytesize - base.bytesize]
+  return rest[1, rest.bytesize - 1] if rest.starts_with?("/") || (windows && rest.starts_with?("\\"))
   filename
 end

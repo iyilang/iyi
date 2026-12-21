@@ -597,7 +597,7 @@ pub abstract class ModuleType < NamedType
       overloads.each do |method|
         # Hosted adds the argless `new` and `initialize` and a generic's `new`s when the program is typed, after the
         # top-level sites.
-        next if top_site && (@program.generated_initialize?(method) || @program.argless_new?(method))
+        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))
         # A primitive value type's metaclass has no `allocate` in hosted (only a class's has, types.cr:1595-1597).
         next if method.name == "allocate" && method.body.is_a?(Primitive) && macro_primitive_metaclass?
         methods << method
@@ -3861,7 +3861,7 @@ pub class MacroTypeLinks
       found = [] of Def
       type.macro_defs_named(name, found)
       # The defs the program's typing adds (the default `new` and `initialize`) are not there yet at a top-level site.
-      found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.argless_new?(held)) }
+      found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.typing_new?(held)) }
     end
     facts.instance_of = ->() : ASTNode? { instance_node(type, scope) }
     facts.metaclass_of = ->() : ASTNode? { metaclass_node(type, scope) }
@@ -4489,7 +4489,7 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
-  @argless_news : Set(UInt64)
+  @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
   # The owners and names of def lists placed before an alias of a union in their restrictions could resolve as
   # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
@@ -4862,16 +4862,17 @@ pub class SemanticProgram < NonGenericModuleType
     @generated_news.includes?(definition.node_id)
   end
 
-  # The argless `new` the default pair makes for a class with no `initialize` in its ancestry (add_argless_pair): hosted
-  # adds it when the program is typed, where the `new` of a written `initialize` is there as soon as it is.
-  def record_argless_new(definition : Def) : Nil
+  # The `new`s the default-new pass makes (the argless one of a class with no `initialize` in its ancestry, one for each
+  # `initialize` a generic or a subclass of a generic instance inherits, a copy of an ancestor's written `new`): hosted adds
+  # them when the program is typed, where the `new` of a class's own written `initialize` is there as soon as it is.
+  def record_typing_new(definition : Def) : Nil
     keep_recorded(definition)
-    @argless_news.add(definition.node_id)
+    @typing_news.add(definition.node_id)
     nil
   end
 
-  def argless_new?(definition : Def) : Bool
-    @argless_news.includes?(definition.node_id)
+  def typing_new?(definition : Def) : Bool
+    @typing_news.includes?(definition.node_id)
   end
 
   def record_generated_initialize(definition : Def) : Nil
@@ -5316,7 +5317,7 @@ pub class SemanticProgram < NonGenericModuleType
     @replacing_funs = [] of LibFun
     @def_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
-    @argless_news = Set(UInt64).new
+    @typing_news = Set(UInt64).new
     @generated_initializes = Set(UInt64).new
     @new_defaults_done = Set(UInt64).new
     @defaulted_protected = Set(UInt64).new

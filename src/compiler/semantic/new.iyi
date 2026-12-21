@@ -286,7 +286,7 @@ def add_argless_pair(program : SemanticProgram, type : ModuleType) : Nil
   made = argless_new(loc)
   type.metaclass.add_def(made)
   program.record_generated_new(made)
-  program.record_argless_new(made)
+  program.record_typing_new(made)
   init = argless_initialize(loc)
   type.add_def(init)
   program.record_generated_initialize(init)
@@ -372,6 +372,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     fill_body_from_initialize(made, generic, DeclarationOrder.block_arity(init))
     type.metaclass.add_def(made)
     program.record_generated_new(made)
+    program.record_typing_new(made)
   end
   news.each do |definition|
     next if program.generated_new?(definition)
@@ -380,6 +381,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     copy = definition.clone.as(Def)
     copy.previous = definition.previous
     type.metaclass.add_def(copy)
+    program.record_typing_new(copy)
   end
   nil
 end

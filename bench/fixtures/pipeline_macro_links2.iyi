@@ -84,6 +84,33 @@ puts({{ [V, W, X, Y, Z, S, R].map { |t| t.class.methods.map(&.visibility) }.stri
 puts({{ [V, W, X, Y, Z, S, R].map { |t| t.class.has_method?(:new) }.stringify }})
 V.new(1).show
 
+class Box(T)
+  def put(x : T)
+  end
+end
+
+class IB < Box(Int32)
+end
+
+class BI(T)
+  def initialize(x : T)
+  end
+end
+
+class IC < BI(Int32)
+end
+
+abstract class AB(T)
+  def initialize(x : T)
+  end
+end
+
+class ID < AB(String)
+end
+
+puts({{ [IB, IC, ID].map { |t| [t.class.methods.map(&.name), t.class.has_method?(:new), t.has_method?(:initialize), t.has_method?(:new), t.class.methods.map(&.visibility)] }.stringify }})
+puts({{ [IB, IC, ID].map { |t| t.class.all_methods.map(&.name).first }.stringify }})
+
 enum E
   A
   B

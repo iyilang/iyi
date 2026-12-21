@@ -2782,11 +2782,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      next if true\n' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "the new a written initialize makes is not listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        next if top_site && (@program.generated_initialize?(method) || @program.argless_new?(method))' \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' \
     '        next if top_site && (@program.generated_initialize?(method) || @program.generated_new?(method))' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "the new a subclass of a generic instance inherits is listed at a top-level site" "$REPO/src/compiler/semantic/new.iyi" \
+    $'    program.record_generated_new(made)\n    program.record_typing_new(made)\n' \
+    $'    program.record_generated_new(made)\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "has_method? misses the new a written initialize makes" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '(type.program.generated_initialize?(held) || type.program.argless_new?(held))' \
+    '(type.program.generated_initialize?(held) || type.program.typing_new?(held))' \
     '(type.program.generated_initialize?(held) || type.program.generated_new?(held))' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "initialize reads protected at a top-level site" "$REPO/src/compiler/macros/methods.iyi" \

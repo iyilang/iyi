@@ -767,7 +767,16 @@ check_lib_types_diverge() {
   # Compare the lib fun pin after a successful mutant build.
   local probe="$WORK/mut_lib_port$EXE"
   "$IYI" build -o "$(native_path "$probe")" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { echo "INVALID MUTANT: declaration driver did not build"; cat "$WORK/mut_build.log"; return 0; }
-  "$probe" --lib-types "$REPO_NATIVE/bench/fixtures/semdecl_lib_types.iyi" > "$WORK/mut_lt_all.txt" 2>/dev/null || { echo "INVALID MUTANT: declaration driver failed"; return 0; }
+  # A generic type left uninstantiated is a bare `Pointer` the prelude's own `@buffer : Pointer(T)` cannot be (the guess pass's
+  # check_cant_use_types): the mutant driver refuses with that sentence and that is a catch.
+  "$probe" --lib-types "$REPO_NATIVE/bench/fixtures/semdecl_lib_types.iyi" > "$WORK/mut_lt_all.txt" 2> "$WORK/mut_lt.err" || {
+    if grep -q "can't use Pointer as the type of instance variable '@buffer' of Array" "$WORK/mut_lt.err"; then
+      echo "decisive: semdecl_lib_types.iyi: the mutant driver refuses the prelude: $(head -n 1 "$WORK/mut_lt.err")"
+      return 1
+    fi
+    echo "INVALID MUTANT: declaration driver failed"
+    return 0
+  }
   awk '/^lib LibTypes\./' "$WORK/mut_lt_all.txt" > "$WORK/mut_lt.txt"
   cmp -s "$WORK/mut_lt.txt" "$lib_types_expected" || return 1
   return 0

@@ -1537,10 +1537,34 @@ mutate_compiler_source "an instance variable assigned in a type body's block is 
 
 # A class variable assigned in a block of a type body is no initializer (hosted ClassVarsInitializerVisitor reaches
 # statements, calls and macros, not blocks).
+# The nesting test is read twice (initializer_here?, which keeps the value of a variable's declaration, and the test that
+# marks the variable as directly assigned): the proof takes both away.
 mutate_compiler_source "a class variable assigned in a block of a type body is its initializer" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)' \
-  '    if @outside_def && !@og.class_direct.includes?(target.name)' \
+  '  def initializer_here? : Bool
+    @outside_def && @initializer_nest == 0
+  end
+
+  # Hosted type_guess_visitor.cr:296-307 records only guesses for class
+  # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
+  def assign_class_var(target : ClassVar, value : ASTNode) : Nil
+    return nil if @og.owner.class_vars[target.name]?
+    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)' \
+  '  def initializer_here? : Bool
+    @outside_def
+  end
+
+  # Hosted type_guess_visitor.cr:296-307 records only guesses for class
+  # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
+  def assign_class_var(target : ClassVar, value : ASTNode) : Nil
+    return nil if @og.owner.class_vars[target.name]?
+    if @outside_def && !@og.class_direct.includes?(target.name)' \
   -- check_dynamic_declarations
 
 # Hosted guess_type(Var) and the literals around it (instance_vars.iyi hosted_guess_nil?).

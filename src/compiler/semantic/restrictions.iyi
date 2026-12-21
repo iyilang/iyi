@@ -426,15 +426,24 @@ pub class ArgRestriction
         # A size written as a free variable the match bound to a number (`StaticArray(U, M)`).
         size_node = generic_node.type_vars[1]
         if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
+          size : Int64? = nil
           if number = bound[size_node.as(Path).names[0]]?
-            if number.is_a?(NumberValueType)
-              element = ArgRestriction.lookup_free(ts, scope, generic_node.type_vars[0], owner, bound, self_type)
-              return element if element.is_a?(LookupError)
-              unless TypeLookup.new(ts.instances).can_be_stored?(element.as(Type))
-                return LookupError.new("can't use #{element.as(Type).full_name} as a generic type argument yet, use a more specific type")
-              end
-              return ts.static_array_of(TypeQueries.virtual_type(element.as(Type)), number.as(NumberValueType).value)
+            size = number.as(NumberValueType).value if number.is_a?(NumberValueType)
+          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]
+            # StaticArray's own N, written beside a free variable the match bound (`map(&block : T -> U) : StaticArray(U, N)
+            # forall U`): the size of the instance the def runs on (static_array_in, which has no free variables).
+            receiver = ArgRestriction.defining_instance(scope, owner) || owner
+            if receiver.is_a?(StaticArrayInstanceType) && receiver.as(StaticArrayInstanceType).generic_type.object_id == base_type.object_id
+              size = receiver.as(StaticArrayInstanceType).size_int
             end
+          end
+          if found_size = size
+            element = ArgRestriction.lookup_free(ts, scope, generic_node.type_vars[0], owner, bound, self_type)
+            return element if element.is_a?(LookupError)
+            unless TypeLookup.new(ts.instances).can_be_stored?(element.as(Type))
+              return LookupError.new("can't use #{element.as(Type).full_name} as a generic type argument yet, use a more specific type")
+            end
+            return ts.static_array_of(TypeQueries.virtual_type(element.as(Type)), found_size)
           end
         end
       end

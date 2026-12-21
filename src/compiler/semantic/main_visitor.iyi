@@ -4679,6 +4679,12 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
+    # Inside StaticArray(T, N)'s methods `N` is the instance's own size, also written beside a free variable
+    # (`StaticArray(U, N).new` in `map`): hosted type_lookup.cr lookup_type_var answers the instance's NumberLiteral.
+    if inherited_body_instance(@scope).nil? && (own = receiver_instance(@scope)) && own.is_a?(StaticArrayInstanceType)
+      vars = own.as(StaticArrayInstanceType).generic_type.as(GenericClassType).type_vars
+      return own.as(StaticArrayInstanceType).size_int if vars.size == 2 && name == vars[1]
+    end
     nil
   end
 

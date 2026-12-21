@@ -3866,6 +3866,11 @@ pub class SemanticProgram < NonGenericModuleType
   # The class-variable values (object_id) a later value of the same name replaced, each with the value that replaced
   # it: hosted never types them, and keeps the last value of the name as the class variable's initializer.
   getter replaced_initializers : Hash(UInt64, ASTNode) = Hash(UInt64, ASTNode).new
+  # The values (object_id) of the class-variable assignments in a class body that hosted's initializer pass reaches, and
+  # the last such value of each class variable (owner full name, space, name). The others (one in a branch, a block, a loop
+  # or a value) are no initializer: they run as plain stores when the body runs.
+  getter class_var_initializer_values : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+  getter class_var_last_initializer : Hash(String, ASTNode) = Hash(String, ASTNode).new
   # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
   # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
   getter uninferable_class_vars : Set(String) = Set(String).new

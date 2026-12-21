@@ -550,10 +550,10 @@ class GuessVisitor < Visitor
     false
   end
 
-  # A class body's assignment inside a branch, block or value still runs when the body does, so the last one is the value
-  # the variable starts with (as hosted runs the body); only one the initializer pass reaches counts as its initializer.
+  # Only an assignment hosted's initializer pass reaches is the variable's initializer (the last one); one in a branch, a
+  # block or a value runs as a plain store when the body runs (lower.iyi, class_var_initializer_values).
   def initializer_here? : Bool
-    @outside_def
+    @outside_def && @initializer_nest == 0
   end
 
   # Hosted type_guess_visitor.cr:296-307 records only guesses for class

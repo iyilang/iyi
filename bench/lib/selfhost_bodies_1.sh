@@ -785,9 +785,15 @@ body_prove prove_mutation "a cast no filtering of the object by its target allow
 body_prove prove_mutation "a cast of a local a loop assigns is not judged with the type before the loop's assignments" "$MAIN_VISITOR" \
   "    message = nil if message && loop_assigned_object?(node)" \
   "    nil" -- dead_untyped_literals_at_expected bodies_cast_loop_widened || status=1
-body_prove prove_mutation "a class variable assigned in a branch or block of a body keeps the last value it ran with" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  $'  def initializer_here? : Bool\n    @outside_def\n  end' \
-  $'  def initializer_here? : Bool\n    @outside_def && @initializer_nest == 0\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nested_runs || status=1
+body_prove prove_mutation "an assignment in a branch or block of a body is no initializer: the class variable starts with the last direct one" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'  def initializer_here? : Bool\n    @outside_def && @initializer_nest == 0\n  end' \
+  $'  def initializer_here? : Bool\n    @outside_def\n  end' -- dead_untyped_literals_at_expected bodies_cvar_body_order || status=1
+body_prove prove_mutation "an assignment in a branch or block of a body is a store that runs where the body runs it, not its variable's initializer again" "$REPO/src/compiler/lower/lower.iyi" \
+  "    if in_class_body?(low) && low.analysed.program.class_var_initializer_values.has_key?(node.as(Assign).value.object_id)" \
+  "    if in_class_body?(low)" -- dead_untyped_literals_at_expected bodies_cvar_nested_runs || status=1
+body_prove prove_mutation "a class variable declared with a type and assigned by a later statement of the body takes that value as its initializer" "$MAIN_VISITOR" \
+  '          kept = @program.class_var_last_initializer["#{mod_type.full_name} #{cvar_node.name}"]? if kept.nil?' \
+  '          nil' -- dead_untyped_literals_at_expected bodies_cvar_body_order || status=1
 body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
   "      @inert_depth = owner.inert_depth" \
   "      nil" -- dead_refusal_at_expected || status=1

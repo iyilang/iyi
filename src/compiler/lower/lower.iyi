@@ -661,7 +661,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
   end
   if node.is_a?(Assign) && node.as(Assign).target.is_a?(ClassVar)
-    if in_class_body?(low)
+    if in_class_body?(low) && low.analysed.program.class_var_initializer_values.has_key?(node.as(Assign).value.object_id)
       codegen_class_var_assign(low, node.as(Assign))
     else
       codegen_class_var_store(low, node.as(Assign))

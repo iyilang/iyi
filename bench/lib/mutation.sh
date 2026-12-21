@@ -33,7 +33,11 @@
 #
 # The check runs as a background job in its own process group. The file is
 # restored, and the copy aside removed, through traps on EXIT, INT and TERM,
-# so an interrupt never leaves a mutated source behind. The traps that were
+# so an interrupt never leaves a mutated source behind. The copy aside, the
+# mutated text and the restored text are written with read and write alone and
+# read back before the proof goes on (mutation_copy): a copy that lost data
+# without an error would leave every proof after it a source with a hole, and
+# does not go unseen. The traps that were
 # set before the call (for example a WORK cleanup) are put back afterwards.
 #
 # The check is a command or a shell function. It must return 1 only when
@@ -45,6 +49,7 @@ _PM_FILE=""
 _PM_BACKUP=""
 _PM_CHILD=""
 _PM_MONITOR=0
+_PM_RESTORE_FAILED=0
 _PM_SAVED_EXIT=""
 _PM_SAVED_INT=""
 _PM_SAVED_TERM=""
@@ -60,8 +65,12 @@ _prove_mutation_restore() {
     _PM_CHILD=""
   fi
   if [ -n "$_PM_BACKUP" ] && [ -f "$_PM_BACKUP" ]; then
-    cp "$_PM_BACKUP" "$_PM_FILE"
-    rm -f "$_PM_BACKUP"
+    if mutation_copy "$_PM_BACKUP" "$_PM_FILE"; then
+      rm -f "$_PM_BACKUP"
+    else
+      echo "prove_mutation: $_PM_FILE could not be put back as it was; the original is in $_PM_BACKUP" >&2
+      _PM_RESTORE_FAILED=1
+    fi
   fi
   _PM_BACKUP=""
 }
@@ -69,6 +78,10 @@ _prove_mutation_restore() {
 _prove_mutation_disarm() {
   [ "$_PM_ARMED" -eq 1 ] || return 0
   _prove_mutation_restore
+  if [ "$_PM_RESTORE_FAILED" -eq 1 ]; then
+    echo "prove_mutation: a mutated source may be left in the checkout: stopping" >&2
+    exit 2
+  fi
   trap - EXIT INT TERM
   [ -n "$_PM_SAVED_EXIT" ] && eval "$_PM_SAVED_EXIT"
   [ -n "$_PM_SAVED_INT" ] && eval "$_PM_SAVED_INT"
@@ -113,6 +126,55 @@ mutation_leaves() {
   fi
 }
 
+# mutation_copy <src> <dst>: <dst> holds <src>'s bytes, read back before it returns 0 (1 after three tries). The bytes
+# go through read and write, never through cp: a darwin runner (2026-12-20, bodies_1b) was left a source whose tail
+# from a 16 KiB boundary on was zeros, with no error from the cp that restored it, and every proof after it was
+# invalid. Read back, a copy that lost data is made again, or stops the gate where it happened.
+mutation_copy() {
+  local src="$1" dst="$2" try=0
+  while [ "$try" -lt 3 ]; do
+    if cat "$src" > "$dst" && cmp -s "$src" "$dst"; then return 0; fi
+    try=$((try + 1))
+    sleep 1
+  done
+  return 1
+}
+
+# mutation_with_line <file> <old> <new> <command...>: runs <command> with <file> as it is but for its lines that are
+# exactly <old>, which read <new>; <file> is put back as it was found, and the status is the command's (2 when the
+# edit or the putting back could not be made, or no line is <old>). For a check that switches one rule off in the
+# mutated copy of the file before it builds: called in a clean baseline it leaves the file as it was found as well.
+# The edit is perl's, on bytes and with no pattern: awk's -v reads backslash escapes in <old>, and darwin's awk
+# keeps no NUL.
+mutation_with_line() {
+  local file="$1" old="$2" new="$3" keep edited rc=0 edit_rc=0
+  shift 3
+  keep="$(mktemp)" || return 2
+  edited="$(mktemp)" || { rm -f "$keep"; return 2; }
+  mutation_copy "$file" "$keep" || { rm -f "$keep" "$edited"; return 2; }
+  MUT_OLD="$old" MUT_NEW="$new" perl -e '
+    local $/; binmode STDIN; binmode STDOUT;
+    my @lines = split(/\n/, <STDIN>, -1); my $n = 0;
+    for (@lines) { if ($_ eq $ENV{MUT_OLD}) { $_ = $ENV{MUT_NEW}; $n++ } }
+    exit 4 if $n == 0;
+    print join("\n", @lines);
+  ' < "$keep" > "$edited" || edit_rc=$?
+  if [ "$edit_rc" -ne 0 ]; then
+    rm -f "$keep" "$edited"
+    echo "mutation_with_line: no line of $file is exactly: $old" >&2
+    return 2
+  fi
+  if ! mutation_copy "$edited" "$file"; then
+    mutation_copy "$keep" "$file"
+    rm -f "$keep" "$edited"
+    return 2
+  fi
+  "$@" || rc=$?
+  mutation_copy "$keep" "$file" || rc=2
+  rm -f "$keep" "$edited"
+  return "$rc"
+}
+
 # _prove_mutation_run <all|first> <label> <file> <old> <new> -- <check...>
 _prove_mutation_run() {
   local mode="$1" label="$2" file="$3" old="$4" new="$5"
@@ -147,10 +209,14 @@ _prove_mutation_run() {
   # parser, per mutation; the darwin gates never finished.
   local patched backup log rc=0 monitor_was_on=0 edit_rc=0 started
   patched="$(mktemp)"
-  MUT_OLD="$old" MUT_NEW="$new" MUT_MODE="$mode" perl -e '
+  backup="$(mktemp)"
+  # The copy aside is perl's too, the bytes it read: the file it is the copy of is the one the patch was made from.
+  MUT_OLD="$old" MUT_NEW="$new" MUT_MODE="$mode" MUT_BACKUP="$backup" perl -e '
     local $/; binmode STDIN; binmode STDOUT;
     my $s = <STDIN>; my $old = $ENV{MUT_OLD}; my $new = $ENV{MUT_NEW};
     exit 4 if length($old) == 0 || index($s, $old) < 0;
+    open(my $aside, ">:raw", $ENV{MUT_BACKUP}) or exit 6;
+    print $aside $s; close($aside) or exit 6;
     my ($out, $pos, $i) = ("", 0, 0);
     while (($i = index($s, $old, $pos)) >= 0) {
       $out .= substr($s, $pos, $i - $pos) . $new;
@@ -160,30 +226,37 @@ _prove_mutation_run() {
     print $out . substr($s, $pos);
   ' < "$file" > "$patched" || edit_rc=$?
   if [ "$edit_rc" -eq 4 ]; then
-    rm -f "$patched"
+    rm -f "$patched" "$backup"
     echo "PATCH CHANGED NOTHING: this proves nothing ($label: text not found in $file)"
     exit 3
   fi
   if [ "$edit_rc" -ne 0 ]; then
-    rm -f "$patched"
+    rm -f "$patched" "$backup"
     echo "prove_mutation: the edit of $file could not be made ($label: perl exit $edit_rc)" >&2
     exit 2
   fi
   if cmp -s "$file" "$patched"; then
-    rm -f "$patched"
+    rm -f "$patched" "$backup"
     echo "PATCH CHANGED NOTHING: this proves nothing ($label: replacement left $file unchanged)"
     exit 3
   fi
-
-  backup="$(mktemp)"
-  cp "$file" "$backup"
+  if ! cmp -s "$file" "$backup"; then
+    rm -f "$patched" "$backup"
+    echo "prove_mutation: $file is not what was read from it, so it cannot be put back ($label)" >&2
+    exit 2
+  fi
   log="$(mktemp)"
 
   case $- in *m*) monitor_was_on=1 ;; esac
   set -m
   _PM_MONITOR=1
   _prove_mutation_arm "$file" "$backup"
-  cat "$patched" > "$file"
+  if ! mutation_copy "$patched" "$file"; then
+    rm -f "$patched" "$log"
+    echo "prove_mutation: the mutated text could not be written to $file ($label)" >&2
+    _prove_mutation_disarm
+    exit 2
+  fi
   rm -f "$patched"
 
   started=$SECONDS

@@ -1,0 +1,11 @@
+# An alias of a generic instance is the instance, which is no namespace: hosted refuses a declaration under it, as
+# it refused a type declared under a constant (the port's alias value keeps the generic alone, which a prefix took).
+class Real(T)
+end
+
+alias Cont = Real(Int32)
+
+class Cont::X
+end
+
+puts 1

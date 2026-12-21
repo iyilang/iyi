@@ -1,0 +1,6 @@
+# A variable that is only ever assigned nil says nothing about its type.
+class Point
+  def initialize
+    @x = nil
+  end
+end

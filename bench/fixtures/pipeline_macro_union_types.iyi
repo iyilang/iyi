@@ -1,0 +1,141 @@
+# Hosted TypeNode#union_types (macros/methods.cr:2409-2410, 2739-2747): the members of a union as type nodes, and the
+# type itself in an array for any other type. Each member is a node of its own type, so `<`, `<=`, `nilable?`,
+# `union?`, `==` and `size` ask it; `select` and `reject` (methods.cr:3577-3584, 3893-3905) keep the members whose block
+# is truthy or not. The port refused `union_types` by name (std_json's `read_union`, corpus 2072).
+module Mo
+end
+
+class A
+  include Mo
+end
+
+class B < A
+end
+
+class C
+end
+
+struct S
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def members(x : Array(T)) : String forall T
+  {{ T.union_types.stringify }}
+end
+
+def counts(x : Array(T)) : String forall T
+  {{ T.union_types.size.stringify + " " + T.union?.stringify + " " + T.nilable?.stringify }}
+end
+
+def kinds(x : Array(T)) : String forall T
+  {{ T.union_types.map { |m| (m < Number).stringify + (m <= Reference).stringify + m.nilable?.stringify + m.union?.stringify }.join(",") }}
+end
+
+def without_nil(x : Array(T)) : String forall T
+  {{ T.union_types.reject { |m| m == Nil }.stringify }}
+end
+
+def numbers(x : Array(T)) : String forall T
+  {{ T.union_types.select { |m| m < Number }.stringify }}
+end
+
+def order(x : Array(T)) : String forall T
+  {{ T.union_types.first.stringify + " " + T.union_types.last.stringify + " " + (T.union_types[0] == T).stringify }}
+end
+
+def tuples(x : Array(T)) : String forall T
+  {{ T.union_types.map { |m| m.size }.join(",") }}
+end
+
+puts members([] of Int32)
+puts members([] of Int32 | String)
+puts members([] of Int32?)
+puts members([] of String | Nil | Int32)
+puts members([] of A | C | Nil)
+puts members([] of A)
+puts members([] of B | A)
+puts members([] of S | C)
+puts members([] of Array(Int32) | Hash(String, Int32?))
+puts members([] of Tuple(Int32, String) | Nil)
+puts members([] of Box(Int32) | Box(String))
+puts members([] of Int32 | Float64 | Int64 | Nil)
+puts counts([] of Int32)
+puts counts([] of Int32 | String)
+puts counts([] of Int32?)
+puts counts([] of Nil)
+puts counts([] of A | Mo)
+puts kinds([] of Int32 | String)
+puts kinds([] of Int32? | Float64)
+puts kinds([] of A | C | Nil)
+puts kinds([] of S | Int32)
+puts without_nil([] of Int32?)
+puts without_nil([] of Int32 | String | Nil)
+puts without_nil([] of Nil)
+puts without_nil([] of String)
+puts numbers([] of Int32 | String | Float64)
+puts numbers([] of String | Nil)
+puts order([] of Int32 | String)
+puts order([] of Bool)
+puts tuples([] of Tuple(Int32, String) | Tuple(Int32))
+
+class Hold(T)
+  def initialize
+    @items = [] of T
+  end
+
+  def kinds : String
+    {{ T.union_types.map { |m| m.nilable?.stringify }.join(",") }}
+  end
+end
+
+puts Hold(Int32?).new.kinds
+puts Hold(String | Int32).new.kinds
+
+# A typeof's locals are its own (hosted visit(TypeOf) keeps the locals before it and restores them): the same name
+# declared in two typeofs is no redeclaration.
+def twice(x : T) : String forall T
+  first = typeof(begin
+    member = uninitialized T
+    member.is_a?(Int32) ? member : 0
+  end)
+  second = typeof(begin
+    member = uninitialized T
+    member.is_a?(String) ? member : ""
+  end)
+  "#{first} #{second}"
+end
+
+puts twice(1)
+puts twice("s")
+
+macro tdump(declaration)
+  def self.tdump : String
+    r = ""
+    {% for field in declaration[:fields] %}
+      r = r + {{ field[:name] }} + "=" + {{ field[:type].union_types.stringify }} + ";"
+    {% end %}
+    r
+  end
+end
+
+struct P
+  @a : Int32 | String
+  @b : Int32?
+  @c : Array(Int32) | A | Nil
+  @d : String
+  @e : (Int32 | String) | Float64
+  @f : Array(Int32)?
+  @g : Box(Int32)?
+  @h : C?
+
+  def initialize(@a : Int32 | String, @b : Int32?, @c : Array(Int32) | A | Nil, @d : String, @e : (Int32 | String) | Float64, @f : Array(Int32)?, @g : Box(Int32)?, @h : C?)
+  end
+
+  derive tdump
+end
+
+puts P.tdump

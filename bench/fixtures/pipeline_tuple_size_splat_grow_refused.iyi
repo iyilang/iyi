@@ -1,0 +1,7 @@
+# A def whose splat grows with each call (the program that ran for minutes before the port counted the elements): hosted
+# refuses it at the 301st argument, in a second.
+def f(*a)
+  f(*a, 1)
+end
+
+f

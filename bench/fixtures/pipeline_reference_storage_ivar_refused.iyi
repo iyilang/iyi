@@ -1,0 +1,12 @@
+# A variable's declared type is resolved when it is declared, and hosted refuses a `ReferenceStorage` of an integer there (unlike
+# a def's restriction, which is only compared with an argument).
+@[Unsafe("the storage is declared only to be refused")]
+module pipeline_reference_storage_ivar_refused
+
+import std/reference_storage::{ReferenceStorage}
+
+class Holder
+  @store : ReferenceStorage(Int32)?
+end
+
+puts "built"

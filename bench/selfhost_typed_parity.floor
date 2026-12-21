@@ -215,14 +215,17 @@ src/compiler/semantic/default_arguments.iyi 25
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 79
-src/compiler/semantic/instance_vars.iyi 185
+# merged tree: oracle 169, matched 157 (t16-nilable-ivar alone: oracle 169, matched 158). Record by record the oracle differs by ImportDecl -1,
+# UsingDecl -1 (the merge joined two import lines), Call +1 (matched) and TypeDeclaration +1: t15's `@args_plain : Set(String)`, a bare
+# `@x : T` the oracle types Nil and no head matches (the standing gap of this file, 11 -> 12). No typing the port had was lost.
+src/compiler/semantic/instance_vars.iyi 157
 src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 35
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
-src/compiler/semantic/main_visitor.iyi 1058
+src/compiler/semantic/main_visitor.iyi 1050
 src/compiler/semantic/match.iyi 100
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 46
@@ -230,11 +233,11 @@ src/compiler/semantic/new.iyi 37
 src/compiler/semantic/normalizer.iyi 96
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 82
-src/compiler/semantic/share.iyi 73
+src/compiler/semantic/share.iyi 71
 src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 295
-src/compiler/semantic/top_level.iyi 1187
+src/compiler/semantic/top_level.iyi 1186
 src/compiler/semantic/type_node_host.iyi 28
 src/compiler/semantic/type_nodes.iyi 49
 src/compiler/semantic/typed.iyi 198

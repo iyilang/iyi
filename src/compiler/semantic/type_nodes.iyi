@@ -20,7 +20,7 @@ module compiler/semantic/type_nodes
 
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NamedArgument, NilableCast, NumberLiteral, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/top_level::{GenericClassType, GenericModuleType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{bare_generic_trait?, GenericClassType, GenericModuleType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
@@ -347,7 +347,7 @@ pub def visit_union(visitor : TypeNodeHost, node : Union) : Bool
       return false
     end
     stored = t.as(Type)
-    unless lookup.can_be_stored?(stored)
+    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))
       return visitor.refuse(node, "can't use #{lookup.shown(stored)} in unions yet, use a more specific type")
     end
     types << TypeQueries.virtual_type(stored)

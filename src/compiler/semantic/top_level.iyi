@@ -6055,6 +6055,7 @@ pub class SemanticProgram < NonGenericModuleType
       # `Rec | Nil` is `(Array(Rec) | Int32 | Nil)`. Only an alias being resolved now stays itself.
       types = u.types.map do |t|
         member = lookup_type_node(t, current_type)
+        raise("can't use #{member.full_name} in unions yet, use a more specific type") if t.is_a?(Path) && bare_generic_trait?(member)
         if hook = @merge_hook
           hook.virtual_of(recursive_alias_now?(member) ? member : remove_alias(member))
         else
@@ -6188,6 +6189,7 @@ pub class SemanticProgram < NonGenericModuleType
       u.types.each do |subnode|
         t = lookup_type_node?(subnode, current_type)
         return nil if t.nil?
+        raise("can't use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)
         if hook = @merge_hook
           plain = recursive_alias_now?(t) ? t : remove_alias?(t)
           return nil if plain.nil?
@@ -11712,6 +11714,13 @@ end
 # module rule, SPEC II.6).
 pub def hosted_module?(type : ModuleType) : Bool
   type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
+end
+
+# A trait with associated types or type parameters, named without arguments (`Enumerable`, `type Elem`): hosted's
+# GenericTraitType is a generic module, which can be stored in no union and is no variable's type (GenericModuleType#
+# can_be_stored? is false).
+pub def bare_generic_trait?(type : Type) : Bool
+  type.is_a?(GenericTraitType) || (type.is_a?(TraitType) && !type.as(TraitType).assoc_types.empty?)
 end
 
 # The enum a symbol literal is cast to where *target* is wanted (hosted check_automatic_cast / downcast_distinct: a symbol is

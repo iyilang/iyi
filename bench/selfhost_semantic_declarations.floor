@@ -136,7 +136,7 @@ src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 30
 src/compiler/macros/engine.iyi 54
 # t17 batch: t16-batch 127 (the same one declaration disagrees with the oracle); t17-macro-gaps +2 = 129; t17-file-names deleted the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation) = -9: 120, measured 120 of 121
-src/compiler/macros/interpreter.iyi 120
+src/compiler/macros/interpreter.iyi 121
 src/compiler/macros/macro_parser.iyi 26
 # file shrank: the file holds 42 declarations and every one agrees; this row was 43 while the file held more
 src/compiler/macros/methods.iyi 60
@@ -218,7 +218,7 @@ src/compiler/semantic/definition_typing.iyi 36
 src/compiler/semantic/exhaustiveness.iyi 92
 # file shrank: the file holds 40 declarations and every one agrees; this row was 41 while the file held more
 src/compiler/semantic/inline_macros.iyi 46
-src/compiler/semantic/instance_vars.iyi 217
+src/compiler/semantic/instance_vars.iyi 219
 src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
@@ -230,8 +230,9 @@ src/compiler/semantic/main_visitor.iyi 970
 src/compiler/semantic/match.iyi 83
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more
 src/compiler/semantic/math_interpreter.iyi 74
-src/compiler/semantic/method_lookup.iyi 34
-src/compiler/semantic/new.iyi 20
+src/compiler/semantic/method_lookup.iyi 36
+# file shrank: the file holds 18 declarations and every one agrees; this row was 20 while the file held more
+src/compiler/semantic/new.iyi 18
 src/compiler/semantic/normalizer.iyi 79
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 65

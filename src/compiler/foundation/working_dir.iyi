@@ -1,6 +1,7 @@
 module compiler/foundation/working_dir
 
 import std/file
+import std/dir::{Dir}
 
 # The working directory as the hosted compiler reads it, Crystal's Dir.current (crystal/system/unix/dir.cr): PWD when
 # it is absolute and is the same file as `.`, spelled as PWD spells it (a directory reached through a symbolic link
@@ -102,6 +103,22 @@ pub class HostNames
       return File.dirname(host)
     end
     nil
+  end
+
+  # *path* with its last component in the case the file system holds it: hosted names the entry so (Windows only, where a
+  # name of another case opens the file).
+  def self.disk_case(path : String) : String
+    directory = File.dirname(path)
+    base = File.basename(path)
+    return path unless Dir.exists?(directory)
+    folded = base.downcase
+    Dir.children(directory).each do |child|
+      return path if child == base
+    end
+    Dir.children(directory).each do |child|
+      return File.join(directory, child) if child.downcase == folded
+    end
+    path
   end
 
   # The name hosted gives the file *internal* that an `import` found as *raw* (the search root as written, joined to the

@@ -31,9 +31,9 @@ pub class IyiPath
   {% end %}
 
   property entries : Array(String)
-  # Each of *entries* as it was written (`./lib` where the entry is `lib`): hosted names a file an `import` finds under a
-  # root by the root as written, so the front end's cleaned spelling is not the name.
-  getter written_entries : Array(String)
+  # The search roots as written, separators aside (`.\lib` is `./lib`), by the index of *entries*, which cleans each
+  # (`./` taken off, empty roots dropped). Hosted names an imported file with the root as written (import_roots).
+  @written_entries : Array(String) = [] of String
 
   def initialize(entries : Array(String)? = nil, origin : String? = nil, config_path : String? = nil)
     @entries = [] of String
@@ -53,6 +53,7 @@ pub class IyiPath
 
     if base = origin
       expanded = [] of String
+      written = [] of String
       @entries.each do |part|
         normalized = part
         {% if flag?(:win32) %}
@@ -60,28 +61,37 @@ pub class IyiPath
         {% end %}
         if normalized == "$ORIGIN"
           expanded << Loader.clean_path(base)
+          written << expanded.last
         elsif normalized.starts_with?("$ORIGIN/")
           expanded << Loader.clean_path(Loader.join(base, normalized[8, normalized.size - 8]))
+          written << expanded.last
         else
           cleaned = Loader.clean_path(normalized)
-          expanded << cleaned unless cleaned.empty?
+          next if cleaned.empty?
+          expanded << cleaned
+          written << normalized
         end
       end
       @entries = expanded
+      @written_entries = written
     elsif entries.nil?
       cleaned = [] of String
       written = [] of String
       @entries.each do |part|
         path = Loader.clean_path(part)
-        unless path.empty?
-          cleaned << path
+        next if path.empty?
+        cleaned << path
+        {% if flag?(:win32) %}
+          written << Loader.windows_separators(part)
+        {% else %}
           written << part
-        end
+        {% end %}
       end
       @entries = cleaned
       @written_entries = written
+    else
+      @written_entries = @entries.dup
     end
-    @written_entries = @entries.dup if @written_entries.empty?
   end
 
   # Determines the project root from an entry file header if it names one:
@@ -174,6 +184,31 @@ pub class IyiPath
   # names to hosted when they are written with different roots: `import lib/pkg/z` through the entry's directory and
   # `import pkg/z` through IYI_PATH=lib.
   def import_raw(mod_path : String, relative_to : String?, header_root : String?, abs_dir : String?, found : String) : String?
+    roots = import_roots(relative_to, header_root, abs_dir)
+    roots.each do |root|
+      [".iyi", ".cr"].each do |ext|
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
+      end
+    end
+    nil
+  end
+
+  # The name hosted gives the file an `import` of *mod_path* finds, by hosted's own search: the entry's directory, the
+  # entry's header root (*header_root*), then each search root as written, the `.iyi` of a root before its `.cr`, the
+  # first file that exists (program.cr iyi_import_candidates). `find` searches with the header root of the first module
+  # that has one, so the file it answers may be another's; the name is this search's.
+  def host_import_name(mod_path : String, relative_to : String?, header_root : String?, abs_dir : String?) : String?
+    import_roots(relative_to, header_root, abs_dir).each do |root|
+      [".iyi", ".cr"].each do |ext|
+        candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if File.exists?(candidate) && !Dir.exists?(candidate)
+      end
+    end
+    nil
+  end
+
+  # The roots an `import` searches, each as the path to test and the name hosted gives a file under it.
+  private def import_roots(relative_to : String?, header_root : String?, abs_dir : String?) : Array(Tuple(String, String))
     roots = [] of Tuple(String, String)
     if rel = relative_to
       roots << {rel, Loader.collapse(Loader.absolute(rel, abs_dir))}
@@ -182,12 +217,7 @@ pub class IyiPath
       roots << {hr, Loader.collapse(Loader.absolute(hr, abs_dir))}
     end
     @entries.each_with_index { |entry, index| roots << {entry, @written_entries[index]} }
-    roots.each do |root|
-      [".iyi", ".cr"].each do |ext|
-        return Loader.file_join(root[1], "#{mod_path}#{ext}") if Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}")) == found
-      end
-    end
-    nil
+    roots
   end
 
   # Every file a `require` of *mod_path* loads, in the order hosted loads them (IyiPath#find, iyi_path.cr), or nil when it
@@ -358,6 +388,10 @@ pub class Loader
   # one expands to what the macro writes, and a `require` there loads its file (resolve_file).
   property macros : Hash(String, Array(Macro))
 
+  # The header root of the entry file alone: hosted takes `iyi_header_root` from the entry's `module` header, where
+  # @header_root is the first file loaded with one. Only the name hosted gives an imported file reads it (HostNames).
+  property entry_header_root : String?
+
   def initialize(@iyi_path : IyiPath = IyiPath.new)
     @macros = Hash(String, Array(Macro)).new
     @modules = Hash(String, ModuleInfo).new
@@ -386,6 +420,7 @@ pub class Loader
     @first_raw = Hash(String, String).new
     @working_dir = hosted_working_dir
     @header_root = nil
+    @entry_header_root = nil
     HostNames.clear(@working_dir)
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
@@ -603,9 +638,18 @@ pub class Loader
     if @header_root.nil?
       @header_root = IyiPath.header_root_of(clean_fn, source, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
     end
-    # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's.
+    @entry_header_root = IyiPath.header_root_of(clean_fn, source, File.expand_path(clean_fn, @working_dir || hosted_current_dir)) if importing_file.nil? && by_import
+    # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's, with the
+    # last component of the entry in the case the file system holds it (Windows only: elsewhere a name of another case is
+    # another file).
     if import_name = found_as
       HostNames.record(clean_fn, HostNames.native(import_name))
+    elsif importing_file.nil? && by_import
+      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
+      {% if flag?(:win32) %}
+        named = HostNames.disk_case(named)
+      {% end %}
+      HostNames.record(clean_fn, named)
     else
       HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
     end
@@ -661,10 +705,13 @@ pub class Loader
       # file's, whichever file writes it (hosted Program#iyi_import_root), as the declarations pass reads it.
       found : Array(String)? = nil
       import_raw : String? = nil
+      host_raw : String? = nil
       if entry.is_import
         if one = @iyi_path.find(mod_path, @project_root, @header_root, false)
           found = [one]
           import_raw = @iyi_path.import_raw(mod_path, @project_root, @header_root, @working_dir, one)
+          # Hosted takes the header root from the entry's header alone: the name it gives the file is that search's.
+          host_raw = @iyi_path.host_import_name(mod_path, @project_root, @entry_header_root, @working_dir) || import_raw
         end
       else
         found = @iyi_path.find_all(mod_path, relative_dir, @header_root)
@@ -698,7 +745,7 @@ pub class Loader
           loads[mod_path] = list
           body_loads[mod_path] = true if entry.in_body
         end
-        resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (import_raw || written) : nil)
+        resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)
       end
       required[mod_path] = named unless entry.is_import || required.has_key?(mod_path)
     end

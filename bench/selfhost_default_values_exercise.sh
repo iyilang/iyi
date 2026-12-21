@@ -360,6 +360,13 @@ if [ "$HOST_OS" = windows ]; then
   names_case backslash "$names_path" "$(cygpath -w "$names_main")"
   names_case relative_backslash "$names_path" 'magic_names\main.iyi'
   names_case dot_backslash "$names_path" '.\magic_names\main.iyi'
+  names_case dot_backslash_root "$REPO_NATIVE/src;.\\magic_names\\lib" 'magic_names/main.iyi'
+  # The entry's last component has the case the file system holds.
+  names_case case_entry "$names_path" 'magic_names/MAIN.iyi'
+  if ! grep -F 'magic_names\main.iyi' "$WORK/names.case_entry.hosted" > /dev/null; then
+    echo "file names: hosted does not name the entry with the case the file system holds"
+    exit 1
+  fi
 else
   # `.//` is `./` and a slash more; a separator written twice is one.
   names_case slash_root "$REPO_NATIVE/src${names_sep}.//magic_names/lib" 'magic_names/main.iyi'
@@ -379,6 +386,40 @@ if ! grep -F "$names_dot_want" "$WORK/names.dot_root.hosted" > /dev/null; then
   exit 1
 fi
 names_case relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/main.iyi'
+# A second import found under one relative root is named as the first (hosted takes the header root from the entry's header
+# alone); a file both required by a relative path and imported through an absolute root is one file.
+names_case dot_dir_root "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib/" 'magic_names/main.iyi'
+names_case double_root "$REPO_NATIVE/src${names_sep}magic_names/lib//" 'magic_names/main.iyi'
+names_inner_want='magic_names/../magic_names/lib/where/inner.iyi'
+[ "$HOST_OS" = windows ] && names_inner_want='magic_names\..\magic_names\lib\where\inner.iyi'
+if ! grep -F "$names_inner_want" "$WORK/names.dot_dir_root.hosted" > /dev/null; then
+  echo "file names: hosted does not name an imported file '$names_inner_want'"
+  exit 1
+fi
+names_case dup "$names_path" './magic_names/dup/main.iyi'
+# The ported command driver builds its search path with an origin (command/execute.iyi), not as compile_native does: the
+# program it runs prints what hosted prints for a root written `./lib`.
+names_stage1_check() {
+  local stage1="$WORK_NATIVE/names-stage1$EXE"
+  rm -f "$stage1"
+  if ! "$IYI" build -o "$stage1" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/names.stage1.build" 2>&1; then
+    echo "stage one did not build:"
+    tail -5 "$WORK/names.stage1.build"
+    return 2
+  fi
+  if ! (cd "$names_dir" && IYI_PATH="$REPO_NATIVE/src${names_sep}./magic_names/lib" "$stage1" run magic_names/main.iyi) > "$WORK/names.stage1.out" 2> "$WORK/names.stage1.err"; then
+    echo "stage one cannot run the fixture:"
+    tail -5 "$WORK/names.stage1.err"
+    return 2
+  fi
+  if ! cmp -s <(tr -d '\r' < "$WORK/names.stage1.out") <(tr -d '\r' < "$WORK/names.dot_root.hosted"); then
+    echo "file names (stage one): the program prints other names than hosted does for a root written ./lib:"
+    diff <(tr -d '\r' < "$WORK/names.dot_root.hosted") <(tr -d '\r' < "$WORK/names.stage1.out") | head -10
+    return 1
+  fi
+  return 0
+}
+names_stage1_check || exit 1
 names_refusal relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/refused.iyi'
 names_refusal pragma "$names_path" 'magic_names/refused_pragma.iyi'
 names_refusal pragma_absolute "$names_path" "$names_dir/magic_names/refused_pragma.iyi"
@@ -411,14 +452,21 @@ names_mutant_check() {
   fi
   names_tool="$mutant"
   # The hosted answers are the ones already taken, kept under each mutant label's name.
-  for label in relative dot_root relative_root twice reached header pragma_relative pragma_lines; do
+  for label in relative dot_root relative_root dot_dir_root dup twice reached header pragma_relative pragma_lines; do
     cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
   done
   local rc=0
-  names_case mutant_relative "$names_path" 'magic_names/main.iyi' > "$WORK/names.mutant.out" &&
+  if [ "$HOST_OS" = windows ]; then
+    cp "$WORK/names.case_entry.hosted" "$WORK/names.mutant_case_entry.hosted"
+    names_case mutant_case_entry "$names_path" 'magic_names/MAIN.iyi' > "$WORK/names.mutant.out" || rc=$?
+    [ "$rc" = 0 ] || { names_tool="$WORK/native$EXE"; return "$rc"; }
+  fi
+  names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_dot_root "$REPO_NATIVE/src${names_sep}./magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
     names_refusal mutant_relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/refused.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_dot_dir_root "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib/" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_dup "$names_path" './magic_names/dup/main.iyi' >> "$WORK/names.mutant.out" &&
     names_refusal mutant_pragma "$names_path" 'magic_names/refused_pragma.iyi' >> "$WORK/names.mutant.out" &&
     names_refusal mutant_spoof "$names_path" 'magic_names/refused_spoof.iyi' >> "$WORK/names.mutant.out" &&
     names_case mutant_twice "$names_path" 'magic_names/twice.iyi' >> "$WORK/names.mutant.out" &&
@@ -450,6 +498,14 @@ prove_mutation "a second spelling of a file loaded once names it another way" "$
   '    @@files[HostNames.path_of(internal)]?' \
   '    nil' \
   -- names_mutant_check || names_status=1
+prove_mutation "an imported file's name takes the header root of the first module with a header" "$REPO/src/compiler/loader.iyi" \
+  '          host_raw = @iyi_path.host_import_name(mod_path, @project_root, @entry_header_root, @working_dir) || import_raw' \
+  '          host_raw = import_raw' \
+  -- names_mutant_check || names_status=1
+prove_mutation "the command driver's search roots are named by their cleaned text" "$REPO/src/compiler/loader.iyi" \
+  '          written << normalized' \
+  '          written << cleaned' \
+  -- names_stage1_check || names_status=1
 prove_mutation "a relative entry with a module header is rooted nowhere" "$REPO/src/compiler/loader.iyi" \
   '            if from_root.ends_with?(suffix)' \
   '            if from_root.ends_with?(suffix + "x")' \
@@ -530,6 +586,10 @@ prove_mutation "a pragma's file is a file hosted names" "$REPO/src/compiler/synt
 [ "$names_status" = 0 ] || exit 1
 if [ "$HOST_OS" = windows ]; then
   names_status=0
+  prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
+    '        named = HostNames.disk_case(named)' \
+    '        named = named' \
+    -- names_mutant_check || names_status=1
   prove_mutation "an imported file keeps the front end's separators" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.native(import_name))' \
     'HostNames.record(clean_fn, import_name)' \

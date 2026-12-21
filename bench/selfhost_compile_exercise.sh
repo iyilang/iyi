@@ -1070,10 +1070,17 @@ mutate_compiler_source "a concrete argument of an ancestor is read raw" \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
 
 # A module whose guess is none leaves the including class without the variable.
+# The includer asks the module it includes (uninferable_ivar? reads the parents of a type, and the ancestors whose body the
+# guess pass read): the two reads overlap for a module, so the proof takes both away.
 mutate_compiler_source "a module's unguessable variable is not looked for when the includer reads it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return true if uninferable_ivar?(parent, name, seen)' \
-  '      next if uninferable_ivar?(parent, name, seen)' \
+  '    return true if uninferable_ivar?(type, name, Set(UInt64).new)
+    own = type.is_a?(GenericInstanceType) ? type.as(GenericInstanceType).generic_type : type
+    return false unless own.is_a?(ModuleType)
+    ancestor_holders(own.as(ModuleType), [] of ModuleType).each do |ancestor|
+      return true if @program.uninferable_ivars.includes?("#{ancestor.full_name} #{name}")
+    end' \
+  '    return false if type.nil_type?' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 
 # An alias written as a generic argument (`include Typed(Count)`, `< AliasBase(Count)`) is the type it names.
@@ -1337,8 +1344,8 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \
-  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (import_raw || written) : nil)' \
-  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (import_raw || written) : nil)' \
+  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
+  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 
 # Each unit's top-level code is what the program runs: dropping it leaves compile_top_level's exit status at 0.

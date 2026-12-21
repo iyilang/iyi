@@ -67,7 +67,7 @@ import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
-import compiler/lower/helpers::{int1}
+import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
@@ -302,7 +302,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   if single_dispatch && !primitive.nil? && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualType) && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualMetaclassType)
     pending_visit_node("a primitive dispatched on trait receiver #{single_dispatch.as(DispatchTarget).receiver.full_name} (hosted call.cr: trait dispatch)")
   end
-  if primitive && low.analysed.call_arguments[node]?
+  if primitive && primitive != "enum_new" && low.analysed.call_arguments[node]?
     pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
   end
   if (arguments.size != def_node.args.size || def_node.splat_index != nil) && primitive != "proc_call"
@@ -998,12 +998,6 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   low.builder.unreachable
   phi.close(low)
   low.needs_value = wants
-end
-
-def numeric_literal_autocast?(node : ASTNode, from : Type, to : Type) : Bool
-  from_kind = primitive_kind(from)
-  to_kind = primitive_kind(to)
-  node.is_a?(NumberLiteral) && (from_kind == "int" || from_kind == "float") && (to_kind == "int" || to_kind == "float")
 end
 
 # Hosted supports_autocast? with number autocasting enabled. The hosted
@@ -2025,22 +2019,6 @@ pub def lib_index_of(indexes : Array(Int32), i : Int32) : Int32
     j += 1
   end
   -1
-end
-
-# A number literal passed to a lib fun: a constant of the type the record gives it (the C parameter's type),
-# as the hosted pass rewrites the literal's type.
-pub def lib_number_value(low : Lowerer, node : NumberLiteral, t : Type) : Value
-  ir = low.typer.llvm_type(t)
-  if primitive_kind(t) == "float"
-    return low.builder.const_float(ir, node.value.to_f).as(Value)
-  end
-  if node.kind == NumberKind::U64
-    value = node.value.to_u64
-    half = 1_u64.unsafe_shl(63_u64)
-    bits = value >= half ? (value - half).to_i64 + (0_i64 - 9223372036854775807_i64 - 1_i64) : value.to_i64
-    return low.builder.const_int(ir, bits).as(Value)
-  end
-  low.builder.const_int(ir, node.value.to_i64).as(Value)
 end
 
 # The instantiated def's parameter types, not its written restrictions, are the

@@ -774,6 +774,14 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # The hosted cleanup replaces expanded calls before codegen (call.cr:4-7).
     call = node.as(Call)
     if analysis = low.spawn_analysis
+      if boundary = analysis.boundaries[call]?
+        if boundary.target == SpawnTarget::Refused
+          pending_visit_node("hosted refuses the block or arguments of #{boundary.placement} (cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
+        else
+          pending_visit_node("the Share boundary of #{boundary.placement} is not settled (hosted cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
+        end
+        return
+      end
       if spawn_call?(low.analysed, call)
         verdict = analysis.verdicts[call]?
         if verdict.nil?
@@ -787,6 +795,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
             return
           end
           pending_visit_node("spawn classification of #{verdict.placement}: the def hosted classify_spawn points it at is not typed beside it")
+          return
+        end
+        if verdict.target == SpawnTarget::Refused
+          pending_visit_node("hosted refuses #{verdict.placement} (cleanup_transformer.cr check_spawn_placement, check_share_boundary): #{verdict.reason}")
           return
         end
         if verdict.target != SpawnTarget::AsWritten

@@ -1,0 +1,7 @@
+# `@[Effect]` is the runtime library's: hosted refuses it on a def in a user's file ("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)"), and so does the port.
+@[Effect(:clock)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

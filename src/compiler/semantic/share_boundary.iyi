@@ -1,0 +1,94 @@
+module compiler/semantic/share_boundary
+
+# Hosted cleanup_transformer.cr `ShareBoundary` and the boundaries it names (SPEC.md III.4.4): who the two parties to a
+# shared cell are, in the sentences the thread check and the parallel task's check refuse one with. *alone*, for a def
+# with a `serial` parameter, is the other way out its refusals name ("pass `workers: 1` so the block runs on one
+# thread"); *race* says what sharing the cell is, and *lead* what the advice opens with.
+pub class ShareBoundary
+  getter subject : String
+  getter local_owner : String
+  getter pair : String
+  getter again : String
+  getter after : String
+  getter alone : String
+  getter race : String
+  getter lead : String
+
+  def initialize(@subject : String, @local_owner : String, @pair : String, @again : String, @after : String, @alone : String = "", @race : String = "a data race", @lead : String = "")
+  end
+
+  # The other way out a refusal at a `serial` def's block, or a parallel twin's, names, after a comma; nothing at any
+  # other boundary (hosted `or_alone`).
+  def or_alone : String
+    @alone.empty? ? "" : ", or #{@alone}"
+  end
+
+  # The advice's first word, *verb*, after the boundary's lead: "Keep", or for a spawn kept in its unit "To run it in a
+  # unit of its own, keep" (hosted `advise`).
+  def advise(verb : String) : String
+    @lead.empty? ? verb.capitalize : "#{@lead}#{verb}"
+  end
+
+  # The closing sentence of a captured-variable refusal, `consequence` in hosted `check_share_boundary`.
+  def consequence : String
+    @alone.empty? ? "(SPEC.md III.4.4)" : "(SPEC.md III.4.4); or #{@alone}"
+  end
+end
+
+# The checks a plain spawn's block is asked, whose refusal is a note's reason: the spawn stays in its spawner's unit,
+# where a shared cell is safe, so the words say it would race only across two units (hosted SPAWN_BOUNDARY).
+pub def spawn_boundary : ShareBoundary
+  ShareBoundary.new(
+    "the block",
+    "a local of the code that spawned the task, so the task and its spawner",
+    "the task and the code that spawned it",
+    "spawns the task again",
+    "the task was spawned",
+    "",
+    "safe within one unit and a data race across two",
+    "To run it in a unit of its own, ")
+end
+
+# `IyiThread.start { }` (hosted THREAD_BOUNDARY).
+pub def thread_boundary : ShareBoundary
+  ShareBoundary.new(
+    "the block IyiThread.start runs on another thread",
+    "a local of the code that started the thread, so the two threads",
+    "the thread and the code that started it",
+    "starts the thread again",
+    "the thread has started")
+end
+
+# `g.spawn(unit: :new) { }` (hosted PARALLEL_BOUNDARY).
+pub def parallel_boundary : ShareBoundary
+  ShareBoundary.new(
+    "the block spawn(unit: :new) runs in a unit of its own, on another thread",
+    "a local of the code that spawned the task, so the task and its spawner",
+    "the task and the code that spawned it",
+    "spawns the task again",
+    "the task was spawned")
+end
+
+# The boundary a `spawn(in: u)` block crosses: from its spawner's unit into *u*'s, which the spawner may not be in.
+# *into* is `u` as the call wrote it.
+pub def unit_boundary(into : String) : ShareBoundary
+  ShareBoundary.new(
+    "the block spawn(in: #{into}) runs in another unit",
+    "a local of the code that spawned the task, so the task and its spawner",
+    "the task and the code that spawned it",
+    "spawns the task again",
+    "the task was spawned")
+end
+
+# The block a `@[Share]` def keeps, in the words its refusals use: *called* is the def by its type's short name. *alone*,
+# the other way out they name: a `serial` def's literal 1, or, for a def whose elements cross (`map_parallel`), the
+# method it is the parallel twin of (`map`).
+pub def shared_block_boundary(called : String, alone : String) : ShareBoundary
+  ShareBoundary.new(
+    "the block #{called} keeps, which may run on other threads",
+    "a local of the code that gave #{called} its block, so the block and that code",
+    "the block and the code that gave it",
+    "gives the block again",
+    "the block was given",
+    alone)
+end

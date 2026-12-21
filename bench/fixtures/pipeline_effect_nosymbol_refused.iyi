@@ -1,0 +1,7 @@
+# The first argument of `@[Effect]` is a Symbol literal (hosted validates it before it asks where the def is).
+@[Effect("clock")]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

@@ -1,0 +1,14 @@
+# `new` answers the object whatever `initialize` returns, so a `return` before the variable is assigned builds it
+# with the field uninitialized.
+class Counter
+  def initialize(skip : Bool)
+    return if skip
+    @count = 1
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new(false).count

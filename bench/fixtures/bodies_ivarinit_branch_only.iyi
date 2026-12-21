@@ -1,0 +1,16 @@
+# An `if` with no `else` and an `elsif` that does not cover every path.
+class Counter
+  def initialize(n : Int32)
+    if n == 1
+      @count = 1
+    elsif n == 2
+      @count = 2
+    end
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new(1).count

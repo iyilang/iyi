@@ -1,0 +1,21 @@
+macro block_scope
+  {% x = 5 %}
+  {% kept = [1, 2].select { |x| x > 1 } %}
+  puts({{ x }})
+  {% r = 5 %}
+  {% kept = [1, 2].reject { |r| r > 5 } %}
+  puts({{ r }})
+  {% kept = [3, 4].map { |y| y } %}
+  puts({{ y }})
+  {% a = 5 %}
+  {% kept = [1, 2].any? { |a| a == 1 } %}
+  puts({{ a }})
+  {% f = 5 %}
+  {% kept = [6, 7].find { |f| f == 6 } %}
+  puts({{ f }})
+  {% z = 0 %}
+  {% kept = {8, 9}.select { |z| z > 8 } %}
+  puts({{ z }})
+end
+
+block_scope

@@ -74,7 +74,7 @@ bench/std_path_exercise.iyi	passes
 bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
-bench/std_reference_storage_exercise.iyi	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
+bench/std_reference_storage_exercise.iyi	passes
 bench/std_regex_exercise.iyi	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi	passes
 bench/std_rsa_exercise.iyi	passes

@@ -3692,6 +3692,21 @@ ivar_guess_refusals() {
   done
   return $rc
 }
+# Two rules refuse a variable an initialize leaves without a value on some path: the first-assignment rule the proofs below
+# mutate (block_first_ivar_assign?) and the flow rule (check_initialize_assign / check_initialize_end, hosted's own), whose
+# refusal is refuse_ivar_nil. They refuse the same fixtures, so a mutant of the first one alone changes no verdict: this
+# check switches the flow rule's refusal off in the mutated copy first (prove_mutation restores the proof's own copy).
+ivar_first_refusals() {
+  local file="$REPO/src/compiler/semantic/main_visitor.iyi"
+  local rule='    refuse(node, "instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.full_name}, not Nil")'
+  grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the flow rule's refusal is not where the check switches it off" >&2; return 2; }
+  local keep rc=0
+  keep=$(mktemp) && cp "$file" "$keep" || return 2
+  awk -v old="$rule" '$0 == old { $0 = "    nil" } { print }' "$keep" > "$file" || { cp "$keep" "$file"; rm -f "$keep"; return 2; }
+  ivar_guess_refusals "$@" || rc=$?
+  cp "$keep" "$file"; rm -f "$keep"
+  return "$rc"
+}
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
   '      return !@args.has_key?(node.as(Var).name)' -- \
@@ -3703,7 +3718,19 @@ prove_mutation "a call on an expression that takes a block is guessed" "$REPO/sr
 prove_mutation "an instance variable written only in a branch of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)' \
   '    return false' -- \
-  ivar_guess_refusals "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+  ivar_first_refusals "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable first assigned in a block of its initialize is read as a path of the body" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @jump_block.nil? && @literal_def.nil?' \
+  '    if true' -- \
+  ivar_first_refusals "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable first assigned in a proc literal of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    d = @literal_def.nil? ? @current_def : @literal_enclosing' \
+  '    d = @current_def' -- \
+  ivar_first_refusals "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable written only in the right operand of && takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return !ivar_scan_exits?(visitor, right, name)' \
+  '    return false' -- \
+  ivar_first_refusals "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an unrestricted double splat assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    if (double = node.double_splat) && !double.restriction.nil?' \
   '    if (double = node.double_splat)' -- \
@@ -3711,7 +3738,7 @@ prove_mutation "an unrestricted double splat assigned to an instance variable is
 prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return !ivar_scan_found?(visitor, cond, name) && !cond.is_a?(BoolLiteral)' \
   '    return false' -- \
-  ivar_guess_refusals "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil" || status=1
+  ivar_first_refusals "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil" || status=1
 # What every path of an initialize assigns takes no Nil: hosted builds it, and so does the port.
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_flow_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_flow_accepted.iyi" > "$WORK/pipeline_ivar_flow_accepted.hosted" 2>&1; then

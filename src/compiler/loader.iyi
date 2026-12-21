@@ -74,30 +74,77 @@ pub class IyiPath
     end
   end
 
-  # Determines the project root from an entry file header if it names one:
-  # `module calc/parser` in `/p/calc/parser.iyi` -> `/p`.
-  def self.header_root_of(path : String, text : String) : String?
-    header : String? = nil
-    lines = text.split('\n')
-    lines.each do |line|
+  # The module path an entry's header names (hosted Compiler.module_header_of): the first line that is neither blank, a
+  # `#` comment nor a module's `@[Unsafe("why")]` mark (past a byte order mark), when it is `module <path>` with a path
+  # of one word. Nil for any other first line.
+  def self.module_header_of(text : String) : String?
+    body = text.starts_with?("\u{FEFF}") ? text[3, text.bytesize - 3] : text
+    body.split('\n').each do |line|
       trimmed = line.strip
-      next if trimmed.empty? || trimmed.starts_with?('#')
-      header = trimmed
-      break
-    end
-    if h = header
-      if h.starts_with?("module ")
-        mod_path = h[7, h.bytesize - 7].strip
-        unless mod_path.empty? || mod_path.includes?(" ")
-          suffix = "/#{mod_path}.iyi"
-          if path.ends_with?(suffix)
-            root = path[0, path.bytesize - suffix.bytesize]
-            return root.empty? ? "/" : root
-          end
-        end
-      end
+      next if trimmed.empty? || trimmed.starts_with?('#') || IyiPath.unsafe_mark_line?(trimmed)
+      return nil unless trimmed.starts_with?("module ")
+      mod_path = trimmed[7, trimmed.bytesize - 7].strip
+      return nil if mod_path.empty? || mod_path.includes?(" ")
+      return mod_path
     end
     nil
+  end
+
+  # Whether *line*, stripped, is a module's `@[Unsafe("why")]` mark: one line, the spelling without the `call:` a def's
+  # contract takes (hosted Compiler.unsafe_mark_line?).
+  def self.unsafe_mark_line?(line : String) : Bool
+    (line == "@[Unsafe]" || line.starts_with?("@[Unsafe(")) && !line.includes?("call:")
+  end
+
+  # Determines the project root from an entry file header if it names one:
+  # `module calc/parser` in `/p/calc/parser.iyi` -> `/p` (hosted Compiler.header_root_of). The path is asked as written,
+  # and when it does not end with the header's path, as the working directory makes it absolute: `module app/main` in
+  # `app/main.iyi` run from `/p` is `/p`, and in `main.iyi` run from `/p/app` too. On Windows case is folded, as the file
+  # system folds it; on a Mac a spelling in another case is the root too when the volume says it is the same file.
+  def self.header_root_of(path : String, text : String, working_dir : String? = nil) : String?
+    mod_path = IyiPath.module_header_of(text)
+    return nil if mod_path.nil?
+    suffix = "/#{mod_path}.iyi"
+    written = path
+    {% if flag?(:win32) %}
+      written = Loader.windows_separators(path)
+    {% end %}
+    unless IyiPath.header_suffix?(written, suffix)
+      expanded = Loader.collapse(Loader.absolute(written, working_dir))
+      unless IyiPath.header_suffix?(expanded, suffix)
+        return nil unless IyiPath.header_spelling_same_file?(expanded, suffix)
+      end
+      written = expanded
+    end
+    root = written[0, written.bytesize - suffix.bytesize]
+    root.empty? ? "/" : root
+  end
+
+  def self.header_suffix?(path : String, suffix : String) : Bool
+    return path.ends_with?(suffix) unless IyiPath.folds_case?
+    path.bytesize >= suffix.bytesize && path[path.bytesize - suffix.bytesize, suffix.bytesize].downcase == suffix.downcase
+  end
+
+  # Whether a path's case is folded when two are compared: Windows folds it.
+  def self.folds_case? : Bool
+    {% if flag?(:win32) %}
+      true
+    {% else %}
+      false
+    {% end %}
+  end
+
+  # Whether *path*, which ends in *suffix* only when case is folded, is the file its root joined to *suffix* opens, on a
+  # Mac, asked of the volume (APFS folds case by default but can be formatted not to). Linux volumes are left to the
+  # string.
+  def self.header_spelling_same_file?(path : String, suffix : String) : Bool
+    {% if flag?(:darwin) %}
+      return false unless path.bytesize >= suffix.bytesize
+      return false unless path[path.bytesize - suffix.bytesize, suffix.bytesize].downcase == suffix.downcase
+      File.same?(path[0, path.bytesize - suffix.bytesize] + suffix, path)
+    {% else %}
+      false
+    {% end %}
   end
 
   # Finds a module file on disk. Searches relative directory, header root,
@@ -330,6 +377,10 @@ pub class Loader
   property import_paths : Hash(String, String)
   # Each file's name as the first `import` of it resolved it (IyiPath#import_raw), by loaded name.
   property first_raw : Hash(String, String)
+  # The file each `import`'s module path named, by that path, as the first import of it loaded it: hosted resolves a
+  # module path the same from every file (Program#iyi_import_candidates), so the declarations pass reads it here
+  # instead of looking again and reaching one file under another spelling.
+  property import_files : Hash(String, String)
   # The working directory a relative name is joined to, read once by resolve.
   property working_dir : String?
   property header_root : String?
@@ -351,6 +402,7 @@ pub class Loader
     @spellings = Hash(String, String).new
     @import_paths = Hash(String, String).new
     @first_raw = Hash(String, String).new
+    @import_files = Hash(String, String).new
     @working_dir = nil
     @header_root = nil
     @project_root = nil
@@ -368,8 +420,15 @@ pub class Loader
     @spellings = Hash(String, String).new
     @import_paths = Hash(String, String).new
     @first_raw = Hash(String, String).new
+    @import_files = Hash(String, String).new
     @working_dir = hosted_working_dir
+    # The root the entry's own header names, and no other file's: hosted adopts it from the entry alone
+    # (Compiler#adopt_header_root), asked of the path as it was written.
     @header_root = nil
+    entry_text = File.read?(Loader.clean_path(root_file))
+    if entry_text.is_a?(String)
+      @header_root = IyiPath.header_root_of(root_file, entry_text.as(String), @working_dir)
+    end
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
     @project_root = Loader.dirname(cleaned_root)
@@ -580,9 +639,6 @@ pub class Loader
     end
 
     source = File.read(clean_fn)
-    if @header_root.nil?
-      @header_root = IyiPath.header_root_of(clean_fn, source)
-    end
 
     @import_stack << clean_fn
     @import_chain << clean_fn if by_import
@@ -661,6 +717,7 @@ pub class Loader
           @first_raw[clean_res] = first
           edge_filenames << clean_res if first == raw
           @import_paths[clean_res] = mod_path unless @import_paths.has_key?(clean_res)
+          @import_files[mod_path] = clean_res unless @import_files.has_key?(mod_path)
         end
         imported_filenames << clean_res
         # A require reaching a file for the first time is the one that runs its code: not one already loaded or being

@@ -813,7 +813,7 @@ body_prove prove_mutation "a yield outside any def is refused where it is typed"
 body_prove prove_mutation "a parameter assigned to a variable takes the variable's type as its restriction (hosted RestrictionsAugmenter)" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '  augment_restrictions(program)' \
   '  nil' -- dead_untyped_literals_at_expected bodies_restriction_augment || status=1
-body_prove prove_mutation "an `E.new(1)` whose enum has a base type other than Int32 passes the base's width, not an i32" "$REPO/src/compiler/lower/primitives.iyi" \
+body_prove prove_mutation "an enum new of a literal whose enum has a base type other than Int32 passes the base's width, not an i32" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      base = enum_type.as(EnumType).base_type\n    end\n    if base && numeric_literal_autocast?' \
   $'      base = nil\n    end\n    if base && numeric_literal_autocast?' -- dead_untyped_literals_at_expected bodies_enum_new_base || status=1
 body_prove prove_mutation "a variable an initialize assigns takes the merge with every other assignment of the class, not the first initialize's type alone" "$REPO/src/compiler/semantic/instance_vars.iyi" \
@@ -858,7 +858,7 @@ body_prove prove_mutation "a symbol literal initializer is no mismatch with its 
 body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
   $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
-body_prove prove_mutation "an instance of a generic made with a class named like a type parameter (`Array(T)` of `class T`) is no instance of the parameter" "$REPO/src/compiler/types/types.iyi" \
+body_prove prove_mutation "an instance of a generic made with a class named like a type parameter (Array of a class T) is no instance of the parameter" "$REPO/src/compiler/types/types.iyi" \
   $'    type.is_a?(TypeParameterType) ? "\'" + type.full_name : type.full_name' \
   $'    type.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "replacing a type parameter by a class of the same name is a replacement, not no change" "$REPO/src/compiler/types/types.iyi" \

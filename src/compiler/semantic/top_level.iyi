@@ -4130,6 +4130,12 @@ pub class SemanticProgram < NonGenericModuleType
   # The names this file imports, name to type: `import a/b::{Name}` adds one. The
   # hosted pass keeps a scope per file; the port keeps the importing file's table here.
   property current_imports : Hash(String, Type)
+  # Hosted keeps the imports of every file with no `module` header in the program's own scope (`using_modules?` of the
+  # program), whichever of them wrote them: the names those files imported so far, same shape as current_imports.
+  getter headerless_imports : Hash(String, Type) = Hash(String, Type).new
+  # While a lookup for the not-reopening check stands in the program, the table imported_type? reads in place of the
+  # current file's (nil otherwise).
+  property reopen_imports : Hash(String, Type)? = nil
   # The lowercase names the importing file imports (`import a/b::{refuse_port}`), as
   # the defs they name. Swapped per file like current_imports.
   property current_import_defs : Hash(String, Array(Def))
@@ -5209,13 +5215,23 @@ pub class SemanticProgram < NonGenericModuleType
     start : Type = path.global ? self : base
     names = path.names
     curr : Type = start
+    file_private : Type? = nil
     i = 0
     while i < names.size
       item = i == 0 ? lookup_reopen_first(curr, names[0]) : lookup_type_def_path_item(curr, names[i], false, false, false)
       return nil if item.nil?
       # A private top-level type is its file's alone (hosted keeps it in the file's scope, not the program's).
-      if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram) && !declared_in_file?(item, written_in)
-        return nil
+      if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram)
+        return nil unless declared_in_file?(item, written_in)
+        file_private = item
+      end
+      # The port keeps one type for a private `Foo` and a public `Foo` of another file, where hosted has two: a type
+      # nested in it that none of this file's declarations wrote belongs to the other.
+      if i > 0 && file_private
+        member_of = item.namespace
+        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)
+          return nil
+        end
       end
       curr = item
       i = i + 1
@@ -5240,7 +5256,10 @@ pub class SemanticProgram < NonGenericModuleType
         return nil if vars && vars.includes?(name)
       end
       holds_imports = curr.is_a?(SemanticProgram) || (curr.is_a?(ModuleType) && curr.as(ModuleType).iyi_unit)
-      if found = lookup_type_def_path_item(curr, name, own, true, holds_imports)
+      @reopen_imports = headerless_imports if curr.is_a?(SemanticProgram)
+      found = lookup_type_def_path_item(curr, name, own, true, holds_imports)
+      @reopen_imports = nil
+      if found
         return found
       end
       return nil if curr.is_a?(SemanticProgram)
@@ -5803,9 +5822,10 @@ pub class SemanticProgram < NonGenericModuleType
   # (recorded by `add_imported_type`) is an error here, at the point of use: hosted
   # `Type#lookup_using_path_item` (iyi/semantic/path_lookup.cr:195-222).
   def imported_type?(name : String) : Type?
-    found = @current_imports[name]?
+    table = @reopen_imports || @current_imports
+    found = table[name]?
     if found
-      if other = @current_imports["#{name}:ambiguous"]?
+      if other = table["#{name}:ambiguous"]?
         raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(found)} and #{import_unit_name(other)}. Qualify it, or narrow one of the imports' name lists."
       end
     end
@@ -6605,6 +6625,11 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Expressions) : Bool
+    unless @file_expressions_seen
+      @file_expressions_seen = true
+      # The file's own statements: a `module app/x` header makes the rest of the file a unit, whose imports are its own.
+      @file_headerless = !node.expressions.any? { |exp| exp.is_a?(ModuleDef) && exp.as(ModuleDef).iyi_unit }
+    end
     @exp_nest = @exp_nest + 1
     has_inline = node.expressions.any? { |exp| exp.is_a?(MacroIf) || exp.is_a?(MacroFor) || exp.is_a?(MacroExpression) }
     if has_inline
@@ -6858,6 +6883,11 @@ pub class TopLevelVisitor < Visitor
     chosen
   end
 
+  # Whether the file this visitor reads has no `module` header (hosted keeps such a file's imports in the program's own
+  # scope), read from the file's first Expressions; true until that is seen.
+  @file_headerless : Bool = true
+  @file_expressions_seen : Bool = false
+
   # Two imports supplying the same name are not an error where the imports are written:
   # hosted `Type#lookup_using_path_item` (iyi/semantic/path_lookup.cr:195-222) and
   # `Call#lookup_using_matches` (iyi/semantic/call.cr:546-563) raise at the point of
@@ -6865,6 +6895,16 @@ pub class TopLevelVisitor < Visitor
   # first other module that also supplies it is recorded under `name:ambiguous`, a key no
   # written name can collide with, so the per-file tables carry the clash to the lookup.
   def add_imported_type(name : String, found : Type) : Nil
+    if @file_headerless && @current_type.is_a?(SemanticProgram)
+      shared = @program.headerless_imports
+      if shared_first = shared[name]?
+        if shared_first != found && !shared.has_key?("#{name}:ambiguous")
+          shared["#{name}:ambiguous"] = found
+        end
+      else
+        shared[name] = found
+      end
+    end
     if first = @program.current_imports[name]?
       if first != found && !@program.current_imports.has_key?("#{name}:ambiguous")
         @program.current_imports["#{name}:ambiguous"] = found

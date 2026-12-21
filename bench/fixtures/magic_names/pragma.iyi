@@ -1,0 +1,32 @@
+# A `#<loc:...>` pragma names the place of what follows, in macro text or written in a file, and its file stays as
+# written (bench/selfhost_default_values_exercise.sh, "file names"): `__FILE__` and `__DIR__` after it, a macro's
+# `filename`, the place of a default argument's call.
+macro virtual_text
+  {{ "#<loc:\"magic_names/virtual/a.iyi\",40,3>\nputs __FILE__\nputs __DIR__\ncaller_text".id }}
+end
+
+macro caller_text
+  puts {{ @caller.first.filename }}
+end
+
+def names(file = __FILE__, dir = __DIR__) : Nil
+  puts file
+  puts dir
+end
+
+puts __FILE__
+virtual_text
+puts __FILE__
+#<loc:push>
+#<loc:"magic_names/virtual/b.iyi",7,1>
+puts __FILE__
+names
+caller_text
+#<loc:pop>
+puts __FILE__
+# A pragma that names the file's own spelling: `__FILE__` is that text, not the name hosted gives the file.
+#<loc:"magic_names/pragma.iyi",1,1>
+puts __FILE__
+puts __DIR__
+names
+caller_text

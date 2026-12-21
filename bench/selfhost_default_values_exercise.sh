@@ -195,10 +195,13 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 fi
 echo 'union dispatch arms take their own magic defaults'
 
-# File names. Hosted names each file it parses: a file the command line or a `require` names is File.expand_path's (on a
-# Windows host absolute with `\` throughout, however the command line spelled it), and a file an `import` finds through
-# IYI_PATH is the root as written joined to the module path, in the host's separator. `__FILE__`, `__DIR__`, a default
-# argument and the files a program requires or imports all read those names. Every name hosted prints for the fixture
+# File names. Hosted names each file it parses: a file the command line or a `require` names is File.expand_path's
+# (absolute on every host, `\` throughout on a Windows host, however the command line spelled it, a relative entry joined
+# to the working directory), and a file an `import` finds is the root as written joined to the module path, in the host's
+# separator (a relative IYI_PATH root, `./lib` or `lib/`, keeps its spelling; a second import of a file named another way
+# names nothing new). `__FILE__`, `__DIR__`, a default argument, a macro's `filename`, a failed cast's place and the files a
+# program requires or imports all read those names. A `#<loc:"file",line,column>` pragma, in macro text or in a file, names
+# its file as written, and `#<loc:push>` and `#<loc:pop>` save and restore the place. Every name hosted prints for a fixture
 # (its RUN output) is a string constant of the port's IR, and no other constant names a fixture file.
 . "$REPO/bench/lib/mutation.sh"
 names_dir="$REPO_NATIVE/bench/fixtures"
@@ -207,6 +210,15 @@ names_sep=:
 [ "$HOST_OS" = windows ] && names_sep=';'
 names_path="$REPO_NATIVE/src${names_sep}$names_dir/magic_names/lib"
 names_tool="$WORK/native$EXE"
+
+# names_const LINE: the IR string constant of a name hosted printed. A name written as is (a pragma's, a relative root's)
+# keeps its `/`; only a `\` is written `\5c`.
+names_const() {
+  case "$1" in
+    magic_names*) printf '%s' "$1" | sed 's|\\|\\5c|g' ;;
+    *) file_in_ir "$1" ;;
+  esac
+}
 
 # names_case LABEL IYI_PATH ENTRY: the program runs from bench/fixtures.
 names_case() {
@@ -225,7 +237,7 @@ names_case() {
   fi
   : > "$WORK/names.$label.want"
   while IFS= read -r line; do
-    printf 'c"%s\\00"\n' "$(file_in_ir "${line%$'\r'}")" >> "$WORK/names.$label.want"
+    printf 'c"%s\\00"\n' "$(names_const "${line%$'\r'}")" >> "$WORK/names.$label.want"
   done < "$hosted"
   sort -u "$WORK/names.$label.want" -o "$WORK/names.$label.want"
   grep -a -o 'c"[^"]*magic_names[^"]*"' "$WORK/names.$label.ir" | sort -u > "$WORK/names.$label.got" || true
@@ -244,10 +256,93 @@ names_case() {
 # package), where both compilers refuse magic_names/refused.iyi.
 names_refusal() {
   local label="$1" ipath="$2" entry="$3" want got
-  want="$(cd "$names_dir" && IYI_PATH="$ipath" "$IYI" build -o "$WORK_NATIVE/refused.$label$EXE" "$entry" 2>&1 | grep -o '`read_file` at [^ ]*' | head -n 1 | tr -d '\r')"
-  got="$(cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/refused.$label.ir" --pipeline typed --prelude --emit ir 2>&1 | grep -o '`read_file` at [^ ]*' | head -n 1 | tr -d '\r')"
+  want="$(cd "$names_dir" && IYI_PATH="$ipath" "$IYI" build -o "$WORK_NATIVE/refused.$label$EXE" "$entry" 2>&1 | grep -E -o '`read_file` at [^ ]*( \(reported at [^)]*\))?' | head -n 1 | tr -d '\r')"
+  got="$(cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/refused.$label.ir" --pipeline typed --prelude --emit ir 2>&1 | grep -E -o '`read_file` at [^ ]*( \(reported at [^)]*\))?' | head -n 1 | tr -d '\r')"
   if [ -z "$want" ] || [ "$want" != "$got" ]; then
     echo "file names ($label): the refusal of $entry names '$got', hosted names '$want'"
+    return 1
+  fi
+  return 0
+}
+
+# names_refused LABEL ENTRY: both compilers refuse ENTRY and build nothing.
+names_refused() {
+  local label="$1" entry="$2" hs=0 ps=0
+  rm -f "$WORK/refused.hosted.$label$EXE" "$WORK/refused.port.$label$EXE"
+  (cd "$names_dir" && IYI_PATH="$names_path" "$IYI" build -o "$WORK_NATIVE/refused.hosted.$label$EXE" "$entry") > "$WORK/names.$label.hosted.log" 2>&1 || hs=$?
+  (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/refused.port.$label$EXE" --pipeline typed --prelude) > "$WORK/names.$label.log" 2>&1 || ps=$?
+  if [ "$hs" = 0 ] || [ -e "$WORK/refused.hosted.$label$EXE" ]; then
+    echo "file names ($label): hosted builds $entry"
+    exit 1
+  fi
+  if [ "$ps" = 0 ] || [ -e "$WORK/refused.port.$label$EXE" ]; then
+    echo "file names ($label): the port builds $entry, which hosted refuses:"
+    grep -a "Error" "$WORK/names.$label.hosted.log" | head -n 2
+    return 1
+  fi
+  return 0
+}
+
+# names_place LABEL ENTRY: the place a failed cast of ENTRY names, hosted's (its panic says `at file:line:column`, and the line
+# once more) is a string constant of the port's IR.
+names_place() {
+  local label="$1" entry="$2" place cache
+  cache="$WORK/names.place.$(printf '%s' "$entry" | cksum | cut -d' ' -f1)"
+  if [ ! -s "$cache" ]; then
+    if ! (cd "$names_dir" && IYI_PATH="$names_path" "$IYI" build -o "$WORK_NATIVE/place.hosted$EXE" "$entry") > "$WORK/names.$label.log" 2>&1; then
+      echo "file names ($label): hosted cannot build $entry:"
+      tail -5 "$WORK/names.$label.log"
+      exit 1
+    fi
+    (cd "$names_dir" && "$WORK/place.hosted$EXE") 2>&1 | tr -d '\r' | sed -n 's/.*failed, at \(.*\)$/\1/p' | sed 's/\(:[0-9]*:[0-9]*\):[0-9]*$/\1/' | head -n 1 > "$cache" || true
+  fi
+  place="$(cat "$cache")"
+  if [ -z "$place" ]; then
+    echo "file names ($label): the hosted program $entry names no place for its failed cast"
+    exit 1
+  fi
+  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/place.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
+    echo "file names ($label): the port cannot build $entry:"
+    tail -5 "$WORK/names.$label.log"
+    return 2
+  fi
+  if ! grep -a -F -q "c\"$(names_const "$place")\\00\"" "$WORK/names.$label.ir"; then
+    echo "file names ($label): the IR of $entry holds no constant for the place hosted names, $place:"
+    grep -a -o 'c"[^"]*magic_names[^"]*:[0-9]*:[0-9]*"' "$WORK/names.$label.ir" | sort -u | sed 's/^/    /'
+    return 1
+  fi
+  return 0
+}
+
+# names_lines LABEL ENTRY: the line each call of `at(line = __LINE__)` in ENTRY gets, the lines hosted prints, in the port's IR
+# in order.
+names_lines() {
+  local label="$1" entry="$2" hosted="$WORK/names.$1.hosted"
+  if [ ! -s "$hosted" ]; then
+    if ! (cd "$names_dir" && IYI_PATH="$names_path" "$IYI" run "$entry") > "$hosted" 2> "$WORK/names.$label.err"; then
+      echo "file names ($label): hosted cannot run $entry:"
+      cat "$WORK/names.$label.err"
+      exit 1
+    fi
+  fi
+  tr -d '\r' < "$hosted" > "$WORK/names.$label.want"
+  if ! grep -q -x 101 "$WORK/names.$label.want"; then
+    echo "file names ($label): hosted does not move a line to a pragma's line:"
+    cat "$WORK/names.$label.want"
+    exit 1
+  fi
+  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
+    echo "file names ($label): the port cannot build $entry:"
+    tail -5 "$WORK/names.$label.log"
+    return 2
+  fi
+  grep -a 'call iyicc void (i32) @"\*at<Int32>:Nil"(i32 ' "$WORK/names.$label.ir" | sed 's/.*(i32 \([0-9]*\))$/\1/' > "$WORK/names.$label.got"
+  if ! cmp -s "$WORK/names.$label.want" "$WORK/names.$label.got"; then
+    echo "file names ($label): the lines the port gives the calls in $entry are not the lines hosted prints"
+    echo "  hosted prints:"
+    sed 's/^/    /' "$WORK/names.$label.want"
+    echo "  the IR calls with:"
+    sed 's/^/    /' "$WORK/names.$label.got"
     return 1
   fi
   return 0
@@ -263,24 +358,49 @@ fi
 names_refusal absolute "$names_path" "$names_dir/magic_names/refused.iyi"
 if [ "$HOST_OS" = windows ]; then
   names_case backslash "$names_path" "$(cygpath -w "$names_main")"
-  names_case relative "$names_path" 'magic_names/main.iyi'
   names_case relative_backslash "$names_path" 'magic_names\main.iyi'
-  names_case dot_slash "$names_path" './magic_names/main.iyi'
   names_case dot_backslash "$names_path" '.\magic_names\main.iyi'
-  names_case dotdot "$names_path" 'magic_names/../magic_names/main.iyi'
-  # A search root written relative is kept as written: hosted names the imported file `magic_names\lib\where\names.iyi`.
-  names_case relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi'
-  if ! grep -F 'magic_names\lib\where\names.iyi' "$WORK/names.relative_root.hosted" > /dev/null; then
-    echo "file names: hosted does not keep a relative search root as written"
-    exit 1
-  fi
-  names_refusal relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/refused.iyi'
 else
-  host_limited 'file names: the relative entries and the relative IYI_PATH root are checked on Windows, where the port names a file as hosted does; elsewhere the port keeps a relative entry as written and a macro reads a relative root'"'"'s file as File.expand_path'
+  # `.//` is `./` and a slash more; a separator written twice is one.
+  names_case slash_root "$REPO_NATIVE/src${names_sep}.//magic_names/lib" 'magic_names/main.iyi'
+  names_case double_slash "$names_path" 'magic_names//main.iyi'
 fi
-echo 'file names: __FILE__, __DIR__, defaults, required and imported files are named as hosted names them'
+names_case relative "$names_path" 'magic_names/main.iyi'
+names_case dot_slash "$names_path" './magic_names/main.iyi'
+names_case dotdot "$names_path" 'magic_names/../magic_names/main.iyi'
+names_case updir "$names_path" '../fixtures/magic_names/main.iyi'
+# A search root written relative is kept as written: hosted names the imported file `magic_names/lib/where/names.iyi`, with `./`
+# and `..` as written.
+names_case dot_root "$REPO_NATIVE/src${names_sep}./magic_names/lib" 'magic_names/main.iyi'
+names_dot_want='./magic_names/lib/where/names.iyi'
+[ "$HOST_OS" = windows ] && names_dot_want='.\magic_names\lib\where\names.iyi'
+if ! grep -F "$names_dot_want" "$WORK/names.dot_root.hosted" > /dev/null; then
+  echo "file names: hosted does not keep a search root written ./magic_names/lib as written"
+  exit 1
+fi
+names_case relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/main.iyi'
+names_refusal relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/refused.iyi'
+names_refusal pragma "$names_path" 'magic_names/refused_pragma.iyi'
+names_refusal pragma_absolute "$names_path" "$names_dir/magic_names/refused_pragma.iyi"
+names_refusal spoof "$names_path" 'magic_names/refused_spoof.iyi'
+# One file by two spellings is named as the first import named it, and a module in a header root as the header root.
+names_case twice "$names_path" 'magic_names/twice.iyi'
+names_case twice_absolute "$names_path" "$names_dir/magic_names/twice.iyi"
+names_case reached "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib" 'magic_names/reached.iyi'
+names_case header "$names_path" 'magic_names/hdr.iyi'
+names_case header_absolute "$names_path" "$names_dir/magic_names/hdr.iyi"
+# A pragma's file is as written: the file's own spelling too, relative or absolute.
+names_case pragma_absolute "$names_path" "$names_dir/magic_names/pragma.iyi"
+names_case pragma_relative "$names_path" 'magic_names/pragma.iyi'
+names_case pragma_dot "$names_path" './magic_names/pragma.iyi'
+names_lines pragma_lines 'magic_names/pragma_lines.iyi'
+names_refused pragma_bad 'magic_names/pragma_bad.iyi'
+names_place place_absolute "$names_dir/magic_names/casts.iyi"
+names_place place_relative 'magic_names/casts.iyi'
+names_place place_pragma 'magic_names/pragma_cast.iyi'
+echo 'file names: __FILE__, __DIR__, defaults, casts, required and imported files, pragmas are named as hosted names them'
 
-# The mutants change code a Windows host runs (HostNames is not recorded elsewhere), so the proofs run there.
+# The mutants change code every host runs.
 names_mutant_check() {
   local mutant="$WORK_NATIVE/names-mutant$EXE" label
   rm -f "$mutant" "$WORK"/names.mutant_*
@@ -290,50 +410,129 @@ names_mutant_check() {
     return 2
   fi
   names_tool="$mutant"
-  for label in absolute relative relative_root; do
+  # The hosted answers are the ones already taken, kept under each mutant label's name.
+  for label in relative dot_root relative_root twice reached header pragma_relative pragma_lines; do
     cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
   done
-  names_case mutant_absolute "$names_path" "$names_main" > "$WORK/names.mutant.out" && names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_refusal mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/refused.iyi' >> "$WORK/names.mutant.out"
-  local rc=$?
+  local rc=0
+  names_case mutant_relative "$names_path" 'magic_names/main.iyi' > "$WORK/names.mutant.out" &&
+    names_case mutant_dot_root "$REPO_NATIVE/src${names_sep}./magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
+    names_refusal mutant_relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" 'magic_names/refused.iyi' >> "$WORK/names.mutant.out" &&
+    names_refusal mutant_pragma "$names_path" 'magic_names/refused_pragma.iyi' >> "$WORK/names.mutant.out" &&
+    names_refusal mutant_spoof "$names_path" 'magic_names/refused_spoof.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_twice "$names_path" 'magic_names/twice.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_reached "$REPO_NATIVE/src${names_sep}magic_names/../magic_names/lib" 'magic_names/reached.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_header "$names_path" 'magic_names/hdr.iyi' >> "$WORK/names.mutant.out" &&
+    names_case mutant_pragma_relative "$names_path" 'magic_names/pragma.iyi' >> "$WORK/names.mutant.out" &&
+    names_lines mutant_pragma_lines 'magic_names/pragma_lines.iyi' >> "$WORK/names.mutant.out" &&
+    names_refused mutant_pragma_bad 'magic_names/pragma_bad.iyi' >> "$WORK/names.mutant.out" &&
+    names_place mutant_place_relative 'magic_names/casts.iyi' >> "$WORK/names.mutant.out" &&
+    names_place mutant_place_pragma 'magic_names/pragma_cast.iyi' >> "$WORK/names.mutant.out" || rc=$?
   names_tool="$WORK/native$EXE"
   [ "$rc" = 2 ] && return 2
   return "$rc"
 }
+names_status=0
+prove_mutation "a required file or the entry keeps the name it was written under" "$REPO/src/compiler/loader.iyi" \
+  '      HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))' \
+  '      HostNames.record(clean_fn, clean_fn)' \
+  -- names_mutant_check || names_status=1
+prove_mutation "an imported file keeps the front end's spelling of its root" "$REPO/src/compiler/loader.iyi" \
+  'HostNames.record(clean_fn, HostNames.native(import_name))' \
+  'HostNames.record(clean_fn, clean_fn)' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a search root loses the spelling it was written with" "$REPO/src/compiler/loader.iyi" \
+  'roots << {entry, @written_entries[index]}' \
+  'roots << {entry, entry}' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a second spelling of a file loaded once names it another way" "$REPO/src/compiler/foundation/working_dir.iyi" \
+  '    @@files[HostNames.path_of(internal)]?' \
+  '    nil' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a relative entry with a module header is rooted nowhere" "$REPO/src/compiler/loader.iyi" \
+  '            if from_root.ends_with?(suffix)' \
+  '            if from_root.ends_with?(suffix + "x")' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a statement's __FILE__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
+  'file = @host_paths && !loc.pragma_file ? HostNames.of(loc.filename) : loc.filename' \
+  'file = loc.filename' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a statement's __FILE__ names a pragma's file as hosted names a file" "$REPO/src/compiler/syntax/parser.iyi" \
+  'file = @host_paths && !loc.pragma_file ? HostNames.of(loc.filename) : loc.filename' \
+  'file = @host_paths ? HostNames.of(loc.filename) : loc.filename' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a statement's __DIR__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
+  'dir = @host_paths && !loc.pragma_file ? MagicConstant.expand_host_dir(loc) : MagicConstant.expand_dir(loc)' \
+  'dir = MagicConstant.expand_dir(loc)' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a default argument's __FILE__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    HostNames.of(location.filename)' \
+  '    location.filename' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a default argument's __FILE__ names a pragma's file as hosted names a file" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    return location.filename if location.pragma_file' \
+  '    location.filename' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a default argument's __DIR__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if dir = HostNames.dir_of(location.filename)' \
+  '    if dir = HostNames.dir_of("")' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a macro's filename is the expanded name of a file an import found" "$REPO/src/compiler/macros/methods.iyi" \
+  'StringLiteral.new(loc.pragma_file ? loc.filename : HostNames.expanded(loc.filename))' \
+  'StringLiteral.new(loc.pragma_file ? loc.filename : File.expand_path(loc.filename))' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a macro's filename names a pragma's file as hosted names a file" "$REPO/src/compiler/macros/methods.iyi" \
+  'StringLiteral.new(loc.pragma_file ? loc.filename : HostNames.expanded(loc.filename))' \
+  'StringLiteral.new(HostNames.expanded(loc.filename))' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a macro's site is the expanded name of a file an import found" "$REPO/src/compiler/macros/interpreter.iyi" \
+  'if named = HostNames.recorded(file)' \
+  'if named = HostNames.recorded("")' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a failed cast's place is the front end's name of the file" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  named = pragma_file ? filename : (HostNames.recorded(filename) || host_filename(filename, windows))' \
+  '  named = pragma_file ? filename : host_filename(filename, windows)' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a failed cast's place after a pragma is the file hosted names" "$REPO/src/compiler/lower/helpers.iyi" \
+  '  named = pragma_file ? filename : (HostNames.recorded(filename) || host_filename(filename, windows))' \
+  '  named = HostNames.recorded(filename) || host_filename(filename, windows)' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a location pragma is a comment" "$REPO/src/compiler/syntax/lexer.iyi" \
+  '    return false if @pos + 5 >= @source.bytesize' \
+  '    return false' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a pragma in a file moves the package that owns its macros" "$REPO/src/compiler/syntax/lexer.iyi" \
+  '    @origin = @macro_expansion ? "" : @source_name' \
+  '    @origin = ""' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a location pragma of no form is a comment" "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'    else\n      raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\\"...\\">")\n    end\n  end\n\n  # A pragma names a source file\'s place' \
+  $'    else\n      nil\n    end\n  end\n\n  # A pragma names a source file\'s place' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a pop does not go back to the line a push saved" "$REPO/src/compiler/syntax/lexer.iyi" \
+  '    @line_number = @stacked_line_number
+    @column_number = @stacked_column_number
+    @macro_expansion = @stacked_macro_expansion
+    @macro_site_line = @stacked_site_line
+    @pragma_file = @stacked_pragma_file' \
+  '    @column_number = @stacked_column_number
+    @macro_expansion = @stacked_macro_expansion
+    @macro_site_line = @stacked_site_line
+    @pragma_file = @stacked_pragma_file' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a pragma's file is a file hosted names" "$REPO/src/compiler/syntax/lexer.iyi" \
+  '    @pragma_file = true
+    sync_token_place' \
+  '    @pragma_file = false
+    sync_token_place' \
+  -- names_mutant_check || names_status=1
+[ "$names_status" = 0 ] || exit 1
 if [ "$HOST_OS" = windows ]; then
   names_status=0
-  prove_mutation "a required file or the entry keeps the name it was written under" "$REPO/src/compiler/loader.iyi" \
-    '        HostNames.record(clean_fn, File.expand_path(clean_fn))' \
-    '        HostNames.record(clean_fn, clean_fn)' \
-    -- names_mutant_check || names_status=1
   prove_mutation "an imported file keeps the front end's separators" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.native(import_name))' \
     'HostNames.record(clean_fn, import_name)' \
     -- names_mutant_check || names_status=1
-  prove_mutation "a statement's __FILE__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
-    'file = @host_paths ? HostNames.of(loc.filename) : loc.filename' \
-    'file = loc.filename' \
-    -- names_mutant_check || names_status=1
-  prove_mutation "a statement's __DIR__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
-    'dir = @host_paths ? MagicConstant.expand_host_dir(loc) : MagicConstant.expand_dir(loc)' \
-    'dir = MagicConstant.expand_dir(loc)' \
-    -- names_mutant_check || names_status=1
-  prove_mutation "a default argument's __FILE__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
-    '    HostNames.of(location.filename)' \
-    '    location.filename' \
-    -- names_mutant_check || names_status=1
-  prove_mutation "a default argument's __DIR__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
-    '    if dir = HostNames.dir_of(location.filename)' \
-    '    if dir = HostNames.dir_of("")' \
-    -- names_mutant_check || names_status=1
-  prove_mutation "a macro's filename is the expanded name of a file an import found" "$REPO/src/compiler/macros/methods.iyi" \
-    'StringLiteral.new(HostNames.expanded(loc.filename))' \
-    'StringLiteral.new(File.expand_path(loc.filename))' \
-    -- names_mutant_check || names_status=1
-  prove_mutation "a macro's site is the expanded name of a file an import found" "$REPO/src/compiler/macros/interpreter.iyi" \
-    'if named = HostNames.recorded(file)' \
-    'if named = HostNames.recorded("")' \
-    -- names_mutant_check || names_status=1
   [ "$names_status" = 0 ] || exit 1
-else
-  host_limited 'file names: the mutation proofs rebuild the tool on a Windows host, the only one that records host names'
 fi

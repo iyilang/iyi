@@ -1,0 +1,11 @@
+# Counts its runs in the file the gate names, and prints the count.
+import std/env::{ENV}
+import std/file
+
+path = ENV["IYI_GATE_RUN_COUNTER"]? || ""
+count = 1
+if !path.empty?
+  count = File.exists?(path) ? File.read(path).to_i + 1 : 1
+  File.write(path, count.to_s)
+end
+puts count

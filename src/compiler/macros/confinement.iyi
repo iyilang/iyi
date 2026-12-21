@@ -8,7 +8,9 @@ import std/dir::{Dir}
 # the way the hosted compiler decides it (src/compiler/iyi/macros/methods.cr
 # 40-243). The embedding program builds one MacroConfinement per compile and
 # hands it to the macro engine. It does not name the macro's file: each
-# expansion knows the file its macro was written in, and passes that in.
+# expansion knows the file of the macro that wrote it (Location#macro_origin: a
+# generated expansion belongs to the macro that wrote it, not to the package
+# that called it, as hosted's iyi_macro_origin has it), and passes that in.
 #
 # Hosted's iyi_mod_table step has no counterpart here. The port has no module
 # table, so a dependency's package is found as a standalone file's is: the

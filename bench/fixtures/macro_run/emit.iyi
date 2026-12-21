@@ -1,0 +1,9 @@
+# The program macro_run_*.iyi's macros run: it prints its arguments, or the word the first one asks for.
+args = Program.args
+if args[0] == "flag"
+  puts "yes"
+else
+  puts args.inspect
+end
+# Standard error is not the macro's value.
+STDERR.puts "noise"

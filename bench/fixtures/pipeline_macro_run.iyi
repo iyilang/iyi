@@ -1,0 +1,39 @@
+# `run("./program", args...)` in a macro (hosted interpret_run): the program the first argument names is built, started
+# with the other arguments, and what it prints is the macro's value. It is looked for beside the file the macro is
+# written in. Each argument is the text of a macro value (a string, a number, a symbol, the code of a macro variable),
+# an empty or quoted text arrives whole, what the program prints on its standard error is dropped, and the value is
+# code, text or a condition. A program that runs another program in a macro of its own (pipeline_macro_run/nested) and
+# the call a macro was made from (`@caller.first.filename`) work the same (bench/lib/selfhost_pipeline.sh).
+macro greet(name)
+  {{ run("./pipeline_macro_run/gen", "greet", name.stringify, "it's \"q\"", 7, :sym, "") }}
+end
+
+macro choose
+  {% if run("./pipeline_macro_run/gen", "flag").stringify == "puts \"yes\"\n" %}
+    puts "chosen: yes"
+  {% else %}
+    puts "chosen: no"
+  {% end %}
+end
+
+macro per_item(items)
+  {% for item in items %}
+    {{ run("./pipeline_macro_run/gen", "greet", item.stringify, "\\", "\u00e7ay") }}
+  {% end %}
+end
+
+macro where
+  {{ run("./pipeline_macro_run/gen", "file", @caller.first.filename || "none") }}
+end
+
+macro many(a, b, c)
+  {{ run("./pipeline_macro_run/gen", "count", a, b, c) }}
+end
+
+greet "world"
+choose
+per_item ["a", "b c"]
+where
+many 1, 2, 3
+{{ run("./pipeline_macro_run/gen", "top") }}
+{{ run("./pipeline_macro_run/nested", "x", "y") }}

@@ -1,0 +1,15 @@
+# As pipeline_nest_lookup_ivar_refused, with Pointer(Pointer(L299)) as the instance variable's type.
+@[Unsafe("the pointers are made and never read")]
+module pipeline_nest_lookup_ivar_pointer
+
+alias L0 = Int32
+{% for i in (0...299) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+class P(T)
+  @p : Pointer(Pointer(T))? = nil
+end
+
+P(L299).new
+puts 7

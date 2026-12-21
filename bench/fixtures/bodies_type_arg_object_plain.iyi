@@ -1,0 +1,3 @@
+# ... nor an argument written positionally.
+x = [] of Array(Number)
+puts x

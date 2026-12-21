@@ -1,0 +1,3 @@
+require "../ext/spoof_r"
+
+puts r.inspect

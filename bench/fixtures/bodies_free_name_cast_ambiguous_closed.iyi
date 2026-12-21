@@ -1,0 +1,11 @@
+# A literal that two alternatives of a union take is an ambiguous call when the union writes only a variable the
+# argument before it bound (hosted AutocastType#restrict(Union) in the order the arguments are written): `T` is UInt8
+# and 300 is cast to Int64 and to Float64, where the rotation that takes T from the literal built `f(Int32, Int32)`.
+import std/int
+import std/float
+
+def nta_amb_closed(a : T, b : T | (Int64 | Float64)) forall T
+  b
+end
+
+nta_amb_closed(1_u8, 300)

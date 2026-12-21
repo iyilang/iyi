@@ -1,0 +1,25 @@
+# The free-variable retry reads a union that writes only variables bound by an earlier argument as the alternatives it
+# is: a literal is cast to the alternative it fits (`300` to Int64 beside a UInt8), and the argument's own type fits one
+# of them as it is (hosted AutocastType#restrict(Union) in the order the arguments are written, the variable bound by
+# the first argument), where binding the union succeeded for any argument and left the call to the rotation that took
+# the variable from the literal.
+import std/int
+import std/float
+
+def nta_closed(a : T, b : T | Int64) forall T
+  b
+end
+
+def nta_closed_fit(a : T, b : T | Int64, c : T | Int16) forall T
+  b
+end
+
+def nta_closed_fit_c(a : T, b : T | Int64, c : T | Int16) forall T
+  c
+end
+
+puts typeof(nta_closed(1_u8, 300))
+puts typeof(nta_closed(1_u8, 2_u8))
+puts typeof(nta_closed_fit(1_u8, 2_i64, 300))
+puts typeof(nta_closed_fit_c(1_u8, 2_i64, 300))
+puts nta_closed(1_u8, 300)

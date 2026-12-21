@@ -27,7 +27,7 @@ bench/std_digest_exercise.iyi	passes
 bench/std_dir_exercise.iyi	passes
 bench/std_dns_exercise.iyi	passes
 bench/std_ecdsa_exercise.iyi	passes
-bench/std_eiy_exercise.iyi	refused	iyi: panic: macro method 'run' is refused: it runs another program
+bench/std_eiy_exercise.iyi	passes
 bench/std_enum_exercise.iyi	passes
 bench/std_env_exercise.iyi	passes
 bench/std_errno_exercise.iyi	passes
@@ -143,7 +143,7 @@ bench/std_digest_exercise.iyi@linux-x86_64	passes
 bench/std_dir_exercise.iyi@linux-x86_64	passes
 bench/std_dns_exercise.iyi@linux-x86_64	passes
 bench/std_ecdsa_exercise.iyi@linux-x86_64	passes
-bench/std_eiy_exercise.iyi@linux-x86_64	refused	iyi: panic: macro method 'run' is refused: it runs another program
+bench/std_eiy_exercise.iyi@linux-x86_64	passes
 bench/std_enum_exercise.iyi@linux-x86_64	passes
 bench/std_env_exercise.iyi@linux-x86_64	passes
 bench/std_errno_exercise.iyi@linux-x86_64	passes
@@ -259,7 +259,7 @@ bench/std_digest_exercise.iyi@windows-x86_64	passes
 bench/std_dir_exercise.iyi@windows-x86_64	passes
 bench/std_dns_exercise.iyi@windows-x86_64	passes
 bench/std_ecdsa_exercise.iyi@windows-x86_64	passes
-bench/std_eiy_exercise.iyi@windows-x86_64	refused	iyi: panic: macro method 'run' is refused: it runs another program
+bench/std_eiy_exercise.iyi@windows-x86_64	passes
 bench/std_enum_exercise.iyi@windows-x86_64	passes
 bench/std_env_exercise.iyi@windows-x86_64	passes
 bench/std_errno_exercise.iyi@windows-x86_64	passes

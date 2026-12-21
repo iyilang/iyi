@@ -1492,8 +1492,18 @@ pub class Parser < Lexer
       c
     else
       if is_var && !call_only
-        note_block_arg_read(name)
-        Var.new(name).at(location).at_end(name_end)
+        if @token.type == TokenKind::OP_LCURLY
+          # hosted parser.cr 6380-6402: a brace block after a local makes the name a call (`inc { 1 }` with a
+          # parameter `inc`), whether or not arguments came first.
+          block = parse_curly_block(nil)
+          c = Call.new(nil, name, [] of ASTNode, block).at(location)
+          c.end_location = (block ? block.end_location : nil) || name_end
+          c.name_location = location
+          c
+        else
+          note_block_arg_read(name)
+          Var.new(name).at(location).at_end(name_end)
+        end
       else
         if !call_only && !global && @assigned_vars.includes?(name)
           syntax_error("can't use variable name '#{name}' inside assignment to variable '#{name}'", location)
@@ -2638,9 +2648,11 @@ pub class Parser < Lexer
     TupleLiteral.new(a).at(first).at_end(a.last)
   end
 
+  # Hosted parse_yield (parser.cr) reads its arguments with `parse_call_args control: true`, no `allow_curly`: `yield {1, 2}`
+  # is a syntax error there (a tuple needs parentheses), unlike `return {1, 2}`.
   def parse_yield(scope : ASTNode? = nil, location : Location = @token.location) : ASTNode
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
+    call_args = preserve_stop_on_do { parse_call_args(control: true) }
     exps = [] of ASTNode
     if call_args
       if a = call_args.args
@@ -3566,7 +3578,7 @@ pub class Parser < Lexer
       type
     when TokenKind::OP_LCURLY
       next_token_skip_space_or_newline
-      if named_tuple_start?
+      if named_tuple_start? || @token.type == TokenKind::DELIMITER_START
         type = make_named_tuple_type(parse_named_type_args(TokenKind::OP_RCURLY))
       else
         type = make_tuple_type(parse_union_types(TokenKind::OP_RCURLY, true))
@@ -3776,7 +3788,7 @@ pub class Parser < Lexer
     args = [] of ASTNode
     named_args : Array(NamedArgument)? = nil
 
-    if named_tuple_start?
+    if named_tuple_start? || string_literal_start?
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)
     elsif @token.type != TokenKind::OP_RPAREN
       args << parse_type_splat { parse_type_arg }
@@ -3799,12 +3811,29 @@ pub class Parser < Lexer
     Generic.new(name, args, named_args).at(name).at_end(end_location)
   end
 
+  # Hosted parser.cr 7377-7417: a key is a name or a plain string (`NamedTuple("a b": Int32)`), never empty, never
+  # written twice.
   def parse_named_type_args(end_token : TokenKind) : Array(NamedArgument)
     named_args = [] of NamedArgument
     while @token.type != end_token
       name_location = @token.location
-      name = @token.value
-      next_token
+      name = ""
+      if named_tuple_start?
+        name = @token.value
+        next_token
+      elsif string_literal_start?
+        name = parse_string_without_interpolation("named argument")
+      else
+        syntax_error("expected '#{end_token}' or named argument, not #{token_text}", @token.location)
+      end
+
+      if name.empty?
+        syntax_error("named argument cannot have an empty name", name_location)
+      end
+      if named_args.any? { |arg| arg.name == name }
+        syntax_error("duplicated key: #{name}", @token.location)
+      end
+
       check(TokenKind::OP_COLON)
       next_token_skip_space_or_newline
       type = parse_bare_proc_type

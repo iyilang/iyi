@@ -1,0 +1,17 @@
+# A local followed by a brace block is a call with that block (hosted parser.cr parse_var_or_call reads the block
+# whether or not arguments came first): `inc { 1 }` calls `inc` though a parameter is named `inc`, as a name that is
+# no local does.
+macro inc
+  1
+end
+
+def poke(inc = 1)
+  inc { 1 }
+  inc { |x| x }
+  inc { 2 }
+  inc
+end
+
+def plain
+  inc { 3 }
+end

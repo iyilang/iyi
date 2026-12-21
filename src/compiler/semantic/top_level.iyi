@@ -34,6 +34,50 @@ pub class TypeException
   end
 end
 
+# What one parents walk (Type#subtype_of?) knows of the types it met: each is not yet met, being asked (ACTIVE), or
+# answered (SEEN_TRUE, SEEN_FALSE), and `cut` counts the times a type still being asked answered false for a cycle. A
+# walk meets few types, so the table is two arrays searched from the end, and the walks are reused (SemanticProgram
+# #begin_subtype_walk): a walk allocated its three tables for each of the many asks of a compile.
+pub class SubtypeWalk
+  NONE       = 0
+  SEEN_TRUE  = 1
+  SEEN_FALSE = 2
+  ACTIVE     = 3
+
+  property cut : Int32 = 0
+  @ids : Array(UInt64) = [] of UInt64
+  @states : Array(Int32) = [] of Int32
+
+  def reset : Nil
+    @ids.clear
+    @states.clear
+    @cut = 0
+  end
+
+  def state_of(id : UInt64) : Int32
+    i = @ids.size - 1
+    while i >= 0
+      return @states[i] if @ids[i] == id
+      i -= 1
+    end
+    NONE
+  end
+
+  def set_state(id : UInt64, state : Int32) : Nil
+    i = @ids.size - 1
+    while i >= 0
+      if @ids[i] == id
+        @states[i] = state
+        return nil
+      end
+      i -= 1
+    end
+    @ids << id
+    @states << state
+    nil
+  end
+end
+
 module TypeNameEpoch
   @@value : UInt64 = 0_u64
 
@@ -380,7 +424,10 @@ pub abstract class Type
   end
 
   def subtype_of?(other : Type) : Bool
-    subtype_of?(other, Hash(UInt64, Bool).new, Hash(UInt64, Bool).new, [] of UInt64)
+    walk = @program.begin_subtype_walk
+    answer = subtype_of?(other, walk)
+    @program.end_subtype_walk
+    answer
   end
 
   # The parents walk under one (devirtualized) target: a type whose answer is
@@ -402,16 +449,16 @@ pub abstract class Type
   # subtype_of?, so a plain-module parent is asked through this worker
   # directly; any other parent is asked through the public subtype_of? (its
   # own override), its completed answer memoized here.
-  def subtype_of?(other : Type, seen : Hash(UInt64, Bool), active : Hash(UInt64, Bool), cut : Array(UInt64)) : Bool
+  def subtype_of?(other : Type, walk : SubtypeWalk) : Bool
     return true if self == other
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
-    return subtype_of?(target, seen, active, cut) unless target == other
+    return subtype_of?(target, walk) unless target == other
     if self.is_a?(UnionType)
       sut = self.as(UnionType)
       i = 0
       while i < sut.union_types.size
-        return false unless subtype_of_parent?(sut.union_types[i], other, seen, active, cut)
+        return false unless subtype_of_parent?(sut.union_types[i], other, walk)
         i = i + 1
       end
       return true
@@ -426,25 +473,31 @@ pub abstract class Type
       return false
     end
     if self.is_a?(ModuleType)
-      return seen[object_id] if seen.has_key?(object_id)
-      if active[object_id]?
-        cut << object_id
+      known = walk.state_of(object_id)
+      return known == SubtypeWalk::SEEN_TRUE if known == SubtypeWalk::SEEN_TRUE || known == SubtypeWalk::SEEN_FALSE
+      if known == SubtypeWalk::ACTIVE
+        walk.cut = walk.cut + 1
         return false
       end
-      active[object_id] = true
-      cut_mark = cut.size
+      walk.set_state(object_id, SubtypeWalk::ACTIVE)
+      cut_mark = walk.cut
       found = false
       mod = self.as(ModuleType)
       p_idx = 0
       while p_idx < mod.parents.size
-        if subtype_of_parent?(mod.parents[p_idx], other, seen, active, cut)
+        if subtype_of_parent?(mod.parents[p_idx], other, walk)
           found = true
           break
         end
         p_idx = p_idx + 1
       end
-      active.delete(object_id)
-      seen[object_id] = found if found || cut.size == cut_mark
+      if found
+        walk.set_state(object_id, SubtypeWalk::SEEN_TRUE)
+      elsif walk.cut == cut_mark
+        walk.set_state(object_id, SubtypeWalk::SEEN_FALSE)
+      else
+        walk.set_state(object_id, SubtypeWalk::NONE)
+      end
       return found
     end
     false
@@ -453,19 +506,19 @@ pub abstract class Type
   # One step of the subtype_of? walk: a plain module continues in the worker
   # (sharing seen); any other type is asked through its public subtype_of?,
   # whose completed answer is memoized in seen.
-  def subtype_of_parent?(parent : Type, other : Type, seen : Hash(UInt64, Bool), active : Hash(UInt64, Bool), cut : Array(UInt64)) : Bool
+  def subtype_of_parent?(parent : Type, other : Type, walk : SubtypeWalk) : Bool
     if parent.is_a?(ModuleType)
-      return parent.as(ModuleType).subtype_of?(other, seen, active, cut)
+      return parent.as(ModuleType).subtype_of?(other, walk)
     end
-    return seen[parent.object_id] if seen.has_key?(parent.object_id)
-    if active[parent.object_id]?
-      cut << parent.object_id
+    known = walk.state_of(parent.object_id)
+    return known == SubtypeWalk::SEEN_TRUE if known == SubtypeWalk::SEEN_TRUE || known == SubtypeWalk::SEEN_FALSE
+    if known == SubtypeWalk::ACTIVE
+      walk.cut = walk.cut + 1
       return false
     end
-    active[parent.object_id] = true
+    walk.set_state(parent.object_id, SubtypeWalk::ACTIVE)
     answer = parent.subtype_of?(other)
-    active.delete(parent.object_id)
-    seen[parent.object_id] = answer
+    walk.set_state(parent.object_id, answer ? SubtypeWalk::SEEN_TRUE : SubtypeWalk::SEEN_FALSE)
     answer
   end
 
@@ -4140,6 +4193,24 @@ pub class SemanticProgram < NonGenericModuleType
 
   @arm_levels : Hash(UInt64, ArmLevels) = Hash(UInt64, ArmLevels).new
   @arm_levels_epoch : Int64 = -1_i64
+
+  # The walks Type#subtype_of? is making: one per ask in progress, an ask made while a walk is going (a parent that is
+  # not a plain module answers through its own) taking the next. Each is cleared as it is taken.
+  @subtype_walks : Array(SubtypeWalk) = [] of SubtypeWalk
+  @subtype_walks_depth : Int32 = 0
+
+  def begin_subtype_walk : SubtypeWalk
+    @subtype_walks << SubtypeWalk.new if @subtype_walks_depth == @subtype_walks.size
+    walk = @subtype_walks[@subtype_walks_depth]
+    @subtype_walks_depth += 1
+    walk.reset
+    walk
+  end
+
+  def end_subtype_walk : Nil
+    @subtype_walks_depth -= 1
+    nil
+  end
 
   @object_type : ClassType?
   # Non-raising alias probes can recurse through generic arguments.

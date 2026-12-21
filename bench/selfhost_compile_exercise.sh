@@ -679,6 +679,14 @@ refusal_parity "an instance variable assigned a call on a constant" bench/fixtur
 refusal_parity "a class variable assigned the value of an assignment to another" bench/fixtures/compile_cvar_opassign_refused.iyi --prelude=empty
 refusal_parity "a class variable assigned in the value of a typed one" bench/fixtures/compile_cvar_typed_value_refused.iyi --prelude=empty
 refusal_parity "an instance variable read in a class method" bench/fixtures/compile_class_method_ivar_read_refused.iyi --prelude=empty
+# 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
+# it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
+refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
+refusal_parity "an alias of a union holding a generic with no arguments" bench/fixtures/compile_union_generic_alias_refused.iyi --prelude=empty
+refusal_parity "a local declared a union holding Reference" bench/fixtures/compile_union_object_local_refused.iyi --prelude=empty
+refusal_parity "a local declared nilable Value" bench/fixtures/compile_union_object_nilable_refused.iyi --prelude=empty
+refusal_parity "an instance variable declared a union holding Object" bench/fixtures/compile_union_object_ivar_refused.iyi --prelude=empty
+refusal_parity "a return type that is a union holding Object" bench/fixtures/compile_union_object_return_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -1046,6 +1054,18 @@ check_refusal() {
     compile_class_method_ivar_read_refused.iyi)
       expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
       ;;
+    compile_union_object_alias_refused.iyi | compile_union_object_ivar_refused.iyi | compile_union_object_return_refused.iyi)
+      expected="can't use Object in unions yet, use a more specific type"
+      ;;
+    compile_union_generic_alias_refused.iyi)
+      expected="can't use Pointer(T) in unions yet, use a more specific type"
+      ;;
+    compile_union_object_local_refused.iyi)
+      expected="can't use Reference in unions yet, use a more specific type"
+      ;;
+    compile_union_object_nilable_refused.iyi)
+      expected="can't use Value in unions yet, use a more specific type"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -1244,6 +1264,25 @@ mutate_compiler_source "a parameter assigned conditionally takes the restriction
   '    return false unless @conditional_nest == 0' \
   '    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
+
+# A written union is resolved with its members checked: a member that cannot be stored refuses it (hosted lookup(Union)
+# raises whether or not the lookup is the raising one), through every written type the program has.
+mutate_compiler_source "a written union takes a member that cannot be stored" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '    return nil if lookup.can_be_stored?(type)' \
+  '    return nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_alias_refused.iyi"
+mutate_compiler_source "a declared type's union is resolved without its members checked" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_local_refused.iyi"
+mutate_compiler_source "a generic with no arguments in a union is named without its type variables" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '    "can'"'"'t use #{lookup.shown(type)} in unions yet, use a more specific type"' \
+  '    "can'"'"'t use #{type.full_name} in unions yet, use a more specific type"' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_generic_alias_refused.iyi"
+
 
 # The search roots are read in order by IyiPath#find. Reading them backwards makes
 # the second root's module win, which compile_search's exit code shows.

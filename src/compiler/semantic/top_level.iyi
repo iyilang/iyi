@@ -3579,6 +3579,9 @@ pub abstract class TypeHook
   # The virtual type of a type, as the hosted `Type#virtual_type` (an explicit instance variable
   # is typed by it: hosted declare_instance_var).
   abstract def virtual_of(type : Type) : Type
+  # The refusal hosted's lookup(Union) gives a member that cannot be stored (type_lookup.cr: `can't use X in unions yet`),
+  # nil when it can be.
+  abstract def union_member_refusal(type : Type) : String?
 end
 
 # Where an impl's method was written: its impl, and the label the hosted pass prints for it.
@@ -6181,6 +6184,10 @@ pub class SemanticProgram < NonGenericModuleType
         if hook = @merge_hook
           plain = recursive_alias_now?(t) ? t : remove_alias?(t)
           return nil if plain.nil?
+        # Hosted lookup(Union) raises for a member that cannot be stored whether or not the lookup is the raising one.
+        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))
+          raise(message)
+        end
           resolved << hook.virtual_of(plain.as(Type))
         else
           resolved << t

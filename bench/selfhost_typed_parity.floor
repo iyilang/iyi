@@ -136,7 +136,7 @@ src/compiler/macros/ast.iyi 42
 src/compiler/macros/confinement.iyi 35
 src/compiler/macros/engine.iyi 75
 # t17 batch: t16-batch measured 157 of 162 nodes (5 unmatched); t17-macro-gaps +2 = 159; t17-file-names deleted the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation: 6 matched nodes net) = 153; measured 153 of 158, the same 5 unmatched
-src/compiler/macros/interpreter.iyi 153
+src/compiler/macros/interpreter.iyi 154
 src/compiler/macros/macro_parser.iyi 38
 # file shrank: the file holds 72 nodes and every one matches; this row was 73 while the file held more
 src/compiler/macros/methods.iyi 100
@@ -221,7 +221,7 @@ src/compiler/semantic/inline_macros.iyi 79
 # merged tree: oracle 169, matched 157 (t16-nilable-ivar alone: oracle 169, matched 158). Record by record the oracle differs by ImportDecl -1,
 # UsingDecl -1 (the merge joined two import lines), Call +1 (matched) and TypeDeclaration +1: t15's `@args_plain : Set(String)`, a bare
 # `@x : T` the oracle types Nil and no head matches (the standing gap of this file, 11 -> 12). No typing the port had was lost.
-src/compiler/semantic/instance_vars.iyi 222
+src/compiler/semantic/instance_vars.iyi 224
 src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
@@ -231,8 +231,9 @@ src/compiler/semantic/macro_bindings.iyi 35
 src/compiler/semantic/main_visitor.iyi 1072
 src/compiler/semantic/match.iyi 100
 src/compiler/semantic/math_interpreter.iyi 69
-src/compiler/semantic/method_lookup.iyi 46
-src/compiler/semantic/new.iyi 37
+src/compiler/semantic/method_lookup.iyi 49
+# file shrank: the file holds 34 nodes and every one matches; this row was 37 while the file held more
+src/compiler/semantic/new.iyi 34
 src/compiler/semantic/normalizer.iyi 96
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 82

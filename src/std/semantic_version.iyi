@@ -465,6 +465,19 @@ pub struct SemanticVersion
   # such as `1.2` or `1.x`. Join conditions with spaces or commas and alternatives
   # with `||`. Invalid ranges return false. A prerelease needs a prerelease
   # bound with the same major, minor and patch in the matching alternative.
+  # A `v` prefix such as `v1.2.3` and hyphen ranges such as `1.0 - 2.0` are
+  # not supported.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # v = SemanticVersion.parse("1.4.2")
+  # v.satisfies?("^1.2")            # => true
+  # v.satisfies?("~1.3")            # => false
+  # v.satisfies?(">=1.0 <1.4")      # => false
+  # v.satisfies?("0.x || 1.4.x")    # => true
+  # SemanticVersion.parse("2.0.0-rc.1").satisfies?(">=1.0") # => false
+  # ```
   def satisfies?(range : String) : Bool
     matched = false
     range.split("||").each do |alternative|

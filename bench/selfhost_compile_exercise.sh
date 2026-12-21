@@ -688,6 +688,9 @@ refusal_parity "a local declared a union holding Reference" bench/fixtures/compi
 refusal_parity "a local declared nilable Value" bench/fixtures/compile_union_object_nilable_refused.iyi --prelude=empty
 refusal_parity "an instance variable declared a union holding Object" bench/fixtures/compile_union_object_ivar_refused.iyi --prelude=empty
 refusal_parity "a return type that is a union holding Object" bench/fixtures/compile_union_object_return_refused.iyi --prelude=empty
+# 8d-b. A StaticArray size past an Int32 in an alias nothing uses: hosted instantiates the type where it is written.
+refusal_parity "an alias of a StaticArray sized past an Int32" bench/fixtures/compile_static_array_alias_big_refused.iyi --prelude=empty
+refusal_parity "an alias of a StaticArray sized by a constant past an Int32" bench/fixtures/compile_static_array_alias_big_const_refused.iyi --prelude=empty
 # 8e. An instance variable only the code a macro writes into a def assigns: hosted's guess reads the def as written.
 refusal_parity "an instance variable assigned only by a macro call in a def" bench/fixtures/compile_macro_ivar_call_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned only by a macro site in a def" bench/fixtures/compile_macro_ivar_site_refused.iyi --prelude=empty
@@ -1059,6 +1062,9 @@ check_refusal() {
     compile_class_method_ivar_read_refused.iyi)
       expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
       ;;
+    compile_static_array_alias_big_refused.iyi | compile_static_array_alias_big_const_refused.iyi)
+      expected="can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)"
+      ;;
     compile_union_object_alias_refused.iyi | compile_union_object_ivar_refused.iyi | compile_union_object_return_refused.iyi)
       expected="can't use Object in unions yet, use a more specific type"
       ;;
@@ -1275,6 +1281,17 @@ mutate_compiler_source "a parameter assigned conditionally takes the restriction
   '    return false unless @conditional_nest == 0' \
   '    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
+
+mutate_compiler_source "an alias of a StaticArray sized past an Int32 is built" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
+  "      nil" \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_refused.iyi"
+mutate_compiler_source "an alias of a StaticArray sized by a constant past an Int32 is built" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
+  "          nil" \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_const_refused.iyi"
 
 # A written union is resolved with its members checked: a member that cannot be stored refuses it (hosted lookup(Union)
 # raises whether or not the lookup is the raising one), through every written type the program has.

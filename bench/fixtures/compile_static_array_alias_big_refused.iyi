@@ -1,0 +1,3 @@
+# An alias is resolved where it is written, so a StaticArray size past an Int32 in one is refused though nothing uses the
+# alias: "N must be an integer".
+alias Big = StaticArray(Int32, 5000000000)

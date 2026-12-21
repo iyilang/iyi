@@ -1,12 +1,9 @@
+@[Unsafe("types uninitialized static arrays without executing or dereferencing their contents")]
+
 # The sizes the hosted instantiation takes: 0, and up to the largest Int32, written as a literal and held by a constant. A
-# size one past it is the refusal of sem_err_static_array_big, so this is the boundary the check must not move. Only the
-# types are named: nothing here makes an array.
+# size one past it is the refusal of sem_err_static_array_big, so this is the boundary the check must not move.
 SA_MAX = 2147483647
 
-alias SaNone = StaticArray(Int32, 0)
-alias SaWide = StaticArray(UInt8, 2147483647)
-alias SaConst = StaticArray(UInt8, SA_MAX)
-
-none = SaNone.to_s
-wide = SaWide.to_s
-held = SaConst.to_s
+none = uninitialized StaticArray(Int32, 0)
+wide = uninitialized StaticArray(UInt8, 2147483647)
+held = uninitialized StaticArray(UInt8, SA_MAX)

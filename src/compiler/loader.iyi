@@ -117,6 +117,9 @@ pub class IyiPath
             return root.empty? ? "/" : root
           end
           if from_root = absolute
+            {% if flag?(:win32) %}
+              from_root = from_root.split("\\").join("/")
+            {% end %}
             if from_root.ends_with?(suffix)
               root = from_root[0, from_root.size - suffix.size]
               return root.empty? ? "/" : root

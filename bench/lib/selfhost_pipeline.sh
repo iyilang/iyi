@@ -3645,7 +3645,9 @@ bare_variable_refusals() {
   return $rc
 }
 prove_mutation "an instance variable assigned only a call no guess reads is declared by the assignment" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
+  '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
+      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
+      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
   bare_variable_refusals || status=1
 prove_mutation "a name that is no argument of the scanned def is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' '      return true if @args_plain.includes?(name)' -- \

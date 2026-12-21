@@ -7314,7 +7314,16 @@ pub class TopLevelVisitor < Visitor
   # for its own header and says which of the two it is. A trait or a type that is no module has no names to bring.
   def using_module(node : ImportDecl, written : String, file : String) : ModuleType
     segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
-    return if @program.lookup_type_path?(Path.new(segments, true), @current_type)
+    found = @program.lookup_type_path?(Path.new(segments, true), @current_type)
+    if found
+      if found.trait?
+        raise("can't import names from #{found.to_s}, it's a trait. Trait methods are resolved from the receiver's type, never from an import's names \u{2014} see SPEC.md II.3")
+      end
+      unless found.is_a?(ModuleType) && found.as(ModuleType).module?
+        raise("can't import names from #{found.to_s}, it's a #{found.type_desc}")
+      end
+      return found.as(ModuleType)
+    end
     shown = TopLevelVisitor.imported_file_name(file)
     header = nil
     text = File.read?(file)

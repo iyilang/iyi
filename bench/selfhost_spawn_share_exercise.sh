@@ -572,6 +572,7 @@ mkdir -p "$boundary_dir"
 # prints a line per case, exit 1 when the native side differs from the expectation, 2 when hosted does.
 run_boundary_cases() {
   local compiler="$1"; shift
+  IYI_GATE_BASH="$(native_path "$(command -v bash)")" \
   "$PY" - "$(native_path "$IYI")" "$(native_path "$compiler")" "$(native_path "$REPO/bench/fixtures/shareboundary_cases.fixture")" "$(native_path "$boundary_dir")" "$@" <<'PY'
 import concurrent.futures, os, re, subprocess, sys
 iyi, compiler, fixture, work = sys.argv[1:5]
@@ -593,8 +594,9 @@ unknown = only - {name for name, _, _ in cases}
 if unknown:
     raise SystemExit(f'FAIL: no such case {sorted(unknown)}')
 tag = 'native-' + os.path.basename(compiler).replace('.exe', '')
-# bin/iyi is a shell script: native Windows Python cannot start it, Git's bash can.
-hosted = [iyi] if os.name != 'nt' or iyi.lower().endswith(('.exe', '.bat', '.cmd')) else ['bash', iyi]
+# bin/iyi is a shell script: native Windows Python cannot start it, so it goes through the gate's own (Git) bash,
+# named by its full path: a bare 'bash' resolves to System32's WSL launcher before PATH is searched.
+hosted = [iyi] if os.name != 'nt' or iyi.lower().endswith(('.exe', '.bat', '.cmd')) else [os.environ['IYI_GATE_BASH'], iyi]
 def words_of(expect):
     return expect[len('refuses '):] if expect.startswith('refuses ') else None
 def run(case):
@@ -624,13 +626,13 @@ def run(case):
     else:
         hosted_ok = hrc != '0' and words in htext
         native_ok = n.returncode != 0 and words in ntext
-    return name, hosted_ok, native_ok, hrc, n.returncode, ntext
+    return name, hosted_ok, native_ok, hrc, htext, n.returncode, ntext
 selected = [case for case in cases if not only or case[0] in only]
 invalid = failed = False
 with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('BOUNDARY_PAR', '4'))) as pool:
-    for name, hosted_ok, native_ok, hrc, nrc, ntext in pool.map(run, selected):
+    for name, hosted_ok, native_ok, hrc, htext, nrc, ntext in pool.map(run, selected):
         if not hosted_ok:
-            print(f'INVALID {name}: hosted (rc {hrc}) does not do what the case says')
+            print(f'INVALID {name}: hosted (rc {hrc}) does not do what the case says: ' + re.sub(r'\s+', ' ', htext)[:300])
             invalid = True
         elif not native_ok:
             print(f'FAIL {name}: native rc {nrc}: ' + re.sub(r'\s+', ' ', ntext)[:300])

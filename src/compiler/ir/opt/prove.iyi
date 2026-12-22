@@ -1,13 +1,13 @@
 module compiler/ir/opt/prove
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, IntPredicate, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
-import compiler/ir/opt/edit::{Editor}
+import compiler/ir/opt/edit::{Editor, new_inst}
 import compiler/ir/opt/fold::{int_value}
 
 struct Interval
@@ -172,6 +172,11 @@ class Prover
     @ranges = Hash(Value, Interval).new
     @facts = Hash(Value, Array(Fact)).new
     @undo = [] of Value
+    @known = Hash(Inst, Bool).new
+    @known_undo = [] of Inst
+    @branch_folds = [] of Inst
+    @branch_values = [] of Int32
+    @unsigned_divs = [] of Inst
     @aliases = Hash(Value, Value).new
     @alias_undo = [] of Value
     @folded = Hash(Inst, Int32).new
@@ -230,6 +235,8 @@ class Prover
     inst = v.as(Inst)
     folded = @folded[inst]?
     return folded if folded
+    known = @known[inst]?
+    return known ? 1 : 0 unless known.nil?
     if inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux)
       aux = inst.aux.as(IntrinsicAux)
       return condition(inst.args[0], depth + 1) if aux.id == IntrinsicId::ExpectI1
@@ -575,6 +582,11 @@ class Prover
     v = canonical_value(value)
     return unless v.is_a?(Inst)
     inst = v.as(Inst)
+    # The value itself is known on this edge: a branch on it, further down, is decided.
+    if inst.type.int? && inst.type.bits == 1 && !@known.has_key?(inst)
+      @known[inst] = truth
+      @known_undo << inst
+    end
     if inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
       push_facts(inst.args[0], truth, depth + 1)
     elsif inst.op == Op::Xor && inst.args.size == 2 && bool_constant(inst.args[0]) == 1
@@ -800,9 +812,30 @@ class Prover
       if result >= 0
         @folded[inst] = result
         @fold_order << inst
+      elsif (inst.op == Op::SDiv || inst.op == Op::SRem) && inst.args.size == 2 && non_negative_division?(inst)
+        @unsigned_divs << inst
+      end
+    end
+    # The branch ending the block, decided by what is known here, by what this block's own instructions folded to, or
+    # by a constant behind its expect.
+    term = @cfg.block(block).terminator
+    if term.op == Op::CondBr && term.targets[0] != term.targets[1]
+      decided = condition(term.args[0], 0)
+      if decided >= 0 && bool_constant(term.args[0]) < 0 # branch-on-known-value
+        @branch_folds << term
+        @branch_values << decided
       end
     end
     true
+  end
+
+  # A signed division or remainder whose dividend is never negative and whose divisor is positive is the unsigned
+  # one, which the backend does with a multiply and shifts, never a divide instruction or a sign correction.
+  def non_negative_division?(inst : Inst) : Bool
+    return false unless supported?(inst.args[0]) && inst.args[1].type == inst.args[0].type
+    dividend = range_at(inst.args[0])
+    divisor = range_at(inst.args[1])
+    dividend.lo <= dividend.hi && dividend.lo >= 0_i64 && divisor.lo <= divisor.hi && divisor.lo >= 1_i64 # nonnegative-signed-division
   end
 
   def run : Bool
@@ -811,12 +844,14 @@ class Prover
     next_child = [-1] of Int32
     fact_marks = [0] of Int32
     alias_marks = [0] of Int32
+    known_marks = [0] of Int32
     while !nodes.empty?
       top = nodes.size - 1
       block = nodes[top]
       if next_child[top] == -1
         fact_marks[top] = @undo.size
         alias_marks[top] = @alias_undo.size
+        known_marks[top] = @known_undo.size
         next_child[top] = enter(block) ? 0 : @dom.children(block).size
       end
       index = next_child[top]
@@ -827,6 +862,7 @@ class Prover
         next_child << -1
         fact_marks << 0
         alias_marks << 0
+        known_marks << 0
       else
         while @undo.size > fact_marks[top]
           value = @undo.pop
@@ -836,14 +872,27 @@ class Prover
         while @alias_undo.size > alias_marks[top]
           @aliases.delete(@alias_undo.pop)
         end
+        while @known_undo.size > known_marks[top]
+          @known.delete(@known_undo.pop)
+        end
         nodes.pop
         next_child.pop
         fact_marks.pop
         alias_marks.pop
+        known_marks.pop
       end
     end
-    return false if @fold_order.empty?
+    return false if @fold_order.empty? && @branch_folds.empty? && @unsigned_divs.empty?
     editor = Editor.new(@fn, @du)
+    @unsigned_divs.each do |old|
+      unsigned = new_inst(old.op == Op::SDiv ? Op::UDiv : Op::URem, old.type, [old.args[0], old.args[1]] of Value, old.aux_int)
+      editor.insert_before(old, unsigned)
+      editor.replace_all_uses(old, unsigned)
+      editor.erase(old)
+    end
+    @branch_folds.each_with_index do |term, k|
+      editor.set_operand(term, 0, @builder.const_int(term.args[0].type, @branch_values[k].to_i64))
+    end
     @fold_order.each do |inst|
       result = @folded[inst]
       editor.replace_all_uses(inst, @builder.const_int(inst.type, result.to_i64))
@@ -859,7 +908,7 @@ pub def run_prove(mod : Module, fn : Function) : Bool
   interesting = false
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      interesting = true if inst.op == Op::ICmp || (inst.op == Op::ExtractValue && inst.aux_int == 1_i64)
+      interesting = true if inst.op == Op::ICmp || inst.op == Op::SDiv || inst.op == Op::SRem || (inst.op == Op::ExtractValue && inst.aux_int == 1_i64)
     end
   end
   return false unless interesting

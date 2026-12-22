@@ -210,10 +210,10 @@ pub class BuildInputs
      "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu"].each { |path| search << path }
     libraries.each do |name|
       candidates = if name.starts_with?(":")
-        [name[1, name.bytesize - 1]]
-      else
-        ["lib#{name}.so", "lib#{name}.a"]
-      end
+                     [name[1, name.bytesize - 1]]
+                   else
+                     ["lib#{name}.so", "lib#{name}.a"]
+                   end
       found = false
       search.each do |dir|
         candidates.each do |candidate|

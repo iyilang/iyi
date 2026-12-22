@@ -177,6 +177,7 @@ class Prover
     @branch_folds = [] of Inst
     @branch_values = [] of Int32
     @unsigned_divs = [] of Inst
+    @no_wrap = [] of Inst
     @aliases = Hash(Value, Value).new
     @alias_undo = [] of Value
     @folded = Hash(Inst, Int32).new
@@ -753,6 +754,50 @@ class Prover
     false
   end
 
+  # A signed checked operation whose overflow flag is proved clear: its value is the plain operation with nsw, which
+  # keeps what the proof found for the back end.
+  def without_flag(flag : Inst, editor : Editor) : Nil
+    return unless flag.aux_int == 1_i64 && flag.args[0].is_a?(Inst)
+    pair = flag.args[0].as(Inst)
+    return unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux) && pair.args.size == 2
+    id = pair.aux.as(IntrinsicAux).id
+    op = id == IntrinsicId::SAddOverflow ? Op::Add : (id == IntrinsicId::SSubOverflow ? Op::Sub : (id == IntrinsicId::SMulOverflow ? Op::Mul : nil))
+    return if op.nil?
+    values = [] of Inst
+    @du.uses(pair).each do |use|
+      extract = use.user
+      values << extract if extract.op == Op::ExtractValue && use.index == 0 && extract.aux_int == 0_i64
+    end
+    return if values.empty?
+    result = Inst.new(op.as(Op), pair.args[0].type, [pair.args[0], pair.args[1]] of Value, 2_i64, nil, [] of Block, [] of Int64, values[0].name) # prove-flag-clear-nsw
+    editor.insert_before(pair, result)
+    values.each do |extract|
+      editor.replace_all_uses(extract, result)
+      editor.erase(extract)
+    end
+  end
+
+  # An add or subtract of 8, 16 or 32 bits whose operands' ranges here keep the signed result inside the type: it
+  # carries nsw, and its sign-extended 64-bit result is its value.
+  def cannot_wrap?(inst : Inst) : Bool
+    a = canonical_value(inst.args[0])
+    b = canonical_value(inst.args[1])
+    return false unless supported?(a) && a.type == b.type && a.type == inst.type
+    bits = a.type.bits
+    return false unless bits == 8 || bits == 16 || bits == 32
+    return false if indeterminate?(a) || indeterminate?(b)
+    x = range_at(a)
+    y = range_at(b)
+    return false if x.lo > x.hi || y.lo > y.hi
+    lo = min_int(bits)
+    hi = max_int(bits)
+    if inst.op == Op::Add
+      add_fits?(x.lo, y.lo, lo, hi) && add_fits?(x.hi, y.hi, lo, hi) # prove-no-wrap
+    else
+      sub_fits?(x.lo, y.hi, lo, hi) && sub_fits?(x.hi, y.lo, lo, hi)
+    end
+  end
+
   def dead_edge?(from : Int32, to : Int32) : Bool
     term = @cfg.block(from).terminator
     return false unless term.op == Op::CondBr && term.targets[0] != term.targets[1]
@@ -814,6 +859,8 @@ class Prover
         @fold_order << inst
       elsif (inst.op == Op::SDiv || inst.op == Op::SRem) && inst.args.size == 2 && non_negative_division?(inst)
         @unsigned_divs << inst
+      elsif (inst.op == Op::Add || inst.op == Op::Sub) && inst.args.size == 2 && (inst.aux_int & 2_i64) == 0_i64 && cannot_wrap?(inst)
+        @no_wrap << inst
       end
     end
     # The branch ending the block, decided by what is known here, by what this block's own instructions folded to, or
@@ -882,7 +929,7 @@ class Prover
         known_marks.pop
       end
     end
-    return false if @fold_order.empty? && @branch_folds.empty? && @unsigned_divs.empty?
+    return false if @fold_order.empty? && @branch_folds.empty? && @unsigned_divs.empty? && @no_wrap.empty?
     editor = Editor.new(@fn, @du)
     @unsigned_divs.each do |old|
       unsigned = new_inst(old.op == Op::SDiv ? Op::UDiv : Op::URem, old.type, [old.args[0], old.args[1]] of Value, old.aux_int)
@@ -890,11 +937,18 @@ class Prover
       editor.replace_all_uses(old, unsigned)
       editor.erase(old)
     end
+    @no_wrap.each do |old|
+      flagged = Inst.new(old.op, old.type, [old.args[0], old.args[1]] of Value, old.aux_int | 2_i64, nil, [] of Block, [] of Int64, old.name)
+      editor.insert_before(old, flagged)
+      editor.replace_all_uses(old, flagged)
+      editor.erase(old)
+    end
     @branch_folds.each_with_index do |term, k|
       editor.set_operand(term, 0, @builder.const_int(term.args[0].type, @branch_values[k].to_i64))
     end
     @fold_order.each do |inst|
       result = @folded[inst]
+      without_flag(inst, editor) if inst.op == Op::ExtractValue
       editor.replace_all_uses(inst, @builder.const_int(inst.type, result.to_i64))
       editor.erase(inst)
     end

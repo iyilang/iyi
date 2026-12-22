@@ -30,7 +30,7 @@ entry:
   %c = icmp slt i32 %a, %b
   br i1 %c, label %x, label %y
 x:
-  %p = add i32 %a, 1
+  %p = add nsw i32 %a, 1
   br i1 true, label %z, label %w
 y:
   br i1 false, label %w, label %z

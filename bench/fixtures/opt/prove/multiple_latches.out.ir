@@ -13,11 +13,12 @@ body:
   store i1 false, ptr %out, align 1
   br i1 %choose, label %left, label %right
 left:
-  %next_left = add i32 %i, 1
+  %next_left = add nsw i32 %i, 1
   br label %head
 right:
-  %next_right = add i32 %i, 1
+  %next_right = add nsw i32 %i, 1
   br label %head
 done:
   ret void
 }
+

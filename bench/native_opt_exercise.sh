@@ -1409,6 +1409,16 @@ prove_mutation 'SD2: the unsigned operation of a signed remainder is the quotien
   'old.op == Op::SDiv ? Op::URem : Op::UDiv' \
   -- mutation_check SD2 prove sdiv_nonneg || fail 'SD2 was not caught'
 mutation_result SD2
+prove_mutation 'NW1: a sum that may pass the top of its type carries nsw' src/compiler/ir/opt/prove.iyi \
+  '      add_fits?(x.lo, y.lo, lo, hi) && add_fits?(x.hi, y.hi, lo, hi) # prove-no-wrap' \
+  '      add_fits?(x.lo, y.lo, lo, hi) # prove-no-wrap' \
+  -- mutation_check NW1 prove nsw_range_keep || fail 'NW1 was not caught'
+mutation_result NW1
+prove_mutation 'NW2: the value of a checked operation whose flag is clear loses its nsw' src/compiler/ir/opt/prove.iyi \
+  '[pair.args[0], pair.args[1]] of Value, 2_i64, nil, [] of Block, [] of Int64, values[0].name) # prove-flag-clear-nsw' \
+  '[pair.args[0], pair.args[1]] of Value, 0_i64, nil, [] of Block, [] of Int64, values[0].name) # prove-flag-clear-nsw' \
+  -- mutation_check NW2 prove nsw_range || fail 'NW2 was not caught'
+mutation_result NW2
 prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
   '  return nil unless links.size >= 3 &&' \
   '  return nil unless links.size >= 2 &&' \

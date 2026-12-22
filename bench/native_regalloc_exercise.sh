@@ -1860,8 +1860,12 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
   prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      live = @live_out[b].dup' \
-    '      live = bit_row(@vcount)'
+    '      live = @live_out[b].dup
+      insts = @fn.blocks[b].insts
+      unwind = unwind_live(b)' \
+    '      live = bit_row(@vcount)
+      insts = @fn.blocks[b].insts
+      unwind = unwind_live(b)'
   prove_mutation "intervals: a value live out of a block ends before the block does" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        extend_row(@live_out[b], @block_last[b])' \
@@ -1895,8 +1899,8 @@ prove_mutation "spill scratch: one register fewer than the largest instruction n
   '  largest - 1 # spill-scratch-count'
 prove_mutation "crossing: a value live into a block with a boundary counts as crossing it" \
   src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
-  '      live = @live_out[b].dup' \
-  '      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }'
+  $'      live = @live_out[b].dup\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
+  $'      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
   '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \

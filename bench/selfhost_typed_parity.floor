@@ -211,7 +211,7 @@ src/compiler/semantic/call.iyi 50
 src/compiler/semantic/call_error.iyi 35
 src/compiler/semantic/call_nodes.iyi 7
 src/compiler/semantic/cleanup.iyi 12
-src/compiler/semantic/closured_hints.iyi 58
+src/compiler/semantic/closured_hints.iyi 61
 src/compiler/semantic/closures.iyi 164
 src/compiler/semantic/cover.iyi 40
 src/compiler/semantic/default_arguments.iyi 25
@@ -228,7 +228,7 @@ src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 35
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
-src/compiler/semantic/main_visitor.iyi 1079
+src/compiler/semantic/main_visitor.iyi 1089
 src/compiler/semantic/match.iyi 110
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 49

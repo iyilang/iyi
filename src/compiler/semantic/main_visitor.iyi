@@ -4020,7 +4020,7 @@ pub class MainVisitor < TypeNodeHost
           # reads (`@@n += 1` in a subclass's body), where hosted reads the statement: not one inside an `if`, a loop, a `case`,
           # a block or a proc.
           if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
-            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
+            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type}")
           end
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
@@ -4031,8 +4031,8 @@ pub class MainVisitor < TypeNodeHost
         else
           # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
           # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
-          if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
-            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
+          if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}") || InlineMacroLedger.def_hidden_assign?(node)
+            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type}")
           end
           # Only a statement of the body is an initializer: the value of an assignment in a def (`@@a = a`) is read where
           # the def runs, with its own locals.

@@ -133,6 +133,7 @@ FIXTURES=(
   "bench/fixtures/compile_macro_ivar_declared.iyi"
   "bench/fixtures/compile_generic_module_macro.iyi"
   "bench/fixtures/compile_alias_ancestor.iyi"
+  "bench/fixtures/compile_macro_cvar_declared.iyi"
   "bench/fixtures/compile_restriction_undefined_soft.iyi"
 )
 
@@ -943,6 +944,10 @@ refusal_parity "a restriction written with typeof, with a fallback overload" ben
 refusal_parity "an instance variable assigned only by a macro call in a def" bench/fixtures/compile_macro_ivar_call_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned only by a macro site in a def" bench/fixtures/compile_macro_ivar_site_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned only by a generic class's macro" bench/fixtures/compile_macro_ivar_generic_refused.iyi --prelude=empty
+# 8e'. A class variable only the code a macro writes into a def assigns: the same guess, the same refusal.
+refusal_parity "a class variable assigned only by a macro call in a def" bench/fixtures/compile_macro_cvar_call_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned only by a macro site in a def" bench/fixtures/compile_macro_cvar_site_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned only by a generic class's macro" bench/fixtures/compile_macro_cvar_generic_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -1372,6 +1377,12 @@ check_refusal() {
     compile_macro_ivar_generic_refused.iyi)
       expected="can't infer the type of instance variable '@x' of Holder(Int32)"
       ;;
+    compile_macro_cvar_call_refused.iyi | compile_macro_cvar_site_refused.iyi)
+      expected="can't infer the type of class variable '@@x' of Holder"
+      ;;
+    compile_macro_cvar_generic_refused.iyi)
+      expected="can't infer the type of class variable '@@x' of Holder(T)"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -1530,6 +1541,7 @@ clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fi
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
 clean_must_pass "a generated new's magic defaults are the def initialize's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 clean_must_pass "a class that includes generic modules runs their initialize and defaults, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+clean_must_pass "a class variable a macro assigns that a written type or a guess declares is built, as hosted" check_compile_rc "$REPO/bench/fixtures/compile_macro_cvar_declared.iyi" 123
 clean_must_pass "a macro of a generic module or class is found from the type that includes, extends or inherits an instance of it, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_module_macro.iyi" "$WORK/out_cr_compile_generic_module_macro.txt"
 clean_must_pass "an alias named by an include, an extend or a superclass is the type it stands for, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_alias_ancestor.iyi" "$WORK/out_cr_compile_alias_ancestor.txt"
 clean_must_pass "a class holds its own nilable copy of the variable a module only an earlier initialize assigns, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
@@ -1688,6 +1700,25 @@ mutate_compiler_source "a superclass that is an alias is the alias" \
   '        superclass = @program.ancestor_of_alias(@program.lookup_superclass_node(sc_node, @current_type), "a superclass")' \
   '        superclass = @program.lookup_superclass_node(sc_node, @current_type)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_alias_ancestor.iyi" "$WORK/out_cr_compile_alias_ancestor.txt"
+# A class variable only a macro writes into a def is refused as an instance variable is: hosted's guess reads the def as
+# written. The assignment is noted when the macro is expanded (call or site), and refused where it declares nothing.
+mutate_compiler_source "an assignment of a class variable in a macro's expansion is not noted as hidden" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '    @found[node] = true if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar)' \
+  '    @found[node] = true if node.target.is_a?(InstanceVar)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_cvar_call_refused.iyi"
+mutate_compiler_source "a class variable no declaration holds is declared by a hidden assignment" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}") || InlineMacroLedger.def_hidden_assign?(node)' \
+  '          if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_cvar_site_refused.iyi"
+mutate_compiler_source "the generic's class variable is named without its type variables" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '|| InlineMacroLedger.def_hidden_assign?(node)
+            return refuse(node, "can'"'"'t infer the type of class variable '"'"'#{cvar_node.name}'"'"' of #{mod_type}")' \
+  '|| InlineMacroLedger.def_hidden_assign?(node)
+            return refuse(node, "can'"'"'t infer the type of class variable '"'"'#{cvar_node.name}'"'"' of #{mod_type.full_name}")' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_cvar_generic_refused.iyi"
 # Every module's guessed variable is declared before a body is typed (declare_module_copies, declare_guessed), so the check
 # below sees a variable a guess typed as declared. Refusing a hidden assignment whatever the declarations hold would refuse
 # compile_macro_ivar_declared's module and generic class, which hosted builds.

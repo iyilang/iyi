@@ -291,7 +291,9 @@ def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, 
   cost = budget.callee_cost(callee)
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
-  unless match_helper || cost <= 40 || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400)
+  # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
+  # still worth its copy there.
+  unless match_helper || cost <= 40 || (cost <= 64 && in_loop?(fn, block)) || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400) # loop-site-limit
     return false
   end
   # Removing the call and adding the entry branch cancel; cloning preserves

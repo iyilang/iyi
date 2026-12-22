@@ -103,7 +103,7 @@ src/compiler/lower/cast.iyi 52
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
-src/compiler/lower/const.iyi 64
+src/compiler/lower/const.iyi 65
 src/compiler/lower/context.iyi 180
 src/compiler/lower/ensure.iyi 13
 src/compiler/lower/fun.iyi 46

@@ -4,4 +4,4 @@ def ask
   responds_to?(:ask)
 end
 
-puts ask
+ask

@@ -1454,8 +1454,8 @@ mutate_compiler_source "a class reads the module's non-nilable variable where it
 
 mutate_compiler_source "a non-generic module's guessed variable is not handed to the class that includes it" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '        candidates[name] = guess.type unless candidates.has_key?(name)' \
-  '        guess.type' \
+  '        candidates[name] = generic_module ? nil : guess.type unless candidates.has_key?(name)' \
+  '        generic_module' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
 
 # A macro parameter's `__LINE__` and `__END_LINE__` default are the lines of the macro call (hosted interpreter.cr

@@ -1147,10 +1147,10 @@ pub abstract class ModuleType < NamedType
   # metaclass) the macros are the instance type's, as hosted keeps a type's macros on its metaclass (`lookup_macro`,
   # types.cr:641-667): a class method of the name hides them, and the ancestors' follow (`lookup_path_macro_in_scope?`).
   def lookup_call_macro?(call : Call) : Macro?
-    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
-    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
+    found = lookup_scope_macro?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
+    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
     # Hosted Call#in_macro_target (call.cr:1226-1230): a scope whose instance type is a module (the program is one)
     # looks in Object too, so `getter` and the other macros Object defines work in a module's body. The test is
     # hosted_module?'s, written out: a bare call of a unit def from this virtual self is a dispatched call the port's
@@ -1245,6 +1245,15 @@ pub abstract class ModuleType < NamedType
 
   def lookup_call_macro_in_scope?(call : Call) : Macro | Bool | Nil
     lookup_call_macro_in_scope?(call, Set(UInt64).new)
+  end
+
+  # What this type alone answers for a macro call written in its scope (hosted `Type#lookup_macro` of the scope): the macro,
+  # true when a def of the name hides the macros (hosted DefInMacroLookup), nil when it has none. A with ... yield's scope
+  # is asked this and nothing more (hosted Call#in_macro_target asks it first, then the call's own scope, Object, the
+  # program and the file's private macros).
+  def lookup_scope_macro?(call : Call) : Macro | Bool | Nil
+    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
+    instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
   end
 
   # A type already searched on this walk is not searched again (seen): the

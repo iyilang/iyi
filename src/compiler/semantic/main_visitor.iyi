@@ -2947,16 +2947,18 @@ pub class MainVisitor < TypeNodeHost
         # A generic's macros are written on the generic type, which its instance's defs are typed under.
         a_macro = lookup_type.as(GenericInstanceType).generic_type.as(ModuleType).lookup_call_macro?(node)
       end
-      # Hosted in_macro_target (call.cr:1216-1219) asks a with ... yield's scope first; a macro it answers that the
-      # scope of the call does not is not expanded here yet.
+      # Hosted in_macro_target (call.cr:1665-1669) asks a with ... yield's scope first, and that alone (its own macros and its
+      # ancestors', not the program's): a macro it answers is the call's, and a def of the name there (DefInMacroLookup) ends
+      # the lookup with no macro (call.cr:1612-1620). The macro is expanded where the call is written, so `@type` is that
+      # scope's (semantic_visitor.cr:2124).
       if ws = @with_scope
         ws_lookup = ws.is_a?(VirtualType) ? ws.as(VirtualType).base_type : ws
         if ws_lookup.is_a?(ModuleType)
-          if ws_macro = ws_lookup.as(ModuleType).lookup_call_macro?(node)
-            if a_macro.nil? || a_macro.object_id != ws_macro.object_id
-              refuse(node, "not ported: a macro call in a with ... yield block that the scope #{ws.full_name} answers (hosted call.cr:1216 in_macro_target)")
-              return true
-            end
+          ws_found = ws_lookup.as(ModuleType).lookup_scope_macro?(node)
+          if ws_found.is_a?(Macro)
+            a_macro = ws_found.as(Macro)
+          elsif ws_found == true
+            a_macro = nil
           end
         end
       end

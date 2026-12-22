@@ -774,6 +774,12 @@ check_lib_types_diverge() {
       echo "decisive: semdecl_lib_types.iyi: the mutant driver refuses the prelude: $(head -n 1 "$WORK/mut_lt.err")"
       return 1
     fi
+    # Since the union members are checked as the lookup stores them (a bare generic, `Proc(*T, R)`, is no union member),
+    # the same mutant is refused earlier, at the first prelude union that names a generic.
+    if grep -q "^iyi: panic: can't use [A-Za-z(), *]* in unions yet, use a more specific type" "$WORK/mut_lt.err"; then
+      echo "decisive: semdecl_lib_types.iyi: the mutant driver refuses the prelude: $(head -n 1 "$WORK/mut_lt.err")"
+      return 1
+    fi
     echo "INVALID MUTANT: declaration driver failed"
     return 0
   }

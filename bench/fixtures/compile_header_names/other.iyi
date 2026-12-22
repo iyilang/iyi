@@ -1,0 +1,10 @@
+# lib/ax/x.iyi declares `module ax/z`, so Ax::Z is there and has no `zf`: the names are read from the type the path spells,
+# not from the module of the file lib/ax/z.iyi it was found in (which declares `module lib/ax/z`).
+import lib/ax/x
+import ax/z::{zf}
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(zf)

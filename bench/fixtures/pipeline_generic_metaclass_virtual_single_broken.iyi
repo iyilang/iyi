@@ -1,0 +1,8 @@
+# Broken: the array of one such metaclass, whose element type is the virtual metaclass itself.
+class GB(T)
+end
+
+class GS < GB(Int32)
+end
+
+puts [GB(Int32)].size

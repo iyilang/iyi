@@ -818,19 +818,19 @@ body_prove prove_mutation "a definition probe's own path to a private type is no
   '    if !node.iyi_synthetic && (message = @program.private_path_error?(node, @current_type))' \
   '    if message = @program.private_path_error?(node, @current_type)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a class definition's name reaches its private type (reopening is not a reference)" "$MAIN_VISITOR" \
-  $'  def visit(node : ClassDef) : Bool\n    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
+  $'  def visit(node : ClassDef) : Bool\n    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
   $'  def visit(node : ClassDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a reopened private type's initializers are collected by its definition's name" "$MAIN_VISITOR" \
-  $'      t = declared_scope(node.as(ClassDef).name, owner)\n      raise("the class #{node.as(ClassDef).name} names no declared type where its initializers are collected") if t.nil?' \
+  $'      t = declared_scope_in_file(node, node.as(ClassDef).name, owner)\n      raise("the class #{node.as(ClassDef).name} names no declared type where its initializers are collected") if t.nil?' \
   '      t = @program.lookup_type_path?(node.as(ClassDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a module definition's name reaches its private module (reopening is not a reference)" "$MAIN_VISITOR" \
-  $'  def visit(node : ModuleDef) : Bool\n    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the module #{node.name} names no declared type where it is typed") if t.nil?' \
+  $'  def visit(node : ModuleDef) : Bool\n    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the module #{node.name} names no declared type where it is typed") if t.nil?' \
   $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a reopened private module's initializers are collected by its definition's name" "$MAIN_VISITOR" \
-  $'      t = declared_scope(node.as(ModuleDef).name, owner)\n      raise("the module #{node.as(ModuleDef).name} names no declared type where its initializers are collected") if t.nil?' \
+  $'      t = declared_scope_in_file(node, node.as(ModuleDef).name, owner)\n      raise("the module #{node.as(ModuleDef).name} names no declared type where its initializers are collected") if t.nil?' \
   '      t = @program.lookup_type_path?(node.as(ModuleDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "lowering enters a reopened private class by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -1243,6 +1243,6 @@ body_prove prove_mutation "an argument whose own type fits an alternative of a u
   '      return type if fits' \
   '      return nil if fits' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
 body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
-  '      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
-  '      if false && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+  '      if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+  '      if cast.full_name != name && (false || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 bodies_verdict

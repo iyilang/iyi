@@ -312,7 +312,7 @@ for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fix
 fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
-for name in fold_int fold_icmp_signed identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
+for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
@@ -507,6 +507,14 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 
+echo '== 2b2. switch formation and the constant switch'
+for file in "$FIXTURES/switch/"*.ir; do
+  case "$file" in *.out.ir) continue ;; esac
+  name=$(basename "$file" .ir)
+  if [ -f "$FIXTURES/switch/$name.out.ir" ]; then fixture_check switch "$name" changed; else fixture_check switch "$name" keep; fi
+  fixture_stats switch "$file"
+done
+
 echo '== 2c. loop-invariant code motion'
 for file in "$FIXTURES/licm/"*.ir; do
   case "$file" in *.out.ir) continue ;; esac
@@ -573,7 +581,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1398,6 +1406,41 @@ prove_mutation 'SD2: the unsigned operation of a signed remainder is the quotien
   'old.op == Op::SDiv ? Op::URem : Op::UDiv' \
   -- mutation_check SD2 prove sdiv_nonneg || fail 'SD2 was not caught'
 mutation_result SD2
+prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
+  '  return nil unless links.size >= 3 &&' \
+  '  return nil unless links.size >= 2 &&' \
+  -- mutation_check SW1 switch chain_to_switch_keep || fail 'SW1 was not caught'
+mutation_result SW1
+prove_mutation 'SW2: two arms of a chain may share a block' src/compiler/ir/opt/switch.iyi \
+  '    break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)' \
+  '    break if seen_values.includes?(next_link.constant)' \
+  -- mutation_check SW2 switch chain_to_switch_keep || fail 'SW2 was not caught'
+mutation_result SW2
+prove_mutation 'SW3: a chain test read elsewhere is a switch case' src/compiler/ir/opt/switch.iyi \
+  '    break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays' \
+  '    break unless true # a chain test read elsewhere stays' \
+  -- mutation_check SW3 switch chain_to_switch_keep || fail 'SW3 was not caught'
+mutation_result SW3
+prove_mutation 'SW4: an open default over a range with holes is arithmetic' src/compiler/ir/opt/switch.iyi \
+  '  return false if default_open && span != count.to_i64' \
+  '  return false if false && span != count.to_i64' \
+  -- mutation_check SW4 switch constant_linear_keep || fail 'SW4 was not caught'
+mutation_result SW4
+prove_mutation 'SW5: a line through the first two points is taken without checking the rest' src/compiler/ir/opt/switch.iyi \
+  '    return nil unless canonical(bits, slope &* xs[k] &+ offset) == ys[k]' \
+  '    return nil unless true || canonical(bits, slope &* xs[k] &+ offset) == ys[k]' \
+  -- mutation_check SW5 switch constant_linear_keep || fail 'SW5 was not caught'
+mutation_result SW5
+prove_mutation 'SW6: the slope of a line is its first difference' src/compiler/ir/opt/switch.iyi \
+  '  slope = dx == -1_i64 ? 0_i64 &- dy : dy // dx' \
+  '  slope = dx == -1_i64 ? 0_i64 &- dy : dy' \
+  -- mutation_check SW6 switch constant_linear || fail 'SW6 was not caught'
+mutation_result SW6
+prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/opt/switch.iyi \
+  '    next if continues_chain?(block, candidate.as(CompareLink)) #' \
+  '    next if false && continues_chain?(block, candidate.as(CompareLink)) #' \
+  -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
+mutation_result SW7
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

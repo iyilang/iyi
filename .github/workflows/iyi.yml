@@ -6366,8 +6366,10 @@ jobs:
 
       # Each shard runs its share of the self-host gates with separate logs.
       - name: The self-host gates
+        id: gates
         env:
           SELFHOST_ARTIFACT_DIR: ${{ runner.temp }}/selfhost-elf
+          IYI_FP_SEED_OUT: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # Two gates at a time, the second in a checkout of its own
@@ -6379,6 +6381,18 @@ jobs:
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+
+      # Keep the compiler this run built. A cached verdict cannot supply its bytes.
+      # A shard that skipped the stages for lack of memory has no seed to upload.
+      - &keep_fixed_point_seed
+        name: Preserve the fixed point seed
+        if: ${{ steps.gates.outputs.fixed_point_seed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iyi-seed-${{ env.SELFHOST_HOST }}
+          path: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Locate the AArch64 ELF artifact shard
         id: elf_shard
@@ -6493,7 +6507,9 @@ jobs:
       # the Linux runner and Namespace's Mac gave it, and GitHub's macOS runner
       # gives en_US.UTF-8's, which puts `x_y.iyi` before `x.iyi`.
       - name: The self-host gates
+        id: gates
         env:
+          IYI_FP_SEED_OUT: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # One gate at a time on darwin. GitHub's macos-15 has three cores
@@ -6505,6 +6521,8 @@ jobs:
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+
+      - *keep_fixed_point_seed
 
       - name: Preserve complete compiler component logs
         if: always()
@@ -6580,15 +6598,19 @@ jobs:
           path: ${{ runner.temp }}/selfhost-ir-oracle
 
       - name: The self-host gates
+        id: gates
         shell: bash
         env:
           IR_ORACLE_DIR: ${{ runner.temp }}/selfhost-ir-oracle
+          IYI_FP_SEED_OUT: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # Two gates at a time, as on Linux, and SELFHOST_LANES turns it off.
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
         run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+
+      - *keep_fixed_point_seed
 
       - name: Preserve complete compiler component logs
         if: always()

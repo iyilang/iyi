@@ -376,6 +376,19 @@ def close_over_needs(jobs, selected):
     return selected
 
 
+def only_selection(jobs, only):
+    """A partial dispatch: the jobs it names and the jobs they `needs`, no more (SELECT_WITH is how a pull request keeps
+    coverage; a diagnostic run of one Windows shard does not want the Linux shards)."""
+    selected = set(only)
+    pending = list(selected)
+    while pending:
+        for need in jobs[pending.pop()]["needs"]:
+            if need not in selected and need not in NOT_PLANNED:
+                selected.add(need)
+                pending.append(need)
+    return selected, f"PARTIAL dispatch: only {', '.join(only)} and the jobs they need"
+
+
 def touches_ci(files):
     return any(f.startswith(".github/") or f == "scripts/ci_plan.py" for f in files)
 
@@ -522,7 +535,16 @@ def main():
                                       os.environ.get("GITHUB_REPOSITORY"))
         ci_jobs = changed_ci_jobs(jobs, base_text)
 
-    selected, reason = plan(jobs, args.event, args.ref, files, bench_texts(), ci_jobs)
+    only = [name.strip() for name in os.environ.get("CI_ONLY_JOBS", "").split(",") if name.strip()]
+    if only and args.event != "workflow_dispatch":
+        sys.exit("ci_plan: CI_ONLY_JOBS is for a manual dispatch")
+    if only:
+        unknown = [name for name in only if name not in jobs or name in NOT_PLANNED]
+        if unknown:
+            sys.exit(f"ci_plan: only_jobs names jobs the workflow does not plan: {', '.join(unknown)}")
+        selected, reason = only_selection(jobs, only)
+    else:
+        selected, reason = plan(jobs, args.event, args.ref, files, bench_texts(), ci_jobs)
     if ci_jobs is not None:
         reason += f"; {len(ci_jobs)} jobs differ from the base branch's workflow"
     if args.event == "schedule":

@@ -1,4 +1,6 @@
 name: iyi
+# A partial dispatch (only_jobs) says so in the name of its run; every other run keeps the name GitHub gives it.
+run-name: "${{ inputs.only_jobs != '' && format('PARTIAL: {0} / shards {1} - {2}', inputs.only_jobs, inputs.shards != '' && inputs.shards || 'all', github.ref_name) || '' }}"
 
 # The only workflow this fork runs.
 #
@@ -88,6 +90,24 @@ on:
         description: "The darwin jobs on GitHub's macos-15, not the project's Mac runners"
         type: boolean
         default: false
+      # A partial run, to look at one failure without the other fifty jobs: only these jobs (and the jobs they need), a
+      # comma-separated list of job ids such as `selfhost-windows`. The run is named PARTIAL and its result job says so, so a
+      # partial run never reads as a full green CI. Empty: the full set, as before.
+      only_jobs:
+        description: "PARTIAL run: only these job ids (comma-separated) and what they need; empty runs the full set"
+        type: string
+        default: ""
+      # The matrix shards of the Windows self-host job, as a comma-separated list such as `2, 4`; empty: all twelve.
+      shards:
+        description: "PARTIAL run: only these shards of selfhost-windows (comma-separated); empty runs all twelve"
+        type: string
+        default: ""
+      # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
+      # for those gates; empty: each gate's own limit.
+      gate_limit:
+        description: "Seconds a self-host gate may take: N, or gate=N,gate=N; empty: twice its weight, no more than the job has left"
+        type: string
+        default: ""
   schedule:
     # 02:17 UTC: off the hour, when every other scheduled workflow starts.
     - cron: "17 2 * * *"
@@ -153,6 +173,7 @@ jobs:
         name: Plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CI_ONLY_JOBS: ${{ inputs.only_jobs }}
         run: python3 scripts/ci_plan.py
 
   # The gates that read only the tree, in a job of their own so that a
@@ -6529,7 +6550,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
     env:
       SELFHOST_HOST: windows-x86_64
     name: "The self-host gates, on Windows x86_64, shard ${{ matrix.shard }} of 12"
@@ -6588,6 +6609,11 @@ jobs:
           # Two gates at a time, as on Linux, and SELFHOST_LANES turns it off.
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
+          # What a gate may take is its own limit (bench/selfhost_gates.sh gate_limit), no more than what the job has left:
+          # 240 minutes, less the setup before the gates (a generous 40) is 12,000 s. A gate that hangs is killed, named and
+          # its log printed, before the job's own limit cancels it and loses every log.
+          SELFHOST_JOB_SECONDS: "12000"
+          SELFHOST_GATE_LIMIT: ${{ inputs.gate_limit }}
         run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
 
       - name: Preserve complete compiler component logs
@@ -6740,14 +6766,23 @@ jobs:
       - name: Every selected job passed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          PARTIAL: "${{ inputs.only_jobs != '' && format('PARTIAL: {0} / shards {1}', inputs.only_jobs, inputs.shards != '' && inputs.shards || 'all') || '' }}"
         run: |
           printf '%s' "$RESULTS" | python3 -c '
-          import json, sys
+          import json, os, sys
           results = json.load(sys.stdin)
           selected = set(json.loads(results["plan"]["outputs"]["jobs"]))
           failed = sorted(
               {name for name, job in results.items() if job["result"] in ("failure", "cancelled")}
               | {name for name in selected | {"plan"}
                  if results.get(name, {}).get("result") != "success"})
-          print("not successful: " + ", ".join(failed) if failed else "every selected job passed")
+          partial = os.environ.get("PARTIAL", "")
+          verdict = "not successful: " + ", ".join(failed) if failed else "every selected job passed"
+          if partial:
+              verdict = partial + " - NOT a full CI run - " + verdict
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as f:
+                      f.write("**" + verdict + "**\n")
+          print(verdict)
           sys.exit(1 if failed else 0)'

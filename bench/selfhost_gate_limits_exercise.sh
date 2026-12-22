@@ -23,6 +23,7 @@ status=0
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 MARK="gatelimit_$$_$RANDOM"
+export GATE_DIAG_WINDOW=1
 PROG="spin$MARK"
 
 # The looping program: a python that starts a python, both spinning. $1 names a fixture, which the command line then holds.
@@ -87,6 +88,8 @@ exec 9>&-
 expect "the looping check is named with its limit" "FAIL: mutation check did not end within 4 s: a looping mutant" "$WORK/mutation.out"
 expect "the processes still running are listed with their command lines" "loop_fixture.iyi" "$WORK/mutation.out"
 expect "and with their CPU seconds" "still running:" "$WORK/mutation.out"
+expect "what they were doing is told before the kill: CPU over the window" "in 1 s) threads=" "$WORK/mutation.out"
+expect "and what the machine had left" "resources: free memory" "$WORK/mutation.out"
 expect_not "the looping mutant is not caught" "caught: a looping mutant" "$WORK/mutation.out"
 expect "the looping proof is a failure" "looping proof status 1" "$WORK/mutation.out"
 expect "the proof after it still runs and is caught" "caught: a proof after the looping one" "$WORK/mutation.out"

@@ -661,7 +661,7 @@ module NativeCg
     if command == "obj"
       mod = load(args[1])
       darwin = mod.target.darwin?
-      result = compile_module(mod, darwin)
+      result = compile_module(mod, darwin, false)
       if result.is_a?(String)
         fail(result.as(String))
       end

@@ -438,6 +438,14 @@ if ! check_threads "$WORK/exercise$EXE"; then
   status=1
 fi
 
+if [ "$(IYI_WORKERS=1 "$WORK/exercise$EXE" --threads-probe)" != "n_threads=1" ]; then
+  echo "  IYI_WORKERS=1 did not set the default thread count"
+  status=1
+fi
+if [ "$(IYI_WORKERS=1 "$WORK/exercise$EXE" --threads-probe --threads 3)" != "n_threads=3" ]; then
+  echo "  --threads did not override IYI_WORKERS"
+  status=1
+fi
 
 # Compare combined output with symmetric help-column normalization, then compare
 # each captured stream without option-column normalization.

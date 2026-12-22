@@ -129,6 +129,39 @@ if ! "$IYI" build -o "$(native_path "$LINK_MACHO")" "$(native_path "$REPO/src/co
   exit 1
 fi
 
+echo "== 1b. native_cg handles deep type layouts on the caller stack"
+if "$PY" - "$(native_path "$WORK/deep-layout.ir")" <<'PY'
+import sys
+from pathlib import Path
+lines = [
+    "; iyi-ir 1",
+    'source_filename = "deep_layout"',
+    'target triple = "aarch64-apple-darwin"',
+    'target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"',
+    "%T0 = type { i64 }",
+]
+lines += [f"%T{i} = type {{ %T{i - 1} }}" for i in range(1, 800)]
+lines += [
+    "define internal iyicc i64 @deep() {",
+    "entry:",
+    "  %p = alloca %T799",
+    "  ret i64 0",
+    "}",
+    "define internal iyicc i64 @other() {",
+    "entry:",
+    "  ret i64 1",
+    "}",
+]
+Path(sys.argv[1]).write_text("\n".join(lines) + "\n")
+PY
+then
+  if ! IYI_WORKERS=2 "$DRV" obj "$(native_path "$WORK/deep-layout.ir")" "$(native_path "$WORK/deep-layout.o")" >"$WORK/deep-layout.log" 2>&1; then
+    fail "native_cg failed on deep type layout: $(cat "$WORK/deep-layout.log")"
+  fi
+else
+  fail "could not generate the deep type layout fixture"
+fi
+
 echo "== 2. native driver dependency floor on $HOST_ID: $(native_path "$DRV")"
 case "$HOST_OS" in
   darwin)

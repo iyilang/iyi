@@ -13,9 +13,9 @@ pub class NativeJob
   getter darwin : Bool
   getter desc : TargetDesc
   getter functions : Array(Function)
-  property mirs : Array(MFunction | String)
+  property mirs : Array(MFunction | String | Panicked)
 
   def initialize(@mod : Module, @syms : Hash(String, Int32), @darwin : Bool, @desc : TargetDesc, @functions : Array(Function))
-    @mirs = [] of MFunction | String
+    @mirs = [] of MFunction | String | Panicked
   end
 end

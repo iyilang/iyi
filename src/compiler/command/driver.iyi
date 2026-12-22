@@ -146,6 +146,11 @@ pub class CompilerOptions
     @time = false
     @single_module = false
     @n_threads = 8
+    if worker_env = Program.env("IYI_WORKERS")
+      if workers = worker_env.to_i?
+        @n_threads = workers if workers > 0
+      end
+    end
     @target_triple = nil
     @verbose = false
     @static_link = false

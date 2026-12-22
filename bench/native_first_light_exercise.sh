@@ -254,6 +254,40 @@ for ir in bench/fixtures/native_refused/*.ir; do
   fi
 done
 
+if [ "$HOST_ID" = darwin-arm64 ]; then
+  echo "== 3c. parallel native emission preserves bytes and failure order"
+  parallel_ir="$work_native/many-functions.ir"
+  if ! "$PY" - "$REPO_NATIVE/bench/fixtures/native_first_light/rt_helpers.ir" "$parallel_ir" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+extra = "".join(
+    f"\ndefine internal iyicc i64 @parallel_fixture_{i}(i64 %x) {{\nentry:\n  ret i64 %x\n}}\n"
+    for i in range(40)
+)
+Path(sys.argv[2]).write_text(source + extra)
+PY
+  then
+    fail "could not generate the many-function fixture"
+  fi
+  if IYI_WORKERS=1 "$tool" "$parallel_ir" -o "$work_native/serial-parallel-check" >"$work/serial-parallel.log" 2>&1 &&
+     IYI_WORKERS=2 "$tool" "$parallel_ir" -o "$work_native/two-parallel-check" >"$work/two-parallel.log" 2>&1 &&
+     cmp -s "$work/serial-parallel-check" "$work/two-parallel-check"; then
+    echo "   one and two workers emit identical bytes"
+  else
+    fail "one and two workers differ or failed: $(cat "$work/serial-parallel.log" "$work/two-parallel.log" 2>/dev/null)"
+  fi
+  for workers in 1 2; do
+    IYI_WORKERS="$workers" IYI_NATIVE_REGALLOC=invalid "$tool" \
+      "$REPO_NATIVE/bench/fixtures/native_parallel/panic_after_refusal.ir" \
+      -o "$work_native/parallel-refusal-$workers" >"$work/parallel-refusal-$workers.log" 2>&1
+    rc=$?
+    if [ "$rc" -ne 1 ] || ! grep -Fq 'an i192 value is used in a way that is not lowered' "$work/parallel-refusal-$workers.log"; then
+      fail "workers=$workers did not report the first refusal: $(cat "$work/parallel-refusal-$workers.log")"
+    fi
+  done
+fi
+
 echo "== 4. the tripwire log is empty: no ld, cc, clang, gcc, codesign, dsymutil, llvm-config or as ran"
 if [ "$HOST_ID" != darwin-arm64 ]; then
   host_limited "first-light tripwire: Darwin native linking was not run; Windows cannot intercept native launches with POSIX shims"

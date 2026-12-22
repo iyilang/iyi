@@ -2628,8 +2628,11 @@ pub class MainVisitor < TypeNodeHost
       if ctx = @jump_block_context
         merge_block_exit(ctx, @vars, block)
       end
-    elsif proc_def = @jump_proc
+    elsif (proc_def = @jump_proc) && proc_def.captured_block
       node.target = proc_def
+    else
+      # Hosted end_visit(Next): a proc literal is no target, only a def made for a captured block is.
+      return refuse(node, "invalid next")
     end
     if nts = @next_types
       note_settle_list(nts)
@@ -3825,7 +3828,10 @@ pub class MainVisitor < TypeNodeHost
           declared = ivar.as(MetaTypeVar).type
           # A symbol literal is the enum member it names (check_automatic_cast); the allocation lowers it as that member.
           unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?
-            refuse(value, "instance variable '#{entry.name}' of #{type.full_name} must be #{declared.full_name}, not (#{declared.full_name} | #{val_type.full_name})")
+            # Hosted names the declared type merged with the value's (a type is frozen against its union), except in an
+            # instance of a generic class, whose initializer is typed on its own: the value's type alone.
+            seen = type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(declared, val_type).full_name
+            refuse(value, "instance variable '#{entry.name}' of #{type.full_name} must be #{declared.full_name}, not #{seen}")
           end
         end
         entries << InstanceVarInitializer.new(entry.owner, entry.name, value)
@@ -4564,7 +4570,8 @@ pub class MainVisitor < TypeNodeHost
                         else
                           target_scope
                         end
-          return refuse(node, "instance variable '#{node.var.as(InstanceVar).name}' of #{target_type.full_name} must be #{decl_type.full_name}, not (#{decl_type.full_name} | #{val_type.full_name})")
+          seen = target_type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(decl_type, val_type).full_name
+          return refuse(node, "instance variable '#{node.var.as(InstanceVar).name}' of #{target_type.full_name} must be #{decl_type.full_name}, not #{seen}")
         end
         if node.var.is_a?(Var) && (refusal = symbol_enum_autocast_refusal(val, val_type, decl_type))
           return refuse(val, refusal)
@@ -7576,7 +7583,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       if names.size > 1 && NumericAutocast.supports?(args[i], type_of(args[i]))
-        value = args[i].is_a?(NumberLiteral) ? args[i].as(NumberLiteral).value : (args[i].is_a?(SymbolLiteral) ? args[i].to_s : "0")
+        value = args[i].is_a?(NumberLiteral) ? args[i].as(NumberLiteral).value : (args[i].is_a?(SymbolLiteral) ? args[i].to_s : type_of(args[i]).to_s)
         return NumericAutocast.ambiguity(value, names)
       end
       i += 1
@@ -7591,7 +7598,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       if names.size > 1 && NumericAutocast.supports?(named_nodes[i], type_of(named_nodes[i]))
-        value = named_nodes[i].is_a?(NumberLiteral) ? named_nodes[i].as(NumberLiteral).value : (named_nodes[i].is_a?(SymbolLiteral) ? named_nodes[i].to_s : "0")
+        value = named_nodes[i].is_a?(NumberLiteral) ? named_nodes[i].as(NumberLiteral).value : (named_nodes[i].is_a?(SymbolLiteral) ? named_nodes[i].to_s : type_of(named_nodes[i]).to_s)
         return NumericAutocast.ambiguity(value, names)
       end
       i += 1

@@ -2210,8 +2210,8 @@ prove_mutation "a declaration's value of another type is refused without hosted'
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a symbol declared to an enum local is the member, not a mismatch hosted never gives" "$SEM_MAIN" \
-  "    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
-  "    return nil unless false && value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
+  "        elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))" \
+  "        elsif false && node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))" \
   -- check_symbol_enum_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

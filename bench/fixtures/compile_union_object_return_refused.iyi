@@ -1,0 +1,6 @@
+# A return type is resolved when the def is typed.
+def pick : Int32 | Object
+  1
+end
+
+pick

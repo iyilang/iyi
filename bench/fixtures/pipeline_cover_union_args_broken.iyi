@@ -1,0 +1,19 @@
+# The same dispatch with a combination no overload takes: a String and an Int32 reach `pick`, which has no overload of
+# (String, Int32). Hosted refuses the call; a cover that counted it covered would build this.
+def pick(a : Int32, b : String) : String
+  "is #{a} #{b}"
+end
+
+def pick(a : Int32, b : Int32) : String
+  "ii #{a} #{b}"
+end
+
+def pick(a : String, b : String) : String
+  "ss #{a} #{b}"
+end
+
+n = Program.args.size
+x = n == 0 ? 1 : "one"
+y = n == 0 ? "two" : 2
+puts pick(x, y)
+puts pick(y, x)

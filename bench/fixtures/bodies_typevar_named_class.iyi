@@ -1,0 +1,59 @@
+# A class that is named like a type parameter of the prelude's generics (`T` of Array(T), `K` and `V` of Hash(K, V)) is an
+# element type like any other: Array(T) of the class and the prelude's own Array(T) of the parameter are two types.
+class T
+  def v
+    3
+  end
+end
+
+class K
+  def v
+    4
+  end
+end
+
+class V
+  def v
+    5
+  end
+end
+
+a = [T.new]
+puts a[0].v
+puts a.first.v
+a.each { |x| puts x.v }
+puts a.map { |x| x.v + 1 }.size
+
+h = {K.new => V.new}
+h.each do |k, v|
+  puts k.v
+  puts v.v
+end
+puts h.size
+
+pair = {T.new, K.new}
+puts pair[0].v + pair[1].v
+f = ->(x : T) { x.v }
+puts f.call(T.new)
+
+class Holder(T)
+  def initialize(@pair : {T, Int32}, @fn : T -> Int32, @buf : Array(T))
+  end
+
+  def first
+    @pair[0]
+  end
+
+  def call
+    @fn.call(@pair[0])
+  end
+
+  def buf
+    @buf
+  end
+end
+
+holder = Holder(T).new({T.new, 1}, ->(x : T) { x.v }, [T.new])
+puts holder.first.v
+puts holder.call
+puts holder.buf[0].v

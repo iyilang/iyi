@@ -13478,7 +13478,7 @@ pub class MainVisitor < TypeNodeHost
       if restriction.nil?
         return refuse(node, "parameter '#{arg.name}' of Proc literal must have a type")
       end
-      t = TypeQueries.virtual_type(lookup_under(restriction.as(ASTNode), @scope))
+      t = TypeQueries.virtual_type(unaliased_proc_type(restriction.as(ASTNode), lookup_under(restriction.as(ASTNode), @scope)))
       set_type(restriction.as(ASTNode), t)
       set_type(arg, t)
       arg_types << t
@@ -13554,9 +13554,18 @@ pub class MainVisitor < TypeNodeHost
   # The declared return type of a Proc literal's def, or nil.
   def proc_literal_return(def_node : Def) : Type?
     if rt_node = def_node.return_type
-      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))
+      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))
     end
     nil
+  end
+
+  # The type a proc literal's parameter or return type names: an alias is the type it stands for (hosted resolves the
+  # written type, which removes the alias), so `Proc(A, A)` is `Proc(Int32, Int32)` and the body returns into it.
+  def unaliased_proc_type(written : ASTNode, found : Type) : Type
+    return found unless found.is_a?(AliasType)
+    resolved = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, written, @scope)
+    return found if resolved.is_a?(LookupError)
+    resolved.as(Type)
   end
 
   def visit(node : Self) : Bool

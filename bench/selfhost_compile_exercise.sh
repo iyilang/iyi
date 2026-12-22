@@ -659,6 +659,10 @@ private_file_port() {
 enum_import_port() {
   prelude_port enum_import "$EI_DIR" main.iyi
 }
+# An alias written as a proc literal's parameter or return type is the type it stands for.
+proc_alias_port() {
+  prelude_port proc_alias "$REPO/bench/fixtures" compile_proc_alias.iyi
+}
 # A global path (`::Base`) reads the names the files without a module header import; a file with a header reaches one of them
 # only by importing it itself, and a macro's path meets no such wall.
 global_path_port() {
@@ -718,6 +722,15 @@ if prelude_shipped enum_import "$EI_DIR" main.iyi && [ "$(tr -d '\r' < "$WORK/ou
 else
   echo "  FAIL: an enum under an imported type diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_enum_import.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped proc_alias "$REPO/bench/fixtures" compile_proc_alias.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_alias.txt")" = "$(printf '2\nProc(Int32, Int32)\n3\nProc(Item, Int32)\n5\nProc((Int32 | Int64), Int32)')" ] \
+   && proc_alias_port; then
+  echo "  compile_proc_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_alias.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an alias in a proc literal's types diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2455,6 +2468,17 @@ mutate_compiler_source "a definition met again is looked up without its file's i
   -- check_port_fn enum_import_port
 # A global path reads the names the files without a header import: the program's types come first, a file with a header needs
 # the import of its own, and a macro's path needs none; a type's alias is read as the type.
+# An alias in a proc literal's parameter or return type is the type it stands for.
+mutate_compiler_source "a proc literal's parameter type is the alias written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      t = TypeQueries.virtual_type(unaliased_proc_type(restriction.as(ASTNode), lookup_under(restriction.as(ASTNode), @scope)))' \
+  '      t = TypeQueries.virtual_type(lookup_under(restriction.as(ASTNode), @scope))' \
+  -- check_port_fn proc_alias_port
+mutate_compiler_source "a proc literal's return type is the alias written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))' \
+  '      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))' \
+  -- check_port_fn proc_alias_port
 mutate_compiler_source "a global path is not looked up in the program's ancestors" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if found = lookup_path_item_in_parents(self, name)' \

@@ -31,6 +31,44 @@ skipped() {
 }
 rebuilt initial
 skipped unchanged
+python3 - "$STAGE1" "$WORK/tmp" <<'PY'
+import hashlib, pathlib, subprocess, sys
+
+cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program', 'main.iyi']
+root = pathlib.Path.cwd()
+record = pathlib.Path(sys.argv[2]) / ('up-to-date-' + hashlib.sha256(str(root / 'program').encode()).hexdigest())
+cases = []
+for line in record.read_text().splitlines()[1:]:
+    kind, encoded, value = line.split(' ')
+    path = pathlib.Path(bytes.fromhex(encoded).decode())
+    stamp = bytes.fromhex(value).decode()
+    if kind != 'f' or not path.is_relative_to(root) or path == root / 'program':
+        continue
+    if stamp.startswith('file:'):
+        cases.append((path, True))
+    elif stamp == 'absent' and path.parent.is_dir():
+        cases.append((path, False))
+if not cases:
+    raise SystemExit('FAIL: no fixture inputs recorded')
+subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+for path, exists in cases:
+    baseline = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    if b' is up to date' not in baseline.stdout:
+        raise SystemExit('FAIL: mutation baseline rebuilt: ' + str(path))
+    old = path.read_bytes() if exists else None
+    try:
+        path.write_bytes(old + b'\n# mutation\n' if exists else b'\n')
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if b' is up to date' in result.stdout:
+            raise SystemExit('FAIL: mutation skipped: ' + str(path))
+    finally:
+        if exists:
+            path.write_bytes(old)
+        else:
+            path.unlink()
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    print('PASS: recorded input mutation:', path.relative_to(root))
+PY
 printf '\n# source change\n' >> main.iyi
 rebuilt source
 skipped source-stable

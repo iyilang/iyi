@@ -129,7 +129,7 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   link_args.each { |arg| tracked_args << arg }
   BuildInputs.linked(tracked_args)
   ran = Process.run(cc, args)
-  if ran.is_a?(ProcessResult) && !ran.stderr.empty?
+  if ran.is_a?(ProcessResult) && (!ran.stderr.empty? || !ran.stdout.empty?)
     BuildInputs.cannot
   end
   answer = libc_link_answer(cc, ran, output, why)

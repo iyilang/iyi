@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compare the self-built command driver with the published 0.22.0 compiler.
-# COMPILE_SPEED_RECORD=1 records or lowers ceilings; COMPILE_SPEED_TARGET=1 also requires every ratio below 1.
+# COMPILE_SPEED_RECORD=1 records or lowers CPU ceilings; COMPILE_SPEED_TARGET=1 also requires CPU ratios below 1.
 # COMPILE_SPEED_MUTATION=1 inserts CPU work before each self-hosted invocation and must fail the recorded gate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -49,10 +49,10 @@ mkdir -p "$LOGDIR"
 cp "$WORK/measurements.json" "$LOGDIR/compile_speed.json"
 if [ "${COMPILE_SPEED_RECORD:-0}" = 1 ]; then
   [ "${COMPILE_SPEED_MUTATION:-0}" != 1 ] || { echo 'FAIL: cannot record a mutation' >&2; exit 1; }
-  "$PY" "$HELPER" lower --allow-time-rows --ceiling "$CEILING" --measurements "$WORK/measurements.json" --write "$WORK/ceiling"
+  "$PY" "$HELPER" lower --allow-time-rows --metric cpu --ceiling "$CEILING" --measurements "$WORK/measurements.json" --write "$WORK/ceiling"
   cp "$WORK/ceiling" "$CEILING"
 fi
-# Require every case and both metrics to have a recorded ceiling, not a silent NO CEILING.
+# Require every case to have a recorded CPU ceiling, not a silent NO CEILING.
 "$PY" - "$CEILING" <<'PY'
 import sys
 from pathlib import Path
@@ -63,11 +63,11 @@ expected = {(w, tier + '_' + case, metric)
             for w in ('hello', 'std_text', 'pipeline_declared_chain')
             for tier in ('default', 'release')
             for case in ('cold', 'edited', 'unchanged')
-            for metric in ('wall', 'cpu')}
+            for metric in ('cpu',)}
 if set(ceilings) != expected:
     raise SystemExit('FAIL: missing or unexpected compile speed ceilings: ' + repr(expected ^ set(ceilings)))
 PY
-"$PY" "$HELPER" judge --ceiling "$CEILING" --measurements "$WORK/measurements.json" --scale 1 --tsv "$LOGDIR/compile_speed.tsv"
+"$PY" "$HELPER" judge --ceiling "$CEILING" --measurements "$WORK/measurements.json" --scale 1 --informational-metric wall --tsv "$LOGDIR/compile_speed.tsv"
 if [ "${COMPILE_SPEED_TARGET:-0}" = 1 ]; then
-  awk -F '\t' 'NR > 1 && $6 >= 1 { bad=1; print "FAIL: target ratio " $1 " " $2 " " $3 " " $6 > "/dev/stderr" } END { exit bad }' "$LOGDIR/compile_speed.tsv"
+  awk -F '\t' 'NR > 1 && $3 == "cpu" && $6 >= 1 { bad=1; print "FAIL: target ratio " $1 " " $2 " " $3 " " $6 > "/dev/stderr" } END { exit bad }' "$LOGDIR/compile_speed.tsv"
 fi

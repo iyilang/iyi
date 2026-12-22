@@ -1,4 +1,22 @@
 # Compile time ratios: self-built / iyi 0.22.0. Rows are recorded on the benchmark host.
-# Each row may only fall. The gate permits 10% measurement noise and refuses noisy samples.
+# CPU ceilings may only fall. The gate permits 10% measurement noise and refuses noisy CPU samples.
 noise wall 0.10
 noise cpu 0.10
+hello default_cold cpu 2.12
+hello default_edited cpu 3.73
+hello default_unchanged cpu 3.60
+hello release_cold cpu 1.34
+hello release_edited cpu 13.69
+hello release_unchanged cpu 14.38
+std_text default_cold cpu 2.66
+std_text default_edited cpu 5.27
+std_text default_unchanged cpu 4.68
+std_text release_cold cpu 1.61
+std_text release_edited cpu 16.32
+std_text release_unchanged cpu 15.48
+pipeline_declared_chain default_cold cpu 2.63
+pipeline_declared_chain default_edited cpu 4.14
+pipeline_declared_chain default_unchanged cpu 4.83
+pipeline_declared_chain release_cold cpu 1.56
+pipeline_declared_chain release_edited cpu 12.51
+pipeline_declared_chain release_unchanged cpu 13.06

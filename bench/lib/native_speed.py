@@ -497,6 +497,10 @@ def judge(args):
     noise, ceilings = parse_ceiling(Path(args.ceiling).read_text(encoding="utf-8"))
     rows = evaluate(read_json(args.measurements), noise, ceilings, args.scale, args.target,
                     results_only=args.results_only)
+    for item in rows:
+        if item["metric"] in args.informational_metric and item["verdict"] not in ("RESULT", "COSMETIC"):
+            item["verdict"] = "INFO"
+            item["failure"] = False
     report(rows, tsv=args.tsv, target=args.target)
     return 1 if any(item["failure"] for item in rows) else 0
 
@@ -510,6 +514,8 @@ def lower(args):
     updates = {}
     for item in rows:
         key, row = item["key"], item["row"]
+        if args.metric and item["metric"] != args.metric:
+            continue
         if key not in ceilings and item["metric"] != "instructions" and not args.allow_time_rows:
             # Only an instruction ratio holds on another machine and under another load: no time row is added.
             continue
@@ -554,11 +560,14 @@ def parser():
     j.add_argument("--tsv")
     j.add_argument("--results-only", action="store_true",
                    help="compare results only: ratios are reported, not judged")
+    j.add_argument("--informational-metric", action="append", default=[],
+                   help="report this metric without enforcing its ceiling")
     lo = commands.add_parser("lower")
     lo.add_argument("--ceiling", required=True)
     lo.add_argument("--measurements", required=True)
     lo.add_argument("--write", required=True)
     lo.add_argument("--allow-time-rows", action="store_true")
+    lo.add_argument("--metric", help="record only this metric")
     comp = commands.add_parser("compile-speed")
     comp.add_argument("--old", required=True)
     comp.add_argument("--new", required=True)

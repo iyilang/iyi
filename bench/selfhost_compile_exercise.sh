@@ -135,6 +135,9 @@ FIXTURES=(
   "bench/fixtures/compile_alias_ancestor.iyi"
   "bench/fixtures/compile_macro_cvar_declared.iyi"
   "bench/fixtures/compile_restriction_undefined_soft.iyi"
+  "bench/fixtures/compile_static_array_suffix.iyi"
+  "bench/fixtures/compile_static_array_signed.iyi"
+  "bench/fixtures/compile_static_array_spelled.iyi"
 )
 
 matched=0
@@ -1011,31 +1014,6 @@ else
   cat "$WORK/header_first.log"
   status=1
 fi
-
-# 10c. A StaticArray size written with a suffix or a sign: hosted names the type with the literal as written, and `2_u8` and
-# `2` are two types there; the pure compiler names an instance by its number, so it refuses such a size by name (the shipped
-# compiler builds both, so this is a gap, not parity).
-check_static_array_spelled() {
-  local fixture rc literal
-  for fixture in compile_static_array_suffix:2_u8 compile_static_array_signed:+2; do
-    literal="${fixture#*:}"; fixture="${fixture%%:*}"
-    rc=0
-    rm -f "$WORK/spelled$EXE"
-    port_compile "$WORK_NATIVE/spelled$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/spelled.log" 2>&1 || rc=$?
-    if [ "$rc" -ne 1 ] || [ -e "$WORK/spelled$EXE" ] || ! grep -qF "a StaticArray size written as $literal is not ported" "$WORK/spelled.log"; then
-      set_why "$fixture was not refused by name (rc=$rc): $(port_message "$WORK/spelled.log")"
-      return 1
-    fi
-  done
-  return 0
-}
-if check_static_array_spelled; then
-  echo "  gap refused by name: a StaticArray size written 2_u8 and +2"
-else
-  echo "  FAIL: a StaticArray size with a suffix or a sign: $(cat "$WORK/why" 2>/dev/null)"
-  status=1
-fi
-rm -f "$WORK/why"
 
 # 11. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
 # at the require (can't require inside type declarations: it reads a macro's expansion in a type with type_nest set), and
@@ -2200,27 +2178,19 @@ mutate_compiler_source "an entry's header lines are not stripped of their line e
   $'      trimmed = line\n      next if trimmed.empty?' \
   -- check_init_rank
 
-# A StaticArray size written with a suffix or a sign is refused (compile_static_array_suffix, _signed): taking its number
-# builds the type under the name `StaticArray(Int32, 2)`, where hosted names it `StaticArray(Int32, 2_u8)`.
-check_static_array_spelled_rebuilt() {
-  if ! rebuild_mutated_compile; then
-    set_why "the mutated compiler did not build"
-    return 2
-  fi
-  rm -f "$WORK/why"
-  check_static_array_spelled
-}
-mutate_compiler_source "a StaticArray size written with a suffix is taken by its number" \
-  "$REPO/src/compiler/types/lookup.iyi" \
-  '    return true if literal.to_s != literal.value' \
-  '    return false' \
-  -- check_static_array_spelled_rebuilt
+# A StaticArray size written with a suffix or a sign names a type of its own, as hosted names it: `2`, `2_u8` and `+2` are
+# three types (compile_static_array_spelled), each overload and each union member apart.
+mutate_compiler_source "a StaticArray's cache key forgets how its size was written" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    key = "#{cache_name(element_type)}, #{written.value_key}:#{written.kind}"' \
+  '    key = "#{cache_name(element_type)}, #{written.value_key}"' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
 
-mutate_compiler_source "a StaticArray size written with a sign is taken by its number" \
+mutate_compiler_source "a StaticArray size written as a literal is kept by its number" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '    !number.nil? && number.to_s != literal.value' \
-  '    false' \
-  -- check_static_array_spelled_rebuilt
+  '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, size_node.as(NumberLiteral))' \
+  '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, NumberLiteral.new(size_node.as(NumberLiteral).value.to_i64.to_s))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.

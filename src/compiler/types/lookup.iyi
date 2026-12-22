@@ -21,6 +21,16 @@ pub class LookupError
   end
 end
 
+# The size a StaticArray's `N` names: its number, and the literal that wrote it (hosted keeps the literal in the type's
+# arguments, so `2_u8` and `2` are two types and the instance is named by the literal).
+pub class StaticSize
+  getter value : Int64
+  getter literal : NumberLiteral
+
+  def initialize(@value : Int64, @literal : NumberLiteral)
+  end
+end
+
 # Looks up the type a written type names, relative to a scope. The port of
 # `Type#lookup_type` (type_lookup.cr) and `Type#lookup_path` (path_lookup.cr).
 #
@@ -495,21 +505,22 @@ pub class TypeLookup
   # one (`PIECE = 1024`, then `UInt8[PIECE]`). The hosted pass evaluates any constant expression there
   # (MathInterpreter); a constant with any other value is not ported. Both forms meet here, so the hosted
   # instantiation's rule is kept here too (types.cr, StaticArrayType#new_generic_instance): N may be 0, never less.
-  def static_array_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
+  def static_array_size(scope : ModuleType, size_node : ASTNode) : StaticSize | LookupError
     written = static_array_written_size(scope, size_node)
     return written if written.is_a?(LookupError)
-    size = written.as(Int64)
-    if size < 0 # static-array-negative-size
-      return LookupError.new("can't instantiate StaticArray(T, N) with N = #{size} (N must be positive)")
+    size = written.as(StaticSize)
+    if size.value < 0 # static-array-negative-size
+      return LookupError.new("can't instantiate StaticArray(T, N) with N = #{size.value} (N must be positive)")
     end
     size
   end
 
-  def static_array_written_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
+  # The size a written `N` names, with the literal that wrote it: hosted names the instance with that literal
+  # (`StaticArray(Int32, 2_u8)`, `+2`), and a literal of another kind is another type (NumberLiteral#==).
+  def static_array_written_size(scope : ModuleType, size_node : ASTNode) : StaticSize | LookupError
     if size_node.is_a?(NumberLiteral)
       return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?
-      return spelled_size_refusal(size_node.as(NumberLiteral)) if spelled_size?(size_node.as(NumberLiteral))
-      return size_node.as(NumberLiteral).value.to_i64
+      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, size_node.as(NumberLiteral))
     end
     if size_node.is_a?(Path)
       found = find_path(instance_scope(scope), size_node.as(Path), true)
@@ -517,31 +528,17 @@ pub class TypeLookup
         value = found.as(Const).value
         if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size
           return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?
-          return spelled_size_refusal(value.as(NumberLiteral)) if spelled_size?(value.as(NumberLiteral))
-          return value.as(NumberLiteral).value.to_i64
+          return StaticSize.new(value.as(NumberLiteral).value.to_i64, value.as(NumberLiteral))
         end
       end
     end
     LookupError.new("a constant size of StaticArray is not ported yet")
   end
 
-  # Whether a size literal prints other than as its number: hosted names the instance with the literal as written
-  # (`StaticArray(Int32, 2_u8)`, `+2`), and two spellings of one size are two types there (NumberLiteral#== compares the
-  # kind). The instance here is named and kept by the number, so a size so written is refused by name.
-  def spelled_size?(literal : NumberLiteral) : Bool
-    return true if literal.to_s != literal.value
-    number = literal.value.to_i64?
-    !number.nil? && number.to_s != literal.value
-  end
-
   # Hosted StaticArrayType#new_generic_instance reads N with `n.value.to_i?`, an Int32: a size past it, or one that is
   # not an integer (`3.5`), is not an integer there.
   def size_not_integer(literal : NumberLiteral) : LookupError
     LookupError.new("can't instantiate StaticArray(T, N) with N = #{literal.to_s} (N must be an integer)")
-  end
-
-  def spelled_size_refusal(literal : NumberLiteral) : LookupError
-    LookupError.new("a StaticArray size written as #{literal.to_s} is not ported: hosted names the type with the literal as written, and `2_u8` and `2` are two types there")
   end
 
   # `StaticArray(T, N)`: N is a number literal or a constant written as one (static_array_size).
@@ -556,8 +553,8 @@ pub class TypeLookup
     unless can_be_stored?(elem_type)
       return LookupError.new("can't use #{shown(elem_type)} as a generic type argument yet, use a more specific type")
     end
-    size = counted.as(Int64)
-    @instances.static_array_of(TypeQueries.virtual_type(elem_type), size)
+    size = counted.as(StaticSize)
+    @instances.static_array_of(TypeQueries.virtual_type(elem_type), size.value, size.literal)
   end
 
   # The type arguments of a generic written in *scope*. A splat of a tuple

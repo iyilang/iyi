@@ -6386,8 +6386,8 @@ prove_mutation "a pointer type's nesting is not checked where it is made" "$REPO
   $'    inst = PointerInstanceType.new(program, element_type)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_pointer_refused "generic type too nested" || status=1
 prove_mutation "a static array type's nesting is not checked where it is made" "$REPO/src/compiler/types/types.iyi" \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size)\n    refuse_too_nested(inst)' \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size)' -- \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)\n    refuse_too_nested(inst)' \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_static_array_refused "generic type too nested" || status=1
 # Hosted's two other bounds on an expansion that never ends (Call#raise_if_block_too_nested, check_recursive_splat_call).
 prove_mutation "the nesting of a def's bodies typed for a block is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6831,7 +6831,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '                size_literal = NumberLiteral.new(bound.as(NumberValueType).value.to_s).at(node)' '                size_literal = NumberLiteral.new((bound.as(NumberValueType).value + 1_i64).to_s).at(node)' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray written in the body with a free size has another size" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-    '      counted = free_size.as(Int64)' '      counted = free_size.as(Int64) + 1_i64' \
+    '      counted = StaticSize.new(free_size.as(Int64), NumberLiteral.new(free_size.as(Int64).to_s))' '      counted = StaticSize.new(free_size.as(Int64) + 1_i64, NumberLiteral.new((free_size.as(Int64) + 1_i64).to_s))' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray return type with a free size has another size" "$REPO/src/compiler/semantic/restrictions.iyi" \
     'size = number.as(NumberValueType).value if number.is_a?(NumberValueType)' 'size = number.as(NumberValueType).value + 1_i64 if number.is_a?(NumberValueType)' \

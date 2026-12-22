@@ -43,6 +43,7 @@ src/compiler/ir/opt/pipeline.iyi verify
 src/compiler/ir/opt/prove.iyi verify
 src/compiler/ir/opt/simplify.iyi verify
 src/compiler/ir/opt/sroa.iyi verify
+src/compiler/ir/opt/switch.iyi verify
 src/compiler/ir/parser.iyi verify
 src/compiler/ir/printer.iyi verify
 src/compiler/ir/types.iyi verify

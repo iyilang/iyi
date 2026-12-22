@@ -881,7 +881,7 @@ pub class Loader
     end
   end
 
-  # The last name of *path*, a trailing separator not counted (Crystal File.basename: `x/` is `x`, as hosted's
+  # The last name of *path*, a trailing separator not counted (hosted's File.basename: `x/` is `x`, as hosted's
   # each_file_expansion reads `require "./x/"` as `x//x.cr`).
   def self.basename(path : String) : String
     stop = path.bytesize

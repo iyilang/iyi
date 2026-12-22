@@ -367,6 +367,12 @@ HEADER_CWD_DIR="$REPO/bench/fixtures/compile_header_cwd"
 # @[Unsafe] mark and a comment above it (guard, built with the prelude, as an @[Unsafe] mark needs one) and with CRLF line
 # ends and a blank line above it (crlf): each names its root, found beside a header-less reading, so its import is found.
 HEADER_FORMS_DIR="$REPO/bench/fixtures/compile_header_forms"
+# The crlf entry is written with CRLF line ends here: the repository keeps *.iyi with LF (.gitattributes), so a checkout has none.
+HEADER_CRLF_DIR="$WORK/header_crlf/src/crlf"
+mkdir -p "$HEADER_CRLF_DIR"
+for crlf_file in main.iyi util.iyi; do
+  sed 's/$/\r/' "$HEADER_FORMS_DIR/src/crlf/$crlf_file" > "$HEADER_CRLF_DIR/$crlf_file"
+done
 # init_rank_build TAG CWD ENTRY [IYI_PATH]: the shipped build (to $WORK/cr_TAG) and the pure compiler's (to $WORK/iyi_TAG).
 # 0 when the shipped build ran, 1 otherwise.
 init_rank_shipped() {
@@ -432,7 +438,7 @@ check_init_rank_run() {
     && init_rank_port header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
     && init_rank_port header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
     && init_rank_port header_bom "$HEADER_FORMS_DIR/src/bom" main.iyi \
-    && init_rank_port header_crlf "$HEADER_FORMS_DIR/src/crlf" main.iyi \
+    && init_rank_port header_crlf "$HEADER_CRLF_DIR" main.iyi \
     && header_guard_port
 }
 if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
@@ -449,7 +455,7 @@ if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
    && [ "$(cat "$WORK/out_cr_path_abs.txt")" = ZUYE ] \
    && init_rank_shipped header_bom "$HEADER_FORMS_DIR/src/bom" main.iyi \
-   && init_rank_shipped header_crlf "$HEADER_FORMS_DIR/src/crlf" main.iyi \
+   && init_rank_shipped header_crlf "$HEADER_CRLF_DIR" main.iyi \
    && header_guard_shipped \
    && [ "$(cat "$WORK/out_cr_header_bom.txt")" = BE ] && [ "$(cat "$WORK/out_cr_header_crlf.txt")" = CE ] \
    && [ "$(tr -d '\r' < "$WORK/out_cr_header_guard.txt")" = "$(printf 'U\nE3')" ] \

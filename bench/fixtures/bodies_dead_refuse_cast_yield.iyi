@@ -1,6 +1,6 @@
 # The yield sits in a branch a literal condition leaves dead, which hosted types all the same: the block is written in
 # live code, so the cast of an Int32 to a String in it is refused.
-def foo
+def foo(&)
   if false
     yield 1
   end

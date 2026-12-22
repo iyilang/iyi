@@ -138,7 +138,7 @@ src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
 # t17 batch: t16-batch 149; t17-macro-gaps +4 = 153; t17-file-names deleted the pragma text reader = -8: 145, measured 145
 src/compiler/macros/interpreter.iyi 145
-src/compiler/macros/interpreter.iyi@windows 142
+src/compiler/macros/interpreter.iyi@windows 146
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 41 declarations and every one agrees; this row was 42 while the file held more
 src/compiler/macros/methods.iyi 58
@@ -243,9 +243,11 @@ src/compiler/semantic/share_boundary.iyi 22
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 259
-src/compiler/semantic/top_level.iyi 1197
+# t17 batch: 1197 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1196, measured 1196
+src/compiler/semantic/top_level.iyi 1196
 src/compiler/semantic/type_node_host.iyi 19
-src/compiler/semantic/type_nodes.iyi 33
+# file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
+src/compiler/semantic/type_nodes.iyi 32
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4

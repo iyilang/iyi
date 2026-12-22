@@ -118,6 +118,7 @@ pub class Lexer
     @reads_expansion = true if value
     value
   end
+
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
   property macro_site_line : Int32 = 0
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).

@@ -6,8 +6,10 @@ compile_arith
 compile_class
 compile_control
 compile_cross_const
+compile_declarations_ok
 compile_diamond
 compile_exit
+compile_ivar_guess_ok
 compile_ivar_infer
 compile_loop
 compile_multi_import
@@ -31,6 +33,8 @@ compile_require_name
 compile_require_order_mark
 compile_require_skip_site
 compile_require_skip_site_file
+compile_static_array_signed
+compile_static_array_suffix
 compile_stdout
 compile_struct
 compile_top_level

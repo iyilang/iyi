@@ -1,4 +1,4 @@
-def one
+def one(&)
   yield 1
 end
 

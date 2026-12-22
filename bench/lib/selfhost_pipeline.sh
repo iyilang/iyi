@@ -7949,6 +7949,54 @@ pipeline_check() {
 imported_array_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/unit_array_tool" || return 2
   imported_array_check "$WORK/unit_array_tool$EXE" "${1:-}" "${2:-}"
+# instance_sizeof of a class an unfolded `typeof` names (hosted folds it only when the operand is no `typeof`, and codegen
+# measures `llvm_struct_type(type.sizeof_type)` itself otherwise: the number the fold gives): the program builds and runs as
+# hosted's. Any other unfolded operand (a struct, a metaclass, a module, a union) is an error of hosted's own.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" lower_instance_sizeof; then
+    echo "  lower_instance_sizeof runs as hosted's: $(tr '\n' ' ' < "$WORK/lower_instance_sizeof.runcheck.typed.out" | cut -c1-100)"
+  else
+    echo "  FAIL: lower_instance_sizeof does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "an instance_sizeof of a typeof of a class is measured as the fold measures it" \
+    "$REPO/src/compiler/lower/lower.iyi" \
+    '  unless folded_instance_layout_of?(low, exp) || (exp.is_a?(TypeOf) && type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct?)' \
+    '  unless folded_instance_layout_of?(low, exp)' -- \
+    closure_run_refusal_check lower_instance_sizeof || status=1
+else
+  host_limited "selfhost_pipeline: the run check of lower_instance_sizeof needs a host that runs the programs it builds"
+fi
+
+# A module whose body is one inline macro site (`{% if %}`, `{% for %}`) is split into what is declared and what runs with the site
+# kept as written, which the main pass expands: it builds and runs as hosted's. A mutant that walks the unexpanded branch fails
+# to build (the main pass types the macro text), which is a divergence too.
+module_site_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err"; then
+    echo "  $1: the mutant's typed pipeline fails on it: $(grep -m1 -E '^(iyi-compile-native|iyi: panic): ' "$WORK/$1.runcheck.log" | cut -c1-160)"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_module_single_macro_body; then
+    echo "  pipeline_module_single_macro_body runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_module_single_macro_body.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_module_single_macro_body does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a module body that is one macro site is walked as unexpanded macro text" \
+    "$REPO/src/compiler/compiler.iyi" \
+    $'      if child.is_a?(MacroIf)\n        declarations.concat(annotations)' $'      if false && child.is_a?(MacroIf)\n        declarations.concat(annotations)' -- \
+    module_site_mutation_check pipeline_module_single_macro_body || status=1
+else
+  host_limited "selfhost_pipeline: the run check of pipeline_module_single_macro_body needs a host that runs the programs it builds"
+fi
+
 }
 virtual_ivar_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/virtual_ivar_tool" || return 2

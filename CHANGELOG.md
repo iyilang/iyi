@@ -2482,6 +2482,11 @@
 
 ### Fixed
 
+- **Self-hosted builds can link to an output on a different Windows drive
+  from the temporary directory.** The linker creates its temporary file
+  beside the output before renaming it into place. The stage-one gate checks
+  a build with a nonexistent temporary directory.
+
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
   the CHANGELOG has said since 0.15.1 that a consumer's `import` reads that

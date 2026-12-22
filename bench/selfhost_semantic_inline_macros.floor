@@ -168,7 +168,7 @@ src/compiler/native/amd64/win64_eh.iyi 54
 src/compiler/native/asm/constraints.iyi 29
 src/compiler/native/asm/inventory.iyi 76
 src/compiler/native/const_expr.iyi 11
-src/compiler/native/driver.iyi 32
+src/compiler/native/driver.iyi 33
 src/compiler/native/emit.iyi 29
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 12
@@ -192,6 +192,7 @@ src/compiler/native/obj/coff.iyi 158
 src/compiler/native/obj/elf.iyi 179
 src/compiler/native/obj/macho.iyi 220
 src/compiler/native/obj/object.iyi 200
+src/compiler/native/parallel_job.iyi 11
 src/compiler/native/regalloc.iyi 6
 src/compiler/native/regalloc_linear.iyi 133
 src/compiler/native/rt/builtins_text.iyi 5

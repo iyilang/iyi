@@ -166,7 +166,7 @@ src/compiler/native/amd64/win64_eh.iyi 74
 src/compiler/native/asm/constraints.iyi 31
 src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/const_expr.iyi 12
-src/compiler/native/driver.iyi 32
+src/compiler/native/driver.iyi 33
 src/compiler/native/emit.iyi 31
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 13
@@ -187,6 +187,7 @@ src/compiler/native/obj/coff.iyi 132
 src/compiler/native/obj/elf.iyi 138
 src/compiler/native/obj/macho.iyi 174
 src/compiler/native/obj/object.iyi 180
+src/compiler/native/parallel_job.iyi 11
 src/compiler/native/regalloc.iyi 6
 # file shrank: the file holds 78 declarations and every one agrees; this row was 80 while the file held more
 src/compiler/native/regalloc_linear.iyi 107

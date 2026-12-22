@@ -1595,7 +1595,11 @@ bare_ivar_at_expected() {
     fi
     rc=0
     "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_$name.port$EXE" --pipeline typed --prelude > "$WORK/bare_ivar_$name.port.out" 2> "$WORK/bare_ivar_$name.port.err" || rc=$?
-    if ! expected_refusal "$rc" "$WORK/bare_ivar_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+    # A bare generic written as a union member is refused where the declarations are made (the written-union check of
+    # the lookup, top_level.iyi); every other sentence here comes from the body pass.
+    site=src/compiler/semantic/main_visitor.iyi
+    case "$name" in *_union) site=src/compiler/semantic/top_level.iyi ;; esac
+    if ! expected_refusal "$rc" "$WORK/bare_ivar_$name.port.err" "$site" "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
       echo "decisive: the port did not refuse bodies_bare_ivar_$name as hosted does (exit $rc)"
       return 1
     fi

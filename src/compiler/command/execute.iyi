@@ -157,6 +157,7 @@ pub class CommandExecutor
     return "--stale-inputs is not in the self-hosted compiler yet" if opts.stale_inputs
     absolute_source = File.expand_path(source)
     root = IyiPath.header_root_of(absolute_source, File.read(source)) || File.dirname(absolute_source)
+    BuildInputs.observe(File.join(root, "mods"))
     if Dir.exists?(File.join(root, "mods"))
       return "workspace mods are not in the self-hosted compiler yet"
     end
@@ -177,6 +178,12 @@ pub class CommandExecutor
     end
     inputs.forget
     BuildInputs.current = inputs
+    # Eligibility probes run before the recorder is installed. Record them
+    # again so creating a workspace changes the next build's verdict.
+    if reason = unsupported(opts)
+      BuildInputs.current = nil
+      return fail(reason)
+    end
     if executable = Process.executable
       BuildInputs.observe(executable)
     else

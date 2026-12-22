@@ -110,7 +110,7 @@ pub class BuildInputs
     if info.file?
       content = File.read?(path)
       return nil unless content.is_a?(String)
-      return "file:#{File.real_path(path)}:#{SHA256.hexdigest(content.as(String))}"
+      return "file:#{File.real_path(path)}:#{info.permissions.to_i}:#{SHA256.hexdigest(content.as(String))}"
     end
     return "dir:#{File.real_path(path)}" if info.directory?
     nil
@@ -133,6 +133,68 @@ pub class BuildInputs
       @files[path] = stamp
     else
       @cacheable = false
+    end
+  end
+
+  # Resolve explicit linker libraries in the same search order as the hosted
+  # build recorder. Each missing candidate is an input too: a new earlier
+  # library changes what the linker chooses.
+  def self.linked(args : Array(String)) : Nil
+    inputs = @@current
+    return unless inputs
+    search = [] of String
+    libraries = [] of String
+    i = 0
+    while i < args.size
+      arg = args[i]
+      if arg == "-L" || arg == "-l"
+        if i + 1 >= args.size
+          inputs.disable
+          return
+        end
+        i += 1
+        if arg == "-L"
+          search << args[i]
+        else
+          libraries << args[i]
+        end
+      elsif arg.starts_with?("-L")
+        search << arg[2, arg.bytesize - 2]
+      elsif arg.starts_with?("-l")
+        libraries << arg[2, arg.bytesize - 2]
+      elsif arg.starts_with?("-Wl,") || arg.starts_with?("@")
+        # Response files and linker options can introduce further inputs.
+        inputs.disable
+      elsif !arg.starts_with?("-") && !arg.empty?
+        inputs.observe(arg)
+      end
+      i += 1
+    end
+    if paths = Program.env("LIBRARY_PATH")
+      paths.split(':').each { |path| search << path unless path.empty? }
+    end
+    ["/lib", "/usr/lib", "/usr/local/lib", "/lib64", "/usr/lib64",
+     "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu",
+     "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu"].each { |path| search << path }
+    libraries.each do |name|
+      candidates = if name.starts_with?(":")
+        [name[1, name.bytesize - 1]]
+      else
+        ["lib#{name}.so", "lib#{name}.a"]
+      end
+      found = false
+      search.each do |dir|
+        candidates.each do |candidate|
+          path = File.join(dir, candidate)
+          inputs.observe(path)
+          if File.file?(path)
+            found = true
+            break
+          end
+        end
+        break if found
+      end
+      inputs.disable unless found
     end
   end
 

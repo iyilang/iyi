@@ -52,6 +52,9 @@ pub def fold_peepholes(fn : MFunction) : Nil
     index = 0
     while index < block.insts.size
       inst = block.insts[index]
+      if inst.opcode == MOp::Bl.value.to_i32 || inst.opcode == MOp::Blr.value.to_i32 || inst.opcode == MOp::InlineAsm.value.to_i32
+        constants.clear
+      end
       if index + 2 < block.insts.size && inst.opcode == MOp::Cset.value.to_i32 && inst.cond < 14 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual
         mask = block.insts[index + 1]
         branch = block.insts[index + 2]

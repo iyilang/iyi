@@ -154,6 +154,12 @@ pub class ClosureBinding
     nil
   end
 
+  # A read typed other than `whole`, the union hosted types every read it binds to the variable with, that the walk says
+  # hosted binds.
+  def bound_odd_read?(whole : String) : Bool
+    @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].full_name != whole && @bound.has_key?("R|#{seen[0]}") }
+  end
+
   # A read in a `defer` cleanup's proc typed other than `whole`, the union hosted types every cleanup read with, or nil.
   # Not one of a cleanup that narrows or writes the variable, whose first read already has that type: the variable
   # is as the union holds it where the proc is made, so the reads hosted binds are the port's, and the ones that
@@ -278,8 +284,14 @@ pub class ClosureFrame
             @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{whole}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
           end
           if odd
-            record_hints(binding, whole)
-            @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
+            # A read hosted binds to the variable (the walk's `bound`) is typed with the union: the program is typed again with
+            # the hints, and one still odd then is refused. One the walk knows hosted leaves unbound is typed from the flow as
+            # here (`x = 1; p = -> { x }; puts [x].class; [1].each { x = "s" }` reads `x` as Int32), and the lowering reads the
+            # closure's slot as that member of its union.
+            decided = record_hints(binding, whole)
+            if !decided || binding.bound_odd_read?(whole)
+              @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
+            end
           end
         else
           # Not assigned again, but a read found it unassigned on a path (`z = 5 if c`, read after): hosted's nil_if_read binds
@@ -333,19 +345,21 @@ pub class ClosureFrame
   end
 
   # Records the reads and assignment entries hosted binds to a mutably closured variable's MetaVar, for the next
-  # typing (ClosuredHints.found), when the walk followed hosted all the way and every read that differs from the
-  # union `whole` is one of them. Not for a variable a `defer` cleanup reads: hosted types the cleanup's read from the
-  # variable as it stands at the `defer` and the writes after it, leaving out a type overwritten before the `defer`
-  # (`v = 2.5; v = 1; defer puts [v].class; v = "s"` prints Array(Int32 | String)), which the union would add; such a
-  # variable stays refused by name.
-  def record_hints(binding : ClosureBinding, whole : String) : Nil
-    return unless binding.h_closured && binding.h_mutably && !binding.unsure
+  # typing (ClosuredHints.found).
+  # True when the walk followed hosted all the way, so every read typed other than the union is one hosted binds (hints
+  # recorded, and the program typed again with them) or one hosted leaves unbound, typed from the flow as it is here
+  # (`x = 1; p = -> { x }; puts [x].class; [1].each { x = "s" }` reads `x` as Int32); False when the walk cannot tell the two
+  # apart, which stays refused.
+  def record_hints(binding : ClosureBinding, whole : String) : Bool
+    return false unless binding.h_closured && binding.h_mutably && !binding.unsure
     group = ClosureFrame.hint_group(binding)
-    return if group.nil?
+    return false if group.nil?
+    # A `defer` cleanup's read typed other than the union and not bound is typed by hosted from the variable as it stands at the
+    # `defer` and the writes after it, leaving out a type overwritten before it (`v = 2.5; v = 1; defer puts [v].class;
+    # v = "s"` prints Array(Int32 | String)), which the union would add: that stays refused by name.
     binding.reads_seen.each do |seen|
       key, type, cleanup = seen
-      checked = cleanup || binding.ordinary
-      return if checked && type.full_name != whole && !binding.bound.has_key?("R|#{key}")
+      return false if cleanup && type.full_name != whole && !binding.bound.has_key?("R|#{key}")
     end
     found = ClosuredHints.found
     binding.assign_keys.each { |key| found.assigns[key] = group.as(String) }
@@ -356,6 +370,7 @@ pub class ClosureFrame
         found.bound_assigns[key[2, key.size - 2]] = true
       end
     end
+    true
   end
 
   # Every read and assignment this run typed with the union is one hosted binds, of a variable hosted finds mutably

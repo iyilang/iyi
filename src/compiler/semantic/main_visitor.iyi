@@ -1170,6 +1170,8 @@ pub class MainVisitor < TypeNodeHost
   getter declared_settle_limit : NodeMap(Int32) = NodeMap(Int32).new
   # The same for the first statement holding a read or assignment the closured hints name (closured_settle_index).
   getter closured_settle_from : NodeMap(Int32) = NodeMap(Int32).new
+  # The one-statement bodies held in a list to type them in passes (accept_settled_body).
+  property settle_wrappers : NodeMap(Expressions) = NodeMap(Expressions).new
   property def_nil_resets : NodeMap(Set(String))
   property var_owners : Hash(String, LocalStorage)
   # The free variables of each instantiated def as its call's arguments bound them (hosted
@@ -5302,6 +5304,23 @@ pub class MainVisitor < TypeNodeHost
 
   # The first statement of `node` holding a read or an assignment of a mutably closured variable the hints of this run
   # name (ClosuredHints), or -1. Computed once per list.
+  # A body that is one statement is typed in passes like a list when a hinted read or assignment is in it (closured_settle_index): hosted
+  # binds the reads of a mutably closured variable to its MetaVar, whose union a later write in the same statement widens
+  # (`run { |a| if first.nil?; first = a; end }`). The statement is held in a list of its own for that.
+  def accept_settled_body(body : ASTNode) : Nil
+    if body.is_a?(Expressions) || ClosuredHints.active.empty? || !ClosuredHintScan.within?(body, ClosuredHints.active)
+      body.accept(self)
+      return nil
+    end
+    wrapper = @settle_wrappers[body]?
+    if wrapper.nil?
+      wrapper = Expressions.new([body] of ASTNode)
+      @settle_wrappers[body] = wrapper
+    end
+    wrapper.accept(self)
+    nil
+  end
+
   def closured_settle_index(node : Expressions, from : Int32) : Int32
     hints = ClosuredHints.active
     return -1 if hints.empty?
@@ -6588,7 +6607,7 @@ pub class MainVisitor < TypeNodeHost
     @init_found_self = false
     @init_used_ivars = nil
     @init_block_depth = @init_block_depth + 1
-    blk.body.accept(self)
+    accept_settled_body(blk.body)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
     # its entry flow, like hosted's loop-carried variable bindings.
@@ -6641,7 +6660,7 @@ pub class MainVisitor < TypeNodeHost
       @untyped_locals = entry_untyped_locals.dup
       blk_vars.each_key { |name| @untyped_locals.delete(name) }
       @block_next_states = [] of Hash(String, Type)
-      blk.body.accept(self)
+      accept_settled_body(blk.body)
       revisit = false
       ctx.each do |name, _|
         next if blk.args.any? { |arg| arg.name == name }
@@ -9404,7 +9423,7 @@ pub class MainVisitor < TypeNodeHost
                 @init_found_self = false
                 @init_used_ivars = nil
                 @init_block_depth = @init_block_depth + 1
-                blk.body.accept(self)
+                accept_settled_body(blk.body)
                 @init_block_depth = @init_block_depth - 1
                 @init_found_self = saved_init_found_self
                 @init_used_ivars = saved_init_used_ivars
@@ -10493,7 +10512,7 @@ pub class MainVisitor < TypeNodeHost
     @init_found_self = false
     @init_used_ivars = nil
     @init_block_depth = @init_block_depth + 1
-    blk.body.accept(self)
+    accept_settled_body(blk.body)
     @init_block_depth = @init_block_depth - 1
     @init_found_self = saved_init_found_self
     @init_used_ivars = saved_init_used_ivars
@@ -13515,7 +13534,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(node)
-    body.accept(inner)
+    inner.accept_settled_body(body)
     # The literal's own locals, stored as the union of everything written to them (hosted MetaVar#type of the fun's
     # vars): the lowering sizes each local's slot from it, as for a def.
     @def_var_unions[def_node] = inner.var_unions

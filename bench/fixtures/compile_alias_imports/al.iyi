@@ -1,0 +1,20 @@
+module al
+
+import std/shared_proc::{SharedProc}
+import std/time::{Time, Span}
+
+# An alias reads its value with the imports of the file that wrote it, wherever it is first named: the file that names
+# it below imports none of `Time`, `Span` or `SharedProc`'s module through this one.
+pub alias Stamp = Time
+pub alias Stamps = Array(Time)
+pub alias Maybe = Time | Nil
+pub alias Worker = SharedProc(Int32, Int32)
+pub alias Since = Time -> Int32
+
+pub class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+pub alias Boxed = Box(Time)
+pub alias Gap = Span

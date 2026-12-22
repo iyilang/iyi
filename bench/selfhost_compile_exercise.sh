@@ -667,6 +667,10 @@ proc_alias_port() {
 free_block_output_port() {
   prelude_port free_block_output "$REPO/bench/fixtures/compile_free_block_output" main.iyi
 }
+# An alias is read with the imports of the file that wrote it, and a block parameter written with one is the type it names.
+alias_imports_port() {
+  prelude_port alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
@@ -748,6 +752,15 @@ if prelude_shipped free_block_output "$REPO/bench/fixtures/compile_free_block_ou
   echo "  compile_free_block_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_block_output.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a block output binding a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n7\nStd::Time::Time')" ] \
+   && alias_imports_port; then
+  echo "  compile_alias_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_imports.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an imported alias diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2517,6 +2530,17 @@ mutate_compiler_source "a captured block's output binds without the type system"
   '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))' \
   '                      if FreeBindings.bind(output, bt, free_names, bound)' \
   -- check_port_fn free_block_output_port
+# An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
+mutate_compiler_source "an alias is read with the imports of the file that names it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if own_imports = @imports' \
+  '      if own_imports = nil' \
+  -- check_port_fn alias_imports_port
+mutate_compiler_source "a captured block's input keeps the alias written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  '                inputs.each { |input| input_types << lookup_def_return(input, rec_type, target_def) }' \
+  -- check_port_fn alias_imports_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

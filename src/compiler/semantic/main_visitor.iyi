@@ -9360,7 +9360,7 @@ pub class MainVisitor < TypeNodeHost
               notation = restriction.as(ProcNotation)
               input_types = [] of Type
               if inputs = notation.inputs
-                inputs.each { |input| input_types << lookup_def_return(input, rec_type, target_def) }
+                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }
               end
               if existing = blk.fun_literal
                 captured_block_type = child_type(existing)
@@ -10450,7 +10450,7 @@ pub class MainVisitor < TypeNodeHost
     input_types = [] of Type
     i = 0
     while i < inputs.size
-      input_type = lookup_def_return(inputs[i], rec_type, target_def)
+      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))
       return true if input_type.is_a?(UnresolvedType)
       input_types << input_type
       i += 1

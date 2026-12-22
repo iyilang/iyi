@@ -104,7 +104,7 @@ src/compiler/lower/cast.iyi 52
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
-src/compiler/lower/const.iyi 58
+src/compiler/lower/const.iyi 59
 src/compiler/lower/context.iyi 258
 src/compiler/lower/ensure.iyi 13
 src/compiler/lower/fun.iyi 44
@@ -136,8 +136,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 43
 src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
-# t17 batch: t16-batch 149; t17-macro-gaps +4 = 153; t17-file-names deleted the pragma text reader = -8: 145, measured 145
-src/compiler/macros/interpreter.iyi 145
+src/compiler/macros/interpreter.iyi 146
 src/compiler/macros/interpreter.iyi@windows 142
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 41 declarations and every one agrees; this row was 42 while the file held more
@@ -221,7 +220,7 @@ src/compiler/semantic/default_arguments.iyi 18
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
 src/compiler/semantic/inline_macros.iyi 49
-src/compiler/semantic/instance_vars.iyi 188
+src/compiler/semantic/instance_vars.iyi 190
 src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
@@ -232,8 +231,9 @@ src/compiler/semantic/main_visitor.iyi 1010
 src/compiler/semantic/match.iyi 82
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
 src/compiler/semantic/math_interpreter.iyi 63
-src/compiler/semantic/method_lookup.iyi 33
-src/compiler/semantic/new.iyi 20
+src/compiler/semantic/method_lookup.iyi 35
+# file shrank: the file holds 18 declarations and every one agrees; this row was 20 while the file held more
+src/compiler/semantic/new.iyi 18
 src/compiler/semantic/normalizer.iyi 75
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 63
@@ -243,7 +243,6 @@ src/compiler/semantic/share_boundary.iyi 22
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 259
-# t17 batch: 1197 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1196, measured 1196
 src/compiler/semantic/top_level.iyi 1196
 src/compiler/semantic/type_node_host.iyi 19
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more

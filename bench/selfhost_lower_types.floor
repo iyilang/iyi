@@ -18,7 +18,7 @@ src/compiler/foundation/enums.iyi 4
 src/compiler/foundation/errors.iyi 2
 src/compiler/foundation/location.iyi 5
 src/compiler/foundation/string_pool.iyi 4
-src/compiler/foundation/working_dir.iyi 3
+src/compiler/foundation/working_dir.iyi 4
 src/compiler/ir/builder.iyi 2
 src/compiler/ir/function.iyi 7
 src/compiler/ir/inst.iyi 18
@@ -93,10 +93,12 @@ src/compiler/lower/type_id.iyi 2
 src/compiler/lower/typer.iyi 2
 src/compiler/lower/unions.iyi 2
 src/compiler/macros/answers.iyi 2
-src/compiler/macros/ast.iyi 5
+# file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
+src/compiler/macros/ast.iyi 4
 src/compiler/macros/confinement.iyi 5
 src/compiler/macros/engine.iyi 5
-src/compiler/macros/interpreter.iyi 5
+# file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
+src/compiler/macros/interpreter.iyi 4
 src/compiler/macros/macro_parser.iyi 3
 src/compiler/macros/methods.iyi 4
 src/compiler/macros/runner.iyi 9
@@ -167,18 +169,18 @@ src/compiler/semantic/call_nodes.iyi 3
 src/compiler/semantic/cleanup.iyi 3
 src/compiler/semantic/closured_hints.iyi 3
 src/compiler/semantic/closures.iyi 8
-src/compiler/semantic/cover.iyi 2
+src/compiler/semantic/cover.iyi 3
 src/compiler/semantic/default_arguments.iyi 2
 src/compiler/semantic/definition_typing.iyi 3
 src/compiler/semantic/exhaustiveness.iyi 8
-src/compiler/semantic/inline_macros.iyi 4
-src/compiler/semantic/instance_vars.iyi 9
+src/compiler/semantic/inline_macros.iyi 5
+src/compiler/semantic/instance_vars.iyi 12
 src/compiler/semantic/late_instances.iyi 2
 src/compiler/semantic/lib_call.iyi 4
 src/compiler/semantic/literal_expander.iyi 3
 src/compiler/semantic/macro_bindings.iyi 3
-src/compiler/semantic/main_visitor.iyi 40
-src/compiler/semantic/match.iyi 8
+src/compiler/semantic/main_visitor.iyi 41
+src/compiler/semantic/match.iyi 9
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4
 src/compiler/semantic/new.iyi 1
@@ -189,7 +191,7 @@ src/compiler/semantic/share.iyi 5
 src/compiler/semantic/share_boundary.iyi 4
 src/compiler/semantic/share_reach.iyi 11
 src/compiler/semantic/spawn_placement.iyi 18
-src/compiler/semantic/top_level.iyi 63
+src/compiler/semantic/top_level.iyi 65
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4

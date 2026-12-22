@@ -1,0 +1,2 @@
+# A union member that is a generic with no arguments is refused the same way, named with its type variables.
+alias Mixed = Int32 | Pointer

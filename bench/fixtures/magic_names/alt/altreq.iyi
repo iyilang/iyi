@@ -1,0 +1,3 @@
+# Required through a pragma's directory (pragma_require.iyi).
+puts __FILE__
+puts __DIR__

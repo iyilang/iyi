@@ -1,0 +1,3 @@
+# Blocks nested 14 deep, each the block of a `map` whose def yields from a loop (hosted types each block once: the
+# port typed a block again for every loop it was yielded in, so each level doubled the work of the one inside it).
+puts([1].map { |x13| [1].map { |x12| [1].map { |x11| [1].map { |x10| [1].map { |x9| [1].map { |x8| [1].map { |x7| [1].map { |x6| [1].map { |x5| [1].map { |x4| [1].map { |x3| [1].map { |x2| [1].map { |x1| [1].map { |x0| 1 } } } } } } } } } } } } } })

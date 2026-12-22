@@ -661,7 +661,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A non-generic class under a generic class instance owns its `new` as a generic class does (hosted new.cr:70-72):
 # a struct under `Base(Int32)` gets a `new` from the base's initialize (seminl_generic_default_new.iyi).
 prove_mutation "a class under a generic class instance owns no new" "$REPO/src/compiler/semantic/new.iyi" \
-  '  return unless generic || generic_class_instance_ancestor?(type.parents)' \
+  '  return unless generic || MethodLookup.generic_class_instance_ancestor?(type.parents)' \
   '  return unless generic' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -671,8 +671,10 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the argless pair's new is not recorded as generated" "$REPO/src/compiler/semantic/new.iyi" \
   '  type.metaclass.add_def(made)
   program.record_generated_new(made)
+  program.record_typing_new(made)
   init = argless_initialize(loc)' \
   '  type.metaclass.add_def(made)
+  program.record_typing_new(made)
   init = argless_initialize(loc)' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

@@ -1,0 +1,9 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def nf : Int32
+  78
+end
+
+LibC.putchar(110)

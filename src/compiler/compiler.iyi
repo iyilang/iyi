@@ -11,7 +11,7 @@
 module compiler/compiler
 
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -28,6 +28,8 @@ import compiler/macros/methods::{MacroMethods}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
+import compiler/semantic/cover::{CallCover}
+import compiler/collector_growth::{clear_dead_stack, collect_garbage}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -318,6 +320,14 @@ pub class Compiler
       return CompileResult.new(@config.output_filename, resolved_modules)
     end
 
+    # The typed program is garbage now (typed_module's frame is gone, which is why it is not inlined: its locals would
+    # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
+    # while it lived: collect so the native phase's budget is a multiple of what is left.
+    # What the process keeps of the typed program by name: the macro type keys and the cover's answers hold types.
+    MacroTypeKeys.reset
+    CallCover.reset
+    clear_dead_stack
+    collect_garbage
     typed_start("native")
     objects = native_objects(mod, triple)
     if objects.is_a?(String)
@@ -345,6 +355,7 @@ pub class Compiler
   # typed program - the analysis, every instantiated def and the per-node tables - lives only in this frame, so it is
   # garbage by the time the native back end runs: for the compiler's own source it is most of the live heap, and the
   # native phase is where the heap peaks.
+  @[NoInline]
   def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
     reached = "parse"
     typed_start("declarations")
@@ -416,6 +427,19 @@ pub class Compiler
     if closured_retry?(typed)
       # Not a refusal: compile types the program again, and a probe reads the phases of that run, printed after these.
       @refusal = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
+      return nil
+    end
+    # The cleanup of the typed program: a cast live code leaves impossible (hosted cleanup_transformer.cr transform(Cast)),
+    # judged with the types the last typing gave it.
+    casts = group do |g|
+      task = g.spawn do
+        typed.visitor.refuse_pending_casts
+      end
+      task.value
+    end
+    if casts.is_a?(Panicked)
+      typed_refusal_site(typed, casts.message)
+      typed_refuse("bodies", reached, casts.message)
       return nil
     end
     if @config.keep_going
@@ -629,7 +653,9 @@ pub class Compiler
     entry = resolved[resolved.size - 1]
     prog.entry_file = entry.filename
     prog.search_path = loader.iyi_path.entries
-    prog.project_root = IyiPath.header_root_of(entry.filename, entry.source) || dir_of(entry.filename)
+    prog.project_root = loader.header_root || dir_of(entry.filename)
+    prog.entry_dir = dir_of(entry.filename)
+    prog.import_files = loader.import_files
     # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
     # prelude first, as the program's first require, then the entry, and every other file where the require or import
     # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a
@@ -640,7 +666,7 @@ pub class Compiler
       if mod_info.filename.ends_with?("/iyi/prelude.iyi")
         units << mod_info
         # Hosted require_file (semantic_visitor.cr:1815): the prelude entry's directory.
-        prog.iyi_prelude_dir = mod_info.filename[0, mod_info.filename.size - "/prelude.iyi".size] if prelude
+        prog.iyi_prelude_dir = mod_info.filename[0, mod_info.filename.bytesize - "/prelude.iyi".bytesize] if prelude
       end
     end
     units << entry
@@ -681,6 +707,8 @@ pub class Compiler
       tops = [] of ASTNode
       Compiler.unit_tops(finished_scope_node(finished.scope, finished.node), tops)
       tops.each do |top|
+        # A require a hook writes loads nothing: the pass refused the ones that would (visit_finished_require).
+        next if top.is_a?(Require)
         Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
       end
       runtime.each { |node| top_level << node }
@@ -781,6 +809,10 @@ pub class Compiler
         annotations << child
         next
       end
+      # A `require` written below a header's first code loads nothing (a file already loaded) or is refused by name
+      # (Loader.run_order): there is nothing of it to lower. Hosted generates the code a require loaded where it is
+      # written, and nothing for one that loaded none.
+      next if child.is_a?(Require)
       classes.clear
       funs.clear
       defs.clear
@@ -983,6 +1015,9 @@ pub class Compiler
       ed = node.as(EnumDef)
       enum_name = ed.name.to_s
       cdef = ClassDef.new(Path.new(enum_name), nil, nil, nil, true)
+      # The wrapper stands where the enum is written, so the lookups that meet it again read names as the enum's file
+      # does (`enum Base::Slot::Extra` for an imported `Base`).
+      cdef.location = ed.location
       body_nodes = [] of ASTNode
       val = 0
       ed.members.each do |m|

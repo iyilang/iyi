@@ -1,0 +1,13 @@
+# A macro `if` in a subclass's body writes the class variable assignment hosted reads as the body's own: refused as a
+# plain statement is.
+class P
+  @@n = 0
+end
+
+class Q < P
+  {% if true %}
+    @@n += 1
+  {% end %}
+end
+
+puts 1

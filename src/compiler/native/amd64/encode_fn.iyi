@@ -18,7 +18,7 @@ import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, EncodedForm, encode_form, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
+import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -45,10 +45,13 @@ pub class FnEncoder
   property in_funclet : Bool
   # rbp minus rsp in the parent's body (EhInfo#parent_rbp)
   property parent_rbp : Int64
+  # Appends to @bytes and @relocs, the function's own: an instruction is written where it goes.
+  @writer : XWriter
 
   def initialize(@frame : FrameInfo)
     @bytes = [] of UInt8
     @relocs = [] of Reloc
+    @writer = XWriter.new(@bytes, @relocs)
     @fixups = [] of BranchFixup
     @failure = nil
     @table_syms = [] of Int32
@@ -66,14 +69,7 @@ pub class FnEncoder
 
   # Appends one instruction, its relocations moved to their place in the function.
   def put(f : XForm) : Nil
-    form = encode_form(f)
-    base = here
-    form.relocs.each do |r|
-      @relocs << Reloc.new(base + r.offset, r.kind, r.symbol, r.addend)
-    end
-    form.bytes.each do |b|
-      @bytes << b
-    end
+    encode_form_into(f, @writer)
   end
 
   # The register an operand names. Every register operand is physical once regalloc has run.

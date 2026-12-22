@@ -1,0 +1,60 @@
+# A class body runs in order when the program starts. Only an assignment hosted's initializer pass reaches (a statement of
+# the body, not one in a branch, a block or a value) is the class variable's initializer; the others are stores that run
+# where the body runs them, after the initializer a literal gave the variable before anything ran.
+class K
+  @@written : Int32 = 0
+  if true
+    @@written = 1
+  end
+
+  @@skipped = 0
+  if false
+    @@skipped = 1
+  end
+
+  @@direct_then_branch = 1
+  if true
+    @@direct_then_branch = 2
+  end
+  @@direct_then_branch = 3
+
+  @@declared : Int32
+  @@declared = 4
+
+  @@block = 0
+  [1, 2].each { |e| @@block = 5 }
+
+  @@empty = 0
+  ([] of Int32).each { |e| @@empty = 7 }
+
+  def self.written
+    @@written
+  end
+
+  def self.skipped
+    @@skipped
+  end
+
+  def self.direct_then_branch
+    @@direct_then_branch
+  end
+
+  def self.declared
+    @@declared
+  end
+
+  def self.block
+    @@block
+  end
+
+  def self.empty
+    @@empty
+  end
+end
+
+puts K.written
+puts K.skipped
+puts K.direct_then_branch
+puts K.declared
+puts K.block
+puts K.empty

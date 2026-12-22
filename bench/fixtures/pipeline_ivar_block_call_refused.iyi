@@ -1,7 +1,8 @@
-# A call that takes a block on an expression has no guess (hosted guess_type_from_method declines it).
+# A call that takes a block on an expression has no guess (hosted guess_type_from_method declines it). A hash literal has
+# no guess of its own to ask, so only the block says there is none.
 class K
   def initialize
-    @v = [1].map { |q| q }
+    @v = {1 => 2}.map { |q| q }
   end
 
   def v

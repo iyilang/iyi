@@ -1,0 +1,18 @@
+# A struct called Int32 in a namespace is no integer type, and an alias of it is not one either: hosted refuses `enum Tag : Own`
+# ("enum base type must be an integer type"), which a test by the type's name accepted.
+module Mine
+  struct Int32
+  end
+end
+
+alias Own = Mine::Int32
+
+enum Tag : Own
+  Red
+end
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(65)

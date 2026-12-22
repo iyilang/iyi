@@ -1,0 +1,3 @@
+# An alias is resolved where it is written, and a union holding Object, which cannot be stored, is refused there, though
+# nothing uses the alias.
+alias Mixed = Int32 | Object

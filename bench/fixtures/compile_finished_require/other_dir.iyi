@@ -1,0 +1,8 @@
+require "./sub/x"
+require "./sub/w"
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(69)

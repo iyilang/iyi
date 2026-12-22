@@ -1,0 +1,5 @@
+# The place a failed cast names after a `#<loc:...>` pragma that gives this file's own spelling: the text as written, not
+# the name hosted gives the file (bench/selfhost_default_values_exercise.sh, "file names").
+#<loc:"magic_names/pragma_cast.iyi",9,1>
+value = 1.as(Int32 | String)
+puts value.as(String)

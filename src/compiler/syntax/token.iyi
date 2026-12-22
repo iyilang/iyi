@@ -566,6 +566,8 @@ pub class Token
   property macro_expansion : Bool
   property macro_site_line : Int32
   property origin_line : Int32
+  property pragma_file : Bool
+  property macro_origin : String
 
   def initialize
     @type = TokenKind::EOF
@@ -587,10 +589,12 @@ pub class Token
     @macro_expansion = false
     @macro_site_line = 0
     @origin_line = 0
+    @pragma_file = false
+    @macro_origin = ""
   end
 
   def location : Location
-    Location.new(@filename, @line_number, @column_number, @macro_expansion, @macro_site_line, @origin_line)
+    Location.new(@filename, @line_number, @column_number, @macro_expansion, @macro_site_line, @origin_line, @macro_origin, @pragma_file)
   end
 
   def keyword? : Bool
@@ -611,6 +615,8 @@ pub class Token
     @line_number = other.line_number
     @column_number = other.column_number
     @filename = other.filename
+    @pragma_file = other.pragma_file
+    @macro_origin = other.macro_origin
     @delimiter_state = other.delimiter_state
     @macro_state = other.macro_state
     @passed_backslash_newline = other.passed_backslash_newline

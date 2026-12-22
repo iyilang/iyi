@@ -1,0 +1,4 @@
+module array/extra
+
+pub class Thing
+end

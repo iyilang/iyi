@@ -43,7 +43,9 @@
 # (bodies_macro_expr_text.iyi, bodies_macro_string_text.iyi).
 bench/fixtures/bodies_macro_expr_text.iyi
 bench/fixtures/bodies_macro_string_text.iyi
+bench/fixtures/compile_header_forms/src/bom/main.iyi
 bench/fixtures/expr_combined.iyi
+bench/fixtures/magic_names/pragma_import.iyi
 bench/fixtures/pipeline_closure_block_stale.iyi
 bench/fixtures/pipeline_closure_yield_widen.iyi
 bench/fixtures/pipeline_std_tail.iyi

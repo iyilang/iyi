@@ -408,6 +408,45 @@ emitted_names_at_expected() {
   fi
 }
 
+# A variable first assigned in a block a loop yields to is not a variable of the def's entry: hosted stores no nil into it
+# before its first assignment, and the block is typed once more only when a captured name grew. Typed again whatever it
+# left, the port started such a variable from the first typing's type and stored a nil into it at the def's entry (and at
+# the block's start), where hosted stores none. The nil tags each side loads in the one function
+# bench/fixtures/bodies_block_local_init.iyi runs through (`S#run`) must be as many.
+block_local_init_at_expected() {
+  local base=bodies_block_local_init name='*S#run<Bool>:Int32' symbol target=() hosted_n port_n
+  symbol="@\"$name\""
+  case "$HOST_ID" in # both sides write the host's IR: the port's own default target is not the host's on every runner
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+  esac
+  if [ "$HOST_OS" = windows ]; then # an MSVC target's function names are escaped (Iyi.safe_mangling), so LLVM writes them unquoted
+    symbol='@.2A.S.23.run.3C.Bool.3E..3A.Int32('
+  fi
+  "$IYI" build -o "$WORK_NATIVE/local_init_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/local_init_build.log" 2>&1 || { body_build_failed "$WORK/local_init_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/local_init_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/$base.iyi"
+  rm -f "$WORK/${base}_hosted.ll" "$WORK/$base.port.ll"
+  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${base}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$base.err" 2>&1 || { cat "$WORK/$base.err" >&9; return 2; }
+  if ! "$WORK/local_init_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed "${target[@]}" --prelude --emit ir > "$WORK/$base.err" 2>&1; then
+    echo "decisive: the port refused $base: $(grep -m1 -E 'Error|panic|refused' "$WORK/$base.err")"
+    return 1
+  fi
+  hosted_n="$(awk -v n="$symbol" 'index($0, "define") == 1 && index($0, n) { p = 1 } p { print } p && /^}/ { exit }' "$WORK/${base}_hosted.ll" | grep -c 'Nil:type_id')"
+  port_n="$(awk -v n="$symbol" 'index($0, "define") == 1 && index($0, n) { p = 1 } p { print } p && /^}/ { exit }' "$WORK/$base.port.ll" | grep -c 'Nil:type_id')"
+  if [ "$hosted_n" = 0 ]; then
+    echo "INVALID PROOF: hosted's $name has no nil tag at all in $base" >&9
+    return 2
+  fi
+  if [ "$hosted_n" != "$port_n" ]; then
+    echo "decisive: $name loads $port_n nil tags in the port and $hosted_n in hosted"
+    return 1
+  fi
+}
+
 # A callee first typed from a branch a type filter narrowed out is typed on its own, as hosted types it: its live
 # return widens it, its error is the program's even when only the narrowed-out branch reaches it, and its exhaustive
 # case gets the `raise "Unhandled case: ..."` arm hosted's cleanup adds (an unreachable branch's own case gets none).
@@ -502,9 +541,15 @@ dead_refusal_at_expected() {
   fi
   local name message fixture rc
   for name in after_yield after_call block captured output proc if else tail literal infer while while_cond recv_arg \
-    recv_call_arg generic_callee or or_right while_widen narrow_while narrow_while_widen; do
+    recv_call_arg generic_callee or or_right while_widen narrow_while narrow_while_widen cast_unread cast_yield cast_object \
+    yield_top ivar_top cvar_top; do
     case "$name" in
       generic_callee) message="undefined method 'nope2' for Int32" ;;
+      cast_unread | cast_yield) message="can't cast Int32 to String" ;;
+      cast_object) message="can't cast to Object yet" ;;
+      yield_top) message="can't use \`yield\` outside a method" ;;
+      ivar_top) message="can't use instance variables at the top level" ;;
+      cvar_top) message="can't use class variables at the top level" ;;
       output) message="expected block to return Int32, not String" ;;
       literal) message="undefined method 'nope' for Array(Int32)" ;;
       infer) message="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says" ;;
@@ -519,7 +564,16 @@ dead_refusal_at_expected() {
     fi
     rc=0
     "$WORK/dead_refusal_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_refuse_$name.port$EXE" --pipeline typed --prelude > "$WORK/dead_refuse_$name.port.out" 2> "$WORK/dead_refuse_$name.port.err" || rc=$?
-    if ! expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+    # A class variable assigned in a def at the top level is refused by the declarations' scan of every such def (hosted's guess
+    # pass refuses it, called or not), before any typing reaches the dead block that holds it: the refusal is the declarations'.
+    if [ "$name" = cvar_top ]; then
+      refused_as_expected=1
+      [ "$rc" -eq 1 ] && grep -Fxq "iyi-compile-native: declarations: $message" "$WORK/dead_refuse_$name.port.err" && refused_as_expected=0
+    else
+      refused_as_expected=1
+      expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$" && refused_as_expected=0
+    fi
+    if [ "$refused_as_expected" -ne 0 ]; then
       echo "decisive: the port did not refuse bodies_dead_refuse_$name as hosted does (exit $rc)"
       return 1
     fi
@@ -558,6 +612,37 @@ dead_untyped_literals_at_expected() {
   "$WORK/dead_literals_port$EXE" > "$WORK/dead_literals.port.out" 2>&1 || { echo "decisive: the port's dead-literals build failed to run"; return 1; }
   if ! cmp -s "$WORK/dead_literals.hosted.out" "$WORK/dead_literals.port.out"; then
     echo "decisive: the port's dead-literals build prints otherwise than hosted's"
+    return 1
+  fi
+}
+
+# A generic trait instance (`Enumerable(Int32)`) laid out as a stored value is refused by name: hosted builds the fixture (it
+# is the union of the types implementing the trait), and the port's refusal is the "not ported" sentence of its typer, not a
+# BUG: line.
+trait_instance_stored_at_expected() {
+  local target=()
+  case "$HOST_ID" in
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/trait_stored_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/trait_stored_build.log" 2>&1 || { body_build_failed "$WORK/trait_stored_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/trait_stored_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_trait_instance_stored.iyi"
+  if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/trait_stored_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/trait_stored.hosted.err" 2>&1; then
+    echo "INVALID PROOF: hosted did not build the generic trait instance fixture" >&9
+    cat "$WORK/trait_stored.hosted.err" >&9
+    return 2
+  fi
+  rm -f "$WORK/trait_stored_port$EXE"
+  if "$WORK/trait_stored_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/trait_stored_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/trait_stored.port.err" 2>&1; then
+    echo "decisive: the port built a value of a generic trait instance, which it cannot lay out"
+    return 1
+  fi
+  if ! grep -Eq '^iyi-compile-native: lower: not ported: .*Enumerable\(Int32\), an instance of a generic trait, as the type of a stored value' "$WORK/trait_stored.port.err"; then
+    echo "decisive: the port refused the generic trait instance fixture otherwise: $(grep -m1 '^iyi-compile-native' "$WORK/trait_stored.port.err")"
     return 1
   fi
 }
@@ -768,6 +853,127 @@ body_prove prove_mutation "what a narrowed-out block or the flow after it refuse
 body_prove prove_mutation "a captured block's body must fit its declared output" "$MAIN_VISITOR" \
   "                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)" \
   "                    unless true" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast no filtering of the object by its target allows is refused where the cast is typed" "$MAIN_VISITOR" \
+  "    refuse_impossible_cast(node)" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast of a local a loop assigns is not judged with the type before the loop's assignments" "$MAIN_VISITOR" \
+  "    message = nil if message && loop_assigned_object?(node)" \
+  "    nil" -- dead_untyped_literals_at_expected bodies_cast_loop_widened || status=1
+body_prove prove_mutation "an assignment in a branch or block of a body is no initializer: the class variable starts with the last direct one" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'  def initializer_here? : Bool\n    @outside_def && @initializer_nest == 0\n  end' \
+  $'  def initializer_here? : Bool\n    @outside_def\n  end' -- dead_untyped_literals_at_expected bodies_cvar_body_order || status=1
+body_prove prove_mutation "an assignment in a branch or block of a body is a store that runs where the body runs it, not its variable's initializer again" "$REPO/src/compiler/lower/lower.iyi" \
+  "    if in_class_body?(low) && low.analysed.program.class_var_initializer_values.has_key?(node.as(Assign).value.object_id)" \
+  "    if in_class_body?(low)" -- dead_untyped_literals_at_expected bodies_cvar_nested_runs || status=1
+body_prove prove_mutation "a class variable declared with a type and assigned by a later statement of the body takes that value as its initializer" "$MAIN_VISITOR" \
+  '          kept = @program.class_var_last_initializer["#{mod_type.full_name} #{cvar_node.name}"]? if kept.nil?' \
+  '          nil' -- dead_untyped_literals_at_expected bodies_cvar_body_order || status=1
+body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
+  "      @inert_depth = owner.inert_depth" \
+  "      nil" -- dead_refusal_at_expected || status=1
+for fixture in bodies_inert_cast_unread bodies_inert_cast_yield; do
+  body_prove prove_mutation "a cast in a block written in a branch the cleanup never walks is not refused, whatever the callee does with the block ($fixture)" "$MAIN_VISITOR" \
+    "      @inert_depth = owner.inert_depth" \
+    "      nil" -- dead_untyped_literals_at_expected "$fixture" || status=1
+done
+body_prove prove_mutation "a cast to Object, Reference or Class is refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return "can'"'"'t cast to Object yet" if id == program.types["Object"].object_id' \
+  "  nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a class variable assigned another's assignment is guessed as its value is" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var) || assigned.is_a?(ClassVar) || assigned.is_a?(InstanceVar)' \
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var)' -- dead_untyped_literals_at_expected bodies_cvar_assign_value || status=1
+body_prove prove_mutation "a yield outside any def is refused where it is typed" "$MAIN_VISITOR" \
+  '      return refuse(node, "can'"'"'t use `yield` outside a method")' \
+  "      return false" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a parameter assigned to a variable takes the variable's type as its restriction (hosted RestrictionsAugmenter)" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '  augment_restrictions(program)' \
+  '  nil' -- dead_untyped_literals_at_expected bodies_restriction_augment || status=1
+body_prove prove_mutation "an enum new of a literal whose enum has a base type other than Int32 passes the base's width, not an i32" "$REPO/src/compiler/lower/primitives.iyi" \
+  $'      base = enum_type.as(EnumType).base_type\n    end\n    if base && numeric_literal_autocast?' \
+  $'      base = nil\n    end\n    if base && numeric_literal_autocast?' -- dead_untyped_literals_at_expected bodies_enum_new_base || status=1
+body_prove prove_mutation "a variable an initialize assigns takes the merge with every other assignment of the class, not the first initialize's type alone" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'            if guess = og.guesses[pi.name]?\n              arg_type = program.type_merge(arg_type, guess.type)\n            end' \
+  $'            nil' -- dead_untyped_literals_at_expected bodies_initialize_merge || status=1
+body_prove prove_mutation "a class variable of type Nil is the empty Nil struct" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  return ir if cvar.type.is_a?(NilType)' \
+  $'  nil' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
+body_prove prove_mutation "a class variable of any type declared without a value is zero, as hosted's get_global_var makes it" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if !nilable_reference_type?(cvar.type)\n    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)\n  end' \
+  $'  if !nilable_reference_type?(cvar.type)\n    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
+body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$MAIN_VISITOR" \
+  $'      return own.as(StaticArrayInstanceType).size_int if vars.size == 2 && name == vars[1]' \
+  $'      nil' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
+body_prove prove_mutation "a StaticArray method's written return type reads the instance's own N beside a free U" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]' \
+  $'          elsif false' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
+body_prove prove_mutation "a symbol literal matches a parameter that is an enum with a member of its name" "$REPO/src/compiler/semantic/match.iyi" \
+  $'      return target.is_a?(EnumType) && !target.as(EnumType).find_member(node.as(SymbolLiteral).value).nil?' \
+  $'      return false' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol passed to an enum parameter is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
+  $'    elsif at.full_name != target_type.full_name && (member = symbol_enum_member_value(low, arg_node, target_type))' \
+  $'    elsif false && (member = symbol_enum_member_value(low, arg_node, target_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol passed to an enum parameter of a dispatched call is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
+  $'        elsif member = symbol_enum_member_value(low, arguments[i], params[i])' \
+  $'        elsif false && (member = symbol_enum_member_value(low, arguments[i], params[i]))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal default of an enum parameter is the member of that name" "$MAIN_VISITOR" \
+  $'      if member = symbol_enum_member_path(node.value, allowed_type)' \
+  $'      if false && (member = symbol_enum_member_path(node.value, allowed_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal assigned to a variable of an enum type is the member of that name" "$MAIN_VISITOR" \
+  $'    if assign && (member = symbol_enum_member_path(value, declared))' \
+  $'    if false && assign && (member = symbol_enum_member_path(value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that declares a local of an enum type is the member of that name" "$MAIN_VISITOR" \
+  $'        elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' \
+  $'        elsif false && node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is accepted as that member" "$MAIN_VISITOR" \
+  $'        elsif (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' \
+  $'        elsif false && (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
+  $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
+  $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
+  $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
+  $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "an instance of a generic made with a class named like a type parameter (Array of a class T) is no instance of the parameter" "$REPO/src/compiler/types/types.iyi" \
+  $'    type.is_a?(TypeParameterType) ? "\'" + type.full_name : type.full_name' \
+  $'    type.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "replacing a type parameter by a class of the same name is a replacement, not no change" "$REPO/src/compiler/types/types.iyi" \
+  $'      return inst if replaced.object_id == element.object_id' \
+  $'      return inst if replaced == element' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "a list of type arguments replaced by classes named like the parameters is a replacement" "$REPO/src/compiler/types/types.iyi" \
+  $'      return false unless a[i].object_id == b[i].object_id' \
+  $'      return false unless a[i] == b[i]' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "a module member of a union receiver is looked up over its includers" "$MAIN_VISITOR" \
+  $'        if TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' \
+  $'        if false && TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a module nothing includes has no arm in a union receiver" "$MAIN_VISITOR" \
+  $'          next if includers.object_id == member.object_id' \
+  $'' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a generic module nothing includes is i1, so a nilable variable of it is typed" "$REPO/src/compiler/lower/typer.iyi" \
+  $'      return @table.int1\n    end\n    if (type.is_a?(NonGenericModuleType)' \
+  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"\n    end\n    if (type.is_a?(NonGenericModuleType)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a symbol literal that initializes a class variable of an enum type is that member" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?' \
+  $'  if false && literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a receiverless call in a method of Nil's metaclass is a call on that class" "$REPO/src/compiler/lower/call.iyi" \
+  $'      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct)' \
+  $'      if ((ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)) || TypeQueries.class_itself?(ct)' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+body_prove prove_mutation "class of a value typed as a module with one includer is evaluated as that includer's metaclass" "$REPO/src/compiler/lower/call.iyi" \
+  $'    if primitive == "class" && node.obj\n' \
+  $'    if false && node.obj\n' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+body_prove prove_mutation "class of a value typed as a module with one includer is the includer's metaclass, not the module's" "$REPO/src/compiler/lower/primitives.iyi" \
+  $'    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))' \
+  $'    t1 = receiver_type(low, obj.as(ASTNode))' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+body_prove prove_mutation "an instance of a generic trait laid out as a stored value is refused by name" "$REPO/src/compiler/lower/typer.iyi" \
+  $'      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"' \
+  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"' -- trait_instance_stored_at_expected || status=1
+body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
+  '      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can'"'"'t use instance variables at the top level")' \
+  '      if false
+        return refuse(node, "can'"'"'t use instance variables at the top level")' -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a class variable written in a def at the top level is refused where it is assigned" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    raise "can'"'"'t use class variables at the top level" if target.is_a?(ClassVar)' \
+  '    nil if target.is_a?(ClassVar)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
   "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
   "    nil" -- dead_refusal_at_expected || status=1
@@ -864,14 +1070,14 @@ body_prove prove_mutation "a narrowed-out yield with an untyped value binds none
 # (bodies_block_entry_widen): hosted binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)),
 # for a callee that yields once as for one that yields in a loop.
 body_prove prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start" "$MAIN_VISITOR" \
-  "            revisit = true unless after.subtype_of?(entry)" \
-  "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+  "          revisit = true unless after.subtype_of?(entry)" \
+  "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 body_prove prove_mutation "the flow at a next of a block is not joined to the block's start" "$MAIN_VISITOR" \
   "      @block_next_states << @vars.dup" \
   "      nil" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 body_prove prove_mutation "a block's start is read from the writer's flow after its nexts merged into it" "$MAIN_VISITOR" \
-  "          next unless entry = block_entry[name]?" \
-  "          next unless entry = ctx[name]?" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+  "        next unless entry = block_entry[name]?" \
+  "        next unless entry = ctx[name]?" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 # The block is typed again until no entry grows (bodies_block_entry_chain): hosted propagates the binding to a fixed point.
 body_prove prove_mutation "a block that widens a chain of captured variables is typed again only once" "$MAIN_VISITOR" \
   "          revisit = true unless @program.type_merge(entry, after) == entry" \
@@ -879,8 +1085,8 @@ body_prove prove_mutation "a block that widens a chain of captured variables is 
 # The widening write may sit in a branch or loop the run does not reach, in a nested block after a read, or in a generic def
 # (bodies_block_entry_branch): the block's start is what the block leaves, not what the writes the run reaches leave.
 body_prove prove_mutation "a block that leaves a captured variable with another type in a branch is typed again with it at its start" "$MAIN_VISITOR" \
-  "            revisit = true unless after.subtype_of?(entry)" \
-  "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_branch || status=1
+  "          revisit = true unless after.subtype_of?(entry)" \
+  "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_branch || status=1
 # Nested blocks that each widen a captured variable are typed in time that grows with the depth (bodies_block_entry_nested):
 # a block remembers the entry it learned within the typing of the outermost block it is written in.
 if nested_blocks_bounded_at_expected bodies_block_entry_nested 10; then
@@ -889,6 +1095,48 @@ else
   echo "  FAIL: bodies_block_entry_nested does not compile in the bound"
   status=1
 fi
+# A block a loop yields to is typed again only when what it left a captured variable is wider than what it started with
+# (bodies_block_nested_maps): typed again whatever it left, each level of nested `map`s doubled the typing of the levels
+# inside it, 2^14 times for these fourteen.
+if nested_blocks_bounded_at_expected bodies_block_nested_maps 15; then
+  echo "  bodies_block_nested_maps compiles in the bound"
+else
+  echo "  FAIL: bodies_block_nested_maps does not compile in the bound"
+  status=1
+fi
+# A def that yields from a loop and binds no free output (bodies_block_nested_rep) has no scratch typing of its block: the
+# bound holds by the revisit condition alone, which the proof below removes. (The nested maps above stay linear by the
+# scratch typing, so they no longer guard this condition.)
+if nested_blocks_bounded_at_expected bodies_block_nested_rep 15; then
+  echo "  bodies_block_nested_rep compiles in the bound"
+else
+  echo "  FAIL: bodies_block_nested_rep does not compile in the bound"
+  status=1
+fi
+body_prove prove_mutation "a block in a loop-yielding def is typed again whatever it left a captured variable" "$MAIN_VISITOR" \
+  $'    revisit = false\n    if ctx = callee_context_vars' \
+  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_rep 15 || status=1
+# A call whose def binds its free output from the block (`map`) types the block before the body and again at the yield, and
+# a block written inside it was reached by both (bodies_block_nested_maps_scratch): the typing before the body is kept for
+# the outermost call, so each level costs the depth, not twice the levels inside it.
+if nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch 15; then
+  echo "  bodies_block_nested_maps_scratch compiles in the bound"
+else
+  echo "  FAIL: bodies_block_nested_maps_scratch does not compile in the bound"
+  status=1
+fi
+body_prove prove_mutation "a block typed before its call's body is typed again at every call that reaches it" "$MAIN_VISITOR" \
+  $'    if @call_depth > 1 && @dead_depth == 0 &&' \
+  $'    if false && @call_depth > 1 && @dead_depth == 0 &&' -- nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch 15 || status=1
+if block_local_init_at_expected; then
+  echo "  bodies_block_local_init: a variable first assigned in a block gets no nil before its assignment, as hosted's"
+else
+  echo "  FAIL: bodies_block_local_init: the port stores a nil hosted does not"
+  status=1
+fi
+body_prove prove_mutation "a block in a loop-yielding def is typed again, and its variables start from the first typing's" "$MAIN_VISITOR" \
+  $'    revisit = false\n    if ctx = callee_context_vars' \
+  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- block_local_init_at_expected || status=1
 body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
   "    @block_hints[blk.object_id] = entry_now" \
   "    nil" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
@@ -1364,7 +1612,11 @@ bare_ivar_at_expected() {
     fi
     rc=0
     "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_$name.port$EXE" --pipeline typed --prelude > "$WORK/bare_ivar_$name.port.out" 2> "$WORK/bare_ivar_$name.port.err" || rc=$?
-    if ! expected_refusal "$rc" "$WORK/bare_ivar_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+    # A bare generic written as a union member is refused where the declarations are made (the written-union check of
+    # the lookup, top_level.iyi); every other sentence here comes from the body pass.
+    site=src/compiler/semantic/main_visitor.iyi
+    case "$name" in *_union) site=src/compiler/semantic/top_level.iyi ;; esac
+    if ! expected_refusal "$rc" "$WORK/bare_ivar_$name.port.err" "$site" "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
       echo "decisive: the port did not refuse bodies_bare_ivar_$name as hosted does (exit $rc)"
       return 1
     fi

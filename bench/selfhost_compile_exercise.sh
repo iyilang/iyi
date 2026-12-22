@@ -110,6 +110,8 @@ FIXTURES=(
   "bench/fixtures/compile_require_glob.iyi"
   "bench/fixtures/compile_require_name.iyi"
   "bench/fixtures/compile_require_dirname.iyi"
+  "bench/fixtures/compile_require_header.iyi"
+  "bench/fixtures/compile_require_macro_scope.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -117,8 +119,19 @@ FIXTURES=(
   "bench/fixtures/compile_resolve_order.iyi"
   "bench/fixtures/compile_ivar_infer.iyi"
   "bench/fixtures/compile_stdout.iyi"
+  "bench/fixtures/compile_declarations_ok.iyi"
   "bench/fixtures/compile_new_magic.iyi"
   "bench/fixtures/compile_generic_include.iyi"
+  "bench/fixtures/compile_include_nilable.iyi"
+  "bench/fixtures/compile_macro_magic_default.iyi"
+  "bench/fixtures/compile_const_type_alias.iyi"
+  "bench/fixtures/compile_param_string_name.iyi"
+  "bench/fixtures/compile_self_responds_to.iyi"
+  "bench/fixtures/compile_forall_unused.iyi"
+  "bench/fixtures/compile_ivar_guess_ok.iyi"
+  "bench/fixtures/compile_trait_generic_ok.iyi"
+  "bench/fixtures/compile_macro_ivar_declared.iyi"
+  "bench/fixtures/compile_restriction_undefined_soft.iyi"
 )
 
 matched=0
@@ -350,19 +363,55 @@ INIT_REQUIRE_DIR="$REPO/bench/fixtures/compile_init_require"
 # is no UInt64, so 0.
 INIT_SPELLING_DIR="$REPO/bench/fixtures/compile_init_spelling"
 INIT_SPELLING_PATH="lib${path_separator}$REPO_NATIVE/src"
-# init_rank_build TAG CWD ENTRY [IYI_PATH]: the shipped build (to $WORK/cr_TAG) and the pure compiler's (to $WORK/iyi_TAG).
-# 0 when the shipped build ran, 1 otherwise.
+# compile_path_abs is built with IYI_PATH naming two roots absolute, one inside the other (lib and lib/pkg): its file
+# lib/pkg/z.iyi, reached through the entry's directory and through both roots, is one file to hosted and is declared once.
+# compile_header_cwd's entry names its project root in its header (`module app/main` in src/app/main.iyi): the imports
+# are found from the directory above, from its own directory and from a sibling, whichever way the entry is written.
+INIT_ABS_DIR="$REPO/bench/fixtures/compile_path_abs"
+INIT_ABS_NATIVE="$REPO_NATIVE/bench/fixtures/compile_path_abs"
+INIT_ABS_PATH="$INIT_ABS_NATIVE/lib${path_separator}$INIT_ABS_NATIVE/lib/pkg${path_separator}$REPO_NATIVE/src"
+DOT_ROOT_DIR="$REPO/bench/fixtures/compile_init_dot_root"
+# The src root is listed first: the shipped compiler on Windows does not find its prelude (`empty`, in src) behind a relative
+# root written with a separator (`./lib`, `lib/pkg`), and refuses the build. First or last, the roots rank the same.
+DOT_ROOT_PATH="$REPO_NATIVE/src${path_separator}./lib${path_separator}lib/pkg"
+HEADER_CWD_DIR="$REPO/bench/fixtures/compile_header_cwd"
+# compile_header_forms: entries run from their own directory whose header is written with a byte order mark (bom), with an
+# @[Unsafe] mark and a comment above it (guard, built with the prelude, as an @[Unsafe] mark needs one) and with CRLF line
+# ends and a blank line above it (crlf): each names its root, found beside a header-less reading, so its import is found.
+HEADER_FORMS_DIR="$REPO/bench/fixtures/compile_header_forms"
+# The crlf entry is written with CRLF line ends here: the repository keeps *.iyi with LF (.gitattributes), so a checkout has none.
+HEADER_CRLF_DIR="$WORK/header_crlf/src/crlf"
+mkdir -p "$HEADER_CRLF_DIR"
+for crlf_file in main.iyi util.iyi; do
+  sed 's/$/\r/' "$HEADER_FORMS_DIR/src/crlf/$crlf_file" > "$HEADER_CRLF_DIR/$crlf_file"
+done
+# init_rank_shipped TAG CWD ENTRY [IYI_PATH] [SEED]: the shipped build (to $WORK/cr_TAG) and its run (stdout in $WORK/out_cr_TAG.txt).
+# 0 when the shipped compiler built it and the program ran, 1 otherwise (the reason in $WORK/why).
 init_rank_shipped() {
   local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
-  local rc=0
+  local build_rc=0 rc=0
   rm -f "$WORK/cr_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
   else
-    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
+  fi
+  if [ "$build_rc" -ne 0 ]; then
+    printf '%s\n' "$tag is refused by the shipped compiler (rc=$build_rc): $(hosted_message "$WORK/cr_$tag.log")" > "$WORK/why"
+    return 1
   fi
   "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
-  [ "$rc" -eq 0 ]
+  [ "$rc" -eq 0 ] && return 0
+  printf '%s\n' "the shipped compiler's build of $tag exited $rc" > "$WORK/why"
+  return 1
+}
+# init_rank_is TAG EXPECTED: 0 when the shipped build of TAG printed EXPECTED (the reason in $WORK/why otherwise).
+init_rank_is() {
+  local got
+  got=$(cat "$WORK/out_cr_$1.txt")
+  [ "$got" = "$2" ] && return 0
+  printf '%s\n' "$1 printed $got from the shipped compiler's build, expected $2" > "$WORK/why"
+  return 1
 }
 # 0 when the pure compiler builds it and the program prints what the shipped build prints; 1 when it is refused or prints
 # otherwise (the reason in $WORK/why).
@@ -386,25 +435,291 @@ init_rank_port() {
   printf '%s\n' "$tag printed $(cat "$WORK/out_iyi_$tag.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_$tag.txt")" > "$WORK/why"
   return 1
 }
+# header_guard_shipped / header_guard_port: the guard entry built with the prelude by the shipped build and by the pure
+# compiler, run from its own directory. 0 when both build and print what the shipped build prints.
+header_guard_shipped() {
+  local build_rc=0 rc=0
+  rm -f "$WORK/cr_header_guard$EXE"
+  (cd "$HEADER_FORMS_DIR/src/guard" && IYI_PATH="$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/cr_header_guard$EXE" main.iyi) > "$WORK/cr_header_guard.log" 2>&1 || build_rc=$?
+  if [ "$build_rc" -ne 0 ]; then
+    printf '%s\n' "header_guard is refused by the shipped compiler (rc=$build_rc): $(hosted_message "$WORK/cr_header_guard.log")" > "$WORK/why"
+    return 1
+  fi
+  "$WORK/cr_header_guard$EXE" > "$WORK/out_cr_header_guard.txt" 2> /dev/null || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  printf '%s\n' "the shipped compiler's build of header_guard exited $rc" > "$WORK/why"
+  return 1
+}
+header_guard_port() {
+  local run_rc=0
+  rm -f "$WORK/iyi_header_guard$EXE"
+  (cd "$HEADER_FORMS_DIR/src/guard" && IYI_PATH="$REPO_NATIVE/src" "$COMPILE" main.iyi -o "$WORK_NATIVE/iyi_header_guard$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_header_guard.log" 2>&1 || {
+    printf '%s\n' "header_guard is refused: $(port_message "$WORK/iyi_header_guard.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_header_guard$EXE" > "$WORK/out_iyi_header_guard.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_header_guard.txt" "$WORK/out_cr_header_guard.txt" && return 0
+  printf '%s\n' "header_guard printed $(cat "$WORK/out_iyi_header_guard.txt") (rc=$run_rc), the shipped build $(cat "$WORK/out_cr_header_guard.txt")" > "$WORK/why"
+  return 1
+}
 check_init_rank_run() {
   init_rank_port init_rank "$INIT_RANK_DIR" main.iyi && init_rank_port init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
     && init_rank_port init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
     && init_rank_port init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
-    && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617
+    && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
+    && init_rank_port path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+    && init_rank_port dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
+    && init_rank_port header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
+    && init_rank_port header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
+    && init_rank_port header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
+    && init_rank_port header_bom "$HEADER_FORMS_DIR/src/bom" main.iyi \
+    && init_rank_port header_crlf "$HEADER_CRLF_DIR" main.iyi \
+    && header_guard_port
 }
+# header_guard prints its lines with the host's line ends.
+init_rank_guard_is() {
+  local got
+  got=$(tr -d '\r' < "$WORK/out_cr_header_guard.txt")
+  [ "$got" = "$(printf 'U\nE3')" ] && return 0
+  printf '%s\n' "header_guard printed $(printf '%s' "$got" | tr '\n' ' ') from the shipped compiler's build, expected U E3" > "$WORK/why"
+  return 1
+}
+rm -f "$WORK/why"
 if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
    && init_rank_shipped init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
-   && [ "$(cat "$WORK/out_cr_init_rank.txt")" = eabcZ ] && [ "$(cat "$WORK/out_cr_init_rank_root.txt")" = cebaZ ] \
+   && init_rank_is init_rank eabcZ && init_rank_is init_rank_root cebaZ \
    && init_rank_shipped init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
    && init_rank_shipped init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
-   && [ "$(cat "$WORK/out_cr_init_require.txt")" = eaZ ] \
-   && [ "$(cat "$WORK/out_cr_init_spelling.txt")" = UZYVE ] && [ "$(cat "$WORK/out_cr_init_seed_wrap.txt")" = ZUYVE ] \
+   && init_rank_is init_require eaZ \
+   && init_rank_is init_spelling UZYVE && init_rank_is init_seed_wrap ZUYVE \
+   && init_rank_shipped path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+   && init_rank_shipped dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
+   && init_rank_is dot_root YZWE \
+   && init_rank_shipped header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
+   && init_rank_shipped header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
+   && init_rank_shipped header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
+   && init_rank_is path_abs ZUYE \
+   && init_rank_shipped header_bom "$HEADER_FORMS_DIR/src/bom" main.iyi \
+   && init_rank_shipped header_crlf "$HEADER_CRLF_DIR" main.iyi \
+   && header_guard_shipped \
+   && init_rank_is header_bom BE && init_rank_is header_crlf CE \
+   && init_rank_guard_is \
+   && init_rank_is header_cwd_up UQE && init_rank_is header_cwd_in UQE && init_rank_is header_cwd_dots UQE \
    && check_init_rank_run; then
-  echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling: identical stdout ($(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
+  echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling, compile_path_abs, compile_init_dot_root, compile_header_cwd: identical stdout ($(cat "$WORK/out_cr_path_abs.txt"), $(cat "$WORK/out_cr_dot_root.txt"), $(cat "$WORK/out_cr_header_cwd_in.txt"), $(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
 else
   echo "  FAIL: the initialiser order diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_init_rank.log" "$WORK/cr_init_rank_root.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+
+echo
+echo "== 2g. A require of a name with a non-ASCII character, and one with a .// prefix"
+# `./ü/ö` is the file ü/ö.iyi: hosted reads a path as bytes, and the loader cut its candidates by character count (the
+# string's `[]` counts bytes), looking for `ü/ö.iy`. Built on a host whose file names are UTF-8 (not Windows, whose
+# ANSI file calls are not asked here) from a directory of the gate's own, and compared with the shipped compiler's build.
+# Built by its relative name `main.iyi`, `.//ñ` is `ñ.iyi` as hosted's File.expand_path reads it (the empty name between
+# the separators is none), not the absolute `/ñ.iyi`: the separators after a leading `./` go with it.
+UTF8_DIR="$WORK/utf8_name"
+check_utf8_name_run() {
+  local run_rc=0
+  rm -f "$WORK/iyi_utf8$EXE"
+  (cd "$UTF8_DIR" && port_compile "$WORK_NATIVE/iyi_utf8$EXE" main.iyi) > "$WORK/iyi_utf8.log" 2>&1 || {
+    printf '%s\n' "the utf8 name fixture is refused: $(port_message "$WORK/iyi_utf8.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_utf8$EXE" > "$WORK/out_iyi_utf8.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_utf8.txt" "$WORK/out_cr_utf8.txt" && return 0
+  printf '%s\n' "the utf8 name fixture printed $(cat "$WORK/out_iyi_utf8.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_utf8.txt")" > "$WORK/why"
+  return 1
+}
+if [ "$HOST_OS" = windows ]; then
+  echo "  host-limited: not built on $HOST_ID"
+else
+  rm -rf "$UTF8_DIR"
+  mkdir -p "$UTF8_DIR/ü"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nrequire "./ü/ö"\nrequire "./é"\nrequire ".//ñ"\nrequire "./ü/*"\nLibC.putchar(90)\n' > "$UTF8_DIR/main.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(111)\n' > "$UTF8_DIR/ü/ö.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(101)\n' > "$UTF8_DIR/é.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(110)\n' > "$UTF8_DIR/ñ.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(97)\n' > "$UTF8_DIR/ü/ä.cr"
+  set +e
+  (cd "$UTF8_DIR" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_utf8$EXE" main.iyi) > "$WORK/cr_utf8.log" 2>&1
+  shipped_utf8_build=$?
+  "$WORK/cr_utf8$EXE" > "$WORK/out_cr_utf8.txt" 2> /dev/null
+  shipped_utf8_rc=$?
+  set -e
+  if [ "$shipped_utf8_build" -eq 0 ] && [ "$shipped_utf8_rc" -eq 0 ] && check_utf8_name_run; then
+    echo "  non-ASCII names: identical stdout ($(cat "$WORK/out_cr_utf8.txt")) from ./ü/ö, ./é, .//ñ and ./ü/*"
+  else
+    echo "  FAIL: the non-ASCII name fixture diverged: shipped build=$shipped_utf8_build rc=$shipped_utf8_rc; $(cat "$WORK/why" 2>/dev/null)"
+    cat "$WORK/cr_utf8.log"
+    status=1
+  fi
+  rm -f "$WORK/why"
+fi
+
+echo
+echo "== 2h. A require found on IYI_PATH, the names of an import, a private name, an enum under an imported type, a hook's require"
+# compile_require_path: a require of a name that does not start with a dot is read on each search root as written, in order
+# (hosted IyiPath#find_in_iyi_path): the name with .iyi or .cr, a shard's <name>/src, name/<basename>.cr, a glob. The
+# requiring file's directory is no root (q9.iyi beside the entry prints N and is never read), and a root written `.` is one (dot.iyi).
+# compile_header_names: `import a/b::{x}` and `import a/b::*` name the module `A::B` the path spells (SPEC.md R-1); a file
+# that declares another module, or none, is refused with the sentence that says which. compile_private_file: a private
+# top-level name is its file's own. compile_enum_import: `enum Base::Missing::Extra` under an imported `Base`.
+# compile_finished_require: a require a `macro finished` hook writes loads nothing for a file the program has loaded.
+RP_DIR="$REPO/bench/fixtures/compile_require_path"
+RP_PATH="$REPO_NATIVE/bench/fixtures/compile_require_path/lib${path_separator}$REPO_NATIVE/bench/fixtures/compile_require_path/lib2${path_separator}$REPO_NATIVE/src"
+RP_DOT_PATH="lib${path_separator}.${path_separator}$REPO_NATIVE/src"
+HN_DIR="$REPO/bench/fixtures/compile_header_names"
+HN_PATH="$REPO_NATIVE/bench/fixtures/compile_header_names/lib${path_separator}$REPO_NATIVE/src"
+PF_DIR="$REPO/bench/fixtures/compile_private_file"
+EI_DIR="$REPO/bench/fixtures/compile_enum_import"
+FR_DIR="$REPO/bench/fixtures/compile_finished_require"
+# prelude_shipped / prelude_port TAG CWD ENTRY: the shipped build with its default prelude and the pure compiler's with --prelude,
+# as header_guard is built; 0 when both build and the programs print the same.
+prelude_shipped() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/cr_$tag$EXE"
+  (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
+  [ "$rc" -eq 0 ]
+}
+prelude_port() {
+  local tag=$1 cwd=$2 entry=$3 run_rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || {
+    printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_$tag$EXE" > "$WORK/out_iyi_$tag.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_$tag.txt" "$WORK/out_cr_$tag.txt" && return 0
+  printf '%s\n' "$tag printed $(cat "$WORK/out_iyi_$tag.txt") (rc=$run_rc), the shipped build $(cat "$WORK/out_cr_$tag.txt")" > "$WORK/why"
+  return 1
+}
+# refusal_shipped / refusal_port TAG CWD ENTRY [prelude]: both compilers refuse the entry, built from CWD; the shipped one's
+# first Error line is in $WORK/msg_cr_TAG. refusal_port is 0 when the pure compiler refuses it (exit 1, no executable) with
+# the same message.
+refusal_shipped() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/cr_$tag$EXE"
+  if [ "${4:-}" = prelude ]; then
+    (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc=$?
+  else
+    (cd "$cwd" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc=$?
+  fi
+  hosted_message "$WORK/cr_$tag.log" > "$WORK/msg_cr_$tag.txt"
+  [ "$rc" -ne 0 ] && [ -s "$WORK/msg_cr_$tag.txt" ]
+}
+refusal_port() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  if [ "${4:-}" = prelude ]; then
+    (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || rc=$?
+  else
+    (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET") > "$WORK/iyi_$tag.log" 2>&1 || rc=$?
+  fi
+  if [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_$tag$EXE" ] && [ "$(port_message "$WORK/iyi_$tag.log")" = "$(cat "$WORK/msg_cr_$tag.txt")" ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 0 ]; then
+    printf '%s\n' "$tag is built, the shipped compiler refuses it: $(cat "$WORK/msg_cr_$tag.txt")" > "$WORK/why"
+  else
+    printf '%s\n' "$tag is refused with another message: $(port_message "$WORK/iyi_$tag.log") (the shipped compiler: $(cat "$WORK/msg_cr_$tag.txt"))" > "$WORK/why"
+  fi
+  return 1
+}
+req_path_port() {
+  init_rank_port req_path "$RP_DIR" main.iyi "$RP_PATH" && init_rank_port req_dot "$RP_DIR" dot.iyi "$RP_DOT_PATH"
+}
+# refusal_both TAG CWD ENTRY: the pure compiler refuses what the shipped compiler refused (refusal_shipped), in words of its own.
+refusal_both() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  (cd "$cwd" && IYI_PATH="$HN_PATH" "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET") > "$WORK/iyi_$tag.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_$tag$EXE" ] && return 0
+  printf '%s\n' "$tag is built (rc=$rc), the shipped compiler refuses it: $(cat "$WORK/msg_cr_$tag.txt")" > "$WORK/why"
+  return 1
+}
+header_names_port() {
+  init_rank_port names_ok "$HN_DIR" ok.iyi "$HN_PATH" && refusal_port names_wrong "$HN_DIR" wrong.iyi \
+    && refusal_port names_wrong_glob "$HN_DIR" wrong_glob.iyi && refusal_port names_none "$HN_DIR" none.iyi \
+    && refusal_both names_other "$HN_DIR" other.iyi
+}
+private_file_port() {
+  prelude_port private_ok "$PF_DIR" ok.iyi && prelude_port private_under "$PF_DIR" under_ok.iyi && refusal_port private_class "$PF_DIR" class_refused.iyi prelude \
+    && refusal_port private_const "$PF_DIR" const_refused.iyi prelude && refusal_port private_require "$PF_DIR" require_refused.iyi prelude
+}
+enum_import_port() {
+  prelude_port enum_import "$EI_DIR" main.iyi
+}
+# The pure compiler refuses what a hook would load for the first time, by name: hosted loads the file where the hook runs.
+finished_first_port() {
+  local rc=0
+  rm -f "$WORK/iyi_finished_first$EXE"
+  (cd "$FR_DIR" && "$COMPILE" first_refused.iyi -o "$WORK_NATIVE/iyi_finished_first$EXE" --target "$PORT_TARGET") > "$WORK/iyi_finished_first.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_finished_first$EXE" ] && grep -Eq "^(iyi-compile-native: [a-z]+: |Error: )can't load .*x\.iyi where hosted loads it: the .macro finished. hook" "$WORK/iyi_finished_first.log" && return 0
+  printf '%s\n' "first_refused is not refused by name: rc=$rc $(port_message "$WORK/iyi_finished_first.log")" > "$WORK/why"
+  return 1
+}
+finished_port() {
+  init_rank_port finished_loaded "$FR_DIR" loaded.iyi && init_rank_port finished_late "$FR_DIR" loaded_late.iyi \
+    && init_rank_port finished_dir "$FR_DIR" other_dir.iyi && finished_first_port
+}
+if init_rank_shipped req_path "$RP_DIR" main.iyi "$RP_PATH" && init_rank_shipped req_dot "$RP_DIR" dot.iyi "$RP_DOT_PATH" \
+   && [ "$(cat "$WORK/out_cr_req_path.txt")" = Q867abcdE ] && [ "$(cat "$WORK/out_cr_req_dot.txt")" = QTE ] \
+   && req_path_port; then
+  echo "  compile_require_path: identical stdout ($(cat "$WORK/out_cr_req_path.txt"), $(cat "$WORK/out_cr_req_dot.txt")) from names on IYI_PATH"
+else
+  echo "  FAIL: a require found on IYI_PATH diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_req_path.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if init_rank_shipped names_ok "$HN_DIR" ok.iyi "$HN_PATH" && [ "$(cat "$WORK/out_cr_names_ok.txt")" = znyZE ] \
+   && refusal_shipped names_wrong "$HN_DIR" wrong.iyi && refusal_shipped names_wrong_glob "$HN_DIR" wrong_glob.iyi \
+   && refusal_shipped names_none "$HN_DIR" none.iyi && IYI_PATH="$HN_PATH" refusal_shipped names_other "$HN_DIR" other.iyi \
+   && grep -q "declares .module pkg/z" "$WORK/msg_cr_names_wrong.txt" && grep -q "has no .module lib/n. header" "$WORK/msg_cr_names_none.txt" \
+   && header_names_port; then
+  echo "  compile_header_names: identical stdout ($(cat "$WORK/out_cr_names_ok.txt")), the same three refusals, and a fourth refused by both (the names of a type another file declares)"
+else
+  echo "  FAIL: the names of an import diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_names_ok.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped private_ok "$PF_DIR" ok.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_private_ok.txt")" = "$(printf '9\n2\n3')" ] \
+   && prelude_shipped private_under "$PF_DIR" under_ok.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_private_under.txt")" = 4 ] \
+   && refusal_shipped private_class "$PF_DIR" class_refused.iyi prelude && refusal_shipped private_const "$PF_DIR" const_refused.iyi prelude \
+   && refusal_shipped private_require "$PF_DIR" require_refused.iyi prelude \
+   && [ "$(cat "$WORK/msg_cr_private_class.txt")" = "undefined constant OP" ] && [ "$(cat "$WORK/msg_cr_private_const.txt")" = "undefined constant OQ" ] \
+   && private_file_port; then
+  echo "  compile_private_file: identical stdout (own private name, a name declared under another file's) and the same three refusals (undefined constant OP, OQ, OP)"
+else
+  echo "  FAIL: a private name of another file diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped enum_import "$EI_DIR" main.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_enum_import.txt")" = "$(printf '66\n1\ntrue\nApp::Base::Base::Slot::Deep::Extra')" ] \
+   && enum_import_port; then
+  echo "  compile_enum_import: identical stdout ($(tr -d '\r' < "$WORK/out_cr_enum_import.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an enum under an imported type diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_enum_import.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if init_rank_shipped finished_loaded "$FR_DIR" loaded.iyi && init_rank_shipped finished_late "$FR_DIR" loaded_late.iyi \
+   && init_rank_shipped finished_dir "$FR_DIR" other_dir.iyi \
+   && [ "$(cat "$WORK/out_cr_finished_loaded.txt")" = XE ] && [ "$(cat "$WORK/out_cr_finished_late.txt")" = XE ] \
+   && [ "$(cat "$WORK/out_cr_finished_dir.txt")" = SWE ] \
+   && init_rank_shipped finished_first "$FR_DIR" first_refused.iyi && [ "$(cat "$WORK/out_cr_finished_first.txt")" = EX ] \
+   && finished_port; then
+  echo "  compile_finished_require: identical stdout ($(cat "$WORK/out_cr_finished_loaded.txt"), $(cat "$WORK/out_cr_finished_late.txt"), $(cat "$WORK/out_cr_finished_dir.txt")); the file a hook would load first is refused by name (hosted prints $(cat "$WORK/out_cr_finished_first.txt"))"
+else
+  echo "  FAIL: a require a macro finished hook writes diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -534,13 +849,77 @@ refusal_parity "explicit raise with no rescue" bench/fixtures/compile_raise_nore
 refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_raise.iyi --prelude=empty
 # 7. A rescue under the default prelude, with no prelude method redefined.
 refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
+# 7b. A generic class that includes a module including another with an initialize: `new` with no argument.
+refusal_parity "no-argument new of a generic class with an initialize reached through nested modules" bench/fixtures/compile_generic_nested_new_refused.iyi --prelude=empty
 # 8. An instance variable that no declaration names and no typed assignment gives a type to.
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
+# 8c. A declaration written inside a block, a branch or a macro's expansion in one, and an instance variable assigned in
+# a type body's block, are refused with the hosted sentences: a def, a class, a constant, an include.
+refusal_parity "a def in a block" bench/fixtures/compile_dynamic_def.iyi --prelude=empty
+refusal_parity "a class in a branch" bench/fixtures/compile_dynamic_class.iyi --prelude=empty
+refusal_parity "a constant in a block" bench/fixtures/compile_dynamic_const.iyi --prelude=empty
+refusal_parity "an include in a branch" bench/fixtures/compile_dynamic_include.iyi --prelude=empty
+refusal_parity "a def a macro writes in a block" bench/fixtures/compile_dynamic_macro.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a type body's block" bench/fixtures/compile_dynamic_ivar.iyi --prelude=empty
+refusal_parity "a class variable assigned in a type body's block" bench/fixtures/compile_dynamic_cvar.iyi --prelude=empty
 refusal_parity "a variable of an included generic module no guess gives a type" bench/fixtures/compile_generic_guess_refused.iyi --prelude=empty
+# 8f. A parameter that is assigned to a variable of its own type takes that type as its restriction, and one whose default is nil
+# gives its variable the type Nil.
+refusal_parity "a parameter assigned in both branches of a condition takes no restriction" bench/fixtures/compile_restriction_conditional_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter whose default is nil" bench/fixtures/compile_ivar_nil_default_refused.iyi --prelude=empty
+
 # 8b. An enum declared twice, the second with a member: hosted refuses "can't reopen enum and add more constants to it".
 refusal_parity "enum reopened with a member" bench/fixtures/compile_enum_reopen.iyi --prelude=empty
 refusal_parity "enum reopened with members a macro writes" bench/fixtures/compile_enum_reopen_macro.iyi --prelude=empty
 refusal_parity "enum reopened with another base type" bench/fixtures/compile_enum_base.iyi --prelude=empty
+refusal_parity "enum with an alias of a String as its base type" bench/fixtures/compile_enum_alias_refused.iyi --prelude=empty
+refusal_parity "enum with an alias of a namespaced Int32 as its base type" bench/fixtures/compile_enum_alias_named_refused.iyi --prelude=empty
+# 8d. An instance variable whose assignments no hosted guess reads: a block's parameter, a parameter with no type and no
+# default, a tuple of one, a proc literal with no return type, a block in an assignment's value, one value for two.
+refusal_parity "an instance variable assigned a block parameter" bench/fixtures/compile_ivar_block_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a block in an assignment's value" bench/fixtures/compile_ivar_block_value_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter with no type" bench/fixtures/compile_ivar_untyped_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a parameter whose default value no guess reads" bench/fixtures/compile_ivar_default_param_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a tuple of a parameter with no type" bench/fixtures/compile_ivar_tuple_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a proc literal with no return type" bench/fixtures/compile_ivar_proc_refused.iyi --prelude=empty
+refusal_parity "two instance variables assigned one value that is no tuple" bench/fixtures/compile_ivar_multi_refused.iyi
+# 8e. What hosted's guess pass refuses whether or not the code runs: a class variable a top-level def assigns, an instance
+# variable a class method assigns, a class variable assigned in another's assignment, and a cast to a type no variable holds.
+refusal_parity "a class variable assigned in a top-level def" bench/fixtures/compile_toplevel_def_cvar_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a class method" bench/fixtures/compile_class_method_ivar_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a class method defined at the top level" bench/fixtures/compile_toplevel_receiver_def_ivar_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned in another class variable's value" bench/fixtures/compile_cvar_nested_value_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a cast to Object" bench/fixtures/compile_ivar_cast_object_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a cast to a union with Object" bench/fixtures/compile_ivar_cast_union_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned an array of Object" bench/fixtures/compile_ivar_array_of_object_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned an element of a tuple variable" bench/fixtures/compile_ivar_tuple_index_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned a call on a constant" bench/fixtures/compile_ivar_constant_call_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned the value of an assignment to another" bench/fixtures/compile_cvar_opassign_refused.iyi --prelude=empty
+refusal_parity "a class variable assigned in the value of a typed one" bench/fixtures/compile_cvar_typed_value_refused.iyi --prelude=empty
+refusal_parity "an instance variable read in a class method" bench/fixtures/compile_class_method_ivar_read_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no instance variable's type" bench/fixtures/compile_trait_ivar_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no union member of an instance variable's type" bench/fixtures/compile_trait_nilable_ivar_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
+# 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
+# it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
+refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
+refusal_parity "an alias of a union holding a generic with no arguments" bench/fixtures/compile_union_generic_alias_refused.iyi --prelude=empty
+refusal_parity "a local declared a union holding Reference" bench/fixtures/compile_union_object_local_refused.iyi --prelude=empty
+refusal_parity "a local declared nilable Value" bench/fixtures/compile_union_object_nilable_refused.iyi --prelude=empty
+refusal_parity "an instance variable declared a union holding Object" bench/fixtures/compile_union_object_ivar_refused.iyi --prelude=empty
+refusal_parity "a return type that is a union holding Object" bench/fixtures/compile_union_object_return_refused.iyi --prelude=empty
+# 8d-b. A StaticArray size past an Int32 in an alias nothing uses: hosted instantiates the type where it is written.
+refusal_parity "an alias of a StaticArray sized past an Int32" bench/fixtures/compile_static_array_alias_big_refused.iyi --prelude=empty
+refusal_parity "an alias of a StaticArray sized by a constant past an Int32" bench/fixtures/compile_static_array_alias_big_const_refused.iyi --prelude=empty
+# 8d-c. A restriction naming a constant nothing defines, or written with typeof, is hosted's error for the call whether or
+# not another overload would take it.
+refusal_parity "a restriction that names an undefined constant, with a fallback overload" bench/fixtures/compile_restriction_undefined_refused.iyi --prelude=empty
+refusal_parity "a restriction written with typeof, with a fallback overload" bench/fixtures/compile_restriction_typeof_refused.iyi --prelude=empty
+# 8e. An instance variable only the code a macro writes into a def assigns: hosted's guess reads the def as written.
+refusal_parity "an instance variable assigned only by a macro call in a def" bench/fixtures/compile_macro_ivar_call_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned only by a macro site in a def" bench/fixtures/compile_macro_ivar_site_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned only by a generic class's macro" bench/fixtures/compile_macro_ivar_generic_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -573,26 +952,84 @@ else
   status=1
 fi
 
-# 11. A file first required by a macro in a class or module body and required again at the top level. Hosted refuses
-# the program (can't require inside type declarations); the port has no place for a require in a body, and placing r
-# at the second require compiled it to abrZ, so it refuses r by name. Not counted in the refusal summary.
+# 10b. A file first required below the first code of a module header, which hosted reads inside that module (its
+# declarations are the module's: `Mm::D`). The port declares a required file's at the top level, so it refuses the
+# program by name, whether the file runs code (section 9) or only declares (require_header_first_refused). Not
+# compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
+require_header_first_refused() {
+  local rc=0
+  rm -f "$WORK/header_first$EXE"
+  port_compile "$WORK_NATIVE/header_first$EXE" "$REPO_NATIVE/bench/fixtures/require_header_first_refused.iyi" > "$WORK/header_first.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/header_first$EXE" ] &&
+    grep -q "can't declare .*require_header_first_refused/d\.iyi where hosted declares it: .*require_header_first_refused\.iyi requires \"\./require_header_first_refused/d\" in the body of its \`module\` header" "$WORK/header_first.log"
+}
+if require_header_first_refused; then
+  echo "  properly refused: a file that declares first required in a module header's body, by name"
+else
+  echo "  FAIL: a file that declares first required in a module header's body was not refused by name"
+  cat "$WORK/header_first.log"
+  status=1
+fi
+
+# 10c. A StaticArray size written with a suffix or a sign: hosted names the type with the literal as written, and `2_u8` and
+# `2` are two types there; the pure compiler names an instance by its number, so it refuses such a size by name (the shipped
+# compiler builds both, so this is a gap, not parity).
+check_static_array_spelled() {
+  local fixture rc literal
+  for fixture in compile_static_array_suffix:2_u8 compile_static_array_signed:+2; do
+    literal="${fixture#*:}"; fixture="${fixture%%:*}"
+    rc=0
+    rm -f "$WORK/spelled$EXE"
+    port_compile "$WORK_NATIVE/spelled$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/spelled.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/spelled$EXE" ] || ! grep -qF "a StaticArray size written as $literal is not ported" "$WORK/spelled.log"; then
+      set_why "$fixture was not refused by name (rc=$rc): $(port_message "$WORK/spelled.log")"
+      return 1
+    fi
+  done
+  return 0
+}
+if check_static_array_spelled; then
+  echo "  gap refused by name: a StaticArray size written 2_u8 and +2"
+else
+  echo "  FAIL: a StaticArray size with a suffix or a sign: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+
+# 11. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
+# at the require (can't require inside type declarations: it reads a macro's expansion in a type with type_nest set), and
+# so does the port, with the same bare sentence. Not counted in the refusal summary.
 require_again_refused() {
   local rc=0
   rm -f "$WORK/again_$1$EXE"
   port_compile "$WORK_NATIVE/again_$1$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_again_$1_refused.iyi" > "$WORK/again_$1.log" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
-    grep -q "can't run .*compile_require_again/r\.iyi's top-level code where hosted runs it: .*compile_require_again_$1_refused\.iyi requires \"\./compile_require_again/r\" inside a class or module body" "$WORK/again_$1.log"
+    grep -q "^iyi-compile-native: declarations: can't require inside type declarations$" "$WORK/again_$1.log"
 }
+require_macro_call_refused() {
+  local rc=0
+  rm -f "$WORK/macro_call_type$EXE"
+  port_compile "$WORK_NATIVE/macro_call_type$EXE" "$REPO_NATIVE/bench/fixtures/require_macro_call_type_refused.iyi" > "$WORK/macro_call_type.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/macro_call_type$EXE" ] &&
+    grep -q "^iyi-compile-native: declarations: can't require inside type declarations$" "$WORK/macro_call_type.log"
+}
+if require_macro_call_refused; then
+  echo "  properly refused: a require a macro call writes in a class body, with hosted's sentence"
+else
+  echo "  FAIL: a require a macro call writes in a class body was not refused with hosted's sentence"
+  cat "$WORK/macro_call_type.log"
+  status=1
+fi
 for body in class module; do
   if require_again_refused "$body"; then
-    echo "  properly refused: a file first required in a $body body and again at the top level, by name"
+    echo "  properly refused: a file first required in a $body body and again at the top level, with hosted's sentence"
   else
-    echo "  FAIL: a file first required in a $body body and again at the top level was not refused by name"
+    echo "  FAIL: a file first required in a $body body and again at the top level was not refused with hosted's sentence"
     cat "$WORK/again_$body.log"
     status=1
   fi
 done
-echo "  Refusal summary: $refusals/8 malformed scenarios refused properly"
+echo "  Refusal summary: $refusals/9 malformed scenarios refused properly"
 
 echo
 echo "== 6. Guarded mutation proofs"
@@ -648,6 +1085,32 @@ check_compile_rc() {
     return 0
   fi
   set_why "the mutated program exits $mut_rc for $(basename "$fixture"), not $expected"
+  return 1
+}
+
+# check_compile_rc for compile_trait_generic_ok: the mutants of the lookups that read `Coll(Int32)` refuse the fixture
+# ("Coll is not a generic type, it's a trait"), which is the difference the proof looks for.
+check_trait_generic_ok() {
+  local build_rc=0 mut_rc=0
+  rm -f "$WORK/mut_bin$EXE"
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  port_compile "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$1")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
+  if [ "$build_rc" -ne 0 ]; then
+    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a trait" ]; then
+      set_why "the fixture is refused: $(port_message "$WORK/mut_compile.log")"
+      return 1
+    fi
+    echo "INVALID MUTANT: fixture compilation exited $build_rc" >&2
+    cat "$WORK/mut_compile.log" >&2
+    return 2
+  fi
+  "$WORK/mut_bin$EXE" > "$WORK/mut_bin.run.log" 2>&1 || mut_rc=$?
+  if [ "$mut_rc" -ge 128 ]; then cat "$WORK/mut_bin.run.log" >&2; return 2; fi
+  [ "$mut_rc" -eq 30 ] && return 0
+  set_why "the mutated program exits $mut_rc for $(basename "$1"), not 30"
   return 1
 }
 
@@ -811,15 +1274,96 @@ check_refusal() {
     compile_generic_guess_refused.iyi)
       expected="can't infer the type of instance variable '@value' of GuessIncluder"
       ;;
+    compile_forall_unbound_refused.iyi)
+      expected="undefined constant T"
+      ;;
+    compile_toplevel_self_refused.iyi)
+      expected="there's no self in this scope"
+      ;;
+    compile_generic_nested_new_refused.iyi)
+      expected="wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)"
+      ;;
     compile_enum_reopen.iyi | compile_enum_reopen_macro.iyi)
       expected="can't reopen enum and add more constants to it"
       ;;
     compile_enum_base.iyi)
       expected="enum Color's base type is UInt8, not Int32"
       ;;
+    compile_enum_alias_refused.iyi | compile_enum_alias_named_refused.iyi)
+      expected="enum base type must be an integer type"
+      ;;
+    compile_toplevel_def_cvar_refused.iyi)
+      expected="can't use class variables at the top level"
+      ;;
+    compile_class_method_ivar_refused.iyi | compile_toplevel_receiver_def_ivar_refused.iyi)
+      expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+      ;;
+    compile_cvar_nested_value_refused.iyi)
+      expected="class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer"
+      ;;
+    compile_ivar_cast_object_refused.iyi)
+      expected="can't use Object as the type of instance variable '@v' of K, use a more specific type"
+      ;;
+    compile_ivar_cast_union_refused.iyi)
+      expected="can't use Object in unions yet, use a more specific type"
+      ;;
+    compile_ivar_array_of_object_refused.iyi)
+      expected="can't use Object as the type of instance variable '@v' of K, use a more specific type"
+      ;;
+    compile_ivar_tuple_index_refused.iyi | compile_ivar_constant_call_refused.iyi)
+      expected="can't infer the type of instance variable '@v' of K"
+      ;;
+    compile_cvar_opassign_refused.iyi)
+      expected="can't infer the type of class variable '@@y' of K"
+      ;;
+    compile_cvar_typed_value_refused.iyi)
+      expected="can't infer the type of class variable '@@x' of K"
+      ;;
+    compile_class_method_ivar_read_refused.iyi)
+      expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+      ;;
+    compile_restriction_undefined_refused.iyi)
+      expected="undefined constant Misspelled"
+      ;;
+    compile_restriction_typeof_refused.iyi)
+      expected="can't use typeof in type restrictions"
+      ;;
+    compile_static_array_alias_big_refused.iyi | compile_static_array_alias_big_const_refused.iyi)
+      expected="can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)"
+      ;;
+    compile_union_object_alias_refused.iyi | compile_union_object_ivar_refused.iyi | compile_union_object_return_refused.iyi)
+      expected="can't use Object in unions yet, use a more specific type"
+      ;;
+    compile_union_generic_alias_refused.iyi)
+      expected="can't use Pointer(T) in unions yet, use a more specific type"
+      ;;
+    compile_union_object_local_refused.iyi)
+      expected="can't use Reference in unions yet, use a more specific type"
+      ;;
+    compile_union_object_nilable_refused.iyi)
+      expected="can't use Value in unions yet, use a more specific type"
+      ;;
+    compile_macro_ivar_call_refused.iyi | compile_macro_ivar_site_refused.iyi)
+      expected="can't infer the type of instance variable '@x' of Holder"
+      ;;
+    compile_macro_ivar_generic_refused.iyi)
+      expected="can't infer the type of instance variable '@x' of Holder(Int32)"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
+      ;;
+    compile_restriction_conditional_refused.iyi)
+      expected="instance variable '@a' of K must be Float64, not Int32"
+      ;;
+    compile_ivar_nil_default_refused.iyi)
+      expected="instance variable @a of K was inferred to be Nil, but Nil alone provides no information"
+      ;;
+    compile_trait_ivar_refused.iyi)
+      expected="can't use Coll as the type of an instance variable yet, use a more specific type"
+      ;;
+    compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
+      expected="can't use Coll in unions yet, use a more specific type"
       ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
@@ -875,6 +1419,68 @@ mutate_compiler_source() {
   rebuild_clean_compile
 }
 
+# The declarations a block, a branch or a value holds are refused with the hosted sentences, and the ones a type body, a
+# list, a parenthesis, a macro's expansion or a flag holds are built (compile_declarations_ok is also in the parity set).
+check_dynamic_declarations() {
+  local kind rc expected
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rc=0
+  rm -f "$WORK/dyn_ok$EXE"
+  port_compile "$WORK_NATIVE/dyn_ok$EXE" "$REPO_NATIVE/bench/fixtures/compile_declarations_ok.iyi" > "$WORK/dyn_ok.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -x "$WORK/dyn_ok$EXE" ]; then
+    set_why "compile_declarations_ok is refused: $(port_message "$WORK/dyn_ok.log")"
+    return 1
+  fi
+  for kind in def class const include macro ivar cvar; do
+    case "$kind" in
+      def | macro) expected="can't declare def dynamically" ;;
+      class) expected="can't declare class dynamically" ;;
+      const) expected="can't declare constant dynamically" ;;
+      include) expected="can't include dynamically" ;;
+      ivar) expected="can't use instance variables at the top level" ;;
+      cvar) expected="class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer" ;;
+    esac
+    rm -f "$WORK/dyn_$kind$EXE"
+    rc=0
+    port_compile "$WORK_NATIVE/dyn_$kind$EXE" "$REPO_NATIVE/bench/fixtures/compile_dynamic_$kind.iyi" > "$WORK/dyn_$kind.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/dyn_$kind$EXE" ] || [ "$(port_message "$WORK/dyn_$kind.log")" != "$expected" ]; then
+      set_why "compile_dynamic_$kind is not refused with the hosted sentence"
+      return 1
+    fi
+  done
+  return 0
+}
+
+# An instance variable no hosted guess reads is refused, and one a written type gives a guess to is
+# built (compile_ivar_guess_ok is also in the parity set).
+check_ivar_guesses() {
+  local kind rc
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rc=0
+  rm -f "$WORK/ivg_ok$EXE"
+  port_compile "$WORK_NATIVE/ivg_ok$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_guess_ok.iyi" > "$WORK/ivg_ok.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -x "$WORK/ivg_ok$EXE" ]; then
+    set_why "compile_ivar_guess_ok is refused: $(port_message "$WORK/ivg_ok.log")"
+    return 1
+  fi
+  for kind in block_param block_value untyped_param default_param tuple proc multi; do
+    rm -f "$WORK/ivg_$kind$EXE"
+    rc=0
+    port_compile "$WORK_NATIVE/ivg_$kind$EXE" "$REPO_NATIVE/bench/fixtures/compile_ivar_${kind}_refused.iyi" > "$WORK/ivg_$kind.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/ivg_$kind$EXE" ] || [ "$(port_message "$WORK/ivg_$kind.log")" != "can't infer the type of instance variable '@v' of Svc" ]; then
+      set_why "compile_ivar_${kind}_refused is not refused with the hosted sentence"
+      return 1
+    fi
+  done
+  return 0
+}
+
 # The clean compiler must pass every check a mutation below relies on, or a
 # failure under mutation would be caught for the wrong reason.
 clean_must_pass() {
@@ -901,15 +1507,47 @@ clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fi
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
 clean_must_pass "a generated new's magic defaults are the def initialize's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 clean_must_pass "a class that includes generic modules runs their initialize and defaults, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+clean_must_pass "a class holds its own nilable copy of the variable a module only an earlier initialize assigns, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
+clean_must_pass "a macro parameter's magic default is the macro call's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
+clean_must_pass "a constant that is a path to a type is the type, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
+clean_must_pass "a string literal is an external parameter name, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_param_string_name.iyi" "$WORK/out_cr_compile_param_string_name.txt"
+clean_must_pass "responds_to? with no receiver asks self, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_self_responds_to.iyi" "$WORK/out_cr_compile_self_responds_to.txt"
+clean_must_pass "a free variable nothing names is never unbound, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_forall_unused.iyi" "$WORK/out_cr_compile_forall_unused.txt"
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
+clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
+clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
+clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
+clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
+clean_must_pass "a parameter whose default is nil gives its variable the type Nil" check_refusal "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
 clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
+clean_must_pass "enum with an alias of a String as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
+clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no instance variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no union member of an instance variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_nilable_ivar_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no union member of a variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no element type of an array literal" check_refusal "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
+clean_must_pass "a trait with associated types written with its arguments types a parameter" check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
+clean_must_pass "declarations in a block are refused, those a body or an expansion holds are built" check_dynamic_declarations
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
+clean_must_pass "instance variables no guess reads are refused, the guessed ones are built" check_ivar_guesses
+clean_must_pass "a class variable a top-level def assigns is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_def_cvar_refused.iyi"
+clean_must_pass "an instance variable a class method assigns is refused" check_refusal "$REPO/bench/fixtures/compile_class_method_ivar_refused.iyi"
+clean_must_pass "an instance variable a top-level class method assigns is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_receiver_def_ivar_refused.iyi"
+clean_must_pass "a class variable assigned in another's value has no initializer" check_refusal "$REPO/bench/fixtures/compile_cvar_nested_value_refused.iyi"
+clean_must_pass "a cast to Object gives no type to an instance variable" check_refusal "$REPO/bench/fixtures/compile_ivar_cast_object_refused.iyi"
+clean_must_pass "a cast to a union with Object is refused" check_refusal "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
+clean_must_pass "an array of Object gives no type to an instance variable" check_refusal "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
+clean_must_pass "an element of a typed tuple gives no guess" check_refusal "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
+clean_must_pass "a call on a constant gives no guess" check_refusal "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
+clean_must_pass "an assignment's value is its target's guess" check_refusal "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
+clean_must_pass "a typed class variable's value is read for nothing" check_refusal "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
+clean_must_pass "an instance variable read in a class method is refused" check_refusal "$REPO/bench/fixtures/compile_class_method_ivar_read_refused.iyi"
 
 if [ "$baseline_ok" -eq 1 ]; then
 
@@ -918,6 +1556,93 @@ prove_mutation "corrupt arithmetic operation in test fixture" \
   'v1 &- v2' \
   'v1 &+ v2' \
   -- check_fixture_rc "$REPO/bench/fixtures/compile_arith.iyi" 26 || status=1
+
+mutate_compiler_source "a parameter's default value gives no guess" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'      if default = @arg_defaults[name]?\n        return guess_type(default)\n      end' \
+  $'      nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
+mutate_compiler_source "a parameter assigned conditionally takes the restriction" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    return false unless @conditional_nest == 0' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
+
+mutate_compiler_source "an alias of a StaticArray sized past an Int32 is built" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
+  "      nil" \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_refused.iyi"
+mutate_compiler_source "an alias of a StaticArray sized by a constant past an Int32 is built" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
+  "          nil" \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_const_refused.iyi"
+
+mutate_compiler_source "an undefined constant in a restriction is the def's own failure" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '(CallMatch.private_path_message?(message) || message.starts_with?("undefined constant "))' \
+  'CallMatch.private_path_message?(message)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_undefined_refused.iyi"
+mutate_compiler_source "typeof in a restriction is the def's own failure" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  ' || message == "can'"'"'t use typeof in type restrictions"' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_typeof_refused.iyi"
+mutate_compiler_source "every restriction that does not resolve is hosted's error for the call" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant ")) && CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)' \
+  '    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant "))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_restriction_undefined_soft.iyi" "$WORK/out_cr_compile_restriction_undefined_soft.txt"
+
+# A written union is resolved with its members checked: a member that cannot be stored refuses it (hosted lookup(Union)
+# raises whether or not the lookup is the raising one), through every written type the program has.
+mutate_compiler_source "a written union takes a member that cannot be stored" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '    return nil if lookup.can_be_stored?(type)' \
+  '    return nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_alias_refused.iyi"
+mutate_compiler_source "a declared type's union is resolved without its members checked" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_local_refused.iyi"
+mutate_compiler_source "a generic with no arguments in a union is named without its type variables" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '    "can'"'"'t use #{lookup.shown(type)} in unions yet, use a more specific type"' \
+  '    "can'"'"'t use #{type.full_name} in unions yet, use a more specific type"' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_generic_alias_refused.iyi"
+
+# What a macro writes into a def is no declaration: an instance variable only it assigns is refused, whether the macro
+# is a call or an inline site, and one anything else declares is not.
+mutate_compiler_source "a macro call's assignments in a def are noted as hidden" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_call_refused.iyi"
+mutate_compiler_source "an inline macro site's assignments in a def are noted as hidden" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '  InlineMacroLedger.note_def_expansion(expanded) unless in_def.nil?' \
+  '  nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_site_refused.iyi"
+mutate_compiler_source "the defs of a generic's instance find the generic's macros" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
+  '      elsif false && lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_generic_refused.iyi"
+# Every module's guessed variable is declared before a body is typed (declare_module_copies, declare_guessed), so the check
+# below sees a variable a guess typed as declared. Refusing a hidden assignment whatever the declarations hold would refuse
+# compile_macro_ivar_declared's module and generic class, which hosted builds.
+mutate_compiler_source "a hidden assignment refuses a variable a module declares" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name)))' \
+  'if InlineMacroLedger.def_hidden_assign?(node)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
+mutate_compiler_source "a hidden assignment refuses a variable a generic instance declares" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(gen_type, ivar_node.name)))' \
+  'if InlineMacroLedger.def_hidden_assign?(node)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
 
 # The search roots are read in order by IyiPath#find. Reading them backwards makes
 # the second root's module win, which compile_search's exit code shows.
@@ -1045,6 +1770,83 @@ mutate_compiler_source "a generic module's guessed variable is never declared" \
         declare_guessed(program, owners, og)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
 
+# A generic class does not look its `new` up in its ancestors (hosted new.cr sets lookup_new_in_ancestors? on a class that is
+# not generic only): a `new` of another arity finds the argument-less one of Reference above it and builds.
+mutate_compiler_source "a generic class looks its new up in its ancestors" \
+  "$REPO/src/compiler/semantic/method_lookup.iyi" \
+  '    return false if instance.is_a?(GenericClassType) || generic_class_instance_ancestor?(instance.as(ModuleType).parents)' \
+  '    return false if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
+
+# A constant that is a path to a type is no compile-time value (compile_const_type_alias): refusing every path made the
+# fixture refuse; a mutant that refuses again is caught by the refusal.
+mutate_compiler_source "a constant that is a path to a type is refused as a possible compile-time value" \
+  "$REPO/src/compiler/lower/const.iyi" \
+  '  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path))' \
+  '  if value.is_a?(Path)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
+
+# A string literal names a parameter from outside (compile_param_string_name): read as a name only when it is an
+# identifier, the fixture does not parse.
+mutate_compiler_source "a string literal is no external parameter name" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    if allow_external_name && (@token.type == TokenKind::IDENT || string_literal_start?)' \
+  '    if allow_external_name && (@token.type == TokenKind::IDENT)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_param_string_name.iyi" "$WORK/out_cr_compile_param_string_name.txt"
+
+# `responds_to?` with no receiver is a test on self (compile_self_responds_to): a call of a method nobody defines.
+mutate_compiler_source "responds_to? with no receiver is an ordinary call" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    when Keyword::RESPONDS_TO_QUESTION
+      return parse_responds_to(Var.new("self").at(location))' \
+  '    when Keyword::RESPONDS_TO_QUESTION
+      nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_self_responds_to.iyi" "$WORK/out_cr_compile_self_responds_to.txt"
+
+# The program is no self (compile_toplevel_self_refused): typed, `responds_to?` in a top-level def builds.
+mutate_compiler_source "self in a top-level def is the program" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' if sc.is_a?(SemanticProgram)' \
+  ' if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
+
+# A free variable nothing in the def names is not unbound (compile_forall_unused): the match refused every call of the def.
+mutate_compiler_source "a free variable no text of the def names is unbound" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])' \
+  '          nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_forall_unused.iyi" "$WORK/out_cr_compile_forall_unused.txt"
+
+# A class takes the `initialize` of the first ancestor that has one, so a variable only another included module's
+# initialize assigns (or a method of it) is nil in the class: the class holds its own nilable copy of the module's
+# declaration (hosted process_owner_guessed_instance_var_declaration), where the port read the module's Int32 and
+# printed its zero. compile_include_nilable writes N for the nil ones.
+mutate_compiler_source "a class reads the module's non-nilable variable where its own initializers leave it unassigned" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    klass.instance_vars[name] = copy' \
+  '    klass.lookup_instance_var?(name)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
+
+mutate_compiler_source "a non-generic module's guessed variable is not handed to the class that includes it" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '        candidates[name] = generic_module ? nil : guess.type unless candidates.has_key?(name)' \
+  '        generic_module' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
+
+# A macro parameter's `__LINE__` and `__END_LINE__` default are the lines of the macro call (hosted interpreter.cr
+# `default_value.expand_node(call.location, call.end_location)`), where the port read the macro's own.
+mutate_compiler_source "a macro parameter's magic default is the line of the macro definition" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return default.as(MagicConstant).expand_node(call.location, call.end_location)' \
+  '      return default.as(MagicConstant).expand_node(default.location, default.end_location)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
+
+mutate_compiler_source "a macro parameter's __END_LINE__ default is the first line of the macro call" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return default.as(MagicConstant).expand_node(call.location, call.end_location)' \
+  '      return default.as(MagicConstant).expand_node(call.location, call.location)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
+
 # Hosted types a module's default in the including class and reads its parameter's name there (the last included
 # module's `T` wins): SizeA and SizeB both read the size of the one `T`.
 mutate_compiler_source "a module's default reads its own include's argument, not the name the including class finds first" \
@@ -1148,6 +1950,43 @@ mutate_compiler_source "a require does not look for name/name.cr" \
   '        candidates << "#{written}/#{Loader.basename(stem)}.crx"' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 
+# A trailing separator is no name (compile_require_name: `./s/` is s/s.cr, File.basename reads `s/` as `s`): without that the
+# loader looks for `s//.cr`.
+mutate_compiler_source "a require of a name with a trailing separator keeps its .cr" \
+  "$LOADER_SRC" \
+  '        stem = last_name.ends_with?(".cr") ? last_name[0, last_name.bytesize - 3] : last_name' \
+  '        stem = last_name' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+mutate_compiler_source "a require of a name with a trailing separator ends in an empty name" \
+  "$LOADER_SRC" \
+  '    while stop > 1 && path.byte_at(stop - 1) == 47_u8' \
+  '    while false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+
+# A non-ASCII name (section 2g): cutting a path by its character count instead of its bytes drops the end of a name that
+# holds one.
+check_utf8_name() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  check_utf8_name_run
+}
+if [ "$HOST_OS" = windows ]; then
+  echo "    host-limited: the non-ASCII name proof is not run on $HOST_ID"
+else
+  mutate_compiler_source "a path is cut by its character count" \
+    "$LOADER_SRC" \
+    '      s = s[2, s.bytesize - 2]' \
+    '      s = s[2, s.size - 2]' \
+    -- check_utf8_name
+  mutate_compiler_source "a leading ./ keeps the separators after it" \
+    "$LOADER_SRC" \
+    "      while s.starts_with?('/')" \
+    '      while false' \
+    -- check_utf8_name
+fi
+
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
 # module twice, once by its absolute and once by its relative name, and runs its code twice.
 check_cwd_spelling() {
@@ -1216,6 +2055,70 @@ mutate_compiler_source "a seed above the UInt64 range wraps" \
   '      return 0_u64 if seed > (0xffffffffffffffff_u64 - digit) // 10_u64' \
   '      return 0_u64 if false' \
   -- check_init_rank
+
+# One file reached through roots that spell it differently is one file (compile_path_abs): the declarations pass reads the
+# file each import named from the loader, and looking again finds it by the root's own spelling, a second file, whose
+# constant CZ is then declared twice.
+mutate_compiler_source "the declarations pass looks an import up again" \
+  "$LOADER_SRC" \
+  '          @import_files[mod_path] = clean_res unless @import_files.has_key?(mod_path)' \
+  '          nil' \
+  -- check_init_rank
+# A search root written `./lib` names its files as written (compile_init_dot_root): cleaned to `lib`, the file lib/pkg/z that
+# lib/w imports as `pkg/z` and lib/pkg/y as `z` has one name, y's edge to it orders z before y, and z runs first.
+# Windows writes the root on a line of its own, with its separators turned, so the mutant changes both.
+mutate_compiler_source "a search root is named as cleaned, not as written" \
+  "$LOADER_SRC" \
+  $'          written << Loader.windows_separators(part)\n        {% else %}\n          written << part' \
+  $'          written << path\n        {% else %}\n          written << path' \
+  -- check_init_rank
+# An entry's header names its root from the entry's path made absolute too (compile_header_cwd): `app/main.iyi` run from
+# `src` ends with no `/app/main.iyi` as written.
+mutate_compiler_source "an entry's header root is asked of the path as written only" \
+  "$LOADER_SRC" \
+  '      expanded = Loader.collapse(Loader.absolute(written, working_dir))' \
+  '      expanded = written' \
+  -- check_init_rank
+
+# An entry's header is read past a byte order mark, past a module's @[Unsafe] mark and past blank lines with CRLF line ends
+# (compile_header_forms): each reading dropped finds no header, so no root, and the entry's import is not found.
+mutate_compiler_source "an entry's header is not read past a byte order mark" \
+  "$LOADER_SRC" \
+  '    body = text.starts_with?("\u{FEFF}") ? text[3, text.bytesize - 3] : text' \
+  '    body = text' \
+  -- check_init_rank
+mutate_compiler_source "an entry's header is not read past an @[Unsafe] mark" \
+  "$LOADER_SRC" \
+  '    (line == "@[Unsafe]" || line.starts_with?("@[Unsafe(")) && !line.includes?("call:")' \
+  '    false' \
+  -- check_init_rank
+mutate_compiler_source "an entry's header lines are not stripped of their line ends" \
+  "$LOADER_SRC" \
+  $'      trimmed = line.strip\n      next if trimmed.empty?' \
+  $'      trimmed = line\n      next if trimmed.empty?' \
+  -- check_init_rank
+
+# A StaticArray size written with a suffix or a sign is refused (compile_static_array_suffix, _signed): taking its number
+# builds the type under the name `StaticArray(Int32, 2)`, where hosted names it `StaticArray(Int32, 2_u8)`.
+check_static_array_spelled_rebuilt() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/why"
+  check_static_array_spelled
+}
+mutate_compiler_source "a StaticArray size written with a suffix is taken by its number" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    return true if literal.to_s != literal.value' \
+  '    return false' \
+  -- check_static_array_spelled_rebuilt
+
+mutate_compiler_source "a StaticArray size written with a sign is taken by its number" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    !number.nil? && number.to_s != literal.value' \
+  '    false' \
+  -- check_static_array_spelled_rebuilt
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.
@@ -1311,23 +2214,179 @@ mutate_compiler_source "a required file with no place for its code is not refuse
   '          if false' \
   -- check_require_body_refused
 
-# A file first required in a body has no place, a later top-level require of it included: placing compile_require_again's
-# r at its second require compiles both fixtures to abrZ instead of refusing r by name. Caught only when both see it.
+# A macro's expansion in a type is read with type_nest set, as hosted reads it (inline_macros.iyi expand_inline_macro), so a
+# require it writes is refused with hosted's sentence. Without it the expansion's require is read and the port refuses r by
+# another sentence (the loader's, for a file with no place), which the check does not take for the same refusal.
 check_require_again_refused() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
     return 2
   fi
-  require_again_refused class && { set_why "compile_require_again_class_refused is still refused by name"; return 0; }
-  require_again_refused module && { set_why "compile_require_again_module_refused is still refused by name"; return 0; }
-  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused by name"
+  require_again_refused class && { set_why "compile_require_again_class_refused is still refused with hosted's sentence"; return 0; }
+  require_again_refused module && { set_why "compile_require_again_module_refused is still refused with hosted's sentence"; return 0; }
+  set_why "compile_require_again_class_refused and compile_require_again_module_refused are not refused with hosted's sentence"
   return 1
 }
-mutate_compiler_source "a file first required in a body runs at a later top-level require" \
-  "$LOADER_SRC" \
-  '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
-  '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+mutate_compiler_source "a require a macro writes in a type is read as one at the top level" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '  parser.type_nest = 1 if in_type' \
+  '  nil' \
   -- check_require_again_refused
+
+# A macro call written in a class body, whose macro writes a require, is refused with hosted's sentence
+# (require_macro_call_type_refused): without type_nest on the call's expansion the port reads the require, finds r no place
+# and refuses it by another sentence.
+check_require_macro_call_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_macro_call_refused && { set_why "require_macro_call_type_refused is still refused with hosted's sentence"; return 0; }
+  set_why "require_macro_call_type_refused is not refused with hosted's sentence"
+  return 1
+}
+mutate_compiler_source "a require a macro call writes in a type is read as one at the top level" \
+  "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.type_nest = 1 if inside_type' \
+  '    nil' \
+  -- check_require_macro_call_refused
+
+# A macro call is read inside a type by where the call is written, not by the type its macro is written in
+# (compile_require_macro_scope prints arZ): keyed on the macro's own type, `Mo.rq` at the top level is refused as a require
+# written in a type.
+mutate_compiler_source "a macro call is read inside the type its macro is written in" \
+  "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.type_nest = 1 if inside_type' \
+  '    parser.type_nest = 1 unless scope_name == "<Program>"' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_scope.iyi" "$WORK/out_cr_compile_require_macro_scope.txt"
+
+# A require of a file already loaded, written below a module header's first code, loads nothing: the module's lowering
+# leaves it out (compile_require_header prints ceaMZ). Left in, it stops the lowering at the Require.
+mutate_compiler_source "a require left in a module's body reaches the lowering" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      next if child.is_a?(Require)' \
+  '      next if false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_header.iyi" "$WORK/out_cr_compile_require_header.txt"
+
+# A file that declares and is first required below a module header's first code is refused by name
+# (require_header_first_refused): without the refusal the port builds it and declares the file's types at the top
+# level, where hosted declares them in the module.
+check_require_header_first_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_header_first_refused && { set_why "require_header_first_refused is still refused by name"; return 0; }
+  set_why "require_header_first_refused is not refused by name"
+  return 1
+}
+mutate_compiler_source "a file that declares, first required in a module header's body, is not refused" \
+  "$LOADER_SRC" \
+  '            if code.none? { |node| !node.is_a?(Require) } && Loader.declares?(dep)' \
+  '            if false' \
+  -- check_require_header_first_refused
+
+# Section 2h: each check rebuilds the mutated compiler and runs the section's own comparison with the shipped compiler's
+# results; a divergence is what the mutation makes (the reason is the check's own).
+check_port_fn() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/why"
+  "$@" && return 0
+  [ -s "$WORK/why" ] || set_why "the section's comparison fails"
+  return 1
+}
+# A require of a name that does not start with a dot is read on IYI_PATH alone: its file is not the one beside the requiring
+# file (q9.iyi, which prints N), the first root answers, a shard's name/src/ form and a glob are found.
+mutate_compiler_source "a require of a plain name reads the requiring file's directory first" \
+  "$LOADER_SRC" \
+  '      return find_on_path(mod_path) unless relative' \
+  '      return find_on_path(mod_path) if false' \
+  -- check_port_fn req_path_port
+mutate_compiler_source "the last search root answers a require" \
+  "$LOADER_SRC" \
+  '    roots = @written_entries' \
+  '    roots = @written_entries.reversed' \
+  -- check_port_fn req_path_port
+mutate_compiler_source "a require of a plain name ending in /* is no glob" \
+  "$LOADER_SRC" \
+  '    glob = mod_path.ends_with?("/*") || mod_path.ends_with?("/**")' \
+  '    glob = mod_path.starts_with?(".") && (mod_path.ends_with?("/*") || mod_path.ends_with?("/**"))' \
+  -- check_port_fn req_path_port
+mutate_compiler_source "a require does not look for a shard's name/src form" \
+  "$LOADER_SRC" \
+  '      candidates << "#{src}/#{path_stem}.cr"' \
+  '      candidates << "#{src}/#{path_stem}.crx"' \
+  -- check_port_fn req_path_port
+# The names half of an import (`import a/b::{x}`, `::*`) reads the module `A::B` its path spells, and a file that does not
+# declare it is refused with the sentence for what it has: another header, or none.
+mutate_compiler_source "an import's names are read from the module of the file, not the type its path spells" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    found = @program.lookup_type_path?(Path.new(segments, true), @current_type)' \
+  '    found = @program.loaded_units[normalize_path(file)]? || @program.lookup_type_path?(Path.new(segments, true), @current_type)' \
+  -- check_port_fn header_names_port
+mutate_compiler_source "a file with another header is told it has none" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if header && header != written' \
+  '    if false' \
+  -- check_port_fn header_names_port
+mutate_compiler_source "the module an import spells is looked up without camelcase" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }' \
+  '    segments = written.split("/")' \
+  -- check_port_fn header_names_port
+# A private top-level name is its file's own: another file's is no name, and the file's own is found.
+mutate_compiler_source "a private top-level name of another file is found" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false unless candidate.private? && candidate.namespace.is_a?(SemanticProgram)' \
+  '    return false' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "a private top-level name is hidden from its own file" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false if places.any? { |place| place.macro_expansion || TopLevelVisitor.expanded_source(place.filename) == written_in }' \
+  '    return false if false' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "a file that declares inside a private type of another file gets no name for it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    !declares_inside?(candidate, written_in, 0)' \
+  '    true' \
+  -- check_port_fn private_file_port
+# An enum under a path through an imported type (`enum Base::Slot::Extra`): its wrapper stands where the enum is written,
+# and the lookup that meets the wrapper again reads names as that file does.
+mutate_compiler_source "the wrapper of an enum has no place" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      cdef.location = ed.location' \
+  '      cdef.location = nil' \
+  -- check_port_fn enum_import_port
+mutate_compiler_source "a definition met again is looked up without its file's imports" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    enter_file_scope(node) if node.location' \
+  '    enter_file_scope(node) if false' \
+  -- check_port_fn enum_import_port
+# A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
+# directory it is refused; the file it would load first is refused by name.
+mutate_compiler_source "a require a finished hook writes reaches the lowering" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '        next if top.is_a?(Require)' \
+  '        next if false' \
+  -- check_port_fn finished_port
+mutate_compiler_source "the requires of a finished hook are not recorded" \
+  "$LOADER_SRC" \
+  '          info.finished[entry.path] = named' \
+  '          info.finished["!!#{entry.path}"] = named' \
+  -- check_port_fn finished_port
+mutate_compiler_source "a finished hook's require is read from the working directory" \
+  "$LOADER_SRC" \
+  'entry.base_dir || Loader.dirname(hook_file), @header_root' \
+  'entry.base_dir || ".", @header_root' \
+  -- check_port_fn finished_port
+mutate_compiler_source "a file a finished hook would load first is not refused by name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if row && (first = row["!#{name}"]?)' \
+  '    if false && row && (first = row["!#{name}"]?)' \
+  -- check_port_fn finished_port
 
 # The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
 # declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the
@@ -1342,10 +2401,207 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
   '          l[i] = old' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_resolve_order.iyi" 20
 
+# A declaration inside an expression is refused (hosted check_outside_exp); a type body, a list, a macro's expansion and a
+# constant's own assignment are not expressions around what they declare.
+TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
+mutate_compiler_source "a declaration in a block, a branch or a value is accepted" \
+  "$TOP_LEVEL_SRC" \
+  $'    if @in_expression > 0\n      if what = TopLevelVisitor.declaration_name(node)' \
+  $'    if false\n      if what = TopLevelVisitor.declaration_name(node)' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a macro's expansion is read inside the call that wrote it" \
+  "$TOP_LEVEL_SRC" \
+  '    @in_expression = @in_expression - 1 if call_site' \
+  '    nil' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a list of declarations is an expression around them" \
+  "$TOP_LEVEL_SRC" \
+  '    return false if node.is_a?(Expressions) || node.is_a?(LibDef)' \
+  '    return false if node.is_a?(LibDef)' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a constant written in an expression is not refused" \
+  "$TOP_LEVEL_SRC" \
+  '    return "can'"'"'t declare constant dynamically" if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)' \
+  '    nil' \
+  -- check_dynamic_declarations
+mutate_compiler_source "an instance variable assigned in a type body's block is accepted" \
+  "$TOP_LEVEL_SRC" \
+  '    if node.target.is_a?(InstanceVar) && @in_expression > 1' \
+  '    if false' \
+  -- check_dynamic_declarations
+
+# A class variable assigned in a block of a type body is no initializer (hosted ClassVarsInitializerVisitor reaches
+# statements, calls and macros, not blocks).
+# The nesting test is read twice (initializer_here?, which keeps the value of a variable's declaration, and the test that
+# marks the variable as directly assigned): the proof takes both away.
+mutate_compiler_source "a class variable assigned in a block of a type body is its initializer" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '  def initializer_here? : Bool
+    @outside_def && @initializer_nest == 0
+  end
+
+  # Hosted type_guess_visitor.cr:296-307 records only guesses for class
+  # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
+  def assign_class_var(target : ClassVar, value : ASTNode) : Nil
+    return nil if @og.owner.class_vars[target.name]?
+    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)' \
+  '  def initializer_here? : Bool
+    @outside_def
+  end
+
+  # Hosted type_guess_visitor.cr:296-307 records only guesses for class
+  # variables that have no written declaration. Multiple guesses are merged.
+  # The initializer is the last class-body value, guessed or not: hosted
+  # takes it from the class body (class_vars_initializer_visitor.cr), not
+  # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
+  def assign_class_var(target : ClassVar, value : ASTNode) : Nil
+    return nil if @og.owner.class_vars[target.name]?
+    if @outside_def && !@og.class_direct.includes?(target.name)' \
+  -- check_dynamic_declarations
+
+# Hosted guess_type(Var) and the literals around it (instance_vars.iyi hosted_guess_nil?).
+IVAR_SRC="$REPO/src/compiler/semantic/instance_vars.iyi"
+mutate_compiler_source "a parameter with no type and no default is guessed from" \
+  "$IVAR_SRC" \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
+  '      return true if !@args.has_key?(name)' \
+  -- check_ivar_guesses
+mutate_compiler_source "a parameter's default value with no guess gives the parameter one" \
+  "$IVAR_SRC" \
+  '        return hosted_guess_nil?(default, checking)' \
+  '        return false' \
+  -- check_ivar_guesses
+mutate_compiler_source "a block in an assignment's value is read for assignments" \
+  "$IVAR_SRC" \
+  '    return true if @value_depth == 0' \
+  '    return true' \
+  -- check_ivar_guesses
+mutate_compiler_source "a tuple with an element that has no guess is guessed from" \
+  "$IVAR_SRC" \
+  '    literal.elements.any? { |element| hosted_guess_nil?(element, checking) }' \
+  '    false' \
+  -- check_ivar_guesses
+mutate_compiler_source "a proc literal with no return type is guessed from" \
+  "$IVAR_SRC" \
+  '      return literal.return_type.nil? || literal.args.any? { |arg| arg.restriction.nil? }' \
+  '      return false' \
+  -- check_ivar_guesses
+mutate_compiler_source "one value for two variables is guessed from" \
+  "$IVAR_SRC" \
+  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+    end
+    nil
+  end
+
+  def visit(node : Assign) : Bool' \
+  '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
+    end
+    nil
+  end
+
+  def visit(node : Assign) : Bool' \
+  -- check_ivar_guesses
+
+# The guess pass reads a def written at the top level, and refuses what hosted's refuses there, called or not.
+mutate_compiler_source "a top-level def is not read by the guess pass" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    body.body.accept(TopLevelDefScan.new)' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_def_cvar_refused.iyi"
+mutate_compiler_source "a top-level class method's instance variable is not refused" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead" if target.is_a?(InstanceVar) && @class_method\n' \
+  $'    nil\n' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_receiver_def_ivar_refused.iyi"
+mutate_compiler_source "an instance variable a class method assigns is not refused" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'  def refuse_metaclass_ivar(target : ASTNode) : Nil\n    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"\n  end' \
+  $'  def refuse_metaclass_ivar(target : ASTNode) : Nil\n    nil\n  end' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_refused.iyi"
+mutate_compiler_source "a class variable assigned in another's value is its initializer" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'    @initializer_nest = @initializer_nest + 1 if target.is_a?(ClassVar)\n    value.accept(self)\n    @initializer_nest = @initializer_nest - 1 if target.is_a?(ClassVar)\n' \
+  $'    value.accept(self)\n' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_nested_value_refused.iyi"
+mutate_compiler_source "a cast to a type no variable holds is not refused" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '  check_cant_use_types(owners)' \
+  '  nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_object_refused.iyi"
+mutate_compiler_source "a cast to a union with Object is not refused" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
+
+mutate_compiler_source "a trait with an associated type named bare is an instance variable's type" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'          if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)' \
+  $'          if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
+mutate_compiler_source "a bare trait with an associated type is a member of a union a quiet lookup reads" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        raise("can\'t use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)\n' \
+  $'' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
+mutate_compiler_source "a bare trait with an associated type is a member of a union a body's type node writes" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  $'    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))' \
+  $'    unless lookup.can_be_stored?(stored)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
+mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the type nodes" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  $'  unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
+  $'  unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
+mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the lookup" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  $'    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
+  $'    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
+mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the declaration pass" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
+  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
+mutate_compiler_source "an array of Object is a guess" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '            if element = guess_lookup(element_node)' \
+  '            if element = @program.lookup_type_node?(element_node, @og.owner)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
+mutate_compiler_source "a call on a guessed receiver with no declared return type is unsure" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '          return guess_from_method_nil?(receiver.as(Type), call)' \
+  '          return false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
+mutate_compiler_source "a call on a constant is unsure" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return true if obj_type.is_a?(Const)' \
+  '      nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
+mutate_compiler_source "an assignment's value is unsure whatever it assigns" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return hosted_guess_nil?(assign.value, checking)' \
+  '      return false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
+mutate_compiler_source "a typed class variable's value is read for its assignments" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'    if var.is_a?(ClassVar) && @outside_def && (value = node.value)\n      note_hidden_assigns(value, true)\n    end' \
+  $'    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
+mutate_compiler_source "an instance variable read in a class method is typed as an instance's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
+  $'    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_read_refused.iyi"
+
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \
-  'resolve_file(clean_res, clean_fn, entry.is_import)' \
-  '# resolve_file(clean_res, clean_fn, entry.is_import)' \
+  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
+  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 
 # Each unit's top-level code is what the program runs: dropping it leaves compile_top_level's exit status at 0.
@@ -1395,6 +2651,19 @@ mutate_compiler_source "an enum reopened takes another base type" \
   '        unless written == enum_type.base_type' \
   '        unless true' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_base.iyi"
+
+# An enum's base type is refused when it is no integer type, an alias of one or a namespaced type with an integer's name
+# included: dropping the test builds compile_enum_alias_refused, naming the type by its name builds the other.
+mutate_compiler_source "an enum takes any alias as its base type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    raise("enum base type must be an integer type") unless integer_primitive?(found)' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
+mutate_compiler_source "an enum base type is an integer type by its name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if known && known.object_id == type.object_id' \
+  '      return true if type.name == name' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

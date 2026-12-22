@@ -1630,15 +1630,18 @@ mutate_compiler_source "the defs of a generic's instance find the generic's macr
   '      elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
   '      elsif false && lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_generic_refused.iyi"
-mutate_compiler_source "a hidden assignment refuses a variable a module's guess typed" \
+# Every module's guessed variable is declared before a body is typed (declare_module_copies, declare_guessed), so the check
+# below sees a variable a guess typed as declared. Refusing a hidden assignment whatever the declarations hold would refuse
+# compile_macro_ivar_declared's module and generic class, which hosted builds.
+mutate_compiler_source "a hidden assignment refuses a variable a module declares" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '(InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name))' \
-  'InlineMacroLedger.def_hidden_assign?(node)' \
+  'if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name)))' \
+  'if InlineMacroLedger.def_hidden_assign?(node)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
-mutate_compiler_source "the guess pass notes no variable it typed" \
-  "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    og.guesses.keys.each { |name| program.guessed_ivars.add("#{og.owner.full_name} #{name}") }' \
-  '    nil' \
+mutate_compiler_source "a hidden assignment refuses a variable a generic instance declares" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(gen_type, ivar_node.name)))' \
+  'if InlineMacroLedger.def_hidden_assign?(node)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
 
 # The search roots are read in order by IyiPath#find. Reading them backwards makes

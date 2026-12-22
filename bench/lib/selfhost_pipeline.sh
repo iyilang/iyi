@@ -9054,9 +9054,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' \
     $'      holder = parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  # The lookup as the file that wrote the definition sees names (declared_scope_in_file): without it the definitions of the
+  # imported files, a site's expansion among them, name no declared type and the typed pipeline refuses the program.
   prove_mutation "a definition an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)' \
-    '    @program.declared_scopes[name]?' -- \
+    '    found = @program.declared_type_of?(name, owner)' \
+    '    found = nil' -- \
     closure_run_refusal_check pipeline_decl_path_macro_site || status=1
   prove_mutation "a definition with a prefix an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \

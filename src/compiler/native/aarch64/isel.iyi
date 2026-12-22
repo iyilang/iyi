@@ -3143,6 +3143,49 @@ class Isel
     end
   end
 
+  # The memcpy intrinsic guarantees nonoverlapping ranges, so each pair can
+  # be stored before loading the next. This keeps register pressure bounded.
+  def copy_bytes(src : Int32, dst : Int32, n : Int64) : Nil
+    off = 0_i64
+    while off + 16_i64 <= n
+      a = gpr
+      b = gpr
+      load = mop(MOp::Ldp)
+      load.size = 64
+      load.imm = off
+      load.defs << vop(a)
+      load.defs << vop(b)
+      load.uses << vop(src)
+      emit(load)
+      store = mop(MOp::Stp)
+      store.size = 64
+      store.imm = off
+      store.uses << vop(a)
+      store.uses << vop(b)
+      store.uses << vop(dst)
+      emit(store)
+      off = off + 16_i64 # copy-pair-step
+    end
+    while off < n
+      left = n - off
+      size = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))
+      value = gpr
+      load = mop(MOp::Ldr)
+      load.size = size * 8
+      load.imm = off
+      load.defs << vop(value)
+      load.uses << vop(src)
+      emit(load)
+      store = mop(MOp::Str)
+      store.size = size * 8
+      store.imm = off
+      store.uses << vop(value)
+      store.uses << vop(dst)
+      emit(store)
+      off = off + size.to_i64
+    end
+  end
+
   # Stores the n bytes at dst. `value` is the zero-extended byte to store; `zero` stores the zero register instead.
   # Chunks are 8, 4, 2 or 1 bytes wide. A nonzero byte of two or more is replicated once into all eight bytes of a
   # register, and every chunk stores the low bits of that register.
@@ -3197,12 +3240,16 @@ class Isel
     fallback
   end
 
-  # memcpy and memmove: inline for a constant length up to 64 bytes, otherwise call the selected routine.
+  # Inline larger nonoverlapping copies without keeping the whole copy live.
   def lower_transfer(i : Inst, overlap : Bool) : Nil
     dst = first_leaf(i.args[0])
     src = first_leaf(i.args[1])
     n = const_len(i.args[2])
-    if n >= 0_i64 && n <= 64_i64
+    if n >= 0_i64 && !overlap && n <= 256_i64
+      copy_bytes(src, dst, n)
+      return
+    end
+    if n >= 0_i64 && overlap && n <= 64_i64
       move_bytes(src, dst, n)
       return
     end

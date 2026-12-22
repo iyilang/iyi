@@ -2,7 +2,7 @@
 define ptr @memcpy(ptr %dst, ptr %src, i64 %n) {
 entry:
   %scratch = alloca [256 x i8], align 8
-  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 128, i1 false)
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %n, i1 false)
   intrinsic llvm.memset.p0.i64(ptr %scratch, i8 -16, i64 128, i1 false)
   ret ptr %dst
 }

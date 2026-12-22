@@ -13,6 +13,11 @@ entry:
   intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 65, i1 false)
   ret void
 }
+define void @copy_over_limit(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 257, i1 false)
+  ret void
+}
 define void @copy_dynamic(ptr %d, ptr %s, i64 %n) {
 entry:
   intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 %n, i1 false)

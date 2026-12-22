@@ -8,13 +8,30 @@ target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:
 ; native program by the driver. Division by zero gives 0 for both the quotient and the remainder; the hosted
 ; compiler's LLVM leaves that case undefined, and the native runtime does not trap.
 
-; memcpy: 8 bytes at a time, then the tail a byte at a time. The regions must not overlap.
+; memcpy: 16 bytes at a time, then one word and the byte tail. The regions must not overlap.
 define void @__iyi_native_memcpy(ptr %dst, ptr %src, i64 %n) {
 entry:
+  %pairs = and i64 %n, -16
   %words = and i64 %n, -8
-  br label %wh
+  br label %ph
+ph:
+  %pi = phi i64 [ 0, label %entry ], [ %pi2, label %pbody ]
+  %pmore = icmp ult i64 %pi, %pairs
+  br i1 %pmore, label %pbody, label %wh
+pbody:
+  %psp = getelementptr i8, ptr %src, i64 %pi
+  %pdp = getelementptr i8, ptr %dst, i64 %pi
+  %next = add i64 %pi, 8
+  %psp2 = getelementptr i8, ptr %src, i64 %next
+  %pdp2 = getelementptr i8, ptr %dst, i64 %next
+  %pv = load i64, ptr %psp, align 1
+  %pv2 = load i64, ptr %psp2, align 1
+  store i64 %pv, ptr %pdp, align 1
+  store i64 %pv2, ptr %pdp2, align 1
+  %pi2 = add i64 %pi, 16
+  br label %ph
 wh:
-  %wi = phi i64 [ 0, label %entry ], [ %wi2, label %wbody ]
+  %wi = phi i64 [ %pi, label %ph ], [ %wi2, label %wbody ]
   %wmore = icmp ult i64 %wi, %words
   br i1 %wmore, label %wbody, label %bh
 wbody:

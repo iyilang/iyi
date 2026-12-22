@@ -211,7 +211,18 @@ for fixture in ('defined', 'declared', 'absent'):
             if fixture != 'defined':
                 target = '__iyi_native_' + target
             for size in ('large', 'dynamic'):
-                expect(fixture, operation + '_' + size, [target], clean)
+                expected = [] if operation == 'copy' and size == 'large' else [target]
+                expect(fixture, operation + '_' + size, expected, clean)
+            if operation == 'copy':
+                expect(fixture, 'copy_over_limit', [target], clean)
+for clean in (0, 1):
+    text = mir('absent', 'copy_large', clean)
+    if text is not None:
+        checks += 1
+        loads = re.findall(r'^  Ldp/64 ', text, re.M)
+        stores = re.findall(r'^  Stp/64 ', text, re.M)
+        if len(loads) != 4 or len(stores) != 4:
+            defects.append(f'absent/copy_large clean={clean}: {len(loads)} loads and {len(stores)} stores, expected four pairs')
 for clean in (0, 1):
     expect('cycle', 'memcpy', ['__iyi_native_memcpy', '__iyi_native_memset'], clean)
     expect('cycle', 'memmove', ['__iyi_native_memmove'], clean)
@@ -220,8 +231,9 @@ for clean in (0, 1):
 # move and (destination, byte, length) for a fill, whichever one is called.
 for fixture in ('defined', 'declared', 'absent'):
     for clean in (0, 1):
-        for operation, length in (('copy', 65), ('move', 100)):
-            expect_arguments(fixture, operation + '_large', clean, ('param', 0), ('param', 1), ('constant', length))
+        expect_arguments(fixture, 'copy_over_limit', clean, ('param', 0), ('param', 1), ('constant', 257))
+        expect_arguments(fixture, 'move_large', clean, ('param', 0), ('param', 1), ('constant', 100))
+        for operation in ('copy', 'move'):
             expect_arguments(fixture, operation + '_dynamic', clean, ('param', 0), ('param', 1), ('param', 2))
         expect_arguments(fixture, 'set_large', clean, ('param', 0), ('constant', 0xc3), ('constant', 65))
         expect_arguments(fixture, 'set_dynamic', clean, ('param', 0), ('param', 1), ('param', 2))
@@ -311,17 +323,17 @@ prove_shape_mutation "fill: every chunk is 8 bytes, past the end of a 3-byte fil
       m = mop(MOp::Str)' \
   '      size = 8
       m = mop(MOp::Str)'
-prove_shape_mutation "copy: every chunk is 8 bytes, past the end of a 13-byte copy" \
-  '    offs = [] of Int64
-    off = 0_i64
-    while off < n
-      left = n - off
-      size = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))' \
-  '    offs = [] of Int64
-    off = 0_i64
-    while off < n
-      left = n - off
-      size = 8'
+prove_shape_mutation "copy: every tail chunk is 8 bytes" \
+  '      value = gpr
+      load = mop(MOp::Ldr)
+      load.size = size * 8' \
+  '      size = 8
+      value = gpr
+      load = mop(MOp::Ldr)
+      load.size = size * 8'
+prove_shape_mutation "copy: skip a pair" \
+  '      off = off + 16_i64 # copy-pair-step' \
+  '      off = off + 32_i64 # copy-pair-step'
 prove_shape_mutation "fill: the replicated word leaves its low byte zero" \
   'const_gpr(0x0101010101010101_i64)' 'const_gpr(0x0101010101010100_i64)'
 

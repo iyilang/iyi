@@ -1,0 +1,52 @@
+@[Unsafe("exercises overlapping and nonoverlapping pointer copies")]
+module copy_run_parity
+
+def run : Nil
+  values = Pointer(UInt8).malloc(64_u64)
+  i = 0
+  while i < 64
+    values[i] = i.to_u8
+    i = i + 1
+  end
+  (values + 8).copy_from(values, 32)
+  i = 0
+  while i < 32
+    raise "forward overlap" unless values[i + 8] == (i % 8).to_u8
+    i = i + 1
+  end
+  i = 0
+  while i < 16
+    values[i] = i.to_u8
+    i = i + 1
+  end
+  values.copy_from(values + 2, 8)
+  i = 0
+  while i < 8
+    raise "backward overlap" unless values[i] == (i + 2).to_u8
+    i = i + 1
+  end
+  dest = Pointer(UInt8).malloc(16_u64)
+  dest.copy_from(values, 16)
+  i = 0
+  while i < 16
+    raise "separate byte copy" unless dest[i] == values[i]
+    i = i + 1
+  end
+  pointers = Pointer(Pointer(UInt8)).malloc(4_u64)
+  pointers[0] = values
+  pointers[1] = dest
+  pointers[2] = values + 1
+  pointers[3] = dest + 1
+  pointer_dest = Pointer(Pointer(UInt8)).malloc(4_u64)
+  pointer_dest.copy_from(pointers, 4)
+  raise "separate pointer copy" unless pointer_dest[0] == values && pointer_dest[1] == dest && pointer_dest[2] == values + 1 && pointer_dest[3] == dest + 1
+  (pointers + 1).copy_from(pointers, 3)
+  i = 1
+  while i < 4
+    raise "pointer overlap" unless pointers[i] == values
+    i = i + 1
+  end
+  puts "copy_run parity ok"
+end
+
+run

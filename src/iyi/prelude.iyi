@@ -11358,6 +11358,19 @@ require "./file"
 # and a join of 1,000,000 strings took 6.6 ms against 5.1.
 struct Pointer(T)
   def copy_run(source : Pointer(T), count : Int32) : Nil
+    {% if (!flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (!flag?(:gc_none) && (flag?(:darwin) || flag?(:win32))))) && (T == Int8 || T == UInt8 || T == Int16 || T == UInt16 || T == Int32 || T == UInt32 || T == Int64 || T == UInt64 || T == Int128 || T == UInt128 || T == Float32 || T == Float64 || T == Bool || T == Char) %}
+      if count > 0
+        bytes = count.to_u64 * sizeof(T).to_u64
+        to = self.address
+        from = source.address
+        # Subtraction after ordering avoids overflowing either address range.
+        separate = to < from ? from - to >= bytes : to - from >= bytes
+        if separate
+          memcpy(self.as(Void*), source.as(Void*), bytes)
+          return
+        end
+      end
+    {% end %}
     index = 0
     while index < count
       self[index] = source[index]

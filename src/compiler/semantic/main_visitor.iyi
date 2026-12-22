@@ -1152,6 +1152,8 @@ pub class MainVisitor < TypeNodeHost
   # in declared order and the declared return type. The lowering reads them.
   property fun_arg_types_by_node : NodeMap(Array(Type)) = NodeMap(Array(Type)).new
   property matched_call_args : NodeMap(Array(Type)) = NodeMap(Array(Type)).new
+  # The free names a call's match bound in a retry order of its own (Match#rotated_bound).
+  property rotated_free_bound : NodeMap(Hash(String, Type)) = NodeMap(Hash(String, Type)).new
   property fun_return_types_by_node : NodeMap(Type) = NodeMap(Type).new
 
   def record_fun_signature(node : FunDef, arg_types : Array(Type), return_type : Type?) : Nil
@@ -9255,7 +9257,8 @@ pub class MainVisitor < TypeNodeHost
       call_arg_types << call_arg_type.as(Type) unless call_arg_type.nil?
     end
     if call_arg_types.size == args.size
-      if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
+      rotated = call_node ? @rotated_free_bound[call_node]? : nil
+      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
     end
@@ -12056,6 +12059,11 @@ pub class MainVisitor < TypeNodeHost
     if infer_class_vars
       if receiver = infer_constructor_receiver(node, rec_type, original_def)
         @call_receivers[node] = receiver
+    if rotated = matches[0].rotated_bound
+      @rotated_free_bound[node] = rotated
+    else
+      @rotated_free_bound.delete(node)
+    end
         # A `new` the class writes is typed on the bare class, as hosted types it: its `self` is the uninstantiated
         # `Box(T).class` and the class's type variables are free variables of the def, bound by the call
         # (type_method_body_in_file). A generated one builds the instance the call inferred.

@@ -4951,26 +4951,32 @@ prove_mutation "a default's assignment does not carry its parameter's restrictio
   '      assign.restriction = restriction.clone' '      assign.restriction = nil' -- \
   refuses_with_mutation_check pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL" || status=1
 
-WIDEN_REFUSED="not ported: Int32 against a free variable bound to Nil in 'first'"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_widen_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_free_widen_refused.iyi" > "$WORK/pipeline_free_widen_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_free_widen_refused"
-  cat "$WORK/pipeline_free_widen_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_free_widen_refused "$WIDEN_REFUSED"; then
-  echo "  pipeline_free_widen_refused built by hosted, refused by native: $WIDEN_REFUSED"
+# A call no overload matches in the written order is retried by hosted with the arguments restricted from another one (the
+# free names an argument meets bound to another type): pipeline_free_widen_retry runs as hosted's, `first(nil, n)` binding T to
+# Int32 and the nil taking the other alternative of `T?`.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_free_widen_retry; then
+    echo "  pipeline_free_widen_retry runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_free_widen_retry.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_free_widen_retry does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a retry that binds the free names in another order reads the names it bound in the def's body" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      rotated = call_node ? @rotated_free_bound[call_node]? : nil' '      rotated = nil' -- \
+    closure_run_refusal_check pipeline_free_widen_retry || status=1
+  prove_mutation "a call is retried in another order though no argument was cast" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '    return nil unless changed || rotation > 0' '    return nil unless changed' -- \
+    closure_run_refusal_check pipeline_free_widen_retry || status=1
+  prove_mutation "a retry restricts the arguments as the written order did, binding the names again" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '        retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type, cast.as(FreeCast).bound)' \
+    '        retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type)' -- \
+    closure_run_refusal_check pipeline_free_widen_retry || status=1
 else
-  echo "  FAIL: the port did not refuse pipeline_free_widen_refused with '$WIDEN_REFUSED'"
-  status=1
+  host_limited "selfhost_pipeline: the run check of pipeline_free_widen_retry needs a host that runs the programs it builds"
 fi
-prove_mutation "a call that hosted retries with a widened argument is reported as a type error" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if (widened = widen_expected) && widen_index == chosen' '      if (widened = widen_expected) && widen_index < 0' -- \
-  refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
-prove_mutation "an integer is not taken as hosted's widening of a bound integer" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    return false unless bound_type.nil_type?' '    return false' -- \
-  refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

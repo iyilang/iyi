@@ -162,9 +162,9 @@ body_prove prove_mutation "generic arguments resolve their aliases before instan
   "      return expand(target.as(Type))" \
   "      return type" -- generic_alias_lookup_matches || status=1
 body_prove prove_mutation "a resolved pointer restriction binds its free variable" "$MAIN_VISITOR" \
-  "      if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
+  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?" \
-  "      if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
+  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         nil" -- atomic_free_at_floor || status=1
 # Concrete static array annotations retain their element type and size.
 static_array_return_at_floor() {

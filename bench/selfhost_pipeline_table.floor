@@ -2,8 +2,7 @@
 # hello lowered by 4 once, by #320 (mixed-width integer operands, SPEC.md "0.1.0" item 3): the prelude no longer reaches
 # an operator at two integer types (Int32#+(Int64), Int64#+(Int32), Int64#&(Int32), Int64#&(Int32) and UInt64#+(Int32)
 # went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 801.
-# parse fell 5701 -> 5700 reached and typed-clean (lowered and probed hold at 4916) by 0810075ca: working_dir.iyi spells the native name by a byte_at loop,
-# so String#each_byte is no longer part of the program (one def fewer to reach, none of it was lowered).
+# parse fell 5701 -> 5700 by 0810075ca (String#each_byte left the program); t18 batch (silent, prv, pai, loader, perf) raised it 5700 -> 5712 reached and typed-clean, 4916 -> 4928 lowered and probed, compile_native 53050 -> 53921 reached, 48134 -> 48975 lowered; measured on darwin
 hello 980 980 801 801
-parse 5700 5700 4916 4916
-compile_native 53050 53050 48134 48134
+parse 5712 5712 4928 4928
+compile_native 53921 53921 48975 48975

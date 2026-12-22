@@ -56,8 +56,10 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   run_runtime || { echo 'runtime parity failed'; exit 1; }
   "$WORK/native-cg" mir "$runtime" constants >"$WORK/constants.mir" || exit 2
   "$WORK/native-cg" mir "$runtime" multiply >"$WORK/multiply.mir" || exit 2
+  "$WORK/native-cg" mir "$runtime" addr_return >"$WORK/address.mir" || exit 2
   [ "$(grep -c 'MovImm/64.*#imm=8193' "$WORK/constants.mir")" -eq 1 ] || { echo 'constant reuse did not fire'; exit 1; }
   if grep -q 'Mul/64' "$WORK/multiply.mir"; then echo 'multiply identity did not fire'; exit 1; fi
+  grep -q 'AddrSym/64.*#imm=16' "$WORK/address.mir" || { echo 'symbol offset did not fire'; exit 1; }
   check_runtime_mutant() {
     build_runtime_driver || return 2
     run_runtime
@@ -71,4 +73,7 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   prove_mutation 'multiply identity changes runtime result' "$file" \
     'other = left == 1_i64 ? inst.uses[1] : inst.uses[0]' \
     'other = left == 1_i64 ? inst.uses[0] : inst.uses[1]' -- check_runtime_mutant || exit 1
+  prove_mutation 'symbol offset changes runtime result' "$file" \
+    'inst.imm = inst.imm + offset' \
+    'inst.imm = 0_i64' -- check_runtime_mutant || exit 1
 fi

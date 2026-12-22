@@ -3856,6 +3856,14 @@ pub class MacroTypeKeys
   @@described = [] of DeriveType
   @@made = Hash(UInt64, UInt64).new
 
+  # Forgets every type the keys stand for. The table holds the types by reference, and through them the whole typed
+  # program, for as long as the process lives (compile calls it where the typed program is dropped).
+  def self.reset : Nil
+    @@described = [] of DeriveType
+    @@made = Hash(UInt64, UInt64).new
+    nil
+  end
+
   # *facts* keyed for a made type, devirtualized as hosted devirtualizes both sides of the comparison.
   def self.keyed(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
     attached = attach(key_of(type), type.program.nil_type, facts)

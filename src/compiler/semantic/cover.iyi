@@ -83,6 +83,15 @@ pub class CallCover
   @@answers : Hash(String, CoverAnswer) = Hash(String, CoverAnswer).new
   @@answers_epoch : Int64 = -1_i64
 
+  # Forgets the answers and the modules the last walk visited: both hold types, and through them the whole typed
+  # program (compile calls it where the typed program is dropped; `clear` would keep the words of the old buffer).
+  def self.reset : Nil
+    @@answers = Hash(String, CoverAnswer).new
+    @@answers_epoch = -1_i64
+    @@visited = [] of UInt64
+    nil
+  end
+
   # What the answer reads of a type: a union by its members, any other type by itself.
   private def self.type_key(type : Type, parts : Array(String)) : Nil
     if type.is_a?(UnionType)

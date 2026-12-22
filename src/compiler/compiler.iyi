@@ -28,6 +28,7 @@ import compiler/macros/methods::{MacroMethods}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
+import compiler/collector_growth::{clear_dead_stack, collect_garbage, narrow_native_growth}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -318,6 +319,13 @@ pub class Compiler
       return CompileResult.new(@config.output_filename, resolved_modules)
     end
 
+    # The typed program is garbage now (typed_module's frame is gone, which is why it is not inlined: its locals would
+    # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
+    # while it lived: collect so the native phase's budget is a multiple of what is left. Its growth is narrowed first,
+    # so that budget is the narrow one.
+    narrow_native_growth
+    clear_dead_stack
+    collect_garbage
     typed_start("native")
     objects = native_objects(mod, triple)
     if objects.is_a?(String)
@@ -345,6 +353,7 @@ pub class Compiler
   # typed program - the analysis, every instantiated def and the per-node tables - lives only in this frame, so it is
   # garbage by the time the native back end runs: for the compiler's own source it is most of the live heap, and the
   # native phase is where the heap peaks.
+  @[NoInline]
   def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
     reached = "parse"
     typed_start("declarations")

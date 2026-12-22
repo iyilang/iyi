@@ -77,6 +77,28 @@ status=$?
 grep -q 'root:' exists.txt && { echo "the host's file leaked through exists?:"; cat exists.txt; exit 1; }
 grep -q 'File.exists? is not available on wasm32-wasi' exists.txt || { echo "exists? was not named:"; cat exists.txt; exit 1; }
 
+# A target with no concurrency runtime has its own arm of the hook, and
+# bench/panics.sh runs only the other. The hook's panic and the defer's come
+# after the program was told of the first.
+step "a dying program tells its panic hook once"
+cat > told.iyi <<'IYI'
+IyiPanic.hook = ->(panic : IyiPanic::Report) {
+  puts "told #{panic.message}"
+  raise "the hook broke"
+}
+
+def boom : Nil
+  defer raise "second"
+  raise "first"
+end
+
+boom
+IYI
+build_wasm told
+"$WASMTIME" told > told.txt 2> told.err && { echo "the panic exited 0:"; cat told.txt told.err; exit 1; }
+[ "$(cat told.txt)" = "told first" ] || { echo "the hook was not told once:"; cat told.txt told.err; exit 1; }
+grep -q 'panic: the hook broke' told.err && grep -q 'panic: second' told.err || { echo "a later panic was not printed:"; cat told.err; exit 1; }
+
 echo "workdir $WORK"
 echo "sandbox gate: every step held"
 exit 0

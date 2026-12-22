@@ -158,7 +158,9 @@ require "./atomic"
   end
 
   # `IyiPanic.hook` (concurrency.iyi says what it is), which `raise` calls
-  # itself here. One thread, so one flag says a panic is the hook's own.
+  # itself here. One thread, so the program dies once and one flag says it
+  # was told: the hook's own panic does not call it again, nor does one a
+  # defer raises.
   class IyiPanic
     {% unless flag?(:wasm32) && !flag?(:wasi) %}
       struct Report
@@ -181,15 +183,13 @@ require "./atomic"
       end
     {% end %}
 
-    @@hooking : Bool = false
+    @@told : Bool = false
 
     def self.call_hook(message : String, file : String, line : Int32) : Nil
-      if @@hooking
-        @@hooking = false
-      elsif h = @@hook
-        @@hooking = true
+      return if @@told
+      if h = @@hook
+        @@told = true
         h.call(Report.new(message, file, line))
-        @@hooking = false
       end
     end
   end

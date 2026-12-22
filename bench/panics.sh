@@ -1221,6 +1221,9 @@ IyiPanic.hook = ->(panic : IyiPanic::Report) {
 
 def boom(message : String) : Int32
   defer puts "defer ran after #{message}"
+  defer begin
+    raise "the defer broke" if message == "break the defer"
+  end
   raise message if message != ""
   1
 end
@@ -1235,6 +1238,7 @@ end
 
 value_of("one")
 value_of("break the hook")
+value_of("break the defer")
 value_of("two")
 group do |g|
   task = g.spawn { [1][5] }
@@ -1250,6 +1254,9 @@ caught one
 told break the hook at told.iyi:true
 defer ran after break the hook
 caught break the hook
+told break the defer at told.iyi:true
+defer ran after break the defer
+caught the defer broke
 told two at told.iyi:true
 defer ran after two
 caught two

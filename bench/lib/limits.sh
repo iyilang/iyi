@@ -36,12 +36,12 @@ _gl_say() {
   fi
 }
 
-# _gl_winpid <pid>: the Windows pid of an MSYS pid (the pid itself elsewhere).
+# _gl_winpid <pid>: the Windows pid of an MSYS pid (the pid itself elsewhere); nothing when it has none.
 _gl_winpid() {
   if [ "$_GL_WIN" -eq 1 ]; then
     local win
     win="$(ps -p "$1" 2>/dev/null | awk 'NR == 2 { print $4 }')"
-    printf '%s\n' "${win:-$1}"
+    [ -z "$win" ] || printf '%s\n' "$win"
   else
     printf '%s\n' "$1"
   fi
@@ -61,13 +61,28 @@ _gl_descendants() {
     }'
 }
 
+# _gl_winpids <pid>: on MSYS, the Windows pids of <pid> and of every MSYS process below it by MSYS's own parent links (an MSYS
+# process that another execs is not its child by Windows's: the Windows tree alone loses it), one per line.
+_gl_winpids() {
+  ps -e 2> /dev/null | awk -v root="$1" '
+    NR > 1 { p[NR] = $1; q[NR] = $2; w[$1] = $4; n = NR }
+    END {
+      seen[root] = 1
+      do {
+        grew = 0
+        for (i = 2; i <= n; i++) if (!(p[i] in seen) && (q[i] in seen)) { seen[p[i]] = 1; grew = 1 }
+      } while (grew)
+      for (k in seen) if (k in w) print w[k]
+    }'
+}
+
 # _gl_report <pid>: the command line and CPU seconds of every process in the tree of <pid>, one indented line each.
 _gl_report() {
   if [ "$_GL_WIN" -eq 1 ]; then
-    local win
-    win="$(_gl_winpid "$1")"
+    local roots
+    roots="$( { _gl_winpids "$1"; _gl_winpid "$1"; } | sort -u | paste -sd, - )"
     powershell -NoProfile -Command '
-      $root = '"$win"'; $all = @(Get-CimInstance Win32_Process); $ids = @($root); $grew = $true
+      $ids = @('"$roots"'); $all = @(Get-CimInstance Win32_Process); $grew = $true
       while ($grew) { $grew = $false
         foreach ($p in $all) { if (($ids -contains $p.ParentProcessId) -and -not ($ids -contains $p.ProcessId)) { $ids += $p.ProcessId; $grew = $true } } }
       foreach ($p in $all) { if ($ids -contains $p.ProcessId) {
@@ -88,7 +103,10 @@ _gl_report() {
 _gl_kill_tree() {
   local pid="$1" victim
   if [ "$_GL_WIN" -eq 1 ]; then
-    MSYS2_ARG_CONV_EXCL='*' taskkill /T /F /PID "$(_gl_winpid "$pid")" > /dev/null 2>&1 || true
+    local win
+    for win in $( { _gl_winpids "$pid"; _gl_winpid "$pid"; } | sort -u); do
+      MSYS2_ARG_CONV_EXCL='*' taskkill /T /F /PID "$win" > /dev/null 2>&1 || true
+    done
     kill -KILL "$pid" 2> /dev/null || true
   else
     local all

@@ -2569,7 +2569,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
   prove_mutation "a range's to_a is the elements reversed" "$REPO/src/compiler/macros/interpreter.iyi" \
     '    ArrayLiteral.new(found)' \
-    '    ArrayLiteral.new(found.reverse)' -- \
+    '    ArrayLiteral.new(found.reversed)' -- \
     closure_run_mutation_check pipeline_macro_range_to_a || status=1
 else
   host_limited "selfhost_pipeline: the range to_a run checks need a host that runs the programs they build"

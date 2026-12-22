@@ -341,6 +341,18 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
         cache[op.reg] = -1 # physical-def-invalidates-reload
       end
     end
+    # A copy of a value onto itself, or between two spilled values that share one slot, moves nothing.
+    if is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1
+      d = inst.defs[0]
+      s = inst.uses[0]
+      if d.kind == OperandKind::Virtual && s.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == fn.vreg_classes[s.reg]
+        same_home = fn.vreg_home[d.reg] >= 0 && fn.vreg_home[d.reg] == fn.vreg_home[s.reg]
+        same_slot = fn.vreg_home[d.reg] < 0 && fn.vreg_home[s.reg] < 0 && !fn.vreg_rematerializable[d.reg] && !fn.vreg_rematerializable[s.reg] && fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot
+        if d.reg == s.reg || same_home || same_slot
+          next
+        end
+      end
+    end
     # A fixed register and a spilled GPR can transfer directly. Reserved registers retain the ordinary path:
     # on x86_64 rsp and rbp are below 31, but are not ordinary data registers.
     if is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.defs.size == 1 && inst.uses.size == 1
@@ -1617,23 +1629,23 @@ def coalesce_set_conflicts(v : Int32, live : Array(UInt64), dst_cand : Array(Int
   nil
 end
 
-# Merge non-interfering GPR copies before the scan. Each register participates in at most one merge. With carry,
+# Merge non-interfering copies, of either register file, before the scan. Each register participates in at most one merge. With carry,
 # the scan that solved the rows comes back with them repaired to the rewritten function, for allocate_linear to adopt
 # instead of solving again. It is nil when nothing was solved or when the rewrite changed a block's fall-through.
-def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearScan?)
+def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearScan? = nil) : Tuple(Int32, LinearScan?)
   n = fn.vreg_count
   cand_dst = [] of Int32
   cand_src = [] of Int32
   first = int_row(n, -1)
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      next unless is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.asm.nil?
+      next unless is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && inst.asm.nil?
       next unless inst.defs.size == 1 && inst.uses.size == 1
       next unless inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
       d = inst.defs[0].reg
       s = inst.uses[0].reg
       next if d == s
-      next unless fn.vreg_classes[d] == RegClass::Gpr && fn.vreg_classes[s] == RegClass::Gpr
+      next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too
       next unless fn.vreg_pointer[d] == fn.vreg_pointer[s]
       next if fn.vreg_rematerializable[d] || fn.vreg_rematerializable[s]
       next unless first[d] < 0 || first[d] == s
@@ -1645,10 +1657,14 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearSc
     end
   end
   kn = cand_dst.size
-  return {0, nil} if kn == 0
-  scan = LinearScan.new(fn)
-  scan.build_successors
-  scan.solve_liveness
+  return {0, solved_before} if kn == 0
+  # A round after another carries the rows the one before repaired to the rewritten function, as the scan does.
+  scan = solved_before
+  if scan.nil?
+    scan = LinearScan.new(fn)
+    scan.build_successors
+    scan.solve_liveness
+  end
   words = (n + 63) >> 6
   conflict = bool_row(kn)
   # A candidate conflicts when its two registers are live together at some point of a block, or when a definition of
@@ -1798,8 +1814,23 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearSc
 end
 
 # Allocates one function by linear scan, then writes the spill code.
+# How many times copy coalescing runs before the scan: a register is in one merge per round, so a chain of copies halves
+# in a round, and what is left of a longer chain is for the scan's copy preference.
+pub def coalesce_rounds : Int32
+  4
+end
+
 pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
-  solved = coalesce_copies_solved(fn, carry_liveness)[1]
+  round = coalesce_copies_solved(fn, carry_liveness)
+  solved = round[1]
+  # A register is in one merge per round, so a chain of copies is merged a link at a time. The rows travel from one
+  # round to the next (carry), so what the scan adopts is what every round's repair left.
+  rounds = 1
+  while round[0] > 0 && rounds < coalesce_rounds
+    round = coalesce_copies_solved(fn, carry_liveness, carry_liveness ? solved : nil)
+    solved = round[1]
+    rounds = rounds + 1
+  end
   scan = LinearScan.new(fn)
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
   scan.run

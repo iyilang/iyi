@@ -357,6 +357,8 @@ pub abstract class Type
 
   def ==(other : Type) : Bool
     return true if object_id == other.object_id
+    # A type parameter is no class, module or alias of its name (hosted compares types by identity).
+    return false if is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
     full_name == other.full_name
   end
 
@@ -465,6 +467,14 @@ pub abstract class Type
   # own override), its completed answer memoized here.
   def subtype_of?(other : Type, walk : SubtypeWalk) : Bool
     return true if self == other
+    # A recursive alias stays a type of its own (Type#remove_alias_if_simple); hosted's implements? goes through the type it
+    # stands for, on either side.
+    if other.is_a?(AliasType)
+      return subtype_of?(@program.remove_alias(other), walk)
+    end
+    if self.is_a?(AliasType)
+      return @program.remove_alias(self).subtype_of?(other, walk)
+    end
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
     return subtype_of?(target, walk) unless target == other
@@ -2402,31 +2412,28 @@ pub class RestrictionResolver
     a.name == b.name
   end
 
-  # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own
-  # target's type arguments, so `R` and `Array(R)` with `alias R = Array(R)` are one type; any other
-  # answer that rests on a recursive alias is refused by name, since this port's calls don't match
-  # such a restriction as hosted does.
+  # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own target's type arguments, so `R`
+  # and `Array(R)` with `alias R = Array(R)` are one type, and two different recursive aliases are two types, neither a
+  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Any other answer that rests
+  # on a recursive alias is refused by name, since this port's calls don't match such a restriction as hosted does.
   def compare(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    if recursive = cycle_in(a) || cycle_in(b)
-      raise "the recursive alias #{recursive.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
-    end
     restriction_of?(a, b)
   end
 
-  def cycle_in(resolved : ResolvedRestriction) : Type?
-    return resolved.base if resolved.kind == ResolvedRestriction::Kind::Cycle
-    resolved.args.each do |arg|
-      if found = cycle_in(arg)
-        return found
-      end
-    end
-    nil
+  # A recursive alias (a Cycle) met where two restrictions are compared: it is the alias it is and no other, so two different
+  # ones are unrelated; against anything else the answer is hosted's walk of the alias's target, which is not ported.
+  def cycle_unrelated?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    cycle = ResolvedRestriction::Kind::Cycle
+    return false unless a.kind == cycle || b.kind == cycle
+    return true if a.kind == cycle && b.kind == cycle
+    raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
   end
 
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
+    return false if cycle_unrelated?(a, b)
     if a.members?
       return a.args.all? { |member| restriction_of?(member, b) }
     end
@@ -2492,6 +2499,7 @@ pub class RestrictionResolver
   # Hosted Type#implements?, *a* implements *b*.
   def implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
+    return false if cycle_unrelated?(a, b)
     if b.members?
       return b.args.any? { |member| implements?(a, member) }
     end
@@ -3412,6 +3420,18 @@ pub class AliasType < NamedType
     @simple = false
     nil
   end
+
+  # Hosted Type#metaclass of an alias that stays one (`typeof(recs[0])` of a `recs : Array(Rec)`): a metaclass of its own.
+  def alias_metaclass : MetaclassType
+    if meta = @alias_metaclass
+      return meta
+    end
+    meta = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @alias_metaclass = meta
+    meta
+  end
+
+  @alias_metaclass : MetaclassType? = nil
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @value : ASTNode)
     super(program, namespace, name)
@@ -5392,10 +5412,13 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted TypeLookup's `type.remove_alias_if_simple` (type_lookup.cr:176, types.cr:3185): an alias named in a written
   # type is its aliased type. A recursive alias (`alias Rec = Int32 | Array(Rec)`) names itself inside its own value,
   # which keeps it there; hosted keeps such an alias as the type wherever it is named after that (`[] of Rec` is
-  # `Array(Rec)`), which the port's types cannot hold, so that use is refused by name (remove_alias below).
+  # `Array(Rec)`, a value of it typed `Rec`).
   def remove_alias_if_simple(type : Type) : Type
     return type unless type.is_a?(AliasType)
     return type if recursive_alias_now?(type)
+    resolved = type.as(AliasType)
+    resolved.process_value
+    return type unless resolved.simple?
     remove_alias(type)
   end
 
@@ -5405,7 +5428,6 @@ pub class SemanticProgram < NonGenericModuleType
     return type unless type.is_a?(AliasType)
     first = type.as(AliasType)
     current = first.process_value
-    refuse_recursive_alias(first) unless first.simple?
     return current unless current.is_a?(AliasType)
     seen = Set(UInt64).new
     seen.add(first.object_id)
@@ -5417,7 +5439,6 @@ pub class SemanticProgram < NonGenericModuleType
       seen.add(id)
       chained = current.as(AliasType)
       current = chained.process_value
-      refuse_recursive_alias(chained) unless chained.simple?
     end
     current
   end
@@ -5431,10 +5452,6 @@ pub class SemanticProgram < NonGenericModuleType
     true
   end
 
-  def refuse_recursive_alias(alias_type : AliasType) : Nil
-    refuse_port("the recursive alias #{alias_type.name} named as a type is not ported (hosted keeps the alias itself as the type, types.cr AliasType#remove_alias_if_simple)")
-  end
-
   # Bare-file declaration re-resolution must not force an unresolved alias:
   # a file can name external types from a prelude or another unit not loaded
   # by the probe. This is probe tolerance, not hosted alias semantics.
@@ -5446,13 +5463,11 @@ pub class SemanticProgram < NonGenericModuleType
     @optional_aliases[id] = true
     defer @optional_aliases.delete(id)
     if cached = alias_type.aliased_type
-      refuse_recursive_alias(alias_type) unless alias_type.simple?
       return remove_alias?(cached)
     end
     scope = alias_type.namespace || self
     target = lookup_type_node?(alias_type.value, scope)
     return nil if target.nil?
-    refuse_recursive_alias(alias_type) unless alias_type.simple?
     remove_alias?(target.as(Type))
   end
 
@@ -6320,7 +6335,7 @@ pub class SemanticProgram < NonGenericModuleType
             g.type_vars.each do |t|
               arg = lookup_type_node?(t, current_type)
               return nil unless arg
-              type_args << (recursive_alias_now?(arg) ? arg : remove_alias(arg))
+              type_args << remove_alias_if_simple(arg)
             end
             # Hosted's lookup_type? answers nil for a type its instantiation refuses (type_lookup.cr 287-389 rescue CodeError
             # when it does not raise): a ReferenceStorage of a type that cannot be stored, as `def f(x : ReferenceStorage(Int32))`

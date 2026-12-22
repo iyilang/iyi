@@ -220,11 +220,12 @@ pub class TypeLookup
   end
 
   # An alias stands for the type its value names, through any chain of aliases
-  # (`Type#remove_alias_if_simple`: every alias the port models is simple).
+  # (`Type#remove_alias_if_simple`); a recursive one (`alias Rec = Int32 | Array(Rec)`) is not simple and stays itself.
   def expand(type : Type) : Type | LookupError
     if type.is_a?(AliasType)
       target = alias_target(type.as(AliasType))
       return target if target.is_a?(LookupError)
+      return type unless type.as(AliasType).simple?
       return expand(target.as(Type))
     end
     type

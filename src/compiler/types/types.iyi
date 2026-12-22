@@ -462,6 +462,8 @@ pub class GenericClassInstanceType < GenericInstanceType
     return true if self == other
     target = other.devirtualize
     return subtype_of?(target) unless target == other
+    # A recursive alias stays a type of its own; an instance is a subtype of it when it is one of the type it stands for.
+    return subtype_of?(@program.remove_alias(other)) if other.is_a?(AliasType)
     return super if other.is_a?(UnionType)
     if other.is_a?(GenericClassInstanceType)
       other_gi = other.as(GenericClassInstanceType)

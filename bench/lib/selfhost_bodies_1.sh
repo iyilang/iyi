@@ -414,8 +414,12 @@ emitted_names_at_expected() {
 # the block's start), where hosted stores none. The nil tags each side loads in the one function
 # bench/fixtures/bodies_block_local_init.iyi runs through (`S#run`) must be as many.
 block_local_init_at_expected() {
-  local base=bodies_block_local_init name='*S#run<Bool>:Int32' symbol hosted_n port_n
+  local base=bodies_block_local_init name='*S#run<Bool>:Int32' symbol target=() hosted_n port_n
   symbol="@\"$name\""
+  case "$HOST_ID" in # both sides write the host's IR: the port's own default target is not the host's on every runner
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+  esac
   if [ "$HOST_OS" = windows ]; then # an MSVC target's function names are escaped (Iyi.safe_mangling), so LLVM writes them unquoted
     symbol='@.2A.S.23.run.3C.Bool.3E..3A.Int32('
   fi
@@ -427,7 +431,7 @@ block_local_init_at_expected() {
   local fixture="$REPO/bench/fixtures/$base.iyi"
   rm -f "$WORK/${base}_hosted.ll" "$WORK/$base.port.ll"
   ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${base}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$base.err" 2>&1 || { cat "$WORK/$base.err" >&9; return 2; }
-  if ! "$WORK/local_init_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed --prelude --emit ir > "$WORK/$base.err" 2>&1; then
+  if ! "$WORK/local_init_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed "${target[@]}" --prelude --emit ir > "$WORK/$base.err" 2>&1; then
     echo "decisive: the port refused $base: $(grep -m1 -E 'Error|panic|refused' "$WORK/$base.err")"
     return 1
   fi

@@ -100,6 +100,7 @@ skipped workspace-restored
 python3 - "$STAGE1" <<'PY'
 import statistics, subprocess, sys, time
 cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program', 'main.iyi']
+subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
 times = []
 for _ in range(5):
     start = time.perf_counter()

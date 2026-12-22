@@ -270,9 +270,10 @@ PY
   then
     fail "could not generate the many-function fixture"
   fi
-  if IYI_WORKERS=1 "$tool" "$parallel_ir" -o "$work_native/serial-parallel-check" >"$work/serial-parallel.log" 2>&1 &&
-     IYI_WORKERS=2 "$tool" "$parallel_ir" -o "$work_native/two-parallel-check" >"$work/two-parallel.log" 2>&1 &&
-     cmp -s "$work/serial-parallel-check" "$work/two-parallel-check"; then
+  if IYI_WORKERS=1 "$tool" "$parallel_ir" -o "$work_native/parallel-check" >"$work/serial-parallel.log" 2>&1 &&
+     cp "$work/parallel-check" "$work/serial-parallel-check" &&
+     IYI_WORKERS=2 "$tool" "$parallel_ir" -o "$work_native/parallel-check" >"$work/two-parallel.log" 2>&1 &&
+     cmp -s "$work/serial-parallel-check" "$work/parallel-check"; then
     echo "   one and two workers emit identical bytes"
   else
     fail "one and two workers differ or failed: $(cat "$work/serial-parallel.log" "$work/two-parallel.log" 2>/dev/null)"

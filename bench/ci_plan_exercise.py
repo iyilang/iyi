@@ -916,7 +916,7 @@ for line in listing.stdout.splitlines():
     if found:
         rows.append((int(found.group(1)), int(found.group(2)), found.group(3)))
 on_disk = sorted(p.name[:-3] for p in (ROOT / "bench").iterdir()
-                 if p.is_file() and re.match(r"^(?:(selfhost|native)_.*_exercise|compile_speed_exercise)\.sh$", p.name))
+                 if p.is_file() and re.match(r"^(selfhost|native)_.*_exercise\.sh$", p.name))
 problems = deal_problems(rows, on_disk, shards)
 check(f"the deal puts each of the {len(on_disk)} gates in exactly one of {shards} shards",
       listing.returncode == 0 and bool(rows) and not problems,

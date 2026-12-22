@@ -371,7 +371,9 @@ INIT_ABS_DIR="$REPO/bench/fixtures/compile_path_abs"
 INIT_ABS_NATIVE="$REPO_NATIVE/bench/fixtures/compile_path_abs"
 INIT_ABS_PATH="$INIT_ABS_NATIVE/lib${path_separator}$INIT_ABS_NATIVE/lib/pkg${path_separator}$REPO_NATIVE/src"
 DOT_ROOT_DIR="$REPO/bench/fixtures/compile_init_dot_root"
-DOT_ROOT_PATH="./lib${path_separator}lib/pkg${path_separator}$REPO_NATIVE/src"
+# The src root is listed first: the shipped compiler on Windows does not find its prelude (`empty`, in src) behind a relative
+# root written with a separator (`./lib`, `lib/pkg`), and refuses the build. First or last, the roots rank the same.
+DOT_ROOT_PATH="$REPO_NATIVE/src${path_separator}./lib${path_separator}lib/pkg"
 HEADER_CWD_DIR="$REPO/bench/fixtures/compile_header_cwd"
 # compile_header_forms: entries run from their own directory whose header is written with a byte order mark (bom), with an
 # @[Unsafe] mark and a comment above it (guard, built with the prelude, as an @[Unsafe] mark needs one) and with CRLF line
@@ -383,19 +385,33 @@ mkdir -p "$HEADER_CRLF_DIR"
 for crlf_file in main.iyi util.iyi; do
   sed 's/$/\r/' "$HEADER_FORMS_DIR/src/crlf/$crlf_file" > "$HEADER_CRLF_DIR/$crlf_file"
 done
-# init_rank_build TAG CWD ENTRY [IYI_PATH]: the shipped build (to $WORK/cr_TAG) and the pure compiler's (to $WORK/iyi_TAG).
-# 0 when the shipped build ran, 1 otherwise.
+# init_rank_shipped TAG CWD ENTRY [IYI_PATH] [SEED]: the shipped build (to $WORK/cr_TAG) and its run (stdout in $WORK/out_cr_TAG.txt).
+# 0 when the shipped compiler built it and the program ran, 1 otherwise (the reason in $WORK/why).
 init_rank_shipped() {
   local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
-  local rc=0
+  local build_rc=0 rc=0
   rm -f "$WORK/cr_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
   else
-    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
+  fi
+  if [ "$build_rc" -ne 0 ]; then
+    printf '%s\n' "$tag is refused by the shipped compiler (rc=$build_rc): $(hosted_message "$WORK/cr_$tag.log")" > "$WORK/why"
+    return 1
   fi
   "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
-  [ "$rc" -eq 0 ]
+  [ "$rc" -eq 0 ] && return 0
+  printf '%s\n' "the shipped compiler's build of $tag exited $rc" > "$WORK/why"
+  return 1
+}
+# init_rank_is TAG EXPECTED: 0 when the shipped build of TAG printed EXPECTED (the reason in $WORK/why otherwise).
+init_rank_is() {
+  local got
+  got=$(cat "$WORK/out_cr_$1.txt")
+  [ "$got" = "$2" ] && return 0
+  printf '%s\n' "$1 printed $got from the shipped compiler's build, expected $2" > "$WORK/why"
+  return 1
 }
 # 0 when the pure compiler builds it and the program prints what the shipped build prints; 1 when it is refused or prints
 # otherwise (the reason in $WORK/why).
@@ -422,9 +438,17 @@ init_rank_port() {
 # header_guard_shipped / header_guard_port: the guard entry built with the prelude by the shipped build and by the pure
 # compiler, run from its own directory. 0 when both build and print what the shipped build prints.
 header_guard_shipped() {
+  local build_rc=0 rc=0
   rm -f "$WORK/cr_header_guard$EXE"
-  (cd "$HEADER_FORMS_DIR/src/guard" && IYI_PATH="$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/cr_header_guard$EXE" main.iyi) > "$WORK/cr_header_guard.log" 2>&1 || return 1
-  "$WORK/cr_header_guard$EXE" > "$WORK/out_cr_header_guard.txt" 2> /dev/null
+  (cd "$HEADER_FORMS_DIR/src/guard" && IYI_PATH="$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/cr_header_guard$EXE" main.iyi) > "$WORK/cr_header_guard.log" 2>&1 || build_rc=$?
+  if [ "$build_rc" -ne 0 ]; then
+    printf '%s\n' "header_guard is refused by the shipped compiler (rc=$build_rc): $(hosted_message "$WORK/cr_header_guard.log")" > "$WORK/why"
+    return 1
+  fi
+  "$WORK/cr_header_guard$EXE" > "$WORK/out_cr_header_guard.txt" 2> /dev/null || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  printf '%s\n' "the shipped compiler's build of header_guard exited $rc" > "$WORK/why"
+  return 1
 }
 header_guard_port() {
   local run_rc=0
@@ -452,27 +476,36 @@ check_init_rank_run() {
     && init_rank_port header_crlf "$HEADER_CRLF_DIR" main.iyi \
     && header_guard_port
 }
+# header_guard prints its lines with the host's line ends.
+init_rank_guard_is() {
+  local got
+  got=$(tr -d '\r' < "$WORK/out_cr_header_guard.txt")
+  [ "$got" = "$(printf 'U\nE3')" ] && return 0
+  printf '%s\n' "header_guard printed $(printf '%s' "$got" | tr '\n' ' ') from the shipped compiler's build, expected U E3" > "$WORK/why"
+  return 1
+}
+rm -f "$WORK/why"
 if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
    && init_rank_shipped init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
-   && [ "$(cat "$WORK/out_cr_init_rank.txt")" = eabcZ ] && [ "$(cat "$WORK/out_cr_init_rank_root.txt")" = cebaZ ] \
+   && init_rank_is init_rank eabcZ && init_rank_is init_rank_root cebaZ \
    && init_rank_shipped init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
    && init_rank_shipped init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
-   && [ "$(cat "$WORK/out_cr_init_require.txt")" = eaZ ] \
-   && [ "$(cat "$WORK/out_cr_init_spelling.txt")" = UZYVE ] && [ "$(cat "$WORK/out_cr_init_seed_wrap.txt")" = ZUYVE ] \
+   && init_rank_is init_require eaZ \
+   && init_rank_is init_spelling UZYVE && init_rank_is init_seed_wrap ZUYVE \
    && init_rank_shipped path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
    && init_rank_shipped dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
-   && [ "$(cat "$WORK/out_cr_dot_root.txt")" = YZWE ] \
+   && init_rank_is dot_root YZWE \
    && init_rank_shipped header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
    && init_rank_shipped header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
    && init_rank_shipped header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
-   && [ "$(cat "$WORK/out_cr_path_abs.txt")" = ZUYE ] \
+   && init_rank_is path_abs ZUYE \
    && init_rank_shipped header_bom "$HEADER_FORMS_DIR/src/bom" main.iyi \
    && init_rank_shipped header_crlf "$HEADER_CRLF_DIR" main.iyi \
    && header_guard_shipped \
-   && [ "$(cat "$WORK/out_cr_header_bom.txt")" = BE ] && [ "$(cat "$WORK/out_cr_header_crlf.txt")" = CE ] \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_header_guard.txt")" = "$(printf 'U\nE3')" ] \
-   && [ "$(cat "$WORK/out_cr_header_cwd_up.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_in.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_dots.txt")" = UQE ] \
+   && init_rank_is header_bom BE && init_rank_is header_crlf CE \
+   && init_rank_guard_is \
+   && init_rank_is header_cwd_up UQE && init_rank_is header_cwd_in UQE && init_rank_is header_cwd_dots UQE \
    && check_init_rank_run; then
   echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling, compile_path_abs, compile_init_dot_root, compile_header_cwd: identical stdout ($(cat "$WORK/out_cr_path_abs.txt"), $(cat "$WORK/out_cr_dot_root.txt"), $(cat "$WORK/out_cr_header_cwd_in.txt"), $(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
 else

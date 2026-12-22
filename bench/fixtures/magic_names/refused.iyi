@@ -1,0 +1,5 @@
+# A macro in an imported file reads a file outside its package: both compilers refuse, and the refusal names the site
+# (bench/selfhost_default_values_exercise.sh, "file names").
+import where/refuses::{refuses}
+
+refuses

@@ -1,0 +1,10 @@
+module where/names
+
+import where/inner::{inner_names}
+
+pub def imported_names : Nil
+  puts __FILE__
+  puts __DIR__
+  caller_file
+  inner_names
+end

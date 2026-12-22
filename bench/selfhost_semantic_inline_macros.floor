@@ -50,9 +50,9 @@ src/compiler/compiler.iyi 75
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
-src/compiler/foundation/location.iyi 40
+src/compiler/foundation/location.iyi 42
 src/compiler/foundation/string_pool.iyi 8
-src/compiler/foundation/working_dir.iyi 6
+src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 128
 src/compiler/ir/function.iyi 98
 src/compiler/ir/inst.iyi 222
@@ -93,7 +93,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 127
+src/compiler/loader.iyi 140
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 13
@@ -132,19 +132,21 @@ src/compiler/lower/type_id.iyi 25
 src/compiler/lower/typer.iyi 46
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
-src/compiler/macros/ast.iyi 44
+# file shrank: the file holds 43 declarations and every one agrees; this row was 44 while the file held more
+src/compiler/macros/ast.iyi 43
 src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
-src/compiler/macros/interpreter.iyi 149
-src/compiler/macros/interpreter.iyi@windows 150
+# t17 batch: t16-batch 149; t17-macro-gaps +4 = 153; t17-file-names deleted the pragma text reader = -8: 145, measured 145
+src/compiler/macros/interpreter.iyi 145
+src/compiler/macros/interpreter.iyi@windows 146
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 41 declarations and every one agrees; this row was 42 while the file held more
-src/compiler/macros/methods.iyi 47
+src/compiler/macros/methods.iyi 58
 src/compiler/macros/runner.iyi 82
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
-src/compiler/macros/type_facts.iyi 68
+src/compiler/macros/type_facts.iyi 87
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
@@ -219,13 +221,13 @@ src/compiler/semantic/default_arguments.iyi 18
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
 src/compiler/semantic/inline_macros.iyi 49
-src/compiler/semantic/instance_vars.iyi 133
+src/compiler/semantic/instance_vars.iyi 188
 src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 993
+src/compiler/semantic/main_visitor.iyi 1010
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 82
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -241,16 +243,18 @@ src/compiler/semantic/share_boundary.iyi 22
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 259
-src/compiler/semantic/top_level.iyi 1142
+# t17 batch: 1197 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1196, measured 1196
+src/compiler/semantic/top_level.iyi 1196
 src/compiler/semantic/type_node_host.iyi 19
-src/compiler/semantic/type_nodes.iyi 33
+# file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
+src/compiler/semantic/type_nodes.iyi 32
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1630
-src/compiler/syntax/lexer.iyi 169
-src/compiler/syntax/parser.iyi 383
-src/compiler/syntax/token.iyi 291
+src/compiler/syntax/ast.iyi 1633
+src/compiler/syntax/lexer.iyi 181
+src/compiler/syntax/parser.iyi 385
+src/compiler/syntax/token.iyi 295
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 335
 src/compiler/tools/bind.iyi 133
@@ -279,13 +283,13 @@ src/compiler/types/filters.iyi 14
 src/compiler/types/indirection.iyi 8
 src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 21
-src/compiler/types/lookup.iyi 37
+src/compiler/types/lookup.iyi 40
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 7
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 297
+src/compiler/types/types.iyi 304
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

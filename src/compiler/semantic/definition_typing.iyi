@@ -265,7 +265,7 @@ class DefinitionProbeRunner
   def resolve(scope : ModuleType, written : ASTNode) : Type?
     saved = @program.current_imports
     if location = written.location
-      @program.current_imports = @program.file_imports[location.filename]? || Hash(String, Type).new
+      @program.current_imports = @program.file_imports[location.import_file]? || Hash(String, Type).new
     end
     saved_private = @program.private_paths_unresolved
     @program.private_paths_unresolved = true

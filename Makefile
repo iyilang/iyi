@@ -376,7 +376,13 @@ format: ## Format sources
 # the same reason, `safe.directory` included: inside the build image the
 # checkout is owned by another user and git 2.35+ refuses `ls-files`
 # without it, which would turn this gate into a crash rather than a check.
+# Three fixture sets are left out because their layout is what they test: the
+# formatter deletes a `#<loc:...>` pragma line (magic_names/, the pipeline's
+# run-after-pragma fixture), cannot parse a malformed one (pragma_bad), and
+# drops the blank line a header-form entry starts with (compile_header_forms/).
 	git -c safe.directory='*' ls-files -z --cached --others --exclude-standard '*.cr' '*.iyi' \
+	  ':!:bench/fixtures/magic_names/**' ':!:bench/fixtures/pipeline_macro_run_pragma.iyi' \
+	  ':!:bench/fixtures/compile_header_forms/**' \
 	  | xargs -0 ./bin/crystal tool format$(if $(check), --check)
 
 .PHONY: generate_data

@@ -1,0 +1,22 @@
+# A class variable assigned the value of another's assignment in a def: hosted guesses it as that assignment's value is
+# (the Int32 the value gives), and it is nilable, as a variable only a def assigns is.
+class K
+  @@x = 0
+
+  def self.f
+    @@y = (@@x = 1)
+  end
+
+  def self.x
+    @@x
+  end
+
+  def self.y
+    @@y
+  end
+end
+
+puts K.y.inspect
+K.f
+puts K.y.inspect
+puts K.x

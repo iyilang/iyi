@@ -445,6 +445,9 @@ pub class BlockOwner
   # How deep in branches a type filter narrowed out the block is written: the callee that yields it is typed
   # live, but the block's body stays in its writer's narrowed-out branch.
   getter dead_depth : Int32
+  # How deep in branches the cleanup never walks (a literal condition's dead branch) the block is written: its body
+  # is its writer's code, whatever branch of the callee yields it.
+  property inert_depth : Int32 = 0
   # iyi: the reach owner of the code the block is written in (MainVisitor#reach_owner): the block's reads and calls
   # are that code's, as hosted types a block with the visitor of the def it is written in.
   getter reach_owner : UInt64
@@ -733,20 +736,6 @@ end
 # cannot be typed and goes on, so one unsupported construct costs its own nodes
 # and not the file. A node with no type is never printed as typed, so it never
 # counts as matched.
-# The first cast in a tree that the declarations of `impossible` name (MainVisitor#refuse_impossible_cast_in).
-class ImpossibleCastFinder < Visitor
-  getter found : Cast?
-
-  def initialize(@impossible : Hash(UInt64, String))
-    @found = nil
-  end
-
-  def visit(node : Cast) : Bool
-    @found = node if @found.nil? && @impossible.has_key?(node.object_id)
-    true
-  end
-end
-
 pub class MainVisitor < TypeNodeHost
   # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
   SETTLE_PASSES = 32
@@ -765,6 +754,9 @@ pub class MainVisitor < TypeNodeHost
   property call_arguments : NodeMap(Array(ASTNode))
   # The calls with a double splat among their written arguments, for the text of a no-overload error.
   @double_splat_calls : Set(UInt64) = Set(UInt64).new
+  # The class variable assignments a class body's statements hold where hosted's initializer pass reads them (ClassBodyCvarAssigns).
+  @body_cvar_assigns : Set(UInt64) = Set(UInt64).new
+  @body_cvar_sites : Set(UInt64) = Set(UInt64).new
   # The named arguments a double splat stood for, which hosted's Call#named_args does not hold.
   @double_splat_entries : Set(UInt64) = Set(UInt64).new
   # How many arguments a call wrote when a splat or double splat is among them: hosted's `a_def.match(args)` counts each
@@ -844,6 +836,9 @@ pub class MainVisitor < TypeNodeHost
   # The depth of `if` branches being typed whose condition is a literal that never
   # takes them (the hosted cleanup's dead branch, InertLedger).
   property inert_depth : Int32 = 0
+  # The impossible casts live code has met, by node (refuse_pending_casts).
+  property pending_casts : Hash(UInt64, Cast) = Hash(UInt64, Cast).new
+  property pending_cast_typeof : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   property inert_ledger : InertLedger = InertLedger.new
   # Set while a definition-site probe (definition_typing.iyi) is typed: a top-level statement the top-level pass
   # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
@@ -1879,6 +1874,14 @@ pub class MainVisitor < TypeNodeHost
   # it is visited, retain the expansion and type the site from that tree. An
   # expansion that fails raises there, a statement whose value nobody reads
   # (`{{ foo }}` alone on a line) included, so the port refuses it there too.
+  # A site that is a statement of a class body is read where hosted reads the statement it wrote
+  # (ClassBodyCvarAssigns): its expansion's class variable assignments count as the body's own.
+  def scan_body_expansion(node : ASTNode, expanded : ASTNode) : Nil
+    return nil unless @body_cvar_sites.includes?(node.object_id)
+    expanded.accept(ClassBodyCvarAssigns.new(@body_cvar_assigns, @body_cvar_sites))
+    nil
+  end
+
   def visit(node : MacroIf) : Bool
     if saved = InlineMacroLedger.sites(node).first?
       if reason = saved.reason
@@ -1896,6 +1899,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @expansions[node] = expanded
     end
+    scan_body_expansion(node, expanded)
     expanded.accept(self)
     if et = child_type(expanded)
       set_type(node, et)
@@ -1920,6 +1924,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @expansions[node] = expanded
     end
+    scan_body_expansion(node, expanded)
     expanded.accept(self)
     if et = child_type(expanded)
       set_type(node, et)
@@ -1944,6 +1949,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @expansions[node] = expanded
     end
+    scan_body_expansion(node, expanded)
     expanded.accept(self)
     if et = child_type(expanded)
       set_type(node, et)
@@ -2971,6 +2977,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted expands the call with `macro_scope || @scope || current_type` as `@type` (semantic_visitor.cr:2124):
     # the path's type for `Foo.mac`, else the scope of the call.
     scope_name = def_inline_scope_name
+    call_in_type = scope_name != "<Program>"
     facts = def_inline_facts
     if obj.is_a?(Path)
       scope_name = expansion_scope.macro_scope_name
@@ -2981,7 +2988,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @current_def
       in_derive_def = owner.from_derive
     end
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -3100,12 +3107,20 @@ pub class MainVisitor < TypeNodeHost
       return refuse(node, "can't use instance variables at the top level")
     end
     target_scope = @scope || @current_type
+    # Hosted lookup_instance_var (types.cr:803-815): a class method's scope is a metaclass, which holds none.
+    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?
+      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")
+    end
     target_type = if target_scope.is_a?(MetaclassType)
                     target_scope.as(MetaclassType).instance_type
                   else
                     target_scope
                   end
     target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+    # A def written at the top level has no instance variables of its own (hosted lookup_instance_var: no scope).
+    if target_type.is_a?(SemanticProgram)
+      return refuse(node, "can't use instance variables at the top level")
+    end
     if target_type.is_a?(ModuleType)
       if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
@@ -3406,6 +3421,10 @@ pub class MainVisitor < TypeNodeHost
     target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
     # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
     target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
+    # The class variables of a def written at the top level have no owner (hosted class_var_owner).
+    if target_type.is_a?(SemanticProgram)
+      return refuse(node, "can't use class variables at the top level")
+    end
     if target_type.is_a?(ModuleType)
       if cvar = target_type.as(ModuleType).lookup_class_var?(node.name)
         set_type(node, cvar.type)
@@ -3497,6 +3516,10 @@ pub class MainVisitor < TypeNodeHost
         cvars[owner.object_id] = entries
         owners << owner
       end
+      # Hosted's initializer pass reached this assignment (class_var_initializer_values): a later one of the name replaces
+      # its value as the initializer. An assignment it did not reach is run as written where the body runs it.
+      @program.class_var_initializer_values[value.object_id] = true
+      @program.class_var_last_initializer["#{owner.full_name} #{name}"] = value
       if at = entries.index { |entry| entry[0] == name }
         # Hosted keeps the last value of a name and never types the one it replaces.
         @program.replaced_initializers[entries[at][1].object_id] = value
@@ -3901,6 +3924,9 @@ pub class MainVisitor < TypeNodeHost
                       target_scope
                     end
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can't use instance variables at the top level")
+      end
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
@@ -3967,9 +3993,19 @@ pub class MainVisitor < TypeNodeHost
                     end
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
       target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
+      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can't use class variables at the top level")
+      end
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if cvar = mod_type.lookup_class_var?(cvar_node.name)
+          # Hosted types a class body's class variable values per owner (class_vars_initializer_visitor.cr:60-96): an owner
+          # with no class variable of its own by that name, as an ancestor's is not, cannot infer one from a value no guess
+          # reads (`@@n += 1` in a subclass's body), where hosted reads the statement: not one inside an `if`, a loop, a `case`,
+          # a block or a proc.
+          if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
+            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
+          end
           val_type = assign_autocast(node.value, val_type, cvar.type)
           return false if val_type.nil?
           unless val_type.subtype_of?(cvar.type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
@@ -3982,7 +4018,9 @@ pub class MainVisitor < TypeNodeHost
           if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
             return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
           end
-          cvar = MetaTypeVar.new(cvar_node.name, val_type, node.value)
+          # Only a statement of the body is an initializer: the value of an assignment in a def (`@@a = a`) is read where
+          # the def runs, with its own locals.
+          cvar = MetaTypeVar.new(cvar_node.name, val_type, @current_def.nil? ? node.value : nil)
           replace_class_var(mod_type, cvar_node.name, cvar)
           set_type(cvar_node, val_type)
         end
@@ -4600,6 +4638,8 @@ pub class MainVisitor < TypeNodeHost
         target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
         if target_type.is_a?(ModuleType)
           mod_type = target_type.as(ModuleType)
+          # A declaration with no value takes as its initializer the last value the body assigns the name directly.
+          kept = @program.class_var_last_initializer["#{mod_type.full_name} #{cvar_node.name}"]? if kept.nil?
           replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))
           set_type(cvar_node, decl_type)
         end
@@ -6032,6 +6072,8 @@ pub class MainVisitor < TypeNodeHost
   # A type's body. Its statements read their own file's imports (SPEC.md R-2b), which visit(Expressions) enters for each
   # statement of a list; a body that is one statement is no list, so it enters its file here.
   def accept_type_body(body : ASTNode) : Nil
+    scan = ClassBodyCvarAssigns.new(@body_cvar_assigns, @body_cvar_sites)
+    body.accept(scan)
     if body.is_a?(Expressions) || !@current_def.nil?
       body.accept(self)
       return nil
@@ -6100,7 +6142,7 @@ pub class MainVisitor < TypeNodeHost
 
       cls = t.as(ModuleType)
       cls.class_vars.each_value do |cvar|
-        if cvar.initializer.nil? && !cvar.type.nilable?
+        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}")) && !cvar.type.nilable?
           return refuse(node, "class variable '#{cvar.name}' of #{cls.full_name} is not nilable (it's #{cvar.type.full_name}) so it must have an initializer")
         end
       end
@@ -6120,7 +6162,7 @@ pub class MainVisitor < TypeNodeHost
 
       mod = t.as(ModuleType)
       mod.class_vars.each_value do |cvar|
-        if cvar.initializer.nil? && !cvar.type.nilable?
+        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{mod.full_name} #{cvar.name}")) && !cvar.type.nilable?
           return refuse(node, "class variable '#{cvar.name}' of #{mod.full_name} is not nilable (it's #{cvar.type.full_name}) so it must have an initializer")
         end
       end
@@ -6162,6 +6204,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Yield) : Bool
+    # Hosted main_visitor.cr visit(Yield): a yield outside any typed def (top-level code, a block or a proc literal
+    # written there) has no method to take its block from.
+    if (@literal_def ? @literal_enclosing : @current_def).nil?
+      return refuse(node, "can't use `yield` outside a method")
+    end
     # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal, captured block or defer.
     if reason = @fun_literal_context
       return refuse(node, reason)
@@ -6317,6 +6364,7 @@ pub class MainVisitor < TypeNodeHost
     old_next_types = @next_types
     old_return_types = @return_types
     old_def_node = @current_def
+    old_inert_depth = @inert_depth
     old_in_new = @current_in_new
     old_reach_owner = @reach_owner
     old_jump_proc = @jump_proc
@@ -6353,6 +6401,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       @current_def = owner.def_node
+      @inert_depth = owner.inert_depth
       @return_owner = owner.return_owner
       @current_in_new = owner.in_new
       @reach_owner = owner.reach_owner
@@ -6613,6 +6662,7 @@ pub class MainVisitor < TypeNodeHost
     @next_types = old_next_types
     @return_types = old_return_types
     @current_def = old_def_node
+    @inert_depth = old_inert_depth
     @current_in_new = old_in_new
     @reach_owner = old_reach_owner
     @jump_proc = old_jump_proc
@@ -6676,7 +6726,7 @@ pub class MainVisitor < TypeNodeHost
   def block_input_type(path : Path, scope : ModuleType) : Type?
     saved = @program.current_imports
     if location = path.location
-      imports = @program.file_imports[location.filename]? || @program.file_imports[normalize_path(location.filename)]?
+      imports = @program.file_imports[location.import_file]? || @program.file_imports[normalize_path(location.import_file)]?
       @program.current_imports = imports || Hash(String, Type).new
     end
     found = @program.lookup_type_path_any?(path, scope)
@@ -6719,7 +6769,6 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       type_block_inputs(blk, inputs)
-      refuse_impossible_cast_in(blk)
       return nil
     end
     named = @program.remove_alias(lookup_def_return(restriction, rec_type, target_def))
@@ -6730,24 +6779,11 @@ pub class MainVisitor < TypeNodeHost
     proc_type = named.as(ProcInstanceType)
     proc_type.arg_types.each { |input| inputs << input }
     type_block_inputs(blk, inputs)
-    refuse_impossible_cast_in(blk)
     if bt = type_of?(blk)
       output = proc_type.return_type
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{output.full_name}, not #{bt.full_name}")
       end
-    end
-    nil
-  end
-
-  # Hosted's cleanup refuses an impossible cast in a block no yield runs as in any other code (`foo { |a| a.as(String) }`
-  # over `Int32`); no lowering reaches that block, so the cast it typed is looked up here.
-  def refuse_impossible_cast_in(blk : Block) : Nil
-    return nil if @program.impossible_casts.empty?
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)
-    blk.body.accept(finder)
-    if found = finder.found
-      refuse(found.as(ASTNode), @program.impossible_casts[found.as(ASTNode).object_id])
     end
     nil
   end
@@ -8727,7 +8763,7 @@ pub class MainVisitor < TypeNodeHost
   # is computed only when the raw one misses (normalize_path allocates).
   def enter_file_scope(node : ASTNode, required : Bool = false) : Nil
     if loc = node.location
-      raw = loc.filename
+      raw = loc.import_file
       imports = @program.file_imports[raw]?
       defs = @program.file_import_defs[raw]?
       if imports.nil? || defs.nil?
@@ -9607,6 +9643,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.literal_def = @literal_def
         writer_owner.literal_enclosing = @literal_enclosing
         writer_owner.with_scope = old_with_scope
+        writer_owner.inert_depth = @inert_depth
         @block_owners[blk] = writer_owner
       end
     end
@@ -13627,6 +13664,8 @@ pub class MainVisitor < TypeNodeHost
     inner.block_nests = @block_nests
     inner.splat_expansions = @splat_expansions
     inner.inert_ledger = @inert_ledger
+    inner.pending_casts = @pending_casts
+    inner.pending_cast_typeof = @pending_cast_typeof
     inner.inert_depth = @inert_depth
     inner.refusals = @refusals
     inner.refusal_stream = @refusal_stream
@@ -13646,7 +13685,102 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Cast) : Bool
-    visit_cast(self, node)
+    result = visit_cast(self, node)
+    refuse_impossible_cast(node)
+    result
+  end
+
+  # Hosted cleanup_transformer.cr transform(Cast) (2597-2635): a cast to a pointer needs a pointer or a reference-like
+  # object, a cast of a pointer a pointer or reference-like target, and any other needs a type the object's filtered by
+  # the target to leave. The cleanup walks the code live code reaches, so a cast in a block the callee never invokes (a
+  # `&block : Int32 -> Int32` the body does not read) is refused as one in a body that runs.
+  def refuse_impossible_cast(node : Cast) : Nil
+    message = impossible_cast_message(node, @typeof_nest > 0)
+    message = nil if message && loop_assigned_object?(node)
+    if message.nil?
+      @pending_casts.delete(node.object_id)
+      @pending_cast_typeof.delete(node.object_id)
+      return nil
+    end
+    # A block typed again with what an earlier pass wrote (a variable a loop widens) meets the cast with the type before
+    # the widening: live code settles on the last typing, so the cast is judged once the program is typed.
+    live = @dead_depth == 0 && @inert_depth == 0 && @speculation.depth == 0
+    if live && (cd = @current_def)
+      live = !@inert_ledger.inert.includes?(cd.object_id)
+    end
+    if live
+      @pending_casts[node.object_id] = node
+      if @typeof_nest > 0
+        @pending_cast_typeof[node.object_id] = true
+      else
+        @pending_cast_typeof.delete(node.object_id)
+      end
+    else
+      cleanup_refuse(node, message.as(String))
+    end
+    nil
+  end
+
+  # A local a def assigns, read in a block or a loop, is typed here with what the pass gave it before the assignments
+  # after the read (`previous = nil` ahead of `each { previous.as(Int32) if started; previous = e }`), where hosted types
+  # the read with the union the loop carries: a cast of such a local is not judged. A parameter, which no statement
+  # assigns, has its type from the start.
+  def loop_assigned_object?(node : Cast) : Bool
+    exp = node.obj
+    return false unless exp.is_a?(Var)
+    return false unless @jump_block || !@jump_whiles.empty? || @block_may_repeat
+    name = exp.as(Var).name
+    scan = AssignedLocalScan.new(name)
+    if (blk = @jump_block) && blk.args.any? { |arg| arg.name == name }
+      blk.body.accept(scan)
+      return scan.found
+    end
+    definition = @current_def
+    return true if definition.nil?
+    definition.body.accept(scan)
+    scan.found
+  end
+
+  # The casts live code leaves impossible with the types it ended with, refused as the cleanup does once the typing is
+  # done and the reads of a closured variable are typed with the union of its assignments (Compiler#compile_once).
+  def refuse_pending_casts : Nil
+    pending = @pending_casts.values
+    in_typeof = Hash(UInt64, Bool).new
+    @pending_cast_typeof.each { |id, flag| in_typeof[id] = flag }
+    @pending_casts.clear
+    @pending_cast_typeof.clear
+    pending.each do |node|
+      if message = impossible_cast_message(node, in_typeof.has_key?(node.object_id))
+        refuse(node, message)
+      end
+    end
+    nil
+  end
+
+  # The sentence of the cast's refusal (hosted cleanup_transformer.cr transform(Cast)), nil when the cast is possible.
+  def impossible_cast_message(node : Cast, in_typeof : Bool) : String?
+    object_type = type_of?(node.obj)
+    return nil if object_type.nil?
+    to_type = type_of?(node.to)
+    return nil if to_type.nil?
+    return nil if TypeQueries.no_return?(object_type.as(Type))
+    object = object_type.as(Type)
+    target = to_type.as(Type)
+    possible = if TypeQueries.pointer?(target)
+                 TypeQueries.pointer?(object) || TypeQueries.reference_like?(object)
+               elsif TypeQueries.pointer?(object)
+                 TypeQueries.reference_like?(target)
+               else
+                 !type_node_system(@program).filter_by(object, target).nil?
+               end
+    return nil if possible
+    # Hosted runs the unsafe check before the cleanup: a pointer cast in a file that is not marked `@[Unsafe]` is refused
+    # there, with its own sentence (UnsafeCheck, after the bodies are typed). It does not walk a `typeof`'s expressions.
+    if (TypeQueries.pointer?(target) || TypeQueries.pointer?(object)) && !in_typeof
+      written = node.location
+      return nil if written.nil? || !@program.unsafe_files.has_key?(written.as(Location).filename)
+    end
+    "can't cast #{object.full_name} to #{target.full_name}"
   end
 
   def visit(node : NilableCast) : Bool
@@ -14145,6 +14279,29 @@ end
 # (`found`: an assignment, a multiple or operator assignment, a declaration with a value, a macro expansion) and whether
 # it can leave the flow (`exits`: a return, break, next, raise, exit or abort). A nested def, proc literal or type is
 # another scope, and is not entered.
+class ClassBodyCvarAssigns < Visitor
+  def initialize(@found : Set(UInt64), @sites : Set(UInt64))
+  end
+
+  # Hosted ClassVarsInitializerVisitor#visit_any (class_vars_initializer_visitor.cr:137-148): it reads a class variable
+  # assignment through a body's statements, a call (its arguments), a begin, a visibility modifier and a macro; not through
+  # an `if`, `unless`, `case`, loop, `&&`, `||`, a block or a proc. A nested type or def is a scope of its own.
+  def visit_any(node : ASTNode) : Bool
+    return node.as(Assign).target.is_a?(ClassVar) if node.is_a?(Assign)
+    if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      @sites.add(node.object_id)
+      return false
+    end
+    return false if node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(EnumDef) || node.is_a?(Def) || node.is_a?(Macro)
+    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)
+  end
+
+  def visit(node : Assign) : Bool
+    @found.add(node.object_id)
+    false
+  end
+end
+
 class IvarAssignScan < Visitor
   getter found : Bool
   getter exits : Bool
@@ -14449,5 +14606,30 @@ class ClosuredHintScan < Visitor
       end
     end
     true
+  end
+end
+
+# Whether a tree assigns the local `name` (an assignment, a multiple assignment, an operator assignment).
+class AssignedLocalScan < Visitor
+  getter found : Bool = false
+
+  def initialize(@name : String)
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    @found = true if target.is_a?(Var) && target.as(Var).name == @name
+    true
+  end
+
+  def visit(node : MultiAssign) : Bool
+    node.targets.each do |target|
+      @found = true if target.is_a?(Var) && target.as(Var).name == @name
+    end
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
   end
 end

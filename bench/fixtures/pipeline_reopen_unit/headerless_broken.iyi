@@ -1,0 +1,6 @@
+# Hosted keeps the imports of every file with no `module` header in the program's own scope: `Base` is imported here,
+# so `class Base::Extra` written in the required file (which imports nothing) reopens it, and is refused.
+import app/base::{Base}
+require "./declares_under.iyi"
+
+puts 1

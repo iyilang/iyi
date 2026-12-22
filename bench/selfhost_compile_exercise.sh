@@ -663,6 +663,10 @@ enum_import_port() {
 proc_alias_port() {
   prelude_port proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi
 }
+# A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
+abstract_leaf_port() {
+  prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
+}
 # A global path (`::Base`) reads the names the files without a module header import; a file with a header reaches one of them
 # only by importing it itself, and a macro's path meets no such wall.
 global_path_port() {
@@ -731,6 +735,15 @@ if prelude_shipped proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi
   echo "  compile_proc_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_alias.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: an alias in a proc literal's types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
+   && abstract_leaf_port; then
+  echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a call on an abstract leaf diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2480,6 +2493,22 @@ mutate_compiler_source "a proc literal's return type is the alias written" \
   '      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))' \
   '      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))' \
   -- check_port_fn proc_alias_port
+# A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
+mutate_compiler_source "a call on an abstract leaf is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless TypeQueries.abstract_leaf?(rec_type)' \
+  '    return false' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "an untyped call on an abstract leaf is a node with no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return nil if reason == LEAF_CALL_REASON' \
+  '        raise(reason) if reason == LEAF_CALL_REASON' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a generic class nothing instantiates is no leaf" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return instances.all? { |instance| abstract_leaf?(instance) }' \
+  '      return false' \
+  -- check_port_fn abstract_leaf_port
 mutate_compiler_source "a global path is not looked up in the program's ancestors" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if found = lookup_path_item_in_parents(self, name)' \

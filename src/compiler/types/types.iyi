@@ -1582,6 +1582,24 @@ pub class TypeQueries
     subclasses(type).size == 0
   end
 
+  # Hosted types.cr:129-141 abstract_leaf?: the type is abstract and no concrete class descends from it. That holds for
+  # an abstract type whose subclasses are all abstract leaves, and for a generic class with no instance (a generic class
+  # is a leaf when it has none, whether abstract or not) or whose instances are all leaves.
+  def self.abstract_leaf?(type : Type) : Bool
+    base = type.devirtualize
+    if base.is_a?(GenericClassType)
+      generic = base.as(GenericClassType)
+      instances = generic.instantiated_types
+      return true if generic.abstract? && instances.empty?
+      return instances.all? { |instance| abstract_leaf?(instance) }
+    end
+    if base.is_a?(ClassType) || base.is_a?(GenericClassInstanceType)
+      return false unless base.abstract?
+      return subclasses(base).all? { |sub| abstract_leaf?(sub) }
+    end
+    false
+  end
+
   # Hosted instance_type: the type a metaclass describes. Any other type is its own.
   def self.instance_type(type : Type) : Type
     if type.is_a?(VirtualMetaclassType)

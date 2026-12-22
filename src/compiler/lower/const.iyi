@@ -28,7 +28,7 @@ import compiler/lower/typer::{passed_by_value?}
 import compiler/types/types::{NamedTupleInstanceType, TupleInstanceType}
 import compiler/types/types::{IntegerType}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
-import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type}
+import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type, symbol_enum_target}
 
 # The type of self in the function being lowered, or the program at the top level:
 # class_var_scope uses this when no class body is open. Constants use path_const.
@@ -164,6 +164,18 @@ end
 # The same value as an IR constant of `typ`, without looking the node up. A class variable declared in a required
 # file is recorded by the declarations pass and its initialiser node is never body-typed, so `type_of?` is nil there;
 # the declaration's type is `typ` (hosted `llvm_type(class_var.type)` of a simple literal).
+# The member of *target*'s enum a symbol literal names, as the value of its base type (hosted downcast_distinct(EnumType,
+# SymbolType), cast.cr:523: the member's value is visited). Nil when *node* is no symbol literal or *target* no enum with
+# that member.
+pub def symbol_enum_member_value(low : Lowerer, node : ASTNode, target : Type) : Value?
+  enum_type = symbol_enum_target(node, target)
+  return nil if enum_type.nil?
+  member = enum_type.as(EnumType).find_member(node.as(SymbolLiteral).value).as(Compiler::Semantic::TopLevel::Const)
+  value = literal_value(low, member)
+  pending_visit_node("a symbol autocast to the member #{member.name} of #{enum_type.as(EnumType).full_name}, whose value is not folded (hosted cast.cr downcast_distinct)") if value.nil?
+  value
+end
+
 pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : IrType? = nil) : Value?
   if value.is_a?(BoolLiteral)
     if value.as(BoolLiteral).value
@@ -251,6 +263,21 @@ pub def operator_name?(name : String) : Bool
   false
 end
 
+# Whether a constant's path value leads to a type: straight (`K = N::K`) or through other constants that are paths
+# (`C = B` with `B = A`). One that reaches a value is the hosted MathInterpreter's to inline, or not.
+def path_chain_ends_in_type?(low : Lowerer, path : Path) : Bool
+  seen = [] of UInt64
+  current = path
+  while target = path_const(low, current)
+    return false if seen.includes?(target.object_id)
+    seen << target.object_id
+    value = target.value
+    return false unless value.is_a?(Path)
+    current = value.as(Path)
+  end
+  true
+end
+
 # Refuses a value the hosted code may turn into a compile-time value. An integer or enum operator constant the fold
 # above did not settle is initialised at run time, as hosted `compile_time_value` (const.cr:220) leaves it, unless the
 # port's fold refused a form it has not ported. A primitive operator on constants is folded by LLVM's builder into the
@@ -258,7 +285,9 @@ end
 # that calls an ordinary def is a call, which neither folds: the hosted constant is initialised at run time, as here.
 pub def check_not_compile_time(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : Nil
   value = const.value
-  if value.is_a?(Path)
+  # A path to a type (`K = N::K`) is no compile-time value (the MathInterpreter reads a constant's literal): the constant is
+  # the type's id, initialised as any other.
+  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path))
     refuse_port("lower: constant #{const.full_name} is a path to another constant: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
   end
   if value.is_a?(Call)

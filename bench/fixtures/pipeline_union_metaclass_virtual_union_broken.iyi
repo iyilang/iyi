@@ -1,0 +1,15 @@
+# Broken: the same store of a union that holds such a metaclass: the whole union is the argument no overload takes.
+class Foo
+end
+
+class Bar < Foo
+end
+
+def pick(n : Int32)
+  n > 0 ? Foo.new : nil
+end
+
+u = pick(1)
+t = typeof(u)
+x = 1 > 0 ? t : 1
+puts [x].size

@@ -18,7 +18,7 @@ pub class TypeInstances
   end
 
   def instantiate_generic(generic_type : GenericClassType, type_args : Array(Type)) : GenericClassInstanceType
-    key = "#{generic_type.full_name}(#{type_args.map(&.full_name).join(", ")})"
+    key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
     if cached = @generic_cache[key]?
       return cached.as(GenericClassInstanceType)
     end
@@ -69,7 +69,7 @@ pub class TypeInstances
   end
 
   def instantiate_generic_module(generic_type : GenericModuleType, type_args : Array(Type)) : GenericModuleInstanceType
-    key = "#{generic_type.full_name}(#{type_args.map(&.full_name).join(", ")})"
+    key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
     if cached = @generic_cache[key]?
       return cached.as(GenericModuleInstanceType)
     end
@@ -114,7 +114,7 @@ pub class TypeInstances
   end
 
   def instantiate_generic_trait(generic_type : GenericTraitType, type_args : Array(Type)) : GenericTraitInstanceType
-    key = "#{generic_type.full_name}(#{type_args.map(&.full_name).join(", ")})"
+    key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
     if cached = @generic_cache[key]?
       return cached.as(GenericTraitInstanceType)
     end

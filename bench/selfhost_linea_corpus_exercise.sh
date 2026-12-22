@@ -62,11 +62,11 @@ floor_of() {
     parser:std)            echo 120 ;;
     parser:self)           echo 65 ;;
     parser:fixtures)       echo 15 ;;
-    declarations:samples)  echo 7 ;;
-    declarations:prelude)  echo 12 ;;
-    declarations:std)      echo 11 ;;
-    declarations:self)     echo 2 ;;
-    declarations:fixtures) echo 12 ;;
+    declarations:samples)  echo 24 ;;
+    declarations:prelude)  echo 16 ;;
+    declarations:std)      echo 95 ;;
+    declarations:self)     echo 157 ;;
+    declarations:fixtures) echo 14 ;;
     *)                     echo 0 ;;
   esac
 }

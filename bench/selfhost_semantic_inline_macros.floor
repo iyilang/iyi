@@ -245,7 +245,7 @@ src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 259
 # t17 batch: 1197 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1196, measured 1196; t18-prv: +3 (symbol enum autocast, module-typed variables, bare generic traits) = 1199 (t18-batch merge: RAISE re-measures)
-src/compiler/semantic/top_level.iyi 1231
+src/compiler/semantic/top_level.iyi 1235
 src/compiler/semantic/type_node_host.iyi 19
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
 src/compiler/semantic/type_nodes.iyi 32

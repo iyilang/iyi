@@ -1,0 +1,88 @@
+# A module in a union is looked up over its includers as a module receiver alone is (hosted lookup_matches_in of a module):
+# `p`, `inspect`, `to_s` and `==` on a variable of `Mo?` or `Mo | Int32`, and a module nothing includes has no arm.
+module Mo
+  def hi
+    "hi"
+  end
+end
+
+class A
+  include Mo
+
+  def to_s(io)
+    io << "A!"
+  end
+end
+
+class B
+  include Mo
+end
+
+module Lonely
+end
+
+class Holder
+  @m : Mo?
+  @n : Lonely?
+  @both : Mo | Int32
+
+  def initialize
+    @both = 3
+  end
+
+  def m
+    @m
+  end
+
+  def n
+    @n
+  end
+
+  def both
+    @both
+  end
+
+  def set(x : Mo)
+    @m = x
+  end
+
+  def mix(x : Mo)
+    @both = x
+  end
+end
+
+h = Holder.new
+puts h.m.inspect
+puts h.m.nil?
+puts h.n.inspect
+puts h.n.to_s.size
+puts h.both.inspect
+h.set(A.new)
+puts h.m.to_s
+puts h.m == h.m
+puts h.m.hash == h.m.hash
+h.set(B.new)
+puts h.m.nil?
+puts h.m.class.to_s
+h.mix(A.new)
+puts h.both.to_s
+puts h.both.class.to_s
+
+module Gm(T)
+end
+
+class GHolder
+  @g : Gm(Int32)?
+  @@c : Gm(Int32)?
+
+  def g
+    @g
+  end
+
+  def self.c
+    @@c
+  end
+end
+
+puts GHolder.new.g.inspect
+puts GHolder.c.inspect

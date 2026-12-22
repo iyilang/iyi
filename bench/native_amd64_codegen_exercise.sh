@@ -1358,8 +1358,8 @@ prove_mutation "pin: a parameter is pinned to a register an asm input is staged 
   '    pool << r # pin-skips-named-register' \
   check_asm_rt_pin
 prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" src/compiler/native/regalloc_linear.iyi \
-  '        live << @live_out[b][w]' \
-  '        live << 0_u64' \
+  '      live = @live_out[b].dup' \
+  '      live = bit_row(@vcount)' \
   check_hazards
 prove_mutation "rounding: the result does not take the argument's sign, so -0.5 truncates to +0" "$ISEL" \
   '    signed_bits = tied(XOp::Or, move_bits_to_gp(r, bits), tied(XOp::And, xbits, const_gpr(sign))) # round-keeps-sign' \

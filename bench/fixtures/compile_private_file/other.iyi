@@ -1,0 +1,15 @@
+private class OP
+  def v : Int32
+    1
+  end
+end
+
+private OQ = 5
+
+class OK
+  def v : Int32
+    2
+  end
+end
+
+OKC = 3

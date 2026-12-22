@@ -1,6 +1,6 @@
 module compiler/semantic/method_lookup
 
-import compiler/syntax/ast::{ASTNode, Def, Nop, NumberLiteral}
+import compiler/syntax/ast::{ASTNode, Def, Nop, NumberLiteral, SymbolLiteral}
 import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NonGenericModuleType, TraitType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, VirtualType}
 import compiler/types/type_system::{TypeSystem}
@@ -101,8 +101,35 @@ pub class MethodLookup
     return false if module_metaclass?(type)
     instance = instance_module(type)
     return true if instance.nil?
+    # Hosted new.cr sets lookup_new_in_ancestors? only on a class that is not generic and has no generic class instance
+    # among its ancestors: the others own the `new`s their initializers make (define_default_new_single), and a `new` of
+    # another arity is no reason to look further up.
+    return false if instance.is_a?(GenericClassType) || generic_class_instance_ancestor?(instance.as(ModuleType).parents)
     init = instance.as(ModuleType).defs["initialize"]?
     init.nil?
+  end
+
+  # Whether a generic class instance is among the ancestors (hosted `type.ancestors.any?(GenericClassInstanceType)`,
+  # new.cr:71): `< Base(Int32)`, directly or through a superclass. Before a type system is installed the program
+  # holds such a superclass as the generic class itself (lookup_generic_superclass), which is never a parent
+  # otherwise. An included `Mod(T)` is a module instance and does not count.
+  def self.generic_class_instance_ancestor?(parents : Array(Type)) : Bool
+    generic_class_instance_ancestor?(parents, Set(UInt64).new)
+  end
+
+  # As ancestry_news: a type already searched on this walk is not searched again.
+  private def self.generic_class_instance_ancestor?(parents : Array(Type), seen : Set(UInt64)) : Bool
+    parents.each do |parent|
+      return true if parent.is_a?(GenericClassInstanceType) || parent.is_a?(GenericClassType)
+      next if seen.includes?(parent.object_id)
+      seen.add(parent.object_id)
+      if parent.is_a?(ModuleType)
+        return true if generic_class_instance_ancestor?(parent.as(ModuleType).parents, seen)
+      elsif parent.is_a?(GenericInstanceType)
+        return true if generic_class_instance_ancestor?(parent.as(GenericInstanceType).parents, seen)
+      end
+    end
+    false
   end
 
   # The defs of *name* declared on *type* itself, in the hosted order. For `new`
@@ -228,7 +255,7 @@ pub class MethodLookup
     found.each do |m|
       matches_array << m
     end
-    Matches.new(matches_array, CallCover.all?(signature, matches_array))
+    Matches.new(matches_array, CallCover.all?(signature, matches_array, ts.program.cover_epoch))
   end
 
   # During autocast, find a candidate whose declared restrictions are each a
@@ -466,6 +493,9 @@ pub class MethodLookup
     while i < nodes.size
       if nodes[i].is_a?(NumberLiteral)
         value = nodes[i].as(NumberLiteral).value
+        break
+      elsif nodes[i].is_a?(SymbolLiteral)
+        value = nodes[i].to_s
         break
       end
       i += 1

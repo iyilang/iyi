@@ -1,0 +1,9 @@
+# Broken: a generic class's instance metaclass, when the generic has a subclass (so the instance has a virtual type of its
+# own), is no more storable: hosted's variable holds `GB(Int32)+.class`, which `GB(Int32).class` does not restrict to.
+class GB(T)
+end
+
+class GS < GB(Int32)
+end
+
+puts [GB(Int32), 1].size

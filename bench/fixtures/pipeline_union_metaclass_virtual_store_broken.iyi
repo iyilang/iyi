@@ -1,0 +1,16 @@
+# Broken: a union's metaclass over a class that has subclasses cannot be stored into an array. Hosted keeps the metaclass in
+# the array's type as its virtual one, which GenericClassInstanceMetaclassType#restrict(Type) does not take, so the
+# store reads "expected (Foo | Nil).class, not (Foo | Nil).class".
+class Foo
+end
+
+class Bar < Foo
+end
+
+def pick(n : Int32)
+  n > 0 ? Foo.new : nil
+end
+
+u = pick(1)
+t = typeof(u)
+puts [t, 1, t].size

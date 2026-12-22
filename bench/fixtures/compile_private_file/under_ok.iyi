@@ -1,0 +1,10 @@
+import other
+
+# `OP` is private to other.iyi: declaring under it makes this file's own `OP` (hosted has two, and reads this one here).
+class OP::Z
+  def v : Int32
+    4
+  end
+end
+
+puts OP::Z.new.v

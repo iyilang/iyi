@@ -530,9 +530,13 @@ prove_mutation "the command driver's search roots are named by their cleaned tex
   '          written << normalized' \
   '          written << cleaned' \
   -- names_stage1_check || names_status=1
+# (Both asks of the made-absolute path change: on a Mac the second, the volume's answer for another spelling of the same
+# file, finds the root the first one lost, so changing the first alone is caught on Linux and Windows and not on darwin.)
 prove_mutation "a relative entry with a module header is rooted nowhere" "$REPO/src/compiler/loader.iyi" \
-  '      unless IyiPath.header_suffix?(expanded, suffix)' \
-  '      unless IyiPath.header_suffix?(expanded, suffix + "x")' \
+  '      unless IyiPath.header_suffix?(expanded, suffix)
+        return nil unless IyiPath.header_spelling_same_file?(expanded, suffix)' \
+  '      unless IyiPath.header_suffix?(expanded, suffix + "x")
+        return nil unless IyiPath.header_spelling_same_file?(expanded, suffix + "x")' \
   -- names_mutant_check || names_status=1
 prove_mutation "a statement's __FILE__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
   'file = @host_paths && !loc.pragma_file ? HostNames.of(loc.filename) : loc.filename' \

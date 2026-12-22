@@ -496,9 +496,10 @@ check_accepted_options() {
   # bytes. A tier's hello runs as the plain one does and is not the plain one, on every host stage one builds for.
   local tier
   local -a tier_flags
-  mkdir -p "$WORK/tier/plain" "$WORK/tier/release" "$WORK/tier/o3" || return 1
-  for tier in plain release o3; do
+  mkdir -p "$WORK/tier/plain" "$WORK/tier/o0" "$WORK/tier/release" "$WORK/tier/o3" || return 1
+  for tier in plain o0 release o3; do
     tier_flags=()
+    [ "$tier" = o0 ] && tier_flags=(-O 0)
     [ "$tier" = release ] && tier_flags=(--release)
     [ "$tier" = o3 ] && tier_flags=(-O 3)
     invoke_stage1 build -o "$WORK/tier/$tier/hello$EXE" ${tier_flags[@]+"${tier_flags[@]}"} ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
@@ -510,6 +511,9 @@ check_accepted_options() {
   done
   if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/release/hello$EXE"; then
     echo "  FAIL: --release built the plain hello"; return 1
+  fi
+  if cmp -s "$WORK/tier/o0/hello$EXE" "$WORK/tier/release/hello$EXE"; then
+    echo "  FAIL: --release built the -O 0 hello"; return 1
   fi
   if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/o3/hello$EXE"; then
     echo "  FAIL: -O 3 built the plain hello"; return 1
@@ -1205,13 +1209,13 @@ check_run_regresses() {
   return 0
 }
 
-# A stage one that gives --release no tier builds the plain hello for it.
+# A stage one that gives --release no tier builds the -O 0 hello for it.
 check_tier_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
   mkdir -p "$WORK/mut-tier/plain" "$WORK/mut-tier/release" || return 2
   rm -f "$WORK/mut-tier/plain/hello$EXE" "$WORK/mut-tier/release/hello$EXE"
-  invoke_stage1 build -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
+  invoke_stage1 build -O 0 -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/plain/hello$EXE" ] || return 2
   invoke_stage1 build --release -o "$WORK/mut-tier/release/hello$EXE" "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/release/hello$EXE" ] || return 2

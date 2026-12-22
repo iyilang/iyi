@@ -13,8 +13,8 @@ prints `X: fail: <message>` and `reached: <last pass>` and writes no output.
 
 The `opt` phase runs the optimizer tier the build names (`tier_passes` in `compiler/ir/opt/pipeline.iyi`), then
 verifies the module again. `--release` and `-O3` name the release tier, and `--release` also sets the `release`
-compile-time flag, as the hosted compiler's does and as `-O3` alone does not. With no `-O` flag, and with `-O0`, no
-pass runs: there is no `opt` phase in the trace and the build writes the bytes it wrote before the tiers were wired.
+compile-time flag, as the hosted compiler's does and as `-O3` alone does not. With no `-O` flag the default tier
+runs; `-O0` disables the optimizer and omits the `opt` phase.
 `-O1`, `-O2`, `-Os` and `-Oz` are refused by name, and so are `--release` and `-O3` on an IR input, which runs no
 pass. The command (`iyi build`) takes `--release`, `-O 3` and `-O 0` the same
 way. `IYI_VERIFY_PASSES=1` also verifies each function a pass changed, after that pass; the module is verified after

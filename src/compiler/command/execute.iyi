@@ -122,8 +122,8 @@ pub class CommandExecutor
     return "--ll requires LLVM output, which the native compiler does not produce" if opts.dump_ll
     return "--x86-asm-syntax intel requires x86 assembly, which the native compiler does not produce" if opts.x86_asm_syntax == "intel"
     return "--debug is not in the self-hosted compiler yet" if opts.debug == "all"
-    # No -O flag and -O 0 run no optimizer pass; --release and -O 3 select the release tier, and --release alone
-    # also sets the `release` compile-time flag (`compile`).
+    # No -O flag selects the default tier; -O 0 disables it. --release and -O 3 select the release tier, and
+    # --release alone also sets the `release` compile-time flag (`compile`).
     unless opts.optimization_mode == "0" || opts.optimization_mode == "3"
       return "-O #{opts.optimization_mode} is not in the self-hosted compiler yet"
     end
@@ -217,6 +217,7 @@ pub class CommandExecutor
     loader = Loader.new(IyiPath.new(nil, origin, config_path))
     loader.load_prelude = opts.prelude == "iyi/prelude"
     config = CompilerConfig.new(output, host_target)
+    config.opt_tier = OptTier::None if opts.optimization_explicit && opts.optimization_mode == "0"
     config.opt_tier = OptTier::Release if opts.optimization_mode == "3"
     # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
     config.release = opts.optimization_mode == "3" && opts.single_module

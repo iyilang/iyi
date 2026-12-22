@@ -1670,13 +1670,15 @@ prove_mutation "a block given to a def that takes none never names the def's _by
 # including types, and hosted looks it up again only when GB gets a new instance. GD(Int32) (`GD(T) < GB(T)`) made
 # after the call was typed, under the GB(Int32) that K (`K < GB(Int32)`) made before, gets no arm there:
 # pipeline_virtual_late_generic_twice (late) and pipeline_virtual_generic_pick (pick) print nothing for it (`no`,
-# `no k`), and pipeline_virtual_generic_module_narrow sends it to the arm on GB(Int32)+ (`no k gb`; NEEDS.md). With
-# (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
-# `no k oth oth2`). The port refuses all four by name rather than print `gd`. The first mutation drops the refusal,
-# and all four build; the second lets a call observing a non-generic class see every later instance, and the
-# union one builds.
+# `no k`). With (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
+# `no k oth oth2`). Hosted's output for those three differs between its default and its --release build (the dispatch ends
+# in an unreachable: `no` / `no k` against `no k` / `no k k`), so it is not defined, and the port refuses all three by name
+# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose value the call narrows by a module GB includes, has
+# an arm on GB(Int32)+ for the missed type, which hosted runs for it (`no k gb`): the port keeps that arm and runs it as
+# hosted does (below). The first mutation drops the refusal, and all three build; the second lets a call observing a
+# non-generic class see every later instance, and the union one builds.
 GENERIC_MISSED_REFUSAL="is made after the call was typed and after the generic class hosted's lookup observes got its last instance"
-GENERIC_MISSED_FIXTURES="pipeline_virtual_late_generic_twice pipeline_virtual_generic_pick pipeline_virtual_generic_module_narrow pipeline_virtual_generic_union_virtual"
+GENERIC_MISSED_FIXTURES="pipeline_virtual_late_generic_twice pipeline_virtual_generic_pick pipeline_virtual_generic_union_virtual"
 generic_missed_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/generic_missed_tool" || return 2
   local fixture rc built=0
@@ -1686,15 +1688,15 @@ generic_missed_mutation_check() {
     [ "$rc" -eq 2 ] && return 2
     [ "$rc" -eq 1 ] && built=$((built + 1))
   done
-  if [ "$built" -eq 4 ]; then
+  if [ "$built" -eq 3 ]; then
     echo "decisive: no generic-notice fixture is refused"
     return 1
   fi
-  echo "  the mutant still refuses $((4 - built)) of the generic-notice fixtures"
+  echo "  the mutant still refuses $((3 - built)) of the generic-notice fixtures"
   return 0
 }
 generic_missed_ok=1
-for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_module_narrow|no\nk\ngb' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
+for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
   fixture=${pair%%|*} hosted_out=${pair#*|}
   "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
   # Hosted's dispatch has no arm for the missed value (GD(Int32)): on Linux it falls through and prints the
@@ -1726,14 +1728,38 @@ done
 if [ "$generic_missed_ok" -eq 1 ]; then
   prove_mutation "a call on a generic class runs with a type hosted's lookup never saw" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' \
-    '    if false && notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' -- \
+    '      unless missed.empty?
+        known = @call_dispatch_targets[node]? || [] of DispatchTarget' \
+    '      unless true
+        known = @call_dispatch_targets[node]? || [] of DispatchTarget' -- \
     generic_missed_mutation_check || status=1
   prove_mutation "a call observing a non-generic class sees a generic instance made outside it" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    seen_at = typed_at' \
     '    seen_at = typed_at; return nil unless notifier.is_a?(GenericClassType)' -- \
     refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
+fi
+# A made-after type that an arm of the call on a virtual owner covers (a value narrowed by a module GB includes: the arm on
+# GB(Int32)+) is dispatched to that arm by hosted, which prints `gb` for GD(Int32). The call keeps its targets (the lowering's
+# cover check leaves it as typed) and the arms of the types hosted's lookup saw.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_virtual_generic_module_narrow; then
+    echo "  pipeline_virtual_generic_module_narrow runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_virtual_generic_module_narrow.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_virtual_generic_module_narrow does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a type made after a call is refused though an arm on a virtual owner covers it" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          covered = known.any? { |target| target.receiver.is_a?(VirtualType) && type.implements?(target.receiver.as(VirtualType).base_type) }' \
+    '          covered = false' -- \
+    closure_run_refusal_check pipeline_virtual_generic_module_narrow || status=1
+  prove_mutation "a call that keeps an arm for a made-after type is checked for cover" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '  return if low.analysed.missed_notice_calls.includes?(node.object_id)' '  nil' -- \
+    closure_run_refusal_check pipeline_virtual_generic_module_narrow || status=1
+else
+  host_limited "selfhost_pipeline: the run check of pipeline_virtual_generic_module_narrow needs a host that runs the programs it builds"
 fi
 # The same narrowed call when GD(String) makes GB(String) after GD(Int32) exists
 # (pipeline_virtual_generic_two_instances): GB's new instance makes hosted look the call up again, it dispatches every

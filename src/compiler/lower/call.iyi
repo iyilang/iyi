@@ -610,6 +610,7 @@ end
 # Call#on_new_subclass). A target set that still misses an implementer or a concrete subclass, a driver
 # that skipped that pass, is refused here by name rather than lowered as a call to another owner.
 def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, dispatch : Array(DispatchTarget)?) : Nil
+  return if low.analysed.missed_notice_calls.includes?(node.object_id)
   receiver_type : Type? = nil
   if obj = node.obj
     receiver_type = low.analysed.type_of?(obj.as(ASTNode))

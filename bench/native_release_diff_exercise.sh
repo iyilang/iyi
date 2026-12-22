@@ -143,7 +143,10 @@ mutation 'peephole: a test after an add is dropped, though an add leaves the ove
 mutation 'peephole: a test after a subtract is dropped' "$PEEP" \
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Sub || pop == XOp::And ||' release isel_edges
 mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
-  '      inst.clobbers.each { |r| forget(copy_of, r) }' '      nil' release caller_save isel_edges
+  '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
+mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \
+  '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \
+  '  return involved if (involved & (1_u64 << reg)) != 0_u64 # forget-uninvolved' release caller_save isel_edges
 mutation 'peephole: a result move is folded into its producer while the producer'"'"'s register is read later' "$PEEP" \
   ' && (live_after[k + 1] & bit_of(a)) == 0_u64' '' release caller_save isel_edges
 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \

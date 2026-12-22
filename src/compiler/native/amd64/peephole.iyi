@@ -113,16 +113,31 @@ def live_in_rows(fn : MFunction, succs : Array(Array(Int32))) : Array(UInt64)
   rows
 end
 
-# The register a copy of `reg` goes by: itself when it is not known to be a copy.
-def forget(copy_of : Array(Int32), reg : Int32) : Nil
-  return if reg < 0 || reg >= 64
+# The registers a block's copy table names: every copy and every original. A register outside the set has no entry to
+# forget, so a call that clobbers eighteen registers does not scan the table eighteen times.
+def involved_in(copy_of : Array(Int32)) : UInt64
+  mask = 0_u64
+  k = 0
+  while k < 64
+    if copy_of[k] >= 0
+      mask = mask | (1_u64 << k) | (1_u64 << copy_of[k])
+    end
+    k = k + 1
+  end
+  mask
+end
+
+# `reg` is written: it stops being a copy of anything, and nothing is a copy of it. Returns the new involved set.
+def forget(copy_of : Array(Int32), reg : Int32, involved : UInt64) : UInt64
+  return involved if reg < 0 || reg >= 64
+  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved
   copy_of[reg] = -1
   k = 0
   while k < 64
     copy_of[k] = -1 if copy_of[k] == reg
     k = k + 1
   end
-  nil
+  involved_in(copy_of)
 end
 
 # IYI_NATIVE_PEEPHOLE=0 leaves the allocator's copies where they are, to compare against.
@@ -141,6 +156,7 @@ pub def peephole_function(fn : MFunction) : Int32
   # Pass 1, per block: read copies through their originals.
   fn.blocks.each do |block|
     copy_of = Array(Int32).new(64, -1)
+    involved = 0_u64
     block.insts.each do |inst|
       op = amd64_op(inst.opcode)
       unless inst.asm.nil?
@@ -149,6 +165,7 @@ pub def peephole_function(fn : MFunction) : Int32
           copy_of[k] = -1
           k = k + 1
         end
+        involved = 0_u64
         next
       end
       mask = free_use_mask(op)
@@ -164,13 +181,14 @@ pub def peephole_function(fn : MFunction) : Int32
           k = k + 1
         end
       end
-      inst.defs.each { |d| forget(copy_of, d.reg) if d.kind == OperandKind::Physical }
-      inst.clobbers.each { |r| forget(copy_of, r) }
+      inst.defs.each { |d| involved = forget(copy_of, d.reg, involved) if d.kind == OperandKind::Physical }
+      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }
       if (op == XOp::Mov || op == XOp::MovF) && inst.defs.size == 1 && inst.uses.size == 1 && inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical
         d = inst.defs[0].reg
         s = inst.uses[0].reg
         if d != s && d >= 0 && d < 64 && s >= 0 && s < 64 && d != 4 && d != 5 && s != 4 && s != 5 && (d >= 32) == (s >= 32)
           copy_of[d] = s
+          involved = involved | (1_u64 << d) | (1_u64 << s)
         end
       end
     end

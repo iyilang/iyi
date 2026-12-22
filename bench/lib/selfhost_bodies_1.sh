@@ -572,6 +572,37 @@ dead_untyped_literals_at_expected() {
   fi
 }
 
+# A generic trait instance (`Enumerable(Int32)`) laid out as a stored value is refused by name: hosted builds the fixture (it
+# is the union of the types implementing the trait), and the port's refusal is the "not ported" sentence of its typer, not a
+# BUG: line.
+trait_instance_stored_at_expected() {
+  local target=()
+  case "$HOST_ID" in
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/trait_stored_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/trait_stored_build.log" 2>&1 || { body_build_failed "$WORK/trait_stored_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/trait_stored_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_trait_instance_stored.iyi"
+  if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/trait_stored_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/trait_stored.hosted.err" 2>&1; then
+    echo "INVALID PROOF: hosted did not build the generic trait instance fixture" >&9
+    cat "$WORK/trait_stored.hosted.err" >&9
+    return 2
+  fi
+  rm -f "$WORK/trait_stored_port$EXE"
+  if "$WORK/trait_stored_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/trait_stored_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/trait_stored.port.err" 2>&1; then
+    echo "decisive: the port built a value of a generic trait instance, which it cannot lay out"
+    return 1
+  fi
+  if ! grep -Eq '^iyi-compile-native: lower: not ported: .*Enumerable\(Int32\), an instance of a generic trait, as the type of a stored value' "$WORK/trait_stored.port.err"; then
+    echo "decisive: the port refused the generic trait instance fixture otherwise: $(grep -m1 '^iyi-compile-native' "$WORK/trait_stored.port.err")"
+    return 1
+  fi
+}
+
 # dead_untyped_literals_at_expected for the proofs of what a narrowed-out yield with an untyped value leaves of its block
 # (bodies_dead_yield_live, bodies_dead_yield_widen). Two rules keep such a yield from retyping a block a live yield typed:
 # type_yielded_block binds none of its values, and Yield#visit does not retype a block typed before. The fixtures' live
@@ -888,6 +919,9 @@ body_prove prove_mutation "class of a value typed as a module with one includer 
 body_prove prove_mutation "class of a value typed as a module with one includer is the includer's metaclass, not the module's" "$REPO/src/compiler/lower/primitives.iyi" \
   $'    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))' \
   $'    t1 = receiver_type(low, obj.as(ASTNode))' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+body_prove prove_mutation "an instance of a generic trait laid out as a stored value is refused by name" "$REPO/src/compiler/lower/typer.iyi" \
+  $'      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"' \
+  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"' -- trait_instance_stored_at_expected || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

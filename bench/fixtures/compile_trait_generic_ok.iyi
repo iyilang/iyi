@@ -1,0 +1,38 @@
+trait Coll
+  type Elem
+  abstract def head : Elem
+end
+
+class Ints
+  def head : Int32
+    7
+  end
+end
+
+impl Coll for Ints
+  type Elem = Int32
+end
+
+alias Counted = Coll(Int32)
+
+def total(c : Coll(Int32)) : Int32
+  c.head &+ 1
+end
+
+def aliased(c : Counted) : Int32
+  c.head
+end
+
+class User
+  def use(c : Coll(Int32), d : Coll(Int32)) : Int32
+    c.head &+ d.head
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  a = Ints.new
+  n = total(a) &+ User.new.use(a, Ints.new)
+  n = n &+ aliased(a)
+  n = n &+ 1 if a.is_a?(Coll(Int32))
+  n
+end

@@ -123,6 +123,7 @@ FIXTURES=(
   "bench/fixtures/compile_new_magic.iyi"
   "bench/fixtures/compile_generic_include.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
+  "bench/fixtures/compile_trait_generic_ok.iyi"
 )
 
 matched=0
@@ -851,6 +852,32 @@ check_compile_rc() {
   return 1
 }
 
+# check_compile_rc for compile_trait_generic_ok: the mutants of the lookups that read `Coll(Int32)` refuse the fixture
+# ("Coll is not a generic type, it's a trait"), which is the difference the proof looks for.
+check_trait_generic_ok() {
+  local build_rc=0 mut_rc=0
+  rm -f "$WORK/mut_bin$EXE"
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  port_compile "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$1")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
+  if [ "$build_rc" -ne 0 ]; then
+    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a trait" ]; then
+      set_why "the fixture is refused: $(port_message "$WORK/mut_compile.log")"
+      return 1
+    fi
+    echo "INVALID MUTANT: fixture compilation exited $build_rc" >&2
+    cat "$WORK/mut_compile.log" >&2
+    return 2
+  fi
+  "$WORK/mut_bin$EXE" > "$WORK/mut_bin.run.log" 2>&1 || mut_rc=$?
+  if [ "$mut_rc" -ge 128 ]; then cat "$WORK/mut_bin.run.log" >&2; return 2; fi
+  [ "$mut_rc" -eq 30 ] && return 0
+  set_why "the mutated program exits $mut_rc for $(basename "$1"), not 30"
+  return 1
+}
+
 # Compiles the (mutated) fixture with the already built compiler and requires the
 # program's exit code to equal the expected one.
 check_fixture_rc() {
@@ -1223,6 +1250,7 @@ clean_must_pass "a bare trait with an associated type is no instance variable's 
 clean_must_pass "a bare trait with an associated type is no union member of an instance variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_nilable_ivar_refused.iyi"
 clean_must_pass "a bare trait with an associated type is no union member of a variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
 clean_must_pass "a bare trait with an associated type is no element type of an array literal" check_refusal "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
+clean_must_pass "a trait with associated types written with its arguments types a parameter" check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 clean_must_pass "declarations in a block are refused, those a body or an expansion holds are built" check_dynamic_declarations
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
@@ -1980,6 +2008,21 @@ mutate_compiler_source "a bare trait with an associated type is a member of a un
   $'    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))' \
   $'    unless lookup.can_be_stored?(stored)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
+mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the type nodes" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  $'  unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
+  $'  unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
+mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the lookup" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  $'    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
+  $'    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
+mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the declaration pass" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
+  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "an array of Object is a guess" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '            if element = guess_lookup(element_node)' \

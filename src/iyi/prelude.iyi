@@ -13178,6 +13178,27 @@ end
     0
   end
 
+  # The vectored handler. It is asked before any frame, so also about a fault
+  # that the DLL it happened in handles itself: `IsBadReadPtr` reads a bad
+  # address under its own `__except` and answers 1, and the program died
+  # there. A fault in a DLL is therefore left to the frames, and the filter
+  # names it when none takes it. Two are still named at once: a fault in the
+  # program's own code, whoever called it, and any fault in a task, whose
+  # stack has no frame at its bottom that asks the filter.
+  fun __iyi_win_first_fault(info : Void*) : Int32
+    record = Pointer(UInt64).new(info.address).value
+    if Pointer(Int32).new(record).value == IYI_WIN_ACCESS_VIOLATION && IyiScheduler.current_stack_top == 0
+      # The program's image: SizeOfImage is at 80 in the header that
+      # `e_lfanew`, at 60, points at. Both are 32 bits wide.
+      base = LibC.GetModuleHandleA(nil).address
+      header = base + (Pointer(UInt64).new(base + 60_u64).value & 0xFFFFFFFF_u64)
+      size = Pointer(UInt64).new(header + 80_u64).value & 0xFFFFFFFF_u64
+      at = Pointer(UInt64).new(record + 16_u64).value
+      return 0 if at < base || at >= base + size
+    end
+    __iyi_win_fault(info)
+  end
+
   @[Effect(:signal)]; def __iyi_win_install_fault_handler : Nil
     LibC.SetErrorMode(3)
     guarantee = 16384_i32
@@ -13200,7 +13221,8 @@ end
     # frame-based one. The filter answers only for the two codes it names,
     # so a C++ exception (0xE06D7363, which is how `rescue` travels on
     # msvc) passes straight through.
-    LibC.AddVectoredExceptionHandler(1, address)
+    first = ->__iyi_win_first_fault(Void*)
+    LibC.AddVectoredExceptionHandler(1, Pointer(Void).new(Pointer(UInt64).new(pointerof(first).address).value))
     LibC.SetUnhandledExceptionFilter(address)
     nil
   end

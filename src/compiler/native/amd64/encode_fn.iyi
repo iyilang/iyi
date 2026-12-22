@@ -121,8 +121,13 @@ pub class FnEncoder
   end
 
   # rm <- rm op reg, for the tied operations: defs[0] is the destination and uses[1] the other source.
+  # An integer operation is 64-bit unless the selector asks for the 32-bit form with size 32.
+  def width(inst : MInst) : Int32
+    inst.size == 32 ? 32 : 64
+  end
+
   def tied_alu(digit : Int32, inst : MInst) : Nil
-    put(alu(digit, 64, reg(inst.uses[1]), reg(inst.defs[0])))
+    put(alu(digit, width(inst), reg(inst.uses[1]), reg(inst.defs[0])))
   end
 
   def tied_alu_imm(digit : Int32, inst : MInst) : Nil
@@ -218,7 +223,7 @@ pub class FnEncoder
     elsif op == XOp::Sbb
       tied_alu(3, inst)
     elsif op == XOp::Imul
-      put(imul_rm(64, reg(inst.defs[0]), reg(inst.uses[1])))
+      put(imul_rm(width(inst), reg(inst.defs[0]), reg(inst.uses[1])))
     elsif op == XOp::AddImm
       tied_alu_imm(0, inst)
     elsif op == XOp::SubImm
@@ -274,13 +279,13 @@ pub class FnEncoder
         refuse("a zero extension from #{inst.imm} bits is not one instruction")
       end
     elsif op == XOp::Cmp
-      put(alu(7, 64, reg(inst.uses[1]), reg(inst.uses[0])))
+      put(alu(7, width(inst), reg(inst.uses[1]), reg(inst.uses[0])))
     elsif op == XOp::CmpImm
       unless simm32?(inst.imm)
         refuse("a compare immediate of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
-      put(alu_imm(7, 64, reg(inst.uses[0]), inst.imm))
+      put(alu_imm(7, width(inst), reg(inst.uses[0]), inst.imm))
     elsif op == XOp::Test
       put(test_rr(64, reg(inst.uses[1]), reg(inst.uses[0])))
     elsif op == XOp::Setcc

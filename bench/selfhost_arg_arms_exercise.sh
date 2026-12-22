@@ -99,8 +99,11 @@ check_arms_impl() {
   printf '%s\n' 'arms=1 cover=true' 'main#consume:Int32' > "$WORK/expected"
   cmp -s "$WORK/unresolved" "$WORK/expected" || return 1
   arm_probe sem_arms_unresolved_partial consume > "$WORK/unresolved-partial" || return $?
-  printf '%s\n' 'arms=1 cover=false' 'main#consume:Int32' > "$WORK/expected"
+  # A restriction naming an undefined constant is hosted's error for the call whether or not another overload takes it
+  # (t18-pai): the call `consume(choose(true))` of a Bool | Int32 refuses, where the one `consume(42)` above is typed.
+  printf '%s\n' 'arms=0 cover=false' 'error=undefined constant MissingType' > "$WORK/expected"
   cmp -s "$WORK/unresolved-partial" "$WORK/expected" || return 1
+  oracle_result sem_arms_unresolved_partial "$WORK/unresolved-partial-oracle" refuse 'undefined constant MissingType' || return $?
   arm_probe sem_arms_unresolved_only consume > "$WORK/unresolved-only" || return $?
   printf '%s\n' 'arms=0 cover=false' 'error=undefined constant MissingType' > "$WORK/expected"
   cmp -s "$WORK/unresolved-only" "$WORK/expected" || return 1

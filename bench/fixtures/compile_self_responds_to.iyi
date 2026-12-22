@@ -1,0 +1,50 @@
+# `responds_to?(:name)` with no receiver asks `self` (hosted parse_var_or_call), in a def of a class, a struct and a
+# module's method. Each putchar writes 'Y' when the method exists and 'N' when it does not.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+def show(flag : Bool) : Nil
+  LibC.putchar(flag ? 89 : 78)
+  nil
+end
+
+class Asker
+  def present
+    true
+  end
+
+  def ask_present
+    responds_to?(:present)
+  end
+
+  def ask_missing
+    responds_to?(:missing)
+  end
+end
+
+struct StructAsker
+  def present
+    1
+  end
+
+  def ask
+    responds_to?(:present)
+  end
+end
+
+module Mixin
+  def ask_self
+    responds_to?(:ask_self)
+  end
+end
+
+class Mixed
+  include Mixin
+end
+
+show(Asker.new.ask_present)
+show(Asker.new.ask_missing)
+show(StructAsker.new.ask)
+show(Mixed.new.ask_self)

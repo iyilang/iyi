@@ -1,0 +1,76 @@
+# `E.new(value)` takes the enum's base type: a number literal is that type whatever the base is (hosted's automatic cast of
+# a literal), and a typed integer whose whole range fits the base is widened to it. Int32 and UInt32 passed before; every
+# other base put an i32 where the base's width was wanted.
+import std/int
+
+enum Small : Int8
+  A
+  B
+  C
+end
+
+enum Byte : UInt8
+  A =   1
+  B = 200
+end
+
+enum Short : Int16
+  A
+  B
+end
+
+enum UShort : UInt16
+  A =     7
+  B = 65535
+end
+
+enum Wide : Int64
+  A =          3
+  B = 5000000000
+end
+
+enum UWide : UInt64
+  A
+  B
+end
+
+enum Huge : Int128
+  A
+  B
+end
+
+enum Plain : Int32
+  A
+  B
+end
+
+enum Bits : UInt32
+  A = 1
+  B = 4
+end
+
+puts Small.new(1)
+puts Small.new(1).value
+puts Small.new(-5).value
+puts Byte.new(200)
+puts Byte.new(255).value
+puts Short.new(1)
+puts UShort.new(65535).value
+puts Wide.new(5000000000)
+puts Wide.new(3).value
+puts UWide.new(1)
+puts UWide.new(9).value
+puts Huge.new(1)
+puts Plain.new(1)
+puts Bits.new(4)
+
+n = 3
+puts Wide.new(n)
+puts Wide.new(n + 2).value
+small = 2_i8
+puts Wide.new(small).value
+puts Huge.new(n).value
+byte = 1_u8
+puts Short.new(byte)
+puts Bits.new(byte)
+puts Small.new(2) == Small::C

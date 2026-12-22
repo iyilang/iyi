@@ -1,0 +1,12 @@
+# Blocks nested 20 deep, each the block of `rep`, a def that yields from a loop and binds no free output: the port types a
+# block of such a def again only when it left a captured variable another type, so each level costs one pass, not two.
+# (bodies_block_nested_maps is kept linear by the scratch typing of a call's block; a def like rep has none.)
+def rep(&)
+  i = 0
+  while i < 2
+    yield
+    i += 1
+  end
+end
+
+rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { rep { puts 1 } } } } } } } } } } } } } } } } } } } }

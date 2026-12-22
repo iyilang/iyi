@@ -123,6 +123,9 @@ done
 for gate in "$REPO"/bench/native_*_exercise.sh; do
   [ -f "$gate" ] && gates+=("$gate")
 done
+for gate in "$REPO"/bench/compile_speed_exercise.sh; do
+  [ -f "$gate" ] && gates+=("$gate")
+done
 if [ "${#gates[@]}" -eq 0 ]; then
   echo "== 0. no compiler component gates found"
   echo "SOME SELFHOST GATES FAILED"

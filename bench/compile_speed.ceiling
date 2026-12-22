@@ -1,0 +1,4 @@
+# Compile time ratios: self-built / iyi 0.22.0. Rows are recorded on the benchmark host.
+# Each row may only fall. The gate permits 10% measurement noise and refuses noisy samples.
+noise wall 0.10
+noise cpu 0.10

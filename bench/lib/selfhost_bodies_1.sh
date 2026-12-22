@@ -990,6 +990,18 @@ fi
 body_prove prove_mutation "a block in a loop-yielding def is typed again whatever it left a captured variable" "$MAIN_VISITOR" \
   $'    revisit = false\n    if ctx = callee_context_vars' \
   $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_maps 15 || status=1
+# A call whose def binds its free output from the block (`map`) types the block before the body and again at the yield, and
+# a block written inside it was reached by both (bodies_block_nested_maps_scratch): the typing before the body is kept for
+# the outermost call, so each level costs the depth, not twice the levels inside it.
+if nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch 15; then
+  echo "  bodies_block_nested_maps_scratch compiles in the bound"
+else
+  echo "  FAIL: bodies_block_nested_maps_scratch does not compile in the bound"
+  status=1
+fi
+body_prove prove_mutation "a block typed before its call's body is typed again at every call that reaches it" "$MAIN_VISITOR" \
+  $'    if @call_depth > 1 && @dead_depth == 0 &&' \
+  $'    if false && @call_depth > 1 && @dead_depth == 0 &&' -- nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch 15 || status=1
 if block_local_init_at_expected; then
   echo "  bodies_block_local_init: a variable first assigned in a block gets no nil before its assignment, as hosted's"
 else

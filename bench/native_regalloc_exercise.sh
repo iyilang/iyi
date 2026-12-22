@@ -1690,6 +1690,10 @@ prove_mutation "floating-point frame: omit alignment for an odd save" \
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "asm: do not save the caller's x19 before a callee clobbers it" \
     src/compiler/native/frame.iyi check_asm_callee_saved \
+    '        acc << pair
+        i = i + 2' \
+    '        acc << pair unless fn.name == "clobbered" && (f.callee_saved[i] == 19 || f.callee_saved[i + 1] == 19)
+        i = i + 2' \
     '    acc << m
     i = i + 1' \
     '    acc << m unless fn.name == "clobbered" && f.callee_saved[i] == 19
@@ -1761,14 +1765,14 @@ prove_mutation "floating-point frame: omit callee-saved FPR stores" \
     if i + 1 < f.callee_saved.size'
 prove_mutation "floating-point frame: omit callee-saved FPR restores" \
   src/compiler/native/frame.iyi check_fpr_frame \
-  '      while i < f.callee_saved.size
-        if i + 1 < f.callee_saved.size' \
-  '      while i < f.callee_saved.size
-        if fpr_id?(f.callee_saved[i])
-          i = i + 1
-          next
-        end
-        if i + 1 < f.callee_saved.size'
+  '            acc << pair
+            i = i + 2' \
+  '            acc << pair unless fpr_id?(f.callee_saved[i]) || fpr_id?(f.callee_saved[i + 1])
+            i = i + 2' \
+  '        acc << m
+        i = i + 1' \
+  '        acc << m unless fpr_id?(f.callee_saved[i])
+        i = i + 1'
 prove_mutation "coalescing: ignore virtual-register copy hints" \
   src/compiler/native/regalloc_linear.iyi check_copy_hint \
   '    preferred = @homes[other] if other >= 0 && @homes[other] >= 0' \

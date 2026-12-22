@@ -1,0 +1,7 @@
+# A value typed as an instance of a generic trait (`Enumerable(Int32)`): hosted lays it out as the union of the types that
+# implement it with those arguments. The port does not find them, so an array of it is refused by name, not by a BUG.
+import std/int
+import std/enumerable::{Enumerable}
+
+a = [] of Enumerable(Int32)?
+puts a.size

@@ -1851,8 +1851,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
   prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '        live << @live_out[b][w]' \
-    '        live << 0_u64'
+    '      live = @live_out[b].dup' \
+    '      live = bit_row(@vcount)'
   prove_mutation "intervals: a value live out of a block ends before the block does" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        extend_row(@live_out[b], @block_last[b])' \
@@ -1886,12 +1886,12 @@ prove_mutation "spill scratch: one register fewer than the largest instruction n
   '  largest - 1 # spill-scratch-count'
 prove_mutation "crossing: a value live into a block with a boundary counts as crossing it" \
   src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
-  '        live << @live_out[b][w]' \
-  '        live << (@live_out[b][w] | @live_in[b][w])'
+  '      live = @live_out[b].dup' \
+  '      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
-  '          conflict[k] = true if op.reg == cand_src[k] && bit?(live, cand_dst[k])' \
-  '          conflict[k] = false if op.reg == cand_src[k] && bit?(live, cand_dst[k])'
+  '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \
+  '          conflict[s_k] = false if bit?(live, cand_dst[s_k])'
 prove_mutation "spilled copy: a copy between a spilled value and a fixed register goes through scratch" \
   src/compiler/native/regalloc_linear.iyi check_spill_copies \
   '      if d.kind == OperandKind::Physical && d.reg >= 0 && d.reg < 31 && !member?(regs.reserved, d.reg) && s.kind == OperandKind::Virtual && spilled_gpr?(fn, s.reg)' \

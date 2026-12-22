@@ -219,6 +219,14 @@ def alignment_refusal(mod : Module, desc : TargetDesc) : String?
   nil
 end
 
+# Observe a worker panic without cancelling an earlier function in the batch.
+def encode_parallel(mf : MFunction) : EncodedFunction | EncodeError | Panicked
+  group do |g|
+    handle = g.spawn { encode_mir(mf) }
+    handle.value
+  end
+end
+
 # Compiles the whole module. The object is returned, or the reason compilation stopped.
 pub def compile_module(mod : Module, darwin : Bool, parallel : Bool = true) : ObjectFile | String
   target = mod.target
@@ -271,18 +279,15 @@ pub def compile_module(mod : Module, darwin : Bool, parallel : Bool = true) : Ob
       declare_jump_tables(obj, mf.as(MFunction)) if mf.is_a?(MFunction)
     end
     encoded_functions = (0...job.mirs.size).map_parallel do |i|
-      mf = job.mirs[i]
-      if mf.is_a?(MFunction)
+      item = job.mirs[i]
+      if item.is_a?(MFunction)
         if workers == 1
-          encode_mir(mf)
+          encode_mir(item)
         else
-          group do |g|
-            handle = g.spawn { encode_mir(mf) }
-            handle.value
-          end
+          encode_parallel(item)
         end
       else
-        mf
+        item
       end
     end
     i = 0

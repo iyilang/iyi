@@ -62,7 +62,7 @@ pub class BuildInputs
 
   def self.identity(output : String) : String
     text = field(Dir.current) + field(File.expand_path(output))
-    Program.args.each { |arg| text = text + field(arg) }
+    Program.args.each { |arg| text = text + field(arg) unless arg == "--force" }
     names = ENV.keys.sorted
     names.each { |name| text = text + field(name) + field(ENV[name]) }
     SHA256.hexdigest(text)

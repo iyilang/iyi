@@ -10,16 +10,20 @@ module compiler/lower/helpers
 # symbol constants) are not here: each is ported by the slice that reads it.
 
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst}
-import compiler/ir/values::{Value}
+import compiler/ir/values::{Value, u64_as_i64}
+import compiler/semantic/match::{NumericAutocast}
+import compiler/semantic/math_interpreter::{MathInterpreter, MathValue}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/lower/pending::{refuse_port}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
-import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, Path, Primitive, ProcLiteral}
+import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, NumberLiteral, Path, Primitive, ProcLiteral}
+import compiler/syntax/token::{NumberKind}
+import compiler/lower/typer::{primitive_kind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{LibFun, NoReturnType}
+import compiler/semantic/top_level::{LibFun, NoReturnType, Type}
 
 # The hosted `Program#raise_overflow_name` uses the runtime ABI prefix.
 pub def raise_overflow_name(low : Lowerer) : String
@@ -553,4 +557,36 @@ pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : F
   low.finish_main_function
   low.leave_main(saved)
   fn
+end
+
+# A number literal passed to a lib fun: a constant of the type the record gives it (the C parameter's type),
+# as the hosted pass rewrites the literal's type.
+pub def lib_number_value(low : Lowerer, node : NumberLiteral, t : Type) : Value
+  ir = low.typer.llvm_type(t)
+  if primitive_kind(t) == "float"
+    return low.builder.const_float(ir, node.value.to_f).as(Value)
+  end
+  if ir.bits == 128 && (target_kind = NumericAutocast.integer_kind(t.full_name))
+    # A 128-bit target holds every digit the literal writes, past a 64-bit word (`UInt64`'s maximum, an `Int128` bound).
+    parsed = MathInterpreter.parse_literal(node.value, target_kind.as(NumberKind))
+    if parsed.is_a?(MathValue)
+      bits = parsed.as(MathValue).bits
+      lo = u64_as_i64((bits & 18446744073709551615_u128).to_u64)
+      hi = u64_as_i64((bits >> 64).to_u64)
+      return low.builder.const_wide(ir, hi, lo).as(Value)
+    end
+  end
+  if node.kind == NumberKind::U64
+    value = node.value.to_u64
+    half = 1_u64.unsafe_shl(63_u64)
+    bits = value >= half ? (value - half).to_i64 + (0_i64 - 9223372036854775807_i64 - 1_i64) : value.to_i64
+    return low.builder.const_int(ir, bits).as(Value)
+  end
+  low.builder.const_int(ir, node.value.to_i64).as(Value)
+end
+
+pub def numeric_literal_autocast?(node : ASTNode, from : Type, to : Type) : Bool
+  from_kind = primitive_kind(from)
+  to_kind = primitive_kind(to)
+  node.is_a?(NumberLiteral) && (from_kind == "int" || from_kind == "float") && (to_kind == "int" || to_kind == "float")
 end

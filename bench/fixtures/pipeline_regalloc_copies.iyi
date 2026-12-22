@@ -1,0 +1,89 @@
+# Copies the register allocator may merge into one register only when the two values are never live together: a copy
+# whose source is overwritten while the copy lives, one whose both sides live to the end of a block or of a loop, one
+# across a call, and a rotation of three values. Each function prints a number that changes when two of its values
+# share a register.
+@[NoInline]
+def mix(a : Int64, b : Int64) : Int64
+  a &* 31_i64 &+ b
+end
+
+# a = b, then b is redefined while a still lives: the copy's source is defined with its destination live
+def fib(n : Int32) : Int64
+  a = 0_i64
+  b = 1_i64
+  i = 0
+  while i < n
+    t = a &+ b
+    a = b
+    b = t
+    i += 1
+  end
+  a
+end
+
+# the copy's two sides are live together: both are read after it and neither is written
+def both_live(x : Int64, y : Int64) : Int64
+  c = x
+  d = mix(c, y)
+  e = mix(x, d)
+  mix(c, e)
+end
+
+# both live out of a block: the copy is made before a branch, and each side is read in a later block
+def live_out(x : Int64, flag : Bool) : Int64
+  c = x
+  r = 0_i64
+  if flag
+    r = mix(x, 5_i64)
+  else
+    r = mix(c, 7_i64)
+  end
+  mix(r, c) &+ x
+end
+
+# a rotation of three values in a loop: every copy has a source another copy overwrites
+def rotate(n : Int32) : Int64
+  a = 1_i64
+  b = 2_i64
+  c = 3_i64
+  i = 0
+  while i < n
+    t = a
+    a = b
+    b = c
+    c = mix(t, i.to_i64)
+    i += 1
+  end
+  mix(mix(a, b), c)
+end
+
+# values live across a call: a copy kept in a register the call preserves
+def across_call(x : Int64) : Int64
+  keep = x
+  y = mix(x, 1_i64)
+  z = mix(y, 2_i64)
+  mix(keep, z) &+ mix(x, y)
+end
+
+# the source is still read after the destination is rewritten, in a loop
+def source_after(n : Int32) : Int64
+  s = 5_i64
+  d = s
+  acc = 0_i64
+  i = 0
+  while i < n
+    d = d &+ i.to_i64
+    acc = acc &+ mix(s, d)
+    s = s &+ 1_i64
+    i += 1
+  end
+  acc
+end
+
+puts fib(40)
+puts both_live(3_i64, 4_i64)
+puts live_out(9_i64, true)
+puts live_out(9_i64, false)
+puts rotate(25)
+puts across_call(11_i64)
+puts source_after(30)

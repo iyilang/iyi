@@ -50,7 +50,8 @@ import compiler/lower/fun::{block_ended?}
 import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType, symbol_enum_target}
+import compiler/lower/const::{symbol_enum_member_value}
 import compiler/types/types::{GenericInstanceType, MixedUnionType, NilableProcType}
 
 # The scope a class variable name is looked up in: the type of the function being lowered, or else the class
@@ -238,6 +239,8 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
     return low.typer.llvm_type(cvar.type)
   end
   ir = low.typer.llvm_type(cvar.type)
+  # Nil is the one value-less type: a class variable of it is the empty `Nil` struct (hosted llvm_type(NilType)).
+  return ir if cvar.type.is_a?(NilType)
   if !(ir.int? || ir.float? || ir.pointer?)
     refuse_port("lower: class variable #{cvar.name} has an unsupported non-scalar type (hosted class_var.cr: initialize_class_var)")
   end
@@ -434,6 +437,11 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   if v.nil?
     refuse_port("lower: class variable #{cvar.name} has no value to store (hosted class_var.cr: create_initialize_class_var_function)")
   end
+  # A symbol that initializes a variable of an enum type is the member it names (check_automatic_cast).
+  literal = cleaned_literal(node)
+  if literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?
+    v = symbol_enum_member_value(low, literal, cvar.type)
+  end
   val = v.as(Value)
   if (ir.int? || ir.float?) && val.is_a?(Inst) && (val.as(Inst).op == Op::ConstInt || val.as(Inst).op == Op::ConstFloat)
     global.initializer = val
@@ -505,15 +513,13 @@ end
 
 # A class variable without an initialiser (declared without a value, or with nil, which hosted does not keep) is read or
 # stored directly, with no initialiser function or flag (hosted read_class_var_ptr, class_var.cr:227-231), its global
-# declared at that first use. get_global_var (codegen.cr:1722-1735) supplies its zero initializer: null for a nilable
-# reference, a zero aggregate for a nilable proc or a mixed union with Nil.
+# declared at that first use. get_global_var (codegen.cr:1764-1792) supplies its zero initializer (`llvm_type.null`): null
+# for a nilable reference, the zero value of the type for any other (a nilable proc, a mixed union with Nil, Nil itself;
+# semantic accepts no other type without an initializer, but whatever it accepts is zero here as in hosted).
 pub def uninitialised_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, st : ClassVarState) : Global
   take_thread_local_annotation(low, cvar)
-  if cvar.type.is_a?(NilableProcType) || zero_aggregate_cvar?(cvar)
-    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)
-  end
   if !nilable_reference_type?(cvar.type)
-    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")
+    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)
   end
   ir = cvar_ir_type(low, cvar)
   g = declare_cvar_global(low, cvar, name, ir, st)

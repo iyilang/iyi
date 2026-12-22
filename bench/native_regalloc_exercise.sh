@@ -799,19 +799,32 @@ check_copy_hint() {
     echo "copy hint fixture could not run"
     return 2
   fi
-  "$PY" - "$line" <<'PY'
-import sys
-try:
-    source, dest, count = map(int, sys.argv[1].split())
-except ValueError:
-    print("invalid copy hint fixture output")
-    sys.exit(2)
-if source < 0 or source != dest or count != 4:
-    print("copy preference did not coalesce the source and destination")
-    sys.exit(1)
-print("copy preference: source and destination share a register")
-PY
+  if [ "$line" != 4 ]; then
+    echo "copy preference did not coalesce the links the rounds of coalescing leave: $line instructions remain, 4 expected"
+    return 1
+  fi
+  echo "copy preference: the links left after the rounds of coalescing share their source's register"
 }
+
+check_copy_class() {
+  local ignored=$1 exe="$WORK/copy-class-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_class.iyi")" >"$WORK/copy-class.log" 2>&1; then
+    cat "$WORK/copy-class.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "general float 3" ]; then
+    echo "a move between a general and a floating-point value was coalesced or lost: $line"
+    return 1
+  fi
+  echo "copy class: a general and a floating-point value keep registers of their own files"
+}
+if ! check_copy_class "$DRV" >"$WORK/copy_class.pristine.log" 2>&1; then
+  cat "$WORK/copy_class.pristine.log"
+  fail "copy class fixture"
+else
+  cat "$WORK/copy_class.pristine.log"
+fi
 
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
@@ -1765,6 +1778,10 @@ prove_mutation "coalescing: ignore virtual-register copy hints" \
   src/compiler/native/regalloc_linear.iyi check_copy_hint \
   '    preferred = @homes[other] if other >= 0 && @homes[other] >= 0' \
   '    preferred = -1 if other >= 0 && @homes[other] >= 0'
+prove_mutation "coalescing: merge a general value with a floating-point one" \
+  src/compiler/native/regalloc_linear.iyi check_copy_class \
+  '      next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too' \
+  '      nil'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

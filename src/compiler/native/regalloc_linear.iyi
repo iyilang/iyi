@@ -1664,10 +1664,18 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearSc
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
     live = scan.live_out[b].dup
-    k = 0
-    while k < kn
-      conflict[k] = true if bit?(live, cand_dst[k]) && bit?(live, cand_src[k])
-      k = k + 1
+    # A pair live together at the block's end: each register in it meets the candidates it is in. This looks at the
+    # live registers, not at every candidate of the function for every block.
+    w = 0
+    while w < words
+      word = live[w]
+      bit = 0
+      while word != 0_u64
+        coalesce_set_conflicts(w * 64 + bit, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict) if (word & 1_u64) != 0_u64
+        word = word.unsafe_shr(1_u64)
+        bit = bit + 1
+      end
+      w = w + 1
     end
     i = insts.size - 1
     unwind = scan.unwind_live(b)

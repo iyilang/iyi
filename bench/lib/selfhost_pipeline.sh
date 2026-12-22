@@ -8641,8 +8641,8 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       '    return spelled unless cwd = hosted_working_dir' \
       '    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes the collapsed working directory off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), ' \
-      '    relative_to(spelled, TopLevelVisitor.host_spelling(Loader.collapse(cwd)), ' -- r3_link_mutation || status=1
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir\n    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), ' \
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir\n    relative_to(spelled, TopLevelVisitor.host_spelling(Loader.collapse(cwd)), ' -- r3_link_mutation || status=1
   fi
 else
   host_limited "selfhost_pipeline: the working-directory programs run on macOS arm64 and Linux x86_64 only"

@@ -1,0 +1,13 @@
+require "q9"
+require "pkg/r8"
+require "s7/s7"
+require "g/*"
+require "c"
+require "dd"
+require "q9"
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(69)

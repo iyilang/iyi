@@ -1,0 +1,16 @@
+import app/base::{Base}
+
+enum Base::Missing::Extra
+  A = 65
+  B = 66
+end
+
+enum Base::Slot::Deep::Extra : UInt8
+  X
+  Y
+end
+
+puts Base::Missing::Extra::B.value
+puts Base::Slot::Deep::Extra::Y.value
+puts Base::Missing::Extra::A.a?
+puts typeof(Base::Slot::Deep::Extra::X)

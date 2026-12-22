@@ -5,7 +5,7 @@ import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, Ch
 import compiler/syntax/ast::{AlignOf, And, Block, OpAssign, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, abstract_root_type?, declare_finished_hooks}
+import compiler/semantic/top_level::{Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, abstract_root_type?, bare_generic_trait?, declare_finished_hooks}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require, Union}
 import compiler/semantic/type_nodes::{type_node_system}
@@ -1011,19 +1011,10 @@ class GuessVisitor < Visitor
     nil
   end
 
-  # Hosted lookup_type? (type_guess_visitor.cr:1131-1165) of a type a value's guess writes: a union with one of the abstract
-  # roots in it raises ("in unions yet"), and any other type that cannot be stored (Object, Class, ...) gives no type and
-  # leaves the error the variable is refused with unless it is declared some other way (note_cant_use).
+  # Hosted lookup_type? (type_guess_visitor.cr:1131-1165) of a type a value's guess writes: a union with a member that cannot
+  # be stored raises ("in unions yet", lookup_type_node?), and any other type that cannot be stored (Object, Class, ...)
+  # gives no type and leaves the error the variable is refused with unless it is declared some other way (note_cant_use).
   def guess_lookup(to : ASTNode) : Type?
-    if to.is_a?(Union)
-      to.as(Union).types.each do |member|
-        next unless member.is_a?(Path)
-        found = @program.lookup_type_node?(member, @og.owner)
-        if found && abstract_root_type?(@program, found.as(Type))
-          raise "can't use #{found.as(Type).full_name} in unions yet, use a more specific type"
-        end
-      end
-    end
     found = @program.lookup_type_node?(to, @og.owner)
     return nil if found.nil?
     # Hosted check_can_be_stored: a generic class or module guesses nothing and is no error (`Box.new(1)` names the
@@ -1668,6 +1659,82 @@ class InstanceInitializerCollector < Visitor
   end
 end
 
+# Hosted hands each variable a module guesses (`@a = 5` in one of its defs) or an initialize parameter declares to every
+# class that includes it, as that class's own copy (process_owner_guessed_instance_var_declaration), nilable by the
+# class's own initializers: the class takes the `initialize` of the first ancestor that has one, so a variable only the
+# initialize of a module included before that one assigns is Nil until something sets it (`include A; include B`: `new`
+# runs B's). The port declares the variables of a generic module and an initialize parameter on the module itself and the
+# class reads them through its parents, and types a non-generic module's guessed variable where its body is typed; so the
+# copy is made here for a variable the class leaves unassigned (it holds a nilable one that replaces the module's), and
+# for a guessed one nothing declared yet. A variable a superclass holds, one a guess here cannot be sure of and a
+# written declaration (`@x : T`, whose refusal comes with the checks) are not copied.
+def declare_module_copies(program : SemanticProgram, owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar)), og : OwnerGuesses) : Nil
+  klass = og.owner
+  candidates = Hash(String, Type?).new
+  written = [] of String
+  unsure = [] of String
+  collect_module_candidates(klass, owners, pending_by_owner, candidates, written, unsure, [] of UInt64)
+  candidates.each do |name, guessed|
+    next if written.includes?(name)
+    next if klass.instance_vars.has_key?(name)
+    next if superclass_holds?(klass, name)
+    nilable = nilable_ivar?(og, name)
+    held : MetaTypeVar? = klass.lookup_instance_var?(name)
+    declared : Type? = guessed
+    initializer : ASTNode? = nil
+    if found = held
+      next unless nilable
+      declared = found.type?
+      initializer = found.initializer
+    elsif unsure.includes?(name)
+      next
+    end
+    next if declared.nil?
+    next if held && declared.nilable?
+    # Hosted raise_nil_instance_var: a variable only ever assigned nil says nothing about its type.
+    next if declared.nil_type?
+    copy = MetaTypeVar.new(name, nilable ? program.nilable_type(declared) : declared, initializer)
+    copy.owner = klass
+    klass.instance_vars[name] = copy
+  end
+  nil
+end
+
+# The variables the modules *type* includes (at any depth, the superclass's apart) guess or take from an initialize
+# parameter, with the type a module's guess gives one nothing declares (nil when it is declared); *written* collects the
+# names some module declares with a written type, *unsure* those a module assigns what no guess here reads.
+def collect_module_candidates(type : ModuleType, owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar)), candidates : Hash(String, Type?), written : Array(String), unsure : Array(String), seen : Array(UInt64)) : Nil
+  type.parents.each do |parent|
+    next if parent.is_a?(ClassType) || parent.is_a?(GenericClassInstanceType)
+    holder = parent
+    holder = parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)
+    next unless holder.is_a?(ModuleType)
+    next if holder.is_a?(ClassType)
+    next if seen.includes?(holder.object_id)
+    seen << holder.object_id
+    module_type = holder.as(ModuleType)
+    (pending_by_owner[module_type.full_name]? || [] of PendingIvar).each do |pi|
+      if pi.explicit || !pi.virtual
+        written << pi.name unless written.includes?(pi.name)
+      elsif !candidates.has_key?(pi.name)
+        candidates[pi.name] = nil
+      end
+    end
+    if module_guesses = owner_for(owners, module_type)
+      # A generic module declares its guesses itself (declare_guessed) and the class reads that declaration, whose type
+      # may name the module's parameters: only the name is taken from it.
+      generic_module = module_type.is_a?(GenericModuleType)
+      module_guesses.guesses.each do |name, guess|
+        candidates[name] = generic_module ? nil : guess.type unless candidates.has_key?(name)
+      end
+      module_guesses.ivar_unsure.each { |name| unsure << name unless unsure.includes?(name) }
+      module_guesses.ivar_unguessed.each { |name| unsure << name unless unsure.includes?(name) }
+    end
+    collect_module_candidates(module_type, owners, pending_by_owner, candidates, written, unsure, seen)
+  end
+  nil
+end
+
 # Declares the guessed variables of one class, after its superclasses.
 def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGuesses) : Nil
   og.order.each do |name|
@@ -1800,6 +1867,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     end
   end
   owners.each do |og|
+    og.guesses.keys.each { |name| program.guessed_ivars.add("#{og.owner.full_name} #{name}") }
     og.ivar_unguessed.each do |name|
       next if og.guesses.has_key?(name) || og.ivar_unsure.includes?(name) || og.owner.lookup_instance_var?(name)
       program.uninferable_ivars.add("#{og.owner.full_name} #{name}")
@@ -1851,9 +1919,22 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
               arg_type = program.declared_ivar_type(pi.restriction, pi.owner, pi.virtual)
             end
           end
+          # Hosted declare_instance_var: a generic module (a trait with associated types, named bare) is no variable's type.
+          if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)
+            raise "can't use #{arg_type.full_name} as the type of an instance variable yet, use a more specific type"
+          end
           if supervar = inherited
             check_redeclared(og.owner, pi.name, supervar, arg_type)
             next
+          end
+          # Hosted guesses a variable an initialize parameter assigns (`@a = a` with `a : T`, `initialize(@a : T)`) as it
+          # guesses every other assignment of it: the variable's type is the merge of every assignment of the class, what
+          # each initialize passes among them (type_guess_visitor add_instance_var_type_info, Type.merge!), which the guess
+          # pass collected.
+          if arg_type && pi.virtual && !pi.explicit
+            if guess = og.guesses[pi.name]?
+              arg_type = program.type_merge(arg_type, guess.type)
+            end
           end
           # Hosted guesses an initialize parameter's variable with the initializers that assign it (add_to_initialize_info):
           # one no initialize assigns before `self` goes out is Nil as well.
@@ -1869,6 +1950,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType) || og.owner.is_a?(GenericModuleType)
         declare_guessed(program, owners, og)
       end
+      declare_module_copies(program, owners, pending_by_owner, og) if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
     end
     depth = depth + 1
   end

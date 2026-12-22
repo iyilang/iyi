@@ -1,0 +1,8 @@
+# lib/pkg/z.iyi declares `module pkg/z`, and this path spells Lib::Pkg::Z.
+import lib/pkg/z::{zf}
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(zf)

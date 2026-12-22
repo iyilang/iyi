@@ -14,8 +14,9 @@ if ! ./bin/iyi build -o "$(native_path "$tool")" "$(native_path "$REPO/src/compi
   cat "$WORK/tool.log"
   exit 2
 fi
-check_copy() {
-  if ! "$tool" "$(native_path "$REPO/bench/fixtures/copy_run_parity.iyi")" -o "$(native_path "$WORK/copy$EXE")" --pipeline typed --prelude >"$WORK/build.log" 2>&1; then
+# The block copy is compiled into --release only, so both tiers are built and run; the default tier keeps the loop.
+check_tier() {
+  if ! "$tool" "$(native_path "$REPO/bench/fixtures/copy_run_parity.iyi")" -o "$(native_path "$WORK/copy$EXE")" --pipeline typed --prelude "$@" >"$WORK/build.log" 2>&1; then
     cat "$WORK/build.log"
     return 2
   fi
@@ -26,6 +27,9 @@ check_copy() {
   if grep -q 'forward overlap' "$WORK/run.log"; then return 1; fi
   cat "$WORK/run.log"
   return 2
+}
+check_copy() {
+  check_tier && check_tier --release
 }
 check_copy || exit $?
 prove_mutation 'overlapping primitive copies retain forward order' src/iyi/prelude.iyi \

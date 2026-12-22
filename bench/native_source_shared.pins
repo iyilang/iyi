@@ -43,6 +43,9 @@ compile_ivar_tuple_index_refused iyi-compile-native: bodies: can't infer the typ
 compile_ivar_tuple_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
 compile_ivar_untyped_param_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
 compile_ivar_untyped_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_macro_cvar_call_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of Holder
+compile_macro_cvar_generic_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of Holder(T)
+compile_macro_cvar_site_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of Holder
 compile_macro_ivar_call_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Holder
 compile_macro_ivar_generic_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Holder(Int32)
 compile_macro_ivar_site_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Holder

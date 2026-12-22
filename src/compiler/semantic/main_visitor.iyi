@@ -3661,19 +3661,6 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Whether the guess pass typed the variable in the type or in a module it includes (uninferable_ivar?'s walk): an
-  # assignment hosted's guess pass did not read, in code a macro expanded in a def, is then no declaration of its own.
-  def guessed_ivar?(type : Type, name : String) : Bool
-    return false if @program.guessed_ivars.empty?
-    own = type.is_a?(GenericInstanceType) ? type.as(GenericInstanceType).generic_type : type
-    return false unless own.is_a?(ModuleType)
-    return true if @program.guessed_ivars.includes?("#{own.full_name} #{name}")
-    ancestor_holders(own.as(ModuleType), [] of ModuleType).each do |ancestor|
-      return true if @program.guessed_ivars.includes?("#{ancestor.full_name} #{name}")
-    end
-    false
-  end
-
   def uninferable_ivar?(type : Type, name : String, seen : Set(UInt64)) : Bool
     return false if seen.includes?(type.object_id)
     seen.add(type.object_id)
@@ -3960,7 +3947,7 @@ pub class MainVisitor < TypeNodeHost
         mod_type = target_type.as(ModuleType)
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
         # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
-        if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name)))
+        if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
@@ -3985,7 +3972,7 @@ pub class MainVisitor < TypeNodeHost
         set_type(node, val_type)
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
-        if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(gen_type, ivar_node.name)))
+        if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
@@ -4033,7 +4020,7 @@ pub class MainVisitor < TypeNodeHost
           # reads (`@@n += 1` in a subclass's body), where hosted reads the statement: not one inside an `if`, a loop, a `case`,
           # a block or a proc.
           if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
-            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
+            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type}")
           end
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
@@ -4044,8 +4031,8 @@ pub class MainVisitor < TypeNodeHost
         else
           # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
           # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
-          if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
-            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
+          if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}") || InlineMacroLedger.def_hidden_assign?(node)
+            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type}")
           end
           # Only a statement of the body is an initializer: the value of an assignment in a def (`@@a = a`) is read where
           # the def runs, with its own locals.
@@ -13491,7 +13478,7 @@ pub class MainVisitor < TypeNodeHost
       if restriction.nil?
         return refuse(node, "parameter '#{arg.name}' of Proc literal must have a type")
       end
-      t = TypeQueries.virtual_type(lookup_under(restriction.as(ASTNode), @scope))
+      t = TypeQueries.virtual_type(unaliased_proc_type(restriction.as(ASTNode), lookup_under(restriction.as(ASTNode), @scope)))
       set_type(restriction.as(ASTNode), t)
       set_type(arg, t)
       arg_types << t
@@ -13567,9 +13554,18 @@ pub class MainVisitor < TypeNodeHost
   # The declared return type of a Proc literal's def, or nil.
   def proc_literal_return(def_node : Def) : Type?
     if rt_node = def_node.return_type
-      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))
+      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))
     end
     nil
+  end
+
+  # The type a proc literal's parameter or return type names: an alias is the type it stands for (hosted resolves the
+  # written type, which removes the alias), so `Proc(A, A)` is `Proc(Int32, Int32)` and the body returns into it.
+  def unaliased_proc_type(written : ASTNode, found : Type) : Type
+    return found unless found.is_a?(AliasType)
+    resolved = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, written, @scope)
+    return found if resolved.is_a?(LookupError)
+    resolved.as(Type)
   end
 
   def visit(node : Self) : Bool

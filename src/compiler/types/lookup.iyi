@@ -121,7 +121,7 @@ pub class TypeLookup
     curr : Type? = nil
     if path.global
       root = program
-      curr = find_item(root, path.names[0], true, true)
+      curr = program.lookup_global_first(path.names[0], scope)
     else
       curr = find_first(root, path.names[0])
     end
@@ -136,7 +136,7 @@ pub class TypeLookup
         owner = target
       end
       return nil unless owner.is_a?(ModuleType)
-      curr = find_item(owner.as(ModuleType), path.names[i], false, false)
+      curr = find_item(owner.as(ModuleType), path.names[i], false)
       if item = curr
         return nil if !include_private && item.private?
       end
@@ -155,7 +155,7 @@ pub class TypeLookup
     imports_open = true
     while scope
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
-      found = find_item(scope, name, own, false)
+      found = find_item(scope, name, own)
       if found
         found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
       elsif hosts && imports_open
@@ -173,10 +173,9 @@ pub class TypeLookup
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,
-  # then its parents, then (for the first item) the namespaces outward
-  # (`Type#lookup_path_item`). A type parameter of a generic scope is one of its
-  # own types (`GenericClassType#lookup_type`).
-  def find_item(scope : ModuleType, name : String, lookup_self : Bool, lookup_in_namespace : Bool) : Type?
+  # then its parents (`Type#lookup_path_item`; the namespaces outward are find_first's walk). A type parameter of a
+  # generic scope is one of its own types (`GenericClassType#lookup_type`).
+  def find_item(scope : ModuleType, name : String, lookup_self : Bool) : Type?
     if found = scope.lookup_type(name)
       return found
     end
@@ -193,7 +192,7 @@ pub class TypeLookup
       if holder.is_a?(ModuleType)
         vars = holder.as(ModuleType).generic_type_vars
         next if vars && vars.includes?(name) && parent.generic_base
-        if match = find_item(holder.as(ModuleType), name, false, false)
+        if match = find_item(holder.as(ModuleType), name, false)
           # An answer in the generic's own parameters is the instance's argument for it (hosted
           # GenericInstanceType#lookup_path_item): `T` under `class Fixed < Mid(String)`, `Mid(U) < Box(U)`.
           if match.is_a?(TypeParameterType) && parent.generic_base
@@ -203,11 +202,6 @@ pub class TypeLookup
           end
           return match
         end
-      end
-    end
-    if lookup_in_namespace && !scope.is_a?(SemanticProgram)
-      if ns = scope.namespace
-        return unit_loses_to_program(find_item(ns, name, false, lookup_in_namespace), name)
       end
     end
     nil

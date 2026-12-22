@@ -779,6 +779,21 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
+        # Hosted restricts a named argument as a positional one (method_lookup.cr:372): a union's metaclass is restricted
+        # by the written restriction's own rule.
+        union_written = definition.args[index].restriction
+        if union_written && named_arg.type.is_a?(UnionMetaclassType)
+          answer = ArgRestriction.restrict_argument(ts, defining, union_written.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
+          if answer.error
+            return MatchAttempt.refused(answer.error.to_s) if answer.error.to_s.starts_with?("a union's metaclass ")
+            return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, union_written.as(ASTNode), named_arg.type)
+          end
+          return MatchAttempt.none if answer.type.nil?
+          exact = false if answer.type.as(Type) != named_arg.type
+          named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
+          named_i += 1
+          next
+        end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error
           return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)

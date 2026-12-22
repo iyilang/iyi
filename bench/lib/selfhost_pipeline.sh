@@ -3906,36 +3906,22 @@ prove_mutation "a union metaclass over a class that has a subclass is held as a 
   '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }' \
   '      return false' -- \
   refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_typeof_union_named_restriction.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_typeof_union_named_restriction.iyi" > "$WORK/pipeline_typeof_union_named_restriction.hosted" 2>&1; then
-  echo "  FAIL: hosted does not build pipeline_typeof_union_named_restriction"
-  status=1
-elif port_refuses_fixture "$WORK/tool$EXE" pipeline_typeof_union_named_restriction "against the restriction Object.class is not ported"; then
-  echo "  pipeline_typeof_union_named_restriction refused by name, where hosted builds it"
+# A union's metaclass passed as a named argument to a parameter written as a metaclass is restricted by the written metaclass's own
+# rule, as a positional argument is (method_lookup.cr:372): `Object.class` takes it, and the fallback overload is never reached.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_typeof_union_named_restriction; then
+    echo "  pipeline_typeof_union_named_restriction runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_typeof_union_named_restriction.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_typeof_union_named_restriction does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '        if union_written && named_arg.type.is_a?(UnionMetaclassType)' '        if false && union_written && named_arg.type.is_a?(UnionMetaclassType)' -- \
+    closure_run_refusal_check pipeline_typeof_union_named_restriction || status=1
 else
-  echo "  FAIL: the port did not refuse pipeline_typeof_union_named_restriction by name"
-  status=1
+  host_limited "selfhost_pipeline: the run check of pipeline_typeof_union_named_restriction needs a host that runs the programs it builds"
 fi
-# Without the refusal the named argument is restricted as a plain metaclass and no overload takes it (hosted's takes it).
-named_restriction_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/named_restriction_tool" || return 2
-  local rc=0
-  port_refuses_fixture "$WORK/named_restriction_tool$EXE" pipeline_typeof_union_named_restriction \
-    "against the restriction Object.class is not ported" > /dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] && return 0
-  [ "$rc" -eq 1 ] && return 1
-  grep -Fq "no overload matches 'f'" "$WORK/pipeline_typeof_union_named_restriction.refused.log" && return 1
-  return 2
-}
-prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    return nil unless holds && writes_metaclass?(written)' '    return nil' -- \
-  named_restriction_mutation_check || status=1
-prove_mutation "a union metaclass refused in a named argument only fails the def, so the fallback overload answers" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.refused(refusal)' \
-  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.failed(refusal)' -- \
-  named_restriction_mutation_check || status=1
 prove_mutation "a union's metaclass stored in a slot of another type is refused" \
   "$REPO/src/compiler/lower/cast.iyi" \
   '  return unless from.is_a?(UnionMetaclassType)' '  return' -- \

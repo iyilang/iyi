@@ -507,23 +507,29 @@ for file in "$FIXTURES/prove/"*.ir; do
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
 for name in induction_start srem_urem nsw_add repeat_flag repeat_cmp range_arith; do fixture_check prove "$name" changed; done
-for name in induction_start_negative srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep; do fixture_check prove "$name" keep; done
+for name in induction_start_negative srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
-if ./bin/iyi build -o "$WORK/compile_native$EXE" src/compiler/tools/compile_native.iyi >"$WORK/rt-tool.build.log" 2>&1; then
-  "$PY" - "$(native_path "$WORK")" "$(native_path "$FIXTURES/prove/runtime")" "$(native_path "$WORK/compile_native$EXE")" "$EXE" <<'PY' || fail 'range proof runtime negatives disagree with the hosted build'
+case "$HOST_ID" in
+  darwin-arm64) NATIVE_TARGET=aarch64-apple-darwin ;;
+  linux-x86_64) NATIVE_TARGET=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) NATIVE_TARGET=x86_64-pc-windows-msvc ;;
+  *) fail "the native back end has no target for $HOST_ID"; exit 1 ;;
+esac
+if ./bin/iyi build -o "$(native_path "$WORK/compile_native$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/rt-tool.build.log" 2>&1; then
+  "$PY" - "$(native_path "$WORK")" "$(native_path "$FIXTURES/prove/runtime")" "$(native_path "$WORK/compile_native$EXE")" "$EXE" "$NATIVE_TARGET" <<'PY' || fail 'range proof runtime negatives disagree with the hosted build'
 import os, subprocess, sys
-work, runtime, tool, exe = sys.argv[1:]
+work, runtime, tool, exe, target = sys.argv[1:]
 # The hosted and native builds, both at release, must agree on exit status, stdout and the first line of stderr.
 # The expected status is 1 where a check must really fire: an index below -len, and an overflow.
-programs = [('rem_div', 0), ('min_rem', 0), ('induction_index', 1), ('overflow_flag', 1)]
+programs = [('rem_div', 0), ('min_rem', 0), ('induction_index', 1), ('overflow_flag', 1), ('host_target', 0)]
 bad = 0
 for name, expected in programs:
     source = os.path.join(runtime, name + '.iyi')
     hosted = os.path.join(work, 'rt-hosted-' + name + exe)
     native = os.path.join(work, 'rt-native-' + name + exe)
     for args in (['./bin/iyi', 'build', '--release', '-o', hosted, source],
-                 [tool, source, '-o', native, '--pipeline', 'typed', '--prelude', '--release']):
+                 [tool, source, '-o', native, '--pipeline', 'typed', '--prelude', '--release', '--target', target]):
         built = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
         if built.returncode != 0:
             print('  build failed:', ' '.join(args), file=sys.stderr)

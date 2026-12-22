@@ -298,6 +298,7 @@ class Prover
       pair = flag.args[0].as(Inst)
       next unless pair.op == Op::Intrinsic
       successor = @cfg.index(term.targets[success_truth ? 0 : 1])
+      next if successor == 0
       next unless @cfg.preds(successor).size == 1 && @cfg.preds(successor)[0] == block
       @checked[pair] = successor unless @checked.has_key?(pair)
     end
@@ -471,6 +472,7 @@ class Prover
           unless value == phi
             increment = step_of(phi, value)
             return nil if increment.nil?
+            return nil if increment == min_int(64)
             return nil if !step.nil? && step != increment
             guard = header_guard(header, pred, phi)
             return nil unless guard
@@ -570,7 +572,7 @@ class Prover
     elsif inst.op == Op::Trunc
       return nil if indeterminate?(inst.args[0])
       source = base(inst.args[0])
-      return source if source.lo >= lo && source.hi <= hi
+      return source if source.lo <= source.hi && source.lo >= lo && source.hi <= hi
     elsif inst.op == Op::Add || inst.op == Op::Sub || inst.op == Op::Mul
       return nil if indeterminate?(inst.args[0]) || indeterminate?(inst.args[1])
       exact = arithmetic_range(inst.op, inst.args[0], inst.args[1])
@@ -668,7 +670,7 @@ class Prover
     @cfg.rpo.each do |block|
       @cfg.block(block).insts.each do |inst|
         range = structural(inst, block)
-        @ranges[inst] = range if range
+        @ranges[inst] = range if range && range.lo <= range.hi
       end
     end
   end
@@ -869,6 +871,7 @@ class Prover
     return false if d.lo > d.hi
     return false if d.lo <= 0_i64 # mutation R5-divisor: a divisor that can be zero or negative stays signed
     x = range_at(dividend)
+    return false if x.lo > x.hi
     return false if x.lo < 0_i64 # mutation R5-div: a dividend that can be negative stays signed
     true
   end

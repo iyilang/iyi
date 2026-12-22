@@ -1,0 +1,53 @@
+module test/language/semantic_allows_a_default_method_bounded_cgaj_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Coll
+    trait Cmp
+      abstract def cmp : Int32
+    end
+
+    trait Container
+      type Elem
+
+      abstract def first : Elem
+
+      def biggest : Elem where Elem : Cmp
+        first
+      end
+    end
+
+    struct Score
+      def initialize
+      end
+    end
+
+    impl Cmp for Score
+      def cmp : Int32
+        1
+      end
+    end
+
+    struct Scores
+      def initialize
+      end
+    end
+
+    impl Container for Scores
+      type Elem = Score
+
+      def first : Score
+        Score.new
+      end
+    end
+  end
+end
+
+test "allows a default method bounded on the associated type" do
+  assert_eq "Int32", static_type(begin
+    App::Coll::Scores.new.biggest.cmp
+  end)
+end

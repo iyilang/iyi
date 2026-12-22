@@ -1,0 +1,20 @@
+module test/language/semantic_case_static_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Fails
+    def self.go(n : Int32) : Int32
+      case n
+      when Int32 then it
+      else            it
+      end
+    end
+  end
+end
+
+test "binds `it` in a `when` branch and in the else" do
+  assert_eq "Int32", static_type(App::Fails.go(1))
+end

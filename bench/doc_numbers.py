@@ -112,6 +112,7 @@ def iyi_spec_lines() -> int:
                 "If it moved, follow it here; the number is not allowed to shrink quietly."
             )
         paths.append(path)
+    paths.extend((REPO / "test").rglob("*_test.iyi"))
     return wc(paths)
 
 

@@ -3089,6 +3089,8 @@ pub class MainVisitor < TypeNodeHost
     end
     if node.name == "self"
       if sc = @scope
+        # Hosted main_visitor.cr 399-403: the program (a top-level def) is no self.
+        return refuse(node, "there's no self in this scope") if sc.is_a?(SemanticProgram)
         set_type(node, sc)
         return false
       else

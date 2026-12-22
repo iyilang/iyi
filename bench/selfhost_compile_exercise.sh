@@ -124,6 +124,9 @@ FIXTURES=(
   "bench/fixtures/compile_generic_include.iyi"
   "bench/fixtures/compile_include_nilable.iyi"
   "bench/fixtures/compile_macro_magic_default.iyi"
+  "bench/fixtures/compile_const_type_alias.iyi"
+  "bench/fixtures/compile_param_string_name.iyi"
+  "bench/fixtures/compile_self_responds_to.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
 )
 
@@ -1022,6 +1025,9 @@ check_refusal() {
     compile_generic_guess_refused.iyi)
       expected="can't infer the type of instance variable '@value' of GuessIncluder"
       ;;
+    compile_toplevel_self_refused.iyi)
+      expected="there's no self in this scope"
+      ;;
     compile_generic_nested_new_refused.iyi)
       expected="wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)"
       ;;
@@ -1218,11 +1224,15 @@ clean_must_pass "a generated new's magic defaults are the def initialize's lines
 clean_must_pass "a class that includes generic modules runs their initialize and defaults, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
 clean_must_pass "a class holds its own nilable copy of the variable a module only an earlier initialize assigns, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
 clean_must_pass "a macro parameter's magic default is the macro call's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
+clean_must_pass "a constant that is a path to a type is the type, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
+clean_must_pass "a string literal is an external parameter name, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_param_string_name.iyi" "$WORK/out_cr_compile_param_string_name.txt"
+clean_must_pass "responds_to? with no receiver asks self, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_self_responds_to.iyi" "$WORK/out_cr_compile_self_responds_to.txt"
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
+clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
 clean_must_pass "a parameter whose default is nil gives its variable the type Nil" check_refusal "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
@@ -1399,6 +1409,38 @@ mutate_compiler_source "a generic class looks its new up in its ancestors" \
   '    return false if instance.is_a?(GenericClassType) || generic_class_instance_ancestor?(instance.as(ModuleType).parents)' \
   '    return false if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
+
+# A constant that is a path to a type is no compile-time value (compile_const_type_alias): refusing every path made the
+# fixture refuse; a mutant that refuses again is caught by the refusal.
+mutate_compiler_source "a constant that is a path to a type is refused as a possible compile-time value" \
+  "$REPO/src/compiler/lower/const.iyi" \
+  '  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path))' \
+  '  if value.is_a?(Path)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
+
+# A string literal names a parameter from outside (compile_param_string_name): read as a name only when it is an
+# identifier, the fixture does not parse.
+mutate_compiler_source "a string literal is no external parameter name" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    if allow_external_name && (@token.type == TokenKind::IDENT || string_literal_start?)' \
+  '    if allow_external_name && (@token.type == TokenKind::IDENT)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_param_string_name.iyi" "$WORK/out_cr_compile_param_string_name.txt"
+
+# `responds_to?` with no receiver is a test on self (compile_self_responds_to): a call of a method nobody defines.
+mutate_compiler_source "responds_to? with no receiver is an ordinary call" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    when Keyword::RESPONDS_TO_QUESTION
+      return parse_responds_to(Var.new("self").at(location))' \
+  '    when Keyword::RESPONDS_TO_QUESTION
+      nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_self_responds_to.iyi" "$WORK/out_cr_compile_self_responds_to.txt"
+
+# The program is no self (compile_toplevel_self_refused): typed, `responds_to?` in a top-level def builds.
+mutate_compiler_source "self in a top-level def is the program" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' if sc.is_a?(SemanticProgram)' \
+  ' if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 
 # A class takes the `initialize` of the first ancestor that has one, so a variable only another included module's
 # initialize assigns (or a method of it) is nil in the class: the class holds its own nilable copy of the module's

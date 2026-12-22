@@ -1,0 +1,7 @@
+# `self` in a def written at the top level is refused: the program is no self (hosted main_visitor.cr visit(Var)), and
+# neither is the receiver of a `responds_to?` with none.
+def ask
+  responds_to?(:ask)
+end
+
+puts ask

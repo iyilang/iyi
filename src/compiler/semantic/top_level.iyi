@@ -4205,6 +4205,12 @@ pub class SemanticProgram < NonGenericModuleType
     @type_clock += 1
   end
 
+  # What a cover answer (CallCover.all?) depends on beyond its arguments: the types registered, the includes and
+  # superclasses set, and the generic instances made. It moves whenever one of them does.
+  def cover_epoch : Int64
+    @shape_epoch + (@type_clock.to_i64 << 32)
+  end
+
   @arm_levels : Hash(UInt64, ArmLevels) = Hash(UInt64, ArmLevels).new
   @arm_levels_epoch : Int64 = -1_i64
 

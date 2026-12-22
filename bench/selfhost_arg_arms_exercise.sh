@@ -256,8 +256,8 @@ prove_mutation 'named argument types participate in matching' "$REPO/src/compile
   '      named_types = collected' \
   '      named_types = nil' -- check_arms || status=1
 prove_mutation 'module-only walk does not search the superclass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return Matches.new(matches, CallCover.all?(signature, matches)) if walk == ArmWalk::Modules && matches.size > level_start' \
-  '      return Matches.new(matches, CallCover.all?(signature, matches)) if false' -- check_arms || status=1
+  '      return Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch)) if walk == ArmWalk::Modules && matches.size > level_start' \
+  '      return Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch)) if false' -- check_arms || status=1
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
   '    unless autocast && false' -- check_arms || status=1

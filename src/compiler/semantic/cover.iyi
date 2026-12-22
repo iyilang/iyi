@@ -4,6 +4,16 @@ import compiler/semantic/top_level::{AliasType, ClassType, NonGenericModuleType,
 import compiler/types/types::{GenericClassInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/semantic/match::{CallSignature, Match}
 
+# One answer of CallCover.all? with what its key names.
+class CoverAnswer
+  getter covered : Bool
+  getter signature : CallSignature
+  getter matches : Array(Match)
+
+  def initialize(@covered : Bool, @signature : CallSignature, @matches : Array(Match))
+  end
+end
+
 # Hosted semantic/cover.cr:52-89, 116-159 and 180-278. Only restricted
 # positions participate in the cartesian product; unrestricted positions are
 # covered by every arm.
@@ -65,8 +75,57 @@ pub class CallCover
     nil
   end
 
-  def self.all?(signature : CallSignature, matches : Array(Match)) : Bool
+  # The answers of `all?` for the shape of the program they were given in (the `epoch` it passes: the types registered
+  # and the generic instances made so far, which is what the subtypes and includers an expansion walks change with). The
+  # same call is asked again by every typing of a def instance, with the same defs and argument types.
+  # Each answer holds the signature and the matches its key names by object id, so none of them is freed, and its
+  # address taken by another object, while the answer is kept.
+  @@answers : Hash(String, CoverAnswer) = Hash(String, CoverAnswer).new
+  @@answers_epoch : Int64 = -1_i64
+
+  # What the answer reads of a type: a union by its members, any other type by itself.
+  private def self.type_key(type : Type, parts : Array(String)) : Nil
+    if type.is_a?(UnionType)
+      parts << "("
+      type.as(UnionType).union_types.each { |member| type_key(member, parts) }
+      parts << ")"
+    else
+      parts << type.object_id.to_s
+    end
+    nil
+  end
+
+  def self.all?(signature : CallSignature, matches : Array(Match), epoch : Int64) : Bool
     return false if matches.empty?
+    if epoch != @@answers_epoch
+      @@answers.clear
+      @@answers_epoch = epoch
+    end
+    parts = [] of String
+    signature.arg_types.each { |type| type_key(type, parts) }
+    if named = signature.named_args
+      named.each do |arg|
+        parts << arg.name
+        type_key(arg.type, parts)
+      end
+    end
+    matches.each do |match|
+      parts << "|"
+      parts << match.definition.object_id.to_s
+      match.arg_types.each { |type| type_key(type, parts) }
+      parts << ";"
+      match.named_arg_types.each { |arg| type_key(arg.type, parts) }
+    end
+    key = parts.join(",")
+    if known = @@answers[key]?
+      return known.covered
+    end
+    answer = compute_all?(signature, matches)
+    @@answers[key] = CoverAnswer.new(answer, signature, matches)
+    answer
+  end
+
+  private def self.compute_all?(signature : CallSignature, matches : Array(Match)) : Bool
     choices = [] of Array(Type)
     indices = [] of Bool
     i = 0

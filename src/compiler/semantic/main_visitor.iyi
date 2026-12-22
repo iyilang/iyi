@@ -7501,7 +7501,7 @@ pub class MainVisitor < TypeNodeHost
       end
       named_types = collected
     end
-    CallCover.all?(CallSignature.new(signature.name, types, named_types, signature.block), matches)
+    CallCover.all?(CallSignature.new(signature.name, types, named_types, signature.block), matches, @program.cover_epoch)
   end
 
   def lookup_arm_levels(levels : Array(Type), owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, signature : CallSignature) : Matches
@@ -7564,11 +7564,11 @@ pub class MainVisitor < TypeNodeHost
       if signature.autocast_nodes && matches.size > level_start
         return Matches.new(matches, true)
       end
-      return Matches.new(matches, CallCover.all?(signature, matches)) if walk == ArmWalk::Modules && matches.size > level_start
-      return Matches.new(matches, true) if signature.autocast_nodes.nil? && CallCover.all?(signature, matches)
+      return Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch)) if walk == ArmWalk::Modules && matches.size > level_start
+      return Matches.new(matches, true) if signature.autocast_nodes.nil? && CallCover.all?(signature, matches, @program.cover_epoch)
     end
     return Matches.new(matches, false, first_error) if matches.empty? && first_error
-    Matches.new(matches, CallCover.all?(signature, matches))
+    Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch))
   end
 
   # Two imports supplying a def named *name* (recorded by `add_imported_defs`): hosted

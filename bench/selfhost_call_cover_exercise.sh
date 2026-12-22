@@ -59,4 +59,8 @@ prove_mutation 'an arm past the thirty-second is another arm' "$COVER" \
   '          set[arm >> 6] = set[arm >> 6] | (1_u64 << (arm & 63))' '          set[arm >> 6] = set[arm >> 6] | (1_u64 << (arm & 31))' -- check_cover || status=1
 prove_mutation 'a position with no choice leaves a combination uncovered' "$COVER" \
   '    choices.each { |list| return true if list.empty? }' '    choices.each { |list| return false if list.empty? }' -- check_cover || status=1
+# The answers are kept by what they read: the arguments' types, and each arm's definition and types (the same
+# arguments met by other arms are another answer).
+prove_mutation 'an answer is kept by what it reads, not by the number of arguments' "$COVER" \
+  '    key = parts.join(",")' '    key = signature.arg_types.size.to_s' -- check_cover || status=1
 exit "$status"

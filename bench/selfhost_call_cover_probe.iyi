@@ -43,7 +43,7 @@ end
 
 def covered(program : SemanticProgram, args : Array(Type), arms : Array(Array(Type)), restricted : Array(Bool)) : Bool
   matches = arms.map { |types| arm(program, "pick", types, restricted) }
-  CallCover.all?(CallSignature.new("pick", args), matches)
+  CallCover.all?(CallSignature.new("pick", args), matches, program.cover_epoch)
 end
 
 def row(*types : Type) : Array(Type)

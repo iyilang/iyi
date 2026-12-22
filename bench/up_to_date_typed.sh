@@ -150,6 +150,26 @@ for pair in 'race_a 1' 'race_b 2'; do
   [ "$rc" -eq "$2" ] || { echo "FAIL: concurrent build left wrong executable for $1: $rc"; exit 1; }
 done
 echo 'PASS: concurrent builds preserve output identity'
+python3 - "$STAGE1" "$NATIVE_TMP" "$EXE" <<'PY'
+import os, pathlib, shutil, subprocess, sys
+
+candidate = pathlib.Path(sys.argv[2]) / ('compiler' + sys.argv[3])
+shutil.copyfile(sys.argv[1], candidate)
+os.chmod(candidate, os.stat(sys.argv[1]).st_mode)
+cmd = [str(candidate), 'build', '--prelude=empty', '-o', 'identity' + sys.argv[3], 'main.iyi']
+def build():
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+build()
+if b' is up to date' not in build():
+    raise SystemExit('FAIL: compiler identity baseline rebuilt')
+stamp = candidate.stat().st_mtime
+os.utime(candidate, (stamp + 5, stamp + 5))
+if b' is up to date' in build():
+    raise SystemExit('FAIL: changed compiler metadata skipped')
+if b' is up to date' not in build():
+    raise SystemExit('FAIL: compiler identity did not stabilize')
+print('PASS: compiler identity invalidated')
+PY
 python3 - "$STAGE1" "$EXE" <<'PY'
 import statistics, subprocess, sys, time
 cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program' + sys.argv[2], 'main.iyi']

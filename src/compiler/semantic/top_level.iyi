@@ -3140,9 +3140,21 @@ pub class LibType < NonGenericModuleType
   end
 end
 
+# One `include` or `extend` of an instance of a generic module, where hosted adds the including type to the generic's
+# list (GenericModuleInstanceType#add_including_type): the type that wrote it and the place it is written.
+pub class GenericInclude
+  getter owner : Type
+  getter location : Location?
+
+  def initialize(@owner : Type, @location : Location?)
+  end
+end
+
 pub class GenericModuleType < ModuleType
   getter type_vars : Array(String)
   property splat_index : Int32?
+  # The includes of its instances, in the order written (which is the order hosted records the includers in).
+  getter include_log : Array(GenericInclude) = [] of GenericInclude
 
   # The unbound generic with its type variables, `Box(T)`: the hosted
   # `to_s_with_options` (2204-2215). `full_name` is the name without them.
@@ -3987,6 +3999,8 @@ pub class MacroTypeLinks
   # Where a type is declared against the site (MacroMethods.site_order). A type with no place is one the compiler made
   # before any source was read.
   def self.type_order(type : Type) : Int32
+    # An `extend` makes the metaclass of the type that writes it the includer: it is read where its type is.
+    type = type.as(MetaclassType).instance_type if type.is_a?(MetaclassType)
     locations = type.locations
     held = locations ? locations.first? : nil
     return 0 if held.nil?
@@ -4045,14 +4059,31 @@ pub class MacroTypeLinks
   # The includers: hosted lists each at its `include`, which is not recorded, so a class the site stands in or a reopened
   # one cannot be placed against it.
   def self.includer_nodes(type : Type, scope : ModuleType?) : Array(ASTNode)?
+    # A generic module lists the type of each include of one of its instances, in the order they are written (hosted
+    # GenericModuleInstanceType#add_including_type adds it to the generic's list, and skips a generic includer, whose
+    # instances record themselves where the program is typed, which the port cannot place; an extend lists a metaclass).
+    if type.is_a?(GenericModuleType)
+      listed = [] of Type
+      type.as(GenericModuleType).include_log.each do |written|
+        owner = written.owner
+        return nil if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType) || owner.is_a?(MetaclassType) || owner.generic_base
+        case MacroMethods.site_order(written.location)
+        when 2
+          return nil
+        when 0
+          listed << owner
+        end
+      end
+      return type_nodes(listed, scope)
+    end
     open = open_types(scope)
     return nil if open.nil?
     listed = [] of Type
-    # A generic module is included through each instance, and the port records them where the program is typed.
-    return nil if type.is_a?(GenericModuleType)
     type.macro_includers.each do |member|
-      return nil if member.generic_base
-      return nil if MacroMethods.top_site? && !MacroMethods.all_declared? && (open.any? { |held| held.object_id == member.object_id } || reopened?(member))
+      # An `extend` makes the type's metaclass the includer, which is where its type is written.
+      anchor = member.is_a?(MetaclassType) ? member.as(MetaclassType).instance_type : member
+      return nil if anchor.generic_base
+      return nil if MacroMethods.top_site? && !MacroMethods.all_declared? && (open.any? { |held| held.object_id == anchor.object_id } || reopened?(anchor))
       listed << member
     end
     seen = visible_types(listed)
@@ -10816,6 +10847,7 @@ pub class TopLevelVisitor < Visitor
       @current_type.include(type)
       if node.name.is_a?(Generic) && @program.merge_hook.nil?
         @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)
       end
     end
     run_module_hooks(node.name, type, "included", node)
@@ -10841,6 +10873,7 @@ pub class TopLevelVisitor < Visitor
     # (hosted includes the instance), once a type system can make the instance.
     if node.name.is_a?(Generic) && @program.merge_hook.nil?
       @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+      type.as(GenericModuleType).include_log << GenericInclude.new(meta, node.location) if type.is_a?(GenericModuleType)
     end
     run_module_hooks(node.name, type, "extended", node)
     false

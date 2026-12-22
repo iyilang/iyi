@@ -2615,6 +2615,28 @@ else
   host_limited "selfhost_pipeline: the site order run checks need a host that runs the programs they build"
 fi
 
+# A generic module's includers are the types that include its instances, in the order written (T19PrvMacro; hosted
+# GenericModuleInstanceType#add_including_type): pipeline_macro_includers_generic, _includers_order. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_includers_generic pipeline_macro_includers_order; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a generic module's includes are not logged" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)\n      end\n    end\n    run_module_hooks(node.name, type, "included", node)' \
+    $'      end\n    end\n    run_module_hooks(node.name, type, "included", node)' -- \
+    closure_run_mutation_check pipeline_macro_includers_generic || status=1
+  prove_mutation "an include written after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        case MacroMethods.site_order(written.location)' '        case 0' -- \
+    closure_run_mutation_check pipeline_macro_includers_order || status=1
+else
+  host_limited "selfhost_pipeline: the generic includers run checks need a host that runs the programs they build"
+fi
+
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_annotation_pub; then
@@ -2714,16 +2736,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_macro_ann_value is not refused by name"
     status=1
   fi
-  if refused_with "$WORK/tool$EXE" pipeline_macro_includers_generic "TypeNode#includers"; then
-    echo "  pipeline_macro_includers_generic is refused by name"
-  else
-    echo "  FAIL: pipeline_macro_includers_generic is not refused by name"
-    status=1
-  fi
-  prove_mutation "a generic module's includers are read from the port's own list" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    return nil if type.is_a?(GenericModuleType)' \
-    '    nil' -- \
-    refused_mutation pipeline_macro_includers_generic "TypeNode#includers" || status=1
   prove_mutation "an annotation read as a value is typed no value" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    refuse(node, "not ported: the annotation #{node} written where a value is read' \
     '    false && refuse(node, "not ported: the annotation #{node} written where a value is read' -- \

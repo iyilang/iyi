@@ -1456,6 +1456,17 @@ pub class Parser < Lexer
   end
 
   def parse_var_or_call(location : Location, global : Bool = false, call_only : Bool = false) : ASTNode
+    # hosted parser.cr 6208-6240: the pseudo-methods with no receiver are on `self` (`responds_to?(:name)`).
+    case @token.keyword
+    when Keyword::IS_A_QUESTION
+      return parse_is_a(Var.new("self").at(location))
+    when Keyword::AS_QUESTION
+      return parse_as(Var.new("self").at(location), true)
+    when Keyword::RESPONDS_TO_QUESTION
+      return parse_responds_to(Var.new("self").at(location))
+    when Keyword::NIL_QUESTION
+      return parse_nil_question(Var.new("self").at(location)) unless @in_macro_expression
+    end
     name = @token.value
     name_end = token_end_location
     is_var = !global && var?(name)
@@ -5488,14 +5499,13 @@ pub class Parser < Lexer
     uses_param = false
     do_next_token = true
 
-    if allow_external_name && (@token.type == TokenKind::IDENT || @token.type == TokenKind::STRING)
+    if allow_external_name && (@token.type == TokenKind::IDENT || string_literal_start?)
       name_location = @token.location
       if @token.type == TokenKind::IDENT
         external_name = @token.value
         next_token
       else
-        external_name = @token.value
-        next_token
+        external_name = parse_string_without_interpolation("external name")
       end
 
       if external_name.empty?

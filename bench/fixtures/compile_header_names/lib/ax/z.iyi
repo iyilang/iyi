@@ -1,0 +1,9 @@
+module lib/ax/z
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+pub def zf : Int32
+  90
+end

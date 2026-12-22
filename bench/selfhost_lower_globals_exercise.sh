@@ -354,9 +354,11 @@ prove_mutation "a guessed class variable is not flagged thread-local" "$REPO/src
 prove_mutation "a nil-valued class variable's global is declared at its declaration, not at its first read" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  if init.nil? || init.is_a?(NilLiteral)\n    return\n  end\n  node = init.as(ASTNode)' \
   $'  if init.nil? || init.is_a?(NilLiteral)\n    class_var_global(low, cvar) unless init.nil?\n    return\n  end\n  node = init.as(ASTNode)' -- lowglob_check || status=1
-prove_mutation "a nilable union declared with no value is refused, not its zero union" "$REPO/src/compiler/lower/class_var.iyi" \
-  "  if !(init.nil? || init.is_a?(NilLiteral)) || !cvar.type.is_a?(MixedUnionType)" \
-  "  if !init.is_a?(NilLiteral) || !cvar.type.is_a?(MixedUnionType)" \
+# Hosted's get_global_var gives a class variable declared with no value the zero of its type, whatever it is (t18-prv); a
+# mutant that refuses the ones that are not a nilable reference as the port once did is caught on D's @@w, the zero union.
+prove_mutation "a class variable declared with no value is the zero of its type, not refused" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if !nilable_reference_type?(cvar.type)\n    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)' \
+  $'  if !nilable_reference_type?(cvar.type)\n    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")' \
   -- lowglob_check lowglob_cvar_nilable_order '^lower: class variable @@w is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet \(hosted class_var\.cr: declare_class_var\)$' || status=1
 prove_mutation "a pointer class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if !(ir.int? || ir.float? || ir.pointer?)" "  if !(ir.int? || ir.float?)" -- lowglob_check lowglob_cvar_pointer '^lower: class variable @@ptr has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1

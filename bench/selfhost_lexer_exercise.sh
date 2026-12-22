@@ -256,7 +256,8 @@ for fixture in \
   "$REPO"/samples/iyi/boot/registry.iyi \
   "$REPO"/bench/fixtures/lexmode_macro_tokens.iyi \
   "$REPO"/bench/fixtures/lexmode_string_concat_and_magic.iyi \
-  "$REPO"/bench/fixtures/lexmode_octal_escapes.iyi; do
+  "$REPO"/bench/fixtures/lexmode_octal_escapes.iyi \
+  "$REPO"/bench/fixtures/lexmode_number_range.iyi; do
   name="$(basename "$fixture")"
   rel="${fixture#$REPO/}"
   fixture_native="$(native_path "$fixture")"
@@ -304,6 +305,70 @@ for bad in \
     status=1
   fi
 done
+
+# The sentence of a refusal is hosted's: a NUL byte inside the source is refused where the lexer reaches it (it took
+# it for the end of the file, so `puts 1<NUL>puts 2` built as `puts 1`), and an integer literal wider than its kind is
+# refused with the type and the suffix that would take it (a number past a UInt64 was taken for an Int128, and one
+# written in another base wrapped at 64 bits). Each case is a printf format for the program's bytes.
+SENTENCE_CASES=(
+  'nul_end:puts 1\n\000'
+  'nul_mid:puts 1\000\nputs 2\n'
+  'nul_comment:# a\000b\nputs 1\n'
+  'nul_after_semicolon:puts 1; \000 puts 2\n'
+  'nul_start:\000puts 1\n'
+  'num_u64:x = 18446744073709551616\n'
+  'num_neg_i64:x = -9223372036854775809\n'
+  'num_neg_20:x = -18446744073709551615\n'
+  'num_30_digits:x = 123456789012345678901234567890\n'
+  'num_neg_30_digits:x = -123456789012345678901234567890\n'
+  'num_i128:x = 170141183460469231731687303715884105728\n'
+  'num_u128:x = 340282366920938463463374607431768211455\n'
+  'num_past_u128:x = 340282366920938463463374607431768211456\n'
+  'num_39_nines:x = 999999999999999999999999999999999999999\n'
+  'num_hex_u64:x = 0x10000000000000000\n'
+  'num_hex_80_bits:x = 0x100000000000000000000\n'
+  'num_hex_past_u128:x = 0x100000000000000000000000000000000\n'
+  'num_underscored:x = 1_8446744073709551616\n'
+  'suf_i8:x = 300_i8\n'
+  'suf_u8_negative:x = -1_u8\n'
+  'suf_u64:x = 18446744073709551616_u64\n'
+  'suf_i128:x = 340282366920938463463374607431768211456_i128\n'
+  'suf_u128:x = 340282366920938463463374607431768211456_u128\n'
+  'suf_hex_i32:x = 0xffffffff_i32\n'
+)
+
+# check_lexer_sentences EXE: 1 when EXE's refusal of a case words it other than hosted's, or accepts it; 2 when the
+# hosted compiler gave no refusal to compare with.
+check_lexer_sentences() {
+  local entry name format want got
+  for entry in "${SENTENCE_CASES[@]}"; do
+    name="${entry%%:*}"
+    format="${entry#*:}"
+    printf "$format" > "$WORK/sentence-$name.iyi"
+    "$IYI" build -o "$WORK_NATIVE/sentence-hosted$EXE" "$WORK_NATIVE/sentence-$name.iyi" > "$WORK/sentence-$name.hosted" 2>&1 || true
+    want="$(grep -a -m1 '^Error: ' "$WORK/sentence-$name.hosted" | sed 's/^Error: //')"
+    if [ -z "$want" ]; then
+      echo "  sentence case $name: hosted gave no Error line"
+      cat "$WORK/sentence-$name.hosted"
+      return 2
+    fi
+    "$1" "$WORK_NATIVE/sentence-$name.iyi" > "$WORK/sentence-$name.port" 2>&1 || true
+    got="$(grep -a -m1 'Syntax error in' "$WORK/sentence-$name.port" | sed 's/^.*Syntax error in .*\.iyi:[0-9]*:[0-9]*: //')"
+    if [ "$got" != "$want" ]; then
+      echo "  sentence case $name: hosted '$want', port '$got'"
+      return 1
+    fi
+  done
+  return 0
+}
+
+echo
+echo "== 4b. Refusals the lexer words as hosted does (NUL bytes, integer literals past their kind)"
+if check_lexer_sentences "$WORK/exercise-release$EXE"; then
+  echo "  ${#SENTENCE_CASES[@]} refusals carry hosted's sentence"
+else
+  status=1
+fi
 
 echo
 echo "== 5. Guarded mutation proofs (verify patch applies, exercise fails, revert passes)"
@@ -391,6 +456,78 @@ prove_mutation "altering the octal escape to read two digits" \
   "while count < 3 && peek_next_char >= '0' && peek_next_char <= '7'" \
   "while count < 2 && peek_next_char >= '0' && peek_next_char <= '7'" \
   -- check_octal_fixture || status=1
+# check_lexer_refusals: the mutant's refusal of a case words it other than hosted's (or accepts it). The mutant is built in
+# plain mode, which runs the same tokenizer as release mode when given a file.
+check_lexer_refusals() {
+  local rc
+  rm -f "$WORK/mut-exercise$EXE"
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_lexer_exercise.iyi" > "$WORK/mut-build.log" 2>&1 ||
+     [ ! -x "$WORK/mut-exercise$EXE" ]; then
+    echo "INVALID MUTANT: lexer exercise failed to build"
+    cat "$WORK/mut-build.log"
+    return 0
+  fi
+  if check_lexer_sentences "$WORK/mut-exercise$EXE"; then
+    return 0
+  else
+    rc=$?
+    [ "$rc" -eq 1 ] && return 1
+    echo "INVALID MUTANT: the hosted oracle failed"
+    return 0
+  fi
+}
+
+prove_mutation "a NUL byte short of the end is taken for the end of the source" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  "    return unless current_pos < @source.bytesize" \
+  "    return" \
+  -- check_lexer_refusals || status=1
+
+prove_mutation "an unsuffixed integer past a UInt64 is taken for an Int128" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'    elsif sz < 39\n      integer_doesnt_fit(literal, limit_type, "i128")' \
+  $'    elsif sz < 39\n      NumberKind::I128' \
+  -- check_lexer_refusals || status=1
+
+prove_mutation "a suffixed integer past its kind is taken as written" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'    unless fits\n      raise_syntax_error("#{literal} doesn\'t fit in an #{type_name}")' \
+  $'    unless true\n      raise_syntax_error("#{literal} doesn\'t fit in an #{type_name}")' \
+  -- check_lexer_refusals || status=1
+
+check_number_range_fixture() {
+  rm -f "$WORK/mut-exercise$EXE"
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_lexer_exercise.iyi" > "$WORK/mut-build.log" 2>&1 ||
+     [ ! -x "$WORK/mut-exercise$EXE" ]; then
+    echo "INVALID MUTANT: lexer exercise failed to build"
+    cat "$WORK/mut-build.log"
+    return 0
+  fi
+  "$WORK/mut-exercise$EXE" "$(native_path "$REPO/bench/fixtures/lexmode_number_range.iyi")" > "$WORK/mut-number-range.out" 2>&1 || true
+  if cmp -s "$WORK/golden_lexmode_number_range.iyi.txt" "$WORK/mut-number-range.out"; then
+    return 0
+  fi
+  return 1
+}
+
+prove_mutation "a literal in another base is read in the wrong digits" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  "          v = digits[j] * base + carry" \
+  "          v = digits[j] * 10 + carry" \
+  -- check_number_range_fixture || status=1
+
+prove_mutation "a literal in another base loses the digits past one carried" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'        while carry > 0\n          digits << carry % 10' \
+  $'        if carry > 0\n          digits << carry % 10' \
+  -- check_number_range_fixture || status=1
+
+prove_mutation "a literal of 20 digits that fits a UInt64 is refused" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'      if fits_in_u64?(num_str)\n        NumberKind::U64' \
+  $'      if false\n        NumberKind::U64' \
+  -- check_number_range_fixture || status=1
+
 echo
 echo "== Rebuilding and running restored lexer exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_lexer_exercise.iyi"

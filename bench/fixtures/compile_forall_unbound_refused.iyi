@@ -1,0 +1,6 @@
+# A free variable the body names and the arguments never bind is still refused: `T` is looked up in the body.
+def make(p : Int32) forall T
+  T.new
+end
+
+make(1)

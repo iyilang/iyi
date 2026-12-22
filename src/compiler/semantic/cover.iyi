@@ -4,6 +4,16 @@ import compiler/semantic/top_level::{AliasType, ClassType, NonGenericModuleType,
 import compiler/types/types::{GenericClassInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/semantic/match::{CallSignature, Match}
 
+# One answer of CallCover.all? with what its key names.
+class CoverAnswer
+  getter covered : Bool
+  getter signature : CallSignature
+  getter matches : Array(Match)
+
+  def initialize(@covered : Bool, @signature : CallSignature, @matches : Array(Match))
+  end
+end
+
 # Hosted semantic/cover.cr:52-89, 116-159 and 180-278. Only restricted
 # positions participate in the cartesian product; unrestricted positions are
 # covered by every arm.
@@ -11,8 +21,13 @@ pub class CallCover
   # A module already expanded on this walk is not expanded again (visited), as in
   # TypeIntersect.add_including_types: an includer graph with diamonds would
   # otherwise append a shared module's includers once per path to it.
+  @@visited : Array(UInt64) = [] of UInt64
+
+  # The one list serves every walk: a walk ends before the next begins (nothing below blocks), and it was made new
+  # for each of the many types a call's cover expands.
   def self.append(type : Type, result : Array(Type)) : Nil
-    append(type, result, [] of UInt64)
+    @@visited.clear
+    append(type, result, @@visited)
   end
 
   private def self.append(type : Type, result : Array(Type), visited : Array(UInt64)) : Nil
@@ -60,8 +75,66 @@ pub class CallCover
     nil
   end
 
-  def self.all?(signature : CallSignature, matches : Array(Match)) : Bool
+  # The answers of `all?` for the shape of the program they were given in (the `epoch` it passes: the types registered
+  # and the generic instances made so far, which is what the subtypes and includers an expansion walks change with). The
+  # same call is asked again by every typing of a def instance, with the same defs and argument types.
+  # Each answer holds the signature and the matches its key names by object id, so none of them is freed, and its
+  # address taken by another object, while the answer is kept.
+  @@answers : Hash(String, CoverAnswer) = Hash(String, CoverAnswer).new
+  @@answers_epoch : Int64 = -1_i64
+
+  # Forgets the answers and the modules the last walk visited: both hold types, and through them the whole typed
+  # program (compile calls it where the typed program is dropped; `clear` would keep the words of the old buffer).
+  def self.reset : Nil
+    @@answers = Hash(String, CoverAnswer).new
+    @@answers_epoch = -1_i64
+    @@visited = [] of UInt64
+    nil
+  end
+
+  # What the answer reads of a type: a union by its members, any other type by itself.
+  private def self.type_key(type : Type, parts : Array(String)) : Nil
+    if type.is_a?(UnionType)
+      parts << "("
+      type.as(UnionType).union_types.each { |member| type_key(member, parts) }
+      parts << ")"
+    else
+      parts << type.object_id.to_s
+    end
+    nil
+  end
+
+  def self.all?(signature : CallSignature, matches : Array(Match), epoch : Int64) : Bool
     return false if matches.empty?
+    if epoch != @@answers_epoch
+      @@answers.clear
+      @@answers_epoch = epoch
+    end
+    parts = [] of String
+    signature.arg_types.each { |type| type_key(type, parts) }
+    if named = signature.named_args
+      named.each do |arg|
+        parts << arg.name
+        type_key(arg.type, parts)
+      end
+    end
+    matches.each do |match|
+      parts << "|"
+      parts << match.definition.object_id.to_s
+      match.arg_types.each { |type| type_key(type, parts) }
+      parts << ";"
+      match.named_arg_types.each { |arg| type_key(arg.type, parts) }
+    end
+    key = parts.join(",")
+    if known = @@answers[key]?
+      return known.covered
+    end
+    answer = compute_all?(signature, matches)
+    @@answers[key] = CoverAnswer.new(answer, signature, matches)
+    answer
+  end
+
+  private def self.compute_all?(signature : CallSignature, matches : Array(Match)) : Bool
     choices = [] of Array(Type)
     indices = [] of Bool
     i = 0
@@ -129,31 +202,86 @@ pub class CallCover
       end
       arms << covers
     end
-    covered?(choices, indices, arms, [] of Type, 0)
+    covered?(choices, indices, arms)
   end
 
-  def self.covered?(choices : Array(Array(Type)), indices : Array(Bool), arms : Array(Array(Array(Type))), combination : Array(Type), index : Int32) : Bool
-    if index == choices.size
-      arms.each do |covers|
-        accepted = true
-        i = 0
-        while i < combination.size
-          if indices[i] && !covers[i].includes?(combination[i])
-            accepted = false
+  # Whether every combination of one choice per position is accepted by some arm, an arm accepting a combination
+  # when each restricted position's cover holds that position's choice (Type#== is the same full name). The
+  # combinations are not enumerated one by one: the arms that accept a choice are a bit set (arm a is bit a), and the
+  # search keeps the arms that accept every choice so far; it ends on a prefix no arm accepts, which any completion
+  # of is a combination no arm accepts. A position with no choice has no combination at all, so everything is covered.
+  def self.covered?(choices : Array(Array(Type)), indices : Array(Bool), arms : Array(Array(Array(Type)))) : Bool
+    choices.each { |list| return true if list.empty? }
+    words = (arms.size + 63) >> 6
+    positions = [] of Array(Array(UInt64))
+    i = 0
+    while i < choices.size
+      if indices[i]
+        names = [] of Array(String)
+        arms.each do |covers|
+          list = [] of String
+          covers[i].each { |type| list << type.full_name }
+          names << list
+        end
+        positions << accepting_arms(choices[i], names, words)
+      end
+      i += 1
+    end
+    alive = Array(UInt64).new(words, 0xFFFFFFFFFFFFFFFF_u64)
+    scratch = [] of Array(UInt64)
+    positions.size.times { scratch << Array(UInt64).new(words, 0_u64) }
+    !uncovered?(positions, 0, alive, scratch)
+  end
+
+  # The distinct sets of arms that accept a choice at one position (names: each arm's cover, by full name).
+  private def self.accepting_arms(choices : Array(Type), names : Array(Array(String)), words : Int32) : Array(Array(UInt64))
+    sets = [] of Array(UInt64)
+    choices.each do |choice|
+      name = choice.full_name
+      set = Array(UInt64).new(words, 0_u64)
+      arm = 0
+      while arm < names.size
+        if names[arm].includes?(name)
+          set[arm >> 6] = set[arm >> 6] | (1_u64 << (arm & 63))
+        end
+        arm += 1
+      end
+      known = false
+      sets.each do |other|
+        same = true
+        w = 0
+        while w < words
+          if other[w] != set[w]
+            same = false
             break
           end
-          i += 1
+          w += 1
         end
-        return true if accepted
+        if same
+          known = true
+          break
+        end
       end
-      return false
+      sets << set unless known
     end
-    choices[index].each do |choice|
-      combination << choice
-      covered = covered?(choices, indices, arms, combination, index + 1)
-      combination.pop
-      return false unless covered
+    sets
+  end
+
+  # Whether some combination of the positions from *depth* on, with the arms in *alive* so far, is accepted by none.
+  private def self.uncovered?(positions : Array(Array(Array(UInt64))), depth : Int32, alive : Array(UInt64), scratch : Array(Array(UInt64))) : Bool
+    none = true
+    alive.each { |word| none = false if word != 0_u64 }
+    return true if none
+    return false if depth == positions.size
+    next_alive = scratch[depth]
+    positions[depth].each do |set|
+      w = 0
+      while w < alive.size
+        next_alive[w] = alive[w] & set[w]
+        w += 1
+      end
+      return true if uncovered?(positions, depth + 1, next_alive, scratch)
     end
-    true
+    false
   end
 end

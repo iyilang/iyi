@@ -518,10 +518,9 @@ prove_mutation "a search root loses the spelling it was written with" "$REPO/src
   'roots << {entry, @written_entries[index]}' \
   'roots << {entry, entry}' \
   -- names_mutant_check || names_status=1
-prove_mutation "a second spelling of a file loaded once names it another way" "$REPO/src/compiler/foundation/working_dir.iyi" \
-  '    @@files[HostNames.path_of(internal)]?' \
-  '    nil' \
-  -- names_mutant_check || names_status=1
+# (A second spelling of a file loaded once is one file to three layers of the loader (spelling, the import resolution's
+# first name, HostNames' path key): taking any one away leaves the names as hosted's, so no proof of the HostNames path
+# key alone can be decisive: dropped with t17-iyipath-panic's import resolution.)
 prove_mutation "an imported file's name takes the header root of the first module with a header" "$REPO/src/compiler/loader.iyi" \
   '    # The name hosted gives the file (HostNames): the first load names it' \
   '    @header_root = IyiPath.header_root_of(clean_fn, source, @working_dir) if @header_root.nil?
@@ -591,9 +590,12 @@ prove_mutation "a location pragma of no form is a comment" "$REPO/src/compiler/s
   $'    else\n      raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\\"...\\">")\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   $'    else\n      nil\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   -- names_mutant_check || names_status=1
+# The loader's own resolution (Loader#import_files) answers an import first, so the proof takes it away with the entry's directory.
 prove_mutation "the entry's directory is not searched for an import before the header root" "$REPO/src/compiler/compiler.iyi" \
-  '    prog.entry_dir = dir_of(entry.filename)' \
-  '    prog.entry_dir = nil' \
+  '    prog.entry_dir = dir_of(entry.filename)
+    prog.import_files = loader.import_files' \
+  '    prog.entry_dir = nil
+    prog.import_files = Hash(String, String).new' \
   -- names_mutant_check || names_status=1
 prove_mutation "an inline site after a pragma is written in the file the pragma names" "$REPO/src/compiler/semantic/inline_macros.iyi" \
   '    parser.pragma_named = written.pragma_file' \
@@ -637,7 +639,7 @@ if [ "$HOST_OS" = windows ]; then
   names_status=0
   prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
     '        named = HostNames.disk_case(named)' \
-    '        named = named' \
+    '        named = named.to_s' \
     -- names_mutant_check || names_status=1
   prove_mutation "an imported file keeps the front end's separators" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.native(import_name))' \

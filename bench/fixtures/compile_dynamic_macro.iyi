@@ -3,7 +3,8 @@ macro mk
     1
   end
 end
-def one
+
+def one(&)
   yield 1
 end
 

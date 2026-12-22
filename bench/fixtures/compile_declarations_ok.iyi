@@ -25,9 +25,9 @@ class K
     11
   end)
   {% if true %}
-  def flagged : Int32
-    13
-  end
+    def flagged : Int32
+      13
+    end
   {% end %}
   private def hidden : Int32
     2

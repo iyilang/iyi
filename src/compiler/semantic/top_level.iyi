@@ -3862,10 +3862,10 @@ pub class MacroTypeLinks
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
     return facts unless type.macro_links?
     facts.abstract = type.abstract?
-    facts.superclass_of = ->() : ASTNode? { superclass_node(type, scope) }
+    facts.superclass_of = -> : ASTNode? { superclass_node(type, scope) }
     facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { subclass_nodes(type, all, scope) }
-    facts.includers_of = ->() : Array(ASTNode)? { includer_nodes(type, scope) }
-    facts.constant_names = ->() : Array(String)? { constant_names(type) }
+    facts.includers_of = -> : Array(ASTNode)? { includer_nodes(type, scope) }
+    facts.constant_names = -> : Array(String)? { constant_names(type) }
     facts.constant_of = ->(name : String) : ASTNode? { constant_node(type, name, scope) }
     facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(type, top_site) }
     facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
@@ -3874,8 +3874,8 @@ pub class MacroTypeLinks
       # The defs the program's typing adds (the default `new` and `initialize`) are not there yet at a top-level site.
       found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.typing_new?(held)) }
     end
-    facts.instance_of = ->() : ASTNode? { instance_node(type, scope) }
-    facts.metaclass_of = ->() : ASTNode? { metaclass_node(type, scope) }
+    facts.instance_of = -> : ASTNode? { instance_node(type, scope) }
+    facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) }
     facts
   end
 

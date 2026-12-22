@@ -55,6 +55,10 @@ bench/fixtures/macro_fresh_vars.iyi
 bench/fixtures/macro_typenode_size.iyi
 bench/fixtures/macro_unicode_numeric_index.iyi
 bench/fixtures/macro_verbatim_raw.iyi
+bench/fixtures/magic_names/lib/where/dupe.iyi
+bench/fixtures/magic_names/main.iyi
+bench/fixtures/magic_names/pragma.iyi
+bench/fixtures/magic_names/pragma_lines.iyi
 bench/fixtures/magic_site/helper.iyi
 bench/fixtures/native_amd64_cg/x86_asm_addone.iyi
 bench/fixtures/native_amd64_cg/x86_asm_clobber.iyi

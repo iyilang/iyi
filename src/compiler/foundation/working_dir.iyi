@@ -129,8 +129,11 @@ pub class HostNames
     {% end %}
     return raw unless raw.includes?("/")
     String.build(raw.bytesize) do |io|
-      raw.each_byte do |byte|
+      at = 0
+      while at < raw.bytesize
+        byte = raw.byte_at(at)
         io.write_byte(byte == 47_u8 ? 92_u8 : byte)
+        at += 1
       end
     end
   end

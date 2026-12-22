@@ -1,6 +1,6 @@
 module compiler/command/build_inputs
 
-import std/digest::{SHA256}
+import std/digest::{SHA256, XXH64}
 import std/dir::{Dir}
 import std/env::{ENV}
 import std/file::{File}
@@ -110,7 +110,7 @@ pub class BuildInputs
     if info.file?
       content = File.read?(path)
       return nil unless content.is_a?(String)
-      return "file:#{File.real_path(path)}:#{info.permissions.to_i}:#{SHA256.hexdigest(content.as(String))}"
+      return "file:#{File.real_path(path)}:#{info.permissions.to_i}:#{XXH64.hexdigest(content.as(String))}"
     end
     return "dir:#{File.real_path(path)}" if info.directory?
     nil

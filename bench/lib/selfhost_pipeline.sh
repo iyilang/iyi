@@ -2671,6 +2671,25 @@ else
   host_limited "selfhost_pipeline: the annotation as an argument run checks need a host that runs the programs they build"
 fi
 
+# `offsetof(T, @x)` and `offsetof(Tuple, i)` are an Int32 of the layout (T19PrvMacro; hosted main_visitor.cr:3316-3365):
+# pipeline_offsetof. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_offsetof; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a class's offsets start after a type id" "$REPO/src/compiler/lower/lower.iyi" \
+    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))' \
+    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + 1)' -- \
+    closure_run_mutation_check pipeline_offsetof || status=1
+else
+  host_limited "selfhost_pipeline: the offsetof run checks need a host that runs the programs they build"
+fi
+
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_annotation_pub; then

@@ -11366,7 +11366,9 @@ struct Pointer(T)
         from = source.address
         # Subtraction after ordering avoids overflowing either address range.
         separate = to < from ? from - to >= bytes : to - from >= bytes
-        if separate
+        # Large runs retain the loop in copy_from, whose back-edge checks
+        # for preemption; a single memcpy may otherwise absorb the loop.
+        if separate && bytes <= 65536_u64
           memcpy(self.as(Void*), source.as(Void*), bytes)
           return
         end

@@ -69,7 +69,7 @@ pub class TypeLookup
       return lookup_self(scope)
     end
     if node.is_a?(TypeOf)
-      return LookupError.new("typeof is not ported yet: it needs typed bodies")
+      return LookupError.new("can't use typeof in type restrictions")
     end
     if node.is_a?(Underscore)
       return LookupError.new("can't use underscore as generic type argument")

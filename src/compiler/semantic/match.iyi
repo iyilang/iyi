@@ -865,7 +865,7 @@ pub class CallMatch
   # The refusal of a path to a private item (`private constant A::Inn referenced`) or to an item a module unit does
   # not export (Iyi.iyi_not_exported).
   def self.private_path_message?(message : String) : Bool
-    message.starts_with?("private constant ") || message.includes?(" does not export ")
+    message.starts_with?("private constant ") || message.includes?(" does not export ") || message.starts_with?("undefined constant ") || message == "can't use typeof in type restrictions"
   end
 
   # Whether hosted's restrict of an argument of type *arg_type* evaluates the restriction *written* down to its paths.

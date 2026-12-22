@@ -124,6 +124,7 @@ FIXTURES=(
   "bench/fixtures/compile_generic_include.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
   "bench/fixtures/compile_macro_ivar_declared.iyi"
+  "bench/fixtures/compile_restriction_undefined_soft.iyi"
 )
 
 matched=0
@@ -697,6 +698,10 @@ refusal_parity "a return type that is a union holding Object" bench/fixtures/com
 # 8d-b. A StaticArray size past an Int32 in an alias nothing uses: hosted instantiates the type where it is written.
 refusal_parity "an alias of a StaticArray sized past an Int32" bench/fixtures/compile_static_array_alias_big_refused.iyi --prelude=empty
 refusal_parity "an alias of a StaticArray sized by a constant past an Int32" bench/fixtures/compile_static_array_alias_big_const_refused.iyi --prelude=empty
+# 8d-c. A restriction naming a constant nothing defines, or written with typeof, is hosted's error for the call whether or
+# not another overload would take it.
+refusal_parity "a restriction that names an undefined constant, with a fallback overload" bench/fixtures/compile_restriction_undefined_refused.iyi --prelude=empty
+refusal_parity "a restriction written with typeof, with a fallback overload" bench/fixtures/compile_restriction_typeof_refused.iyi --prelude=empty
 # 8e. An instance variable only the code a macro writes into a def assigns: hosted's guess reads the def as written.
 refusal_parity "an instance variable assigned only by a macro call in a def" bench/fixtures/compile_macro_ivar_call_refused.iyi --prelude=empty
 refusal_parity "an instance variable assigned only by a macro site in a def" bench/fixtures/compile_macro_ivar_site_refused.iyi --prelude=empty
@@ -1068,6 +1073,12 @@ check_refusal() {
     compile_class_method_ivar_read_refused.iyi)
       expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
       ;;
+    compile_restriction_undefined_refused.iyi)
+      expected="undefined constant Misspelled"
+      ;;
+    compile_restriction_typeof_refused.iyi)
+      expected="can't use typeof in type restrictions"
+      ;;
     compile_static_array_alias_big_refused.iyi | compile_static_array_alias_big_const_refused.iyi)
       expected="can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)"
       ;;
@@ -1298,6 +1309,22 @@ mutate_compiler_source "an alias of a StaticArray sized by a constant past an In
   "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
   "          nil" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_const_refused.iyi"
+
+mutate_compiler_source "an undefined constant in a restriction is the def's own failure" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  ' || message.starts_with?("undefined constant ")' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_undefined_refused.iyi"
+mutate_compiler_source "typeof in a restriction is the def's own failure" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  ' || message == "can'"'"'t use typeof in type restrictions"' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_typeof_refused.iyi"
+mutate_compiler_source "every restriction that does not resolve is hosted's error for the call" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    if CallMatch.private_path_message?(message) && CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)' \
+  '    if CallMatch.private_path_message?(message)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_restriction_undefined_soft.iyi" "$WORK/out_cr_compile_restriction_undefined_soft.txt"
 
 # A written union is resolved with its members checked: a member that cannot be stored refuses it (hosted lookup(Union)
 # raises whether or not the lookup is the raising one), through every written type the program has.

@@ -536,13 +536,18 @@ pub class EncodedForm
   end
 end
 
-class XWriter
+pub class XWriter
   getter bytes : Array(UInt8)
   getter relocs : Array(Reloc)
 
   def initialize
     @bytes = [] of UInt8
     @relocs = [] of Reloc
+  end
+
+  # A writer that appends to arrays that already hold what came before: a relocation's offset is then its place in
+  # them, not in the instruction.
+  def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc))
   end
 
   def byte(v : Int64) : Nil
@@ -649,6 +654,12 @@ end
 
 pub def encode_form(f : XForm) : EncodedForm
   w = XWriter.new
+  encode_form_into(f, w)
+  EncodedForm.new(w.bytes, w.relocs)
+end
+
+# One instruction appended to *w*.
+pub def encode_form_into(f : XForm, w : XWriter) : Nil
   m = f.mem
   if f.has_mem && m.seg == 1
     w.byte(0x64_i64)
@@ -714,5 +725,5 @@ pub def encode_form(f : XForm) : EncodedForm
   elsif f.imm_size > 0
     w.value(f.imm, f.imm_size)
   end
-  EncodedForm.new(w.bytes, w.relocs)
+  nil
 end

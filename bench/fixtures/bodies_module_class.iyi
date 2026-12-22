@@ -1,0 +1,73 @@
+# `class` of a value whose type is a module (one includer, so a single lookup match), of a nilable class and of Nil itself:
+# the includer's or the runtime type's own metaclass, inside `p`, `puts`, string interpolation and `inspect`.
+import std/int
+import std/kernel::{p}
+
+module Mo
+end
+
+class A0
+  include Mo
+end
+
+module Gm(T)
+end
+
+class A1
+  include Gm(Int32)
+end
+
+class B0
+end
+
+class K
+  @m : Mo?
+  @@a : B0?
+  @@g : Gm(Int32) = A1.new
+  @@o : Mo = A0.new
+
+  def set
+    @m = A0.new
+  end
+
+  def m
+    @m
+  end
+
+  def self.a
+    @@a
+  end
+
+  def self.s
+    @@a = B0.new
+  end
+
+  def self.g
+    @@g
+  end
+
+  def self.o
+    @@o
+  end
+end
+
+k = K.new
+k.set
+p k.m.class
+p K.a
+p K.a.class
+K.s
+p K.a.class
+puts K.g.class
+puts K.o.class
+puts "#{K.g.class} #{K.o.class}"
+p K.o.class.inspect
+p Nil
+p nil.class
+puts Nil.inspect
+puts Nil.to_s
+x = nil
+p x.class
+y : B0? = nil
+p y.class
+p y.class.to_s

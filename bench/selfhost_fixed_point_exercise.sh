@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # selfhost_fixed_point: does the iyi-written compiler reach a fixed point when it compiles itself?
 #
-#   stage one    the hosted compiler (bin/iyi build) builds src/compiler/tools/compile_native.iyi
+#   stage one    the hosted compiler (bin/iyi build --release) builds src/compiler/tools/compile_native.iyi: an
+#                optimised stage one compiles stage two several times faster than an -O0 one, and stage two must come
+#                out the same whichever way stage one was optimised
 #   stage two    stage one builds the same source (--pipeline typed --prelude)
 #   stage three  stage two builds the same source again
 #
@@ -218,7 +220,7 @@ stage() {
   export IYI_FP_SELF
   set -m
   if [ "$n" = 1 ]; then
-    { timed "$WORK/$p$n.out" "$log" "$tool" build -o "$(native "$out")" "$ROOT" & } 2>/dev/null
+    { timed "$WORK/$p$n.out" "$log" "$tool" build --release -o "$(native "$out")" "$ROOT" & } 2>/dev/null
   else
     { timed "$WORK/$p$n.probe" "$log" "$tool" "$ROOT" -o "$(native "$out")" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} \
       --pipeline typed --prelude --probe-phase & } 2>/dev/null

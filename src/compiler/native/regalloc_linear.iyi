@@ -765,10 +765,12 @@ class LinearScan
     @weights = [] of Int64
     @res_start = [] of Array(Int32)
     @res_end = [] of Array(Int32)
+    # Every register shares one empty list until it gets a reservation (reserve).
+    none = [] of Int32
     r = 0
     while r < 64
-      @res_start << ([] of Int32)
-      @res_end << ([] of Int32)
+      @res_start << none
+      @res_end << none
       r = r + 1
     end
     @homes = [] of Int32
@@ -1104,12 +1106,7 @@ class LinearScan
     across = bit_row(@vcount)
     b = 0
     while b < @fn.blocks.size
-      live = Array(UInt64).new(words)
-      w = 0
-      while w < words
-        live << @live_out[b][w]
-        w = w + 1
-      end
+      live = @live_out[b].dup
       insts = @fn.blocks[b].insts
       unwind = unwind_live(b)
       i = insts.size - 1
@@ -1340,8 +1337,14 @@ class LinearScan
 
   # Physical occurrences. Each reservation is an inclusive span of positions over which the register is fixed.
   def reserve(r : Int32, s : Int32, e : Int32) : Nil
-    @res_start[r] << s
-    @res_end[r] << e
+    starts = @res_start[r]
+    if starts.empty?
+      @res_start[r] = [s]
+      @res_end[r] = [e]
+    else
+      starts << s
+      @res_end[r] << e
+    end
   end
 
   def terminator_reads(opened : Array(Bool), clob : Array(Int32), pos : Int32) : Nil
@@ -1597,6 +1600,18 @@ def falls_through?(isa : Int32, insts : Array(MInst)) : Bool
   !leaves_block?(isa, insts[insts.size - 1])
 end
 
+# The candidates register *v*, just set in *live*, is in: each whose other register is live conflicts.
+def coalesce_set_conflicts(v : Int32, live : Array(UInt64), dst_cand : Array(Int32), src_head : Array(Int32), src_next : Array(Int32), cand_dst : Array(Int32), cand_src : Array(Int32), conflict : Array(Bool)) : Nil
+  d_k = dst_cand[v]
+  conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])
+  s_k = src_head[v]
+  while s_k >= 0
+    conflict[s_k] = true if bit?(live, cand_dst[s_k])
+    s_k = src_next[s_k]
+  end
+  nil
+end
+
 # Merge non-interfering GPR copies before the scan. Each register participates in at most one merge. With carry,
 # the scan that solved the rows comes back with them repaired to the rewritten function, for allocate_linear to adopt
 # instead of solving again. It is nil when nothing was solved or when the rewrite changed a block's fall-through.
@@ -1631,52 +1646,74 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearSc
   scan.solve_liveness
   words = (n + 63) >> 6
   conflict = bool_row(kn)
+  # A candidate conflicts when its two registers are live together at some point of a block, or when a definition of
+  # one meets the other live. The sets are looked at where they change, not at every instruction for every candidate:
+  # nothing clears a bit between a set and the next look, so a pair that is live together at a look became so at a
+  # set (or was live-out of the block), and the candidates a register is in are found from it.
+  dst_cand = int_row(n, -1)
+  src_head = int_row(n, -1)
+  src_next = int_row(kn, -1)
+  k = 0
+  while k < kn
+    dst_cand[cand_dst[k]] = k
+    src_next[k] = src_head[cand_src[k]]
+    src_head[cand_src[k]] = k
+    k = k + 1
+  end
   b = 0
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
-    live = Array(UInt64).new(words)
-    w = 0
-    while w < words
-      live << scan.live_out[b][w]
-      w = w + 1
+    live = scan.live_out[b].dup
+    k = 0
+    while k < kn
+      conflict[k] = true if bit?(live, cand_dst[k]) && bit?(live, cand_src[k])
+      k = k + 1
     end
     i = insts.size - 1
     unwind = scan.unwind_live(b)
     while i >= 0
       inst = insts[i]
       scan.add_unwind_live(live, inst, unwind)
+      if inst.call
+        w = 0
+        while w < unwind.size
+          word = unwind[w]
+          bit = 0
+          while word != 0_u64 && bit < 64
+            coalesce_set_conflicts(w * 64 + bit, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict) if (word & 1_u64) != 0_u64
+            word = word.unsafe_shr(1_u64)
+            bit = bit + 1
+          end
+          w = w + 1
+        end
+      end
       # Early-clobber outputs must not be renamed to another input, even when that input dies here.
       if distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs
         inst.uses.each do |op|
-          bit_set(live, op.reg) if op.kind == OperandKind::Virtual
+          next unless op.kind == OperandKind::Virtual
+          bit_set(live, op.reg)
+          coalesce_set_conflicts(op.reg, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
         end
-      end
-      k = 0
-      while k < kn
-        conflict[k] = true if bit?(live, cand_dst[k]) && bit?(live, cand_src[k])
-        k = k + 1
       end
       inst.defs.each do |op|
         next unless op.kind == OperandKind::Virtual
-        k = 0
-        while k < kn
-          conflict[k] = true if op.reg == cand_dst[k] && bit?(live, cand_src[k])
-          conflict[k] = true if op.reg == cand_src[k] && bit?(live, cand_dst[k])
-          k = k + 1
+        d_k = dst_cand[op.reg]
+        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])
+        s_k = src_head[op.reg]
+        while s_k >= 0
+          conflict[s_k] = true if bit?(live, cand_dst[s_k])
+          s_k = src_next[s_k]
         end
       end
       inst.defs.each do |op|
         bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
       end
       inst.uses.each do |op|
-        bit_set(live, op.reg) if op.kind == OperandKind::Virtual
+        next unless op.kind == OperandKind::Virtual
+        bit_set(live, op.reg)
+        coalesce_set_conflicts(op.reg, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
       end
       i = i - 1
-    end
-    k = 0
-    while k < kn
-      conflict[k] = true if bit?(live, cand_dst[k]) && bit?(live, cand_src[k])
-      k = k + 1
     end
     b = b + 1
   end

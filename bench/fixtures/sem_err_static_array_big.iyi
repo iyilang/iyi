@@ -1,0 +1,3 @@
+# A StaticArray size past an Int32 is no integer to the hosted instantiation ("N must be an integer"); a size of
+# 2147483647 is (sem_expr_static_array_sizes).
+room = uninitialized StaticArray(UInt64, 5000000000)

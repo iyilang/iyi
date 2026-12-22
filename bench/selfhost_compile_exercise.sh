@@ -131,6 +131,8 @@ FIXTURES=(
   "bench/fixtures/compile_ivar_guess_ok.iyi"
   "bench/fixtures/compile_trait_generic_ok.iyi"
   "bench/fixtures/compile_macro_ivar_declared.iyi"
+  "bench/fixtures/compile_generic_module_macro.iyi"
+  "bench/fixtures/compile_alias_ancestor.iyi"
   "bench/fixtures/compile_restriction_undefined_soft.iyi"
 )
 
@@ -577,6 +579,7 @@ HN_DIR="$REPO/bench/fixtures/compile_header_names"
 HN_PATH="$REPO_NATIVE/bench/fixtures/compile_header_names/lib${path_separator}$REPO_NATIVE/src"
 PF_DIR="$REPO/bench/fixtures/compile_private_file"
 EI_DIR="$REPO/bench/fixtures/compile_enum_import"
+GP_DIR="$REPO/bench/fixtures/compile_global_path"
 FR_DIR="$REPO/bench/fixtures/compile_finished_require"
 # prelude_shipped / prelude_port TAG CWD ENTRY: the shipped build with its default prelude and the pure compiler's with --prelude,
 # as header_guard is built; 0 when both build and the programs print the same.
@@ -655,6 +658,12 @@ private_file_port() {
 enum_import_port() {
   prelude_port enum_import "$EI_DIR" main.iyi
 }
+# A global path (`::Base`) reads the names the files without a module header import; a file with a header reaches one of them
+# only by importing it itself, and a macro's path meets no such wall.
+global_path_port() {
+  prelude_port global_main "$GP_DIR" main.iyi && prelude_port global_own "$GP_DIR" own_ok.iyi && prelude_port global_lone "$GP_DIR" lone.iyi \
+    && prelude_port global_parents "$GP_DIR" parents.iyi && refusal_port global_wall "$GP_DIR" wall_refused.iyi prelude
+}
 # The pure compiler refuses what a hook would load for the first time, by name: hosted loads the file where the hook runs.
 finished_first_port() {
   local rc=0
@@ -708,6 +717,20 @@ if prelude_shipped enum_import "$EI_DIR" main.iyi && [ "$(tr -d '\r' < "$WORK/ou
 else
   echo "  FAIL: an enum under an imported type diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_enum_import.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped global_main "$GP_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_global_main.txt")" = "$(printf 'App::Base::Base\n5\n3\n9\n7\n8\nApp::Base::Base\nmacro sees ::Base\nInt32\nmacro sees an alias')" ] \
+   && prelude_shipped global_own "$GP_DIR" own_ok.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_global_own.txt")" = "$(printf 'App::Base::Base\n5')" ] \
+   && prelude_shipped global_lone "$GP_DIR" lone.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_global_lone.txt")" = "$(printf 'App::Base::Base\n7')" ] \
+   && prelude_shipped global_parents "$GP_DIR" parents.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_global_parents.txt")" = "$(printf '4\nApp::Base::Base')" ] \
+   && refusal_shipped global_wall "$GP_DIR" wall_refused.iyi prelude && grep -q "is not imported here" "$WORK/msg_cr_global_wall.txt" \
+   && global_path_port; then
+  echo "  compile_global_path: identical stdout ($(tr -d '\r' < "$WORK/out_cr_global_main.txt" | tr '\n' ' ')) and the same refusal of a file with a header that does not import the name"
+else
+  echo "  FAIL: a global path through an import diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_global_main.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -1507,6 +1530,8 @@ clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fi
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
 clean_must_pass "a generated new's magic defaults are the def initialize's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 clean_must_pass "a class that includes generic modules runs their initialize and defaults, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+clean_must_pass "a macro of a generic module or class is found from the type that includes, extends or inherits an instance of it, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_module_macro.iyi" "$WORK/out_cr_compile_generic_module_macro.txt"
+clean_must_pass "an alias named by an include, an extend or a superclass is the type it stands for, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_alias_ancestor.iyi" "$WORK/out_cr_compile_alias_ancestor.txt"
 clean_must_pass "a class holds its own nilable copy of the variable a module only an earlier initialize assigns, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_include_nilable.iyi" "$WORK/out_cr_compile_include_nilable.txt"
 clean_must_pass "a macro parameter's magic default is the macro call's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_macro_magic_default.iyi" "$WORK/out_cr_compile_macro_magic_default.txt"
 clean_must_pass "a constant that is a path to a type is the type, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
@@ -1630,6 +1655,39 @@ mutate_compiler_source "the defs of a generic's instance find the generic's macr
   '      elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
   '      elsif false && lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_generic_refused.iyi"
+# A macro of a generic module is found from its includer, extender or inheritor: the walk of the ancestors takes an instance
+# of a generic for the generic's own macros, from a call, from a type's path, and when it asks who wrote the macro.
+mutate_compiler_source "an instance of a generic among the ancestors holds no macros" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return generic.as(ModuleType) if generic.is_a?(ModuleType)' \
+  '    return nil if generic.is_a?(ModuleType)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_module_macro.iyi" "$WORK/out_cr_compile_generic_module_macro.txt"
+mutate_compiler_source "a call's macro lookup does not walk the ancestors" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        found = walked.lookup_call_macro_in_scope?(call, seen)' \
+  '        found = nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_module_macro.iyi" "$WORK/out_cr_compile_generic_module_macro.txt"
+mutate_compiler_source "a type's path macro lookup does not walk the ancestors" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        found = walked.lookup_path_macro_in_scope?(call, seen)' \
+  '        found = nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_module_macro.iyi" "$WORK/out_cr_compile_generic_module_macro.txt"
+# An alias named by an include, an extend or a superclass is the type it stands for.
+mutate_compiler_source "an include of an alias is the alias" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an include")' \
+  '    type = @program.lookup_type_node(node.name, @current_type)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_alias_ancestor.iyi" "$WORK/out_cr_compile_alias_ancestor.txt"
+mutate_compiler_source "an extend of an alias is the alias" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an extend")' \
+  '    type = @program.lookup_type_node(node.name, @current_type)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_alias_ancestor.iyi" "$WORK/out_cr_compile_alias_ancestor.txt"
+mutate_compiler_source "a superclass that is an alias is the alias" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        superclass = @program.ancestor_of_alias(@program.lookup_superclass_node(sc_node, @current_type), "a superclass")' \
+  '        superclass = @program.lookup_superclass_node(sc_node, @current_type)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_alias_ancestor.iyi" "$WORK/out_cr_compile_alias_ancestor.txt"
 # Every module's guessed variable is declared before a body is typed (declare_module_copies, declare_guessed), so the check
 # below sees a variable a guess typed as declared. Refusing a hidden assignment whatever the declarations hold would refuse
 # compile_macro_ivar_declared's module and generic class, which hosted builds.
@@ -2364,6 +2422,43 @@ mutate_compiler_source "a definition met again is looked up without its file's i
   '    enter_file_scope(node) if node.location' \
   '    enter_file_scope(node) if false' \
   -- check_port_fn enum_import_port
+# A global path reads the names the files without a header import: the program's types come first, a file with a header needs
+# the import of its own, and a macro's path needs none; a type's alias is read as the type.
+mutate_compiler_source "a global path is not looked up in the program's ancestors" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if found = lookup_path_item_in_parents(self, name)' \
+  '    if found = (lookup_path_item_in_parents(self, name) if false)' \
+  -- check_port_fn global_path_port
+mutate_compiler_source "a global path reads no imported name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    found = imported_type_in(headerless_imports, name)' \
+  '    found = nil' \
+  -- check_port_fn global_path_port
+mutate_compiler_source "a file with a header reaches the names the entry imported" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if walled && in_unit_file?(scope)' \
+  '    if false' \
+  -- check_port_fn global_path_port
+mutate_compiler_source "a file with a header is refused the name it imports itself" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      unless own && own.object_id == found.object_id' \
+  '      unless false' \
+  -- check_port_fn global_path_port
+mutate_compiler_source "a macro's global path meets the import wall" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      found = lookup_type_path?(path, scope, false)' \
+  '      found = lookup_type_path?(path, scope, true)' \
+  -- check_port_fn global_path_port
+mutate_compiler_source "a macro reads an alias as no type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)' \
+  '        found = nil' \
+  -- check_port_fn global_path_port
+mutate_compiler_source "a type position's global path reads no imported name" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      curr = program.lookup_global_first(path.names[0], scope)' \
+  '      curr = program.lookup_type(path.names[0])' \
+  -- check_port_fn global_path_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
 # directory it is refused; the file it would load first is refused by name.
 mutate_compiler_source "a require a finished hook writes reaches the lowering" \

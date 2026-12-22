@@ -1302,8 +1302,8 @@ else
 fi
 
 prove_mutation "type-body macro paths ignore the enclosing type's constants" "$MUT_TOP" \
-  "      found = lookup_type_path?(path, scope)" \
-  "      found = lookup_type_path?(path, self)" -- check_type_const_mutation lookup || status=1
+  "      found = lookup_type_path?(path, scope, false)" \
+  "      found = lookup_type_path?(path, self, false)" -- check_type_const_mutation lookup || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a raise in a taken type-body macro branch is dropped" "$REPO/src/compiler/macros/interpreter.iyi" \

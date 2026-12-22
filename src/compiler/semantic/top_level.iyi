@@ -1264,11 +1264,21 @@ pub abstract class ModuleType < NamedType
     end
     return true if @defs.has_key?(call.name)
     @parents.each do |parent|
-      if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).lookup_call_macro_in_scope?(call, seen)
+      if walked = macro_parent?(parent)
+        found = walked.lookup_call_macro_in_scope?(call, seen)
         return found unless found.nil?
       end
     end
+    nil
+  end
+
+  # The type whose macros an ancestor contributes: the module or class itself, or, for an instance of a generic one
+  # (`include GS(Int32)`, `class Sub < Base(Int32)`), the generic type its macros are written on (hosted delegates a
+  # generic instance's macros to its generic type, types.cr GenericInstanceType).
+  def macro_parent?(parent : Type) : ModuleType?
+    return parent.as(ModuleType) if parent.is_a?(ModuleType)
+    generic = parent.generic_base
+    return generic.as(ModuleType) if generic.is_a?(ModuleType)
     nil
   end
 
@@ -1294,8 +1304,8 @@ pub abstract class ModuleType < NamedType
       return true if meta.defs.has_key?(call.name)
     end
     @parents.each do |parent|
-      if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)
+      if walked = macro_parent?(parent)
+        found = walked.lookup_path_macro_in_scope?(call, seen)
         return found unless found.nil?
       end
     end
@@ -1319,8 +1329,8 @@ pub abstract class ModuleType < NamedType
       end
     end
     @parents.each do |parent|
-      if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).macro_owner?(a_macro, seen)
+      if walked = macro_parent?(parent)
+        found = walked.macro_owner?(a_macro, seen)
         return found unless found.nil?
       end
     end
@@ -4383,6 +4393,9 @@ pub class SemanticProgram < NonGenericModuleType
   getter class_var_last_initializer : Hash(String, ASTNode) = Hash(String, ASTNode).new
   # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
   # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
+  # The instance variables (owner full name, space, name) the guess pass gave a type, written declarations aside: a module
+  # holds these lazily, so an assignment finds none on the module until it is typed.
+  getter guessed_ivars : Set(String) = Set(String).new
   getter uninferable_class_vars : Set(String) = Set(String).new
   # The class variables only assigned where hosted's initializer pass does not reach (in a branch or a block of a type body):
   # they have no initializer, so a non-nilable one is refused.
@@ -4393,9 +4406,6 @@ pub class SemanticProgram < NonGenericModuleType
   # The instance variables (owner full name, space, name) every assignment of which is a call no guess reads in hosted
   # either: hosted refuses them, "can't infer the type of instance variable".
   getter uninferable_ivars : Set(String) = Set(String).new
-  # The instance variables (owner full name, space, name) the guess pass gave a type, written declarations aside: a module
-  # holds these lazily, so an assignment finds none on the module until it is typed.
-  getter guessed_ivars : Set(String) = Set(String).new
   # Each owner's instance variables in the order hosted declares them (written declarations, then guesses), by the owner's full name.
   getter hosted_ivar_order : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # The class variables (owner full name, space, name) an `@[ThreadLocal]` annotation precedes where they are
@@ -5747,7 +5757,6 @@ pub class SemanticProgram < NonGenericModuleType
   # imports in the scope that wrote them (`using_modules?`), which a lookup without the namespaces reaches only from
   # that scope itself, the program or the unit module the file's header made.
   def declaration_scope_imports?(prefix : Path, base : Type) : Bool
-    return false if prefix.global
     return true if base.is_a?(SemanticProgram)
     base.is_a?(ModuleType) && base.as(ModuleType).iyi_unit
   end
@@ -5822,15 +5831,21 @@ pub class SemanticProgram < NonGenericModuleType
   # found only as the first name.
   def lookup_type_def_path(prefix : Path, base : Type) : Type?
     imports = declaration_scope_imports?(prefix, base)
+    # A global prefix starts at the program, whose imports are the headerless files' (`lookup_global_first`).
+    @reopen_imports = headerless_imports if prefix.global
     curr : Type = base
     i = 0
     while i < prefix.names.size
       first = i == 0
       item = lookup_type_def_path_item(curr, prefix.names[i], first, first, first && imports)
-      return nil if item.nil?
+      if item.nil?
+        @reopen_imports = nil
+        return nil
+      end
       curr = item
       i = i + 1
     end
+    @reopen_imports = nil
     curr
   end
 
@@ -6034,6 +6049,17 @@ pub class SemanticProgram < NonGenericModuleType
       return alias_of_generic_instance?(found.as(AliasType), depth + 1) if found.is_a?(AliasType)
     end
     false
+  end
+
+  # The type an `include`, `extend` or `< Super` names: an alias is the type it aliases (hosted removes it, `include_in`
+  # and the superclass lookup). An alias of a generic instance is held as its generic alone here, which is not the
+  # instance hosted includes: refused by name.
+  def ancestor_of_alias(type : Type, what : String) : Type
+    return type unless type.is_a?(AliasType)
+    if alias_of_generic_instance?(type.as(AliasType))
+      raise("not ported: #{what} of #{type.full_name}, an alias of a generic instance (hosted takes the instance)")
+    end
+    remove_alias_if_simple(type)
   end
 
   # The type a class, module or trait definition names, looked up again where its node is met a second time: an
@@ -6391,7 +6417,44 @@ pub class SemanticProgram < NonGenericModuleType
   # (recorded by `add_imported_type`) is an error here, at the point of use: hosted
   # `Type#lookup_using_path_item` (iyi/semantic/path_lookup.cr:195-222).
   def imported_type?(name : String) : Type?
-    table = @reopen_imports || @current_imports
+    imported_type_in(@reopen_imports || @current_imports, name)
+  end
+
+  # The first name of a global path, `::Base`, as hosted looks it up from the program (Type#lookup_path with the
+  # location dropped for a global path): the program's own types, shell or not, then the names the files without a
+  # `module` header import, which hosted keeps in the program's scope (`using_modules?`). The imports of a file with a
+  # header live in its unit module, which a global path does not reach; a path written in such a file (*scope*) that
+  # finds a name there is refused unless the file imports it itself (hosted's import wall, R-1,
+  # `iyi_check_import_reach`, which a macro's path does not meet: *walled* false).
+  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true) : Type?
+    if found = lookup_type(name)
+      return found
+    end
+    if found = lookup_path_item_in_parents(self, name)
+      return found
+    end
+    found = imported_type_in(headerless_imports, name)
+    return nil if found.nil?
+    if walled && in_unit_file?(scope)
+      own = imported_type_in(@current_imports, name)
+      unless own && own.object_id == found.object_id
+        raise "`#{import_unit_name(found)}` is not imported here \u{2014} it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)"
+      end
+    end
+    found
+  end
+
+  # Whether *scope* is written in a file that has a `module` header: its unit module is somewhere around it.
+  def in_unit_file?(scope : ModuleType) : Bool
+    curr : ModuleType? = scope
+    while curr
+      return true if curr.iyi_unit
+      curr = curr.namespace
+    end
+    false
+  end
+
+  def imported_type_in(table : Hash(String, Type), name : String) : Type?
     found = table[name]?
     # The key is spelled only once some import was ambiguous (noted where it is written): a lookup that found its
     # type spelled it for every name asked.
@@ -6418,12 +6481,12 @@ pub class SemanticProgram < NonGenericModuleType
   # constant reads as its value and a type as its TypeNode, so `{% if A::Inn %}` is true for a declared type.
   def macro_path_lookup(scope : ModuleType) : Proc(Path, ASTNode?)
     ->(path : Path) : ASTNode? do
-      found = lookup_type_path?(path, scope)
+      found = lookup_type_path?(path, scope, false)
       if found.is_a?(AliasType)
         # `import std/annotations::{Deprecated}` names the annotation through an alias, which hosted's lookup
-        # removes (type_lookup.cr:176).
-        target = remove_alias(found)
-        found = target if target.is_a?(AnnotationType)
+        # removes (type_lookup.cr:176); a type through one is the type it aliases. An alias of a generic instance is
+        # held as its generic alone, which no macro may read as the instance.
+        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)
       end
       if found.is_a?(Const)
         found.as(Const).value
@@ -6448,8 +6511,8 @@ pub class SemanticProgram < NonGenericModuleType
   # that is private, and every type position then refuses the path (Path#raise_undefined_constant,
   # call_error.cr:51-63), so a path the program wrote that reaches one is refused here, once for every position
   # (`private_path_error?`). A path the compiler made (no location, or a definition probe's) is not checked.
-  def lookup_type_path?(path : Path, current_type : ModuleType) : Type?
-    found = lookup_type_path_any?(path, current_type)
+  def lookup_type_path?(path : Path, current_type : ModuleType, walled : Bool = true) : Type?
+    found = lookup_type_path_any?(path, current_type, walled)
     return nil if found.nil?
     return nil if file_private_elsewhere?(found, path, current_type)
     if path.names.size > 1 && !path.iyi_synthetic && path.location
@@ -6504,16 +6567,18 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   # The type *path* names, private items after the first included.
-  def lookup_type_path_any?(path : Path, current_type : ModuleType) : Type?
+  def lookup_type_path_any?(path : Path, current_type : ModuleType, walled : Bool = true) : Type?
     # A metaclass resolves names in its instance type's scope.
     if current_type.is_a?(MetaclassType)
       instance = current_type.as(MetaclassType).instance_type
       if instance.is_a?(ModuleType)
-        return lookup_type_path_any?(path, instance.as(ModuleType))
+        return lookup_type_path_any?(path, instance.as(ModuleType), walled)
       end
     end
     if path.global
-      return lookup_path_names(path.names, self)
+      first = lookup_global_first(path.names[0], current_type, walled)
+      return first if first.nil? || path.names.size == 1
+      return lookup_path_names(path.names[1, path.names.size - 1], first)
     end
 
     first_name = path.names.first
@@ -7784,7 +7849,10 @@ pub class TopLevelVisitor < Visitor
       i = 0
       while i < names.size
         name = names[i]
+        # A global prefix reads the program's imports, the headerless files' (SemanticProgram#lookup_global_first).
+        @program.reopen_imports = prefix.global ? @program.headerless_imports : nil
         found = @program.lookup_type_def_path_item(base_type, name, false, true, i == 0 && imports)
+        @program.reopen_imports = nil
         if found
           next_type = found
         else
@@ -7970,7 +8038,7 @@ pub class TopLevelVisitor < Visitor
           superclass = @program.lookup_superclass_node(sc_node, @current_type)
         end
       else
-        superclass = @program.lookup_superclass_node(sc_node, @current_type)
+        superclass = @program.ancestor_of_alias(@program.lookup_superclass_node(sc_node, @current_type), "a superclass")
         superclass_display = superclass.full_name
         # Hosted top_level_visitor.cr 172-173: a generic class written without its type arguments is no superclass.
         if superclass.is_a?(GenericClassType)
@@ -10724,7 +10792,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Include) : Bool
-    type = @program.lookup_type_node(node.name, @current_type)
+    type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an include")
     if type.trait?
       raise("can't include #{type.full_name}, it's a trait. A type implements a trait by having an `impl #{type.full_name} for #{@current_type.full_name}`, which is what lets the orphan rule check it — see SPEC.md R-3")
     end
@@ -10750,7 +10818,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Extend) : Bool
-    type = @program.lookup_type_node(node.name, @current_type)
+    type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an extend")
     if type.trait?
       raise("can't extend #{type.full_name}, it's a trait. A type implements a trait by having an `impl #{type.full_name} for #{@current_type.full_name}`, which is what lets the orphan rule check it — see SPEC.md R-3")
     end

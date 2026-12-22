@@ -121,7 +121,7 @@ pub class TypeLookup
     curr : Type? = nil
     if path.global
       root = program
-      curr = find_item(root, path.names[0], true, true)
+      curr = program.lookup_global_first(path.names[0], scope)
     else
       curr = find_first(root, path.names[0])
     end

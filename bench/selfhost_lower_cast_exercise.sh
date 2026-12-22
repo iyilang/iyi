@@ -410,6 +410,11 @@ checked_downcast_check() {
 checked_downcast_check || { echo "  baseline: checked cast metadata differs"; status=1; }
 prove_mutation "checked cast swaps target and location" "$REPO/src/compiler/lower/primitives.iyi" \
   '  call_raise(low, raise_fn, [from_name, to_name, location] of Value)' '  call_raise(low, raise_fn, [from_name, location, to_name] of Value)' -- checked_downcast_check || status=1
+# Hosted writes the node's own line after the place only under the iyi ABI (codegen.cr 2115-2118): the oracle here is built
+# with no prelude, where the place is `file:line:column` alone.
+prove_mutation "a failed cast's place ends with the node's own line under the crystal ABI too" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")' \
+  '    place = "#{place}:#{loc.line_number}"' -- checked_downcast_check || status=1
 cross_cast_check() {
   cast_build -o "$WORK_NATIVE/cross_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_cast_exercise.iyi" > "$WORK/cross_mut.build.log" 2>&1 || return 2
   # shellcheck disable=SC2086

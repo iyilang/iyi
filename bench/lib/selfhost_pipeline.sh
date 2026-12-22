@@ -1542,7 +1542,7 @@ prove_mutation "an annotation its module does not export is reached by a qualifi
   '        kind.visibility = Visibility::Private' '        nil' -- \
   after_typing_mutation_check pipeline_macro_annotation_hidden 'does not export' || status=1
 prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return if unexported.empty?' '    return' -- \
+  '    return if declared_unexported.empty? && absent.empty?' '    return' -- \
   after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`, `Util`.' || status=1
 prove_mutation "\`!\` and \`.or\` on a value with no error member are typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      verb = construct == "!" ? "propagate" : "recover"' '      return nil' -- \
@@ -4098,7 +4098,7 @@ prove_mutation "a declared self of a bare-called class method is typed as the in
   '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
   bare_class_method_refusals || status=1
 prove_mutation "an allocate on a bare generic scope allocates an instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '"class"} #{instance.to_s} without specifying its type vars") if instance.is_a?(GenericClassType)' '"class"} #{instance.to_s} without specifying its type vars") if false' -- \
+  $'          if instance.is_a?(GenericClassType)\n            # Hosted call.cr bubbling_exception' $'          if false\n            # Hosted call.cr bubbling_exception' -- \
   bare_class_method_refusals || status=1
 prove_mutation "a recursive alias named as a type after it is resolved is refused" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -4490,7 +4490,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
     $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
-    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
+    builds_mutation_check pipeline_double_splat_restricted '`Box.new` can'"'"'t infer `T` from its arguments: write it, `Box(Int32).new`' || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
@@ -4689,13 +4689,13 @@ prove_mutation "a call that leaves one parameter out is not told which" \
   refuses_with_mutation_check pipeline_named_missing "missing argument: b" || status=1
 prove_mutation "a named argument for a parameter the positional ones fill is not told so" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
-  $'            already << entry.name if found < given' \
-  $'            nil' -- \
+  $'        already << entry.name if found < given' \
+  $'        nil' -- \
   refuses_with_mutation_check pipeline_named_already "argument for parameter 'a' already specified" || status=1
 prove_mutation "a named argument no parameter takes is not told so" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
-  $'          elsif d.double_splat.nil?\n            extra << entry.name' \
-  $'          elsif false\n            extra << entry.name' -- \
+  $'      elsif d.double_splat.nil?\n        extra << entry.name' \
+  $'      elsif false\n        extra << entry.name' -- \
   refuses_with_mutation_check pipeline_named_extra "no parameter named 'c'" || status=1
 prove_mutation "a parameter after a splat is missing from a call that gives the splat's arguments" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
@@ -4896,7 +4896,7 @@ else
 fi
 prove_mutation "a call that hosted retries with a widened argument is reported as a type error" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if (widened = widen_expected) && widen_index == chosen' '      if (widened = widen_expected) && widen_index < 0' -- \
+  '      if (widened = widen_expected) && widen_key == found_key && !literal_beyond_range?(call_node, args, found_key, widened)' '      if (widened = widen_expected) && widen_key.nil? && !literal_beyond_range?(call_node, args, found_key, widened)' -- \
   refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
 prove_mutation "an integer is not taken as hosted's widening of a bound integer" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

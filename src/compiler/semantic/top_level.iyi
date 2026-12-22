@@ -7497,7 +7497,7 @@ pub class TopLevelVisitor < Visitor
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
       end
-      check_import_exports(unit.as(ModuleType), names)
+      check_import_exports(unit.as(ModuleType), names, written)
       names.each do |name|
         found = unit.as(ModuleType).types[name]?
         if found
@@ -7595,9 +7595,10 @@ pub class TopLevelVisitor < Visitor
   # Hosted visit(UsingDecl) (top_level_visitor.cr 447-465, R-2b): a selective import of names the module
   # declares and does not mark `pub` is refused where the import is written, every such name in one
   # sentence. A name the module does not declare at all keeps its own refusal below.
-  def check_import_exports(unit : ModuleType, names : Array(String)) : Nil
+  def check_import_exports(unit : ModuleType, names : Array(String), written : String) : Nil
     return unless unit.iyi_unit
-    unexported = [] of String
+    declared_unexported = [] of String
+    absent = [] of String
     names.each do |name|
       declared = false
       exported = false
@@ -7613,11 +7614,45 @@ pub class TopLevelVisitor < Visitor
         declared = true
         list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
       end
-      return unless declared
-      unexported << name unless exported
+      next if exported
+      if declared
+        declared_unexported << name
+      else
+        absent << name
+      end
     end
-    return if unexported.empty?
-    raise("#{unit.to_s} does not export #{unexported.map { |name| "`#{name}`" }.join(", ")}. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)")
+    return if declared_unexported.empty? && absent.empty?
+    if absent.empty?
+      raise("#{unit.to_s} does not export #{declared_unexported.map { |name| "`#{name}`" }.join(", ")}. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)")
+    end
+    # Hosted top_level_visitor.cr 476-490: a name the module's file declares at the root (`class ::Set(T)` in `std/set`) is
+    # said to be there, and any other name that is not declared is told so, with the nearest exported name.
+    rooted = absent.select { |name| root_declared_by?(name, unit) }
+    unless rooted.empty?
+      one = rooted.size == 1
+      listed = rooted.map { |name| "`#{name}`" }.join(", ")
+      raise("#{listed} #{one ? "is" : "are"} declared at the root by `#{written}`, not as #{one ? "a name" : "names"} of it: `import #{written}` is enough to write #{listed}, and `import #{written}::{#{rooted.join(", ")}}` asks the module for #{one ? "a name it does not have" : "names it does not have"} (SPEC.md R-2b)")
+    end
+    hint = ""
+    if similar = Levenshtein.find(absent.first, unit.exported_names.to_a)
+      hint = "\nDid you mean `#{similar}`?"
+    end
+    raise("#{unit.to_s} has no #{absent.map { |name| "`#{name}`" }.join(", ")}: nothing by that name is declared in `#{written}`, `pub` or not.#{hint}")
+  end
+
+  # Hosted iyi_root_declared_by? (top_level_visitor.cr 600-609): the type *name* the program holds at its root has a declaration
+  # in a file that declares *unit*.
+  def root_declared_by?(name : String, unit : ModuleType) : Bool
+    type = @program.types[name]?
+    return false if type.nil?
+    locations = type.as(Type).locations
+    return false if locations.nil?
+    unit_locations = unit.locations
+    return false if unit_locations.nil?
+    files = Set(String).new
+    unit_locations.each { |location| files.add(location.filename) }
+    return false if files.empty?
+    locations.any? { |location| files.includes?(location.filename) }
   end
 
   # The modules whose exported macro of each name this file imported (hosted

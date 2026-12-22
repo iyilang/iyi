@@ -1510,9 +1510,10 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   location : Value = low.builder.const_null(low.module.types.ptr(0))
   if loc = node.location
     # hosted codegen.cr:2115-2118: the expanded location as `file:line:column` (a macro expansion's node is where the
-    # outermost site that wrote it is), then the node's own line (`file:3:6:3`).
+    # outermost site that wrote it is), and under the iyi ABI the node's own line after it (`file:3:6:3`).
     place = host_location_text(loc.filename, loc.expanded_line, loc.expanded_column, windows_host?, loc.pragma_file)
-    location = build_string_constant(low, "#{place}:#{loc.line_number}", "str")
+    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")
+    location = build_string_constant(low, place, "str")
   end
   raise_fn = fn.as(Function)
   call_raise(low, raise_fn, [from_name, to_name, location] of Value)

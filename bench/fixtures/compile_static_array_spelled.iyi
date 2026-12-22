@@ -1,6 +1,7 @@
 # A StaticArray's size written with a suffix or a sign names its own type, as hosted names it (`StaticArray(Int32, 2_u8)`,
 # `+2`): `2`, `2_u8` and `+2` are three types, three overloads, and a union holds two of them apart
 # (bench/selfhost_compile_exercise.sh).
+@[Unsafe("fixture writes its results using putchar")]
 lib LibC
   fun putchar(c : Int32) : Int32
 end

@@ -136,11 +136,11 @@ FIXTURES=(
   "bench/fixtures/compile_static_array_suffix.iyi"
   "bench/fixtures/compile_static_array_signed.iyi"
   "bench/fixtures/compile_static_array_spelled.iyi"
-  "bench/fixtures/compile_primitive_surface.iyi"
+  "bench/fixtures/empty_prelude_surface.iyi"
   "bench/fixtures/compile_pointers.iyi"
   "bench/fixtures/compile_require_body.iyi"
-  "bench/fixtures/compile_float_narrow.iyi"
-  "bench/fixtures/compile_float_narrow_low.iyi"
+  "bench/fixtures/empty_prelude_float_narrow.iyi"
+  "bench/fixtures/empty_prelude_float_narrow_low.iyi"
 )
 
 matched=0
@@ -953,6 +953,19 @@ refusal_parity "include of a class" bench/fixtures/compile_include_class_refused
 refusal_parity "include of an enum" bench/fixtures/compile_include_enum_refused.iyi --prelude=empty
 refusal_parity "a module that includes itself" bench/fixtures/compile_include_self_refused.iyi --prelude=empty
 refusal_parity "a C struct field assigned another type" bench/fixtures/compile_cfield_unsafe_refused.iyi --prelude=empty
+# 8h. A call's refusal names the argument and the receiver as hosted names them: a named argument by its name, a call on a
+# virtual type by the first type that cannot take it, a typedef and a constant's proc literal by what hosted calls them.
+refusal_parity "a named argument that disagrees with a free variable's type" bench/fixtures/compile_named_free_refused.iyi --prelude=empty
+refusal_parity "a named argument no overload takes, beside an overload its name does not fit" bench/fixtures/compile_named_overload_refused.iyi --prelude=empty
+refusal_parity "an integer literal past the type a free variable is bound to" bench/fixtures/compile_named_range_refused.iyi --prelude=empty
+refusal_parity "a call on the virtual type of a class that can be built" bench/fixtures/compile_virtual_concrete_refused.iyi --prelude=empty
+refusal_parity "a call on the virtual type of an abstract class" bench/fixtures/compile_virtual_abstract_refused.iyi --prelude=empty
+refusal_parity "a class method called on the virtual type of an abstract class" bench/fixtures/compile_virtual_meta_refused.iyi --prelude=empty
+refusal_parity "new on a typedef's name" bench/fixtures/compile_typedef_new_refused.iyi --prelude=empty
+refusal_parity "previous_def in a constant's proc literal" bench/fixtures/compile_previous_def_const_refused.iyi --prelude=empty
+refusal_parity "new of a generic class by its bare name" bench/fixtures/compile_generic_new_refused.iyi --prelude=empty
+refusal_parity "an instance variable read of a type that has none" bench/fixtures/compile_ivar_read_refused.iyi --prelude=empty
+refusal_parity "a selective import of a name the module does not declare" bench/fixtures/compile_import_absent_refused.iyi --prelude=empty
 # A def's parameters without parentheses: the port's syntax error carries its own place, the sentence is hosted's.
 def_parens_refused() {
   local rc=0
@@ -1367,6 +1380,39 @@ check_refusal() {
       ;;
     compile_ambiguous_value_refused.iyi)
       expected="ambiguous call, implicit cast of UInt32 matches all of Int64, UInt64, Float64"
+      ;;
+    compile_named_free_refused.iyi)
+      expected="expected argument 'second' to 'pair' to be Int32, not String"
+      ;;
+    compile_named_overload_refused.iyi)
+      expected="expected argument 'buffer_size' to 'Stream.new' to be Int32, not String"
+      ;;
+    compile_named_range_refused.iyi)
+      expected="expected argument 'second' to 'pair' to be Int32, not Int64"
+      ;;
+    compile_virtual_concrete_refused.iyi)
+      expected="expected argument #1 to 'B#a' to be Int32, not String"
+      ;;
+    compile_virtual_abstract_refused.iyi)
+      expected="expected argument #1 to 'K#a' to be Int32, not String"
+      ;;
+    compile_virtual_meta_refused.iyi)
+      expected="undefined method 'zzz' for K.class (compile-time type is B+.class)"
+      ;;
+    compile_typedef_new_refused.iyi)
+      expected="undefined method 'new' for LibNet::BufT.class"
+      ;;
+    compile_previous_def_const_refused.iyi)
+      expected="there is no previous definition of 'const'"
+      ;;
+    compile_generic_new_refused.iyi)
+      expected="\`Hold.new\` can't infer \`T\` from its arguments: write it, \`Hold(Int32).new\`"
+      ;;
+    compile_ivar_read_refused.iyi)
+      expected="can't infer the type of instance variable '@n' of B"
+      ;;
+    compile_import_absent_refused.iyi)
+      expected="CompileImportAbsent::Z has no \`zf\`: nothing by that name is declared in \`compile_import_absent/z\`, \`pub\` or not."
       ;;
     compile_include_class_refused.iyi)
       expected="Base is not a module, it's a class"
@@ -2198,29 +2244,29 @@ mutate_compiler_source "a StaticArray size written as a literal is kept by its n
   '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, NumberLiteral.new(size_node.as(NumberLiteral).value.to_i64.to_s))' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
 
-# A checked Float64 to Float32 conversion raises past Float32's range and not at an infinity (compile_float_narrow,
-# compile_float_narrow_low): each part of hosted's `(arg < -MAX || arg > MAX) && arg != 2 * arg` is a proof of its own.
+# A checked Float64 to Float32 conversion raises past Float32's range and not at an infinity (empty_prelude_float_narrow,
+# empty_prelude_float_narrow_low): each part of hosted's `(arg < -MAX || arg > MAX) && arg != 2 * arg` is a proof of its own.
 NARROW_CHECK='        raise_overflow_cond(low, low.builder.build_and(low.builder.build_or(below, above), finite))'
 mutate_compiler_source "a checked float narrowing never raises" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   "$NARROW_CHECK" \
   '        nil' \
-  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow.iyi" "$WORK/out_cr_compile_float_narrow.txt"
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow.iyi" "$WORK/out_cr_empty_prelude_float_narrow.txt"
 mutate_compiler_source "a checked float narrowing raises at an infinity" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   "$NARROW_CHECK" \
   '        raise_overflow_cond(low, low.builder.build_or(below, above))' \
-  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow.iyi" "$WORK/out_cr_compile_float_narrow.txt"
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow.iyi" "$WORK/out_cr_empty_prelude_float_narrow.txt"
 mutate_compiler_source "a checked float narrowing does not raise above Float32's maximum" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   "$NARROW_CHECK" \
   '        raise_overflow_cond(low, low.builder.build_and(below, finite))' \
-  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow.iyi" "$WORK/out_cr_compile_float_narrow.txt"
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow.iyi" "$WORK/out_cr_empty_prelude_float_narrow.txt"
 mutate_compiler_source "a checked float narrowing does not raise below Float32's minimum" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   "$NARROW_CHECK" \
   '        raise_overflow_cond(low, low.builder.build_and(above, finite))' \
-  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow_low.iyi" "$WORK/out_cr_compile_float_narrow_low.txt"
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow_low.iyi" "$WORK/out_cr_empty_prelude_float_narrow_low.txt"
 
 # Sentences that name the cause as hosted does (compile_next_proc_refused, compile_ivar_union_refused,
 # compile_require_missing_refused, compile_ambiguous_value_refused).
@@ -2276,6 +2322,61 @@ mutate_compiler_source "a C struct field assigned another type is not told what 
   '      return refuse(node, "assigning #{actual.full_name} to C struct field' \
   '      return refuse(node, "field is not ported: assigning #{actual.full_name} to C struct field' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cfield_unsafe_refused.iyi"
+mutate_compiler_source "a named argument is named by its position" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        keys << "\'#{entry.name}\'"' \
+  $'        keys << "#1"' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_free_refused.iyi"
+mutate_compiler_source "a def the call's names do not fit is compared with its arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      next if named_types && CallError.named_reason(d, args.size, named_types, written, objects)[0] >= 0' \
+  $'      next if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_overload_refused.iyi"
+mutate_compiler_source "an integer literal past a free variable's type is a retry hosted might make" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $' && !literal_beyond_range?(call_node, args, found_key, widened)' \
+  $' && true' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_range_refused.iyi"
+mutate_compiler_source "a call on a virtual type is named by the virtual type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return owner\n    end\n    if type.is_a?(VirtualMetaclassType)' \
+  $'      return type\n    end\n    if type.is_a?(VirtualMetaclassType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_concrete_refused.iyi"
+mutate_compiler_source "a call on the virtual type of an abstract class is named by the base" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'          owner = concrete' \
+  $'          owner = owner' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_abstract_refused.iyi"
+mutate_compiler_source "a class method on a virtual type is named by the virtual metaclass" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return inner.as(ModuleType).metaclass if inner.is_a?(ModuleType)' \
+  $'      return type if inner.is_a?(ModuleType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_meta_refused.iyi"
+mutate_compiler_source "new on a typedef's name is told about the typedef, not its metaclass" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : owner.full_name' \
+  $'owner_name = owner.full_name' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typedef_new_refused.iyi"
+mutate_compiler_source "a proc literal in a constant is the def previous_def asks about" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      if @literal_enclosing.nil? && @reach_owner != 0_u64' \
+  $'      if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_previous_def_const_refused.iyi"
+mutate_compiler_source "new of a generic class by its bare name is told about allocate" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'            if made = @new_generic\n              vars = made.type_vars' \
+  $'            if false\n              vars = made.type_vars' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_new_refused.iyi"
+mutate_compiler_source "an instance variable read is told as undefined" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.\n    refuse(node, "can\'t infer the type of instance variable \'#{node.name}\' of #{owner.full_name}")' \
+  $'    refuse(node, "undefined instance variable \'#{node.name}\' for #{owner.full_name}")' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_read_refused.iyi"
+mutate_compiler_source "a name the module does not declare is told it is not exported" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    if absent.empty?\n      raise("#{unit.to_s} does not export' \
+  $'    if true\n      raise("#{unit.to_s} does not export' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_import_absent_refused.iyi"
 check_def_parens() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"

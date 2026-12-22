@@ -1,4 +1,4 @@
-# The negative side of compile_float_narrow: a finite Float64 below -Float32::MAX raises at to_f32, the infinity before it
+# The negative side of empty_prelude_float_narrow: a finite Float64 below -Float32::MAX raises at to_f32, the infinity before it
 # does not (bench/selfhost_compile_exercise.sh).
 lib LibC
   fun putchar(c : Int32) : Int32

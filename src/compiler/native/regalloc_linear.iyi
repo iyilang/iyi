@@ -327,7 +327,9 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
     blocked = fixed[index] # protect-staged-physical
     index = index + 1
     used = 0_u64
+    defined = 0_u64
     dropped = false
+    distinct = distinct_inputs_and_defs?(fn.isa, inst)
     inst.uses.each do |op|
       if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
         blocked = blocked | (1_u64 << op.reg)
@@ -383,12 +385,15 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
       else
         fp = fn.vreg_classes[v] == RegClass::Fpr
         pool = fp ? fprs : gprs
-        reg = cached_scratch(pool, cache, blocked, used, v)
+        # An instruction reads its inputs before it writes its outputs, so a spilled output may take a scratch
+        # register that holds a spilled input: an indexed load names two inputs and one output.
+        reg = cached_scratch(pool, cache, blocked, distinct ? used : defined, v) # output-shares-input-scratch
         pool.each do |r|
           cache[r] = -1 if r != reg && cache[r] == v
         end
         cache[reg] = v
         used = used | (1_u64 << reg)
+        defined = defined | (1_u64 << reg)
         stores << slot_access(fn.isa, false, reg, fn.vreg_slot[v], fp)
         inst.defs[k] = Operand.new(OperandKind::Physical, reg)
       end

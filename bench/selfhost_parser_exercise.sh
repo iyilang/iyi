@@ -804,6 +804,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
   "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
   "$REPO"/bench/fixtures/syntax_local_block.iyi \
+  "$REPO"/bench/fixtures/syntax_short_block.iyi \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \

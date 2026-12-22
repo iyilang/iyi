@@ -10,7 +10,7 @@ enum Small : Int8
 end
 
 enum Byte : UInt8
-  A = 1
+  A =   1
   B = 200
 end
 
@@ -20,12 +20,12 @@ enum Short : Int16
 end
 
 enum UShort : UInt16
-  A = 7
+  A =     7
   B = 65535
 end
 
 enum Wide : Int64
-  A = 3
+  A =          3
   B = 5000000000
 end
 

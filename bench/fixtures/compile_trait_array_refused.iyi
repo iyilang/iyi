@@ -1,5 +1,6 @@
 trait Coll
   type Elem
+
   abstract def head : Elem
 end
 

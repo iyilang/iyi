@@ -6823,7 +6823,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      counted = free_size.as(Int64)' '      counted = free_size.as(Int64) + 1_i64' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray return type with a free size has another size" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'number.as(NumberValueType).value)' 'number.as(NumberValueType).value + 1_i64)' \
+    'size = number.as(NumberValueType).value if number.is_a?(NumberValueType)' 'size = number.as(NumberValueType).value + 1_i64 if number.is_a?(NumberValueType)' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a macro reads a free StaticArray size as a type, not a number" "$REPO/src/compiler/macros/interpreter.iyi" \
     '    return NumberLiteral.new(binding.printed) if binding.kind == "number"' '    return NumberLiteral.new(binding.printed) if false && binding.kind == "number"' \
@@ -6839,8 +6839,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # Two calls with the same argument types and different matched types are two instances: keyed by the argument
   # types alone, `g(4, 6_i64)` after `g(4, wide)` reads the Int64 instance.
   prove_mutation "an instance is keyed by the argument types before the numeric cast" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
-    '      if false && cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
+    '      if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+    '      if false && cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
     -- prelude_mutation pipeline_autocast_free_var || status=1
   # The program a `run` names is built by the tool as hosted builds it, with the iyi prelude; asked without, the program
   # cannot be built and the compile that runs it is refused.
@@ -9035,7 +9035,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    target = target ? target.as(Type) : nil' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
+    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
     $'    t = @program.lookup_type_path_any?(node.name, @current_type)\n    # Unit assembly uses' -- \
     decl_path_crash_mutation_check pipeline_decl_path_prefix 'BUG: the analysed program has no type for the call to puts' || status=1
   prove_mutation "a generic superclass's types are not found through a later name of a path" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -9135,7 +9135,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if false && target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' -- \
     after_typing_mutation_check pipeline_decl_path_alias_instance_broken "Real(Int32) can't be used as a namespace" || status=1
   prove_mutation "a class variable without an initializer in a class an inline macro site declares is not read" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
+    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
     '    t = @program.declared_scopes[node.name]?' -- \
     after_typing_mutation_check pipeline_decl_path_site_cvar_broken "class variable '"'"'@@cv'"'"' of Sub::A is not nilable (it's Int32) so it must have an initializer" || status=1
 else

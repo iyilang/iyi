@@ -2134,7 +2134,7 @@ prove_mutation "an assignment to a declared local is not held to its written typ
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a number literal written to a declared local keeps its own type" "$SEM_MAIN" \
-  "    cast = assign_autocast(value, val_type, frozen)" \
+  "    cast = assign_autocast(value, val_type, frozen, assign)" \
   "    cast = val_type" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

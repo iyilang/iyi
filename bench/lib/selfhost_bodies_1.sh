@@ -917,8 +917,8 @@ body_prove prove_mutation "a symbol literal that declares a local of an enum typ
   $'        elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' \
   $'        elsif false && node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is accepted as that member" "$MAIN_VISITOR" \
-  $'        elsif node.var.is_a?(InstanceVar) && (enum_type = symbol_enum_target(val, decl_type))' \
-  $'        elsif false && node.var.is_a?(InstanceVar) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+  $'        elsif (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' \
+  $'        elsif false && (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
   $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
   $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1

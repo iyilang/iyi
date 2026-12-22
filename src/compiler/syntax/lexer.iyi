@@ -2083,16 +2083,16 @@ pub class Lexer
   # The type name hosted's range errors use for a suffix (`gen_check_int_fits_in_size`).
   private def integer_type_name(kind : NumberKind) : String
     case kind
-    when NumberKind::I8 then "Int8"
-    when NumberKind::U8 then "UInt8"
-    when NumberKind::I16 then "Int16"
-    when NumberKind::U16 then "UInt16"
-    when NumberKind::I32 then "Int32"
-    when NumberKind::U32 then "UInt32"
-    when NumberKind::I64 then "Int64"
-    when NumberKind::U64 then "UInt64"
+    when NumberKind::I8   then "Int8"
+    when NumberKind::U8   then "UInt8"
+    when NumberKind::I16  then "Int16"
+    when NumberKind::U16  then "UInt16"
+    when NumberKind::I32  then "Int32"
+    when NumberKind::U32  then "UInt32"
+    when NumberKind::I64  then "Int64"
+    when NumberKind::U64  then "UInt64"
     when NumberKind::I128 then "Int128"
-    else "UInt128"
+    else                       "UInt128"
     end
   end
 

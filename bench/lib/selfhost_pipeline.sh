@@ -1896,8 +1896,9 @@ echo "== 4i-d. Variables a proc literal or captured block captures and assigns a
 # pipeline_closure_reassigned and pipeline_closure_fold hold shapes where it does not (a proc or captured block writes
 # a new type, a write after the capture, a loop, a declared local, a path that leaves the variable unassigned, a
 # parameter, a virtual union, a fold of `(GMeta | Ty+ | Nil)` into `(Ty+ | Nil)`), built by both and run below.
-# pipeline_closure_widen_refused holds a read hosted leaves unbound (a block's write makes the variable mutably
-# closured and marks nothing), typed narrower than the closure's slot, which the port refuses by name.
+# pipeline_closure_widen_unbound holds a read hosted leaves unbound (a block's write makes the variable mutably
+# closured and marks nothing): it is typed by the flow, narrower than the closure's slot, as hosted types it, and the
+# lowering reads the slot as that member of its union (run below).
 # pipeline_closure_widen also holds a union assigned one of its own members in a closure (refused while the port
 # compared an unmerged `((Int32 | Nil) | Int32)` with its reads), declared locals a proc writes (the proc wrote a
 # local of its own, and the program printed the first value), and `+=` in a proc literal (its body was never
@@ -1916,26 +1917,7 @@ else
   cat "$WORK/closure_widen.hosted" "$WORK/closure_widen.hosted.err"
   status=1
 fi
-CLOSURE_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again"
 CLOSURE_ANY="is captured by a proc literal or captured block and assigned again"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_widen_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen_refused.iyi" > "$WORK/closure_widen_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_widen_refused"
-  cat "$WORK/closure_widen_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_widen_refused "$CLOSURE_REFUSED"; then
-  echo "  pipeline_closure_widen_refused built by hosted, refused by native: $CLOSURE_REFUSED"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
-  status=1
-fi
-prove_mutation "a block's write marks a closured variable as a closure's write does" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
-  refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
-prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if binding = capture(node.name, false, read_type)' '      if binding = capture(node.name, false)' -- \
-  refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
 prove_mutation "a closured variable assigned before its capture is refused as if assigned after" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        if binding.variable.mutably' '        if true' -- \
@@ -2161,6 +2143,28 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_declared does not run as hosted's"
     status=1
   fi
+  # A read hosted leaves unbound: a proc closes over `x`, `[x].class` is read, and a block (not a closure) then assigns it
+  # again, so hosted marks the variable mutably closured without binding that read, and prints Int32 for it, not the
+  # union its slot holds. The walk tells the reads hosted binds from the ones it leaves unbound; the program was refused by
+  # name while the port typed every read narrower than the union as odd.
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_widen_unbound; then
+    echo "  pipeline_closure_widen_unbound runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_widen_unbound.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_widen_unbound does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a block's write marks a closured variable as a closure's write does" \
+    "$REPO/src/compiler/semantic/closures.iyi" \
+    '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
+    closure_run_mutation_check pipeline_closure_widen_unbound || status=1
+  prove_mutation "a read the walk knows hosted leaves unbound is typed by the flow, not refused" \
+    "$REPO/src/compiler/semantic/closures.iyi" \
+    '            if !decided || binding.bound_odd_read?(whole)' '            if true' -- \
+    block_entry_run_mutation_check pipeline_closure_widen_unbound || status=1
+  # A closured variable's reads are recorded with their types (capture): the hints a later typing takes come from them.
+  prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
+    '      if binding = capture(node.name, false, read_type)' '      if binding = capture(node.name, false)' -- \
+    closure_run_mutation_check pipeline_closure_reassigned || status=1
   # A yielded block that reads a variable it widens later, and one that assigns it from a variable it widens later: hosted
   # binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)), so the port types the block
   # again with the joined type at its start and the program, which the port refused by name before, runs as hosted's.
@@ -2209,7 +2213,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/closured_hints.iyi" '    if seen = flow' '    if seen = nil.as(Type?)' -- \
     builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 else
-  host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_widen_unbound, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
 fi
 
 # TypeNode#<, <=, >, >= and nilable? on a def's free variable, a generic owner's parameter, a path and `@type`

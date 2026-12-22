@@ -10,6 +10,24 @@ module Iyi
     @deprecated_methods_detected = Set(String).new
     @deprecated_macros_detected = Set(String).new
     @deprecated_annotations_detected = Set(String).new
+    @discarded_calls = Set(Location).new
+
+    def check_discarded_result(node : ASTNode) : Nil
+      return unless @warnings.level.all?
+
+      case node
+      when Expressions
+        node.expressions.last?.try { |last| check_discarded_result(last) }
+      when If
+        check_discarded_result(node.then)
+        check_discarded_result(node.else)
+      when Call
+        return unless location = node.location
+        return unless target = node.target_defs.try(&.find { |d| d.annotation(must_use_annotation) })
+        return unless @discarded_calls.add?(location)
+        @warnings.add_warning(node, "Return value of #{target.short_reference} must be used")
+      end
+    end
 
     def check_deprecated_constant(const : Const, node : Path)
       return unless @warnings.level.all?

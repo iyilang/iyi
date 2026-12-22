@@ -72,8 +72,11 @@ pub def owner_instance_vars(owner : Type) : Hash(String, MetaTypeVar)?
   if owner.is_a?(VirtualType)
     return owner_instance_vars(owner.as(VirtualType).base_type)
   end
-  if owner.is_a?(ClassType) || owner.is_a?(GenericClassInstanceType)
+  if owner.is_a?(ClassType)
     return OwnerTables.table_of(owner, owner.object_id) # owner-table-key
+  end
+  if owner.is_a?(GenericClassInstanceType)
+    return OwnerTables.table_of(owner, owner.object_id)
   end
   nil
 end

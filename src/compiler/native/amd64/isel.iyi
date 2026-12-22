@@ -1893,10 +1893,15 @@ class X64Isel
       kind = op == Op::Shl ? XOp::Shl : (op == Op::LShr ? XOp::Shr : XOp::Sar)
       if !constant.nil? && constant.as(Int64) >= 0_i64 && constant.as(Int64) < t.bits.to_i64
         imm_kind = op == Op::Shl ? XOp::ShlImm : (op == Op::LShr ? XOp::ShrImm : XOp::SarImm)
-        bind_result(i, [canon(tied_imm(imm_kind, a, constant.as(Int64)), t)])
+        shifted_value = tied_imm(imm_kind, a, constant.as(Int64))
+        # An arithmetic shift of a canonical value is canonical, and so is a logical shift of its zero extension
+        # by one or more.
+        keeps = op == Op::AShr || (op == Op::LShr && constant.as(Int64) >= 1_i64)
+        bind_result(i, [keeps ? shifted_value : canon(shifted_value, t)])
         return
       end
-      bind_result(i, [canon(shift(kind, a, first_leaf(i.args[1])), t)])
+      shifted_value = shift(kind, a, first_leaf(i.args[1]))
+      bind_result(i, [op == Op::AShr ? shifted_value : canon(shifted_value, t)])
       return
     end
     if op == Op::SDiv || op == Op::UDiv || op == Op::SRem || op == Op::URem
@@ -1914,18 +1919,24 @@ class X64Isel
     if op == Op::Mul
       return if lower_constant_multiply(i)
     end
+    # A narrow add, subtract or multiply that carries nsw cannot overflow: its 64-bit result, computed from canonical
+    # operands, already is the sign-extended narrow value.
+    no_wrap = (op == Op::Add || op == Op::Sub || op == Op::Mul) && (i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon
     if !constant.nil? && op != Op::Mul
       value = constant.as(Int64)
+      # A bitwise operation on canonical (sign-extended) values is canonical: the extension commutes with it.
       if op == Op::Add
-        bind_result(i, [canon(alu_const(XOp::Add, XOp::AddImm, a, value), t)])
+        sum = alu_const(XOp::Add, XOp::AddImm, a, value)
+        bind_result(i, [no_wrap ? sum : canon(sum, t)])
       elsif op == Op::Sub
-        bind_result(i, [canon(alu_const(XOp::Sub, XOp::SubImm, a, value), t)])
+        difference = alu_const(XOp::Sub, XOp::SubImm, a, value)
+        bind_result(i, [no_wrap ? difference : canon(difference, t)])
       elsif op == Op::And
-        bind_result(i, [canon(alu_const(XOp::And, XOp::AndImm, a, value), t)])
+        bind_result(i, [alu_const(XOp::And, XOp::AndImm, a, value)])
       elsif op == Op::Or
-        bind_result(i, [canon(alu_const(XOp::Or, XOp::OrImm, a, value), t)])
+        bind_result(i, [alu_const(XOp::Or, XOp::OrImm, a, value)])
       else
-        bind_result(i, [canon(alu_const(XOp::Xor, XOp::XorImm, a, value), t)])
+        bind_result(i, [alu_const(XOp::Xor, XOp::XorImm, a, value)])
       end
       return
     end
@@ -1942,7 +1953,12 @@ class X64Isel
     elsif op == Op::Xor
       kind = XOp::Xor
     end
-    bind_result(i, [canon(tied(kind, a, b), t)])
+    if op == Op::And || op == Op::Or || op == Op::Xor
+      bind_result(i, [tied(kind, a, b)]) # canonical operands give a canonical result
+      return
+    end
+    wide = tied(kind, a, b)
+    bind_result(i, [no_wrap ? wide : canon(wide, t)])
   end
 
   # ---- i128: two registers, low then high --------------------------------------------------------

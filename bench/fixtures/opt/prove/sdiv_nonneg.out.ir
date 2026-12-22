@@ -14,7 +14,7 @@ body:
   %1 = urem i32 %i, 7
   store i32 %0, ptr %q_out, align 4
   store i32 %1, ptr %r_out, align 4
-  %next = add i32 %i, 1
+  %next = add nsw i32 %i, 1
   br label %head
 done:
   ret void

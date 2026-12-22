@@ -29,7 +29,7 @@ head:
 body:
   %r = srem i32 %i, 7
   store i32 %r, ptr %out, align 4
-  %next = sub i32 %i, 1
+  %next = sub i32 %i, %n
   br label %head
 done:
   ret void

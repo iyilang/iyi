@@ -104,6 +104,11 @@ check_arms_impl() {
   printf '%s\n' 'arms=0 cover=false' 'error=undefined constant MissingType' > "$WORK/expected"
   cmp -s "$WORK/unresolved-partial" "$WORK/expected" || return 1
   oracle_result sem_arms_unresolved_partial "$WORK/unresolved-partial-oracle" refuse 'undefined constant MissingType' || return $?
+  # A generic's argument that names nothing is the def's own failure, not hosted's error for the call: the arm is passed over,
+  # and the error is reported only when no arm matches.
+  arm_probe sem_arms_unresolved_soft consume > "$WORK/unresolved-soft" || return $?
+  printf '%s\n' 'arms=1 cover=false' 'main#consume:Int32' > "$WORK/expected"
+  cmp -s "$WORK/unresolved-soft" "$WORK/expected" || return 1
   arm_probe sem_arms_unresolved_only consume > "$WORK/unresolved-only" || return $?
   printf '%s\n' 'arms=0 cover=false' 'error=undefined constant MissingType' > "$WORK/expected"
   cmp -s "$WORK/unresolved-only" "$WORK/expected" || return 1

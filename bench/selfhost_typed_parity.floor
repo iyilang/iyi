@@ -154,7 +154,7 @@ src/compiler/native/aarch64/opcodes.iyi 8
 src/compiler/native/aarch64/regs.iyi 36
 src/compiler/native/amd64/abi.iyi 58
 src/compiler/native/amd64/asm.iyi 70
-src/compiler/native/amd64/encode.iyi 135
+src/compiler/native/amd64/encode.iyi 137
 src/compiler/native/amd64/encode_fn.iyi 49
 # file shrank: the file holds 218 nodes and every one matches; this row was 219 while the file held more
 src/compiler/native/amd64/isel.iyi 219
@@ -190,7 +190,7 @@ src/compiler/native/obj/elf.iyi 144
 src/compiler/native/obj/macho.iyi 179
 src/compiler/native/obj/object.iyi 106
 src/compiler/native/regalloc.iyi 16
-src/compiler/native/regalloc_linear.iyi 110
+src/compiler/native/regalloc_linear.iyi 111
 src/compiler/native/rt/builtins_text.iyi 4
 src/compiler/native/rt/libc_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_linux_amd64_text.iyi 4
@@ -213,7 +213,7 @@ src/compiler/semantic/call_nodes.iyi 7
 src/compiler/semantic/cleanup.iyi 12
 src/compiler/semantic/closured_hints.iyi 58
 src/compiler/semantic/closures.iyi 164
-src/compiler/semantic/cover.iyi 17
+src/compiler/semantic/cover.iyi 23
 src/compiler/semantic/default_arguments.iyi 25
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
@@ -241,7 +241,7 @@ src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 295
 # t17 batch: 1244 of 1296 nodes with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one node, matched) = 1243 of 1295, measured
-src/compiler/semantic/top_level.iyi 1243
+src/compiler/semantic/top_level.iyi 1273
 src/compiler/semantic/type_node_host.iyi 28
 # file shrank: the file holds 48 nodes and every one matches; this row was 49 while the file held more
 src/compiler/semantic/type_nodes.iyi 48
@@ -298,7 +298,7 @@ src/iyi/concurrency.iyi 0
 src/iyi/enum.iyi 17
 src/iyi/file.iyi 13
 src/iyi/float.iyi 71
-src/iyi/hash.iyi 79
+src/iyi/hash.iyi 81
 src/iyi/heap_partition.iyi 0
 src/iyi/heap_verify.iyi 0
 src/iyi/io.iyi 63

@@ -38,3 +38,37 @@ mutation 'low word store' 'low-word store' "$file" 'following.size <= 32' 'follo
 encoder=src/compiler/native/aarch64/encode.iyi
 mutation 'page relocation addend' 'page relocation addend' "$encoder" 'reloc(RelocKind::A64AdrpPage21, inst.sym, inst.imm)' 'reloc(RelocKind::A64AdrpPage21, inst.sym)' || exit 1
 mutation 'offset relocation addend' 'offset relocation addend' "$encoder" 'reloc(RelocKind::A64AddLo12, inst.sym, inst.imm)' 'reloc(RelocKind::A64AddLo12, inst.sym)' || exit 1
+
+if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+  runtime=bench/fixtures/native_aarch64_peephole_runtime.ir
+  sed '/^module /d' "$runtime" | cc -O0 -Wno-override-module -x ir - -o "$WORK/hosted" >"$WORK/hosted-build.log" 2>&1 || { cat "$WORK/hosted-build.log"; exit 2; }
+  "$WORK/hosted" >"$WORK/expected" || exit 2
+  build_runtime_driver() {
+    "$REPO/bin/iyi" build -o "$WORK/native-cg" src/compiler/tools/native_cg.iyi >"$WORK/driver-build.log" 2>&1 || { cat "$WORK/driver-build.log"; return 2; }
+  }
+  run_runtime() {
+    "$WORK/native-cg" obj "$runtime" "$WORK/runtime.o" >"$WORK/object.log" 2>&1 || { cat "$WORK/object.log"; return 2; }
+    cc "$WORK/runtime.o" bench/fixtures/native_cg/rt_stub.c -o "$WORK/runtime" >"$WORK/link.log" 2>&1 || { cat "$WORK/link.log"; return 2; }
+    "$WORK/runtime" >"$WORK/runtime-result" 2>&1 || return 2
+    cmp -s "$WORK/expected" "$WORK/runtime-result"
+  }
+  build_runtime_driver || exit 2
+  run_runtime || { echo 'runtime parity failed'; exit 1; }
+  "$WORK/native-cg" mir "$runtime" constants >"$WORK/constants.mir" || exit 2
+  "$WORK/native-cg" mir "$runtime" multiply >"$WORK/multiply.mir" || exit 2
+  [ "$(grep -c 'MovImm/64.*#imm=8193' "$WORK/constants.mir")" -eq 1 ] || { echo 'constant reuse did not fire'; exit 1; }
+  if grep -q 'Mul/64' "$WORK/multiply.mir"; then echo 'multiply identity did not fire'; exit 1; fi
+  check_runtime_mutant() {
+    build_runtime_driver || return 2
+    run_runtime
+    rc=$?
+    [ "$rc" -eq 1 ] && return 1
+    return 2
+  }
+  prove_mutation 'constant reuse changes runtime result' "$file" \
+    'inst.uses << Operand.new(OperandKind::Virtual, previous)' \
+    'inst.uses << Operand.new(OperandKind::Virtual, 0_i32)' -- check_runtime_mutant || exit 1
+  prove_mutation 'multiply identity changes runtime result' "$file" \
+    'other = left == 1_i64 ? inst.uses[1] : inst.uses[0]' \
+    'other = left == 1_i64 ? inst.uses[0] : inst.uses[1]' -- check_runtime_mutant || exit 1
+fi

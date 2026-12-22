@@ -22,13 +22,16 @@ pub struct Location
   # The filename is one a `#<loc:"file",line,column>` pragma wrote, kept exactly as written (hosted names it as a plain
   # String), where a file the front end loaded is named as hosted names it (HostNames).
   getter pragma_file : Bool
+  # For a location a macro's expansion wrote, the column of the outermost site that expanded it, with `site_line` (hosted
+  # Location#expanded_location answers that site's line and column for a VirtualFile).
+  getter site_column : Int32
 
   # The file whose `import`s a name written here sees: the file read, which a pragma's name does not change.
   def import_file : String
     @pragma_file && !@macro_origin.empty? ? @macro_origin : @filename
   end
 
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0, @macro_origin : String = "", @pragma_file : Bool = false)
+  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0, @macro_origin : String = "", @pragma_file : Bool = false, @site_column : Int32 = 0)
   end
 
   # The line `__LINE__` and `__END_LINE__` name here (hosted MagicConstant.expand_line): the line an inline macro's
@@ -41,6 +44,11 @@ pub struct Location
   # The line hosted `expanded_location` reads: a macro expansion's site, otherwise the line written.
   def expanded_line : Int32
     @macro_expansion && @site_line > 0 ? @site_line : @line_number
+  end
+
+  # The column hosted `expanded_location` reads: a macro expansion's site, otherwise the column written.
+  def expanded_column : Int32
+    @macro_expansion && @site_line > 0 ? @site_column : @column_number
   end
 
   def to_s : String

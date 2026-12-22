@@ -565,6 +565,7 @@ pub class Token
   property invalid_escape : Bool
   property macro_expansion : Bool
   property macro_site_line : Int32
+  property macro_site_column : Int32
   property origin_line : Int32
   property pragma_file : Bool
   property macro_origin : String
@@ -588,13 +589,14 @@ pub class Token
     @invalid_escape = false
     @macro_expansion = false
     @macro_site_line = 0
+    @macro_site_column = 0
     @origin_line = 0
     @pragma_file = false
     @macro_origin = ""
   end
 
   def location : Location
-    Location.new(@filename, @line_number, @column_number, @macro_expansion, @macro_site_line, @origin_line, @macro_origin, @pragma_file)
+    Location.new(@filename, @line_number, @column_number, @macro_expansion, @macro_site_line, @origin_line, @macro_origin, @pragma_file, @macro_site_column)
   end
 
   def keyword? : Bool

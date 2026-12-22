@@ -162,10 +162,14 @@ pub class BuildInputs
         search << arg[2, arg.bytesize - 2]
       elsif arg.starts_with?("-l")
         libraries << arg[2, arg.bytesize - 2]
-      elsif arg.starts_with?("-Wl,") || arg.starts_with?("@")
-        # Response files and linker options can introduce further inputs.
+      elsif arg.starts_with?("-Wl,")
+        arg[4, arg.bytesize - 4].split(',').each do |part|
+          inputs.observe(part) if part.starts_with?("/")
+          inputs.disable if part.starts_with?("@")
+        end
+      elsif arg.starts_with?("@")
         inputs.disable
-      elsif !arg.starts_with?("-") && !arg.empty?
+      elsif arg.starts_with?("/")
         inputs.observe(arg)
       end
       i += 1

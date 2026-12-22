@@ -1402,6 +1402,9 @@ if tripwire_fired "$WORK/tripwire.log"; then
 fi
 
 echo "  Mutation summary: $mutations_caught/$mutations_run regressions caught"
+if ! STAGE1="$STAGE1" IYI_PATH="$REPO_NATIVE/src" bash "$REPO/bench/up_to_date_typed.sh"; then
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

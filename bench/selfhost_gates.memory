@@ -64,6 +64,8 @@
 # proof's stage three 4,781; 4,717 at 79c032852). On Linux: 4,264 MB at
 # ec2079975, 3,964 MB at 2664c4c1b and 4,067 MB at e93962b29 (stage three,
 # the gate's largest process each time).
+# native_opt_pipeline_exercise peaked at 8,103 MB on Darwin arm64 in its
+# release-tier stage three.
 #
 # gate MB
 native_amd64_codegen_exercise 835
@@ -84,6 +86,7 @@ native_mir_clean_exercise 744
 native_naked_source_exercise 2091
 native_obj_exercise 773
 native_opt_exercise 745
+native_opt_pipeline_exercise 8103
 native_pe_exercise 791
 native_regalloc_exercise 695
 native_selfcompile_exercise 2859

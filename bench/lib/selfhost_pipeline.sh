@@ -8762,7 +8762,7 @@ if pipeline_loader_if_check; then
   echo "    unmutated: pass"
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     prove_mutation "post-splice runtime code is dropped" "$COMPILER_SRC" \
-      'Loader.run_order(resolved, runtime_by_unit, top_level)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode)' -- pipeline_loader_if_check || status=1
+      'Loader.run_order(resolved, runtime_by_unit, top_level, placed)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode, placed)' -- pipeline_loader_if_check || status=1
   else
     host_limited "selfhost_pipeline: post-splice runtime mutation requires macOS arm64"
   fi

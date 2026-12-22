@@ -6756,8 +6756,10 @@ pub class FinishedExpansion
   getter scope : ModuleType
   getter imports : Hash(String, Type)
   getter node : ASTNode
+  # The file the macro is written in.
+  getter file : String
 
-  def initialize(@scope : ModuleType, @imports : Hash(String, Type), @node : ASTNode)
+  def initialize(@scope : ModuleType, @imports : Hash(String, Type), @node : ASTNode, @file : String)
   end
 end
 
@@ -7463,13 +7465,11 @@ pub class TopLevelVisitor < Visitor
 
   # A `require` a `macro finished` hook writes (hosted process_finished_hooks expands the hook once every file is declared, and
   # a require there loads a file the program has not loaded and nothing for one it has). The loader read the hook's text
-  # (ModuleInfo#finished): a require of files all loaded already is nothing here; one that would load a file for the first time
-  # is not ported, the file's declarations and code would belong where the hook runs.
+  # (ModuleInfo#finished): a require of files all loaded already is nothing here, and one that loads a file for the first time
+  # is declared with the program's units (the loader read the file, ModuleInfo#hooked) and runs its code where the hook is
+  # (Compiler.typed_declare).
   def visit_finished_require(name : String, hook : String) : Bool
     row = @program.unit_finished[normalize_path(hook)]?
-    if row && (first = row["!#{name}"]?)
-      refuse_port("can't load #{first.first} where hosted loads it: the `macro finished` hook in #{hook} requires \"#{name}\", a file nothing else requires or imports, and hosted reads it where the hook runs, after the program's code")
-    end
     if row.nil? || !row.has_key?(name)
       refuse_port("require \"#{name}\" in the `macro finished` hook in #{hook} was not resolved by the loader: the loader reads a hook's text before the program is declared, and this hook reads what only the declarations know")
     end
@@ -11996,7 +11996,7 @@ pub def declare_finished_hooks(prog : SemanticProgram) : Nil
     unless found.scope.is_a?(SemanticProgram)
       prog.type_bodies << TypeBody.new(found.scope, expansion, imports)
     end
-    prog.finished_expansions << FinishedExpansion.new(found.scope, imports, expansion)
+    prog.finished_expansions << FinishedExpansion.new(found.scope, imports, expansion, file)
     prog.current_imports = saved
   end
   nil

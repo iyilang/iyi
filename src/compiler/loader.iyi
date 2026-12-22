@@ -427,10 +427,12 @@ pub class ModuleInfo
   # under the names the loader loaded them by (a glob names many, and one reached by two spellings is one name). The
   # declarations pass reads its requires here (Compiler.typed_declare) instead of looking for the files itself.
   property requires : Hash(String, Array(String))
-  # What the `require`s a `macro finished` hook written in this file names, by the text each is written with: the files, all
-  # loaded by the program already (hosted runs nothing at such a require). A require the hook is the first to load a file
-  # for is under `!` and its text, with that file (hosted loads it where the hook runs, after the program's code).
+  # What the `require`s a `macro finished` hook written in this file names, by the text each is written with: the files.
   property finished : Hash(String, Array(String))
+  # The files a `macro finished` hook written in this file is the first to load, by the text of the require: hosted reads
+  # them where the hook runs, after the program's code (`hooked` is true of them and of the files they load).
+  property hook_loads : Hash(String, Array(String))
+  property hooked : Bool
   # Loader.header_entries of the tree as written, all entries and requires only: hosted's header block ends at a
   # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
   property header : Int32
@@ -454,6 +456,8 @@ pub class ModuleInfo
     @body_loads = {} of String => Bool
     @requires = {} of String => Array(String)
     @finished = {} of String => Array(String)
+    @hook_loads = {} of String => Array(String)
+    @hooked = false
     @header = Loader.header_entries(@ast)
     @header_requires = Loader.header_entries(@ast, true)
     @rank_path = @name
@@ -568,6 +572,15 @@ pub class Loader
         end
         result << info
       end
+    end
+    # The files a `macro finished` hook loads were read after the entry, which stays last.
+    if result.any? { |info| info.hooked }
+      entry = @modules[spelling(cleaned_root)]?
+      ordered = [] of ModuleInfo
+      result.each { |info| ordered << info unless info.hooked || (entry && info.object_id == entry.object_id) }
+      result.each { |info| ordered << info if info.hooked }
+      ordered << entry if entry
+      return ordered
     end
     result
   end
@@ -845,7 +858,12 @@ pub class Loader
         found = @iyi_path.find_all(mod_path, entry.base_dir || relative_dir, @header_root)
       end
       unless found
-        STDERR.puts "Error: can't find module '#{mod_path}'. A module's path is its file's path, so this one is `#{mod_path}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
+        if entry.is_import
+          STDERR.puts "Error: can't find module '#{mod_path}'. A module's path is its file's path, so this one is `#{mod_path}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
+        else
+          # A require that finds no file (hosted require_file): the text as written and the file that writes it.
+          STDERR.puts "Error: can't find file '#{mod_path}' relative to '#{HostNames.of(clean_fn)}'"
+        end
         LibC.exit(1)
       end
       widths << found.size
@@ -917,17 +935,26 @@ pub class Loader
           LibC.exit(1)
         end
         named = [] of String
-        unloaded : String? = nil
+        first_loaded = [] of String
         found.as(Array(String)).each do |res_fn|
           clean_res = spelling(Loader.clean_path(res_fn))
           named << clean_res
-          unloaded = clean_res if unloaded.nil? && !@modules.has_key?(clean_res)
+          next if @modules.has_key?(clean_res)
+          # Read where the hook runs, after everything else (hosted process_finished_hooks): it and what it requires
+          # are marked, so the program's own order leaves them out and the hook's place runs their code.
+          before = @order.size
+          first_loaded << clean_res
+          resolve_file(clean_res, hook_file, false)
+          index = before
+          while index < @order.size
+            if loaded = @modules[@order[index]]?
+              loaded.hooked = true
+            end
+            index = index + 1
+          end
         end
-        if first = unloaded
-          info.finished["!#{entry.path}"] = [first]
-        else
-          info.finished[entry.path] = named
-        end
+        info.finished[entry.path] = named
+        info.hook_loads[entry.path] = first_loaded unless first_loaded.empty?
       end
     end
   end
@@ -1238,6 +1265,7 @@ pub class Loader
     reached = {} of String => Bool
     modules.each do |info|
       info.loads.each_value { |list| list.each { |fn| reached[fn] = true } }
+      info.hook_loads.each_value { |list| list.each { |fn| reached[fn] = true } }
       info.user_imports.each { |fn| reached[fn] = true }
     end
     reached
@@ -1268,14 +1296,13 @@ pub class Loader
   # written. Answers why the program cannot run as hosted runs it, or nil: a required file with code of its own whose
   # first require has no place here (written inside a class or module body, or a `{% for %}` or another macro construct
   # Compiler.extract_declarations does not expand; a top-level `{% if %}` branch is expanded in place, code and all).
-  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode)) : String?
+  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode), placed : Hash(String, Bool)) : String?
     return nil if modules.empty?
     entry = modules[modules.size - 1]
     imported = Loader.imported_files(modules)
     all = {} of String => ModuleInfo
     reached = Loader.reached_files(modules)
     modules.each { |info| all[info.filename] = info }
-    placed = {} of String => Bool
     modules.each do |info|
       next if info.filename == entry.filename || reached.has_key?(info.filename) || imported.has_key?(info.filename)
       Loader.splice(info, 0, -1, all, imported, runtime, placed, into)
@@ -1294,19 +1321,12 @@ pub class Loader
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)
 
     modules.each do |info|
+      next if info.hooked
       info.loads.each do |text, list|
         list.each do |fn|
           next if placed.has_key?(fn) || imported.has_key?(fn)
           code = runtime[fn]?
           next if code.nil?
-          if dep = all[fn]?
-            # A file loaded for the first time at a require in the body a `module` header makes is read in that module:
-            # hosted declares its types, methods and constants there (`Mm::Cx`), where the port declares a required
-            # file's at the top level, so a file that declares anything is refused whether or not it also runs code.
-            if code.none? { |node| !node.is_a?(Require) } && Loader.declares?(dep)
-              return "can't declare #{fn} where hosted declares it: #{info.filename} requires \"#{text}\" in the body of its `module` header, and hosted reads the file inside that module (its types, methods and constants are the module's, as `Mod::Type`), where the port declares a required file's at the top level; require it above the first line of code, with the file's other requires"
-            end
-          end
           if code.any? { |node| !node.is_a?(Require) }
             return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)"
           end
@@ -1314,6 +1334,18 @@ pub class Loader
       end
     end
     nil
+  end
+
+  # Appends the code of *fn*, a file a `macro finished` hook's require is the first to load, and of the files it requires, to
+  # *into*: the place of the hook's require. *placed* is what run_order placed.
+  def self.splice_hooked(fn : String, modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), placed : Hash(String, Bool), into : Array(ASTNode)) : Nil
+    return if placed.has_key?(fn)
+    all = {} of String => ModuleInfo
+    modules.each { |info| all[info.filename] = info }
+    placed[fn] = true
+    if dep = all[fn]?
+      Loader.splice(dep, 0, -1, all, Loader.imported_files(modules), runtime, placed, into)
+    end
   end
 
   # Appends *info*'s top-level code from index *from* up to *to* (-1: its end) to *into*, a require that loads a file
@@ -1342,13 +1374,6 @@ pub class Loader
       end
       i = i + 1
     end
-  end
-
-  # Whether *info*'s file declares anything: a top-level node that is no `require`, `import`, `using`, module header or
-  # empty statement.
-  def self.declares?(info : ModuleInfo) : Bool
-    nodes = info.ast.is_a?(Expressions) ? info.ast.as(Expressions).expressions : [info.ast]
-    nodes.any? { |node| !(node.is_a?(Require) || node.is_a?(ImportDecl) || node.is_a?(ModuleHeader) || node.is_a?(UsingDecl) || node.is_a?(Nop)) }
   end
 
   # How many of a file's dependencies (ModuleInfo#imports, in the order they are written) its header block writes:

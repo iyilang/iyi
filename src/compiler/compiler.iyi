@@ -617,6 +617,46 @@ pub class Compiler
     names.sorted.join(", ")
   end
 
+  # A require written in the body a `module` header makes (the lines below the file's leading requires) reads the file
+  # inside that module, where hosted expands it (semantic_visitor.cr visit(Require)): the file's types, methods and
+  # constants are the module's (`Mm::D`) and its code runs where the require is written. The file's top-level nodes
+  # take the require's place in the module's body, and the file is left empty, so it is declared and run once, there.
+  # A file an earlier require loaded is not moved; the requires of a moved file are read in the module too.
+  def self.splice_header_requires(resolved : Array(ModuleInfo)) : Nil
+    by_file = Hash(String, ModuleInfo).new
+    resolved.each { |info| by_file[info.filename] = info }
+    moved = Hash(String, Bool).new
+    resolved.each do |info|
+      nodes = info.ast.is_a?(Expressions) ? info.ast.as(Expressions).expressions : [info.ast]
+      nodes.each do |node|
+        if node.is_a?(ModuleDef) && node.as(ModuleDef).iyi_unit
+          node.as(ModuleDef).body = Compiler.expand_body_requires(node.as(ModuleDef).body, info, by_file, moved)
+        end
+      end
+    end
+  end
+
+  def self.expand_body_requires(body : ASTNode, info : ModuleInfo, by_file : Hash(String, ModuleInfo), moved : Hash(String, Bool), nested : Bool = false) : ASTNode
+    return body unless body.is_a?(Expressions)
+    nodes = [] of ASTNode
+    body.as(Expressions).expressions.each do |node|
+      if node.is_a?(Require) && (nested || info.body_loads.has_key?(node.as(Require).string))
+        (info.loads[node.as(Require).string]? || [] of String).each do |fn|
+          next if moved.has_key?(fn)
+          dep = by_file[fn]?
+          next if dep.nil?
+          moved[fn] = true
+          taken = dep.ast.is_a?(Expressions) ? dep.ast.as(Expressions).expressions : [dep.ast]
+          expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions.each { |inner| nodes << inner }
+          dep.ast = Expressions.new([] of ASTNode)
+        end
+      else
+        nodes << node
+      end
+    end
+    Expressions.new(nodes)
+  end
+
   # The declarations phase of the typed pipeline: each unit is normalised, its declarations are collected as the hosted
   # compiler collects them, and they are declared as one program. The builtin stand-ins apply only when no prelude is loaded.
   # Its macros answer flag? from the same target flags used to resolve imports. With *probes* false no definition probe
@@ -645,6 +685,7 @@ pub class Compiler
       end
       mod_info.ast = ast
     end
+    Compiler.splice_header_requires(resolved)
     classes = [] of ClassDef
     funs = [] of FunDef
     defs = Hash(String, Def).new
@@ -676,6 +717,8 @@ pub class Compiler
     Loader.initialiser_order(resolved).each do |mod_info|
       units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename
     end
+    # The files a `macro finished` hook is the first to load are declared last, as the hook reads them.
+    resolved.each { |mod_info| units << mod_info if mod_info.hooked && !units.includes?(mod_info) }
     typed = declare_program(classes, libs, all_defs, funs, top_level, !prelude, prog, units)
     # Inline declarations now hold the nodes registered by the declarations pass.
     # Classify each unit once, hoisting declarations and keeping its runtime order: a class's or module's
@@ -700,7 +743,8 @@ pub class Compiler
       end
       runtime_by_unit[mod_info.filename] = runtime
     end
-    if refusal = Loader.run_order(resolved, runtime_by_unit, top_level)
+    placed = Hash(String, Bool).new
+    if refusal = Loader.run_order(resolved, runtime_by_unit, top_level, placed)
       raise refusal
     end
     # Hosted visits the `finished` hooks' expansions after the program's code (codegen.cr process_finished_hooks), in the
@@ -710,8 +754,16 @@ pub class Compiler
       tops = [] of ASTNode
       Compiler.unit_tops(finished_scope_node(finished.scope, finished.node), tops)
       tops.each do |top|
-        # A require a hook writes loads nothing: the pass refused the ones that would (visit_finished_require).
-        next if top.is_a?(Require)
+        # A require a hook writes loads nothing but the files the hook is the first to load: their code runs here.
+        if top.is_a?(Require)
+          resolved.each do |writer|
+            next unless normalize_path(writer.filename) == normalize_path(finished.file)
+            (writer.hook_loads[top.as(Require).string]? || [] of String).each do |fn|
+              Loader.splice_hooked(fn, resolved, runtime_by_unit, placed, runtime)
+            end
+          end
+          next
+        end
         Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
       end
       runtime.each { |node| top_level << node }

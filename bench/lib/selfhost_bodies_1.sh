@@ -414,7 +414,11 @@ emitted_names_at_expected() {
 # the block's start), where hosted stores none. The nil tags each side loads in the one function
 # bench/fixtures/bodies_block_local_init.iyi runs through (`S#run`) must be as many.
 block_local_init_at_expected() {
-  local base=bodies_block_local_init name='*S#run<Bool>:Int32' hosted_n port_n
+  local base=bodies_block_local_init name='*S#run<Bool>:Int32' symbol hosted_n port_n
+  symbol="@\"$name\""
+  if [ "$HOST_OS" = windows ]; then # an MSVC target's function names are escaped (Iyi.safe_mangling), so LLVM writes them unquoted
+    symbol='@.2A.S.23.run.3C.Bool.3E..3A.Int32('
+  fi
   "$IYI" build -o "$WORK_NATIVE/local_init_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/local_init_build.log" 2>&1 || { body_build_failed "$WORK/local_init_build.log"; return $?; }
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/local_init_compiler$EXE"; then
     echo "  INVALID MUTANT: compiler signature failed" >&9
@@ -427,8 +431,8 @@ block_local_init_at_expected() {
     echo "decisive: the port refused $base: $(grep -m1 -E 'Error|panic|refused' "$WORK/$base.err")"
     return 1
   fi
-  hosted_n="$(awk -v n="$name" 'index($0, "define") == 1 && index($0, "@\"" n "\"") { p = 1 } p { print } p && /^}/ { exit }' "$WORK/${base}_hosted.ll" | grep -c 'Nil:type_id')"
-  port_n="$(awk -v n="$name" 'index($0, "define") == 1 && index($0, "@\"" n "\"") { p = 1 } p { print } p && /^}/ { exit }' "$WORK/$base.port.ll" | grep -c 'Nil:type_id')"
+  hosted_n="$(awk -v n="$symbol" 'index($0, "define") == 1 && index($0, n) { p = 1 } p { print } p && /^}/ { exit }' "$WORK/${base}_hosted.ll" | grep -c 'Nil:type_id')"
+  port_n="$(awk -v n="$symbol" 'index($0, "define") == 1 && index($0, n) { p = 1 } p { print } p && /^}/ { exit }' "$WORK/$base.port.ll" | grep -c 'Nil:type_id')"
   if [ "$hosted_n" = 0 ]; then
     echo "INVALID PROOF: hosted's $name has no nil tag at all in $base" >&9
     return 2

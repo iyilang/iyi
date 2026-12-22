@@ -661,7 +661,7 @@ enum_import_port() {
 }
 # An alias written as a proc literal's parameter or return type is the type it stands for.
 proc_alias_port() {
-  prelude_port proc_alias "$REPO/bench/fixtures" compile_proc_alias.iyi
+  prelude_port proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi
 }
 # A global path (`::Base`) reads the names the files without a module header import; a file with a header reaches one of them
 # only by importing it itself, and a macro's path meets no such wall.
@@ -725,7 +725,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped proc_alias "$REPO/bench/fixtures" compile_proc_alias.iyi \
+if prelude_shipped proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_proc_alias.txt")" = "$(printf '2\nProc(Int32, Int32)\n3\nProc(Item, Int32)\n5\nProc((Int32 | Int64), Int32)')" ] \
    && proc_alias_port; then
   echo "  compile_proc_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_alias.txt" | tr '\n' ' '))"

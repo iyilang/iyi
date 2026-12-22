@@ -151,7 +151,9 @@ expect "its verdict is 124" "selfhost_fakespin_exercise" "$WORK/runner.out"
 expect "the log it wrote is printed with the red" "FAIL: gate selfhost_fakespin_exercise did not end within 6 s: killed" "$WORK/runner.out"
 expect "the gate after it ran" "the gate after it ran" "$WORK/runner.out"
 expect "and the run is red" "failed: selfhost_fakespin_exercise" "$WORK/runner.out"
-expect_eq "no spinner is left running" "$(survivors)" "0"
+left="$(survivors)"
+expect_eq "no spinner is left running" "$left" "0"
+[ "$left" = 0 ] || sed 's/^/    | /' "$WORK/runner.out"
 
 echo
 if [ "$status" -eq 0 ]; then

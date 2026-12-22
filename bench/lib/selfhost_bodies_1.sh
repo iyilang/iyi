@@ -502,9 +502,15 @@ dead_refusal_at_expected() {
   fi
   local name message fixture rc
   for name in after_yield after_call block captured output proc if else tail literal infer while while_cond recv_arg \
-    recv_call_arg generic_callee or or_right while_widen narrow_while narrow_while_widen; do
+    recv_call_arg generic_callee or or_right while_widen narrow_while narrow_while_widen cast_unread cast_yield cast_object \
+    yield_top ivar_top cvar_top; do
     case "$name" in
       generic_callee) message="undefined method 'nope2' for Int32" ;;
+      cast_unread | cast_yield) message="can't cast Int32 to String" ;;
+      cast_object) message="can't cast to Object yet" ;;
+      yield_top) message="can't use \`yield\` outside a method" ;;
+      ivar_top) message="can't use instance variables at the top level" ;;
+      cvar_top) message="can't use class variables at the top level" ;;
       output) message="expected block to return Int32, not String" ;;
       literal) message="undefined method 'nope' for Array(Int32)" ;;
       infer) message="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says" ;;
@@ -519,7 +525,16 @@ dead_refusal_at_expected() {
     fi
     rc=0
     "$WORK/dead_refusal_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_refuse_$name.port$EXE" --pipeline typed --prelude > "$WORK/dead_refuse_$name.port.out" 2> "$WORK/dead_refuse_$name.port.err" || rc=$?
-    if ! expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+    # A class variable assigned in a def at the top level is refused by the declarations' scan of every such def (hosted's guess
+    # pass refuses it, called or not), before any typing reaches the dead block that holds it: the refusal is the declarations'.
+    if [ "$name" = cvar_top ]; then
+      refused_as_expected=1
+      [ "$rc" -eq 1 ] && grep -Fxq "iyi-compile-native: declarations: $message" "$WORK/dead_refuse_$name.port.err" && refused_as_expected=0
+    else
+      refused_as_expected=1
+      expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$" && refused_as_expected=0
+    fi
+    if [ "$refused_as_expected" -ne 0 ]; then
       echo "decisive: the port did not refuse bodies_dead_refuse_$name as hosted does (exit $rc)"
       return 1
     fi
@@ -768,6 +783,49 @@ body_prove prove_mutation "what a narrowed-out block or the flow after it refuse
 body_prove prove_mutation "a captured block's body must fit its declared output" "$MAIN_VISITOR" \
   "                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)" \
   "                    unless true" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast no filtering of the object by its target allows is refused where the cast is typed" "$MAIN_VISITOR" \
+  "    refuse_impossible_cast(node)" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast of a local a loop assigns is not judged with the type before the loop's assignments" "$MAIN_VISITOR" \
+  "    message = nil if message && loop_assigned_object?(node)" \
+  "    nil" -- dead_untyped_literals_at_expected bodies_cast_loop_widened || status=1
+body_prove prove_mutation "an assignment in a branch or block of a body is no initializer: the class variable starts with the last direct one" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'  def initializer_here? : Bool\n    @outside_def && @initializer_nest == 0\n  end' \
+  $'  def initializer_here? : Bool\n    @outside_def\n  end' -- dead_untyped_literals_at_expected bodies_cvar_body_order || status=1
+body_prove prove_mutation "an assignment in a branch or block of a body is a store that runs where the body runs it, not its variable's initializer again" "$REPO/src/compiler/lower/lower.iyi" \
+  "    if in_class_body?(low) && low.analysed.program.class_var_initializer_values.has_key?(node.as(Assign).value.object_id)" \
+  "    if in_class_body?(low)" -- dead_untyped_literals_at_expected bodies_cvar_nested_runs || status=1
+body_prove prove_mutation "a class variable declared with a type and assigned by a later statement of the body takes that value as its initializer" "$MAIN_VISITOR" \
+  '          kept = @program.class_var_last_initializer["#{mod_type.full_name} #{cvar_node.name}"]? if kept.nil?' \
+  '          nil' -- dead_untyped_literals_at_expected bodies_cvar_body_order || status=1
+body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
+  "      @inert_depth = owner.inert_depth" \
+  "      nil" -- dead_refusal_at_expected || status=1
+for fixture in bodies_inert_cast_unread bodies_inert_cast_yield; do
+  body_prove prove_mutation "a cast in a block written in a branch the cleanup never walks is not refused, whatever the callee does with the block ($fixture)" "$MAIN_VISITOR" \
+    "      @inert_depth = owner.inert_depth" \
+    "      nil" -- dead_untyped_literals_at_expected "$fixture" || status=1
+done
+body_prove prove_mutation "a cast to Object, Reference or Class is refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return "can'"'"'t cast to Object yet" if id == program.types["Object"].object_id' \
+  "  nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a class variable assigned another's assignment is guessed as its value is" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var) || assigned.is_a?(ClassVar) || assigned.is_a?(InstanceVar)' \
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var)' -- dead_untyped_literals_at_expected bodies_cvar_assign_value || status=1
+body_prove prove_mutation "a yield outside any def is refused where it is typed" "$MAIN_VISITOR" \
+  '      return refuse(node, "can'"'"'t use `yield` outside a method")' \
+  "      return false" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a parameter assigned to a variable takes the variable's type as its restriction (hosted RestrictionsAugmenter)" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '  augment_restrictions(program)' \
+  '  nil' -- dead_untyped_literals_at_expected bodies_restriction_augment || status=1
+body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
+  '      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can'"'"'t use instance variables at the top level")' \
+  '      if false
+        return refuse(node, "can'"'"'t use instance variables at the top level")' -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a class variable written in a def at the top level is refused where it is assigned" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    raise "can'"'"'t use class variables at the top level" if target.is_a?(ClassVar)' \
+  '    nil if target.is_a?(ClassVar)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
   "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
   "    nil" -- dead_refusal_at_expected || status=1

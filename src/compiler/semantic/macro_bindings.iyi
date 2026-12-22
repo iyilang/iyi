@@ -2,7 +2,7 @@ module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
-import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
@@ -35,6 +35,7 @@ pub class MacroBindings
     # Hosted `@type` is TypeNode.new(scope.instance_type.devirtualize) (interpreter.cr), which `<`, `<=` and
     # `nilable?` ask.
     facts = MacroTypeKeys.keyed(owner, MacroTypeFacts.new)
+    MacroTypeLinks.add(owner, facts)
     if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
       facts.bare_name = owner.full_name
     elsif owner.is_a?(GenericClassInstanceType)
@@ -175,11 +176,7 @@ pub class MacroBindings
   end
 
   def self.collect_methods(owner : ModuleType, methods : Array(Def)) : Nil
-    owner.defs.each_value do |overloads|
-      overloads.each do |method|
-        methods << method
-      end
-    end
+    owner.macro_methods(false).each { |method| methods << method }
   end
 
   def self.collect_ancestors(owner : ModuleType, facts : MacroTypeFacts) : Nil

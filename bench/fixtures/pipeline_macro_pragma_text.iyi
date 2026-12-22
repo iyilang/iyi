@@ -1,6 +1,6 @@
-# Text a macro writes is not read for location pragmas: `#<loc:push>` in a string, a comment or a heredoc stays text, as
-# hosted's lexer reads it. A program `run` makes is read for them only where hosted's lexer would (a string of its code
-# that holds one keeps it).
+# Text a macro writes is read for location pragmas where hosted's lexer reads them, as the text of a file is: `#<loc:push>` in
+# a string, a comment or a heredoc stays text. So does the text a program `run` makes (a string of its code that holds one
+# keeps it).
 macro text
   {{ "puts \"a #<loc:push> b\"".id }}
 end

@@ -1,0 +1,8 @@
+# A type this file imports is declared in the file of its module: `class Base::Extra` is refused with that file named,
+# where the port made `Base::Extra` a module of its own.
+import app/base::{Base}
+
+class Base::Extra
+end
+
+puts 1

@@ -1,0 +1,10 @@
+module where/dupe
+
+def show_file(file : String = __FILE__, dir : String = __DIR__) : Nil
+  puts file
+  puts dir
+end
+
+pub def dupe_call : Nil
+  show_file
+end

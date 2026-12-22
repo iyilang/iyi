@@ -1,0 +1,8 @@
+# The prefix is found the way a type position finds it, through the namespaces around the declaration: `Array` named
+# from inside `Ns` is the prelude's, declared in a file this one is not (the refusal names it).
+module Ns
+  class Array::Zed
+  end
+end
+
+puts 1

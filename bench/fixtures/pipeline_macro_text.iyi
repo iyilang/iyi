@@ -1,0 +1,49 @@
+# The text a macro writes for a symbol and for a value it interpolates into a string (hosted ToSVisitor
+# visit_symbol_literal_value, Symbol.needs_quotes?; interpreter.cr visit(StringInterpolation): a piece that is not
+# written text is its node's `to_s`, so a string is quoted), and the `::Bool` an enum's predicates are declared to return.
+annotation Tag
+end
+
+annotation Pair
+end
+
+@[Pair({1, 2}, {a: 1}, {1 => 2}, 3)]
+class Pr
+end
+
+@[Tag("a", :s, :"a b", :"a?", :==, :"[]", :"1x", :"é", :_, :"", 'c', k: :"x y", j: "v")]
+class K
+end
+
+enum Color
+  Red
+  Green = 5
+end
+
+macro show
+  {% ann = K.annotation(Tag) %}
+  puts({{ ann.args.stringify }})
+  puts({{ ann.named_args.stringify }})
+  puts({{ "#{ann[0]}" }})
+  puts({{ "x#{ann[0]}y #{ann[1]} #{ann[:k]} #{ann[:j]}" }})
+  puts({{ "#{ann[2]}|#{ann[3]}|#{ann[4]}|#{ann[5]}|#{ann[6]}|#{ann[7]}|#{ann[8]}|#{ann[9]}|#{ann[10]}" }})
+  puts({{ ann[2].stringify + ann[3].stringify + ann[4].stringify + ann[5].stringify }})
+  puts({{ "#{ann[0].stringify}" }})
+  puts({{ "#{ann[0].id} #{ann.args}" }})
+  puts({{ Color.methods.map(&.return_type).stringify }})
+  puts({{ [:"&-", :"&+", :"&*", :"&**", :&].stringify }})
+  puts({{ :"&-" }}.to_s)
+  puts({{ Pr.annotation(Pair).args.stringify }})
+  puts({{ "#{Pr.annotation(Pair).args}|#{Pr.annotation(Pair)[0]}|#{Pr.annotation(Pair)[1]}|#{Pr.annotation(Pair)[2]}" }})
+end
+
+show
+
+class Probe
+  def show
+    puts({{ @type.stringify }})
+  end
+end
+
+Probe.new.show
+puts :&-.to_s

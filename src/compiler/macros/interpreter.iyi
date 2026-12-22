@@ -5,7 +5,8 @@ import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Ass
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/location::{Location, LocMark}
-import compiler/macros/ast::{MacroId, MacroRunText, TypeNode}
+import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
+import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
@@ -56,15 +57,6 @@ pub class MacroFreeBinding
   end
 end
 
-# A place a textual location pragma sets, and where the text goes on after the pragma.
-class MacroLocation
-  getter place : Location
-  getter next_at : Int32
-
-  def initialize(@place : Location, @next_at : Int32)
-  end
-end
-
 pub class MacroInterpreter
   property vars : Hash(String, ASTNode)
   property str : StringBuilder
@@ -103,6 +95,11 @@ pub class MacroInterpreter
   property macro_file : String = ""
   # A site in top-level code, not a def body (see MacroMethods.site).
   property top_site : Bool = false
+  # Where the declarations hosted has read end for this site, when the site's own place is not it (a hook's body is written
+  # in its macro, and runs where the class or def that set it off is). Nil: the site's own place.
+  property site_at : Location? = nil
+  # Whether every declaration is read when the site expands (a `finished` hook).
+  property all_declared : Bool = false
   # The file shown for the macro's place (a generated expansion's is the file that called): what a `run` looks its program up
   # beside, as hosted's `@location.original_filename`. `macro_file` is the file that wrote the macro, which judges its package.
   property location_file : String = ""
@@ -792,13 +789,18 @@ pub class MacroInterpreter
     line = 0
     shown = @location_file.empty? ? @macro_file : @location_file
     origin = @macro_file
+    written = false
     if loc = node.location
       line = loc.expanded_line
-      shown = loc.filename unless loc.filename.empty?
+      unless loc.filename.empty?
+        shown = loc.filename
+        # A pragma's file is named as it was written.
+        written = loc.pragma_file
+      end
       origin = loc.macro_origin unless loc.macro_origin.empty?
     end
     return "an unknown location" if shown.empty? && line == 0
-    shown = MacroInterpreter.absolute_name(shown)
+    shown = MacroInterpreter.absolute_name(shown) unless written
     origin = MacroInterpreter.absolute_name(origin)
     # Hosted `iyi_macro_site`: a generated expansion belongs to the macro that wrote it, and is reported where it was called.
     return "#{origin} (reported at #{shown}:#{line})" if !origin.empty? && origin != shown
@@ -809,13 +811,16 @@ pub class MacroInterpreter
   # system gave is already absolute, and one the command line gave with `/` is spelled the way hosted spells it.
   def self.absolute_name(file : String) : String
     return file if file.empty?
+    if named = HostNames.recorded(file)
+      return named
+    end
     if MacroRunner.rooted?(file) || MacroInterpreter.windows_rooted?(file)
       {% if flag?(:win32) %}
         return file.split("/").join("\\")
       {% end %}
       return file
     end
-    File.expand_path(file)
+    File.expand_path(file, hosted_current_dir)
   end
 
   # The package root of the macro being expanded (hosted `iyi_macro_root`,
@@ -1096,7 +1101,7 @@ pub class MacroInterpreter
     end
     result = ran.as(MacroRunResult)
     if result.success?
-      return MacroRunText.new(result.stdout)
+      return MacroId.new(result.stdout)
     end
     fail_at(node, MacroRunner.failure_message(original, run_args, result))
     Nop.new
@@ -1313,9 +1318,13 @@ pub class MacroInterpreter
         end
         eval_named = values
       end
-      MacroMethods.site = @top_site ? cl.location : nil
+      MacroMethods.site = @top_site ? (@site_at || cl.location) : nil
+      MacroMethods.all_declared = @all_declared
+      MacroMethods.in_derive = @in_derive
       value = MacroMethods.interpret_method(@flags, receiver, cl.name, eval_args, eval_named, cl.block)
       MacroMethods.site = nil
+      MacroMethods.all_declared = false
+      MacroMethods.in_derive = false
       if value
         return value
       end
@@ -1380,10 +1389,10 @@ pub class MacroInterpreter
         if e.is_a?(StringLiteral)
           interp_sb << e.as(StringLiteral).value
         else
+          # Hosted interpreter.cr visit(StringInterpolation): every piece that is not written text is its node's `to_s`,
+          # so a string value is quoted (`"#{ann[0]}"` is `"a"` with its quotes) and a name is bare.
           ev = evaluate(e)
-          if ev.is_a?(StringLiteral)
-            interp_sb << ev.as(StringLiteral).value
-          elsif ev.is_a?(MacroId)
+          if ev.is_a?(MacroId)
             interp_sb << ev.as(MacroId).value
           else
             ev.to_s(interp_sb)
@@ -1682,180 +1691,12 @@ pub class MacroInterpreter
     Nop.new
   end
 
-  # Writes the text of an identifier value into the expansion. A program `run` makes may write hosted's textual location
-  # pragmas into it (`#<loc:push>`, `#<loc:pop>`, `#<loc:"file",line,col>`: std/eiy's helper writes one before each piece
-  # of a template, so the code it makes reports the template's lines); hosted's lexer reads them where they stand. They
-  # are taken out of the text here and become the marks the expansion's other places are (LocMark), at the byte they
-  # stood at. A pragma that is none of the three forms is what hosted's lexer refuses.
-  def emit_macro_text(node : ASTNode, text : String) : Nil
-    unless text.includes?("#<loc:")
-      @str << text
-      return nil
-    end
-    from = 0
-    i = 0
-    in_string = false
-    comment = false
-    size = text.bytesize
-    while i < size
-      byte = text.byte_at(i)
-      if comment
-        comment = false if byte == 10_u8
-        i = i + 1
-      elsif in_string
-        if byte == 92_u8
-          i = i + 2
-        else
-          in_string = false if byte == 34_u8
-          i = i + 1
-        end
-      elsif byte == 34_u8
-        in_string = true
-        i = i + 1
-      elsif byte == 39_u8
-        if i + 2 < size && text.byte_at(i + 2) == 39_u8
-          i = i + 3
-        elsif i + 3 < size && text.byte_at(i + 1) == 92_u8 && text.byte_at(i + 3) == 39_u8
-          i = i + 4
-        else
-          i = i + 1
-        end
-      elsif byte == 35_u8
-        if text.byte_index("#<loc:", i) == i
-          @str << text[from, i - from] if i > from
-          at = i + 6
-          if text.byte_index("push>", at) == at
-            @str.add_mark(LocMark.push(@str.bytesize))
-            from = at + 5
-          elsif text.byte_index("pop>", at) == at
-            @str.add_mark(LocMark.pop(@str.bytesize))
-            from = at + 4
-          else
-            pragma = MacroInterpreter.read_location_pragma(text, at)
-            if pragma.nil?
-              fail_at(node, "expected #<loc:push>, #<loc:pop> or #<loc:\"...\">")
-              return nil
-            end
-            @str.add_mark(LocMark.set(@str.bytesize, pragma.as(MacroLocation).place))
-            from = pragma.as(MacroLocation).next_at
-          end
-          i = from
-        else
-          comment = true
-          i = i + 1
-        end
-      else
-        i = i + 1
-      end
-    end
-    @str << text[from, size - from] if from < size
-    nil
-  end
-
-  # The `"file",line,column>` after `#<loc:` that starts at byte *at* of *text* (hosted Lexer#consume_loc_pragma): the
-  # place, and where the text goes on. The file is written as a string literal with its escapes. Nil when it is not that.
-  def self.read_location_pragma(text : String, at : Int32) : MacroLocation?
-    return nil unless at < text.bytesize && text.byte_at(at) == 34_u8
-    i = at + 1
-    file = ""
-    closed = false
-    while i < text.bytesize && !closed
-      byte = text.byte_at(i)
-      if byte == 34_u8
-        closed = true
-        i = i + 1
-      elsif byte == 92_u8
-        return nil if i + 1 >= text.bytesize
-        escaped = text.byte_at(i + 1)
-        step = 2
-        if escaped == 110_u8
-          file = file + "\n"
-        elsif escaped == 114_u8
-          file = file + "\r"
-        elsif escaped == 116_u8
-          file = file + "\t"
-        elsif escaped == 97_u8
-          file = file + 7_u8.unsafe_chr.to_s
-        elsif escaped == 98_u8
-          file = file + 8_u8.unsafe_chr.to_s
-        elsif escaped == 118_u8
-          file = file + 11_u8.unsafe_chr.to_s
-        elsif escaped == 102_u8
-          file = file + 12_u8.unsafe_chr.to_s
-        elsif escaped == 101_u8
-          file = file + 27_u8.unsafe_chr.to_s
-        elsif escaped == 120_u8
-          return nil if i + 3 >= text.bytesize
-          high = MacroInterpreter.hex_digit(text.byte_at(i + 2))
-          low = MacroInterpreter.hex_digit(text.byte_at(i + 3))
-          return nil if high < 0 || low < 0 || high * 16 + low >= 128
-          file = file + (high * 16 + low).to_u8.unsafe_chr.to_s
-          step = 4
-        elsif escaped >= 48_u8 && escaped <= 55_u8
-          # An octal escape: up to three digits (hosted consume_octal_escape).
-          code = (escaped - 48_u8).to_i32
-          taken = 1
-          while taken < 3 && i + 1 + taken < text.bytesize && text.byte_at(i + 1 + taken) >= 48_u8 && text.byte_at(i + 1 + taken) <= 55_u8
-            code = code * 8 + (text.byte_at(i + 1 + taken) - 48_u8).to_i32
-            taken = taken + 1
-          end
-          return nil if code >= 128
-          file = file + code.to_u8.unsafe_chr.to_s
-          step = 1 + taken
-        elsif escaped == 34_u8 || escaped == 92_u8 || escaped == 35_u8
-          file = file + escaped.unsafe_chr.to_s
-        elsif escaped == 117_u8 || escaped == 10_u8 || escaped == 13_u8
-          return nil
-        else
-          # Any other character stands for itself (`\U` in a Windows path is `U`), as hosted's string reader takes it: the
-          # backslash drops and the character is read where it stands.
-          step = 1
-        end
-        i = i + step
-      else
-        start = i
-        while i < text.bytesize && text.byte_at(i) != 34_u8 && text.byte_at(i) != 92_u8
-          i = i + 1
-        end
-        file = file + text[start, i - start]
-      end
-    end
-    return nil unless closed
-    return nil unless i < text.bytesize && text.byte_at(i) == 44_u8
-    i = i + 1
-    line = 0
-    digits = 0
-    while i < text.bytesize && text.byte_at(i) >= 48_u8 && text.byte_at(i) <= 57_u8
-      line = line * 10 + (text.byte_at(i) - 48_u8).to_i32
-      digits = digits + 1
-      i = i + 1
-    end
-    return nil unless digits > 0 && i < text.bytesize && text.byte_at(i) == 44_u8
-    i = i + 1
-    column = 0
-    digits = 0
-    while i < text.bytesize && text.byte_at(i) >= 48_u8 && text.byte_at(i) <= 57_u8
-      column = column * 10 + (text.byte_at(i) - 48_u8).to_i32
-      digits = digits + 1
-      i = i + 1
-    end
-    return nil unless digits > 0 && i < text.bytesize && text.byte_at(i) == 62_u8
-    MacroLocation.new(Location.new(file, line, column), i + 1)
-  end
-
   # A drive path or a path from a root, whichever host this runs on: a name a Windows file system gave is already absolute.
   def self.windows_rooted?(path : String) : Bool
     return true if path.starts_with?("\\")
     return false if path.bytesize < 2 || path.byte_at(1) != 58_u8
     first = path.byte_at(0)
     (first >= 65_u8 && first <= 90_u8) || (first >= 97_u8 && first <= 122_u8)
-  end
-
-  def self.hex_digit(byte : UInt8) : Int32
-    return (byte - 48_u8).to_i32 if byte >= 48_u8 && byte <= 57_u8
-    return (byte - 97_u8).to_i32 + 10 if byte >= 97_u8 && byte <= 102_u8
-    return (byte - 65_u8).to_i32 + 10 if byte >= 65_u8 && byte <= 70_u8
-    -1
   end
 
   def interpret(node : ASTNode) : ASTNode
@@ -1897,10 +1738,7 @@ pub class MacroInterpreter
           @str.add_mark(LocMark.push(@str.bytesize))
           @str.recording = true
         end
-        if val.is_a?(MacroRunText)
-          @str.mark_node(place)
-          emit_macro_text(me, val.as(MacroId).value)
-        elsif val.is_a?(MacroId)
+        if val.is_a?(MacroId)
           @str.mark_node(place)
           @str << val.as(MacroId).value
         elsif val.is_a?(Nop)

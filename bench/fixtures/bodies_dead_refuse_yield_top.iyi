@@ -1,0 +1,9 @@
+# A yield written in a block at the top level has no method to take a block from, though the callee never calls the block.
+def foo(&block : Int32 -> Int32)
+  1
+end
+
+foo do |a|
+  yield a
+  3
+end

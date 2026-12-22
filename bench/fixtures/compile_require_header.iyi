@@ -1,0 +1,18 @@
+# The entry has a `module` header, so everything below its leading requires is the module's body. A `require` written
+# there of a file already loaded loads nothing and runs nothing (hosted loads each file once); the lowering stopped at
+# it (`lower: visit(Require) is not ported`). a requires c and e, which print before it, then the entry's own code:
+# c e a M Z, each file once.
+module compile_require_header
+
+require "./compile_require_header/a"
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(77)
+require "./compile_require_header/a"
+require "./compile_require_header/c"
+require "./compile_require_header/e"
+require "./compile_require_header/e"
+LibC.putchar(90)

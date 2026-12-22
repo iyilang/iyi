@@ -1,0 +1,13 @@
+def one(&)
+  yield 1
+end
+
+class K
+  one do |a|
+    @x = 1
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  0
+end

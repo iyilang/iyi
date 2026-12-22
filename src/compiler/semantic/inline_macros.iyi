@@ -156,7 +156,7 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   InlineMacroLedger.record(InlineMacroSite.new(filename, kind, line, column, nil))
   text = report.output
   return nil if text.bytesize == 0
-  parse_site_expansion(text, report.marks, site, filename, in_lib, normalizer, locals, in_def, line)
+  parse_site_expansion(text, report.marks, site, filename, in_lib, normalizer, locals, in_def, line, scope_name != "<Program>")
 end
 
 # Expands one inline macro site as `expand_inline_macro` does, without a word in the ledger and with the engine's
@@ -176,20 +176,19 @@ pub def probe_inline_macro(site : ASTNode, scope_name : String, filename : Strin
     return MacroFailure.new("skip_file ends the file's expansion early, which the port does not expand", first.line, first.column)
   end
   return Nop.new if report.output.bytesize == 0
-  parse_site_expansion(report.output, report.marks, site, filename, false, normalizer, locals, in_def, first.line)
+  parse_site_expansion(report.output, report.marks, site, filename, false, normalizer, locals, in_def, first.line, scope_name != "<Program>")
 end
 
-def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, line : Int32) : ASTNode
+def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, line : Int32, in_type : Bool) : ASTNode
   # Hosted's VirtualFile is expanded at the site, so the expansion's names resolve with the site file's imports: a
   # top-level site (no def, so *filename* is "") parses its expansion under the site's own file, or a block it writes
   # (`g.spawn do Signal.wait(...) end` inside `{% unless flag?(:win32) %}`) is typed with no imports at all.
   parse_file = filename
-  if parse_file.empty?
-    if at = site.location
-      parse_file = at.filename
-    end
+  if at = site.location
+    # A site written after a pragma is in the file the pragma names (the expansion's imports are the file read's: Location#import_file).
+    parse_file = at.filename if parse_file.empty? || at.pragma_file
   end
-  parse_site_text(text, parse_file, site, line, in_lib, normalizer, locals, in_def, marks)
+  parse_site_text(text, parse_file, site, line, in_lib, normalizer, locals, in_def, marks, in_type)
 end
 
 # The nodes an expansion's text reads back as, parsed in *parse_file* knowing *locals* and normalized: the tail every
@@ -197,15 +196,21 @@ end
 #
 # Hosted parses the expansion as a VirtualFile whose expanded_location is the site: a proc literal it writes is
 # named after the site's line (lower/proc.iyi proc_literal_name).
-def parse_site_text(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, marks : Array(LocMark)) : ASTNode
+def parse_site_text(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, marks : Array(LocMark), in_type : Bool) : ASTNode
   scopes = [Set(String).new] of Set(String)
   locals.each { |name| scopes[0].add(name) }
   parser = Parser.new(text, parse_file, nil, scopes)
+  parser.host_paths = true
   parser.macro_expansion = true
   parser.def_nest = 1 if in_def
+  # Hosted parse_macro_source (macros.cr) reads an expansion inside any type but the program (`inside_type:
+  # !current_type.is_a?(Program)`) with `type_nest = 1`, so a `require` it writes is refused as one written in a type
+  # body is: "can't require inside type declarations". That includes the body a module header makes and a hook's.
+  parser.type_nest = 1 if in_type
   site_line = line
   if written = site.location
     site_line = written.expanded_line
+    parser.pragma_named = written.pragma_file
   end
   parser.macro_site_line = site_line
   parser.location_marks = marks
@@ -222,11 +227,12 @@ end
 # expanded as an inline site is, with a fresh interpreter that names *scope_name* for `@type`, and parsed in *file*,
 # the file the node that set the hook off is written in. The expansion, or the failure that stopped it (a `raise`, a
 # macro method this engine does not port, a `skip_file`). Not recorded in the ledger: a hook is no site of the file.
-pub def expand_hook_body(body : ASTNode, at : ASTNode, file : String, scope_name : String, normalizer : NormalizerProgram, locals : Array(String), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?)?) : ASTNode | MacroFailure
+pub def expand_hook_body(body : ASTNode, at : ASTNode, file : String, scope_name : String, normalizer : NormalizerProgram, locals : Array(String), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?)?, finished : Bool = false) : ASTNode | MacroFailure
   engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
   engine.adopt(normalizer)
   engine.in_derive = InlineMacroLedger.expanding_derive?
-  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true)
+  # A hook runs where the node that set it off stands; a `finished` hook once everything is declared.
+  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)
   if f = report.failure
     return f
   end
@@ -241,7 +247,7 @@ pub def expand_hook_body(body : ASTNode, at : ASTNode, file : String, scope_name
   end
   text = report.output
   return Expressions.new([] of ASTNode) if text.bytesize == 0
-  parse_site_text(text, file, at, line, false, normalizer, locals, nil, report.marks)
+  parse_site_text(text, file, at, line, false, normalizer, locals, nil, report.marks, scope_name != "<Program>")
 end
 
 # The local names a body declares, as the parser records them: an assignment to a plain

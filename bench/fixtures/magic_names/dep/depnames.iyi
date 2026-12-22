@@ -1,0 +1,6 @@
+module magic_names/dep/depnames
+
+pub def dep_names : Nil
+  puts __FILE__
+  puts __DIR__
+end

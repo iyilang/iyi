@@ -418,6 +418,19 @@ pub class Compiler
       @refusal = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
       return nil
     end
+    # The cleanup of the typed program: a cast live code leaves impossible (hosted cleanup_transformer.cr transform(Cast)),
+    # judged with the types the last typing gave it.
+    casts = group do |g|
+      task = g.spawn do
+        typed.visitor.refuse_pending_casts
+      end
+      task.value
+    end
+    if casts.is_a?(Panicked)
+      typed_refusal_site(typed, casts.message)
+      typed_refuse("bodies", reached, casts.message)
+      return nil
+    end
     if @config.keep_going
       root_name = Compiler.module_name_from_path(root_filename)
       refused = [] of String
@@ -629,7 +642,9 @@ pub class Compiler
     entry = resolved[resolved.size - 1]
     prog.entry_file = entry.filename
     prog.search_path = loader.iyi_path.entries
-    prog.project_root = IyiPath.header_root_of(entry.filename, entry.source) || dir_of(entry.filename)
+    prog.project_root = loader.header_root || dir_of(entry.filename)
+    prog.entry_dir = dir_of(entry.filename)
+    prog.import_files = loader.import_files
     # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
     # prelude first, as the program's first require, then the entry, and every other file where the require or import
     # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a
@@ -640,7 +655,7 @@ pub class Compiler
       if mod_info.filename.ends_with?("/iyi/prelude.iyi")
         units << mod_info
         # Hosted require_file (semantic_visitor.cr:1815): the prelude entry's directory.
-        prog.iyi_prelude_dir = mod_info.filename[0, mod_info.filename.size - "/prelude.iyi".size] if prelude
+        prog.iyi_prelude_dir = mod_info.filename[0, mod_info.filename.bytesize - "/prelude.iyi".bytesize] if prelude
       end
     end
     units << entry
@@ -781,6 +796,10 @@ pub class Compiler
         annotations << child
         next
       end
+      # A `require` written below a header's first code loads nothing (a file already loaded) or is refused by name
+      # (Loader.run_order): there is nothing of it to lower. Hosted generates the code a require loaded where it is
+      # written, and nothing for one that loaded none.
+      next if child.is_a?(Require)
       classes.clear
       funs.clear
       defs.clear

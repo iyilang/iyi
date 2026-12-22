@@ -8,6 +8,8 @@ import compiler/macros/macro_parser::{MacroParser}
 import compiler/macros/engine::{MacroEngine, MacroReport, MacroSite}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/syntax/parser::{Parser}
+import compiler/syntax/lexer::{Lexer}
+import compiler/syntax/token::{TokenKind}
 import compiler/macros/site_scan::{MacroSiteScan}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/macros/confinement::{MacroConfinement}
@@ -618,10 +620,9 @@ host_context_probe
   end
 
   # `run`'s own text and refusals, the parts that need no program built: the quoting and status of a failed run's command,
-  # the location pragmas a program's output carries (hosted's lexer reads them, the engine turns them into marks), and the
-  # refusal of a `run` where no compiler is attached.
+  # and the refusal of a `run` where no compiler is attached.
   def self.test_run_text : Nil
-    print "testing macro run quoting, pragmas and refusals... "
+    print "testing macro run quoting and refusals... "
     assert(MacroRunner.quote(["a b", "it's", "", "plain-.,/:=@%+_", "x\"y", "a$b"]) == expected_quote, "the command of a failed run is quoted as Process.quote quotes it")
     assert(MacroRunner.quote([] of String) == "", "no arguments quote to nothing")
     done = MacroRunResult.new("out\n", "err\n\nlast", 3, 0, nil)
@@ -641,16 +642,34 @@ host_context_probe
     else
       assert(false, "a run with no compiler attached is refused")
     end
-    interp = MacroInterpreter.new
-    interp.emit_macro_text(Nop.new, "a#<loc:push>b#<loc:\"f\\\".eiy\",3,4>c#<loc:pop>d\n")
-    marks = interp.marks
-    assert(interp.to_s == "abcd\n", "the pragmas are taken out of the text")
-    assert(marks.size == 3 && marks[0].kind == 0 && marks[0].pos == 1 && marks[1].kind == 1 && marks[1].pos == 2 && marks[2].kind == 2 && marks[2].pos == 3, "each pragma is a mark at the byte it stood at")
-    assert(marks[1].location.filename == "f\".eiy" && marks[1].location.line_number == 3 && marks[1].location.column_number == 4, "a place pragma names its file, line and column")
-    assert(MacroInterpreter.read_location_pragma("\"a\",1,2>", 0).nil? == false && MacroInterpreter.read_location_pragma("\"a\",1", 0).nil? && MacroInterpreter.read_location_pragma("\"a,1,2>", 0).nil?, "a place pragma that is not whole is not one")
-    bad = MacroInterpreter.new
-    bad.emit_macro_text(Nop.new, "x#<loc:nope>")
-    assert(bad.failure.nil? == false, "a pragma of no form is refused")
+    puts "ok"
+  end
+
+  # The places of the numbers in *text*, read by a lexer given *filename*: `file:line:column`, and `*` after a place a pragma named.
+  def self.number_places(text : String, filename : String) : Array(String)
+    lexer = Lexer.new(text, filename)
+    places = [] of String
+    token = lexer.next_token
+    while token.type != TokenKind::EOF
+      if token.type == TokenKind::NUMBER
+        places << "#{token.filename}:#{token.line_number}:#{token.column_number}#{token.pragma_file ? "*" : ""}|#{token.macro_origin}"
+      end
+      token = lexer.next_token
+    end
+    places
+  end
+
+  # The location pragmas hosted's lexer reads in any text (spec/compiler/lexer/location_spec.cr): the place of what follows a
+  # pragma, a push and a pop, two in a row, a file name with an escaped quote or backslash. A pragma names a file for
+  # display (`*`), and the file that owns what follows stays the one the lexer reads.
+  def self.test_location_pragmas : Nil
+    print "testing location pragmas read by the lexer... "
+    assert(number_places("1 + #<loc:\"foo\",12,34>2", "bar") == ["bar:1:1|", "foo:12:34*|bar"], "a pragma moves the place of what follows")
+    assert(number_places("#<loc:push>#<loc:\"foo\",12,34>1 + #<loc:pop>2", "bar") == ["foo:12:34*|bar", "bar:1:44|"], "a pop goes back to the pushed place, its column counting what was read since")
+    assert(number_places("1#<loc:\"foo\",12,34>#<loc:\"foo\",56,78>2", "bar") == ["bar:1:1|", "foo:56:78*|bar"], "the last of two pragmas in a row stands")
+    assert(number_places("#<loc:\"foo-\\\"bar\\\"-baz\",12,34>1", "bar") == ["foo-\"bar\"-baz:12:34*|bar"], "a file name reads an escaped quote")
+    assert(number_places("#<loc:\"foo\\\\bar\\\\baz\",12,34>1", "bar") == ["foo\\bar\\baz:12:34*|bar"], "a file name reads an escaped backslash")
+    assert(number_places("1\n#<loc:\"foo\",12,34>2\n3", "bar") == ["bar:1:1|", "foo:12:34*|bar", "foo:13:1*|bar"], "a line break counts from the pragma's line")
     puts "ok"
   end
 
@@ -735,6 +754,7 @@ host_context_probe
     test_expansion_file
     test_search_path
     test_run_text
+    test_location_pragmas
     test_shared_normalizer
     test_host_flag_context
     puts "============================================================="

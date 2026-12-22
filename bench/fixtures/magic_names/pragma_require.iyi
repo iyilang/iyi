@@ -1,0 +1,4 @@
+# A `require` written after a `#<loc:...>` pragma is read from the directory of the file the pragma names, as hosted reads it
+# (bench/selfhost_default_values_exercise.sh, "file names"): alt/altreq.iyi, not a file beside this one.
+#<loc:"magic_names/alt/x.iyi",1,1>
+require "./altreq"

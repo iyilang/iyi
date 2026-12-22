@@ -148,7 +148,7 @@ bench/std_file_exercise.iyi@linux-x86_64	passes
 bench/std_file_utils_exercise.iyi@linux-x86_64	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi@linux-x86_64	passes
 bench/std_float_exercise.iyi@linux-x86_64	passes
-bench/std_fuzz_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: constant HANDLER requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)
+bench/std_fuzz_exercise.iyi@linux-x86_64	passes
 bench/std_gc_exercise.iyi@linux-x86_64	passes
 bench/std_hpack_exercise.iyi@linux-x86_64	passes
 bench/std_hpke_exercise.iyi@linux-x86_64	passes

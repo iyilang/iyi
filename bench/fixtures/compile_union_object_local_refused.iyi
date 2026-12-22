@@ -1,0 +1,2 @@
+# The declared type of a local is resolved where it is written.
+x : Int32 | Reference = 1

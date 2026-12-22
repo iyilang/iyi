@@ -1,0 +1,12 @@
+import other
+
+# A private name of this file is its own, and another file's public names are found.
+private class OW
+  def v : Int32
+    9
+  end
+end
+
+puts OW.new.v
+puts OK.new.v
+puts OKC

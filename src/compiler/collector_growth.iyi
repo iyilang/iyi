@@ -37,3 +37,22 @@ pub def set_collector_growth : String?
   {% end %}
   nil
 end
+
+# Zeroes the dead stack under the caller. The collector scans the stack word by word, and a frame that has returned
+# leaves what it held below the stack pointer: the next calls lay their frames over it, and a slot they never write
+# keeps a dead object, with all it reaches, alive for as long as that frame does. Called from the frame that then calls
+# `collect_garbage`, so the frame of the collection is made over zeroes (a call made by `collect_garbage` itself would
+# clear only what lies below the frame it has already made).
+pub def clear_dead_stack : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    IyiRoots.clear_dead_stack(1048576_u64)
+  {% end %}
+end
+
+# Runs one collection now. The compile calls it where a large part of the heap has just become garbage: the budget of
+# the next collection is a percentage of what survived the last one, and the last one ran while that part still lived.
+pub def collect_garbage : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    IyiMark.collect
+  {% end %}
+end

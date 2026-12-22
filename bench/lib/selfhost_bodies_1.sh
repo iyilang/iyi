@@ -1096,9 +1096,18 @@ else
   echo "  FAIL: bodies_block_nested_maps does not compile in the bound"
   status=1
 fi
+# A def that yields from a loop and binds no free output (bodies_block_nested_rep) has no scratch typing of its block: the
+# bound holds by the revisit condition alone, which the proof below removes. (The nested maps above stay linear by the
+# scratch typing, so they no longer guard this condition.)
+if nested_blocks_bounded_at_expected bodies_block_nested_rep 15; then
+  echo "  bodies_block_nested_rep compiles in the bound"
+else
+  echo "  FAIL: bodies_block_nested_rep does not compile in the bound"
+  status=1
+fi
 body_prove prove_mutation "a block in a loop-yielding def is typed again whatever it left a captured variable" "$MAIN_VISITOR" \
   $'    revisit = false\n    if ctx = callee_context_vars' \
-  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_maps 15 || status=1
+  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_rep 15 || status=1
 # A call whose def binds its free output from the block (`map`) types the block before the body and again at the yield, and
 # a block written inside it was reached by both (bodies_block_nested_maps_scratch): the typing before the body is kept for
 # the outermost call, so each level costs the depth, not twice the levels inside it.

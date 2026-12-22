@@ -1,3 +1,4 @@
+@[Unsafe("unlinks a NUL-terminated record path and ignores an already absent file")]
 module compiler/command/build_inputs
 
 import std/digest::{SHA256, XXH64}
@@ -11,9 +12,9 @@ import std/text
 # still has the same value after compilation and again at the next invocation.
 pub class BuildInputs
   @@current : BuildInputs? = nil
-  @@build_inputs : String? = nil
-  @@build_commit : String? = nil
   @compiler : String?
+  @output : String
+  @output_digest : String?
   @files : Hash(String, String)
   @directories : Hash(String, String)
   @cacheable : Bool
@@ -23,34 +24,22 @@ pub class BuildInputs
   def initialize(output : String, cache_root : String)
     @files = Hash(String, String).new
     @directories = Hash(String, String).new
+    @output = BuildInputs.path(output)
+    @output_digest = nil
     @compiler = BuildInputs.compiler_stamp
     @cacheable = !@compiler.nil?
     @identity = BuildInputs.identity(output, @compiler || "")
     @record = File.join(cache_root, "up-to-date-#{SHA256.hexdigest(File.expand_path(output))}")
   end
 
-  def self.build_inputs=(value : String?) : Nil
-    @@build_inputs = value
-  end
-
-  def self.build_commit=(value : String?) : Nil
-    @@build_commit = value
-  end
-
-  # The build fingerprint identifies the compiler's source and configuration.
-  # Without one, metadata is the fallback and can miss a same-size replacement
-  # with the same whole-second modification time.
+  # The running executable, not the build system's fingerprint, determines
+  # which compiler produced the output.
   def self.compiler_stamp : String?
-    if fingerprint = @@build_inputs
-      unless fingerprint.empty?
-        return "build:" + field(@@build_commit || "") + field(fingerprint)
-      end
-    end
     executable = Process.executable
     return nil unless executable
-    info = File.info?(executable)
-    return nil unless info && info.file?
-    "metadata:" + field(File.real_path(executable)) + field(info.size.to_s) + field(info.modification_time.to_s)
+    stamp = file_stamp(executable)
+    return nil unless stamp && stamp.starts_with?("file:")
+    stamp
   end
 
   def self.current : BuildInputs?
@@ -90,7 +79,7 @@ pub class BuildInputs
 
   def self.identity(output : String, compiler : String) : String
     text = field(Dir.current) + field(File.expand_path(output)) + field(compiler)
-    Program.args.each { |arg| text = text + field(arg) unless arg == "--force" }
+    Program.args.each { |arg| text = text + field(arg) }
     names = ENV.keys.sorted
     names.each { |name| text = text + field(name) + field(ENV[name]) }
     SHA256.hexdigest(text)
@@ -155,94 +144,65 @@ pub class BuildInputs
 
   def observe(name : String) : Nil
     path = BuildInputs.path(name)
-    return if @files.has_key?(path)
     stamp = BuildInputs.file_stamp(path)
     if stamp
-      @files[path] = stamp
+      if prior = @files[path]?
+        @cacheable = false unless prior == stamp
+      else
+        @files[path] = stamp
+      end
     else
       @cacheable = false
     end
   end
 
-  # Resolve explicit linker libraries in the same search order as the hosted
-  # build recorder. Each missing candidate is an input too: a new earlier
-  # library changes what the linker chooses.
-  def self.linked(args : Array(String)) : Nil
-    inputs = @@current
-    return unless inputs
-    search = [] of String
-    libraries = [] of String
-    i = 0
-    while i < args.size
-      arg = args[i]
-      if arg == "-L" || arg == "-l"
-        if i + 1 >= args.size
-          inputs.disable
-          return
-        end
-        i += 1
-        if arg == "-L"
-          search << args[i]
-        else
-          libraries << args[i]
-        end
-      elsif arg.starts_with?("-L")
-        search << arg[2, arg.bytesize - 2]
-      elsif arg.starts_with?("-l")
-        libraries << arg[2, arg.bytesize - 2]
-      elsif arg.starts_with?("-Wl,")
-        arg[4, arg.bytesize - 4].split(',').each do |part|
-          inputs.observe(part) if part.starts_with?("/")
-          inputs.disable if part.starts_with?("@")
-        end
-      elsif arg.starts_with?("@")
-        inputs.disable
-      elsif arg.starts_with?("/")
-        inputs.observe(arg)
-      end
-      i += 1
+  def self.observed_bytes(name : String, content : String) : Nil
+    if inputs = @@current
+      inputs.observe_bytes(name, content)
     end
-    if paths = Program.env("LIBRARY_PATH")
-      paths.split(':').each { |path| search << path unless path.empty? }
+  end
+
+  def observe_bytes(name : String, content : String) : Nil
+    path = BuildInputs.path(name)
+    observe(path)
+    stamp = @files[path]?
+    unless stamp && stamp.starts_with?("file:") && stamp.ends_with?(":" + XXH64.hexdigest(content))
+      @cacheable = false
     end
-    ["/lib", "/usr/lib", "/usr/local/lib", "/lib64", "/usr/lib64",
-     "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu",
-     "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu"].each { |path| search << path }
-    libraries.each do |name|
-      candidates = if name.starts_with?(":")
-                     [name[1, name.bytesize - 1]]
-                   else
-                     ["lib#{name}.so", "lib#{name}.a"]
-                   end
-      found = false
-      search.each do |dir|
-        candidates.each do |candidate|
-          path = File.join(dir, candidate)
-          inputs.observe(path)
-          if File.file?(path)
-            found = true
-            break
-          end
-        end
-        break if found
-      end
-      inputs.disable unless found
+  end
+
+  def self.emitted(content : String) : Nil
+    if inputs = @@current
+      inputs.output_digest = XXH64.hexdigest(content)
     end
+  end
+
+  def output_digest=(digest : String) : Nil
+    @output_digest = digest
   end
 
   def listed(name : String) : Nil
     path = BuildInputs.path(name)
-    return if @directories.has_key?(path)
     stamp = BuildInputs.directory_stamp(path)
     if stamp
-      @directories[path] = stamp
+      if prior = @directories[path]?
+        @cacheable = false unless prior == stamp
+      else
+        @directories[path] = stamp
+      end
     else
       @cacheable = false
     end
   end
 
-  def forget : Nil
-    File.delete(@record) if File.exists?(@record)
+  def lock_path : String
+    @record + ".lock"
+  end
+
+  # A competing build can already have removed the record.
+  def forget : Bool
+    removed = __iyi_unlink((@record + "\u0000").to_unsafe)
+    removed >= 0 || !File.exists?(@record)
   end
 
   def up_to_date? : Bool
@@ -250,30 +210,55 @@ pub class BuildInputs
     text = File.read?(@record)
     return false unless text.is_a?(String)
     lines = text.as(String).lines
-    return false if lines.empty? || lines[0] != @identity
-    return false if lines.size < 2
-    lines[1, lines.size - 1].each do |line|
+    return false if lines.size < 3 || lines[0] != @identity || lines[lines.size - 1] != "end"
+    output_seen = false
+    lines[1, lines.size - 2].each do |line|
       parts = line.split(' ')
       return false unless parts.size == 3
       path = BuildInputs.unhex(parts[1])
       return false unless path
       expected = BuildInputs.unhex(parts[2])
       return false unless expected
-      actual = parts[0] == "f" ? BuildInputs.file_stamp(path) : BuildInputs.directory_stamp(path)
-      return false unless (parts[0] == "f" || parts[0] == "d") && actual == expected
+      kind = parts[0]
+      if kind == "o"
+        return false if output_seen || path != @output || !expected.starts_with?("file:")
+        output_seen = true
+      end
+      return false unless kind == "f" || kind == "d" || kind == "o"
+      actual = kind == "d" ? BuildInputs.directory_stamp(path) : BuildInputs.file_stamp(path)
+      return false unless actual == expected
     end
-    true
+    output_seen
   end
 
   def record(output : String) : Nil
     return unless @cacheable && BuildInputs.compiler_stamp == @compiler
-    observe(output)
+    digest = @output_digest
+    return unless digest && BuildInputs.path(output) == @output
+    output_stamp = BuildInputs.file_stamp(@output)
+    return unless output_stamp && output_stamp.starts_with?("file:") && output_stamp.ends_with?(":" + digest)
     @files.each { |path, stamp| return unless BuildInputs.file_stamp(path) == stamp }
     @directories.each { |path, stamp| return unless BuildInputs.directory_stamp(path) == stamp }
     text = @identity + "\n"
     @files.each { |path, stamp| text = text + "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" }
     @directories.each { |path, stamp| text = text + "d #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" }
-    File.write?(@record, text)
+    text = text + "o #{BuildInputs.hex(@output)} #{BuildInputs.hex(output_stamp)}\nend\n"
+    # Stage beside the record so publication stays atomic across filesystems.
+    attempt = 0
+    while attempt < 100
+      temp = "#{@record}.tmp-#{Process.pid}-#{attempt}"
+      opened = File.open_new?(temp)
+      if opened.is_a?(Std::File::FileIO)
+        io = opened.as(Std::File::FileIO)
+        written = io.write?(text)
+        closed = io.close?
+        File.rename_new?(temp, @record) if written.nil? && closed.nil?
+        __iyi_unlink((temp + "\u0000").to_unsafe)
+        return
+      end
+      return unless opened.as(Std::File::IOError).exists?
+      attempt += 1
+    end
     nil
   end
 end

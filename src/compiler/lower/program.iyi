@@ -23,6 +23,7 @@ module compiler/lower/program
 # Symbol, Pointer, Object and Proc primitives are not declared here. A real prelude
 # owns its declarations instead.
 
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
 import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, MetaclassType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
 import compiler/types/types::{TypeQueries}
@@ -272,7 +273,9 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   relative_dir = OutputPath.new(output_dir).relative_to(temp_base).to_s
   temp = File.tempfile(File.join(relative_dir, ".iyi-link"))
   defer File.delete(temp) if File.exists?(temp)
-  File.write(temp, String.new(image.executable))
+  executable = String.new(image.executable)
+  File.write(temp, executable)
+  BuildInputs.emitted(executable)
   File.chmod(temp, 493)
   File.rename(temp, output)
   nil

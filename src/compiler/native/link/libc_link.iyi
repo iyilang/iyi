@@ -124,10 +124,9 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   args << output
   args << "-rdynamic"
   link_args.each { |arg| args << arg }
-  tracked_args = [] of String
-  words.each_with_index { |word, k| tracked_args << word if k > 0 }
-  link_args.each { |arg| tracked_args << arg }
-  BuildInputs.linked(tracked_args)
+  # The C driver can load linker scripts, plugins and tools not visible in
+  # its arguments. Do not reuse an external link without its actual inputs.
+  BuildInputs.cannot
   ran = Process.run(cc, args)
   if ran.is_a?(ProcessResult) && (!ran.stderr.empty? || !ran.stdout.empty?)
     BuildInputs.cannot

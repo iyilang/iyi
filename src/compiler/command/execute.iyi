@@ -7,7 +7,7 @@ import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader, IyiPath}
 import compiler/ir/opt/pipeline::{OptTier}
-import compiler/macros/runner::{MacroRunBuild}
+import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
 import compiler/platform/target::{Target}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/file
@@ -156,7 +156,10 @@ pub class CommandExecutor
     return "--stale-dump-elements is not in the self-hosted compiler yet" if opts.stale_dump_elements
     return "--stale-inputs is not in the self-hosted compiler yet" if opts.stale_inputs
     absolute_source = File.expand_path(source)
-    root = IyiPath.header_root_of(absolute_source, File.read(source)) || File.dirname(absolute_source)
+    BuildInputs.observe(absolute_source)
+    source_text = File.read(source)
+    BuildInputs.observed_bytes(absolute_source, source_text)
+    root = IyiPath.header_root_of(absolute_source, source_text) || File.dirname(absolute_source)
     BuildInputs.observe(File.join(root, "mods"))
     if Dir.exists?(File.join(root, "mods"))
       return "workspace mods are not in the self-hosted compiler yet"
@@ -165,18 +168,35 @@ pub class CommandExecutor
   end
 
   def self.build(opts : CompilerOptions, config_path : String? = nil) : Int32
+    if Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
+      if reason = unsupported(opts)
+        return fail(reason)
+      end
+      return compile(opts, opts.output_filename.as(String), config_path)
+    end
     if reason = unsupported(opts)
       return fail(reason)
     end
     output = opts.output_filename.as(String)
-    inputs = BuildInputs.new(output, Dir.tempdir)
+    cache_root = macro_cache_root
+    return compile(opts, output, config_path) unless cache_root
+    Dir.mkdir_p(cache_root)
+    inputs = BuildInputs.new(output, cache_root)
+    lock = File.open?(inputs.lock_path, "a")
+    if lock.is_a?(Std::File::IOError)
+      return fail("cannot lock build record: #{lock.message}")
+    end
+    handle = lock.as(Std::File::FileIO)
+    defer handle.close
+    return fail("build record lock cancelled") if handle.flock_exclusive.is_a?(Cancelled)
+    defer handle.flock_unlock
     unless opts.force
       if inputs.up_to_date?
         puts "#{output} is up to date"
         return 0
       end
     end
-    inputs.forget
+    return fail("cannot invalidate build record") unless inputs.forget
     BuildInputs.current = inputs
     # Eligibility probes run before the recorder is installed. Record them
     # again so creating a workspace changes the next build's verdict.
@@ -186,7 +206,7 @@ pub class CommandExecutor
     end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
-    inputs.record(output) if result == 0
+    inputs.record(output) if result == 0 && !opts.force
     result
   end
 

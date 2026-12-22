@@ -382,20 +382,20 @@ prove_mutation 'an assignment that has no type keeps the type the local had' \
 mutations=$((mutations + 1))
 prove_mutation 'an assignment that has no type in the then branch makes the merged local nilable' \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          elsif then_unreachable || then_untyped.has_key?(name)' \
-  '          elsif then_unreachable' \
+  '        elsif then_unreachable || then_untyped.has_key?(name)' \
+  '        elsif then_unreachable' \
   -- check_body_mutation 'check_dead_then(' 'Var Item' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
 prove_mutation 'an assignment that has no type in the else branch makes the merged local nilable' \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          elsif else_unreachable || else_untyped.has_key?(name)' \
-  '          elsif else_unreachable' \
+  '        elsif else_unreachable || else_untyped.has_key?(name)' \
+  '        elsif else_unreachable' \
   -- check_body_mutation 'check_dead_else(' 'Var Leaf' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
 prove_mutation 'an assignment of another local that has no type keeps this one from becoming nilable' \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          elsif else_unreachable || else_untyped.has_key?(name)' \
-  '          elsif else_unreachable || !else_untyped.empty?' \
+  '        elsif else_unreachable || else_untyped.has_key?(name)' \
+  '        elsif else_unreachable || !else_untyped.empty?' \
   -- check_body_mutation 'check_dead_other(' 'Var (Leaf | Nil)' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
 prove_mutation 'a local whose assignment in a loop has no type is gone after the loop' \

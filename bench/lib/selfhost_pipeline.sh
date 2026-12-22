@@ -3061,10 +3061,17 @@ prove_mutation "a block's write the flow after the call already holds is the han
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return if held_now && @program.type_merge(held_now, type) == held_now' '      return' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
-prove_mutation "a block a cleanup runs writes the variable of the flow after the handler" \
+# A block a cleanup runs writes a variable of the scope after the `defer` (block_in_cleanup): the flow there holds the type it
+# has, and the write is refused only when the flow lacks it. The writes the handler adds to its own set no longer reach
+# hosted_drops_cleanup_write (the mutant that added them builds the fixture and prints the same), so the proof is the check
+# the block's writes go through.
+prove_mutation "a block a cleanup runs writes a type the flow after the handler already holds without a refusal" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }' '    writes.each { |written| written.add(name) }' -- \
-  builds_mutation_check pipeline_closure_defer_later_write 'is written in a defer cleanup after an `if`, `while`, `typeof`' || status=1
+  '      next if flow.nil? || @program.type_merge(flow, type) == flow
+      refuse(node, "variable '"'"'#{name}'"'"' is written by a block a defer cleanup runs' \
+  '      next if flow.nil?
+      refuse(node, "variable '"'"'#{name}'"'"' is written by a block a defer cleanup runs' -- \
+  builds_mutation_check pipeline_closure_defer_later_write 'is written by a block a defer cleanup runs' || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at
 # the `defer`, so it refuses by name.

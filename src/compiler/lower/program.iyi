@@ -92,6 +92,7 @@ pub def declare_unit(prog : SemanticProgram, file : String, node : ASTNode) : Ni
   key = normalize_path(file)
   return if prog.loaded_files.includes?(key)
   prog.loaded_files.add(key)
+  prog.load_order.root(key)
   inner = TopLevelVisitor.new(prog, key)
   saved = prog.current_imports
   saved_defs = prog.current_import_defs
@@ -115,6 +116,7 @@ end
 pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : Array(Def), funs : Array(FunDef), top_level : Array(ASTNode), stand_in : Bool, prog : SemanticProgram, units : Array(ModuleInfo)) : TypedProgram
   # Every unit's tree is registered before any unit is declared: a require that reaches a unit early reads this tree.
   units.each do |mod_info|
+    prog.load_order.name(mod_info.filename, normalize_path(mod_info.filename))
     prog.unit_trees[normalize_path(mod_info.filename)] = mod_info.ast
     required = Hash(String, Array(String)).new
     mod_info.requires.each do |text, files|

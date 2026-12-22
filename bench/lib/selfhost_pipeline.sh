@@ -2353,7 +2353,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    facts.is_union = mine.macro_union?' '    facts.is_union = false' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "TypeNode#annotation finds no annotation" "$REPO/src/compiler/macros/methods.iyi" \
-    '              return carried.last? || NilLiteral.new' '              return NilLiteral.new' -- \
+    '              return seen_annotation || NilLiteral.new' '              return NilLiteral.new' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a def keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?' \
@@ -2433,10 +2433,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     cp "$REPO/bench/fixtures/$sl.fixture" "$REPO/bench/fixtures/$sl.iyi"
   done
-  if refused_with "$WORK/tool$EXE" pipeline_macro_methods_sameline "a def is written after this top-level site"; then
-    echo "  pipeline_macro_methods_sameline is refused by name"
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_methods_sameline; then
+    echo "  pipeline_macro_methods_sameline runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_methods_sameline.runcheck.typed.out")"
   else
-    echo "  FAIL: pipeline_macro_methods_sameline is not refused by name"
+    echo "  FAIL: pipeline_macro_methods_sameline does not run as hosted's"
     status=1
   fi
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_sameline_before; then
@@ -2447,10 +2447,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return false' -- \
-    refused_mutation pipeline_macro_methods_sameline "a def is written after this top-level site" || status=1
+    closure_run_mutation_check pipeline_macro_methods_sameline || status=1
   prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return true' -- \
-    closure_run_refusal_check pipeline_macro_sameline_before || status=1
+    closure_run_mutation_check pipeline_macro_sameline_before || status=1
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     rm -f "$REPO/bench/fixtures/$sl.iyi"
   done
@@ -2482,12 +2482,8 @@ fi
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   RW_ROWS=(
     "pipeline_macro_push_const|on the value of a constant"
-    "pipeline_macro_methods_later|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
-    "pipeline_macro_ann_later|an annotation is written after this top-level site"
-    "pipeline_macro_std_later|a def is written after this top-level site"
     "pipeline_macro_default_first|MetaMacroVar#annotation on x"
-    "pipeline_macro_cross_file|in another file, whose order against it the port does not know"
   )
   rw_ok=1
   for row in "${RW_ROWS[@]}"; do
@@ -2502,23 +2498,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
       '          mark_shared(constant)' '          nil' -- \
       refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
-    prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '            if def_after_site?(item)
-              return refuse("TypeNode#methods on #{tn.name}' '            if false
-              return refuse("TypeNode#methods on #{tn.name}' -- \
-      refused_mutation pipeline_macro_methods_later "a def is written after this top-level site" || status=1
     prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
       'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
       refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
-    prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '                if declared_after_site?(written.location)' '                if false' -- \
-      refused_mutation pipeline_macro_ann_later "an annotation is written after this top-level site" || status=1
-    prove_mutation "a std file is loaded before every site" "$REPO/src/compiler/macros/methods.iyi" \
-      'File.basename(root) == "iyi" && MacroConfinement.under?' 'MacroConfinement.under?' -- \
-      refused_mutation pipeline_macro_std_later "a def is written after this top-level site" || status=1
-    prove_mutation "another file's declarations are read" "$REPO/src/compiler/macros/methods.iyi" \
-      '    library_file?(at.filename) ? 0 : 2' '    0' -- \
-      refused_mutation pipeline_macro_cross_file "in another file, whose order against it the port does not know" || status=1
     prove_mutation "an uncertain variable answers its default value" "$REPO/src/compiler/macros/methods.iyi" \
       'rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain &&' 'rec.is_a?(MetaMacroVar) && false &&' -- \
       refused_mutation pipeline_macro_ivar_generic "a variable of a generic instance" || status=1
@@ -2597,6 +2579,40 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_annotation_index || status=1
 else
   host_limited "selfhost_pipeline: the annotation index run checks need a host that runs the programs they build"
+fi
+
+# What a top-level site reads of the declarations (T19PrvMacro; hosted semantic_visitor.cr visit(Require), visit(ImportDecl)): the
+# ones hosted has read where the site stands. A def or an annotation written after it in its file, or in a file a require or
+# import loads after it, is not there (pipeline_macro_methods_later, _ann_later, _cross_file, _std_later), and a def that
+# took the place of an earlier one is read as the earlier (_methods_replaced). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_methods_later pipeline_macro_ann_later pipeline_macro_cross_file pipeline_macro_std_later pipeline_macro_methods_replaced; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+    '          seen_methods = visible_defs(lookup.call(!@@site.nil?), "TypeNode#methods on #{tn.name}")' \
+    '          seen_methods = lookup.call(!@@site.nil?)' -- \
+    closure_run_mutation_check pipeline_macro_methods_later || status=1
+  prove_mutation "a def that took an earlier one's place is not read as the earlier" "$REPO/src/compiler/macros/methods.iyi" \
+    '        held = held.as(Def).previous' '        held = nil' -- \
+    closure_run_mutation_check pipeline_macro_methods_replaced || status=1
+  prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+    $'                when 0\n                  seen_annotation = written' \
+    $'                when 0, 1\n                  seen_annotation = written' -- \
+    closure_run_mutation_check pipeline_macro_ann_later || status=1
+  prove_mutation "a file loaded after the site is read before it" "$REPO/src/compiler/macros/type_facts.iyi" \
+    '      return 1 if a[i] > b[i]' '      return 0 if a[i] > b[i]' -- \
+    closure_run_mutation_check pipeline_macro_cross_file || status=1
+  prove_mutation "no file is placed by its require" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @program.load_order.loaded(file, here.as(String), at, nth)' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_std_later || status=1
+else
+  host_limited "selfhost_pipeline: the site order run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).
@@ -2762,8 +2778,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '          return BoolLiteral.new(false)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "has_method? answers the opposite" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return BoolLiteral.new(!found_has_method.empty?)' \
-    '        return BoolLiteral.new(found_has_method.empty?)' -- \
+    '        return BoolLiteral.new(!seen_has_method.empty?)' \
+    '        return BoolLiteral.new(seen_has_method.empty?)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \

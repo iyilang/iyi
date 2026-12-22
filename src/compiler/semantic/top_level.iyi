@@ -15,7 +15,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
-import compiler/macros/type_facts::{MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
@@ -4697,6 +4697,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The normalised tree the pipeline holds for each unit, by normalised path. It is registered before any unit is
   # declared, so a require that reaches a unit before its own turn reads this tree, not a second parse of the file.
   getter unit_trees : Hash(String, ASTNode)
+  # Where each file is read against the others (hosted reads a file where its require or import is written): what a
+  # top-level macro site has seen of a declaration in another file.
+  getter load_order : LoadOrder
   # The files each unit's requires name, by the unit's normalised path and the text of the require, as the loader found
   # them (ModuleInfo#requires), under normalised paths. A unit with no row here was not read through the loader.
   getter unit_requires : Hash(String, Hash(String, Array(String)))
@@ -5503,6 +5506,8 @@ pub class SemanticProgram < NonGenericModuleType
     @loaded_files = Set(String).new
     @loaded_units = Hash(String, ModuleType).new
     @unit_trees = Hash(String, ASTNode).new
+    @load_order = LoadOrder.new
+    MacroMethods.load_order = @load_order
     @unit_requires = Hash(String, Hash(String, Array(String))).new
     @unit_finished = Hash(String, Hash(String, Array(String))).new
     @object_type = nil
@@ -7390,7 +7395,7 @@ pub class TopLevelVisitor < Visitor
       end
       # A unit the loader did not read (a probe declaring one file): the file the name spells, relative to this one.
       base = here.nil? ? "." : dir_of(here.as(String))
-      load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit)
+      load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit, node.location)
       return false
     end
     # The files the require names are the ones the loader found (ModuleInfo#requires): a name with an extension, a
@@ -7401,8 +7406,8 @@ pub class TopLevelVisitor < Visitor
     if files.nil?
       refuse_port("require \"#{name}\" in #{here} was not resolved by the loader")
     end
-    files.as(Array(String)).each do |file|
-      load_file(file, @imported_unit)
+    files.as(Array(String)).each_with_index do |file, nth|
+      load_file(file, @imported_unit, node.location, nth)
     end
     false
   end
@@ -7469,7 +7474,7 @@ pub class TopLevelVisitor < Visitor
     # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it.
     key = TopLevelVisitor.expanded_source(file.as(String))
     @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
-    unit = load_file(file.as(String), true)
+    unit = load_file(file.as(String), true, node.location)
     unit = using_module(node, written, file.as(String)) if node.names || node.glob
     if names = node.names
       if unit.nil?
@@ -7738,11 +7743,14 @@ pub class TopLevelVisitor < Visitor
   # the file declares with its `module` header, or nil for a file with none. The
   # file's imports belong to the file, so the program's import table is swapped for
   # the visit and restored after it.
-  def load_file(file : String, imported : Bool = false) : ModuleType?
+  def load_file(file : String, imported : Bool = false, at : Location? = nil, nth : Int32 = 0) : ModuleType?
     if @program.loaded_files.includes?(file)
       return @program.loaded_units[file]?
     end
     @program.loaded_files.add(file)
+    if here = @file
+      @program.load_order.loaded(file, here.as(String), at, nth)
+    end
     # The pipeline holds the file's normalised tree when it declared the units. Reading that tree keeps one tree per file.
     nodes = @program.unit_tree_or_parse(file)
     inner = TopLevelVisitor.new(@program, file)

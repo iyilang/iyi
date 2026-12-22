@@ -529,6 +529,169 @@ else
 fi
 
 echo
+echo "== 2h. A require found on IYI_PATH, the names of an import, a private name, an enum under an imported type, a hook's require"
+# compile_require_path: a require of a name that does not start with a dot is read on each search root as written, in order
+# (hosted IyiPath#find_in_iyi_path): the name with .iyi or .cr, a shard's <name>/src, name/<basename>.cr, a glob. The
+# requiring file's directory is no root (q9.iyi beside the entry prints N and is never read), and a root written `.` is one (dot.iyi).
+# compile_header_names: `import a/b::{x}` and `import a/b::*` name the module `A::B` the path spells (SPEC.md R-1); a file
+# that declares another module, or none, is refused with the sentence that says which. compile_private_file: a private
+# top-level name is its file's own. compile_enum_import: `enum Base::Missing::Extra` under an imported `Base`.
+# compile_finished_require: a require a `macro finished` hook writes loads nothing for a file the program has loaded.
+RP_DIR="$REPO/bench/fixtures/compile_require_path"
+RP_PATH="$REPO_NATIVE/bench/fixtures/compile_require_path/lib${path_separator}$REPO_NATIVE/bench/fixtures/compile_require_path/lib2${path_separator}$REPO_NATIVE/src"
+RP_DOT_PATH="lib${path_separator}.${path_separator}$REPO_NATIVE/src"
+HN_DIR="$REPO/bench/fixtures/compile_header_names"
+HN_PATH="$REPO_NATIVE/bench/fixtures/compile_header_names/lib${path_separator}$REPO_NATIVE/src"
+PF_DIR="$REPO/bench/fixtures/compile_private_file"
+EI_DIR="$REPO/bench/fixtures/compile_enum_import"
+FR_DIR="$REPO/bench/fixtures/compile_finished_require"
+# prelude_shipped / prelude_port TAG CWD ENTRY: the shipped build with its default prelude and the pure compiler's with --prelude,
+# as header_guard is built; 0 when both build and the programs print the same.
+prelude_shipped() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/cr_$tag$EXE"
+  (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
+  [ "$rc" -eq 0 ]
+}
+prelude_port() {
+  local tag=$1 cwd=$2 entry=$3 run_rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || {
+    printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_$tag$EXE" > "$WORK/out_iyi_$tag.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_$tag.txt" "$WORK/out_cr_$tag.txt" && return 0
+  printf '%s\n' "$tag printed $(cat "$WORK/out_iyi_$tag.txt") (rc=$run_rc), the shipped build $(cat "$WORK/out_cr_$tag.txt")" > "$WORK/why"
+  return 1
+}
+# refusal_shipped / refusal_port TAG CWD ENTRY [prelude]: both compilers refuse the entry, built from CWD; the shipped one's
+# first Error line is in $WORK/msg_cr_TAG. refusal_port is 0 when the pure compiler refuses it (exit 1, no executable) with
+# the same message.
+refusal_shipped() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/cr_$tag$EXE"
+  if [ "${4:-}" = prelude ]; then
+    (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc=$?
+  else
+    (cd "$cwd" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc=$?
+  fi
+  hosted_message "$WORK/cr_$tag.log" > "$WORK/msg_cr_$tag.txt"
+  [ "$rc" -ne 0 ] && [ -s "$WORK/msg_cr_$tag.txt" ]
+}
+refusal_port() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  if [ "${4:-}" = prelude ]; then
+    (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || rc=$?
+  else
+    (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET") > "$WORK/iyi_$tag.log" 2>&1 || rc=$?
+  fi
+  if [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_$tag$EXE" ] && [ "$(port_message "$WORK/iyi_$tag.log")" = "$(cat "$WORK/msg_cr_$tag.txt")" ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 0 ]; then
+    printf '%s\n' "$tag is built, the shipped compiler refuses it: $(cat "$WORK/msg_cr_$tag.txt")" > "$WORK/why"
+  else
+    printf '%s\n' "$tag is refused with another message: $(port_message "$WORK/iyi_$tag.log") (the shipped compiler: $(cat "$WORK/msg_cr_$tag.txt"))" > "$WORK/why"
+  fi
+  return 1
+}
+req_path_port() {
+  init_rank_port req_path "$RP_DIR" main.iyi "$RP_PATH" && init_rank_port req_dot "$RP_DIR" dot.iyi "$RP_DOT_PATH"
+}
+# refusal_both TAG CWD ENTRY: the pure compiler refuses what the shipped compiler refused (refusal_shipped), in words of its own.
+refusal_both() {
+  local tag=$1 cwd=$2 entry=$3 rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  (cd "$cwd" && IYI_PATH="$HN_PATH" "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET") > "$WORK/iyi_$tag.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_$tag$EXE" ] && return 0
+  printf '%s\n' "$tag is built (rc=$rc), the shipped compiler refuses it: $(cat "$WORK/msg_cr_$tag.txt")" > "$WORK/why"
+  return 1
+}
+header_names_port() {
+  init_rank_port names_ok "$HN_DIR" ok.iyi "$HN_PATH" && refusal_port names_wrong "$HN_DIR" wrong.iyi \
+    && refusal_port names_wrong_glob "$HN_DIR" wrong_glob.iyi && refusal_port names_none "$HN_DIR" none.iyi \
+    && refusal_both names_other "$HN_DIR" other.iyi
+}
+private_file_port() {
+  prelude_port private_ok "$PF_DIR" ok.iyi && prelude_port private_under "$PF_DIR" under_ok.iyi && refusal_port private_class "$PF_DIR" class_refused.iyi prelude \
+    && refusal_port private_const "$PF_DIR" const_refused.iyi prelude && refusal_port private_require "$PF_DIR" require_refused.iyi prelude
+}
+enum_import_port() {
+  prelude_port enum_import "$EI_DIR" main.iyi
+}
+# The pure compiler refuses what a hook would load for the first time, by name: hosted loads the file where the hook runs.
+finished_first_port() {
+  local rc=0
+  rm -f "$WORK/iyi_finished_first$EXE"
+  (cd "$FR_DIR" && "$COMPILE" first_refused.iyi -o "$WORK_NATIVE/iyi_finished_first$EXE" --target "$PORT_TARGET") > "$WORK/iyi_finished_first.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_finished_first$EXE" ] && grep -Eq "^(iyi-compile-native: [a-z]+: |Error: )can't load .*x\.iyi where hosted loads it: the .macro finished. hook" "$WORK/iyi_finished_first.log" && return 0
+  printf '%s\n' "first_refused is not refused by name: rc=$rc $(port_message "$WORK/iyi_finished_first.log")" > "$WORK/why"
+  return 1
+}
+finished_port() {
+  init_rank_port finished_loaded "$FR_DIR" loaded.iyi && init_rank_port finished_late "$FR_DIR" loaded_late.iyi \
+    && init_rank_port finished_dir "$FR_DIR" other_dir.iyi && finished_first_port
+}
+if init_rank_shipped req_path "$RP_DIR" main.iyi "$RP_PATH" && init_rank_shipped req_dot "$RP_DIR" dot.iyi "$RP_DOT_PATH" \
+   && [ "$(cat "$WORK/out_cr_req_path.txt")" = Q867abcdE ] && [ "$(cat "$WORK/out_cr_req_dot.txt")" = QTE ] \
+   && req_path_port; then
+  echo "  compile_require_path: identical stdout ($(cat "$WORK/out_cr_req_path.txt"), $(cat "$WORK/out_cr_req_dot.txt")) from names on IYI_PATH"
+else
+  echo "  FAIL: a require found on IYI_PATH diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_req_path.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if init_rank_shipped names_ok "$HN_DIR" ok.iyi "$HN_PATH" && [ "$(cat "$WORK/out_cr_names_ok.txt")" = znyZE ] \
+   && refusal_shipped names_wrong "$HN_DIR" wrong.iyi && refusal_shipped names_wrong_glob "$HN_DIR" wrong_glob.iyi \
+   && refusal_shipped names_none "$HN_DIR" none.iyi && IYI_PATH="$HN_PATH" refusal_shipped names_other "$HN_DIR" other.iyi \
+   && grep -q "declares .module pkg/z" "$WORK/msg_cr_names_wrong.txt" && grep -q "has no .module lib/n. header" "$WORK/msg_cr_names_none.txt" \
+   && header_names_port; then
+  echo "  compile_header_names: identical stdout ($(cat "$WORK/out_cr_names_ok.txt")), the same three refusals, and a fourth refused by both (the names of a type another file declares)"
+else
+  echo "  FAIL: the names of an import diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_names_ok.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped private_ok "$PF_DIR" ok.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_private_ok.txt")" = "$(printf '9\n2\n3')" ] \
+   && prelude_shipped private_under "$PF_DIR" under_ok.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_private_under.txt")" = 4 ] \
+   && refusal_shipped private_class "$PF_DIR" class_refused.iyi prelude && refusal_shipped private_const "$PF_DIR" const_refused.iyi prelude \
+   && refusal_shipped private_require "$PF_DIR" require_refused.iyi prelude \
+   && [ "$(cat "$WORK/msg_cr_private_class.txt")" = "undefined constant OP" ] && [ "$(cat "$WORK/msg_cr_private_const.txt")" = "undefined constant OQ" ] \
+   && private_file_port; then
+  echo "  compile_private_file: identical stdout (own private name, a name declared under another file's) and the same three refusals (undefined constant OP, OQ, OP)"
+else
+  echo "  FAIL: a private name of another file diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped enum_import "$EI_DIR" main.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_enum_import.txt")" = "$(printf '66\n1\ntrue\nApp::Base::Base::Slot::Deep::Extra')" ] \
+   && enum_import_port; then
+  echo "  compile_enum_import: identical stdout ($(tr -d '\r' < "$WORK/out_cr_enum_import.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an enum under an imported type diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_enum_import.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if init_rank_shipped finished_loaded "$FR_DIR" loaded.iyi && init_rank_shipped finished_late "$FR_DIR" loaded_late.iyi \
+   && init_rank_shipped finished_dir "$FR_DIR" other_dir.iyi \
+   && [ "$(cat "$WORK/out_cr_finished_loaded.txt")" = XE ] && [ "$(cat "$WORK/out_cr_finished_late.txt")" = XE ] \
+   && [ "$(cat "$WORK/out_cr_finished_dir.txt")" = SWE ] \
+   && init_rank_shipped finished_first "$FR_DIR" first_refused.iyi && [ "$(cat "$WORK/out_cr_finished_first.txt")" = EX ] \
+   && finished_port; then
+  echo "  compile_finished_require: identical stdout ($(cat "$WORK/out_cr_finished_loaded.txt"), $(cat "$WORK/out_cr_finished_late.txt"), $(cat "$WORK/out_cr_finished_dir.txt")); the file a hook would load first is refused by name (hosted prints $(cat "$WORK/out_cr_finished_first.txt"))"
+else
+  echo "  FAIL: a require a macro finished hook writes diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+
+echo
 echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
 floor_matched=0
 for fixture in "${FIXTURES[@]}"; do
@@ -2085,6 +2248,108 @@ mutate_compiler_source "a file that declares, first required in a module header'
   '            if code.none? { |node| !node.is_a?(Require) } && Loader.declares?(dep)' \
   '            if false' \
   -- check_require_header_first_refused
+
+# Section 2h: each check rebuilds the mutated compiler and runs the section's own comparison with the shipped compiler's
+# results; a divergence is what the mutation makes (the reason is the check's own).
+check_port_fn() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/why"
+  "$@" && return 0
+  [ -s "$WORK/why" ] || set_why "the section's comparison fails"
+  return 1
+}
+# A require of a name that does not start with a dot is read on IYI_PATH alone: its file is not the one beside the requiring
+# file (q9.iyi, which prints N), the first root answers, a shard's name/src/ form and a glob are found.
+mutate_compiler_source "a require of a plain name reads the requiring file's directory first" \
+  "$LOADER_SRC" \
+  '      return find_on_path(mod_path) unless relative' \
+  '      return find_on_path(mod_path) if false' \
+  -- check_port_fn req_path_port
+mutate_compiler_source "the last search root answers a require" \
+  "$LOADER_SRC" \
+  '    roots = @written_entries' \
+  '    roots = @written_entries.reversed' \
+  -- check_port_fn req_path_port
+mutate_compiler_source "a require of a plain name ending in /* is no glob" \
+  "$LOADER_SRC" \
+  '    glob = mod_path.ends_with?("/*") || mod_path.ends_with?("/**")' \
+  '    glob = mod_path.starts_with?(".") && (mod_path.ends_with?("/*") || mod_path.ends_with?("/**"))' \
+  -- check_port_fn req_path_port
+mutate_compiler_source "a require does not look for a shard's name/src form" \
+  "$LOADER_SRC" \
+  '      candidates << "#{src}/#{path_stem}.cr"' \
+  '      candidates << "#{src}/#{path_stem}.crx"' \
+  -- check_port_fn req_path_port
+# The names half of an import (`import a/b::{x}`, `::*`) reads the module `A::B` its path spells, and a file that does not
+# declare it is refused with the sentence for what it has: another header, or none.
+mutate_compiler_source "an import's names are read from the module of the file, not the type its path spells" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    found = @program.lookup_type_path?(Path.new(segments, true), @current_type)' \
+  '    found = @program.loaded_units[normalize_path(file)]? || @program.lookup_type_path?(Path.new(segments, true), @current_type)' \
+  -- check_port_fn header_names_port
+mutate_compiler_source "a file with another header is told it has none" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if header && header != written' \
+  '    if false' \
+  -- check_port_fn header_names_port
+mutate_compiler_source "the module an import spells is looked up without camelcase" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }' \
+  '    segments = written.split("/")' \
+  -- check_port_fn header_names_port
+# A private top-level name is its file's own: another file's is no name, and the file's own is found.
+mutate_compiler_source "a private top-level name of another file is found" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false unless candidate.private? && candidate.namespace.is_a?(SemanticProgram)' \
+  '    return false' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "a private top-level name is hidden from its own file" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false if places.any? { |place| place.macro_expansion || TopLevelVisitor.expanded_source(place.filename) == written_in }' \
+  '    return false if false' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "a file that declares inside a private type of another file gets no name for it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    !declares_inside?(candidate, written_in, 0)' \
+  '    true' \
+  -- check_port_fn private_file_port
+# An enum under a path through an imported type (`enum Base::Slot::Extra`): its wrapper stands where the enum is written,
+# and the lookup that meets the wrapper again reads names as that file does.
+mutate_compiler_source "the wrapper of an enum has no place" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      cdef.location = ed.location' \
+  '      cdef.location = nil' \
+  -- check_port_fn enum_import_port
+mutate_compiler_source "a definition met again is looked up without its file's imports" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    enter_file_scope(node) if node.location' \
+  '    enter_file_scope(node) if false' \
+  -- check_port_fn enum_import_port
+# A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
+# directory it is refused; the file it would load first is refused by name.
+mutate_compiler_source "a require a finished hook writes reaches the lowering" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '        next if top.is_a?(Require)' \
+  '        next if false' \
+  -- check_port_fn finished_port
+mutate_compiler_source "the requires of a finished hook are not recorded" \
+  "$LOADER_SRC" \
+  '          info.finished[entry.path] = named' \
+  '          info.finished["!!#{entry.path}"] = named' \
+  -- check_port_fn finished_port
+mutate_compiler_source "a finished hook's require is read from the working directory" \
+  "$LOADER_SRC" \
+  'entry.base_dir || Loader.dirname(hook_file), @header_root' \
+  'entry.base_dir || ".", @header_root' \
+  -- check_port_fn finished_port
+mutate_compiler_source "a file a finished hook would load first is not refused by name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if row && (first = row["!#{name}"]?)' \
+  '    if false && row && (first = row["!#{name}"]?)' \
+  -- check_port_fn finished_port
 
 # The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the
 # declarations pass loads the imports where they are written and the later def replaces the earlier. Keeping the

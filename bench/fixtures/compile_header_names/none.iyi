@@ -1,0 +1,8 @@
+# lib/n.iyi declares no module at all.
+import lib/n::{nf}
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(nf)

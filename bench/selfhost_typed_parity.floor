@@ -91,7 +91,7 @@ src/compiler/llvm/module.iyi 45
 src/compiler/llvm/pass_manager.iyi 27
 src/compiler/llvm/target.iyi 58
 src/compiler/llvm/values.iyi 109
-src/compiler/loader.iyi 120
+src/compiler/loader.iyi 127
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 50
@@ -243,7 +243,7 @@ src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 295
 # t17 batch: 1244 of 1296 nodes with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one node, matched) = 1243 of 1295, measured
-src/compiler/semantic/top_level.iyi 1246
+src/compiler/semantic/top_level.iyi 1252
 src/compiler/semantic/type_node_host.iyi 28
 # file shrank: the file holds 48 nodes and every one matches; this row was 49 while the file held more
 src/compiler/semantic/type_nodes.iyi 48

@@ -696,6 +696,8 @@ pub class Compiler
       tops = [] of ASTNode
       Compiler.unit_tops(finished_scope_node(finished.scope, finished.node), tops)
       tops.each do |top|
+        # A require a hook writes loads nothing: the pass refused the ones that would (visit_finished_require).
+        next if top.is_a?(Require)
         Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
       end
       runtime.each { |node| top_level << node }
@@ -1002,6 +1004,9 @@ pub class Compiler
       ed = node.as(EnumDef)
       enum_name = ed.name.to_s
       cdef = ClassDef.new(Path.new(enum_name), nil, nil, nil, true)
+      # The wrapper stands where the enum is written, so the lookups that meet it again read names as the enum's file
+      # does (`enum Base::Slot::Extra` for an imported `Base`).
+      cdef.location = ed.location
       body_nodes = [] of ASTNode
       val = 0
       ed.members.each do |m|

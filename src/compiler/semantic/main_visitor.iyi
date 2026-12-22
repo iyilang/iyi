@@ -3496,11 +3496,11 @@ pub class MainVisitor < TypeNodeHost
         collect_initializers(expanded, owner, ivars, owners, cvars)
       end
     elsif node.is_a?(ClassDef)
-      t = declared_scope(node.as(ClassDef).name, owner)
+      t = declared_scope_in_file(node, node.as(ClassDef).name, owner)
       raise("the class #{node.as(ClassDef).name} names no declared type where its initializers are collected") if t.nil?
       collect_initializers(node.as(ClassDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(ModuleDef)
-      t = declared_scope(node.as(ModuleDef).name, owner)
+      t = declared_scope_in_file(node, node.as(ModuleDef).name, owner)
       raise("the module #{node.as(ModuleDef).name} names no declared type where its initializers are collected") if t.nil?
       collect_initializers(node.as(ModuleDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(Assign)
@@ -6155,6 +6155,21 @@ pub class MainVisitor < TypeNodeHost
     @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)
   end
 
+  # The type of a definition met again before the main pass, looked up as the file that wrote it sees names: the wrapper of an
+  # enum under a path (`enum Base::Slot::Extra`) names no node the declarations pass recorded, and its first name may be one
+  # the file imported.
+  def declared_scope_in_file(node : ASTNode, name : Path, owner : ModuleType) : ModuleType?
+    found = @program.declared_scopes[name]?
+    return found if found
+    saved_imports = @program.current_imports
+    saved_import_defs = @program.current_import_defs
+    enter_file_scope(node) if node.location
+    found = @program.declared_type_of?(name, owner)
+    @program.current_imports = saved_imports
+    @program.current_import_defs = saved_import_defs
+    found
+  end
+
   # Hosted iyi_check_initialize_exit: `new` answers the object whatever its `initialize` returns, so a `!` there drops the
   # error, and a `return` before every variable is assigned builds the object with fields uninitialized.
   def check_initialize_return(node : Return) : Nil
@@ -6190,7 +6205,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ClassDef) : Bool
-    t = declared_scope(node.name, @current_type)
+    t = declared_scope_in_file(node, node.name, @current_type)
     return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?
     # Unit assembly uses ClassDef wrappers for module headers. Hosted
     # semantic_visitor.cr:1811-1828 visits either resolved module body.
@@ -6212,7 +6227,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ModuleDef) : Bool
-    t = declared_scope(node.name, @current_type)
+    t = declared_scope_in_file(node, node.name, @current_type)
     return refuse(node, "the module #{node.name} names no declared type where it is typed") if t.nil?
     if t && t.is_a?(ModuleType)
       old_type = @current_type

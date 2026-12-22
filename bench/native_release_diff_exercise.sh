@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -114,7 +114,7 @@ mutation() {
   shift 5
   # The selector and peephole mutants are x86_64's: an arm64 host proves its own in native_isel_fold_exercise.
   case "$file" in
-    */amd64/*)
+    */amd64/*|*/native/frame.iyi)
       if [ "$HOST_ARCH" != x86_64 ]; then
         host_limited "mutation $label: the amd64 selector is not this host's"
         return 0
@@ -155,6 +155,20 @@ mutation 'regalloc: a copy between two spilled values of different slots is drop
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias
+
+FRAME=src/compiler/native/frame.iyi
+# Shrink-wrapping: a callee-saved register is saved in the block that dominates every write of it, once, and restored
+# only on the returns that block dominates. Every mutant of a rule makes a callee or a caller lose a register.
+mutation 'frame: a save is placed in a loop, so it runs again over a register the function has written' "$FRAME" \
+  '      ok = !on_a_cycle?(succs, where) # shrink-wrap-once' '      ok = true # shrink-wrap-once' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a save is placed where a return can be reached without it' "$FRAME" \
+  '          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns' '          nil # shrink-wrap-returns' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a return that the save does not dominate restores the register' "$FRAME" \
+  '        if wrap[i] == 0 || dominates?(idom, wrap[i], index)' '        if true' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: the save is placed in the last block that writes the register, not in their common dominator' "$FRAME" \
+  $'        where = x\n      end\n    end\n    steps = 0' $'        where = k\n      end\n    end\n    steps = 0' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a wrapped save is never written' "$FRAME" \
+  '    block.insts = saves + block.insts unless saves.empty?' '    nil' default,release shrink_wrap caller_save gc_loop
 
 echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"
 if [ "$failures" -eq 0 ]; then

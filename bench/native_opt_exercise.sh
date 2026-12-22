@@ -1464,6 +1464,21 @@ prove_mutation 'CSE-leaves: a store of a field leaves the fields as they were' s
   '    store_class(inst) == (channel == 1 ? 1 : 2)' \
   -- mutation_check CSE-leaves cse array_classes || fail 'CSE-leaves was not caught'
 mutation_result CSE-leaves
+prove_mutation 'LH1: a load of an array field leaves a loop whose header never touches the array' src/compiler/ir/opt/licm.iyi \
+  '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' \
+  -- mutation_check LH1 licm array_field_stays || fail 'LH1 was not caught'
+mutation_result LH1
+prove_mutation 'LH2: a call in the loop does not stop a field load leaving it' src/compiler/ir/opt/licm.iyi \
+  '    blocked = cls == 1 ? 3 : (cls == 2 ? 5 : 7) # a load of a class is changed by a write to it or to anything' \
+  '    blocked = cls == 1 ? 2 : (cls == 2 ? 4 : 6) # a load of a class is changed by a write to it or to anything' \
+  -- mutation_check LH2 licm array_field_stays || fail 'LH2 was not caught'
+mutation_result LH2
+prove_mutation 'LH3: a store of an array field does not stop a field load leaving the loop' src/compiler/ir/opt/licm.iyi \
+  '    return 2 if cls == 1' \
+  '    return 4 if cls == 1' \
+  -- mutation_check LH3 licm array_field_stays || fail 'LH3 was not caught'
+mutation_result LH3
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

@@ -1,0 +1,70 @@
+; iyi-ir 1
+source_filename = "array_field_stays"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%"Array(Int32)" = type { i32, i32, ptr }
+declare void @opaque()
+define internal i32 @field_written_in_loop(ptr %a, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  %more = icmp slt i32 %i, %size
+  br i1 %more, label %body, label %done
+body:
+  %shrunk = sub i32 %size, 1
+  store i32 %shrunk, ptr %size_ptr, align 4
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %i
+}
+define internal i32 @call_in_loop(ptr %a, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  %more = icmp slt i32 %i, %size
+  br i1 %more, label %body, label %done
+body:
+  call void () @opaque()
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %i
+}
+define internal i32 @untouched_in_header(ptr %a, ptr %b, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %b, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  %next = add i32 %i, %size
+  br label %head
+done:
+  ret i32 %i
+}
+define internal i32 @unclassed_store(ptr %a, ptr %raw, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  %more = icmp slt i32 %i, %size
+  br i1 %more, label %body, label %done
+body:
+  store i32 %i, ptr %raw, align 4
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %i
+}

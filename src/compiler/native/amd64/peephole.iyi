@@ -1,0 +1,311 @@
+module compiler/native/amd64/peephole
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
+import std/env::{ENV}
+import compiler/native/amd64/opcodes::{XOp, amd64_op}
+import compiler/native/regalloc_linear::{block_successors}
+
+# Copies the allocator left in the code, after it has run: a register that holds a copy of another is read through the
+# original where an operand may name any register, and a copy or a constant nothing reads again is dropped.
+#
+# Registers are the physical ones (compiler/native/amd64/regs: a general register is its number, an xmm register 32
+# plus its number), held as the bits of a word. Only moves between two registers of one file are followed, and only
+# the operands the selector left free: an operand of a fixed register (a divisor's rax, a shift's cl, a call's
+# arguments) is not one of the whitelist below, and a tied operand, whose register is also an output, is not either.
+# Nothing is assumed across a call, an inline asm or a block's end: the call and the asm clobber what they name, and a
+# block begins knowing no copy.
+#
+# A value is dead when no later instruction reads its register before another writes it, in this block or along any
+# path out of it. A call, a return and an indirect jump are taken to read every register, which is more than they do
+# and keeps the argument and result registers they name only in the target's convention alive.
+
+# The use operands of an instruction that may be read through another register, as a mask of their positions.
+def free_use_mask(op : XOp) : Int32
+  case op
+  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::Load, XOp::CmpImm,
+       XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::StoreFrame, XOp::StoreOutgoing
+    1
+  when XOp::LeaIdx, XOp::LoadIdx, XOp::Store, XOp::Cmp, XOp::Test, XOp::Ucomi
+    3
+  when XOp::StoreIdx
+    7
+  when XOp::Add, XOp::Sub, XOp::And, XOp::Or, XOp::Xor, XOp::Imul, XOp::Cmov, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv
+    2
+  else
+    0
+  end
+end
+
+# Whether the instruction does nothing but write its outputs: dropped when they are dead.
+def pure_write?(op : XOp, inst : MInst) : Bool
+  return false unless inst.asm.nil? && !inst.call && !inst.terminator
+  case op
+  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
+    true
+  else
+    false
+  end
+end
+
+def all_registers : UInt64
+  18446744073709551615_u64
+end
+
+def bit_of(reg : Int32) : UInt64
+  reg >= 0 && reg < 64 ? (1_u64 << reg) : 0_u64
+end
+
+# Registers the instruction reads, and those it writes; an instruction that reads whatever it likes reads them all.
+def reads_of(inst : MInst, op : XOp) : UInt64
+  return all_registers if inst.call || !inst.asm.nil? || op == XOp::Ret || op == XOp::JmpInd || op == XOp::JmpTable || op == XOp::CallInd || op == XOp::CatchRet || op == XOp::CleanupRet
+  mask = 0_u64
+  inst.uses.each do |use|
+    mask = mask | bit_of(use.reg) if use.kind == OperandKind::Physical
+  end
+  mask
+end
+
+def writes_of(inst : MInst) : UInt64
+  mask = 0_u64
+  inst.defs.each do |d|
+    mask = mask | bit_of(d.reg) if d.kind == OperandKind::Physical
+  end
+  inst.clobbers.each { |r| mask = mask | bit_of(r) }
+  mask
+end
+
+# Whether this function's registers may be followed: no exception funclets, no naked body, no operand that is not
+# a register or a frame slot.
+def followable?(fn : MFunction) : Bool
+  return false if fn.naked || !fn.eh.nil?
+  fn.blocks.each do |block|
+    return false if block.funclet >= 0
+  end
+  true
+end
+
+# Each block's live-in registers, by the usual backward fixed point.
+def live_in_rows(fn : MFunction, succs : Array(Array(Int32))) : Array(UInt64)
+  rows = [] of UInt64
+  fn.blocks.each { |_| rows << 0_u64 }
+  changed = true
+  while changed
+    changed = false
+    b = fn.blocks.size - 1
+    while b >= 0
+      live = 0_u64
+      succs[b].each { |s| live = live | rows[s] }
+      insts = fn.blocks[b].insts
+      k = insts.size - 1
+      while k >= 0
+        inst = insts[k]
+        op = amd64_op(inst.opcode)
+        live = (live & ~writes_of(inst)) | reads_of(inst, op)
+        k = k - 1
+      end
+      if live != rows[b]
+        rows[b] = live
+        changed = true
+      end
+      b = b - 1
+    end
+  end
+  rows
+end
+
+# The register a copy of `reg` goes by: itself when it is not known to be a copy.
+def forget(copy_of : Array(Int32), reg : Int32) : Nil
+  return if reg < 0 || reg >= 64
+  copy_of[reg] = -1
+  k = 0
+  while k < 64
+    copy_of[k] = -1 if copy_of[k] == reg
+    k = k + 1
+  end
+  nil
+end
+
+# IYI_NATIVE_PEEPHOLE=0 leaves the allocator's copies where they are, to compare against.
+def peephole_enabled? : Bool
+  choice = ENV["IYI_NATIVE_PEEPHOLE"]?
+  return true if choice.nil?
+  name = choice.as(String)
+  return true if name == "1"
+  return false if name == "0"
+  raise "IYI_NATIVE_PEEPHOLE is #{name}; the choices are 0 and 1"
+end
+
+pub def peephole_function(fn : MFunction) : Int32
+  return 0 unless peephole_enabled? && followable?(fn)
+  removed = 0
+  # Pass 1, per block: read copies through their originals.
+  fn.blocks.each do |block|
+    copy_of = Array(Int32).new(64, -1)
+    block.insts.each do |inst|
+      op = amd64_op(inst.opcode)
+      unless inst.asm.nil?
+        k = 0
+        while k < 64
+          copy_of[k] = -1
+          k = k + 1
+        end
+        next
+      end
+      mask = free_use_mask(op)
+      if mask != 0
+        k = 0
+        while k < inst.uses.size
+          use = inst.uses[k]
+          if (mask & (1 << k)) != 0 && use.kind == OperandKind::Physical && use.reg >= 0 && use.reg < 64 && copy_of[use.reg] >= 0
+            # An output may name the register an input is read from: an instruction reads before it writes. The
+            # whitelisted positions are never the tied one.
+            inst.uses[k] = Operand.new(OperandKind::Physical, copy_of[use.reg])
+          end
+          k = k + 1
+        end
+      end
+      inst.defs.each { |d| forget(copy_of, d.reg) if d.kind == OperandKind::Physical }
+      inst.clobbers.each { |r| forget(copy_of, r) }
+      if (op == XOp::Mov || op == XOp::MovF) && inst.defs.size == 1 && inst.uses.size == 1 && inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical
+        d = inst.defs[0].reg
+        s = inst.uses[0].reg
+        if d != s && d >= 0 && d < 64 && s >= 0 && s < 64 && d != 4 && d != 5 && s != 4 && s != 5 && (d >= 32) == (s >= 32)
+          copy_of[d] = s
+        end
+      end
+    end
+  end
+  # Pass 2: drop what no instruction reads.
+  succs = [] of Array(Int32)
+  b = 0
+  while b < fn.blocks.size
+    succs << block_successors(fn, b)
+    b = b + 1
+  end
+  rows = live_in_rows(fn, succs)
+  b = 0
+  while b < fn.blocks.size
+    live = 0_u64
+    succs[b].each { |s| live = live | rows[s] }
+    insts = fn.blocks[b].insts
+    keep = [] of Bool
+    insts.each { |_| keep << true }
+    k = insts.size - 1
+    while k >= 0
+      inst = insts[k]
+      op = amd64_op(inst.opcode)
+      writes = writes_of(inst)
+      if pure_write?(op, inst) && writes != 0_u64 && (writes & live) == 0_u64
+        keep[k] = false
+        removed = removed + 1
+      else
+        live = (live & ~writes) | reads_of(inst, op)
+      end
+      k = k - 1
+    end
+    if keep.any? { |k| !k }
+      kept = [] of MInst
+      k = 0
+      while k < insts.size
+        kept << insts[k] if keep[k]
+        k = k + 1
+      end
+      fn.blocks[b].insts = kept
+    end
+    removed = removed + fold_result_moves(fn.blocks[b], succs[b], rows)
+    removed = removed + drop_flag_tests(fn.blocks[b])
+    b = b + 1
+  end
+  removed
+end
+
+# `and`, `or` and `xor` set the flags a test of their result sets (the zero, sign and parity flags of the result, the
+# carry and overflow flags clear), so a test of the register one has just written, at the same width, is dropped.
+def drop_flag_tests(block : MBlock) : Int32
+  insts = block.insts
+  return 0 if insts.size < 2
+  gone = Array(Bool).new(insts.size, false)
+  removed = 0
+  k = 1
+  while k < insts.size
+    test = insts[k]
+    producer = insts[k - 1]
+    if amd64_op(test.opcode) == XOp::Test && test.asm.nil? && test.uses.size == 2 && test.uses[0].kind == OperandKind::Physical && test.uses[1].kind == OperandKind::Physical && test.uses[0].reg == test.uses[1].reg
+      pop = amd64_op(producer.opcode)
+      logical = pop == XOp::And || pop == XOp::AndImm || pop == XOp::Or || pop == XOp::OrImm || pop == XOp::Xor || pop == XOp::XorImm
+      if logical && producer.asm.nil? && producer.defs.size == 1 && producer.defs[0].kind == OperandKind::Physical && producer.defs[0].reg == test.uses[0].reg && (producer.size == 32) == (test.size == 32)
+        gone[k] = true
+        removed = removed + 1
+      end
+    end
+    k = k + 1
+  end
+  if removed > 0
+    kept = [] of MInst
+    k = 0
+    while k < insts.size
+      kept << insts[k] unless gone[k]
+      k = k + 1
+    end
+    block.insts = kept
+  end
+  removed
+end
+
+# Whether an instruction writes its one output without reading it: its output may be renamed.
+def renamable_output?(op : XOp, inst : MInst) : Bool
+  return false unless inst.asm.nil? && !inst.call && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical
+  case op
+  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt
+    true
+  else
+    false
+  end
+end
+
+# `op a <- x` then `mov b <- a`, where a is read nowhere after the move: the op writes b.
+def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  return 0 if insts.size < 2
+  # What is live after each instruction, for the move that follows.
+  live_after = Array(UInt64).new(insts.size, 0_u64)
+  live = 0_u64
+  succs.each { |s| live = live | rows[s] }
+  k = insts.size - 1
+  while k >= 0
+    live_after[k] = live
+    inst = insts[k]
+    live = (live & ~writes_of(inst)) | reads_of(inst, amd64_op(inst.opcode))
+    k = k - 1
+  end
+  removed = 0
+  gone = Array(Bool).new(insts.size, false)
+  k = 0
+  while k + 1 < insts.size
+    producer = insts[k]
+    move = insts[k + 1]
+    pop = amd64_op(producer.opcode)
+    if renamable_output?(pop, producer) && (amd64_op(move.opcode) == XOp::Mov || amd64_op(move.opcode) == XOp::MovF) && move.defs.size == 1 && move.uses.size == 1 && move.defs[0].kind == OperandKind::Physical && move.uses[0].kind == OperandKind::Physical
+      a = producer.defs[0].reg
+      b = move.defs[0].reg
+      if move.uses[0].reg == a && a != b && b != 4 && b != 5 && a != 4 && a != 5 && (a >= 32) == (b >= 32) && (live_after[k + 1] & bit_of(a)) == 0_u64
+        producer.defs[0] = Operand.new(OperandKind::Physical, b)
+        gone[k + 1] = true
+        removed = removed + 1
+        k = k + 2
+        next
+      end
+    end
+    k = k + 1
+  end
+  if removed > 0
+    kept = [] of MInst
+    k = 0
+    while k < insts.size
+      kept << insts[k] unless gone[k]
+      k = k + 1
+    end
+    block.insts = kept
+  end
+  removed
+end

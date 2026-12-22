@@ -165,21 +165,25 @@ pub class CommandExecutor
   end
 
   def self.build(opts : CompilerOptions, config_path : String? = nil) : Int32
-    output = opts.output_filename.as(String)
-    inputs = BuildInputs.new(output, Dir.tempdir)
-    BuildInputs.current = inputs
     if reason = unsupported(opts)
-      BuildInputs.current = nil
       return fail(reason)
     end
+    output = opts.output_filename.as(String)
+    inputs = BuildInputs.new(output, Dir.tempdir)
     unless opts.force
       if inputs.up_to_date?
-        BuildInputs.current = nil
         puts "#{output} is up to date"
         return 0
       end
     end
     inputs.forget
+    BuildInputs.current = inputs
+    # Eligibility probes run before the recorder is installed. Record them
+    # again so creating a workspace changes the next build's verdict.
+    if reason = unsupported(opts)
+      BuildInputs.current = nil
+      return fail(reason)
+    end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
     inputs.record(output) if result == 0

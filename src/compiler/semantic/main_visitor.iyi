@@ -2924,6 +2924,9 @@ pub class MainVisitor < TypeNodeHost
         a_macro = @program.lookup_call_macro?(node)
       elsif lookup_type.is_a?(ModuleType)
         a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node)
+      elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)
+        # A generic's macros are written on the generic type, which its instance's defs are typed under.
+        a_macro = lookup_type.as(GenericInstanceType).generic_type.as(ModuleType).lookup_call_macro?(node)
       end
       # Hosted in_macro_target (call.cr:1216-1219) asks a with ... yield's scope first; a macro it answers that the
       # scope of the call does not is not expanded here yet.
@@ -2996,6 +2999,7 @@ pub class MainVisitor < TypeNodeHost
       return true
     end
     node.expanded = expanded_ast
+    InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?
     expanded_ast.accept(self)
     if et = child_type(expanded_ast)
       set_type(node, et)
@@ -3650,6 +3654,19 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether the guess pass typed the variable in the type or in a module it includes (uninferable_ivar?'s walk): an
+  # assignment hosted's guess pass did not read, in code a macro expanded in a def, is then no declaration of its own.
+  def guessed_ivar?(type : Type, name : String) : Bool
+    return false if @program.guessed_ivars.empty?
+    own = type.is_a?(GenericInstanceType) ? type.as(GenericInstanceType).generic_type : type
+    return false unless own.is_a?(ModuleType)
+    return true if @program.guessed_ivars.includes?("#{own.full_name} #{name}")
+    ancestor_holders(own.as(ModuleType), [] of ModuleType).each do |ancestor|
+      return true if @program.guessed_ivars.includes?("#{ancestor.full_name} #{name}")
+    end
+    false
+  end
+
   def uninferable_ivar?(type : Type, name : String, seen : Set(UInt64)) : Bool
     return false if seen.includes?(type.object_id)
     seen.add(type.object_id)
@@ -3936,7 +3953,7 @@ pub class MainVisitor < TypeNodeHost
         mod_type = target_type.as(ModuleType)
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
         # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
-        if mod_type.lookup_instance_var?(ivar_node.name).nil? && uninferable_ivar?(mod_type, ivar_node.name)
+        if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name)))
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
@@ -3961,7 +3978,7 @@ pub class MainVisitor < TypeNodeHost
         set_type(node, val_type)
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
-        if gen_type.lookup_instance_var?(ivar_node.name).nil? && uninferable_ivar?(gen_type, ivar_node.name)
+        if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(gen_type, ivar_node.name)))
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
@@ -8033,7 +8050,10 @@ pub class MainVisitor < TypeNodeHost
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
-          unless arg_t.subtype_of?(exp_t) && whole
+          # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
+          # (TypeQueries.virtualizing_metaclass?).
+          virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)
+          unless arg_t.subtype_of?(exp_t) && whole && !virtual_gap
             e_def << di
             e_index << i
             # Hosted reads the restriction with lookup_type? (call_error.cr:967), which resolves an alias: `t : AB2`

@@ -217,7 +217,7 @@ src/compiler/semantic/cover.iyi 17
 src/compiler/semantic/default_arguments.iyi 25
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
-src/compiler/semantic/inline_macros.iyi 79
+src/compiler/semantic/inline_macros.iyi 89
 # merged tree: oracle 169, matched 157 (t16-nilable-ivar alone: oracle 169, matched 158). Record by record the oracle differs by ImportDecl -1,
 # UsingDecl -1 (the merge joined two import lines), Call +1 (matched) and TypeDeclaration +1: t15's `@args_plain : Set(String)`, a bare
 # `@x : T` the oracle types Nil and no head matches (the standing gap of this file, 11 -> 12). No typing the port had was lost.
@@ -237,7 +237,7 @@ src/compiler/semantic/method_lookup.iyi 49
 src/compiler/semantic/new.iyi 34
 src/compiler/semantic/normalizer.iyi 96
 src/compiler/semantic/recursive_struct_checker.iyi 14
-src/compiler/semantic/restrictions.iyi 82
+src/compiler/semantic/restrictions.iyi 84
 src/compiler/semantic/share.iyi 71
 src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 137
@@ -252,7 +252,7 @@ src/compiler/semantic/typed.iyi 198
 src/compiler/semantic/unsafe_check.iyi 80
 src/compiler/stage1.iyi 8
 src/compiler/syntax/ast.iyi 1327
-src/compiler/syntax/lexer.iyi 233
+src/compiler/syntax/lexer.iyi 241
 src/compiler/syntax/parser.iyi 360
 src/compiler/syntax/token.iyi 84
 src/compiler/syntax/transformer.iyi 119
@@ -284,13 +284,13 @@ src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 18
 src/compiler/types/instances.iyi 23
 src/compiler/types/intersect.iyi 33
-src/compiler/types/lookup.iyi 56
+src/compiler/types/lookup.iyi 57
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 23
-src/compiler/types/restrictions.iyi 23
+src/compiler/types/restrictions.iyi 25
 src/compiler/types/to_restriction.iyi 27
-src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 318
+src/compiler/types/type_system.iyi 59
+src/compiler/types/types.iyi 319
 src/compiler/types/unification.iyi 20
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10

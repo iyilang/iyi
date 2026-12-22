@@ -1280,6 +1280,28 @@ pub class TypeQueries
     type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(GenericModuleInstanceMetaclassType) || type.is_a?(UnionMetaclassType)
   end
 
+  # Whether *type* is the metaclass of a generic instance, or of a union, whose instance has a virtual type of its own
+  # (hosted Type#virtual_type is not the instance: a class with subclasses, a generic class with any subclass, an
+  # abstract class). Hosted holds such a metaclass in a type variable as `instance.virtual_type.metaclass`, and
+  # GenericClassInstanceMetaclassType#restrict(Type) knows only `self == other`, so the metaclass restricts to nothing
+  # that names it through a type variable (`[t, 1, t]`, `Pointer(...)#[]=`: "expected X.class, not X.class").
+  def self.virtualizing_metaclass?(type : Type) : Bool
+    if type.is_a?(UnionMetaclassType)
+      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }
+    end
+    if type.is_a?(GenericClassInstanceMetaclassType)
+      instance = type.as(GenericClassInstanceMetaclassType).generic_instance_type
+      return virtual_type(instance).object_id != instance.object_id
+    end
+    false
+  end
+
+  # Whether *type* is such a metaclass, or a union holding one.
+  def self.virtualizing_any?(type : Type) : Bool
+    return true if virtualizing_metaclass?(type)
+    type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| virtualizing_metaclass?(member) }
+  end
+
   # Whether *type* is Class itself: Object's metaclass (program.cr 1551), the one metaclass that is its own
   # metaclass (types.cr 3327). Hosted treats it as its own instance type where an owner is asked for.
   def self.class_itself?(type : Type) : Bool

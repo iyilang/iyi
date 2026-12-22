@@ -3589,6 +3589,9 @@ pub abstract class TypeHook
   # The virtual type of a type, as the hosted `Type#virtual_type` (an explicit instance variable
   # is typed by it: hosted declare_instance_var).
   abstract def virtual_of(type : Type) : Type
+  # The refusal hosted's lookup(Union) gives a member that cannot be stored (type_lookup.cr: `can't use X in unions yet`),
+  # nil when it can be.
+  abstract def union_member_refusal(type : Type) : String?
 end
 
 # Where an impl's method was written: its impl, and the label the hosted pass prints for it.
@@ -4272,6 +4275,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The instance variables (owner full name, space, name) every assignment of which is a call no guess reads in hosted
   # either: hosted refuses them, "can't infer the type of instance variable".
   getter uninferable_ivars : Set(String) = Set(String).new
+  # The instance variables (owner full name, space, name) the guess pass gave a type, written declarations aside: a module
+  # holds these lazily, so an assignment finds none on the module until it is typed.
+  getter guessed_ivars : Set(String) = Set(String).new
   # Each owner's instance variables in the order hosted declares them (written declarations, then guesses), by the owner's full name.
   getter hosted_ivar_order : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # The class variables (owner full name, space, name) an `@[ThreadLocal]` annotation precedes where they are
@@ -6188,6 +6194,10 @@ pub class SemanticProgram < NonGenericModuleType
       u.types.each do |subnode|
         t = lookup_type_node?(subnode, current_type)
         return nil if t.nil?
+        # Hosted lookup(Union) raises for a member that cannot be stored whether or not the lookup is the raising one.
+        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))
+          raise(message)
+        end
         raise("can't use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)
         if hook = @merge_hook
           plain = recursive_alias_now?(t) ? t : remove_alias?(t)

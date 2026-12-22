@@ -130,6 +130,8 @@ FIXTURES=(
   "bench/fixtures/compile_forall_unused.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
   "bench/fixtures/compile_trait_generic_ok.iyi"
+  "bench/fixtures/compile_macro_ivar_declared.iyi"
+  "bench/fixtures/compile_restriction_undefined_soft.iyi"
 )
 
 matched=0
@@ -703,6 +705,25 @@ refusal_parity "a trait with an associated type named bare is no instance variab
 refusal_parity "a trait with an associated type named bare is no union member of an instance variable's type" bench/fixtures/compile_trait_nilable_ivar_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
+# 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
+# it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
+refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
+refusal_parity "an alias of a union holding a generic with no arguments" bench/fixtures/compile_union_generic_alias_refused.iyi --prelude=empty
+refusal_parity "a local declared a union holding Reference" bench/fixtures/compile_union_object_local_refused.iyi --prelude=empty
+refusal_parity "a local declared nilable Value" bench/fixtures/compile_union_object_nilable_refused.iyi --prelude=empty
+refusal_parity "an instance variable declared a union holding Object" bench/fixtures/compile_union_object_ivar_refused.iyi --prelude=empty
+refusal_parity "a return type that is a union holding Object" bench/fixtures/compile_union_object_return_refused.iyi --prelude=empty
+# 8d-b. A StaticArray size past an Int32 in an alias nothing uses: hosted instantiates the type where it is written.
+refusal_parity "an alias of a StaticArray sized past an Int32" bench/fixtures/compile_static_array_alias_big_refused.iyi --prelude=empty
+refusal_parity "an alias of a StaticArray sized by a constant past an Int32" bench/fixtures/compile_static_array_alias_big_const_refused.iyi --prelude=empty
+# 8d-c. A restriction naming a constant nothing defines, or written with typeof, is hosted's error for the call whether or
+# not another overload would take it.
+refusal_parity "a restriction that names an undefined constant, with a fallback overload" bench/fixtures/compile_restriction_undefined_refused.iyi --prelude=empty
+refusal_parity "a restriction written with typeof, with a fallback overload" bench/fixtures/compile_restriction_typeof_refused.iyi --prelude=empty
+# 8e. An instance variable only the code a macro writes into a def assigns: hosted's guess reads the def as written.
+refusal_parity "an instance variable assigned only by a macro call in a def" bench/fixtures/compile_macro_ivar_call_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned only by a macro site in a def" bench/fixtures/compile_macro_ivar_site_refused.iyi --prelude=empty
+refusal_parity "an instance variable assigned only by a generic class's macro" bench/fixtures/compile_macro_ivar_generic_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -1105,6 +1126,33 @@ check_refusal() {
     compile_class_method_ivar_read_refused.iyi)
       expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
       ;;
+    compile_restriction_undefined_refused.iyi)
+      expected="undefined constant Misspelled"
+      ;;
+    compile_restriction_typeof_refused.iyi)
+      expected="can't use typeof in type restrictions"
+      ;;
+    compile_static_array_alias_big_refused.iyi | compile_static_array_alias_big_const_refused.iyi)
+      expected="can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)"
+      ;;
+    compile_union_object_alias_refused.iyi | compile_union_object_ivar_refused.iyi | compile_union_object_return_refused.iyi)
+      expected="can't use Object in unions yet, use a more specific type"
+      ;;
+    compile_union_generic_alias_refused.iyi)
+      expected="can't use Pointer(T) in unions yet, use a more specific type"
+      ;;
+    compile_union_object_local_refused.iyi)
+      expected="can't use Reference in unions yet, use a more specific type"
+      ;;
+    compile_union_object_nilable_refused.iyi)
+      expected="can't use Value in unions yet, use a more specific type"
+      ;;
+    compile_macro_ivar_call_refused.iyi | compile_macro_ivar_site_refused.iyi)
+      expected="can't infer the type of instance variable '@x' of Holder"
+      ;;
+    compile_macro_ivar_generic_refused.iyi)
+      expected="can't infer the type of instance variable '@x' of Holder(Int32)"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -1323,6 +1371,79 @@ mutate_compiler_source "a parameter assigned conditionally takes the restriction
   '    return false unless @conditional_nest == 0' \
   '    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
+
+mutate_compiler_source "an alias of a StaticArray sized past an Int32 is built" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
+  "      nil" \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_refused.iyi"
+mutate_compiler_source "an alias of a StaticArray sized by a constant past an Int32 is built" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
+  "          nil" \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_const_refused.iyi"
+
+mutate_compiler_source "an undefined constant in a restriction is the def's own failure" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '(CallMatch.private_path_message?(message) || message.starts_with?("undefined constant "))' \
+  'CallMatch.private_path_message?(message)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_undefined_refused.iyi"
+mutate_compiler_source "typeof in a restriction is the def's own failure" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  ' || message == "can'"'"'t use typeof in type restrictions"' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_typeof_refused.iyi"
+mutate_compiler_source "every restriction that does not resolve is hosted's error for the call" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant ")) && CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)' \
+  '    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant "))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_restriction_undefined_soft.iyi" "$WORK/out_cr_compile_restriction_undefined_soft.txt"
+
+# A written union is resolved with its members checked: a member that cannot be stored refuses it (hosted lookup(Union)
+# raises whether or not the lookup is the raising one), through every written type the program has.
+mutate_compiler_source "a written union takes a member that cannot be stored" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '    return nil if lookup.can_be_stored?(type)' \
+  '    return nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_alias_refused.iyi"
+mutate_compiler_source "a declared type's union is resolved without its members checked" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_local_refused.iyi"
+mutate_compiler_source "a generic with no arguments in a union is named without its type variables" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '    "can'"'"'t use #{lookup.shown(type)} in unions yet, use a more specific type"' \
+  '    "can'"'"'t use #{type.full_name} in unions yet, use a more specific type"' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_generic_alias_refused.iyi"
+
+# What a macro writes into a def is no declaration: an instance variable only it assigns is refused, whether the macro
+# is a call or an inline site, and one anything else declares is not.
+mutate_compiler_source "a macro call's assignments in a def are noted as hidden" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_call_refused.iyi"
+mutate_compiler_source "an inline macro site's assignments in a def are noted as hidden" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '  InlineMacroLedger.note_def_expansion(expanded) unless in_def.nil?' \
+  '  nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_site_refused.iyi"
+mutate_compiler_source "the defs of a generic's instance find the generic's macros" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
+  '      elsif false && lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_ivar_generic_refused.iyi"
+mutate_compiler_source "a hidden assignment refuses a variable a module's guess typed" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name))' \
+  'InlineMacroLedger.def_hidden_assign?(node)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
+mutate_compiler_source "the guess pass notes no variable it typed" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    og.guesses.keys.each { |name| program.guessed_ivars.add("#{og.owner.full_name} #{name}") }' \
+  '    nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
 
 # The search roots are read in order by IyiPath#find. Reading them backwards makes
 # the second root's module win, which compile_search's exit code shows.
@@ -2109,9 +2230,9 @@ mutate_compiler_source "a cast to a type no variable holds is not refused" \
   '  nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_object_refused.iyi"
 mutate_compiler_source "a cast to a union with Object is not refused" \
-  "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '        if found && abstract_root_type?(@program, found.as(Type))' \
-  '        if false' \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
 
 mutate_compiler_source "a trait with an associated type named bare is an instance variable's type" \

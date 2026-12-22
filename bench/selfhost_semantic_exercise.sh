@@ -2110,6 +2110,21 @@ prove_mutation "a StaticArray of a negative size is accepted" "$REPO/src/compile
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# Hosted reads the size with `n.value.to_i?`, an Int32: a size past it, or one that is no integer, is refused where the
+# type is written (sem_err_static_array_big, _big_suffix, _fraction; the constant's, _big_const), even for an alias
+# nothing uses. sem_expr_static_array_sizes holds the sizes it takes, up to the largest Int32.
+prove_mutation "a StaticArray of a size past an Int32 is accepted" "$REPO/src/compiler/types/lookup.iyi" \
+  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a StaticArray sized by a big constant is accepted" "$REPO/src/compiler/types/lookup.iyi" \
+  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
+  "          nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # Locals with a written type (hosted MetaVar#freeze_type): sem_err_local_* carry hosted's refusals,
 # sem_expr_declared_locals what hosted types, sem_local_symbol_enum the refusal by name.
 prove_mutation "an assignment to a declared local is not held to its written type" "$SEM_MAIN" \

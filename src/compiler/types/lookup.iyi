@@ -69,7 +69,7 @@ pub class TypeLookup
       return lookup_self(scope)
     end
     if node.is_a?(TypeOf)
-      return LookupError.new("typeof is not ported yet: it needs typed bodies")
+      return LookupError.new("can't use typeof in type restrictions")
     end
     if node.is_a?(Underscore)
       return LookupError.new("can't use underscore as generic type argument")
@@ -513,6 +513,7 @@ pub class TypeLookup
 
   def static_array_written_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
     if size_node.is_a?(NumberLiteral)
+      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?
       return spelled_size_refusal(size_node.as(NumberLiteral)) if spelled_size?(size_node.as(NumberLiteral))
       return size_node.as(NumberLiteral).value.to_i64
     end
@@ -521,6 +522,7 @@ pub class TypeLookup
       if found.is_a?(Const)
         value = found.as(Const).value
         if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size
+          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?
           return spelled_size_refusal(value.as(NumberLiteral)) if spelled_size?(value.as(NumberLiteral))
           return value.as(NumberLiteral).value.to_i64
         end
@@ -536,6 +538,12 @@ pub class TypeLookup
     return true if literal.to_s != literal.value
     number = literal.value.to_i64?
     !number.nil? && number.to_s != literal.value
+  end
+
+  # Hosted StaticArrayType#new_generic_instance reads N with `n.value.to_i?`, an Int32: a size past it, or one that is
+  # not an integer (`3.5`), is not an integer there.
+  def size_not_integer(literal : NumberLiteral) : LookupError
+    LookupError.new("can't instantiate StaticArray(T, N) with N = #{literal.to_s} (N must be an integer)")
   end
 
   def spelled_size_refusal(literal : NumberLiteral) : LookupError

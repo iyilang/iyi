@@ -1,0 +1,2 @@
+# `Value?` is the union `Value | Nil`.
+x : Value? = nil

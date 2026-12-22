@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -169,6 +169,15 @@ mutation 'frame: the save is placed in the last block that writes the register, 
   $'        where = x\n      end\n    end\n    steps = 0' $'        where = k\n      end\n    end\n    steps = 0' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a wrapped save is never written' "$FRAME" \
   '    block.insts = saves + block.insts unless saves.empty?' '    nil' default,release shrink_wrap caller_save gc_loop
+
+# memory-begin
+# A constant-length memset, and a memcpy up to 64 bytes, is stores in line: a chunk that does not cover the tail leaves
+# stack bytes behind, and a pattern that is not the byte leaves the wrong ones.
+mutation 'isel: an inline fill steps eight bytes past a smaller final chunk, so its tail is never written' "$ISEL" \
+  '      off = off + width.to_i64' '      off = off + 8_i64' default,release memory_ops
+mutation 'isel: an inline zero fill writes ones' "$ISEL" \
+  '        pattern = const_gpr(byte &* 72340172838076673_i64)' '        pattern = const_gpr(1_i64)' default,release memory_ops
+# memory-end
 
 echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"
 if [ "$failures" -eq 0 ]; then

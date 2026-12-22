@@ -3395,6 +3395,7 @@ class X64Isel
   end
 
   def lower_call(i : Inst) : Nil
+    return if lower_libc_memory(i)
     if asm_call?(i)
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
       return
@@ -3606,8 +3607,14 @@ class X64Isel
 
   # The byte length of a memory intrinsic when it is a constant, or -1 when it is not.
   def const_len(v : Value) : Int64
-    return -1_i64 unless v.is_a?(Inst) && v.as(Inst).op == Op::ConstInt
-    v.as(Inst).aux_int
+    return -1_i64 unless v.is_a?(Inst)
+    return v.as(Inst).aux_int if v.as(Inst).op == Op::ConstInt
+    # The size of a type is written `ptrtoint (getelementptr (T, ptr null, i32 1) to i64)`: a constant expression.
+    return -1_i64 unless v.as(Inst).op == Op::ConstExpr
+    reduced = reduce_const(@layout, v)
+    return -1_i64 if reduced.is_a?(String)
+    address = reduced.as(ConstAddress)
+    address.base.nil? ? address.offset : -1_i64
   end
 
   # Moves n bytes from the address in src to the address in dst. Every chunk is loaded before any is stored, so the
@@ -3644,18 +3651,57 @@ class X64Isel
     end
   end
 
-  # Stores the low byte of `value` into each of the n bytes at dst.
-  def set_bytes(dst : Int32, value : Int32, n : Int64) : Nil
-    k = 0_i64
-    while k < n
+  # Stores the low byte of `value` into each of the n bytes at dst, in chunks of 8, 4, 2 and 1 bytes: the byte repeated
+  # through a register (a constant is written as the pattern it makes), so 48 bytes of zero are six stores.
+  def set_bytes(dst : Int32, value : Int32, n : Int64, constant : Int64? = nil) : Nil
+    return if n <= 0_i64
+    pattern = -1
+    if n >= 2_i64
+      if constant.nil?
+        byte = alu_const(XOp::And, XOp::AndImm, value, 255_i64)
+        pattern = tied(XOp::Imul, byte, const_gpr(72340172838076673_i64)) # 0x0101010101010101
+      else
+        byte = constant.as(Int64) & 255_i64
+        pattern = const_gpr(byte &* 72340172838076673_i64)
+      end
+    end
+    off = 0_i64
+    while off < n
+      left = n - off
+      width = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))
       m = xop(XOp::Store)
-      m.size = 8
-      m.imm = k
-      m.uses << vop(value)
+      m.size = width * 8
+      m.imm = off
+      m.uses << vop(width == 1 ? value : pattern)
       m.uses << vop(dst)
       emit(m)
-      k = k + 1_i64
+      off = off + width.to_i64
     end
+  end
+
+  # A call of the C library's memset, memcpy or memmove with a constant length is the memory instruction the compiler
+  # expands here, as the intrinsics are: a call into the routine costs more than the stores of a small structure.
+  def lower_libc_memory(i : Inst) : Bool
+    callee = i.args[0]
+    return false unless callee.is_a?(Function) && i.args.size == 4
+    name = callee.as(Function).name
+    return false unless name == "memset" || name == "memcpy" || name == "memmove"
+    return false if @fn.name == "memset" || @fn.name == "memcpy" || @fn.name == "memmove"
+    return false unless i.args[1].type.pointer? && i.args[1].type.address_space == 0 && i.args[3].type.int? && i.args[3].type.bits == 64
+    n = const_len(i.args[3])
+    return false if n < 0_i64
+    dst = first_leaf(i.args[1])
+    if name == "memset"
+      return false unless n <= 128_i64 && i.args[2].type.int?
+      constant = const_int_value(i.args[2])
+      value = constant.nil? ? zext(first_leaf(i.args[2]), i.args[2].type) : const_gpr(constant.as(Int64) & 255_i64)
+      set_bytes(dst, value, n, constant.nil? ? nil : constant.as(Int64))
+    else
+      return false unless n <= 64_i64 && i.args[2].type.pointer? && i.args[2].type.address_space == 0
+      move_bytes(first_leaf(i.args[2]), dst, n)
+    end
+    bind_result(i, [dst]) if i.type.pointer?
+    true
   end
 
   # Calls a three-scalar memory routine or runtime helper under the C convention. A returned pointer is not used.
@@ -3708,8 +3754,8 @@ class X64Isel
     dst = first_leaf(i.args[0])
     value = zext(first_leaf(i.args[1]), i.args[1].type)
     n = const_len(i.args[2])
-    if n >= 0_i64 && n <= 64_i64
-      set_bytes(dst, value, n)
+    if n >= 0_i64 && n <= 128_i64
+      set_bytes(dst, value, n, const_int_value(i.args[1]))
       return
     end
     len = zext(first_leaf(i.args[2]), i.args[2].type)

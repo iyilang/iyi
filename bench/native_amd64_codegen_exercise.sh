@@ -1675,6 +1675,15 @@ prove_mutation "C subset: memset gives null, not its destination" "$LIBC_TEXT" \
   'lines << "  ret ptr %dst"' \
   'lines << "  ret ptr null"' \
   check_libc_subset link_elf
+prove_mutation "memset in line: a call of memset with a constant length gives null, not its destination" "$ISEL" \
+  '    bind_result(i, [dst]) if i.type.pointer?' \
+  '    bind_result(i, [const_gpr(0_i64)]) if i.type.pointer?' \
+  check_libc_subset link_elf
+prove_mutation "memset in line: the last byte of a constant-length fill is not written" "$ISEL" \
+  '      width = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))' \
+  '      width = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))
+      break if left == 1_i64' \
+  check_libc_subset link_elf
 prove_mutation "C subset: abs gives a negative argument back" "$LIBC_TEXT" \
   'lines << "  %r = select i1 %neg, i32 %m, i32 %x"' \
   'lines << "  %r = select i1 %neg, i32 %x, i32 %x"' \

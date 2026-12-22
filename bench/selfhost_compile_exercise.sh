@@ -966,6 +966,36 @@ refusal_parity "previous_def in a constant's proc literal" bench/fixtures/compil
 refusal_parity "new of a generic class by its bare name" bench/fixtures/compile_generic_new_refused.iyi --prelude=empty
 refusal_parity "an instance variable read of a type that has none" bench/fixtures/compile_ivar_read_refused.iyi --prelude=empty
 refusal_parity "a selective import of a name the module does not declare" bench/fixtures/compile_import_absent_refused.iyi --prelude=empty
+# 8i. Several defs that do not type: hosted prints one error per def, the first and then the others as `Error:` lines, and
+# their count; the port's refusal carries the same lines, and says what a def said once.
+probe_errors_lines() {
+  # The lines of the errors a build said: hosted's `Error:` lines and count, or the port's first message (after its phase) and
+  # the lines of that kind that follow it.
+  if [ "$1" = hosted ]; then
+    sed 's/\x1b\[[0-9;]*m//g' "$2" | grep -E '^(Error: |[0-9]+ errors, one per definition)'
+  else
+    sed -n '/^iyi-compile-native: /,$p' "$2" | sed '1s/^iyi-compile-native: [a-z]*: /Error: /' | grep -E '^(Error: |[0-9]+ errors, one per definition)'
+  fi
+}
+probe_errors_parity() {
+  local label="$1" fixture="$2" shipped_rc=0 selfhost_rc=0
+  rm -f "$WORK/refused$EXE"
+  "$IYI" build --prelude=empty -o "$WORK_NATIVE/shipped_refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/shipped_refused.log" 2>&1 || shipped_rc=$?
+  port_compile "$WORK_NATIVE/refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/selfhost_refused.log" 2>&1 || selfhost_rc=$?
+  probe_errors_lines hosted "$WORK/shipped_refused.log" > "$WORK/probe_hosted.txt"
+  probe_errors_lines port "$WORK/selfhost_refused.log" > "$WORK/probe_port.txt"
+  if [ "$selfhost_rc" -eq 1 ] && [ "$shipped_rc" -eq 1 ] && [ ! -e "$WORK/refused$EXE" ] && [ -s "$WORK/probe_hosted.txt" ] && cmp -s "$WORK/probe_hosted.txt" "$WORK/probe_port.txt"; then
+    echo "  properly refused: $label, the same errors in the same order ($(grep -c '^Error: ' "$WORK/probe_hosted.txt"))"
+    refusals=$((refusals + 1))
+  else
+    echo "  FAIL: $label: pure iyi rc=$selfhost_rc, shipped rc=$shipped_rc"
+    echo "    shipped:"; sed 's/^/      /' "$WORK/probe_hosted.txt"
+    echo "    pure iyi:"; sed 's/^/      /' "$WORK/probe_port.txt"
+    status=1
+  fi
+}
+probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_errors_refused.iyi
+probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
 # A def's parameters without parentheses: the port's syntax error carries its own place, the sentence is hosted's.
 def_parens_refused() {
   local rc=0
@@ -2377,6 +2407,47 @@ mutate_compiler_source "a name the module does not declare is told it is not exp
   $'    if absent.empty?\n      raise("#{unit.to_s} does not export' \
   $'    if true\n      raise("#{unit.to_s} does not export' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_import_absent_refused.iyi"
+# The errors a mutated compiler's refusal carries, against hosted's (probe_errors_lines).
+check_probe_errors_rebuilt() {
+  local fixture="$1" rc=0
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/mut_refusal$EXE"
+  "$IYI" build --prelude=empty -o "$WORK_NATIVE/mut_shipped$EXE" "$(native_path "$fixture")" > "$WORK/mut_shipped.log" 2>&1 || true
+  port_compile "$WORK_NATIVE/mut_refusal$EXE" "$(native_path "$fixture")" > "$WORK/mut_refusal.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 1 ] || [ -e "$WORK/mut_refusal$EXE" ]; then
+    echo "INVALID MUTANT: unexpected acceptance or crash" >&2
+    cat "$WORK/mut_refusal.log" >&2
+    return 2
+  fi
+  probe_errors_lines hosted "$WORK/mut_shipped.log" > "$WORK/mut_probe_hosted.txt"
+  probe_errors_lines port "$WORK/mut_refusal.log" > "$WORK/mut_probe_port.txt"
+  cmp -s "$WORK/mut_probe_hosted.txt" "$WORK/mut_probe_port.txt" && return 0
+  set_why "the refusal carries other errors than hosted's: $(tr '\n' '|' < "$WORK/mut_probe_port.txt")"
+  return 1
+}
+mutate_compiler_source "only the first def that does not type is told" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < PROBE_RUNS' \
+  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < 1' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+mutate_compiler_source "the errors of several defs are not set after the first as Error lines" \
+  "$REPO/src/compiler/compiler.iyi" \
+  $'    rest = errors[1, errors.size - 1].map { |message| "\\nError: #{message}" }.join' \
+  $'    rest = errors[1, errors.size - 1].map { |message| "\\n#{message}" }.join' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+mutate_compiler_source "a probe's number among all the probes forgets the ones left out" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    skipped.sorted.each { |number| found += 1 if number <= found }' \
+  '    skipped.sorted.each { |number| found += 0 if number <= found }' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+mutate_compiler_source "a def that did not type is told again by the def that calls it" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      @probe_errors << @probe_said unless Compiler.said_before?(@probe_errors, @probe_said)' \
+  '      @probe_errors << @probe_said' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_once_refused.iyi"
 check_def_parens() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"

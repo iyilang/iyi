@@ -847,6 +847,9 @@ pub class MainVisitor < TypeNodeHost
   # The generic class whose bare name a `new` being typed was called on: what an `allocate` inside it left out is said at that
   # call (hosted call.cr bubbling_exception).
   @new_generic : GenericClassType? = nil
+  # The number, among the program's leading definition probes, of the one being typed; -1 outside them. A panic leaves the
+  # number of the probe it stopped in.
+  property probe_index : Int32 = -1
   # The type `self` names in a def's restrictions while a virtual dispatch copies a macro def onto a subtype, by def
   # node id (hosted Def#self_restriction_type, set around the copy's lookup in method_lookup.cr:534-567).
   @self_restrictions : Hash(UInt64, Type) = Hash(UInt64, Type).new
@@ -5126,7 +5129,9 @@ pub class MainVisitor < TypeNodeHost
         @needs_type_filters = 0
         @in_definition_probe = true
         @reach_probing = true
+        @probe_index = i
         probe.accept(self)
+        @probe_index = -1
         @in_definition_probe = false
         @reach_probing = false
         @vars = saved_vars

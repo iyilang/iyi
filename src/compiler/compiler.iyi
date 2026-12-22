@@ -744,9 +744,7 @@ pub class Compiler
       runtime_by_unit[mod_info.filename] = runtime
     end
     placed = Hash(String, Bool).new
-    if refusal = Loader.run_order(resolved, runtime_by_unit, top_level, placed)
-      raise refusal
-    end
+    Loader.run_order(resolved, runtime_by_unit, top_level, placed)
     # Hosted visits the `finished` hooks' expansions after the program's code (codegen.cr process_finished_hooks), in the
     # order the macros were read, each with the type it was written in as the scope.
     typed.prog.finished_expansions.each do |finished|

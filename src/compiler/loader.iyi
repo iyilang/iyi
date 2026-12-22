@@ -1293,11 +1293,11 @@ pub class Loader
   # nothing requires or imports (the prelude) run first, as the entry's first require; then the entry's code up to the
   # last require of its header block, every imported module in initialiser_order's order, and the rest of the entry's
   # code; and a required file's code runs at the require that loads it first (ModuleInfo#loads), wherever that is
-  # written. Answers why the program cannot run as hosted runs it, or nil: a required file with code of its own whose
-  # first require has no place here (written inside a class or module body, or a `{% for %}` or another macro construct
-  # Compiler.extract_declarations does not expand; a top-level `{% if %}` branch is expanded in place, code and all).
-  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode), placed : Hash(String, Bool)) : String?
-    return nil if modules.empty?
+  # written. A file first required in a module body is placed by Compiler.splice_header_requires, one a `macro finished`
+  # hook loads first by splice_hooked; a require in a class body, a def or a macro's expansion in a type is hosted's own
+  # refusal, made by the parser and the declarations.
+  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode), placed : Hash(String, Bool)) : Nil
+    return if modules.empty?
     entry = modules[modules.size - 1]
     imported = Loader.imported_files(modules)
     all = {} of String => ModuleInfo
@@ -1319,21 +1319,6 @@ pub class Loader
       Loader.splice(info, 0, -1, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
     end
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)
-
-    modules.each do |info|
-      next if info.hooked
-      info.loads.each do |text, list|
-        list.each do |fn|
-          next if placed.has_key?(fn) || imported.has_key?(fn)
-          code = runtime[fn]?
-          next if code.nil?
-          if code.any? { |node| !node.is_a?(Require) }
-            return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)"
-          end
-        end
-      end
-    end
-    nil
   end
 
   # Appends the code of *fn*, a file a `macro finished` hook's require is the first to load, and of the files it requires, to
@@ -1350,8 +1335,8 @@ pub class Loader
 
   # Appends *info*'s top-level code from index *from* up to *to* (-1: its end) to *into*, a require that loads a file
   # first replaced by that file's code. An imported module's code runs as an initialiser instead, and a file runs once.
-  # A file whose loading require is written in a body (ModuleInfo#body_loads) has no place here: a later top-level
-  # require of it runs nothing in hosted, so run_order refuses the file by name.
+  # A file whose loading require is written in a body (ModuleInfo#body_loads) is not placed here: a later top-level
+  # require of it runs nothing in hosted, and Compiler.splice_header_requires put its code where the body require is.
   def self.splice(info : ModuleInfo, from : Int32, to : Int32, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), runtime : Hash(String, Array(ASTNode)), placed : Hash(String, Bool), into : Array(ASTNode)) : Nil
     nodes = runtime[info.filename]? || [] of ASTNode
     last = to < 0 ? nodes.size : to

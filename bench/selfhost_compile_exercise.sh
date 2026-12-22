@@ -85,8 +85,6 @@ echo "== 2. Whole program execution parity: pure iyi compiler vs shipped compile
 # exception lowering is retired in the port, which refuses rescue and ensure by name
 # (section 5). Under the default prelude the oracle refuses it for another reason:
 # it redefines Pointer(T)#[], a prelude method.
-# compile_pointers.iyi is refused by name with no prelude (section 5): the typed
-# pipeline's builtin stand-ins have no Pointer#value.
 FIXTURES=(
   "bench/fixtures/compile_exit.iyi"
   "bench/fixtures/compile_arith.iyi"
@@ -139,6 +137,10 @@ FIXTURES=(
   "bench/fixtures/compile_static_array_signed.iyi"
   "bench/fixtures/compile_static_array_spelled.iyi"
   "bench/fixtures/compile_primitive_surface.iyi"
+  "bench/fixtures/compile_pointers.iyi"
+  "bench/fixtures/compile_require_body.iyi"
+  "bench/fixtures/compile_float_narrow.iyi"
+  "bench/fixtures/compile_float_narrow_low.iyi"
 )
 
 matched=0
@@ -980,38 +982,7 @@ refusal_parity "a class variable assigned only by a macro call in a def" bench/f
 refusal_parity "a class variable assigned only by a macro site in a def" bench/fixtures/compile_macro_cvar_site_refused.iyi --prelude=empty
 refusal_parity "a class variable assigned only by a generic class's macro" bench/fixtures/compile_macro_cvar_generic_refused.iyi --prelude=empty
 
-# 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
-# runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
-# elsewhere. Not compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
-require_body_refused() {
-  local rc=0
-  rm -f "$WORK/body$EXE"
-  port_compile "$WORK_NATIVE/body$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_body_refused.iyi" > "$WORK/body.log" 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] && [ ! -e "$WORK/body$EXE" ] &&
-    grep -q "can't run .*compile_require_body/r\.iyi's top-level code where hosted runs it: .*compile_require_body/m\.iyi requires \"\./r\" inside a class or module body" "$WORK/body.log"
-}
-if require_body_refused; then
-  echo "  properly refused: a require in a module's body, by name"
-else
-  echo "  FAIL: a require in a module's body was not refused by name"
-  cat "$WORK/body.log"
-  status=1
-fi
-
-# 10. A program the pure compiler cannot build with no prelude yet: compile_pointers reads and writes through
-# Pointer#value, which the builtin stand-ins do not define. It must be refused by that name, with no executable; the
-# shipped compiler builds it (exit 42), so this is a gap, not parity.
-pointers_rc=0
-port_compile "$WORK_NATIVE/pointers$EXE" "$REPO_NATIVE/bench/fixtures/compile_pointers.iyi" > "$WORK/pointers.log" 2>&1 || pointers_rc=$?
-if [ "$pointers_rc" -eq 1 ] && [ ! -e "$WORK/pointers$EXE" ] && [ "$(port_message "$WORK/pointers.log")" = "undefined method 'value' for Pointer(Int32)" ]; then
-  echo "  gap refused by name: compile_pointers (undefined method 'value' for Pointer(Int32))"
-else
-  echo "  FAIL: compile_pointers was neither refused by name nor added to the parity fixtures: rc=$pointers_rc"
-  cat "$WORK/pointers.log"
-  status=1
-fi
-
-# 10b. A file first required below the first code of a module header is read inside that module (hosted declares its types,
+# 9. A file first required below the first code of a module header is read inside that module (hosted declares its types,
 # methods and constants as the module's, `Mm::D`, and runs its code where the require is written): both compilers build
 # require_header_first_refused and print the same (M, then Z).
 header_body_first() {
@@ -1026,7 +997,7 @@ else
 fi
 rm -f "$WORK/why"
 
-# 11. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
+# 10. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
 # at the require (can't require inside type declarations: it reads a macro's expansion in a type with type_nest set), and
 # so does the port, with the same bare sentence. Not counted in the refusal summary.
 require_again_refused() {
@@ -2227,6 +2198,30 @@ mutate_compiler_source "a StaticArray size written as a literal is kept by its n
   '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, NumberLiteral.new(size_node.as(NumberLiteral).value.to_i64.to_s))' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
 
+# A checked Float64 to Float32 conversion raises past Float32's range and not at an infinity (compile_float_narrow,
+# compile_float_narrow_low): each part of hosted's `(arg < -MAX || arg > MAX) && arg != 2 * arg` is a proof of its own.
+NARROW_CHECK='        raise_overflow_cond(low, low.builder.build_and(low.builder.build_or(below, above), finite))'
+mutate_compiler_source "a checked float narrowing never raises" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow.iyi" "$WORK/out_cr_compile_float_narrow.txt"
+mutate_compiler_source "a checked float narrowing raises at an infinity" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        raise_overflow_cond(low, low.builder.build_or(below, above))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow.iyi" "$WORK/out_cr_compile_float_narrow.txt"
+mutate_compiler_source "a checked float narrowing does not raise above Float32's maximum" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        raise_overflow_cond(low, low.builder.build_and(below, finite))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow.iyi" "$WORK/out_cr_compile_float_narrow.txt"
+mutate_compiler_source "a checked float narrowing does not raise below Float32's minimum" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        raise_overflow_cond(low, low.builder.build_and(above, finite))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_float_narrow_low.iyi" "$WORK/out_cr_compile_float_narrow_low.txt"
+
 # Sentences that name the cause as hosted does (compile_next_proc_refused, compile_ivar_union_refused,
 # compile_require_missing_refused, compile_ambiguous_value_refused).
 mutate_compiler_source "next in a proc literal is a jump target" \
@@ -2372,23 +2367,6 @@ mutate_compiler_source "a directory named like a candidate is a file" \
   '      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)' \
   '      return cleaned if File.exists?(cleaned)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_dirname.iyi" "$WORK/out_cr_compile_require_dirname.txt"
-
-# A required file whose code has no place is refused by name: without the refusal, compile_require_body_refused
-# compiles and its r never runs.
-check_require_body_refused() {
-  if ! rebuild_mutated_compile; then
-    set_why "the mutated compiler did not build"
-    return 2
-  fi
-  require_body_refused && return 0
-  set_why "compile_require_body_refused is not refused by name"
-  return 1
-}
-mutate_compiler_source "a required file with no place for its code is not refused" \
-  "$LOADER_SRC" \
-  '          if code.any? { |node| !node.is_a?(Require) }' \
-  '          if false' \
-  -- check_require_body_refused
 
 # A macro's expansion in a type is read with type_nest set, as hosted reads it (inline_macros.iyi expand_inline_macro), so a
 # require it writes is refused with hosted's sentence. Without it the expansion's require is read and the port refuses r by

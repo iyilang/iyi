@@ -57,3 +57,6 @@ cg_structs
 cg_undefined_raise
 cg_unless
 cg_virtual_dispatch
+compile_macro_ivar_declared
+compile_restriction_undefined_soft
+compile_trait_generic_ok

@@ -50,7 +50,17 @@ RESULTS="$WORK/results.tsv"
 
 # Initial floors for this component's source population, measured before its
 # first PR. Raise them when agreement improves; later regressions must not lower them.
+#
+# One table serves every host; a host whose corpus agrees on fewer files has its own row below (HOST_ID: darwin-arm64,
+# windows-x86_64, linux-x86_64), chosen before the common table. The declarations floors were measured on Linux. On
+# darwin the oracle does not refuse four std files that Linux does not compare (debug.iyi, system.iyi, term.iyi,
+# user.iyi: `lib LibC` is dumped as a module by the oracle and as a lib by the port, as LibIyiRounding of float.iyi is
+# on every host) and one file of the compiler's own source (macros/target_flags.iyi), so std agrees on 4 fewer and self on 1.
 floor_of() {
+  case "$HOST_ID:$1:$2" in
+    darwin-arm64:declarations:std)  echo 91; return ;;
+    darwin-arm64:declarations:self) echo 156; return ;;
+  esac
   case "$1:$2" in
     lexer:samples)         echo 28 ;;
     lexer:prelude)         echo 20 ;;

@@ -1,0 +1,70 @@
+# A call whose arguments are unions is typed over every combination of their members, and every combination must be
+# accepted by some overload (hosted Cover). Two positions, three, a position nobody restricts, a module's includers.
+module Tagged
+end
+
+class Foo
+  include Tagged
+end
+
+class Bar
+  include Tagged
+end
+
+def pick(a : Int32, b : String) : String
+  "is #{a} #{b}"
+end
+
+def pick(a : Int32, b : Int32) : String
+  "ii #{a} #{b}"
+end
+
+def pick(a : String, b : String) : String
+  "ss #{a} #{b}"
+end
+
+def pick(a : String, b : Int32) : String
+  "si #{a} #{b}"
+end
+
+def triple(a : Int32 | String, b : Int32 | String, c : Int32 | String) : String
+  "t"
+end
+
+def triple(a : Int32, b : String, c : Float64) : String
+  "u"
+end
+
+def free(a : Int32, b) : String
+  "f #{b}"
+end
+
+def free(a : String, b) : String
+  "g #{b}"
+end
+
+def kind(x : Foo) : String
+  "foo"
+end
+
+def kind(x : Bar) : String
+  "bar"
+end
+
+def tag(x : Tagged) : String
+  "tagged"
+end
+
+n = Program.args.size
+x = n == 0 ? 1 : "one"
+y = n == 0 ? "two" : 2
+z = n == 0 ? 3 : "three"
+puts pick(x, y)
+puts pick(y, x)
+puts pick(x, x) if n == 0
+puts triple(x, y, z)
+puts free(x, y)
+puts free(y, 4.5)
+w = n == 0 ? Foo.new : Bar.new
+puts kind(w)
+puts tag(w)

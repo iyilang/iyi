@@ -33,7 +33,7 @@ module compiler/lower/primitives
 # The lowering of the receiver and the arguments is the hosted prepare_call_args order:
 # the receiver first, then each argument, each requested as a value.
 
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
@@ -45,10 +45,10 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/fun::{visit_node}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name}
-import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
+import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -63,6 +63,8 @@ import compiler/lower/context::{BodyVisit, LowerContext}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/instance_var::{instance_var_pointer, instance_var_type}
 import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/const::{symbol_enum_member_value}
+import compiler/semantic/top_level::{symbol_enum_target}
 
 # An integer operand as the hosted codegen reads it: its width in bytes, its signedness and
 # its IR type. A mixed-signedness operation biases one operand to the other signedness at the
@@ -94,7 +96,7 @@ end
 # The hosted `visit(Call)` for a call whose target def is a primitive: the receiver and
 # the arguments are lowered in order, then `codegen_primitive` emits the instruction. The
 # value of the call is left in `low.last`.
-pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
+pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_class_receiver : Type? = nil) : Nil
   name = primitive_name(target.body)
   raise "BUG: lower_primitive_call on a def that is not a primitive (hosted call.cr)" if name.nil?
   if name == "load_atomic"
@@ -123,12 +125,32 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
   end
   if name == "enum_new"
     # Hosted primitives.cr 68-69 returns call_args[0]; the metaclass is not an operand.
-    raise "BUG: enum_new needs one argument" unless node.args.size == 1
+    # `E.new(value: 1)` is the resolved list, as hosted's cleanup rewrites the call to its positional arguments.
+    given = low.analysed.call_arguments[node]? || node.args
+    raise "BUG: enum_new needs one argument" unless given.size == 1
+    # The def's one parameter is restricted to the enum's base type, so an argument of another integer type is cast to it
+    # (hosted prepare_call_args): a number literal is retyped (check_automatic_cast), whatever the literal's own type
+    # (`E.new(1)` with `enum E : Int8` passes an i8), and a typed integer whose range fits is widened
+    # (`E.new(x)` with `x : Int32` and `enum E : Int64`).
+    arg = given[0]
+    enum_type = low.analysed.type_of?(node)
+    arg_type = low.analysed.type_of?(arg)
+    base : Type? = nil
+    if enum_type.is_a?(EnumType) && !arg_type.nil? && arg_type.as(Type).full_name != enum_type.as(EnumType).base_type.full_name
+      base = enum_type.as(EnumType).base_type
+    end
+    if base && numeric_literal_autocast?(arg, arg_type.as(Type), base.as(Type))
+      low.last = lib_number_value(low, arg.as(NumberLiteral), base.as(Type))
+      return
+    end
     wants = low.needs_value
     low.needs_value = true
-    visit_node(low, node.args[0])
+    visit_node(low, arg)
     low.needs_value = wants
     raise "BUG: enum_new argument left no value" if low.last.nil?
+    if base
+      low.last = downcast(low, low.last.as(Value), base.as(Type), arg_type.as(Type), true)
+    end
     return
   end
   if name == "pointer_malloc" || name == "pointer_new" || name == "pointer_realloc" || name == "pointer_diff" || name == "pointer_get" || name == "pointer_set" || name == "pointer_add" || name == "pointer_address"
@@ -183,7 +205,7 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
     got = low.last
     raise "BUG: the receiver of a primitive left no value (hosted call.cr: prepare_call_args)" if got.nil?
     recv = got.as(Value)
-    t1 = receiver_type(low, obj.as(ASTNode))
+    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))
   end
   values = [recv] of Value
   arg_types = [] of Type
@@ -2024,7 +2046,14 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       raise "BUG: instance variable initializer #{init.name} left no value" if value.nil?
       value_type = low.analysed.type_of?(init.value)
       raise "BUG: instance variable initializer #{init.name} has no type" if value_type.nil?
-      assign(low, instance_var_pointer(low, real, init.name, ptr), instance_var_type(real, init.name), value_type.as(Type), value.as(Value))
+      declared = instance_var_type(real, init.name)
+      # A symbol literal initializes a variable of an enum type with the member it names (hosted
+      # instance_vars_initializer_visitor check_automatic_cast).
+      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))
+        value = member
+        value_type = enum_type
+      end
+      assign(low, instance_var_pointer(low, real, init.name, ptr), declared, value_type.as(Type), value.as(Value))
       low.last = saved_last
     end
   end

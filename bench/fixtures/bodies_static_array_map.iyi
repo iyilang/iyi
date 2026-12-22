@@ -1,0 +1,22 @@
+# `StaticArray#map` and `map_with_index` answer a `StaticArray(U, N)`: the written return type reads the class's own N beside
+# the method's free U (hosted binds both in the match context).
+import std/int
+import std/static_array::{StaticArray}
+
+a = StaticArray(Int32, 3).new { |i| i + 1 }
+b = a.map { |x| x * 2 }
+puts b
+puts b.size
+puts a.map { |x| x.to_s }
+puts a.map_with_index { |x, i| x + i }
+puts a.map_with_index(10) { |x, i| x + i }
+puts a.map { |x| x > 1 }
+puts typeof(b)
+puts a.map { |x| x * 3 }.map { |x| x + 1 }
+
+z = StaticArray(Int32, 0).new(1)
+puts z.map { |x| x + 1 }.size
+
+w = StaticArray(String, 2).new("x")
+puts w.map { |s| s + "y" }
+puts w.map(&.size)

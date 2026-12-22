@@ -1,7 +1,7 @@
 module compiler/types/intersect
 
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NilType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionMetaclassType, UnionType, VoidType}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, GenericInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
 
@@ -283,6 +283,7 @@ pub class TypeIntersect
   def self.direct_includers(mod : Type) : Array(Type)
     return mod.as(ModuleType).including_types if mod.is_a?(ModuleType)
     return mod.as(GenericModuleInstanceType).including_types if mod.is_a?(GenericModuleInstanceType)
+    return mod.as(GenericTraitInstanceType).including_types if mod.is_a?(GenericTraitInstanceType)
     [] of Type
   end
 
@@ -395,7 +396,7 @@ pub class TypeIntersect
   end
 
   def self.module_like?(t : Type) : Bool
-    t.is_a?(NonGenericModuleType) || t.is_a?(GenericModuleInstanceType) || (t.is_a?(TraitType) && !t.is_a?(GenericTraitType))
+    t.is_a?(NonGenericModuleType) || t.is_a?(GenericModuleInstanceType) || t.is_a?(GenericTraitInstanceType) || (t.is_a?(TraitType) && !t.is_a?(GenericTraitType))
   end
 
   def self.generic_metaclass?(t : Type) : Bool

@@ -5351,7 +5351,10 @@ pub class SemanticProgram < NonGenericModuleType
       end
       args = impl_trait_arguments(generic, node, target.as(ModuleType), record.scope || self)
       next if args.nil? || args.empty?
-      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)
+      instance = hook.as(TypeHook).instantiate_type(generic, args)
+      parents[index] = instance
+      # The instance records what implements it (hosted `include`), as an instance of a generic module does.
+      instance.add_including_type(target.as(ModuleType))
       bump_shape
     end
     @current_imports = saved
@@ -6171,7 +6174,7 @@ pub class SemanticProgram < NonGenericModuleType
         if parents[index].object_id == pending.base.object_id
           parents[index] = resolved
           # The instance is what includes it now: a generic module's instance records its includers (hosted `include`).
-          resolved.add_including_type(pending.owner) if resolved.module? && !resolved.is_a?(ModuleType)
+          resolved.add_including_type(pending.owner) if (resolved.module? && !resolved.is_a?(ModuleType)) || (resolved.trait? && !resolved.is_a?(ModuleType))
           break
         end
         index += 1
@@ -6218,6 +6221,8 @@ pub class SemanticProgram < NonGenericModuleType
           member
         end
       end
+        # An instance of a generic trait is made by the hook's own lookup (`@t : Tr(Int32)`).
+        return hook.resolve_node(node, current_type) if base_type.is_a?(GenericTraitType)
       type_merge(types)
     elsif node.is_a?(Metaclass)
       m = node.as(Metaclass)
@@ -6349,6 +6354,11 @@ pub class SemanticProgram < NonGenericModuleType
         if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))
           raise(message)
         end
+            return resolved
+          end
+        end
+        if base_type.is_a?(GenericTraitType)
+          if resolved = hook.resolve_node?(node, current_type)
         raise("can't use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)
         if hook = @merge_hook
           plain = recursive_alias_now?(t) ? t : remove_alias?(t)

@@ -2066,10 +2066,11 @@ mutate_compiler_source "the declarations pass looks an import up again" \
   -- check_init_rank
 # A search root written `./lib` names its files as written (compile_init_dot_root): cleaned to `lib`, the file lib/pkg/z that
 # lib/w imports as `pkg/z` and lib/pkg/y as `z` has one name, y's edge to it orders z before y, and z runs first.
+# Windows writes the root on a line of its own, with its separators turned, so the mutant changes both.
 mutate_compiler_source "a search root is named as cleaned, not as written" \
   "$LOADER_SRC" \
-  '          written << part' \
-  '          written << path' \
+  $'          written << Loader.windows_separators(part)\n        {% else %}\n          written << part' \
+  $'          written << path\n        {% else %}\n          written << path' \
   -- check_init_rank
 # An entry's header names its root from the entry's path made absolute too (compile_header_cwd): `app/main.iyi` run from
 # `src` ends with no `/app/main.iyi` as written.

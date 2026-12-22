@@ -1874,9 +1874,13 @@ prove_mutation "an unread block's splat parameter takes one input, not a tuple o
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          spread.insert(splat_index, tuple_type_of(@program, packed))' '          spread.insert(splat_index, packed[0])' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_splat_broken "expected block to return Int32, not String" || status=1
+# Two guards leave a generated new's variable only its initialize's block output names to the call: the generated-new one
+# (the generated def carries no block parameter) and the one for a variable no text of the def names (hosted
+# FreeNameFinder), which covers it as well. The mutation drops both, so the variable is undefined.
 prove_mutation "a generated new's free variable only its initialize's block output names is undefined" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)' '          if false' -- \
+  $'          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)\n            named = false\n            definition.args.each do |arg|\n              if arg_restriction = arg.restriction\n                named = true if FreeBindings.mentions?(arg_restriction, [free_names[j]])\n              end\n            end\n            deferred = true unless named\n          end\n          deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])' \
+  $'' -- \
   builds_mutation_check pipeline_block_forward "undefined constant T" || status=1
 prove_mutation "a yielded block's output is named as written, not by the free variable's binding" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -4628,7 +4632,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a StaticArray restriction matches its size" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
-    builds_mutation_check pipeline_std_tail "no overload matches 'StaticArray(Int32, 4)#tag'" || status=1
+    builds_mutation_check pipeline_static_array_free_size_use "no overload matches 'f01'" || status=1
   prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \

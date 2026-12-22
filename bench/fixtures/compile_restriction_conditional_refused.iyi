@@ -1,0 +1,16 @@
+class K
+  @a : Float64
+
+  def initialize(a, b : Bool)
+    if b
+      @a = a
+    else
+      @a = a
+    end
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  K.new(2, true)
+  0
+end

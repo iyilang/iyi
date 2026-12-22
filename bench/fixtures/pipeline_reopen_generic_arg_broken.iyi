@@ -1,0 +1,11 @@
+# `T` in a class that inherits `Box(Int32)` is Int32 (the argument written for the parent's variable), and Int32 is
+# declared elsewhere: hosted refuses `class T::X`, where the port made a module `T` of its own.
+class Box(T)
+end
+
+class IntBox < Box(Int32)
+  class T::X
+  end
+end
+
+puts 1

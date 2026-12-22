@@ -1508,6 +1508,8 @@ generic_refusal_sources=(
   $'class A\n  1\nensure\n  2\nend\n'
   $'def f\n  yield {1, 2}\nend\n'
   $'def f\n  yield {a: 1}\nend\n'
+  $'def f\n  X = 1\nend\n'
+  $'X = (Y = 1)\n'
 )
 generic_refusal_texts=(
   "unexpected token: \"1\""
@@ -1515,6 +1517,8 @@ generic_refusal_texts=(
   "expecting identifier 'end', not 'ensure'"
   "unexpected token: \"{\""
   "unexpected token: \"{\""
+  "dynamic constant assignment. Constants can only be declared at the top level or inside other types."
+  "dynamic constant assignment. Constants can only be declared at the top level or inside other types."
 )
 # `yield` reads its arguments without `allow_curly` (hosted parse_yield), so a tuple needs parentheses after it, where
 # `return`, `break` and `next` take one bare.
@@ -1526,6 +1530,7 @@ generic_accepted_sources=(
   $'def f\n  return {1, 2}\nend\n'
   $'[1].each { |x| next {x, 1} }\n'
   $'[1].each { |x| break {x, 1} }\n'
+  $'class A\n  X = 1\nend\nY = 2\n'
 )
 if refusal_rows_run "$WORK/exercise-plain$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources; then
   echo "  port: ${#generic_refusal_sources[@]} refusals name the token as hosted does"
@@ -2161,6 +2166,15 @@ refusal_text_hold() {
   return 0
 }
 
+# A mutant whose generic refusal rows (the ones above) differ from the hosted parser's is caught.
+generic_rows_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  refusal_rows_run "$WORK/mut-exercise$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources > "$WORK/mut-rows.log" 2>&1
+}
+
 LEXER="$REPO/src/compiler/syntax/lexer.iyi"
 run_proof_in "mutation 15: no string state push for a #{ interpolation in macro text" "$LEXER" \
   $'if peek_next_char == \'{\'\n            char = next_char\n            @macro_curly_count' \
@@ -2574,6 +2588,13 @@ prove_mutation "mutation 87: a NamedTuple type key may be empty" "$PARSER" \
   $'      if name.empty?\n        syntax_error("named argument cannot have an empty name", name_location)' \
   $'      if false\n        syntax_error("named argument cannot have an empty name", name_location)' \
   -- refusal_text_hold || status=1
+# Mutations 88-89: a constant is not declared inside a def or another constant.
+prove_mutation "mutation 88: a constant is declared inside a def" "$PARSER" \
+  '          if atomic.is_a?(Path) && (inside_def? || inside_fun? || @is_constant_assignment)' \
+  '          if atomic.is_a?(Path) && (inside_fun? || @is_constant_assignment)' -- generic_rows_hold || status=1
+prove_mutation "mutation 89: a constant is declared inside the value of another" "$PARSER" \
+  '          @is_constant_assignment = true if atomic.is_a?(Path)' \
+  '          nil' -- generic_rows_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

@@ -1,0 +1,12 @@
+def one(&)
+  yield 1
+end
+
+if true
+  class Made
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  0
+end

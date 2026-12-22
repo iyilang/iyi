@@ -1,0 +1,4 @@
+# A pragma names a file for display only: the macro below still belongs to this file's package, so reading a file of the
+# package the pragma names is refused (bench/selfhost_default_values_exercise.sh, "file names").
+#<loc:"macro_run_dep/app/x.iyi",1,1>
+puts {{ read_file("macro_run_dep/app/data.txt") }}

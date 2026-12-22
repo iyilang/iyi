@@ -247,8 +247,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 LOOKUP_MUTATION_FILE="$REPO/src/compiler/types/lookup.iyi"
 prove_mutation "lookup searches the enclosing namespaces for a first item not at all" "$LOOKUP_MUTATION_FILE" \
-  "      if ns = scope.namespace" \
-  "      if ns = nil" \
+  "      scope = scope.namespace" \
+  "      scope = nil" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

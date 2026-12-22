@@ -73,6 +73,31 @@ pub class MacroTypeFacts
   # The type's name without generic arguments, hosted `to_s(generic_args: false)` (types.cr:2225-2235, 2480-2482):
   # `Box` for `Box(T)` and for `Box(Int32)`. Nil when the caller did not work it out.
   property bare_name : String? = nil
+  # Hosted TypeNode#abstract? (methods.cr:2397-2398). Nil when the caller did not work it out.
+  property abstract : Bool? = nil
+  # Hosted TypeNode#superclass (methods.cr:2693-2697): the superclass's node, nil for a type with none. The proc answers
+  # nil when the port cannot name what hosted does (a superclass written as a generic instance), which refuses the
+  # site by name.
+  property superclass_of : Proc(ASTNode?)? = nil
+  # Hosted TypeNode#subclasses and #all_subclasses (methods.cr:2729-2744): the direct subclasses, or every one below
+  # (the argument). Nil when a subclass is declared after a top-level site, which hosted had not read yet.
+  property subclasses_of : Proc(Bool, Array(ASTNode)?)? = nil
+  # Hosted TypeNode#includers (methods.cr:2584-2594): the types that include the module, in the order they did.
+  property includers_of : Proc(Array(ASTNode)?)? = nil
+  # Hosted TypeNode#constants and #constant (methods.cr:2756-2775): the names the type's own types table holds
+  # (constants and nested types, in declaration order), and one entry's value or type (a Nil literal for a name the
+  # table lacks). Both answer nil when the port cannot answer as hosted does: an entry declared after a top-level site,
+  # a type with no table.
+  property constant_names : Proc(Array(String)?)? = nil
+  property constant_of : Proc(String, ASTNode?)? = nil
+  # Hosted TypeNode#all_methods and #has_method? (methods.cr:2791-2806): the defs of the type and of every ancestor
+  # (the argument is whether the site stands in top-level code), and the defs by a name the type or an ancestor holds.
+  property all_methods_of : Proc(Bool, Array(Def)?)? = nil
+  property has_method_of : Proc(String, Bool, Array(Def))? = nil
+  # Hosted TypeNode#class (methods.cr:2503): the metaclass's node.
+  property metaclass_of : Proc(ASTNode?)? = nil
+  # Hosted TypeNode#instance (methods.cr:2504-2505): the instance type of a metaclass.
+  property instance_of : Proc(ASTNode?)? = nil
 
   def initialize
     @constants = Hash(String, String).new

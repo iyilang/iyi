@@ -421,7 +421,7 @@ prove_mutation "an MSVC target's symbols are not escaped" "$REPO/src/compiler/lo
 # `loc.to_s`. The rule itself is proved on every host by the calls gate's `spelling` mode.
 if [ "$HOST_OS" = windows ]; then
   prove_mutation "a failed cast's place keeps / on a Windows host" "$REPO/src/compiler/lower/primitives.iyi" \
-    'host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?)' 'loc.to_s' -- checked_downcast_check || status=1
+    'host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?, loc.pragma_file)' 'loc.to_s' -- checked_downcast_check || status=1
 else
   host_limited "lower cast: a failed cast's place is spelled with \\ only by a Windows host; on $HOST_ID it equals loc.to_s"
 fi

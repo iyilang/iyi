@@ -1,0 +1,12 @@
+class K
+  T = {1, "a"}
+
+  def initialize
+    @v = T[0]
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  K.new
+  0
+end

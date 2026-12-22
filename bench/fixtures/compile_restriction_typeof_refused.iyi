@@ -1,0 +1,12 @@
+# `typeof` in a restriction is refused when a call restricts an argument by it, though a later overload would take the call.
+def pick(x : typeof(1)) : Int32
+  1
+end
+
+def pick(x) : Int32
+  2
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  pick(7)
+end

@@ -31,10 +31,8 @@ end
 # Not ported, and refused by name where they can be written: `typeof` (it needs
 # typed bodies), `_`, a constant size of StaticArray, the import wall
 # (`iyi_check_import_reach`), `using` modules, private types, and a type
-# parameter solved through an inherited generic. Walking the parents of a
-# generic instance is not ported either: the parents searched are the
-# parents of the scope's own type, as the simplified lookup does. The gate's
-# fixtures do not write any of these.
+# parameter solved through an inherited generic. The gate's fixtures do not
+# write any of these.
 pub class TypeLookup
   getter instances : TypeInstances
   # The type `self` names, when it is not the scope's own: a def's return and
@@ -71,7 +69,7 @@ pub class TypeLookup
       return lookup_self(scope)
     end
     if node.is_a?(TypeOf)
-      return LookupError.new("typeof is not ported yet: it needs typed bodies")
+      return LookupError.new("can't use typeof in type restrictions")
     end
     if node.is_a?(Underscore)
       return LookupError.new("can't use underscore as generic type argument")
@@ -125,20 +123,7 @@ pub class TypeLookup
       root = program
       curr = find_item(root, path.names[0], true, true)
     else
-      # Hosted path_lookup.cr:121-170: local types and parents precede the
-      # importing file's names, which in turn precede enclosing namespaces.
-      name = path.names[0]
-      curr = find_item(root, name, true, false)
-      if found = curr
-        curr = program.imported_over_shell(found, name)
-      else
-        curr = program.imported_type?(name)
-      end
-      if curr.nil?
-        if ns = root.namespace
-          curr = unit_loses_to_program(find_item(ns, name, false, true), name)
-        end
-      end
+      curr = find_first(root, path.names[0])
     end
     i = 1
     while i < path.names.size
@@ -158,6 +143,33 @@ pub class TypeLookup
       i = i + 1
     end
     curr
+  end
+
+  # The first item of a path, looked up as hosted does: at the scope, then at each namespace around it, the scope's own
+  # types, (the scope itself only) its own name, its ancestors, and the names its imports supply. A file's imports live
+  # in the scope that wrote them, the program or the unit module the file's header made, so the first of those the
+  # walk reaches answers for them (path_lookup.cr:118-176).
+  def find_first(root : ModuleType, name : String) : Type?
+    scope : ModuleType? = root
+    own = true
+    imports_open = true
+    while scope
+      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
+      found = find_item(scope, name, own, false)
+      if found
+        found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
+      elsif hosts && imports_open
+        imports_open = false
+        found = program.imported_type?(name)
+      end
+      if found
+        return own ? found : unit_loses_to_program(found, name)
+      end
+      imports_open = false if hosts
+      own = false
+      scope = scope.namespace
+    end
+    nil
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,
@@ -391,7 +403,7 @@ pub class TypeLookup
       return lookup_named_tuple(scope, node)
     end
 
-    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
+    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)
       return LookupError.new("#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}")
     end
 
@@ -500,15 +512,42 @@ pub class TypeLookup
   end
 
   def static_array_written_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
-    return size_node.as(NumberLiteral).value.to_i64 if size_node.is_a?(NumberLiteral)
+    if size_node.is_a?(NumberLiteral)
+      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?
+      return spelled_size_refusal(size_node.as(NumberLiteral)) if spelled_size?(size_node.as(NumberLiteral))
+      return size_node.as(NumberLiteral).value.to_i64
+    end
     if size_node.is_a?(Path)
       found = find_path(instance_scope(scope), size_node.as(Path), true)
       if found.is_a?(Const)
         value = found.as(Const).value
-        return value.as(NumberLiteral).value.to_i64 if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size
+        if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size
+          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?
+          return spelled_size_refusal(value.as(NumberLiteral)) if spelled_size?(value.as(NumberLiteral))
+          return value.as(NumberLiteral).value.to_i64
+        end
       end
     end
     LookupError.new("a constant size of StaticArray is not ported yet")
+  end
+
+  # Whether a size literal prints other than as its number: hosted names the instance with the literal as written
+  # (`StaticArray(Int32, 2_u8)`, `+2`), and two spellings of one size are two types there (NumberLiteral#== compares the
+  # kind). The instance here is named and kept by the number, so a size so written is refused by name.
+  def spelled_size?(literal : NumberLiteral) : Bool
+    return true if literal.to_s != literal.value
+    number = literal.value.to_i64?
+    !number.nil? && number.to_s != literal.value
+  end
+
+  # Hosted StaticArrayType#new_generic_instance reads N with `n.value.to_i?`, an Int32: a size past it, or one that is
+  # not an integer (`3.5`), is not an integer there.
+  def size_not_integer(literal : NumberLiteral) : LookupError
+    LookupError.new("can't instantiate StaticArray(T, N) with N = #{literal.to_s} (N must be an integer)")
+  end
+
+  def spelled_size_refusal(literal : NumberLiteral) : LookupError
+    LookupError.new("a StaticArray size written as #{literal.to_s} is not ported: hosted names the type with the literal as written, and `2_u8` and `2` are two types there")
   end
 
   # `StaticArray(T, N)`: N is a number literal or a constant written as one (static_array_size).
@@ -571,6 +610,9 @@ pub class TypeLookup
     if base.is_a?(GenericClassType)
       return base.as(GenericClassType).type_vars
     end
+    if base.is_a?(GenericTraitType)
+      return base.as(GenericTraitType).type_vars
+    end
     base.as(GenericModuleType).type_vars
   end
 
@@ -578,11 +620,16 @@ pub class TypeLookup
     if base.is_a?(GenericClassType)
       return !base.as(GenericClassType).splat_index.nil?
     end
+    return false if base.is_a?(GenericTraitType)
     !base.as(GenericModuleType).splat_index.nil?
   end
 
   # The unbound generic as hosted prints it: `Box(T)`.
   def generic_text(base : Type) : String
+    # Hosted GenericTraitType#to_s_with_options: the parameters only, an associated type is not written.
+    if base.is_a?(GenericTraitType)
+      return "#{base.full_name}(#{base.as(GenericTraitType).trait_params.join(", ")})"
+    end
     vars = generic_type_vars(base)
     splat = base.is_a?(GenericClassType) ? base.as(GenericClassType).splat_index : base.as(GenericModuleType).splat_index
     parts = [] of String

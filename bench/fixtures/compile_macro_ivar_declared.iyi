@@ -1,0 +1,94 @@
+# What hosted does take: a variable the macro assigns that something else declares, a written type, another assignment
+# the guess reads, or a module's own guess.
+class Typed
+  @x : Int32?
+
+  macro fill
+    @x = 1
+  end
+
+  def initialize
+    fill
+  end
+
+  def x
+    @x
+  end
+end
+
+class Guessed
+  macro fill
+    @x = 2
+  end
+
+  def initialize
+    fill
+  end
+
+  def other
+    @x = 3
+  end
+
+  def x
+    @x
+  end
+end
+
+module Shared
+  macro fill
+    @x = 4
+  end
+
+  def initialize
+    fill
+  end
+
+  def other
+    @x = 5
+  end
+
+  def x
+    @x
+  end
+end
+
+class Includer
+  include Shared
+end
+
+class Boxed(T)
+  @x : Int32?
+
+  macro fill
+    @x = 8
+  end
+
+  def initialize
+    fill
+  end
+
+  def x
+    @x
+  end
+end
+
+class Sited
+  def initialize
+    {% for n in [6] %}
+      @x = {{ n }}
+    {% end %}
+  end
+
+  def other
+    @x = 7
+  end
+
+  def x
+    @x
+  end
+end
+
+# The exit status, 238, stays under 256 (Windows hands on all 32 bits); no two sets of missing values leave the same one.
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  (Typed.new.x || 0) &* 100 &+ (Guessed.new.x || 0) &* 24 &+ (Includer.new.x || 0) &* 5 &+ (Sited.new.x || 0) &+ (Boxed(Int32).new.x || 0) &* 8
+end

@@ -1,0 +1,5 @@
+module where/refuses
+
+pub def refuses : Nil
+  puts {{ read_file("nothere/x.txt") }}
+end

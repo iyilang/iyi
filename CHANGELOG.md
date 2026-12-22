@@ -111,7 +111,16 @@
   flow, a `Std::ReferenceStorage` layout, an allocate or an instance or class
   variable initialised through a bare generic's name, and whatever a macro
   method cannot match are refused by name instead of miscompiled or run
-  differently.
+  differently. Macros also answer `TypeNode#superclass`, `#abstract?`,
+  `#subclasses`, `#all_subclasses`, `#includers`, `#constants`, `#constant`,
+  `#has_constant?`, `#has_method?`, `#all_methods`, `#class`, `#instance` and
+  `Def#visibility` as hosted does, in hosted's order, and refuse by name a
+  site that would read a type, constant or def hosted has not declared yet;
+  symbols print quoted as `Symbol.needs_quotes?` says (`:"a?"`, `:==`), a
+  string a macro interpolates keeps its quotes (`"#{ann[0]}"` is `"a"`), a
+  tuple holding a tuple prints `{ {1, 2} }`, and `@@n += 1` in a subclass of
+  the class that declares `@@n` is refused as hosted refuses it
+  (T17MacroGaps).
 - **`iyi doc` and `iyi mod context` show a module's overview** (#316): the
   comment above its `module` line, printed as comment lines right under
   that line (the `mod context` text pack keeps its first paragraph) and
@@ -1188,6 +1197,27 @@
   it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
 
 ### Changed
+
+- **The self-hosted compiler's own source compiles in a third less memory,
+  and nested `map`s no longer take time that doubles with their depth.**
+  The typed program was still reachable when the native back end ran, so the
+  collector's budget stayed three times what was live and the native phase
+  was the peak of the whole compile: 7.3 GB (Linux x86_64, the release-tier
+  tool compiling the compiler's own source). `typed_module` is no longer
+  inlined into the frame that kept its locals alive, the dead stack is
+  zeroed, the macro type keys and the call cover's answers (which held types,
+  and through them the whole program, for the life of the process) are
+  forgotten, and a collection runs before the native phase: 4.8 GB, the
+  verifier's phase now being the peak. The type of a block typed before its
+  call's body (`def map(& : T -> U) : Array(U) forall U`) is kept for the
+  outermost call, so a block written inside such a call is typed once
+  instead of twice at every level: sixteen nested `map`s compile in 0.3 s
+  and 175 MB, where the doubling took 6.9 s and 2.5 GB (twenty: 61 s and
+  13 GB). The answer to whether a call's arms cover its arguments is kept
+  for the shape of the program: 12.5% fewer instructions outside the
+  collector compiling the formatter. What the compiler writes does not
+  change: the executable of the compiler's own source and the IR of the
+  1,102 fixtures that build are the same as before.
 
 - **Integers of two different types no longer take the left one's type:
   `2 * big` is an `Int64` when `big` is one (#320).** Arithmetic and bitwise

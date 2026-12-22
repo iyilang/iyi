@@ -1,0 +1,11 @@
+# A class body assigns a value no guess reads to a class variable only its superclass declares: hosted cannot infer the
+# subclass's own (class_vars_initializer_visitor.cr), and refuses `@@n += 1` there.
+class A
+  @@n = 0
+end
+
+class B < A
+  @@n += 1
+end
+
+puts 1

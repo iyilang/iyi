@@ -2360,7 +2360,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    node.annotations = nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an instance variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))' \
+    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations), true)' \
     '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a lib keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -2384,7 +2384,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
+    '    class_chain(owner).reverse_each do |step|' '    class_chain(owner).each do |step|' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        type.add_annotation(kind, written)' '        nil' -- \
@@ -2393,7 +2393,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    if generic = mine.generic_base\n      mine = generic' $'    if generic = mine.generic_base\n      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an assigned variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))' '      nil' -- \
+    '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations), false)' '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an empty named tuple prints as braces" "$REPO/src/compiler/syntax/ast.iyi" \
     '      sb << "::NamedTuple.new"' '      sb << "{}"' -- \
@@ -2482,8 +2482,6 @@ fi
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   RW_ROWS=(
     "pipeline_macro_push_const|on the value of a constant"
-    "pipeline_macro_ivar_generic|a variable of a generic instance"
-    "pipeline_macro_default_first|MetaMacroVar#annotation on x"
   )
   rw_ok=1
   for row in "${RW_ROWS[@]}"; do
@@ -2498,12 +2496,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
       '          mark_shared(constant)' '          nil' -- \
       refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
-    prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-      'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
-      refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
-    prove_mutation "an uncertain variable answers its default value" "$REPO/src/compiler/macros/methods.iyi" \
-      'rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain &&' 'rec.is_a?(MetaMacroVar) && false &&' -- \
-      refused_mutation pipeline_macro_ivar_generic "a variable of a generic instance" || status=1
   fi
 else
   host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
@@ -2635,6 +2627,31 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_includers_order || status=1
 else
   host_limited "selfhost_pipeline: the generic includers run checks need a host that runs the programs they build"
+fi
+
+# A variable's annotations and default value are the ones hosted gives it (T19PrvMacro; hosted get_instance_var_initializer, the
+# first typed declaration's annotations): pipeline_macro_ivar_annotations, _default_first, _ivar_generic. The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_ivar_annotations pipeline_macro_default_first pipeline_macro_ivar_generic; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a variable's annotations are its first explicit declaration's" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @ivar_explicit[key] = annotations' '      @ivar_explicit[key] ||= annotations' -- \
+    closure_run_mutation_check pipeline_macro_ivar_annotations || status=1
+  prove_mutation "an assignment's annotations answer before an explicit declaration's" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @ivar_explicit[key]? || @ivar_guessed[key]?' '    @ivar_guessed[key]? || @ivar_explicit[key]?' -- \
+    closure_run_mutation_check pipeline_macro_default_first || status=1
+  prove_mutation "a variable written once in a generic is not certain" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return IvarInitial.new(written.empty? ? nil : written[0].value, true) if written.size <= 1' \
+    '    nil' -- \
+    closure_run_refusal_check pipeline_macro_ivar_generic || status=1
+else
+  host_limited "selfhost_pipeline: the variable annotation run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).

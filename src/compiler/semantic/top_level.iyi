@@ -4308,38 +4308,39 @@ pub class SemanticProgram < NonGenericModuleType
   # The entry's file, whose unsafe operation is refused first when several modules have one.
   property entry_file : String = ""
   property merge_hook : TypeHook?
-  # The annotations written before each explicit instance variable, by the type that declares it and its name
-  # (record_ivar_annotations): what a macro's `annotation` on the variable reads.
-  @ivar_annotations : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
-  @ivar_ambiguous : Set(String) = Set(String).new
+  # The annotations written before each instance variable, by the type that declares it and its name
+  # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
+  # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit
+  # declaration's (`@x : T`), or, when it has none, every annotation written before an assignment of it (`@x = v`), in the
+  # order written.
+  @ivar_explicit : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
+  @ivar_guessed : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
 
-  def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation)) : Nil
+  def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation), explicit : Bool) : Nil
     key = "#{owner.object_id} #{name}"
-    # Written again: hosted keeps the last typed declaration's annotations, which the port does not follow, so the first stays
-    # and the variable's annotations are not known to the port (macro_bindings.iyi refuses them by name).
-    if previous = @ivar_annotations[key]?
-      @ivar_ambiguous.add(key) unless previous.empty? && annotations.empty?
-      return nil
+    if explicit
+      @ivar_explicit[key] = annotations
+    else
+      held = @ivar_guessed[key]?
+      if held.nil?
+        held = [] of Annotation
+        @ivar_guessed[key] = held
+      end
+      annotations.each { |written| held << written }
     end
-    @ivar_annotations[key] = annotations
     nil
-  end
-
-  # Whether a second annotated declaration of the variable was met (record_ivar_annotations).
-  def ivar_annotations_ambiguous?(owner : Type, name : String) : Bool
-    @ivar_ambiguous.includes?("#{owner.object_id} #{name}")
   end
 
   # The annotations written before the declaration of *var*, an instance variable of *name* of the type whose
   # variables are read (*base* is the generic that type is an instance of, if it is): empty when none.
   def ivar_annotations_of(var : MetaTypeVar, name : String, base : Type?) : Array(Annotation)
     if owner = var.owner
-      if found = @ivar_annotations["#{owner.object_id} #{name}"]?
+      if found = ivar_annotations_recorded(owner, name)
         return found
       end
     end
     if generic = base
-      if found = @ivar_annotations["#{generic.object_id} #{name}"]?
+      if found = ivar_annotations_recorded(generic, name)
         return found
       end
     end
@@ -4348,7 +4349,8 @@ pub class SemanticProgram < NonGenericModuleType
 
   # What record_ivar_annotations kept for *owner*'s own variable *name*: nil when *owner* wrote none of that name.
   def ivar_annotations_recorded(owner : Type, name : String) : Array(Annotation)?
-    @ivar_annotations["#{owner.object_id} #{name}"]?
+    key = "#{owner.object_id} #{name}"
+    @ivar_explicit[key]? || @ivar_guessed[key]?
   end
 
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
@@ -10746,7 +10748,7 @@ pub class TopLevelVisitor < Visitor
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
     # read here, for the macro calls in it.
     if node.target.is_a?(InstanceVar)
-      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))
+      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations), false)
     end
     declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
@@ -10799,7 +10801,7 @@ pub class TopLevelVisitor < Visitor
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")
       end
       ivar_name = node.var.as(InstanceVar).name
-      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))
+      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations), true)
       @pending_ivars << PendingIvar.new(@current_type, ivar_name, node.declared_type, node.value, true, true)
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
     elsif node.var.is_a?(ClassVar)

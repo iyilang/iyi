@@ -1,0 +1,21 @@
+@[Unsafe("the native job shares read-only IR and symbols; MIR is handed between joined phases")]
+module compiler/native/parallel_job
+
+import compiler/ir/module::{Module}
+import compiler/ir/function::{Function}
+import compiler/native/mir::{MFunction}
+import compiler/native/target::{TargetDesc}
+
+@[Share]
+pub class NativeJob
+  getter mod : Module
+  getter syms : Hash(String, Int32)
+  getter darwin : Bool
+  getter desc : TargetDesc
+  getter functions : Array(Function)
+  property mirs : Array(MFunction | String)
+
+  def initialize(@mod : Module, @syms : Hash(String, Int32), @darwin : Bool, @desc : TargetDesc, @functions : Array(Function))
+    @mirs = [] of MFunction | String
+  end
+end

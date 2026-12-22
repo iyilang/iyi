@@ -17,6 +17,8 @@ import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
 import compiler/native/mir_const::{hoist_constants}
 import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc, isa_amd64}
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
+import compiler/native/parallel_job::{NativeJob}
+import std/parallel
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
 import compiler/native/frame::{lay_out}
@@ -243,12 +245,23 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   # .text states the largest alignment among its functions, and at least the target's own: a function that asks
   # for more (`align 64`) starts on that boundary in the section, and a linker places the section by what it states.
   text_align = desc.code_align
-  mod.functions.each do |fn|
-    next if fn.declaration?
-    mf = function_mir(mod, fn, syms, darwin, desc)
+  functions = [] of Function
+  mod.functions.each { |fn| functions << fn unless fn.declaration? }
+  job = NativeJob.new(mod, syms, darwin, desc, functions)
+  job.mirs = (0...functions.size).map_parallel do |i|
+    function_mir(job.mod, job.functions[i], job.syms, job.darwin, job.desc)
+  end
+  job.mirs.each do |mf|
+    declare_jump_tables(obj, mf.as(MFunction)) unless mf.is_a?(String)
+  end
+  encoded_functions = (0...functions.size).map_parallel do |i|
+    mf = job.mirs[i]
+    mf.is_a?(String) ? mf : encode_mir(mf.as(MFunction))
+  end
+  functions.each_with_index do |fn, i|
+    mf = job.mirs[i]
     return mf if mf.is_a?(String)
-    declare_jump_tables(obj, mf.as(MFunction))
-    encoded = encode_mir(mf.as(MFunction))
+    encoded = encoded_functions[i]
     return "#{fn.name}: #{encoded.as(EncodeError).message}" if encoded.is_a?(EncodeError)
     enc = encoded.as(EncodedFunction)
     align = fn.alignment.to_i64 > desc.code_align ? fn.alignment.to_i64 : desc.code_align

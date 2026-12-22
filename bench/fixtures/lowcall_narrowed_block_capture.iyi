@@ -27,8 +27,12 @@ def check_shape(other : BlockShape) : Bool
   elsif other.is_a?(BlockKindB)
     return true
   end
+  # `acc` is written by the block with another type than it enters with, so the block is typed again (the repeat starts
+  # from the locals narrowed out at its entry, `other` among them).
+  acc = 0
   run_block do
     return true if other.is_a?(BlockKindC)
+    acc = "again" if acc == 1
   end
   false
 end

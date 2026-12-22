@@ -2481,8 +2481,6 @@ fi
 # top-level expression's `{{ }}` after the later top-level sites. A case the port runs as hosted does is checked below.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   RW_ROWS=(
-    "pipeline_macro_push_for|on a collection a loop or block is walking"
-    "pipeline_macro_push_map|on a collection a loop or block is walking"
     "pipeline_macro_push_const|on the value of a constant"
     "pipeline_macro_methods_later|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
@@ -2502,12 +2500,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   if [ "$rw_ok" -eq 1 ]; then
-    prove_mutation "a loop's array may take a push" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '    if @iterating.has_key?(receiver.object_id)' '    if false' -- \
-      refused_mutation pipeline_macro_push_for "on a collection a loop or block is walking" || status=1
-    prove_mutation "a walk marks no array" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1' '      nil' -- \
-      refused_mutation pipeline_macro_push_map "on a collection a loop or block is walking" || status=1
     prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
       '          mark_shared(constant)' '          nil' -- \
       refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
@@ -2568,6 +2560,29 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_interp_arg || status=1
 else
   host_limited "selfhost_pipeline: the interpolation run checks need a host that runs the programs they build"
+fi
+
+# What a macro's `<<` on an array a loop walks does (T19PrvMacro; hosted macros/interpreter.cr visit_macro_for_array_like, the
+# ArrayLiteral map): `for` visits what the body appends, a `map` walks the size the literal had when it began
+# (pipeline_macro_push_for, _push_map). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_push_for pipeline_macro_push_map; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a loop's walk reads the size it started with" "$REPO/src/compiler/macros/interpreter.iyi" \
+    $'      i = 0\n      while i < elems.size && !halted?\n        @vars[mf.vars[0].name] = elems[i]' \
+    $'      i = 0\n      stop = elems.size\n      while i < stop && !halted?\n        @vars[mf.vars[0].name] = elems[i]' -- \
+    closure_run_mutation_check pipeline_macro_push_for || status=1
+  prove_mutation "a map reads the array live" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    limit = method == "map" ? elements.size : -1' '    limit = -1' -- \
+    closure_run_mutation_check pipeline_macro_push_map || status=1
+else
+  host_limited "selfhost_pipeline: the push run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).

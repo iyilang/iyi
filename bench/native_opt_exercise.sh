@@ -315,7 +315,7 @@ for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stor
 for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
-for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
+for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
@@ -1479,6 +1479,23 @@ prove_mutation 'LH3: a store of an array field does not stop a field load leavin
   '    return 4 if cls == 1' \
   -- mutation_check LH3 licm array_field_stays || fail 'LH3 was not caught'
 mutation_result LH3
+prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on the right' src/compiler/ir/opt/fold.iyi \
+  '  if swapped
+    predicate = if' \
+  '  if false
+    predicate = if' \
+  -- mutation_check FR1 simplify fold_icmp_range_keep || fail 'FR1 was not caught'
+mutation_result FR1
+prove_mutation 'FR2: x > the second largest is never true' src/compiler/ir/opt/fold.iyi \
+  '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu == largest' \
+  '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu >= largest &- 1_u64' \
+  -- mutation_check FR2 simplify fold_icmp_range_keep || fail 'FR2 was not caught'
+mutation_result FR2
+prove_mutation 'FR3: x > the signed largest minus one is never true' src/compiler/ir/opt/fold.iyi \
+  '           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half - 1_u64' \
+  '           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half' \
+  -- mutation_check FR3 simplify fold_icmp_range || fail 'FR3 was not caught'
+mutation_result FR3
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

@@ -10,7 +10,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{DefUse, Use, local_value?}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_cast}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -394,6 +394,7 @@ class Simplifier
       end
     when Op::ICmp
       value = fold_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1])
+      value = fold_range_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1]) unless value
       if !value && inst.args[0].type.int? && !wide_constant_pair?(inst.args[0], inst.args[1]) && same_value?(inst.args[0], inst.args[1]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
         value = reflexive_icmp(@builder, inst.aux_int)
       end

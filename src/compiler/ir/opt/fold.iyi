@@ -144,6 +144,66 @@ pub def fold_icmp(b : Builder, predicate : Int64, lhs : Value, rhs : Value) : Va
   b.const_int(b.types.int1, result ? 1_i64 : 0_i64)
 end
 
+# A comparison of an unknown integer with a constant that no value passes or every value passes: x < 0 and x >= 0
+# unsigned, x > the largest and x <= the largest, and the signed pair at the smallest and the largest. The constant may
+# be either operand.
+pub def fold_range_icmp(b : Builder, predicate : Int64, lhs : Value, rhs : Value) : Value?
+  return nil unless lhs.type == rhs.type && lhs.type.int? && lhs.type.bits <= 64
+  bits = lhs.type.bits
+  swapped = false
+  c = int_value(rhs)
+  if c.nil?
+    c = int_value(lhs)
+    return nil if c.nil?
+    swapped = true
+  end
+  cu = unsigned_value(bits, c)
+  largest = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+  half = 1_u64.unsafe_shl(bits - 1)
+  # With the constant on the left, `c < x` is `x > c`: the predicate that holds of the exchanged operands.
+  if swapped
+    predicate = if predicate == IntPredicate::ULT.value.to_i64
+                  IntPredicate::UGT.value.to_i64
+                elsif predicate == IntPredicate::ULE.value.to_i64
+                  IntPredicate::UGE.value.to_i64
+                elsif predicate == IntPredicate::UGT.value.to_i64
+                  IntPredicate::ULT.value.to_i64
+                elsif predicate == IntPredicate::UGE.value.to_i64
+                  IntPredicate::ULE.value.to_i64
+                elsif predicate == IntPredicate::SLT.value.to_i64
+                  IntPredicate::SGT.value.to_i64
+                elsif predicate == IntPredicate::SLE.value.to_i64
+                  IntPredicate::SGE.value.to_i64
+                elsif predicate == IntPredicate::SGT.value.to_i64
+                  IntPredicate::SLT.value.to_i64
+                elsif predicate == IntPredicate::SGE.value.to_i64
+                  IntPredicate::SLE.value.to_i64
+                else
+                  predicate
+                end
+  end
+  result = if predicate == IntPredicate::ULT.value.to_i64 && cu == 0_u64
+             false
+           elsif predicate == IntPredicate::UGE.value.to_i64 && cu == 0_u64
+             true
+           elsif predicate == IntPredicate::UGT.value.to_i64 && cu == largest
+             false
+           elsif predicate == IntPredicate::ULE.value.to_i64 && cu == largest
+             true
+           elsif predicate == IntPredicate::SLT.value.to_i64 && cu == half
+             false
+           elsif predicate == IntPredicate::SGE.value.to_i64 && cu == half
+             true
+           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half - 1_u64
+             false
+           elsif predicate == IntPredicate::SLE.value.to_i64 && cu == half - 1_u64
+             true
+           else
+             return nil
+           end
+  b.const_int(b.types.int1, result ? 1_i64 : 0_i64)
+end
+
 pub def fold_cast(b : Builder, op : Op, value : Value, dest : IrType) : Value?
   return nil unless value.type.int? && dest.int? && value.type.bits <= 64 && dest.bits <= 64
   v = int_value(value)

@@ -264,6 +264,24 @@ pub class MacroMethods
     result.to_s
   end
 
+  # Hosted `arg.to_number.to_i` (Annotation#[], methods.cr:3203-3205): the literal as the number its kind names, then an
+  # Int32, a float truncated toward zero. Nil where hosted raises its overflow: a float outside Int32 (before it is
+  # truncated, as Crystal checks it) or an integer Int32 cannot hold.
+  def self.macro_index(number : NumberLiteral) : Int32?
+    text = number.value
+    if float_kind?(number.kind)
+      value = text.to_f?
+      return nil if value.nil?
+      found = value.as(Float64)
+      found = found.to_f32.to_f64 if number.kind == NumberKind::F32
+      return nil unless found >= -2147483648.0 && found <= 2147483647.0
+      return found.to_i32
+    end
+    whole = text.to_i64?
+    return nil if whole.nil? || whole.as(Int64) < -2147483648_i64 || whole.as(Int64) > 2147483647_i64
+    whole.as(Int64).to_i32
+  end
+
   def self.eval_int(node : ASTNode) : Int64
     if node.is_a?(NumberLiteral)
       val_str = node.as(NumberLiteral).value
@@ -1351,7 +1369,12 @@ pub class MacroMethods
         return ArrayLiteral.new(vals_arr)
       when "[]"
         if args.size == 1
-          k = to_macro_id(args[0])
+          # Hosted NamedTupleLiteral#[] (methods.cr:1511-1520): the key is a symbol, an identifier or a string.
+          key_node = args[0]
+          unless key_node.is_a?(SymbolLiteral) || key_node.is_a?(MacroId) || key_node.is_a?(StringLiteral)
+            return refuse("argument to [] must be a symbol or string, not #{node_class_name(key_node)}:\n\n#{node_stringify(key_node)}")
+          end
+          k = to_macro_id(key_node)
           i = 0
           while i < nt.entries.size
             if nt.entries[i].key == k
@@ -1544,10 +1567,11 @@ pub class MacroMethods
         written_arg = args[0]
         if written_arg.is_a?(NumberLiteral)
           number = written_arg.as(NumberLiteral)
-          if float_kind?(number.kind) || number.value.size > 9
-            return refuse("Annotation#[] with the index #{number.value}: only a small integer index is ported (hosted truncates a float and fails on a huge one differently)")
+          taken = macro_index(number)
+          if taken.nil?
+            return refuse("Annotation#[] with the index #{number.value}: Arithmetic overflow")
           end
-          written_index = eval_int(written_arg).to_i32
+          written_index = taken.as(Int32)
           written_index = written.args.size + written_index if written_index < 0
           if written_index >= 0 && written_index < written.args.size
             item = written.args[written_index]

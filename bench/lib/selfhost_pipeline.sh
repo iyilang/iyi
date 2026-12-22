@@ -2484,7 +2484,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "pipeline_macro_push_const|on the value of a constant"
     "pipeline_macro_methods_later|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
-    "pipeline_macro_annotation_index|only a small integer index is ported"
     "pipeline_macro_ann_later|an annotation is written after this top-level site"
     "pipeline_macro_std_later|a def is written after this top-level site"
     "pipeline_macro_default_first|MetaMacroVar#annotation on x"
@@ -2517,9 +2516,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a std file is loaded before every site" "$REPO/src/compiler/macros/methods.iyi" \
       'File.basename(root) == "iyi" && MacroConfinement.under?' 'MacroConfinement.under?' -- \
       refused_mutation pipeline_macro_std_later "a def is written after this top-level site" || status=1
-    prove_mutation "an annotation index is any number" "$REPO/src/compiler/macros/methods.iyi" \
-      '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
-      refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1
     prove_mutation "another file's declarations are read" "$REPO/src/compiler/macros/methods.iyi" \
       '    library_file?(at.filename) ? 0 : 2' '    0' -- \
       refused_mutation pipeline_macro_cross_file "in another file, whose order against it the port does not know" || status=1
@@ -2583,6 +2579,24 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_push_map || status=1
 else
   host_limited "selfhost_pipeline: the push run checks need a host that runs the programs they build"
+fi
+
+# An annotation's index is a number cut to an Int32 (T19PrvMacro; hosted Annotation#[], methods.cr:3203-3205): a float is cut toward
+# zero, an index of more digits is hosted's overflow (pipeline_macro_annotation_index). The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_annotation_index; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a float index is rounded" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return found.to_i32' '      return (found + 0.5).to_i32' -- \
+    closure_run_mutation_check pipeline_macro_annotation_index || status=1
+else
+  host_limited "selfhost_pipeline: the annotation index run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).

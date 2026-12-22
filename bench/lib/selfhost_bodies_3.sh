@@ -596,7 +596,6 @@ TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 2
 TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
-bodies_with_yield_macro.iyi	7	not ported: a macro call in a with ... yield block that the scope TcWyMac answers (hosted call.cr:1216 in_macro_target)
 bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
 bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
 bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
@@ -639,6 +638,8 @@ bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
 bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString
 bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
+bodies_with_yield_macro.iyi	7
+bodies_with_yield_macro_scope.iyi	2\n5\nB\n40\n3\n9\n1
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -985,9 +986,12 @@ body_prove prove_mutation "a with scope's protected method is checked against th
 body_prove prove_mutation "a module-typed with scope is refused by name" "$MAIN_VISITOR" \
   '    if (ws.is_a?(NonGenericModuleType) && !ws.is_a?(SemanticProgram) && !ws.is_a?(FileModule) && !ws.is_a?(LibType)) || ws.is_a?(GenericModuleInstanceType)' \
   '    if false' -- typecheck_at_expected bodies_with_yield_module.iyi || status=1
-body_prove prove_mutation "a macro only the with scope defines is refused by name" "$MAIN_VISITOR" \
-  '            if a_macro.nil? || a_macro.object_id != ws_macro.object_id' \
-  '            if false' -- typecheck_at_expected bodies_with_yield_macro.iyi || status=1
+body_prove prove_mutation "a macro only the with scope defines is not found" "$MAIN_VISITOR" \
+  '          if ws_found.is_a?(Macro)' \
+  '          if false' -- typecheck_at_expected bodies_with_yield_macro.iyi || status=1
+body_prove prove_mutation "a def of the name in the with scope does not end the macro lookup" "$MAIN_VISITOR" \
+  '          elsif ws_found == true' \
+  '          elsif false' -- typecheck_at_expected bodies_with_yield_macro_scope.iyi || status=1
 body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
   '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).full_name != scope_type.as(Type).full_name)' \
   '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1

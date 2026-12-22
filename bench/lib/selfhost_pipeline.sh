@@ -2353,14 +2353,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    facts.is_union = mine.macro_union?' '    facts.is_union = false' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "TypeNode#annotation finds no annotation" "$REPO/src/compiler/macros/methods.iyi" \
-    '              return carried.last? || NilLiteral.new' '              return NilLiteral.new' -- \
+    '              return seen_annotation || NilLiteral.new' '              return NilLiteral.new' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a def keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?' \
     '    node.annotations = nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an instance variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))' \
+    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations), true)' \
     '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a lib keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -2384,7 +2384,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
+    '    class_chain(owner).reverse_each do |step|' '    class_chain(owner).each do |step|' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        type.add_annotation(kind, written)' '        nil' -- \
@@ -2393,7 +2393,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    if generic = mine.generic_base\n      mine = generic' $'    if generic = mine.generic_base\n      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an assigned variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))' '      nil' -- \
+    '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations), false)' '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an empty named tuple prints as braces" "$REPO/src/compiler/syntax/ast.iyi" \
     '      sb << "::NamedTuple.new"' '      sb << "{}"' -- \
@@ -2433,10 +2433,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     cp "$REPO/bench/fixtures/$sl.fixture" "$REPO/bench/fixtures/$sl.iyi"
   done
-  if refused_with "$WORK/tool$EXE" pipeline_macro_methods_sameline "a def is written after this top-level site"; then
-    echo "  pipeline_macro_methods_sameline is refused by name"
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_methods_sameline; then
+    echo "  pipeline_macro_methods_sameline runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_methods_sameline.runcheck.typed.out")"
   else
-    echo "  FAIL: pipeline_macro_methods_sameline is not refused by name"
+    echo "  FAIL: pipeline_macro_methods_sameline does not run as hosted's"
     status=1
   fi
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_sameline_before; then
@@ -2447,10 +2447,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return false' -- \
-    refused_mutation pipeline_macro_methods_sameline "a def is written after this top-level site" || status=1
+    closure_run_mutation_check pipeline_macro_methods_sameline || status=1
   prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return true' -- \
-    closure_run_refusal_check pipeline_macro_sameline_before || status=1
+    closure_run_mutation_check pipeline_macro_sameline_before || status=1
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     rm -f "$REPO/bench/fixtures/$sl.iyi"
   done
@@ -2476,26 +2476,12 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"
 fi
 
-# What the port cannot match to hosted is refused by name, never run differently (pipeline_macro_push_*, _methods_later,
-# _ivar_generic; hosted builds each): `<<` on an array a `for` or `map` is walking (hosted's `for` visits what is appended,
-# its `map` does not), on a constant's array (hosted runs a top-level site in source order), `methods` of a type with a
-# def after the site, and a generic instance's variable defaults and annotations.
+# What the port cannot match to hosted is refused by name, never run differently (hosted builds each of these fixtures): `<<`
+# on a constant's array, which hosted runs where its top-level site is reached, in source order, and the port expands a
+# top-level expression's `{{ }}` after the later top-level sites. A case the port runs as hosted does is checked below.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   RW_ROWS=(
-    "pipeline_macro_push_for|on a collection a loop or block is walking"
-    "pipeline_macro_push_map|on a collection a loop or block is walking"
     "pipeline_macro_push_const|on the value of a constant"
-    "pipeline_macro_methods_later|a def is written after this top-level site"
-    "pipeline_macro_ivar_generic|a variable of a generic instance"
-    "pipeline_macro_annotation_index|only a small integer index is ported"
-    "pipeline_macro_interp_ann|holds a string interpolation"
-    "pipeline_macro_interp_args|holds a string interpolation"
-    "pipeline_macro_interp_default|holds a string interpolation"
-    "pipeline_macro_interp_arg|holds a string interpolation"
-    "pipeline_macro_ann_later|an annotation is written after this top-level site"
-    "pipeline_macro_std_later|a def is written after this top-level site"
-    "pipeline_macro_default_first|MetaMacroVar#annotation on x"
-    "pipeline_macro_cross_file|in another file, whose order against it the port does not know"
   )
   rw_ok=1
   for row in "${RW_ROWS[@]}"; do
@@ -2507,53 +2493,201 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   if [ "$rw_ok" -eq 1 ]; then
-    prove_mutation "a loop's array may take a push" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '    if @iterating.has_key?(receiver.object_id)' '    if false' -- \
-      refused_mutation pipeline_macro_push_for "on a collection a loop or block is walking" || status=1
-    prove_mutation "a walk marks no array" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1' '      nil' -- \
-      refused_mutation pipeline_macro_push_map "on a collection a loop or block is walking" || status=1
     prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
       '          mark_shared(constant)' '          nil' -- \
       refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
-    prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '            if def_after_site?(item)
-              return refuse("TypeNode#methods on #{tn.name}' '            if false
-              return refuse("TypeNode#methods on #{tn.name}' -- \
-      refused_mutation pipeline_macro_methods_later "a def is written after this top-level site" || status=1
-    prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-      'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
-      refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
-    prove_mutation "an annotation's collection holding an interpolation is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)' '            nil' -- \
-      refused_mutation pipeline_macro_interp_ann "holds a string interpolation" || status=1
-    prove_mutation "an annotation's interpolated arguments are read" "$REPO/src/compiler/macros/methods.iyi" \
-      '        return refuse_interpolation("Annotation##{method} on #{written.path}") if held' '        nil' -- \
-      refused_mutation pipeline_macro_interp_args "holds a string interpolation" || status=1
-    prove_mutation "a variable's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '      if (held = initial) && folds_interpolation?(held)' '      if false' -- \
-      refused_mutation pipeline_macro_interp_default "holds a string interpolation" || status=1
-    prove_mutation "an argument's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)' '          nil' -- \
-      refused_mutation pipeline_macro_interp_arg "holds a string interpolation" || status=1
-    prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '                if declared_after_site?(written.location)' '                if false' -- \
-      refused_mutation pipeline_macro_ann_later "an annotation is written after this top-level site" || status=1
-    prove_mutation "a std file is loaded before every site" "$REPO/src/compiler/macros/methods.iyi" \
-      'File.basename(root) == "iyi" && MacroConfinement.under?' 'MacroConfinement.under?' -- \
-      refused_mutation pipeline_macro_std_later "a def is written after this top-level site" || status=1
-    prove_mutation "an annotation index is any number" "$REPO/src/compiler/macros/methods.iyi" \
-      '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
-      refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1
-    prove_mutation "another file's declarations are read" "$REPO/src/compiler/macros/methods.iyi" \
-      '    library_file?(at.filename) ? 0 : 2' '    0' -- \
-      refused_mutation pipeline_macro_cross_file "in another file, whose order against it the port does not know" || status=1
-    prove_mutation "an uncertain variable answers its default value" "$REPO/src/compiler/macros/methods.iyi" \
-      'rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain &&' 'rec.is_a?(MetaMacroVar) && false &&' -- \
-      refused_mutation pipeline_macro_ivar_generic "a variable of a generic instance" || status=1
   fi
 else
   host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
+fi
+
+# What a macro reads of an interpolation (T19PrvMacro; hosted macros/methods.cr): an annotation's argument, a variable's or an
+# argument's default value that holds one is printed as written, not folded (pipeline_macro_interp_ann, _interp_args,
+# _interp_default, _interp_arg). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_interp_ann pipeline_macro_interp_args pipeline_macro_interp_default pipeline_macro_interp_arg; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an annotation's argument is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    $'            item = written.args[written_index]\n            return item' \
+    $'            item = written.args[written_index]\n            return StringLiteral.new(node_stringify(item))' -- \
+    closure_run_mutation_check pipeline_macro_interp_ann || status=1
+  prove_mutation "an annotation's arguments are an array" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return TupleLiteral.new(positional)' '        return ArrayLiteral.new(positional)' -- \
+    closure_run_mutation_check pipeline_macro_interp_args || status=1
+  prove_mutation "a variable's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return initial.as(ASTNode) unless initial.nil?' \
+    '      return StringLiteral.new(node_stringify(initial.as(ASTNode))) unless initial.nil?' -- \
+    closure_run_mutation_check pipeline_macro_interp_default || status=1
+  prove_mutation "an argument's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    $'        if dv = arg_node.default_value\n          return dv' \
+    $'        if dv = arg_node.default_value\n          return StringLiteral.new(node_stringify(dv))' -- \
+    closure_run_mutation_check pipeline_macro_interp_arg || status=1
+else
+  host_limited "selfhost_pipeline: the interpolation run checks need a host that runs the programs they build"
+fi
+
+# What a macro's `<<` on an array a loop walks does (T19PrvMacro; hosted macros/interpreter.cr visit_macro_for_array_like, the
+# ArrayLiteral map): `for` visits what the body appends, a `map` walks the size the literal had when it began
+# (pipeline_macro_push_for, _push_map). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_push_for pipeline_macro_push_map; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a loop's walk reads the size it started with" "$REPO/src/compiler/macros/interpreter.iyi" \
+    $'      i = 0\n      while i < elems.size && !halted?\n        @vars[mf.vars[0].name] = elems[i]' \
+    $'      i = 0\n      stop = elems.size\n      while i < stop && !halted?\n        @vars[mf.vars[0].name] = elems[i]' -- \
+    closure_run_mutation_check pipeline_macro_push_for || status=1
+  prove_mutation "a map reads the array live" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    limit = method == "map" ? elements.size : -1' '    limit = -1' -- \
+    closure_run_mutation_check pipeline_macro_push_map || status=1
+else
+  host_limited "selfhost_pipeline: the push run checks need a host that runs the programs they build"
+fi
+
+# An annotation's index is a number cut to an Int32 (T19PrvMacro; hosted Annotation#[], methods.cr:3203-3205): a float is cut toward
+# zero, an index of more digits is hosted's overflow (pipeline_macro_annotation_index). The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_annotation_index; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a float index is rounded" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return found.to_i32' '      return (found + 0.5).to_i32' -- \
+    closure_run_mutation_check pipeline_macro_annotation_index || status=1
+else
+  host_limited "selfhost_pipeline: the annotation index run checks need a host that runs the programs they build"
+fi
+
+# What a top-level site reads of the declarations (T19PrvMacro; hosted semantic_visitor.cr visit(Require), visit(ImportDecl)): the
+# ones hosted has read where the site stands. A def or an annotation written after it in its file, or in a file a require or
+# import loads after it, is not there (pipeline_macro_methods_later, _ann_later, _cross_file, _std_later), and a def that
+# took the place of an earlier one is read as the earlier (_methods_replaced). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_methods_later pipeline_macro_ann_later pipeline_macro_cross_file pipeline_macro_std_later pipeline_macro_methods_replaced; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+    '          seen_methods = visible_defs(lookup.call(!@@site.nil?), "TypeNode#methods on #{tn.name}")' \
+    '          seen_methods = lookup.call(!@@site.nil?)' -- \
+    closure_run_mutation_check pipeline_macro_methods_later || status=1
+  prove_mutation "a def that took an earlier one's place is not read as the earlier" "$REPO/src/compiler/macros/methods.iyi" \
+    '        held = held.as(Def).previous' '        held = nil' -- \
+    closure_run_mutation_check pipeline_macro_methods_replaced || status=1
+  prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+    $'                when 0\n                  seen_annotation = written' \
+    $'                when 0, 1\n                  seen_annotation = written' -- \
+    closure_run_mutation_check pipeline_macro_ann_later || status=1
+  prove_mutation "a file loaded after the site is read before it" "$REPO/src/compiler/macros/type_facts.iyi" \
+    '      return 1 if a[i] > b[i]' '      return 0 if a[i] > b[i]' -- \
+    closure_run_mutation_check pipeline_macro_cross_file || status=1
+  prove_mutation "no file is placed by its require" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @program.load_order.loaded(file, here.as(String), at, nth)' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_std_later || status=1
+else
+  host_limited "selfhost_pipeline: the site order run checks need a host that runs the programs they build"
+fi
+
+# A generic module's includers are the types that include its instances, in the order written (T19PrvMacro; hosted
+# GenericModuleInstanceType#add_including_type): pipeline_macro_includers_generic, _includers_order. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_includers_generic pipeline_macro_includers_order; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a generic module's includes are not logged" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)\n      end\n    end\n    run_module_hooks(node.name, type, "included", node)' \
+    $'      end\n    end\n    run_module_hooks(node.name, type, "included", node)' -- \
+    closure_run_mutation_check pipeline_macro_includers_generic || status=1
+  prove_mutation "an include written after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        case MacroMethods.site_order(written.location)' '        case 0' -- \
+    closure_run_mutation_check pipeline_macro_includers_order || status=1
+else
+  host_limited "selfhost_pipeline: the generic includers run checks need a host that runs the programs they build"
+fi
+
+# A variable's annotations and default value are the ones hosted gives it (T19PrvMacro; hosted get_instance_var_initializer, the
+# first typed declaration's annotations): pipeline_macro_ivar_annotations, _default_first, _ivar_generic. The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_ivar_annotations pipeline_macro_default_first pipeline_macro_ivar_generic; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a variable's annotations are its first explicit declaration's" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @ivar_explicit[key] = annotations' '      @ivar_explicit[key] ||= annotations' -- \
+    closure_run_mutation_check pipeline_macro_ivar_annotations || status=1
+  prove_mutation "an assignment's annotations answer before an explicit declaration's" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @ivar_explicit[key]? || @ivar_guessed[key]?' '    @ivar_guessed[key]? || @ivar_explicit[key]?' -- \
+    closure_run_mutation_check pipeline_macro_default_first || status=1
+  prove_mutation "a variable written once in a generic is not certain" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return IvarInitial.new(written.empty? ? nil : written[0].value, true) if written.size <= 1' \
+    '    nil' -- \
+    closure_run_refusal_check pipeline_macro_ivar_generic || status=1
+else
+  host_limited "selfhost_pipeline: the variable annotation run checks need a host that runs the programs they build"
+fi
+
+# An annotation a macro writes as a call's argument makes the call a raise (T19PrvMacro; hosted cleanup_transformer.cr:711-720,
+# untyped_call_raise): pipeline_macro_ann_value builds and panics where the call is reached, as hosted's does. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_ann_value panic; then
+    echo "  pipeline_macro_ann_value panics as hosted's does: $(head -n 1 "$WORK/pipeline_macro_ann_value.runcheck.typed.err" | cut -c1-120)"
+  else
+    echo "  FAIL: pipeline_macro_ann_value does not panic as hosted's does"
+    status=1
+  fi
+  prove_mutation "an annotation written as a call's argument has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no type"' \
+    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no value"' -- \
+    closure_run_mutation_check pipeline_macro_ann_value panic || status=1
+else
+  host_limited "selfhost_pipeline: the annotation as an argument run checks need a host that runs the programs they build"
+fi
+
+# `offsetof(T, @x)` and `offsetof(Tuple, i)` are an Int32 of the layout (T19PrvMacro; hosted main_visitor.cr:3316-3365):
+# pipeline_offsetof. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_offsetof; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a class's offsets start after a type id" "$REPO/src/compiler/lower/lower.iyi" \
+    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))' \
+    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + 1)' -- \
+    closure_run_mutation_check pipeline_offsetof || status=1
+else
+  host_limited "selfhost_pipeline: the offsetof run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).
@@ -2600,7 +2734,7 @@ fi
 # after the program's own code. The port refused each by name, or never ran it. The program prints as hosted's build does.
 # A hook macro with another parameter count, an annotation before an instance variable that names no type, a second
 # argument to `env` are refused by both (UNUSED_CHECKS above); an annotation a macro writes where a value is read
-# (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the port refuses by name.
+# (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the reads section above compares.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for hook_fixture in pipeline_hook_inherited pipeline_hook_module pipeline_hook_method_added pipeline_hook_finished pipeline_hook_finished_nested pipeline_hook_finished_import; do
     if closure_run_check "$WORK/tool$EXE" "$hook_fixture"; then
@@ -2649,26 +2783,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      accept_type_body(node.body)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' \
     $'      node.body.accept(self)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' -- \
     closure_run_refusal_check pipeline_hook_finished_import || status=1
-  if refused_with "$WORK/tool$EXE" pipeline_macro_ann_value "written where a value is read"; then
-    echo "  pipeline_macro_ann_value is refused by name"
-  else
-    echo "  FAIL: pipeline_macro_ann_value is not refused by name"
-    status=1
-  fi
-  if refused_with "$WORK/tool$EXE" pipeline_macro_includers_generic "TypeNode#includers"; then
-    echo "  pipeline_macro_includers_generic is refused by name"
-  else
-    echo "  FAIL: pipeline_macro_includers_generic is not refused by name"
-    status=1
-  fi
-  prove_mutation "a generic module's includers are read from the port's own list" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    return nil if type.is_a?(GenericModuleType)' \
-    '    nil' -- \
-    refused_mutation pipeline_macro_includers_generic "TypeNode#includers" || status=1
-  prove_mutation "an annotation read as a value is typed no value" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    refuse(node, "not ported: the annotation #{node} written where a value is read' \
-    '    false && refuse(node, "not ported: the annotation #{node} written where a value is read' -- \
-    refused_mutation pipeline_macro_ann_value "written where a value is read" || status=1
 else
   host_limited "selfhost_pipeline: the macro hooks' run checks need a host that runs the programs they build"
 fi
@@ -2719,8 +2833,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '          return BoolLiteral.new(false)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "has_method? answers the opposite" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return BoolLiteral.new(!found_has_method.empty?)' \
-    '        return BoolLiteral.new(found_has_method.empty?)' -- \
+    '        return BoolLiteral.new(!seen_has_method.empty?)' \
+    '        return BoolLiteral.new(seen_has_method.empty?)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \

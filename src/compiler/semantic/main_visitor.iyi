@@ -1,6 +1,7 @@
 module compiler/semantic/main_visitor
 
 import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/ast::{ASTNode, Primitive, NodeMap, Alias, AlignOf, And, Annotation, AnnotationDef, Arg, ArrayLiteral, Asm, AsmOperand, Assign, AssocTypeDecl, Block, BoolLiteral, Break, CStructOrUnionDef, Call, Case, Cast, CharLiteral, ClassDef, ClassVar, Def, Defer, DoubleSplat, EnumDef, ExceptionHandler, Expressions, Extend, ExternalVar, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, ImportDecl, Include, InstanceAlignOf, InstanceSizeOf, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, Metaclass, ModuleDef, ModuleHeader, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, NilableCast, Nop, Not, NumberLiteral, OffsetOf, OpAssign, Or, Out, Path, PointerOf, ProcLiteral, ProcNotation, ProcPointer, Propagate, RangeLiteral, ReadInstanceVar, Recover, RegexLiteral, Require, Rescue, RespondsTo, Return, Select, Self, SizeOf, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, TypeDeclaration, TypeDef, TypeOf, Underscore, UninitializedVar, Union, Unless, Until, UsingDecl, Var, VisibilityModifier, When, While, Yield}
 import compiler/syntax/token::{NumberKind, TokenKind}
 import compiler/syntax/visitor::{Visitor}
@@ -32,7 +33,7 @@ import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/late_instances::{LateInstances}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
+import compiler/semantic/type_nodes::{visit_offset_of, visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
 import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, set_pointer_of_type}
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
@@ -966,6 +967,10 @@ pub class MainVisitor < TypeNodeHost
   # Lowering reads this map the same way it reads lib_call_targets. The typed
   # dump prints nothing from it.
   property expansions : NodeMap(ASTNode) = NodeMap(ASTNode).new
+  # The argument of the call being typed that is being visited now (a macro expression there may write an annotation, which
+  # the call makes a raise of: untyped_call_raise), and the macro expressions that wrote one.
+  @annotation_arg : ASTNode? = nil
+  @annotation_values : Set(UInt64) = Set(UInt64).new
   # The constant each path names in its lexical scope (hosted Path#target_const,
   # main_visitor.cr:235). Lowering reads this binding instead of resolving it again.
   property target_consts : NodeMap(Const) = NodeMap(Const).new
@@ -1959,6 +1964,12 @@ pub class MainVisitor < TypeNodeHost
       end
       @expansions[node] = expanded
     end
+    # An annotation a macro writes as the argument of a call has no type, and hosted turns that call into a raise
+    # (cleanup_transformer.cr:711-714, untyped_call_raise).
+    if expanded.is_a?(Annotation) && (written = @annotation_arg) && written.object_id == node.object_id
+      @annotation_values.add(node.object_id)
+      return false
+    end
     scan_body_expansion(node, expanded)
     expanded.accept(self)
     if et = child_type(expanded)
@@ -2403,10 +2414,11 @@ pub class MainVisitor < TypeNodeHost
   # iyi: an annotation is a sibling of the def it annotates, not an expression.
   # The hosted pass does not type or walk it, so neither does the port; the
   # primitive name is read from the Annotation by the lowering (S2d owns that).
-  # One met here is written where a value is read (`puts({{ K.annotation(Tag) }})`): hosted builds that and the program
-  # panics when it runs, "can't execute `puts(@[Tag])`: `@[Tag]` has no type", so the port refuses it by name.
+  # One met here is written where a value is read other than as the argument of a call (`x = {{ K.annotation(Tag) }}`):
+  # hosted builds some of those and the program panics when it runs, which the port does not match, so it refuses them by
+  # name. As the argument of a call (`puts({{ K.annotation(Tag) }})`) it makes the call a raise (untyped_call_raise).
   def visit(node : Annotation) : Bool
-    refuse(node, "not ported: the annotation #{node} written where a value is read (`{{ T.annotation(A) }}` as an expression): hosted builds the program and it panics when it runs, \"can't execute ...: `#{node}` has no type\"")
+    refuse(node, "not ported: the annotation #{node} written where a value is read (`{{ T.annotation(A) }}` as an expression) other than as the argument of a call: hosted builds the program and it panics when it runs, \"can't execute ...: `#{node}` has no type\"")
   end
 
   # Returns the local variable name if `exp` is a local variable read or
@@ -2936,16 +2948,18 @@ pub class MainVisitor < TypeNodeHost
         # A generic's macros are written on the generic type, which its instance's defs are typed under.
         a_macro = lookup_type.as(GenericInstanceType).generic_type.as(ModuleType).lookup_call_macro?(node)
       end
-      # Hosted in_macro_target (call.cr:1216-1219) asks a with ... yield's scope first; a macro it answers that the
-      # scope of the call does not is not expanded here yet.
+      # Hosted in_macro_target (call.cr:1665-1669) asks a with ... yield's scope first, and that alone (its own macros and its
+      # ancestors', not the program's): a macro it answers is the call's, and a def of the name there (DefInMacroLookup) ends
+      # the lookup with no macro (call.cr:1612-1620). The macro is expanded where the call is written, so `@type` is that
+      # scope's (semantic_visitor.cr:2124).
       if ws = @with_scope
         ws_lookup = ws.is_a?(VirtualType) ? ws.as(VirtualType).base_type : ws
         if ws_lookup.is_a?(ModuleType)
-          if ws_macro = ws_lookup.as(ModuleType).lookup_call_macro?(node)
-            if a_macro.nil? || a_macro.object_id != ws_macro.object_id
-              refuse(node, "not ported: a macro call in a with ... yield block that the scope #{ws.full_name} answers (hosted call.cr:1216 in_macro_target)")
-              return true
-            end
+          ws_found = ws_lookup.as(ModuleType).lookup_scope_macro?(node)
+          if ws_found.is_a?(Macro)
+            a_macro = ws_found.as(Macro)
+          elsif ws_found == true
+            a_macro = nil
           end
         end
       end
@@ -11781,13 +11795,24 @@ pub class MainVisitor < TypeNodeHost
       return lib_struct_named_new(node)
     end
     return false unless expand_call_splats(node)
+    saved_annotation_arg = @annotation_arg
     node.args.each_with_index do |arg, index|
-      arg.accept(self) unless tree_receiver && index == 0
+      unless tree_receiver && index == 0
+        @annotation_arg = arg
+        arg.accept(self)
+      end
     end
     if named = node.named_args
       named.each do |arg|
+        @annotation_arg = arg.value
         arg.value.accept(self)
       end
+    end
+    @annotation_arg = saved_annotation_arg
+    if operand = annotation_operand(node)
+      @needs_type_filters = saved_call_ntf
+      @type_filters = nil
+      return untyped_call_raise(node, operand)
     end
     if receives_no_return?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -12084,6 +12109,54 @@ pub class MainVisitor < TypeNodeHost
     TypeQueries.all_subclasses(lookup_in).each do |sub|
       next unless sub.is_a?(ModuleType)
       return true unless lookup_call_arms(sub, sub, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast).matches.empty?
+    end
+    false
+  end
+
+  # The first argument of *node* with no type, when it is a macro expression that wrote an annotation: hosted checks the
+  # arguments in order and names the first without a type (cleanup_transformer.cr:711-720).
+  def annotation_operand(node : Call) : ASTNode?
+    node.args.each do |arg|
+      return arg if type_of?(arg).nil? && @annotation_values.includes?(arg.object_id)
+      return nil if type_of?(arg).nil?
+    end
+    if named = node.named_args
+      named.each do |arg|
+        return arg.value if type_of?(arg.value).nil? && @annotation_values.includes?(arg.value.object_id)
+        return nil if type_of?(arg.value).nil?
+      end
+    end
+    nil
+  end
+
+  # Hosted cleanup_transformer.cr transform(Call) replaces a call with an argument that has no type by
+  # `raise "can't execute `<call>` at <place>: `<argument>` has no type"` (untyped_expression), the call written with the
+  # expansions of its macro arguments. The program builds, and panics where the call is reached.
+  def untyped_call_raise(node : Call, operand : ASTNode) : Bool
+    shown_args = node.args.map { |arg| @annotation_values.includes?(arg.object_id) ? @expansions[arg] : arg }
+    shown_named : Array(NamedArgument)? = nil
+    if named = node.named_args
+      shown_named = named.map { |arg| @annotation_values.includes?(arg.value.object_id) ? NamedArgument.new(arg.name, @expansions[arg.value]) : arg }
+    end
+    shown = Call.new(node.obj, node.name, shown_args, node.block, node.block_arg, shown_named, node.has_parentheses)
+    shown.global = node.global
+    where = node.location
+    if where && where.macro_expansion
+      return refuse(node, "not ported: a call a macro wrote, with an annotation as its argument: hosted names its place as a macro expansion's, and the program panics where it is reached")
+    end
+    place = where.nil? ? "" : (where.pragma_file ? where.to_s : "#{HostNames.of(where.filename)}:#{where.line_number}:#{where.column_number}")
+    # Hosted names the argument as the call holds it: a named argument with its name.
+    untyped = @expansions[operand]
+    if named = node.named_args
+      named.each { |arg| untyped = NamedArgument.new(arg.name, untyped) if arg.value.object_id == operand.object_id }
+    end
+    message = "can't execute `#{shown}` at #{place}: `#{untyped}` has no type"
+    raiser = Call.global("raise", StringLiteral.new(message))
+    raiser.at(node)
+    @expansions[node] = raiser
+    raiser.accept(self)
+    if et = child_type(raiser)
+      set_type(node, et)
     end
     false
   end
@@ -13728,6 +13801,10 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : AlignOf) : Bool
     visit_align_of(self, node)
+  end
+
+  def visit(node : OffsetOf) : Bool
+    visit_offset_of(self, node)
   end
 
   def visit(node : InstanceSizeOf) : Bool

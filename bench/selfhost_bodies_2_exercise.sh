@@ -136,11 +136,19 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       return lib_struct_named_new(node)
     end
     return false unless expand_call_splats(node)
+    saved_annotation_arg = @annotation_arg
     node.args.each_with_index do |arg, index|
-      arg.accept(self) unless tree_receiver && index == 0
+      unless tree_receiver && index == 0
+        @annotation_arg = arg
+        arg.accept(self)
+      end
     end" \
-  "    node.args.each_with_index do |arg, index|
-      arg.accept(self) unless tree_receiver && index == 0
+  "    saved_annotation_arg = @annotation_arg
+    node.args.each_with_index do |arg, index|
+      unless tree_receiver && index == 0
+        @annotation_arg = arg
+        arg.accept(self)
+      end
     end
     if obj = node.obj
       if tree_receiver

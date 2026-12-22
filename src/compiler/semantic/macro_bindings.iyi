@@ -2,7 +2,7 @@ module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
-import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
@@ -82,15 +82,22 @@ pub class MacroBindings
     if owner.is_a?(ModuleType)
       owner.as(ModuleType).all_instance_vars.each do |name, var|
         initial = initializer_of(owner, name, var)
-        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && !annotations_ambiguous?(owner, name))
+        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
       end
     elsif owner.is_a?(GenericClassInstanceType)
-      generic = owner.as(GenericClassInstanceType)
-      generic.all_instance_vars.each do |name, var|
-        out << ivar_fact(name, var, owner.program.ivar_annotations_of(var, name, generic.generic_type), nil, false)
+      owner.as(GenericClassInstanceType).all_instance_vars.each do |name, var|
+        initial = initializer_of(owner, name, var)
+        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
       end
     end
     out
+  end
+
+  # The class *step* inherits from, a generic class's instance included (hosted ClassType#superclass).
+  def self.superclass_of(step : Type) : Type?
+    return step.as(ClassType).superclass if step.is_a?(ClassType)
+    return step.as(GenericClassInstanceType).superclass if step.is_a?(GenericClassInstanceType)
+    nil
   end
 
   def self.ivar_fact(name : String, var : MetaTypeVar, annotations : Array(Annotation), default_value : ASTNode?, certain : Bool) : MacroInstanceVarFact
@@ -106,6 +113,18 @@ pub class MacroBindings
   # a variable declared by a generic type, or a value a module or another parent also writes.
   def self.initializer_of(owner : Type, name : String, var : MetaTypeVar) : IvarInitial
     program = owner.program
+    # Hosted copies a value written for a variable into every type it reaches (a module's into each includer, a generic's into
+    # each instance and each class that inherits an instance, a class's into the types below it by the ancestors walk), and
+    # `get_instance_var_initializer` answers the first one it finds. With every value written by one type among those *owner*
+    # reaches, the first of them is the one to find, whatever the shape of the types between.
+    reach = reaching_owners(owner)
+    written = [] of InstanceVarInitializer
+    program.instance_var_initializers.each do |entry|
+      written << entry if entry.name == name && reach.includes?(entry.owner.object_id)
+    end
+    return IvarInitial.new(written.empty? ? nil : written[0].value, true) if written.size <= 1
+    # Several values written by one type are copied in the order written, so the first is the one hosted finds.
+    return IvarInitial.new(written[0].value, true) if written.all? { |entry| entry.owner.object_id == written[0].owner.object_id }
     chain = [] of Type
     current : Type? = owner
     while step = current
@@ -143,36 +162,93 @@ pub class MacroBindings
     IvarInitial.new(found, certain)
   end
 
-  # The annotations written before a variable's declaration: where its own type recorded them, else (a variable the
-  # port guessed from an assignment has no owner) where the least derived class of *owner*'s chain that wrote it did.
-  # Hosted keeps the declaration that made the variable, an ancestor's, so a subclass's annotated assignment of an
-  # inherited variable adds none, and an ancestor's plain declaration is the answer even when a subclass annotates.
-  def self.written_annotations(owner : Type, var : MetaTypeVar, name : String) : Array(Annotation)
-    program = owner.program
-    found = program.ivar_annotations_of(var, name, nil)
-    return found unless found.empty?
-    chain = [] of Type
-    current : Type? = owner
-    while step = current
-      chain << step
-      current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
-    end
-    chain.reverse_each do |step|
-      if recorded = program.ivar_annotations_recorded(step, name)
-        return recorded
+  # The types a copy of a value or a declaration written for a variable of *owner* comes from (hosted's copies reach a type
+  # from its superclass chain, the modules these include, and the generic type of an instance among them), *owner* first.
+  def self.reaching_types(owner : Type) : Array(Type)
+    seen = Set(UInt64).new
+    order = [] of Type
+    pending = [owner] of Type
+    while step = pending.shift?
+      next if seen.includes?(step.object_id)
+      seen.add(step.object_id)
+      order << step
+      if generic = step.generic_base
+        pending << generic
       end
+      if step.is_a?(ModuleType)
+        step.as(ModuleType).parents.each { |parent| pending << parent }
+      elsif step.is_a?(GenericClassInstanceType)
+        instance = step.as(GenericClassInstanceType)
+        instance.included_modules.each { |parent| pending << parent }
+        if superclass = instance.superclass
+          pending << superclass
+        end
+      end
+    end
+    order
+  end
+
+  def self.reaching_owners(owner : Type) : Set(UInt64)
+    reach = Set(UInt64).new
+    reaching_types(owner).each { |step| reach.add(step.object_id) }
+    reach
+  end
+
+  # The types among those *owner* reaches that wrote a declaration of the variable *name* (each by the generic it is an
+  # instance of, which holds the record).
+  def self.annotation_declarers(owner : Type, name : String) : Array(Type)
+    program = owner.program
+    seen = Set(UInt64).new
+    found = [] of Type
+    reaching_types(owner).each do |step|
+      held = step.generic_base || step
+      next if seen.includes?(held.object_id)
+      seen.add(held.object_id)
+      found << held unless program.ivar_annotations_recorded(held, name).nil?
     end
     found
   end
 
-  # Whether a variable of the chain was declared twice with annotations on either (hosted takes the first declaration).
-  def self.annotations_ambiguous?(owner : Type, name : String) : Bool
+  # The classes *owner* inherits from, itself first.
+  def self.class_chain(owner : Type) : Array(Type)
+    chain = [] of Type
     current : Type? = owner
     while step = current
-      return true if owner.program.ivar_annotations_ambiguous?(step, name)
-      current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
+      chain << step
+      current = superclass_of(step)
     end
-    false
+    chain
+  end
+
+  # Whether the port knows which declaration of the variable hosted gives its annotations: one type wrote it, or every type that
+  # did is a class *owner* inherits from (a module or a type beside the chain that also wrote it is a declaration whose
+  # order against the others is not ported).
+  def self.annotations_certain?(owner : Type, name : String) : Bool
+    declarers = annotation_declarers(owner, name)
+    return true if declarers.size <= 1
+    chain = class_chain(owner).map { |step| (step.generic_base || step).object_id }
+    declarers.all? { |held| chain.includes?(held.object_id) }
+  end
+
+  # The annotations written before a variable's declaration: where the one type that wrote it recorded them, else where its
+  # own type recorded them (a variable the port guessed from an assignment has no owner), else where the least derived class of
+  # *owner*'s chain that wrote it did. Hosted keeps the declaration that made the variable, an ancestor's, so a subclass's
+  # annotated assignment of an inherited variable adds none, and an ancestor's plain declaration is the answer even when a
+  # subclass annotates.
+  def self.written_annotations(owner : Type, var : MetaTypeVar, name : String) : Array(Annotation)
+    program = owner.program
+    declarers = annotation_declarers(owner, name)
+    if declarers.size == 1
+      return program.ivar_annotations_recorded(declarers[0], name).as(Array(Annotation))
+    end
+    found = program.ivar_annotations_of(var, name, owner.generic_base)
+    return found unless found.empty?
+    class_chain(owner).reverse_each do |step|
+      if recorded = program.ivar_annotations_recorded(step.generic_base || step, name)
+        return recorded
+      end
+    end
+    found
   end
 
   def self.collect_methods(owner : ModuleType, methods : Array(Def)) : Nil

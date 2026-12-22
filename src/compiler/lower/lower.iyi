@@ -28,8 +28,9 @@ import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
-import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
-import compiler/types/types::{TupleInstanceType}
+import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, OffsetOf}
+import compiler/types/types::{GenericClassInstanceType, TupleInstanceType}
+import compiler/semantic/top_level::{NonGenericClassType}
 import compiler/lower/helpers::{build_string_constant}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
@@ -415,6 +416,37 @@ def codegen_align_of(low : Lowerer, node : AlignOf) : Nil
   low.last = low.builder.const_int(low.module.types.int(32), align.to_i64)
 end
 
+# `offsetof(T, @x)` and `offsetof(Tuple, i)`: hosted typing folds it to an Int32 literal (main_visitor.cr:3316-3365) of the
+# layout's offset of the element: a struct's or tuple's field of its LLVM type (`Program#offset_of`, codegen.cr:205-208),
+# a class's field of its struct type (`instance_offset_of`, 210-215), where Crystal's layout puts the type id in front as
+# the first element and iyi's puts it under the object. The element is the variable's place among the type's
+# `all_instance_vars`.
+def codegen_offset_of(low : Lowerer, node : OffsetOf) : Nil
+  measured = low.analysed.type_of?(node.offsetof_type)
+  raise "BUG: the analysed program has no type for the operand of offsetof (hosted main_visitor.cr: visit(OffsetOf))" if measured.nil?
+  type = measured.as(Type)
+  offset = node.offset
+  at = 0_i64
+  if type.is_a?(TupleInstanceType)
+    at = low.typer.offset_of(low.typer.llvm_type(type), offset.as(NumberLiteral).value.to_i)
+  else
+    ivars = type.is_a?(NonGenericClassType) ? type.as(NonGenericClassType).all_instance_vars : type.as(GenericClassInstanceType).all_instance_vars
+    index = 0
+    found = -1
+    ivars.each_key do |name|
+      found = index if name == offset.as(InstanceVar).name
+      index = index + 1
+    end
+    raise "BUG: offsetof names no instance variable of #{type.full_name} (hosted main_visitor.cr: visit(OffsetOf))" if found < 0
+    if type.struct?
+      at = low.typer.offset_of(low.typer.llvm_type(type), found)
+    else
+      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))
+    end
+  end
+  low.last = low.builder.const_int(low.module.types.int(32), at)
+end
+
 # `instance_sizeof(T)` and `instance_alignof(T)`: hosted typing folds them (main_visitor.cr:3261-3287,
 # visit_instance_size_or_align_of) when the operand is a class (devirtualized), not a metaclass, not a struct and not a
 # `typeof`, to `Program#instance_size_of` / `instance_align_of` of `sizeof_type` (codegen.cr:187-203: the size or ABI
@@ -762,6 +794,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   end
   if node.is_a?(AlignOf)
     codegen_align_of(low, node.as(AlignOf))
+    return
+  end
+  if node.is_a?(OffsetOf)
+    codegen_offset_of(low, node.as(OffsetOf))
     return
   end
   if node.is_a?(InstanceSizeOf)

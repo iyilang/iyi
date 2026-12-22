@@ -15,7 +15,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
-import compiler/macros/type_facts::{MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
@@ -1147,10 +1147,10 @@ pub abstract class ModuleType < NamedType
   # metaclass) the macros are the instance type's, as hosted keeps a type's macros on its metaclass (`lookup_macro`,
   # types.cr:641-667): a class method of the name hides them, and the ancestors' follow (`lookup_path_macro_in_scope?`).
   def lookup_call_macro?(call : Call) : Macro?
-    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
-    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
+    found = lookup_scope_macro?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
+    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
     # Hosted Call#in_macro_target (call.cr:1226-1230): a scope whose instance type is a module (the program is one)
     # looks in Object too, so `getter` and the other macros Object defines work in a module's body. The test is
     # hosted_module?'s, written out: a bare call of a unit def from this virtual self is a dispatched call the port's
@@ -1245,6 +1245,15 @@ pub abstract class ModuleType < NamedType
 
   def lookup_call_macro_in_scope?(call : Call) : Macro | Bool | Nil
     lookup_call_macro_in_scope?(call, Set(UInt64).new)
+  end
+
+  # What this type alone answers for a macro call written in its scope (hosted `Type#lookup_macro` of the scope): the macro,
+  # true when a def of the name hides the macros (hosted DefInMacroLookup), nil when it has none. A with ... yield's scope
+  # is asked this and nothing more (hosted Call#in_macro_target asks it first, then the call's own scope, Object, the
+  # program and the file's private macros).
+  def lookup_scope_macro?(call : Call) : Macro | Bool | Nil
+    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
+    instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
   end
 
   # A type already searched on this walk is not searched again (seen): the
@@ -3140,9 +3149,21 @@ pub class LibType < NonGenericModuleType
   end
 end
 
+# One `include` or `extend` of an instance of a generic module, where hosted adds the including type to the generic's
+# list (GenericModuleInstanceType#add_including_type): the type that wrote it and the place it is written.
+pub class GenericInclude
+  getter owner : Type
+  getter location : Location?
+
+  def initialize(@owner : Type, @location : Location?)
+  end
+end
+
 pub class GenericModuleType < ModuleType
   getter type_vars : Array(String)
   property splat_index : Int32?
+  # The includes of its instances, in the order written (which is the order hosted records the includers in).
+  getter include_log : Array(GenericInclude) = [] of GenericInclude
 
   # The unbound generic with its type variables, `Box(T)`: the hosted
   # `to_s_with_options` (2204-2215). `full_name` is the name without them.
@@ -3987,6 +4008,8 @@ pub class MacroTypeLinks
   # Where a type is declared against the site (MacroMethods.site_order). A type with no place is one the compiler made
   # before any source was read.
   def self.type_order(type : Type) : Int32
+    # An `extend` makes the metaclass of the type that writes it the includer: it is read where its type is.
+    type = type.as(MetaclassType).instance_type if type.is_a?(MetaclassType)
     locations = type.locations
     held = locations ? locations.first? : nil
     return 0 if held.nil?
@@ -4045,14 +4068,31 @@ pub class MacroTypeLinks
   # The includers: hosted lists each at its `include`, which is not recorded, so a class the site stands in or a reopened
   # one cannot be placed against it.
   def self.includer_nodes(type : Type, scope : ModuleType?) : Array(ASTNode)?
+    # A generic module lists the type of each include of one of its instances, in the order they are written (hosted
+    # GenericModuleInstanceType#add_including_type adds it to the generic's list, and skips a generic includer, whose
+    # instances record themselves where the program is typed, which the port cannot place; an extend lists a metaclass).
+    if type.is_a?(GenericModuleType)
+      listed = [] of Type
+      type.as(GenericModuleType).include_log.each do |written|
+        owner = written.owner
+        return nil if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType) || owner.is_a?(MetaclassType) || owner.generic_base
+        case MacroMethods.site_order(written.location)
+        when 2
+          return nil
+        when 0
+          listed << owner
+        end
+      end
+      return type_nodes(listed, scope)
+    end
     open = open_types(scope)
     return nil if open.nil?
     listed = [] of Type
-    # A generic module is included through each instance, and the port records them where the program is typed.
-    return nil if type.is_a?(GenericModuleType)
     type.macro_includers.each do |member|
-      return nil if member.generic_base
-      return nil if MacroMethods.top_site? && !MacroMethods.all_declared? && (open.any? { |held| held.object_id == member.object_id } || reopened?(member))
+      # An `extend` makes the type's metaclass the includer, which is where its type is written.
+      anchor = member.is_a?(MetaclassType) ? member.as(MetaclassType).instance_type : member
+      return nil if anchor.generic_base
+      return nil if MacroMethods.top_site? && !MacroMethods.all_declared? && (open.any? { |held| held.object_id == anchor.object_id } || reopened?(anchor))
       listed << member
     end
     seen = visible_types(listed)
@@ -4277,38 +4317,39 @@ pub class SemanticProgram < NonGenericModuleType
   # The entry's file, whose unsafe operation is refused first when several modules have one.
   property entry_file : String = ""
   property merge_hook : TypeHook?
-  # The annotations written before each explicit instance variable, by the type that declares it and its name
-  # (record_ivar_annotations): what a macro's `annotation` on the variable reads.
-  @ivar_annotations : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
-  @ivar_ambiguous : Set(String) = Set(String).new
+  # The annotations written before each instance variable, by the type that declares it and its name
+  # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
+  # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit
+  # declaration's (`@x : T`), or, when it has none, every annotation written before an assignment of it (`@x = v`), in the
+  # order written.
+  @ivar_explicit : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
+  @ivar_guessed : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
 
-  def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation)) : Nil
+  def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation), explicit : Bool) : Nil
     key = "#{owner.object_id} #{name}"
-    # Written again: hosted keeps the last typed declaration's annotations, which the port does not follow, so the first stays
-    # and the variable's annotations are not known to the port (macro_bindings.iyi refuses them by name).
-    if previous = @ivar_annotations[key]?
-      @ivar_ambiguous.add(key) unless previous.empty? && annotations.empty?
-      return nil
+    if explicit
+      @ivar_explicit[key] = annotations
+    else
+      held = @ivar_guessed[key]?
+      if held.nil?
+        held = [] of Annotation
+        @ivar_guessed[key] = held
+      end
+      annotations.each { |written| held << written }
     end
-    @ivar_annotations[key] = annotations
     nil
-  end
-
-  # Whether a second annotated declaration of the variable was met (record_ivar_annotations).
-  def ivar_annotations_ambiguous?(owner : Type, name : String) : Bool
-    @ivar_ambiguous.includes?("#{owner.object_id} #{name}")
   end
 
   # The annotations written before the declaration of *var*, an instance variable of *name* of the type whose
   # variables are read (*base* is the generic that type is an instance of, if it is): empty when none.
   def ivar_annotations_of(var : MetaTypeVar, name : String, base : Type?) : Array(Annotation)
     if owner = var.owner
-      if found = @ivar_annotations["#{owner.object_id} #{name}"]?
+      if found = ivar_annotations_recorded(owner, name)
         return found
       end
     end
     if generic = base
-      if found = @ivar_annotations["#{generic.object_id} #{name}"]?
+      if found = ivar_annotations_recorded(generic, name)
         return found
       end
     end
@@ -4317,7 +4358,8 @@ pub class SemanticProgram < NonGenericModuleType
 
   # What record_ivar_annotations kept for *owner*'s own variable *name*: nil when *owner* wrote none of that name.
   def ivar_annotations_recorded(owner : Type, name : String) : Array(Annotation)?
-    @ivar_annotations["#{owner.object_id} #{name}"]?
+    key = "#{owner.object_id} #{name}"
+    @ivar_explicit[key]? || @ivar_guessed[key]?
   end
 
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
@@ -4697,6 +4739,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The normalised tree the pipeline holds for each unit, by normalised path. It is registered before any unit is
   # declared, so a require that reaches a unit before its own turn reads this tree, not a second parse of the file.
   getter unit_trees : Hash(String, ASTNode)
+  # Where each file is read against the others (hosted reads a file where its require or import is written): what a
+  # top-level macro site has seen of a declaration in another file.
+  getter load_order : LoadOrder
   # The files each unit's requires name, by the unit's normalised path and the text of the require, as the loader found
   # them (ModuleInfo#requires), under normalised paths. A unit with no row here was not read through the loader.
   getter unit_requires : Hash(String, Hash(String, Array(String)))
@@ -5503,6 +5548,8 @@ pub class SemanticProgram < NonGenericModuleType
     @loaded_files = Set(String).new
     @loaded_units = Hash(String, ModuleType).new
     @unit_trees = Hash(String, ASTNode).new
+    @load_order = LoadOrder.new
+    MacroMethods.load_order = @load_order
     @unit_requires = Hash(String, Hash(String, Array(String))).new
     @unit_finished = Hash(String, Hash(String, Array(String))).new
     @object_type = nil
@@ -7390,7 +7437,7 @@ pub class TopLevelVisitor < Visitor
       end
       # A unit the loader did not read (a probe declaring one file): the file the name spells, relative to this one.
       base = here.nil? ? "." : dir_of(here.as(String))
-      load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit)
+      load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit, node.location)
       return false
     end
     # The files the require names are the ones the loader found (ModuleInfo#requires): a name with an extension, a
@@ -7401,8 +7448,8 @@ pub class TopLevelVisitor < Visitor
     if files.nil?
       refuse_port("require \"#{name}\" in #{here} was not resolved by the loader")
     end
-    files.as(Array(String)).each do |file|
-      load_file(file, @imported_unit)
+    files.as(Array(String)).each_with_index do |file, nth|
+      load_file(file, @imported_unit, node.location, nth)
     end
     false
   end
@@ -7469,7 +7516,7 @@ pub class TopLevelVisitor < Visitor
     # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it.
     key = TopLevelVisitor.expanded_source(file.as(String))
     @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
-    unit = load_file(file.as(String), true)
+    unit = load_file(file.as(String), true, node.location)
     unit = using_module(node, written, file.as(String)) if node.names || node.glob
     if names = node.names
       if unit.nil?
@@ -7738,11 +7785,14 @@ pub class TopLevelVisitor < Visitor
   # the file declares with its `module` header, or nil for a file with none. The
   # file's imports belong to the file, so the program's import table is swapped for
   # the visit and restored after it.
-  def load_file(file : String, imported : Bool = false) : ModuleType?
+  def load_file(file : String, imported : Bool = false, at : Location? = nil, nth : Int32 = 0) : ModuleType?
     if @program.loaded_files.includes?(file)
       return @program.loaded_units[file]?
     end
     @program.loaded_files.add(file)
+    if here = @file
+      @program.load_order.loaded(file, here.as(String), at, nth)
+    end
     # The pipeline holds the file's normalised tree when it declared the units. Reading that tree keeps one tree per file.
     nodes = @program.unit_tree_or_parse(file)
     inner = TopLevelVisitor.new(@program, file)
@@ -10707,7 +10757,7 @@ pub class TopLevelVisitor < Visitor
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
     # read here, for the macro calls in it.
     if node.target.is_a?(InstanceVar)
-      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))
+      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations), false)
     end
     declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
@@ -10760,7 +10810,7 @@ pub class TopLevelVisitor < Visitor
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")
       end
       ivar_name = node.var.as(InstanceVar).name
-      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))
+      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations), true)
       @pending_ivars << PendingIvar.new(@current_type, ivar_name, node.declared_type, node.value, true, true)
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
     elsif node.var.is_a?(ClassVar)
@@ -10808,6 +10858,7 @@ pub class TopLevelVisitor < Visitor
       @current_type.include(type)
       if node.name.is_a?(Generic) && @program.merge_hook.nil?
         @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)
       end
     end
     run_module_hooks(node.name, type, "included", node)
@@ -10833,6 +10884,7 @@ pub class TopLevelVisitor < Visitor
     # (hosted includes the instance), once a type system can make the instance.
     if node.name.is_a?(Generic) && @program.merge_hook.nil?
       @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+      type.as(GenericModuleType).include_log << GenericInclude.new(meta, node.location) if type.is_a?(GenericModuleType)
     end
     run_module_hooks(node.name, type, "extended", node)
     false

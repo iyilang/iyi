@@ -9393,16 +9393,21 @@ fi
 prove_mutation "a combination no arm accepts is not found" "$REPO/src/compiler/semantic/cover.iyi" \
   '    return true if none' '    return false if none' -- \
   refuses_with_mutation_check pipeline_cover_union_args_broken "$cover_refusal" || status=1
-prove_mutation "a search that ends on a combination some arm accepts ends uncovered" "$REPO/src/compiler/semantic/cover.iyi" \
-  '    return false if depth == positions.size' '    return true if depth == positions.size' -- \
-  prelude_mutation pipeline_cover_union_args || status=1
-# pipeline_regalloc_copies: copies the allocator may merge into one register only when the two values are never live
-# together; the numbers it prints change when two of them share a register (the source-side rule has its proof in
-# native_regalloc_exercise.sh).
-prove_mutation "a copy whose destination is redefined while its source lives is merged" "$REPO/src/compiler/native/regalloc_linear.iyi" \
-  $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
-  $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])' -- \
-  prelude_mutation pipeline_regalloc_copies || status=1
+# The two proofs below run the programs the mutated tool builds (prelude_mutation), as the section's other prelude-run proofs
+# do: on a host that runs neither Mach-O nor ELF (Windows builds for the tool's default target, arm64 Mach-O, which it cannot
+# start) there is no clean baseline for them, so they are held to the hosts that have one.
+if [ "$prelude_runs_baseline" -eq 1 ]; then
+  prove_mutation "a search that ends on a combination some arm accepts ends uncovered" "$REPO/src/compiler/semantic/cover.iyi" \
+    '    return false if depth == positions.size' '    return true if depth == positions.size' -- \
+    prelude_mutation pipeline_cover_union_args || status=1
+  # pipeline_regalloc_copies: copies the allocator may merge into one register only when the two values are never live
+  # together; the numbers it prints change when two of them share a register (the source-side rule has its proof in
+  # native_regalloc_exercise.sh).
+  prove_mutation "a copy whose destination is redefined while its source lives is merged" "$REPO/src/compiler/native/regalloc_linear.iyi" \
+    $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
+    $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])' -- \
+    prelude_mutation pipeline_regalloc_copies || status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

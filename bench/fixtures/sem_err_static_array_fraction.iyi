@@ -1,0 +1,2 @@
+# A size that is no integer at all is refused the same way.
+room = uninitialized StaticArray(UInt64, 3.5)

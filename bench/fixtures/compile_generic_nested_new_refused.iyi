@@ -1,0 +1,21 @@
+# A generic class owns the `new` of the initialize it reaches through the modules it includes, nested ones too, and a `new`
+# of another arity is no reason to look further up: `K(Int32).new` with no argument is refused as hosted refuses it
+# (new.cr leaves lookup_new_in_ancestors? false on a generic class), where the port built it and left @b unset.
+module Named
+  def initialize(@b : Int32)
+  end
+
+  def b
+    @b
+  end
+end
+
+module Wrapped
+  include Named
+end
+
+class Holder(X)
+  include Wrapped
+end
+
+Holder(Int32).new.b

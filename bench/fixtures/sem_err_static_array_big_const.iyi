@@ -1,0 +1,3 @@
+# The same for a size a constant holds.
+N = 5000000000
+room = uninitialized StaticArray(UInt64, N)

@@ -1,6 +1,7 @@
 import compiler/semantic/top_level::{AliasType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType}
 import compiler/semantic/cover::{CallCover}
-import compiler/syntax/ast::{Path}
+import compiler/syntax/ast::{Arg, Def, Path}
+import compiler/semantic/match::{CallSignature, Match}
 import compiler/types/types::{TypeQueries}
 
 program = SemanticProgram.new
@@ -29,3 +30,62 @@ puts "virtual=#{result.map(&.full_name).join(",")}"
 result.clear
 CallCover.append(UnionType.new(program, [aliased, b] of Type), result)
 puts "alias-union=#{result.map(&.full_name).join(",")}"
+
+# Whether every combination of the arguments' members is accepted by some arm: CallCover.all? over defs that restrict
+# each position (the restriction text is no matter, the types each Match carries are what a cover reads).
+def arm(program : SemanticProgram, name : String, types : Array(Type), restricted : Array(Bool)) : Match
+  args = [] of Arg
+  types.each_with_index do |_, i|
+    args << (restricted[i] ? Arg.new("a#{i}", nil, Path.new("T#{i}")) : Arg.new("a#{i}"))
+  end
+  Match.new(Def.new(name, args), types, program, program, false)
+end
+
+def covered(program : SemanticProgram, args : Array(Type), arms : Array(Array(Type)), restricted : Array(Bool)) : Bool
+  matches = arms.map { |types| arm(program, "pick", types, restricted) }
+  CallCover.all?(CallSignature.new("pick", args), matches, program.cover_epoch)
+end
+
+def row(*types : Type) : Array(Type)
+  list = [] of Type
+  types.each { |type| list << type }
+  list
+end
+
+x = NonGenericClassType.new(program, program, "X")
+y = NonGenericClassType.new(program, program, "Y")
+both = [true, true]
+xy = UnionType.new(program, [x, y] of Type)
+puts "two=#{covered(program, row(xy, xy), [row(x, x), row(x, y), row(y, x), row(y, y)], both)}"
+puts "two-missing=#{covered(program, row(xy, xy), [row(x, x), row(x, y), row(y, y)], both)}"
+puts "two-one-arm-wide=#{covered(program, row(xy, xy), [row(xy, x), row(xy, y)], both)}"
+puts "free-second=#{covered(program, row(xy, xy), [row(x, x), row(y, y)], [true, false])}"
+# more than 64 arms: the arms are bits of a set, and the arm past the first word is in the second
+pairs = [] of Type
+33.times { |i| pairs << NonGenericClassType.new(program, program, "P#{i}") }
+pair_union = UnionType.new(program, pairs)
+arms = [] of Array(Type)
+[x, y].each { |side| pairs.each { |pair| arms << row(side, pair) } }
+puts "wide=#{covered(program, row(xy, pair_union), arms, both)}"
+arms.pop
+puts "wide-missing=#{covered(program, row(xy, pair_union), arms, both)}"
+singles = [] of Type
+70.times { |i| singles << NonGenericClassType.new(program, program, "S#{i}") }
+single_union = UnionType.new(program, singles)
+single_arms = singles.map { |type| row(type) }
+puts "singles=#{covered(program, row(single_union), single_arms, [true])}"
+single_arms.delete_at(69)
+puts "singles-missing=#{covered(program, row(single_union), single_arms, [true])}"
+# an abstract class nothing inherits has no member to cover: nothing is left to ask
+lonely = NonGenericClassType.new(program, program, "Lonely")
+lonely.abstract = true
+puts "no-members=#{covered(program, row(TypeQueries.virtual_type(lonely)), [row(x)], [true])}"
+# the arms that take a choice at one position are not the arms that take one at another: (Y, Q) is taken by no arm
+# though arm 1 takes Y and arm 33 takes Q, which a set that put two arms in one place would answer covered
+p0 = NonGenericClassType.new(program, program, "Pn")
+q0 = NonGenericClassType.new(program, program, "Qn")
+pq = UnionType.new(program, [p0, q0] of Type)
+alias_arms = [row(x, p0), row(y, p0)]
+31.times { alias_arms << row(x, p0) }
+alias_arms << row(x, q0)
+puts "bit-alias=#{covered(program, row(xy, pq), alias_arms, both)}"

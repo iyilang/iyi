@@ -1693,12 +1693,12 @@ mutate_compiler_source "a superclass that is an alias is the alias" \
 # compile_macro_ivar_declared's module and generic class, which hosted builds.
 mutate_compiler_source "a hidden assignment refuses a variable a module declares" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name)))' \
+  'if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))' \
   'if InlineMacroLedger.def_hidden_assign?(node)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
 mutate_compiler_source "a hidden assignment refuses a variable a generic instance declares" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(gen_type, ivar_node.name)))' \
+  'if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))' \
   'if InlineMacroLedger.def_hidden_assign?(node)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_macro_ivar_declared.iyi" "$WORK/out_cr_compile_macro_ivar_declared.txt"
 

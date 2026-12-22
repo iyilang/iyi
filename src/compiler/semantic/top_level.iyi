@@ -4393,9 +4393,6 @@ pub class SemanticProgram < NonGenericModuleType
   getter class_var_last_initializer : Hash(String, ASTNode) = Hash(String, ASTNode).new
   # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
   # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
-  # The instance variables (owner full name, space, name) the guess pass gave a type, written declarations aside: a module
-  # holds these lazily, so an assignment finds none on the module until it is typed.
-  getter guessed_ivars : Set(String) = Set(String).new
   getter uninferable_class_vars : Set(String) = Set(String).new
   # The class variables only assigned where hosted's initializer pass does not reach (in a branch or a block of a type body):
   # they have no initializer, so a non-nilable one is refused.

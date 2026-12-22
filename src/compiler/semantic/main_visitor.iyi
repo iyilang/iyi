@@ -3661,19 +3661,6 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Whether the guess pass typed the variable in the type or in a module it includes (uninferable_ivar?'s walk): an
-  # assignment hosted's guess pass did not read, in code a macro expanded in a def, is then no declaration of its own.
-  def guessed_ivar?(type : Type, name : String) : Bool
-    return false if @program.guessed_ivars.empty?
-    own = type.is_a?(GenericInstanceType) ? type.as(GenericInstanceType).generic_type : type
-    return false unless own.is_a?(ModuleType)
-    return true if @program.guessed_ivars.includes?("#{own.full_name} #{name}")
-    ancestor_holders(own.as(ModuleType), [] of ModuleType).each do |ancestor|
-      return true if @program.guessed_ivars.includes?("#{ancestor.full_name} #{name}")
-    end
-    false
-  end
-
   def uninferable_ivar?(type : Type, name : String, seen : Set(UInt64)) : Bool
     return false if seen.includes?(type.object_id)
     seen.add(type.object_id)
@@ -3960,7 +3947,7 @@ pub class MainVisitor < TypeNodeHost
         mod_type = target_type.as(ModuleType)
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
         # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
-        if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(mod_type, ivar_node.name)))
+        if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
@@ -3985,7 +3972,7 @@ pub class MainVisitor < TypeNodeHost
         set_type(node, val_type)
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
-        if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || (InlineMacroLedger.def_hidden_assign?(node) && !guessed_ivar?(gen_type, ivar_node.name)))
+        if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)

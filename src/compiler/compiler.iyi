@@ -11,7 +11,7 @@
 module compiler/compiler
 
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -28,7 +28,8 @@ import compiler/macros/methods::{MacroMethods}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
-import compiler/collector_growth::{clear_dead_stack, collect_garbage, narrow_native_growth}
+import compiler/semantic/cover::{CallCover}
+import compiler/collector_growth::{clear_dead_stack, collect_garbage}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -321,9 +322,10 @@ pub class Compiler
 
     # The typed program is garbage now (typed_module's frame is gone, which is why it is not inlined: its locals would
     # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
-    # while it lived: collect so the native phase's budget is a multiple of what is left. Its growth is narrowed first,
-    # so that budget is the narrow one.
-    narrow_native_growth
+    # while it lived: collect so the native phase's budget is a multiple of what is left.
+    # What the process keeps of the typed program by name: the macro type keys and the cover's answers hold types.
+    MacroTypeKeys.reset
+    CallCover.reset
     clear_dead_stack
     collect_garbage
     typed_start("native")

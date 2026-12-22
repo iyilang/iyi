@@ -1200,21 +1200,21 @@
 
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**
-  The compiler's collector let its heap grow to three times what was live
-  while the native back end ran, which was the peak of the whole compile:
-  7.3 GB (Linux x86_64, the release-tier tool compiling the compiler's own
-  source). The native phase now starts with a collection, after the dead
-  stack is zeroed and with `typed_module` no longer inlined into the frame
-  that would keep its locals alive, and runs at growth 100 when
-  `IYI_GC_GROWTH` is unset: 4.9 GB, for about 6 seconds more collector time
-  on the marker threads and the compile thread's wall time within 3%. A
-  value named by `IYI_GC_GROWTH` is the user's and stays. The type of a block
-  typed before its call's body (`def map(& : T -> U) : Array(U) forall U`)
-  is kept for the outermost call, so a block written inside such a call is
-  typed once instead of twice at every level: sixteen nested `map`s compile
-  in 0.3 s and 175 MB, where the doubling took 6.9 s and 2.5 GB (twenty: 61
-  s and 13 GB). The answer to whether a call's arms cover its arguments is
-  kept for the shape of the program: 12.5% fewer instructions outside the
+  The typed program was still reachable when the native back end ran, so the
+  collector's budget stayed three times what was live and the native phase
+  was the peak of the whole compile: 7.3 GB (Linux x86_64, the release-tier
+  tool compiling the compiler's own source). `typed_module` is no longer
+  inlined into the frame that kept its locals alive, the dead stack is
+  zeroed, the macro type keys and the call cover's answers (which held types,
+  and through them the whole program, for the life of the process) are
+  forgotten, and a collection runs before the native phase: 4.8 GB, the
+  verifier's phase now being the peak. The type of a block typed before its
+  call's body (`def map(& : T -> U) : Array(U) forall U`) is kept for the
+  outermost call, so a block written inside such a call is typed once
+  instead of twice at every level: sixteen nested `map`s compile in 0.3 s
+  and 175 MB, where the doubling took 6.9 s and 2.5 GB (twenty: 61 s and
+  13 GB). The answer to whether a call's arms cover its arguments is kept
+  for the shape of the program: 12.5% fewer instructions outside the
   collector compiling the formatter. What the compiler writes does not
   change: the executable of the compiler's own source and the IR of the
   1,102 fixtures that build are the same as before.

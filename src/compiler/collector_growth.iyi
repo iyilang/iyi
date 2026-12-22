@@ -56,16 +56,3 @@ pub def collect_garbage : Nil
     IyiMark.collect
   {% end %}
 end
-
-# The growth of the native phase: the budget of a collection is the live set times the growth, and the native phase
-# builds its own garbage by the gigabyte over a module that is still live, so at 200 its heap grew to three times the
-# module and was the peak of the whole compile (6.1 GB against 4.3 at the verifier, measured on the compiler's own
-# source). 100 holds it to twice the module: 4.9 GB, for 6 s more collector time on that source. A value the
-# environment names (IYI_GC_GROWTH, set_collector_growth) is the user's and stays.
-pub def narrow_native_growth : Nil
-  text = Program.env("IYI_GC_GROWTH")
-  return if text && !text.empty?
-  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    IyiMark.growth = 100_u64
-  {% end %}
-end

@@ -88,6 +88,7 @@ class Sited
   end
 end
 
+# The exit status, 238, stays under 256 (Windows hands on all 32 bits); no two sets of missing values leave the same one.
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
-  (Typed.new.x || 0) &* 1000 &+ (Guessed.new.x || 0) &* 100 &+ (Includer.new.x || 0) &* 10 &+ (Sited.new.x || 0) &+ (Boxed(Int32).new.x || 0) &* 7
+  (Typed.new.x || 0) &* 100 &+ (Guessed.new.x || 0) &* 24 &+ (Includer.new.x || 0) &* 5 &+ (Sited.new.x || 0) &+ (Boxed(Int32).new.x || 0) &* 8
 end

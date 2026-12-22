@@ -372,7 +372,7 @@ class Hash(K, V)
   # shares its elements.
   def dup : Hash(K, V)
     copy = Hash(K, V).new
-    copy.adopt_table(self)
+    each { |key, value| copy[key] = value }
     copy.adopt_default(@default)
     copy
   end
@@ -523,41 +523,6 @@ class Hash(K, V)
       total = total &+ (pair ^ pair.unsafe_shr(29_u64))
     end
     total.hash
-  end
-
-  # :nodoc:
-  # Makes this empty table hold *other*'s entries in the same entry places, under the same index: the keys are not
-  # hashed again, as a growth or an insert of each would, and the order and the gone entries are the same. Each key
-  # and value is stored one by one, as `grow` does, so the collector sees every store.
-  protected def adopt_table(other : Hash(K, V)) : Nil
-    return nil if other.@capacity == 0
-    @capacity = other.@capacity
-    @used = other.@used
-    @size = other.@size
-    @first = other.@first
-    @keys = Pointer(K).malloc(@capacity.to_u64)
-    @values = Pointer(V).malloc(@capacity.to_u64)
-    @index = Pointer(Int32).malloc((@capacity * 2).to_u64)
-    entry = 0
-    while entry < @used
-      @keys[entry] = other.@keys[entry]
-      @values[entry] = other.@values[entry]
-      entry = entry + 1
-    end
-    slot = 0
-    while slot < @capacity * 2
-      @index[slot] = other.@index[slot]
-      slot = slot + 1
-    end
-    if other.@gone.address != 0_u64
-      @gone = Pointer(Bool).malloc(@capacity.to_u64)
-      entry = 0
-      while entry < @capacity
-        @gone[entry] = other.@gone[entry]
-        entry = entry + 1
-      end
-    end
-    nil
   end
 
   # :nodoc:

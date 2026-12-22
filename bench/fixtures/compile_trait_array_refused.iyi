@@ -1,0 +1,19 @@
+trait Coll
+  type Elem
+  abstract def head : Elem
+end
+
+class Ints
+  def head : Int32
+    7
+  end
+end
+
+impl Coll for Ints
+  type Elem = Int32
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  a = [] of Coll?
+  0
+end

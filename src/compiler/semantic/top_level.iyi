@@ -6055,7 +6055,6 @@ pub class SemanticProgram < NonGenericModuleType
       # `Rec | Nil` is `(Array(Rec) | Int32 | Nil)`. Only an alias being resolved now stays itself.
       types = u.types.map do |t|
         member = lookup_type_node(t, current_type)
-        raise("can't use #{member.full_name} in unions yet, use a more specific type") if t.is_a?(Path) && bare_generic_trait?(member)
         if hook = @merge_hook
           hook.virtual_of(recursive_alias_now?(member) ? member : remove_alias(member))
         else

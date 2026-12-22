@@ -679,6 +679,10 @@ refusal_parity "an instance variable assigned a call on a constant" bench/fixtur
 refusal_parity "a class variable assigned the value of an assignment to another" bench/fixtures/compile_cvar_opassign_refused.iyi --prelude=empty
 refusal_parity "a class variable assigned in the value of a typed one" bench/fixtures/compile_cvar_typed_value_refused.iyi --prelude=empty
 refusal_parity "an instance variable read in a class method" bench/fixtures/compile_class_method_ivar_read_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no instance variable's type" bench/fixtures/compile_trait_ivar_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no union member of an instance variable's type" bench/fixtures/compile_trait_nilable_ivar_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
+refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -1056,6 +1060,12 @@ check_refusal() {
     compile_ivar_nil_default_refused.iyi)
       expected="instance variable @a of K was inferred to be Nil, but Nil alone provides no information"
       ;;
+    compile_trait_ivar_refused.iyi)
+      expected="can't use Coll as the type of an instance variable yet, use a more specific type"
+      ;;
+    compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
+      expected="can't use Coll in unions yet, use a more specific type"
+      ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
   message=$(port_message "$WORK/mut_refusal.log")
@@ -1209,6 +1219,10 @@ clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixt
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
 clean_must_pass "enum with an alias of a String as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
 clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no instance variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no union member of an instance variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_nilable_ivar_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no union member of a variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
+clean_must_pass "a bare trait with an associated type is no element type of an array literal" check_refusal "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 clean_must_pass "declarations in a block are refused, those a body or an expansion holds are built" check_dynamic_declarations
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
@@ -1951,6 +1965,21 @@ mutate_compiler_source "a cast to a union with Object is not refused" \
   '        if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
 
+mutate_compiler_source "a trait with an associated type named bare is an instance variable's type" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'          if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)' \
+  $'          if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
+mutate_compiler_source "a bare trait with an associated type is a member of a union a quiet lookup reads" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        raise("can\'t use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)\n' \
+  $'' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
+mutate_compiler_source "a bare trait with an associated type is a member of a union a body's type node writes" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  $'    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))' \
+  $'    unless lookup.can_be_stored?(stored)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
 mutate_compiler_source "an array of Object is a guess" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '            if element = guess_lookup(element_node)' \

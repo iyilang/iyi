@@ -28,7 +28,7 @@ import compiler/lower/typer::{passed_by_value?}
 import compiler/types/types::{NamedTupleInstanceType, TupleInstanceType}
 import compiler/types/types::{IntegerType}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
-import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type}
+import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type, symbol_enum_target}
 
 # The type of self in the function being lowered, or the program at the top level:
 # class_var_scope uses this when no class body is open. Constants use path_const.
@@ -164,6 +164,18 @@ end
 # The same value as an IR constant of `typ`, without looking the node up. A class variable declared in a required
 # file is recorded by the declarations pass and its initialiser node is never body-typed, so `type_of?` is nil there;
 # the declaration's type is `typ` (hosted `llvm_type(class_var.type)` of a simple literal).
+# The member of *target*'s enum a symbol literal names, as the value of its base type (hosted downcast_distinct(EnumType,
+# SymbolType), cast.cr:523: the member's value is visited). Nil when *node* is no symbol literal or *target* no enum with
+# that member.
+pub def symbol_enum_member_value(low : Lowerer, node : ASTNode, target : Type) : Value?
+  enum_type = symbol_enum_target(node, target)
+  return nil if enum_type.nil?
+  member = enum_type.as(EnumType).find_member(node.as(SymbolLiteral).value).as(Compiler::Semantic::TopLevel::Const)
+  value = literal_value(low, member)
+  pending_visit_node("a symbol autocast to the member #{member.name} of #{enum_type.as(EnumType).full_name}, whose value is not folded (hosted cast.cr downcast_distinct)") if value.nil?
+  value
+end
+
 pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : IrType? = nil) : Value?
   if value.is_a?(BoolLiteral)
     if value.as(BoolLiteral).value

@@ -577,6 +577,37 @@ dead_untyped_literals_at_expected() {
   fi
 }
 
+# A generic trait instance (`Enumerable(Int32)`) laid out as a stored value is refused by name: hosted builds the fixture (it
+# is the union of the types implementing the trait), and the port's refusal is the "not ported" sentence of its typer, not a
+# BUG: line.
+trait_instance_stored_at_expected() {
+  local target=()
+  case "$HOST_ID" in
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/trait_stored_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/trait_stored_build.log" 2>&1 || { body_build_failed "$WORK/trait_stored_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/trait_stored_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_trait_instance_stored.iyi"
+  if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/trait_stored_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/trait_stored.hosted.err" 2>&1; then
+    echo "INVALID PROOF: hosted did not build the generic trait instance fixture" >&9
+    cat "$WORK/trait_stored.hosted.err" >&9
+    return 2
+  fi
+  rm -f "$WORK/trait_stored_port$EXE"
+  if "$WORK/trait_stored_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/trait_stored_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/trait_stored.port.err" 2>&1; then
+    echo "decisive: the port built a value of a generic trait instance, which it cannot lay out"
+    return 1
+  fi
+  if ! grep -Eq '^iyi-compile-native: lower: not ported: .*Enumerable\(Int32\), an instance of a generic trait, as the type of a stored value' "$WORK/trait_stored.port.err"; then
+    echo "decisive: the port refused the generic trait instance fixture otherwise: $(grep -m1 '^iyi-compile-native' "$WORK/trait_stored.port.err")"
+    return 1
+  fi
+}
+
 # dead_untyped_literals_at_expected for the proofs of what a narrowed-out yield with an untyped value leaves of its block
 # (bodies_dead_yield_live, bodies_dead_yield_widen). Two rules keep such a yield from retyping a block a live yield typed:
 # type_yielded_block binds none of its values, and Yield#visit does not retype a block typed before. The fixtures' live
@@ -818,6 +849,84 @@ body_prove prove_mutation "a yield outside any def is refused where it is typed"
 body_prove prove_mutation "a parameter assigned to a variable takes the variable's type as its restriction (hosted RestrictionsAugmenter)" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '  augment_restrictions(program)' \
   '  nil' -- dead_untyped_literals_at_expected bodies_restriction_augment || status=1
+body_prove prove_mutation "an enum new of a literal whose enum has a base type other than Int32 passes the base's width, not an i32" "$REPO/src/compiler/lower/primitives.iyi" \
+  $'      base = enum_type.as(EnumType).base_type\n    end\n    if base && numeric_literal_autocast?' \
+  $'      base = nil\n    end\n    if base && numeric_literal_autocast?' -- dead_untyped_literals_at_expected bodies_enum_new_base || status=1
+body_prove prove_mutation "a variable an initialize assigns takes the merge with every other assignment of the class, not the first initialize's type alone" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'            if guess = og.guesses[pi.name]?\n              arg_type = program.type_merge(arg_type, guess.type)\n            end' \
+  $'            nil' -- dead_untyped_literals_at_expected bodies_initialize_merge || status=1
+body_prove prove_mutation "a class variable of type Nil is the empty Nil struct" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  return ir if cvar.type.is_a?(NilType)' \
+  $'  nil' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
+body_prove prove_mutation "a class variable of any type declared without a value is zero, as hosted's get_global_var makes it" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if !nilable_reference_type?(cvar.type)\n    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)\n  end' \
+  $'  if !nilable_reference_type?(cvar.type)\n    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
+body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$MAIN_VISITOR" \
+  $'      return own.as(StaticArrayInstanceType).size_int if vars.size == 2 && name == vars[1]' \
+  $'      nil' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
+body_prove prove_mutation "a StaticArray method's written return type reads the instance's own N beside a free U" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]' \
+  $'          elsif false' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
+body_prove prove_mutation "a symbol literal matches a parameter that is an enum with a member of its name" "$REPO/src/compiler/semantic/match.iyi" \
+  $'      return target.is_a?(EnumType) && !target.as(EnumType).find_member(node.as(SymbolLiteral).value).nil?' \
+  $'      return false' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol passed to an enum parameter is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
+  $'    elsif at.full_name != target_type.full_name && (member = symbol_enum_member_value(low, arg_node, target_type))' \
+  $'    elsif false && (member = symbol_enum_member_value(low, arg_node, target_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol passed to an enum parameter of a dispatched call is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
+  $'        elsif member = symbol_enum_member_value(low, arguments[i], params[i])' \
+  $'        elsif false && (member = symbol_enum_member_value(low, arguments[i], params[i]))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal default of an enum parameter is the member of that name" "$MAIN_VISITOR" \
+  $'      if member = symbol_enum_member_path(node.value, allowed_type)' \
+  $'      if false && (member = symbol_enum_member_path(node.value, allowed_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal assigned to a variable of an enum type is the member of that name" "$MAIN_VISITOR" \
+  $'    if assign && (member = symbol_enum_member_path(value, declared))' \
+  $'    if false && assign && (member = symbol_enum_member_path(value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that declares a local of an enum type is the member of that name" "$MAIN_VISITOR" \
+  $'        elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' \
+  $'        elsif false && node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is accepted as that member" "$MAIN_VISITOR" \
+  $'        elsif node.var.is_a?(InstanceVar) && (enum_type = symbol_enum_target(val, decl_type))' \
+  $'        elsif false && node.var.is_a?(InstanceVar) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
+  $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
+  $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
+  $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
+  $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "an instance of a generic made with a class named like a type parameter (Array of a class T) is no instance of the parameter" "$REPO/src/compiler/types/types.iyi" \
+  $'    type.is_a?(TypeParameterType) ? "\'" + type.full_name : type.full_name' \
+  $'    type.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "replacing a type parameter by a class of the same name is a replacement, not no change" "$REPO/src/compiler/types/types.iyi" \
+  $'      return inst if replaced.object_id == element.object_id' \
+  $'      return inst if replaced == element' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "a list of type arguments replaced by classes named like the parameters is a replacement" "$REPO/src/compiler/types/types.iyi" \
+  $'      return false unless a[i].object_id == b[i].object_id' \
+  $'      return false unless a[i] == b[i]' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+body_prove prove_mutation "a module member of a union receiver is looked up over its includers" "$MAIN_VISITOR" \
+  $'        if TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' \
+  $'        if false && TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a module nothing includes has no arm in a union receiver" "$MAIN_VISITOR" \
+  $'          next if includers.object_id == member.object_id' \
+  $'' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a generic module nothing includes is i1, so a nilable variable of it is typed" "$REPO/src/compiler/lower/typer.iyi" \
+  $'      return @table.int1\n    end\n    if (type.is_a?(NonGenericModuleType)' \
+  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"\n    end\n    if (type.is_a?(NonGenericModuleType)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
+body_prove prove_mutation "a symbol literal that initializes a class variable of an enum type is that member" "$REPO/src/compiler/lower/class_var.iyi" \
+  $'  if literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?' \
+  $'  if false && literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+body_prove prove_mutation "a receiverless call in a method of Nil's metaclass is a call on that class" "$REPO/src/compiler/lower/call.iyi" \
+  $'      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct)' \
+  $'      if ((ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)) || TypeQueries.class_itself?(ct)' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+body_prove prove_mutation "class of a value typed as a module with one includer is evaluated as that includer's metaclass" "$REPO/src/compiler/lower/call.iyi" \
+  $'    if primitive == "class" && node.obj\n' \
+  $'    if false && node.obj\n' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+body_prove prove_mutation "class of a value typed as a module with one includer is the includer's metaclass, not the module's" "$REPO/src/compiler/lower/primitives.iyi" \
+  $'    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))' \
+  $'    t1 = receiver_type(low, obj.as(ASTNode))' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+body_prove prove_mutation "an instance of a generic trait laid out as a stored value is refused by name" "$REPO/src/compiler/lower/typer.iyi" \
+  $'      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"' \
+  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"' -- trait_instance_stored_at_expected || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \

@@ -403,7 +403,7 @@ pub class TypeLookup
       return lookup_named_tuple(scope, node)
     end
 
-    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
+    unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)
       return LookupError.new("#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}")
     end
 
@@ -602,6 +602,9 @@ pub class TypeLookup
     if base.is_a?(GenericClassType)
       return base.as(GenericClassType).type_vars
     end
+    if base.is_a?(GenericTraitType)
+      return base.as(GenericTraitType).type_vars
+    end
     base.as(GenericModuleType).type_vars
   end
 
@@ -609,11 +612,16 @@ pub class TypeLookup
     if base.is_a?(GenericClassType)
       return !base.as(GenericClassType).splat_index.nil?
     end
+    return false if base.is_a?(GenericTraitType)
     !base.as(GenericModuleType).splat_index.nil?
   end
 
   # The unbound generic as hosted prints it: `Box(T)`.
   def generic_text(base : Type) : String
+    # Hosted GenericTraitType#to_s_with_options: the parameters only, an associated type is not written.
+    if base.is_a?(GenericTraitType)
+      return "#{base.full_name}(#{base.as(GenericTraitType).trait_params.join(", ")})"
+    end
     vars = generic_type_vars(base)
     splat = base.is_a?(GenericClassType) ? base.as(GenericClassType).splat_index : base.as(GenericModuleType).splat_index
     parts = [] of String

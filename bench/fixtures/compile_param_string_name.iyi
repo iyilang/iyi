@@ -1,0 +1,24 @@
+# A string literal is an external parameter name (`def f("foo bar" p = 1)`), as an identifier is: it is the name a
+# caller writes (`f("foo bar": 2)`), and the parameter is read by its internal name. Each putchar writes one value.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+def f("first name" a : Int32 = 65, "second name" b : Int32 = 66)
+  a &+ b &- 65
+end
+
+class Namer
+  def initialize("the id" @id : Int32)
+  end
+
+  def id
+    @id
+  end
+end
+
+LibC.putchar(f)
+LibC.putchar(f("first name": 66))
+LibC.putchar(f("second name": 67, "first name": 65))
+LibC.putchar(Namer.new("the id": 68).id)

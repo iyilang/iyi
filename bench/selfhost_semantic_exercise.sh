@@ -558,15 +558,15 @@ else
   status=1
 fi
 
-# Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
-# and refuses by name rather than with the mismatch text hosted never gives.
-SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
+# Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member, and the port does too
+# (t18-prv). Hosted's own dump types the declaration node (Color | Symbol), a typing hosted's code generator then fails on,
+# so the typed trees cannot be compared and the fixture is not a sem_expr_ one: the port must accept it.
 "$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_symbol_enum.iyi" --expr > "$WORK/symbol_enum.out" 2>&1
 symbol_enum_err=$(grep "iyi: panic:" "$WORK/symbol_enum.out" | head -1 | sed 's/.*iyi: panic: //')
-if [ "$symbol_enum_err" = "$SYMBOL_ENUM_REFUSAL" ]; then
-  echo "  bench/fixtures/sem_local_symbol_enum.iyi: refused by name ($symbol_enum_err)"
+if [ -z "$symbol_enum_err" ]; then
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: accepted, the symbol is the member"
 else
-  echo "  bench/fixtures/sem_local_symbol_enum.iyi: NOT REFUSED BY NAME: ${symbol_enum_err:-accepted}"
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: NOT ACCEPTED: $symbol_enum_err"
   status=1
 fi
 
@@ -672,6 +672,20 @@ check_wrong_arity_diverge() {
 # check_err_text_diverge NAME [TEXT]: decisive (1) when the mutant does not refuse bench/fixtures/NAME(.iyi) with TEXT,
 # by default hosted's error of the fixture, read as section 4 reads both (expression mode first, then declarations);
 # a mutant that accepts the fixture is caught too.
+# sem_local_symbol_enum.iyi is accepted by the driver; a mutant that refuses it with the mismatch hosted never gives is caught.
+check_symbol_enum_refused() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-symbol-enum$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  "$WORK/mut-symbol-enum$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_symbol_enum.iyi" --expr > "$WORK/mut-symbol-enum.out" 2>&1
+  local refused
+  refused=$(grep "iyi: panic:" "$WORK/mut-symbol-enum.out" | head -1 | sed 's/.*iyi: panic: //')
+  [ -n "$refused" ] || return 0
+  echo "decisive: sem_local_symbol_enum: refused with \"$refused\""
+  return 1
+}
+
 check_err_text_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-error$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -2110,8 +2124,23 @@ prove_mutation "a StaticArray of a negative size is accepted" "$REPO/src/compile
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# Hosted reads the size with `n.value.to_i?`, an Int32: a size past it, or one that is no integer, is refused where the
+# type is written (sem_err_static_array_big, _big_suffix, _fraction; the constant's, _big_const), even for an alias
+# nothing uses. sem_expr_static_array_sizes holds the sizes it takes, up to the largest Int32.
+prove_mutation "a StaticArray of a size past an Int32 is accepted" "$REPO/src/compiler/types/lookup.iyi" \
+  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a StaticArray sized by a big constant is accepted" "$REPO/src/compiler/types/lookup.iyi" \
+  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
+  "          nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # Locals with a written type (hosted MetaVar#freeze_type): sem_err_local_* carry hosted's refusals,
-# sem_expr_declared_locals what hosted types, sem_local_symbol_enum the refusal by name.
+# sem_expr_declared_locals what hosted types, sem_local_symbol_enum the symbol hosted check_automatic_cast turns into an enum local's member (accepted by the port).
 prove_mutation "an assignment to a declared local is not held to its written type" "$SEM_MAIN" \
   "    unless merged.subtype_of?(frozen)" \
   "    unless true || merged.subtype_of?(frozen)" \
@@ -2119,7 +2148,7 @@ prove_mutation "an assignment to a declared local is not held to its written typ
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a number literal written to a declared local keeps its own type" "$SEM_MAIN" \
-  "    cast = assign_autocast(value, val_type, frozen)" \
+  "    cast = assign_autocast(value, val_type, frozen, assign)" \
   "    cast = val_type" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2180,10 +2209,10 @@ prove_mutation "a declaration's value of another type is refused without hosted'
   -- check_err_text_diverge sem_err_local_value.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a symbol declared to an enum local is refused with a mismatch hosted never gives" "$SEM_MAIN" \
-  "    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
-  "    return nil unless false && value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
-  -- check_err_text_diverge sem_local_symbol_enum.iyi "$SYMBOL_ENUM_REFUSAL" || status=1
+prove_mutation "a symbol declared to an enum local is the member, not a mismatch hosted never gives" "$SEM_MAIN" \
+  "        elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))" \
+  "        elsif false && node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))" \
+  -- check_symbol_enum_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A local declared without a value is in no flow until written; a yielded block's first write must still reach its

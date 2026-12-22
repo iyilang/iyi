@@ -2040,9 +2040,9 @@ mutate_compiler_source "a cast to a type no variable holds is not refused" \
   '  nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_object_refused.iyi"
 mutate_compiler_source "a cast to a union with Object is not refused" \
-  "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '        if found && abstract_root_type?(@program, found.as(Type))' \
-  '        if false' \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
 
 mutate_compiler_source "an array of Object is a guess" \

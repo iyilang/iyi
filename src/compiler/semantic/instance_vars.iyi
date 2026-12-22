@@ -5,7 +5,7 @@ import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, Ch
 import compiler/syntax/ast::{AlignOf, And, Block, OpAssign, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, abstract_root_type?, declare_finished_hooks}
+import compiler/semantic/top_level::{Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, declare_finished_hooks}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require, Union}
 import compiler/semantic/type_nodes::{type_node_system}
@@ -1011,19 +1011,10 @@ class GuessVisitor < Visitor
     nil
   end
 
-  # Hosted lookup_type? (type_guess_visitor.cr:1131-1165) of a type a value's guess writes: a union with one of the abstract
-  # roots in it raises ("in unions yet"), and any other type that cannot be stored (Object, Class, ...) gives no type and
-  # leaves the error the variable is refused with unless it is declared some other way (note_cant_use).
+  # Hosted lookup_type? (type_guess_visitor.cr:1131-1165) of a type a value's guess writes: a union with a member that cannot
+  # be stored raises ("in unions yet", lookup_type_node?), and any other type that cannot be stored (Object, Class, ...)
+  # gives no type and leaves the error the variable is refused with unless it is declared some other way (note_cant_use).
   def guess_lookup(to : ASTNode) : Type?
-    if to.is_a?(Union)
-      to.as(Union).types.each do |member|
-        next unless member.is_a?(Path)
-        found = @program.lookup_type_node?(member, @og.owner)
-        if found && abstract_root_type?(@program, found.as(Type))
-          raise "can't use #{found.as(Type).full_name} in unions yet, use a more specific type"
-        end
-      end
-    end
     found = @program.lookup_type_node?(to, @og.owner)
     return nil if found.nil?
     # Hosted check_can_be_stored: a generic class or module guesses nothing and is no error (`Box.new(1)` names the

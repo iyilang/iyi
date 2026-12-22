@@ -949,8 +949,8 @@ try:
 except ValueError:
     print("invalid FPR frame probe output")
     sys.exit(2)
-if not expected & 2 or not asm_d9 or returns != 1 or frame % 16:
-    print("FPR fixture lacks an asm d9 definition, aligned frame, or shared return")
+if not expected & 2 or not asm_d9 or returns < 2 or frame % 16:
+    print("FPR fixture lacks an asm d9 definition, aligned frame, or two returns")
     sys.exit(2)
 if expected & ~saved or missing:
     print("a physically defined callee-saved FPR is missing a save or restore")

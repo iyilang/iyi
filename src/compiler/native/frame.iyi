@@ -16,7 +16,7 @@ module compiler/native/frame
 # epilogue restores the saves, releases the frame and pops the record.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, Role, fpr_id?}
-import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, isa_aarch64, frame_pair, frame_branch}
+import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair}
 
 def round_up(n : Int64, to : Int64) : Int64
   ((n + to - 1_i64) // to) * to
@@ -78,12 +78,8 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
   f.frame_size = round_up(offset, stack_align)
   return if frameless_leaf?(fn)
   insert_prologue(fn)
-  if fn.isa == isa_aarch64
-    insert_shared_epilogue(fn)
-  else
-    fn.blocks.each do |block|
-      insert_epilogues(fn, block)
-    end
+  fn.blocks.each do |block|
+    insert_epilogues(fn, block)
   end
 end
 
@@ -133,33 +129,6 @@ def insert_prologue(fn : MFunction) : Nil
   entry = fn.blocks[0]
   pro = prologue_insts(fn)
   entry.insts = pro + entry.insts
-end
-
-# All returns share the same restore sequence. Return-value copies remain in
-# their original blocks, before the branch to this block.
-def insert_shared_epilogue(fn : MFunction) : Nil
-  returns = [] of MInst
-  fn.blocks.each do |block|
-    block.insts.each do |inst|
-      returns << inst if is_role?(fn.isa, inst, Role::Return)
-    end
-  end
-  return if returns.empty?
-  epilogue = MBlock.new(fn.blocks.size, "frame.epilogue")
-  fn.blocks.each do |block|
-    insts = [] of MInst
-    block.insts.each do |inst|
-      if is_role?(fn.isa, inst, Role::Return)
-        insts << frame_branch(fn.isa, epilogue.index)
-      else
-        insts << inst
-      end
-    end
-    block.insts = insts
-  end
-  epilogue.insts << returns[0]
-  insert_epilogues(fn, epilogue)
-  fn.blocks << epilogue
 end
 
 # The epilogue in front of each return: restore the saves, release the frame, pop the record.

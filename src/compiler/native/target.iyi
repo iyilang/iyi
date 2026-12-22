@@ -149,14 +149,6 @@ pub def frame_pair(isa : Int32, load : Bool, first : Int32, second : Int32, offs
   m
 end
 
-pub def frame_branch(isa : Int32, destination : Int32) : MInst
-  raise "target: shared frame epilogue unsupported" unless isa == isa_aarch64
-  m = MInst.new(MOp::B.value.to_i32)
-  m.target = destination
-  m.terminator = true
-  m
-end
-
 # Registers that require an established frame when an instruction names them.
 pub def frame_record_regs(isa : Int32) : Array(Int32)
   if isa == isa_aarch64

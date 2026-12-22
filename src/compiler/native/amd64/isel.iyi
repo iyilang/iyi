@@ -64,6 +64,28 @@ def fits_simm32?(v : Int64) : Bool
   v >= -2147483648_i64 && v <= 2147483647_i64
 end
 
+# The condition that holds of (b, a) where `cc` holds of (a, b): the operands of a comparison exchanged.
+def swap_cc(cc : Int32) : Int32
+  return cc_a if cc == cc_b
+  return cc_b if cc == cc_a
+  return cc_ae if cc == cc_be
+  return cc_be if cc == cc_ae
+  return cc_g if cc == cc_l
+  return cc_l if cc == cc_g
+  return cc_ge if cc == cc_le
+  return cc_le if cc == cc_ge
+  cc
+end
+
+# What a producer skipped at its own place is for: the instruction that consumes it emits it, in the form the
+# consumer wants. A producer is deferred only when its one use is that consumer, in the same block.
+enum DeferredKind
+  Compare      # an icmp read by the conditional branch that ends its block
+  FloatCompare # an fcmp read by that branch, for the predicates one condition code answers
+  Hint         # the expect intrinsic between a producer and the branch
+  OverflowFlag # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
+end
+
 # The IR's integer predicates by ordinal, in the order inst.iyi declares them:
 # EQ NE UGT UGE ULT ULE SGT SGE SLT SLE.
 def int_cc(ordinal : Int64) : Int32
@@ -115,6 +137,13 @@ class X64Isel
     @leaves = [] of Array(Int32)
     @index = Hash(Value, Int32).new
     @slots = Hash(Value, Int32).new
+    @uses = Hash(Value, Int32).new
+    @inst_blocks = Hash(Value, Int32).new
+    @deferred = Hash(Value, DeferredKind).new
+    @overflow_cc = Hash(Value, Int32).new
+    @fused_overflow = Hash(Value, Bool).new
+    @places = Hash(Value, Int32).new
+    @users = Hash(Value, Array(Inst)).new
     @block_index = Hash(String, Int32).new
     @edge_count = 0
     @failure = nil
@@ -226,10 +255,11 @@ class X64Isel
   end
 
   # A two-address operation: a fresh register takes `a`, and the operation reads and writes that register.
-  def tied(op : XOp, a : Int32, b : Int32) : Int32
+  def tied(op : XOp, a : Int32, b : Int32, bits : Int32 = 64) : Int32
     d = gpr
     move(vop(d), vop(a), false)
     m = xop(op)
+    m.size = bits
     m.defs << vop(d) # tied-destination
     m.uses << vop(d)
     m.uses << vop(b)
@@ -406,20 +436,24 @@ class X64Isel
     d
   end
 
-  def compare(a : Int32, b : Int32) : Nil
+  # flags <- a - b over the low `bits` bits of the registers: 64, or 32 for an i32 compared unsigned, which needs no
+  # zero-extension of its operands that way.
+  def compare(a : Int32, b : Int32, bits : Int32 = 64) : Nil
     c = xop(XOp::Cmp)
+    c.size = bits
     c.uses << vop(a)
     c.uses << vop(b)
     emit(c)
   end
 
-  def compare_const(a : Int32, value : Int64) : Nil
+  def compare_const(a : Int32, value : Int64, bits : Int32 = 64) : Nil
     unless fits_simm32?(value)
       b = const_gpr(value)
-      compare(a, b)
+      compare(a, b, bits)
       return
     end
     c = xop(XOp::CmpImm)
+    c.size = bits
     c.imm = value
     c.uses << vop(a)
     emit(c)
@@ -729,6 +763,7 @@ class X64Isel
     end
     @cur = @mf.blocks[0]
     @cur_ir_name = @fn.blocks[0].name
+    plan_folds
     lower_params
     @fn.blocks.each do |b|
       next unless reachable[@block_index[b.name]]
@@ -736,6 +771,7 @@ class X64Isel
       @cur_ir_name = b.name
       b.insts.each do |i|
         next if i.op == Op::Phi || is_const_op?(i.op)
+        next if @deferred.has_key?(i)
         lower_inst(i)
       end
     end
@@ -1994,11 +2030,66 @@ class X64Isel
       lower_icmp128(i)
       return
     end
+    bind_result(i, [set_flag(icmp_flags(i))])
+  end
+
+  # The value of an integer or null constant operand in the canonical register form, or nil.
+  def const_int_value(v : Value) : Int64?
+    return nil unless v.is_a?(Inst)
+    c = v.as(Inst)
+    return 0_i64 if c.op == Op::ConstNull && c.type.pointer?
+    return 0_i64 if c.op == Op::ConstZero && (c.type.int? || c.type.pointer?) && !i128?(c.type)
+    int_const(v)
+  end
+
+  # Emits the compare an icmp asks for and answers the condition that holds when its predicate does. A constant
+  # operand is an immediate (and on the left, the operands change places and the condition with them); an i32
+  # compared unsigned is a 32-bit compare, which reads the low half and so needs no zero-extension.
+  def icmp_flags(i : Inst) : Int32
     ordinal = i.aux_int
-    t = i.args[0].type
-    a = first_leaf(i.args[0])
-    b = first_leaf(i.args[1])
-    if icmp_unsigned?(ordinal)
+    lhs = i.args[0]
+    rhs = i.args[1]
+    t = lhs.type
+    cc = int_cc(ordinal)
+    unsigned = icmp_unsigned?(ordinal)
+    w = width_of(t)
+    rc = const_int_value(rhs)
+    if rc.nil?
+      lc = const_int_value(lhs)
+      unless lc.nil?
+        lhs = rhs
+        rhs = i.args[0]
+        rc = lc
+        cc = swap_cc(cc)
+      end
+    end
+    a = first_leaf(lhs)
+    signed_bit = !unsigned && ordinal >= 6_i64 && w == 1
+    if !rc.nil? && !signed_bit
+      c = rc.as(Int64)
+      bits = 64
+      if unsigned
+        if w == 32
+          bits = 32
+        elsif w < 32
+          a = zext(a, t)
+          c = c & ((1_i64 << w) - 1_i64)
+        end
+      end
+      # A test clears the carry flag, which is what `a < 0`, `a >= 0`, `a <= 0` and `a > 0` of an unsigned value read.
+      if c == 0_i64 && bits == 64
+        compare_zero(a)
+      else
+        compare_const(a, c, bits)
+      end
+      return cc
+    end
+    b = first_leaf(rhs)
+    if unsigned
+      if w == 32
+        compare(a, b, 32)
+        return cc
+      end
       a = zext(a, t)
       b = zext(b, t)
     elsif ordinal >= 6_i64
@@ -2006,7 +2097,7 @@ class X64Isel
       b = signed_value(b, t)
     end
     compare(a, b)
-    bind_result(i, [set_flag(int_cc(ordinal))])
+    cc
   end
 
   def ucomi(a : Int32, b : Int32, bits : Int32) : Nil
@@ -2046,6 +2137,15 @@ class X64Isel
       bind_result(i, [tied(XOp::Or, set_flag(cc_ne), set_flag(cc_p))])
       return
     end
+    bind_result(i, [set_flag(fcmp_single(i))])
+  end
+
+  # The compare of an fcmp one condition code answers (every predicate but oeq, une, false and true), and that code.
+  def fcmp_single(i : Inst) : Int32
+    ordinal = i.aux_int
+    bits = i.args[0].type.bits
+    a = first_leaf(i.args[0])
+    b = first_leaf(i.args[1])
     swap = ordinal == 4_i64 || ordinal == 5_i64 || ordinal == 9_i64 || ordinal == 10_i64
     cc = cc_a
     if ordinal == 3_i64 || ordinal == 5_i64
@@ -2068,7 +2168,7 @@ class X64Isel
     else
       ucomi(a, b, bits)
     end
-    bind_result(i, [set_flag(cc)])
+    cc
   end
 
   def lower_select(i : Inst) : Nil
@@ -2300,9 +2400,142 @@ class X64Isel
   def lower_condbr(i : Inst) : Nil
     t_dest = edge_block(@cur_ir_name, i.targets[0].name, true)
     f_dest = edge_block(@cur_ir_name, i.targets[1].name, true)
+    cc = fused_condition(i.args[0])
+    if cc >= 0
+      branch_if(cc, t_dest)
+      emit(branch(f_dest))
+      return
+    end
     compare_zero(first_leaf(i.args[0]))
     branch_if(cc_ne, t_dest)
     emit(branch(f_dest))
+  end
+
+  # ---- folds: a producer that is read once, by the branch that ends its block, is emitted by that branch --------
+
+  # Counts operand slots, phi operands included, and notes each instruction's block and place in it.
+  def plan_folds : Nil
+    block = 0
+    @fn.blocks.each do |b|
+      place = 0
+      b.insts.each do |i|
+        @inst_blocks[i] = block
+        @places[i] = place
+        place = place + 1
+        i.args.each do |arg|
+          @uses[arg] = (@uses[arg]? || 0) + 1
+          if arg.is_a?(Inst) && arg.as(Inst).op == Op::Intrinsic
+            users = @users[arg]?
+            unless users
+              users = [] of Inst
+              @users[arg] = users
+            end
+            users << i
+          end
+        end
+      end
+      block = block + 1
+    end
+    block = 0
+    @fn.blocks.each do |b|
+      b.insts.each do |i|
+        plan_branch(i, block) if i.op == Op::CondBr
+      end
+      block = block + 1
+    end
+  end
+
+  def single_local_use?(v : Value, block : Int32) : Bool
+    (@uses[v]? || 0) == 1 && @inst_blocks[v]? == block
+  end
+
+  def expect_hint?(inst : Inst) : Bool
+    inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+  end
+
+  def plan_branch(branch : Inst, block : Int32) : Nil
+    value = branch.args[0]
+    hint = nil.as(Inst?)
+    if value.is_a?(Inst) && single_local_use?(value, block)
+      inst = value.as(Inst)
+      if expect_hint?(inst)
+        hint = inst
+        value = inst.args[0]
+      end
+    end
+    return unless value.is_a?(Inst) && single_local_use?(value, block)
+    producer = value.as(Inst)
+    if producer.op == Op::ICmp && !i128?(producer.args[0].type)
+      @deferred[producer] = DeferredKind::Compare
+    elsif producer.op == Op::FCmp && fcmp_single?(producer.aux_int)
+      @deferred[producer] = DeferredKind::FloatCompare
+    elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64 && plan_overflow(producer, branch, hint, block)
+      @deferred[producer] = DeferredKind::OverflowFlag
+    else
+      return
+    end
+    @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
+  end
+
+  # The predicates of an fcmp that one condition code answers, as fcmp_single does.
+  def fcmp_single?(ordinal : Int64) : Bool
+    ordinal >= 2_i64 && ordinal <= 14_i64 && ordinal != 13_i64
+  end
+
+  # An overflow intrinsic whose flag the branch reads: its arithmetic is emitted where it is, so its value leaf is
+  # defined there as ever, and the flags it leaves are what the branch reads, provided nothing that writes flags
+  # comes between: only the extractions of its own leaves and the expect of its flag may.
+  def plan_overflow(flag : Inst, branch : Inst, hint : Inst?, block : Int32) : Bool
+    src = flag.args[0]
+    return false unless src.is_a?(Inst) && @inst_blocks[src]? == block
+    op = src.as(Inst)
+    return false unless op.op == Op::Intrinsic && op.aux.is_a?(IntrinsicAux)
+    id = op.aux.as(IntrinsicAux).id
+    form = overflow_form(id)
+    return false unless form.family
+    t = op.args[0].type
+    return false if i128?(t) || long_int?(t)
+    return false if t.bits == 1 && form.signed && form.mul
+    users = @users[op]?
+    return false unless users
+    flags = 0
+    users.each do |user|
+      return false unless user.op == Op::ExtractValue
+      flags = flags + 1 if user.aux_int == 1_i64
+    end
+    return false unless flags == 1
+    b = @fn.blocks[block]
+    k = @places[op] + 1
+    last = @places[branch]
+    while k < last
+      between = b.insts[k]
+      unless (between.op == Op::ExtractValue && between.args[0] == op) || between == flag || (!hint.nil? && between == hint.as(Inst))
+        return false
+      end
+      k = k + 1
+    end
+    @fused_overflow[op] = true
+    true
+  end
+
+  # The condition code a branch reads, once the compare or arithmetic behind it has been emitted, or -1 when the
+  # branch reads a register.
+  def fused_condition(value : Value) : Int32
+    return -1 unless value.is_a?(Inst)
+    inst = value.as(Inst)
+    if @deferred[inst]? == DeferredKind::Hint
+      inst = inst.args[0].as(Inst)
+    end
+    kind = @deferred[inst]?
+    return -1 if kind.nil?
+    if kind == DeferredKind::Compare
+      return icmp_flags(inst)
+    elsif kind == DeferredKind::FloatCompare
+      return fcmp_single(inst)
+    elsif kind == DeferredKind::OverflowFlag
+      return @overflow_cc[inst.args[0].as(Inst)]
+    end
+    -1
   end
 
   # A switch is a jump table when switch_table_plan takes it (jump_table.iyi, the rule aarch64 reads too).
@@ -3336,7 +3569,9 @@ class X64Isel
     t = i.args[0].type
     a = first_leaf(i.args[0])
     b = first_leaf(i.args[1])
-    unless form.signed
+    # A 32-bit add, subtract or signed multiply reads only the low halves: no extension is needed first.
+    narrow_ok = t.bits == 32 && !(form.mul && !form.signed)
+    unless form.signed || narrow_ok
       a = zext(a, t)
       b = zext(b, t)
     end
@@ -3345,12 +3580,32 @@ class X64Isel
       return
     end
     kind = form.mul ? XOp::Imul : (form.sub ? XOp::Sub : XOp::Add)
+    fused = @fused_overflow.has_key?(i)
+    if narrow_ok
+      # The 32-bit operation sets the flags of the 32-bit result, so the flag is the processor's own: the operands
+      # are canonical, and their low halves are all the operation reads.
+      raw = tied(kind, a, b, 32)
+      value = canon(raw, t)
+      cc = form.signed ? cc_o : cc_b
+      if fused
+        @overflow_cc[i] = cc
+        bind_result(i, [value])
+      else
+        bind_result(i, [value, set_flag(cc)])
+      end
+      return
+    end
     if t.bits < 64
       raw = tied(kind, a, b)
       norm = form.signed ? canon(raw, t) : zext(raw, t)
       value = canon(raw, t)
       compare(raw, norm)
-      bind_result(i, [value, set_flag(cc_ne)])
+      if fused
+        @overflow_cc[i] = cc_ne
+        bind_result(i, [value])
+      else
+        bind_result(i, [value, set_flag(cc_ne)])
+      end
       return
     end
     if form.mul && !form.signed
@@ -3361,14 +3616,26 @@ class X64Isel
       m.defs << phys(rax)
       m.defs << phys(rdx)
       emit(m)
-      flag = set_flag(cc_o)
       lo = gpr
+      if fused
+        move(vop(lo), phys(rax), false)
+        @overflow_cc[i] = cc_o
+        bind_result(i, [lo])
+        return
+      end
+      flag = set_flag(cc_o)
       move(vop(lo), phys(rax), false)
       bind_result(i, [lo, flag])
       return
     end
     value = tied(kind, a, b)
-    bind_result(i, [value, set_flag(form.signed ? cc_o : cc_b)])
+    cc = form.signed ? cc_o : cc_b
+    if fused
+      @overflow_cc[i] = cc
+      bind_result(i, [value])
+    else
+      bind_result(i, [value, set_flag(cc)])
+    end
   end
 end
 

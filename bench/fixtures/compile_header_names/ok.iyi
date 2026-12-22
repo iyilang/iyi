@@ -1,0 +1,12 @@
+# `import pkg/z::{zf}` reaches the module `module pkg/z` declares, with lib on IYI_PATH; a plain `import lib/pkg/y` of a file whose
+# header is another path asks nothing of the header, and neither does one of a file with no header.
+import pkg/z::{zf}
+import lib/pkg/y
+import lib/n
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(zf)
+LibC.putchar(69)

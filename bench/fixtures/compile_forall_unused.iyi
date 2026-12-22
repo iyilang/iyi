@@ -1,0 +1,31 @@
+# A free variable nothing in the def names (`forall T`, T unused) is never looked up, so no call finds it unbound (hosted
+# match.cr checks a free variable only where a restriction or the body names it). The def, a method, a def with a default
+# and one with a block are all called. Each putchar writes one value as a character code.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+def plain(p : Int32) forall T
+  p
+end
+
+def defaulted(p : Int32 = 66) forall T, U
+  p
+end
+
+def blocked(p : Int32, &) forall T
+  yield p
+end
+
+class Holder
+  def method(p : Int32) forall T
+    p &+ 2
+  end
+end
+
+LibC.putchar(plain(65))
+LibC.putchar(defaulted)
+LibC.putchar(defaulted(67))
+LibC.putchar(blocked(68) { |x| x })
+LibC.putchar(Holder.new.method(67))

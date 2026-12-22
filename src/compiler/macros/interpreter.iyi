@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/location::{Location, LocMark}
@@ -672,6 +672,15 @@ pub class MacroInterpreter
     @vars.has_key?(name)
   end
 
+  # A default that is a magic constant is the call's own (hosted interpreter.cr: `default_value.expand_node(call.location,
+  # call.end_location)`): `__LINE__` and `__END_LINE__` name the lines of the macro call, `__FILE__` and `__DIR__` its file.
+  def default_binding(default : ASTNode, call : Call) : ASTNode
+    if default.is_a?(MagicConstant)
+      return default.as(MagicConstant).expand_node(call.location, call.end_location)
+    end
+    default.clone
+  end
+
   def bind_args(a_macro : Macro, call : Call) : Nil
     @call = call
     splat_idx = a_macro.splat_index
@@ -699,7 +708,7 @@ pub class MacroInterpreter
             @vars[macro_arg.name] = call.args[call_idx]
             call_idx = call_idx + 1
           elsif def_val = macro_arg.default_value
-            @vars[macro_arg.name] = def_val.clone
+            @vars[macro_arg.name] = default_binding(def_val, call)
           end
         end
       else
@@ -707,7 +716,7 @@ pub class MacroInterpreter
           @vars[macro_arg.name] = call.args[call_idx]
           call_idx = call_idx + 1
         elsif def_val = macro_arg.default_value
-          @vars[macro_arg.name] = def_val.clone
+          @vars[macro_arg.name] = default_binding(def_val, call)
         end
       end
       arg_idx = arg_idx + 1
@@ -743,7 +752,7 @@ pub class MacroInterpreter
 
     a_macro.args.each do |ma|
       if !@vars.has_key?(ma.name) && (dv = ma.default_value)
-        @vars[ma.name] = dv.clone
+        @vars[ma.name] = default_binding(dv, call)
       end
     end
 

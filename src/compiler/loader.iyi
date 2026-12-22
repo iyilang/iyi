@@ -271,16 +271,31 @@ pub class IyiPath
   # `.iyi` file is no match, and a directory with no `.cr` file is a glob of nothing. Any other name is the one file `find`
   # answers.
   def find_all(mod_path : String, relative_to : String?, header_root : String? = nil) : Array(String)?
-    glob = mod_path.starts_with?(".") && (mod_path.ends_with?("/*") || mod_path.ends_with?("/**"))
+    glob = mod_path.ends_with?("/*") || mod_path.ends_with?("/**")
+    relative = mod_path.starts_with?(".")
     unless glob
+      return find_on_path(mod_path) unless relative
       found = find(mod_path, relative_to, header_root)
       return found.nil? ? nil : [found.as(String)]
     end
-    rel = relative_to
-    return nil if rel.nil?
     slash = Loader.last_index_of(mod_path, '/') || 0
     # The directory is asked of the file system as written: a `..` after a directory that is missing, a file or a link
     # means what the kernel says (hosted File.exists?), not what the text collapses to.
+    unless relative
+      # A name that does not start with `.` is a glob of each search root in turn (hosted find_in_iyi_path): the first
+      # root with the directory answers, whatever it holds.
+      @written_entries.each do |root|
+        dir = Loader.clean_path(Loader.join(root, mod_path[0, slash + 1]))
+        dir = "." if dir.empty?
+        next unless Dir.exists?(dir)
+        files = [] of String
+        gather_dir_files(dir, mod_path.ends_with?("/**"), files)
+        return files
+      end
+      return nil
+    end
+    rel = relative_to
+    return nil if rel.nil?
     dir = Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1]))
     dir = "." if dir.empty?
     BuildInputs.observe(dir)
@@ -288,6 +303,47 @@ pub class IyiPath
     files = [] of String
     gather_dir_files(dir, mod_path.ends_with?("/**"), files)
     files
+  end
+
+  # The file a `require` of a name that does not start with `.` loads (hosted IyiPath#find_in_iyi_path): each search root
+  # as written, in order, answers with the first of the expansions of its name that is a file (each_file_expansion): the
+  # name with `.iyi` unless it ends with `.cr`, with `.cr`, a shard's `<shard>/src` forms for a name with a path, then
+  # `name/<basename>.cr`. Neither the requiring file's directory nor the entry's header root is a root of a require.
+  def find_on_path(mod_path : String) : Array(String)?
+    roots = @written_entries
+    roots.each do |root|
+      require_candidates(root, mod_path).each do |candidate|
+        cleaned = Loader.collapse(Loader.clean_path(candidate))
+        return [cleaned] if File.exists?(cleaned) && !Dir.exists?(cleaned)
+      end
+    end
+    nil
+  end
+
+  private def require_candidates(root : String, name : String) : Array(String)
+    written = "#{root}/#{name}"
+    candidates = [] of String
+    candidates << (written.ends_with?(".iyi") ? written : "#{written}.iyi") unless written.ends_with?(".cr")
+    candidates << (written.ends_with?(".cr") ? written : "#{written}.cr")
+    last_name = Loader.basename(written)
+    stem = last_name.ends_with?(".cr") ? last_name[0, last_name.bytesize - 3] : last_name
+    base = Loader.basename(stem)
+    slash = Loader.index_of(name, '/')
+    if slash && slash + 1 < name.bytesize
+      shard = name[0, slash]
+      path = name[slash + 1, name.bytesize - slash - 1]
+      path_stem = path.ends_with?(".cr") ? path[0, path.bytesize - 3] : path
+      src = "#{root}/#{shard}/src"
+      candidates << "#{src}/#{path_stem}.cr"
+      candidates << "#{src}/#{shard}/#{path_stem}.cr"
+      candidates << "#{written}/#{base}.cr"
+      candidates << "#{src}/#{path}/#{path_stem}.cr"
+      candidates << "#{src}/#{shard}/#{path}/#{path_stem}.cr"
+    else
+      candidates << "#{written}/#{base}.cr"
+      candidates << "#{written}/src/#{base}.cr"
+    end
+    candidates
   end
 
   private def gather_dir_files(dir : String, recursive : Bool, into : Array(String)) : Nil
@@ -378,6 +434,10 @@ pub class ModuleInfo
   # under the names the loader loaded them by (a glob names many, and one reached by two spellings is one name). The
   # declarations pass reads its requires here (Compiler.typed_declare) instead of looking for the files itself.
   property requires : Hash(String, Array(String))
+  # What the `require`s a `macro finished` hook written in this file names, by the text each is written with: the files, all
+  # loaded by the program already (hosted runs nothing at such a require). A require the hook is the first to load a file
+  # for is under `!` and its text, with that file (hosted loads it where the hook runs, after the program's code).
+  property finished : Hash(String, Array(String))
   # Loader.header_entries of the tree as written, all entries and requires only: hosted's header block ends at a
   # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
   property header : Int32
@@ -400,6 +460,7 @@ pub class ModuleInfo
     @widths = [] of Int32
     @body_loads = {} of String => Bool
     @requires = {} of String => Array(String)
+    @finished = {} of String => Array(String)
     @header = Loader.header_entries(@ast)
     @header_requires = Loader.header_entries(@ast, true)
     @rank_path = @name
@@ -506,6 +567,7 @@ pub class Loader
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     end
     resolve_file(cleaned_root, nil, true)
+    resolve_finished_hooks
 
     result = [] of ModuleInfo
     @order.each do |fn|
@@ -783,6 +845,9 @@ pub class Loader
           host_raw = @iyi_path.host_import_name(mod_path, @project_root, @header_root, @working_dir) || import_raw
         end
       else
+        # Built with iyi's prelude, a `.iyi` file reads no library by name: hosted refuses `require "q9"` there before it
+        # looks for the file, and the declarations pass says so.
+        next if @load_prelude && !mod_path.starts_with?(".") && clean_fn.ends_with?(".iyi")
         found = @iyi_path.find_all(mod_path, entry.base_dir || relative_dir, @header_root)
       end
       unless found
@@ -833,6 +898,46 @@ pub class Loader
     @order << clean_fn
   end
 
+  # The `require`s the `macro finished` hooks write (hosted process_finished_hooks: each hook is expanded once everything is
+  # declared, in the order the macros were read). A hook's require names its file from the directory of the file the macro is
+  # written in, and runs nothing for a file the program has loaded already (every require of it but the first). The loader
+  # reads each hook it can expand here (ModuleInfo#finished); a hook it cannot expand leaves the declarations pass to refuse
+  # what it writes.
+  private def resolve_finished_hooks : Nil
+    done = 0
+    while (hooks = @macros["finished"]?) && done < hooks.size
+      a_macro = hooks[done]
+      done = done + 1
+      loc = a_macro.location
+      next if loc.nil?
+      hook_file = Loader.clean_path(loc.filename)
+      info = @modules[spelling(hook_file)]?
+      next if info.nil?
+      entries = expand_macro_call(a_macro, Call.new(nil, "finished"), hook_file, [] of String)
+      entries.each do |entry|
+        next if entry.is_import || entry.macro_def || entry.macro_call
+        next if @load_prelude && !entry.path.starts_with?(".") && hook_file.ends_with?(".iyi")
+        found = @iyi_path.find_all(entry.path, entry.base_dir || Loader.dirname(hook_file), @header_root)
+        unless found
+          STDERR.puts "Error: can't find file '#{entry.path}' relative to '#{Loader.dirname(hook_file)}', required by a `macro finished` hook in #{hook_file}"
+          LibC.exit(1)
+        end
+        named = [] of String
+        unloaded : String? = nil
+        found.as(Array(String)).each do |res_fn|
+          clean_res = spelling(Loader.clean_path(res_fn))
+          named << clean_res
+          unloaded = clean_res if unloaded.nil? && !@modules.has_key?(clean_res)
+        end
+        if first = unloaded
+          info.finished["!#{entry.path}"] = [first]
+        else
+          info.finished[entry.path] = named
+        end
+      end
+    end
+  end
+
   # The loader entries a top-level macro call's expansion writes, none when the macro cannot be expanded here (it reads
   # what only the declarations pass knows, calls a macro method not ported, or ends the file): the declarations pass
   # expands the call itself and refuses a `require` the loader never saw.
@@ -870,6 +975,15 @@ pub class Loader
   end
 
   # --- Path utility methods ---
+
+  def self.index_of(s : String, c : Char) : Int32?
+    i = 0
+    while i < s.bytesize
+      return i if s[i] == c
+      i = i + 1
+    end
+    nil
+  end
 
   def self.last_index_of(s : String, c : Char) : Int32?
     i = s.bytesize - 1

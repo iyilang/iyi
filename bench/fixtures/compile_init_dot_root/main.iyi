@@ -1,0 +1,12 @@
+# Built from this directory with IYI_PATH=./lib:lib/pkg and IYI_INIT_SEED=1 (bench/selfhost_compile_exercise.sh). lib/pkg/z.iyi is
+# imported as `pkg/z` by lib/w (through the first root, written `./lib`) and as `z` by lib/pkg/y (through the second, `lib/pkg`).
+# Hosted names an imported file with the root as written, so `./lib` and `lib` give the two imports two names and y's edge to z
+# orders nothing: y runs before z, Y Z W and then E. A loader that cleans the roots (`./lib` as `lib`) names one, and runs z first.
+import w
+import pkg/y
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(69)

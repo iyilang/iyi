@@ -122,6 +122,11 @@ pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : 
       required[text] = files.map { |file| normalize_path(file) }
     end
     prog.unit_requires[normalize_path(mod_info.filename)] = required
+    finished = Hash(String, Array(String)).new
+    mod_info.finished.each do |text, files|
+      finished[text] = files.map { |file| normalize_path(file) }
+    end
+    prog.unit_finished[normalize_path(mod_info.filename)] = finished unless finished.empty?
   end
   program_stand_in_primitives(prog) if stand_in
   units.each do |mod_info|

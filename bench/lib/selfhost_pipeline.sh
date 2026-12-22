@@ -7949,58 +7949,6 @@ pipeline_check() {
     cat "$WORK/mut_a.log" "$WORK/mut_a.err" >&2
     return 2
   fi
-  if [ ! -f "$WORK/mut_a$EXE" ]; then
-    echo "decisive: lower_exit reported success without an executable"
-    return 1
-  fi
-  if [ "$CAN_RUN_MACHO" -eq 1 ]; then
-    if ! codesign -v --strict "$WORK/mut_a$EXE" >/dev/null 2>&1; then
-      echo "  INVALID: lower_exit has an invalid signature" >&2
-      return 2
-    fi
-    run_fixture "$WORK/mut_a$EXE" mut_a.run || return 2
-    if [ "$RUN_KIND" != exit ] || grep -Eqi 'panic|segmentation fault|abort trap' "$WORK/mut_a.run.out" "$WORK/mut_a.run.err"; then
-      echo "  INVALID: lower_exit terminated by $RUN_KIND $RUN_STATUS or panicked" >&2
-      cat "$WORK/mut_a.run.out" "$WORK/mut_a.run.err" >&2
-      return 2
-    fi
-    run_status="$RUN_STATUS"
-    if [ "$run_status" -ne 42 ]; then
-      echo "decisive: lower_exit returned $run_status instead of 42"
-      return 1
-    fi
-  fi
-  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_instance_sizeof.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
-  refusal="$(pipeline_first_refusal "$WORK/mut_b.log")"
-  if [ "${_PM_ARMED:-0}" = 0 ]; then
-    case "$refusal" in 'lower: fail: '*InstanceSizeOf*) ;; *) echo "  INVALID: baseline did not reach the expected InstanceSizeOf refusal" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
-    expected="iyi-compile-native: lower: ${refusal#lower: fail: }"
-    if [ "$sb" -ne 1 ] || [ -e "$WORK/mut_b$EXE" ] || ! grep -Fxq "$expected" "$WORK/mut_b.err"; then
-      echo "  INVALID: baseline InstanceSizeOf refusal did not match its exact compiler diagnostic" >&2
-      cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2
-      return 2
-    fi
-    printf '%s\n' "$expected" >"$WORK/pipeline.expected-refusal"
-    printf '%s\n' "$refusal" >"$WORK/pipeline.expected-phase"
-    return 0
-  fi
-  [ -f "$WORK/pipeline.expected-refusal" ] || { echo "  INVALID: missing refusal baseline" >&2; return 2; }
-  expected="$(cat "$WORK/pipeline.expected-refusal")"
-  if [ "$sb" -eq 1 ] && [ ! -e "$WORK/mut_b$EXE" ] && grep -Fxq "$expected" "$WORK/mut_b.err"; then
-    return 0
-  fi
-  if [ "$sb" -eq 0 ] && { [ -e "$WORK/mut_b$EXE" ] || [ "$refusal" = "$(cat "$WORK/pipeline.expected-phase")" ]; }; then
-    echo "decisive: InstanceSizeOf refusal exited successfully or produced an executable"
-    return 1
-  fi
-  echo "  INVALID: mutated refusal did not match the baseline (exit $sb)" >&2
-  cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2
-  return 2
-}
-
-imported_array_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/unit_array_tool" || return 2
-  imported_array_check "$WORK/unit_array_tool$EXE" "${1:-}" "${2:-}"
 # instance_sizeof of a class an unfolded `typeof` names (hosted folds it only when the operand is no `typeof`, and codegen
 # measures `llvm_struct_type(type.sizeof_type)` itself otherwise: the number the fold gives): the program builds and runs as
 # hosted's. Any other unfolded operand (a struct, a metaclass, a module, a union) is an error of hosted's own.
@@ -8049,6 +7997,58 @@ else
   host_limited "selfhost_pipeline: the run check of pipeline_module_single_macro_body needs a host that runs the programs it builds"
 fi
 
+  if [ ! -f "$WORK/mut_a$EXE" ]; then
+    echo "decisive: lower_exit reported success without an executable"
+    return 1
+  fi
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then
+    if ! codesign -v --strict "$WORK/mut_a$EXE" >/dev/null 2>&1; then
+      echo "  INVALID: lower_exit has an invalid signature" >&2
+      return 2
+    fi
+    run_fixture "$WORK/mut_a$EXE" mut_a.run || return 2
+    if [ "$RUN_KIND" != exit ] || grep -Eqi 'panic|segmentation fault|abort trap' "$WORK/mut_a.run.out" "$WORK/mut_a.run.err"; then
+      echo "  INVALID: lower_exit terminated by $RUN_KIND $RUN_STATUS or panicked" >&2
+      cat "$WORK/mut_a.run.out" "$WORK/mut_a.run.err" >&2
+      return 2
+    fi
+    run_status="$RUN_STATUS"
+    if [ "$run_status" -ne 42 ]; then
+      echo "decisive: lower_exit returned $run_status instead of 42"
+      return 1
+    fi
+  fi
+  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
+  refusal="$(pipeline_first_refusal "$WORK/mut_b.log")"
+  if [ "${_PM_ARMED:-0}" = 0 ]; then
+    case "$refusal" in 'lower: fail: '*'next outside a while or a block'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a next outside a loop" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
+    expected="iyi-compile-native: lower: ${refusal#lower: fail: }"
+    if [ "$sb" -ne 1 ] || [ -e "$WORK/mut_b$EXE" ] || ! grep -Fxq "$expected" "$WORK/mut_b.err"; then
+      echo "  INVALID: baseline InstanceSizeOf refusal did not match its exact compiler diagnostic" >&2
+      cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2
+      return 2
+    fi
+    printf '%s\n' "$expected" >"$WORK/pipeline.expected-refusal"
+    printf '%s\n' "$refusal" >"$WORK/pipeline.expected-phase"
+    return 0
+  fi
+  [ -f "$WORK/pipeline.expected-refusal" ] || { echo "  INVALID: missing refusal baseline" >&2; return 2; }
+  expected="$(cat "$WORK/pipeline.expected-refusal")"
+  if [ "$sb" -eq 1 ] && [ ! -e "$WORK/mut_b$EXE" ] && grep -Fxq "$expected" "$WORK/mut_b.err"; then
+    return 0
+  fi
+  if [ "$sb" -eq 0 ] && { [ -e "$WORK/mut_b$EXE" ] || [ "$refusal" = "$(cat "$WORK/pipeline.expected-phase")" ]; }; then
+    echo "decisive: the refusal of a next outside a loop exited successfully or produced an executable"
+    return 1
+  fi
+  echo "  INVALID: mutated refusal did not match the baseline (exit $sb)" >&2
+  cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2
+  return 2
+}
+
+imported_array_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/unit_array_tool" || return 2
+  imported_array_check "$WORK/unit_array_tool$EXE" "${1:-}" "${2:-}"
 }
 virtual_ivar_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/virtual_ivar_tool" || return 2
@@ -8374,9 +8374,9 @@ headline_check() {
   local line actual rc=0 expected
   build_tool "$TOOL_SRC" "$WORK/headline_tool" || return 2
   rm -f "$WORK/headline_test$EXE"
-  "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_instance_sizeof.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
+  "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
   actual="$(pipeline_first_refusal "$WORK/headline_test.log")"
-  case "$actual" in 'lower: fail: '*InstanceSizeOf*) ;; *) echo "  INVALID: expected InstanceSizeOf refusal absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
+  case "$actual" in 'lower: fail: '*'next outside a while or a block'*) ;; *) echo "  INVALID: expected refusal of a next outside a loop absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
   expected="iyi-compile-native: lower: ${actual#lower: fail: }"
   if [ "$rc" -ne 1 ] || [ -e "$WORK/headline_test$EXE" ] || ! grep -Fxq "$expected" "$WORK/headline_test.err"; then
     echo "  INVALID: headline probe did not produce its exact refusal" >&2

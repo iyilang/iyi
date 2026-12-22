@@ -639,7 +639,7 @@ if [ "$HOST_OS" = windows ]; then
   names_status=0
   prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
     '        named = HostNames.disk_case(named)' \
-    '        named = named' \
+    '        named = named.to_s' \
     -- names_mutant_check || names_status=1
   prove_mutation "an imported file keeps the front end's separators" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.native(import_name))' \

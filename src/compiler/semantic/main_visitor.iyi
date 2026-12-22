@@ -764,6 +764,9 @@ pub class MainVisitor < TypeNodeHost
   @written_arg_counts : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
+  # The calls whose lookup hosted never repeated for a type made after them, which an arm of the call on a virtual owner covers
+  # (generic_notice_missed): the lowering leaves their dispatch as typed.
+  property missed_notice_calls : Set(UInt64) = Set(UInt64).new
   property current_def : Def?
   # The def being typed was instantiated by a call named `new` (hosted
   # `parent_visitor.call.try(&.name) == "new"`); `super` into a `def new` is not.
@@ -987,6 +990,11 @@ pub class MainVisitor < TypeNodeHost
   property tail_handlers : Hash(UInt64, Set(UInt64)) = Hash(UInt64, Set(UInt64)).new
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
+  # The variables whose flow after a `defer` leaves out a type its cleanup wrote (hosted keeps the body's variable there),
+  # with why a read of their value is refused: hosted reads their slot, which holds that type, as the flow's. A
+  # `typeof` and the `class` of a variable of one type read nothing, so they stay. An assignment ends it.
+  property misread_vars : Hash(String, String) = Hash(String, String).new
+  @misread_class_ok : UInt64 = 0_u64
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
   property handler_direct_exit : Bool = false
@@ -1044,33 +1052,44 @@ pub class MainVisitor < TypeNodeHost
 
   # A write a cleanup made to a variable of the scope after the first of those constructs: hosted's flow after the
   # `defer` holds the variable as it was at that construct (or as the body left it when the cleanup had not written it
-  # yet), the port's the cleanup's last write. They differ in the type, so the program is refused by name.
-  def hosted_drops_cleanup_write(node : ASTNode, swap : CleanupSwap, writes : Set(String), before_body : Hash(String, Type), after_body : Hash(String, Type), after_cleanup : Hash(String, Type)) : Nil
+  # yet), not as the cleanup's last write left it. The variables whose flow differs, with the type hosted gives them;
+  # the variable's storage (hosted's MetaVar) still holds every type assigned, so a read of the flow's type there is
+  # hosted's read of the union's slot as one of its members.
+  def hosted_drops_cleanup_write(node : ASTNode, swap : CleanupSwap, writes : Set(String), before_body : Hash(String, Type), after_body : Hash(String, Type), after_cleanup : Hash(String, Type)) : Hash(String, Type)
+    kept = Hash(String, Type).new
     held = swap.vars
     swapped = swap.writes
-    return if held.nil? || swapped.nil?
+    return kept if held.nil? || swapped.nil?
     writes.each do |name|
       next unless before_body.has_key?(name)
       actual = after_cleanup[name]?
       expected = swapped.includes?(name) ? held[name]? : after_body[name]?
       next if actual.nil? || expected.nil? || expected == actual
-      refuse(node, "variable '#{name}' is written in a defer cleanup after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: it holds #{expected.full_name} there, the port #{actual.full_name}")
-      return nil
+      if swapped.includes?(name)
+        # Hosted stores the write after the construct into a slot typed by the variable the construct left, and faults or
+        # stores it where the flow's type says: the cleanup's code is not defined.
+        refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.full_name} where the variable holds #{actual.full_name}, which faults or writes outside the slot")
+        return kept
+      end
+      kept[name] = expected
+      unless @program.type_merge(expected, actual) == expected
+        @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
+      end
     end
-    nil
+    kept
   end
 
   # A block a cleanup runs writes a variable of the scope: hosted binds that write to the handlers the cleanup stands in,
   # and the flow after the `defer` keeps the variable of the body, so a type only the block wrote is a type that flow does
   # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
-  # The port types the flow as hosted does and reads that Nil as the Float64 hosted does, or traps where hosted faults.
+  # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
+  # hosted does, which is refused (misread_vars), and a `typeof` is not.
   def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : Hash(String, Type), after_body : Hash(String, Type)) : Nil
     swap.block_writes.each do |name, type|
       next unless before_body.has_key?(name)
       flow = after_body[name]?
       next if flow.nil? || @program.type_merge(flow, type) == flow
-      refuse(node, "variable '#{name}' is written by a block a defer cleanup runs, as #{type.full_name}, which hosted leaves out of the flow after the `defer`: it holds #{flow.full_name} there, so a read of it there is a misread")
-      return nil
+      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup runs a block that wrote it as #{type.full_name}, which hosted leaves out of the flow: it holds #{flow.full_name} there, and hosted reads the slot, which holds the block's value, as that type"
     end
     nil
   end
@@ -1133,6 +1152,8 @@ pub class MainVisitor < TypeNodeHost
   # in declared order and the declared return type. The lowering reads them.
   property fun_arg_types_by_node : NodeMap(Array(Type)) = NodeMap(Array(Type)).new
   property matched_call_args : NodeMap(Array(Type)) = NodeMap(Array(Type)).new
+  # The free names a call's match bound in a retry order of its own (Match#rotated_bound).
+  property rotated_free_bound : NodeMap(Hash(String, Type)) = NodeMap(Hash(String, Type)).new
   property fun_return_types_by_node : NodeMap(Type) = NodeMap(Type).new
 
   def record_fun_signature(node : FunDef, arg_types : Array(Type), return_type : Type?) : Nil
@@ -3082,6 +3103,11 @@ pub class MainVisitor < TypeNodeHost
         t = closured
         @vars[node.name] = t
       end
+      if reason = @misread_vars[node.name]?
+        if @typeof_nest == 0 && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
+          return refuse(node, reason)
+        end
+      end
       set_type(node, t)
       observe_nil_if_read(node.name, t)
       if needs_type_filters?
@@ -3822,6 +3848,7 @@ pub class MainVisitor < TypeNodeHost
   # Hosted visit(Assign): `@a = self` in an `initialize` hands `self` out before the variables it assigns after.
   def visit(node : Assign) : Bool
     result = visit_assign(node)
+    @misread_vars.delete(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
     if !@init_found_self
       value = node.value
       if value.is_a?(Var) && value.as(Var).name == "self" && initialize_scope?
@@ -4849,8 +4876,9 @@ pub class MainVisitor < TypeNodeHost
       return refuse(node, message)
     end
     t = @program.lookup_type_path(node, @current_type)
-    # Hosted main_visitor.cr:237-248 types a simple alias as its underlying type.
-    t = @program.remove_alias(t) if t.is_a?(AliasType)
+    # Hosted main_visitor.cr:237-248 types a simple alias as its underlying type; a recursive one stays itself
+    # (`[] of Rec` is `Array(Rec)`).
+    t = @program.remove_alias_if_simple(t) if t.is_a?(AliasType)
     if t.const?
       c = t.as(Const)
       c.used = true
@@ -5479,11 +5507,11 @@ pub class MainVisitor < TypeNodeHost
       after_cleanup = @vars
       @vars = after_body
       unless tail_handler?(node)
-        hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
+        dropped = hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
         hosted_cleanup_block_write(node, swap, before_body, after_body)
       end
       writes.each do |name|
-        if type = after_cleanup[name]?
+        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
           @vars[name] = type
         end
       end
@@ -5589,11 +5617,26 @@ pub class MainVisitor < TypeNodeHost
     # leaves unbound) keeps none: hosted binds nothing to it there, and a later read of it is no error.
     then_untyped.each do |name, reason|
       next if keys.includes?(name)
-      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+      if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)
+        # Assigned a value with no type in one branch only, the other path never assigning it (hosted merge_if_var 2545-2551): the
+        # variable is bound to Nil there, nil if read, and the untyped assignment adds nothing.
+        merged_vars[name] = @program.nil_type
+        merge_nil_if_read(name)
+        note_rebind(name)
+      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        merged_untyped[name] = reason
+      end
     end
     if then_unreachable && !else_unreachable
       else_untyped.each do |name, reason|
         merged_untyped[name] = reason unless keys.includes?(name)
+      end
+    elsif !then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|
+        next if keys.includes?(name) || then_untyped.has_key?(name)
+        merged_vars[name] = @program.nil_type
+        merge_nil_if_read(name)
+        note_rebind(name)
       end
     end
     @vars = merged_vars
@@ -9200,7 +9243,8 @@ pub class MainVisitor < TypeNodeHost
       call_arg_types << call_arg_type.as(Type) unless call_arg_type.nil?
     end
     if call_arg_types.size == args.size
-      if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
+      rotated = call_node ? @rotated_free_bound[call_node]? : nil
+      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
     end
@@ -11669,6 +11713,11 @@ pub class MainVisitor < TypeNodeHost
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
     note_reach_call(node)
+    if node.name == "class" && node.args.empty? && !@misread_vars.empty?
+      if receiver = node.obj
+        @misread_class_ok = receiver.object_id if receiver.is_a?(Var)
+      end
+    end
     saved = @clash_call
     @clash_call = node
     written = node.args
@@ -11719,7 +11768,9 @@ pub class MainVisitor < TypeNodeHost
       end
       obj.accept(self)
       if ot = child_type(obj)
-        rec_type = ot
+        # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
+        # lookup_matches to its aliased type).
+        rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -11993,6 +12044,11 @@ pub class MainVisitor < TypeNodeHost
     end
     original_def = matches[0].definition
     @matched_call_args[node] = match_bound_types(matches[0])
+    if rotated = matches[0].rotated_bound
+      @rotated_free_bound[node] = rotated
+    else
+      @rotated_free_bound.delete(node)
+    end
     if infer_class_vars
       if receiver = infer_constructor_receiver(node, rec_type, original_def)
         @call_receivers[node] = receiver
@@ -12035,13 +12091,31 @@ pub class MainVisitor < TypeNodeHost
     return true if with_scope_covers?(node, ws, false)
     return false unless with_scope_covers?(node, ws, true)
     # The scope answers only with autocast: it wins unless the block's own scope answers without it.
-    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)
+    if rec_type.is_a?(UnionType)
       refuse(node, "not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is #{rec_type.full_name} (hosted call.cr:155-165 asks the block's own scope first, without autocast)")
       return nil
     end
     infer = node.block_arg.nil?
+    if rec_type.is_a?(VirtualType)
+      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)
+    end
     own = lookup_call_arms(rec_type, rec_type, node.name, node.args, node, ArmWalk::Parents, infer, true, false)
     !own.cover_all?
+  end
+
+  # Whether the block's own scope, a virtual type, answers the call without autocast: its base type's lookup (the
+  # program's and the file's defs too, which the fallback of a with ... yield's call reaches) covers it, or the base is
+  # abstract and a subtype's lookup finds a match (hosted VirtualTypeLookup#lookup_matches).
+  def own_virtual_scope_covers?(node : Call, rec_type : VirtualType, infer : Bool) : Bool
+    base = rec_type.base_type
+    found = lookup_call_arms(base, rec_type, node.name, node.args, node, ArmWalk::Parents, infer, true, false)
+    return true if found.cover_all?
+    return false unless base.is_a?(ModuleType) && base.as(ModuleType).abstract?
+    TypeQueries.all_subclasses(base).each do |sub|
+      next unless sub.is_a?(ModuleType)
+      return true unless lookup_call_arms(sub, sub, node.name, node.args, node, ArmWalk::Parents, infer, false, false).matches.empty?
+    end
+    false
   end
 
   # Whether the scope's own lookup (no program or file-private defs) covers the call, with or without autocast. A
@@ -12686,7 +12760,8 @@ pub class MainVisitor < TypeNodeHost
   # GB includes) covers it with that owner's def. A non-generic class (Oth of `(GB | Oth+)`, the last observed) is
   # notified by every instance made under it (types.cr add_subclass walks the superclass chain), and only by those:
   # GD(Int32), not under Oth, is missed unless such an instance comes after it.
-  def generic_notice_missed(written : Type, receiver : Type, typed_at : Int32) : Type?
+  def generic_notice_missed(written : Type, receiver : Type, typed_at : Int32) : Array(Type)
+    missed = [] of Type
     notifier = hosted_subclass_notifier(written)
     met = [] of Type
     members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
@@ -12714,9 +12789,9 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     met.each do |type|
-      return type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).made_at > seen_at
+      missed << type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).made_at > seen_at
     end
-    nil
+    missed
   end
 
   # A receiver whose concrete types can grow by subclassing: a virtual type or a virtual
@@ -12758,16 +12833,34 @@ pub class MainVisitor < TypeNodeHost
   def recalculate_subclass_call(node : Call, receiver : Type, module_type : Type?, caller : CallerScope, notice : SubclassCallSite? = nil) : Bool
     # Hosted looks a call on a generic class up again only when the generic class it observes gets a new instance; a
     # type made after that has no arm of its own there (generic_notice_missed), so no output is hosted's to match.
-    if notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))
-      shown = missed.as(Type).full_name
-      refuse_call(node, "not ported: the call #{node.name} on #{notice.as(SubclassCallSite).generic_receiver.as(Type).full_name}, whose including type #{shown} is made after the call was typed and after the generic class hosted's lookup observes got its last instance (a hosted defect, undefined behaviour there: semantic/call.cr Call#on_new_subclass never looks it up again, so hosted's dispatch has no arm for #{shown} and ends in unreachable; NEEDS.md)")
-      return false
+    # A type made after the call was typed that hosted's lookup never saw (generic_notice_missed) has no arm of its own there:
+    # the call is refused unless an arm on a virtual owner the call has covers it (`GB(Int32)+` of a value narrowed by a module
+    # GB includes), which hosted then runs for it; the call keeps its targets, plus the arms of the types hosted did see.
+    skipped = [] of Type
+    if notice
+      missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at)
+      unless missed.empty?
+        known = @call_dispatch_targets[node]? || [] of DispatchTarget
+        missed.each do |type|
+          covered = known.any? { |target| target.receiver.is_a?(VirtualType) && type.implements?(target.receiver.as(VirtualType).base_type) }
+          unless covered
+            shown = type.full_name
+            refuse_call(node, "not ported: the call #{node.name} on #{notice.as(SubclassCallSite).generic_receiver.as(Type).full_name}, whose including type #{shown} is made after the call was typed and after the generic class hosted's lookup observes got its last instance (a hosted defect, undefined behaviour there: semantic/call.cr Call#on_new_subclass never looks it up again, so hosted's dispatch has no arm for #{shown} and ends in unreachable; NEEDS.md)")
+            return false
+          end
+        end
+        skipped = missed
+        @missed_notice_calls.add(node.object_id)
+      end
     end
     current = type_of?(node)
     return false if current.nil?
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
     arms = receiver_dispatch_arms(node, receiver, node.block_arg.nil?)
     return false if arms.nil?
+    unless skipped.empty?
+      arms = arms.as(Array(Match)).reject { |arm| skipped.any? { |type| same_dispatch_owner?(arm.owner, type) } }
+    end
     missing : Type? = nil
     arms.as(Array(Match)).each do |arm|
       known = false

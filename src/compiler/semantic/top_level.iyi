@@ -5351,7 +5351,10 @@ pub class SemanticProgram < NonGenericModuleType
       end
       args = impl_trait_arguments(generic, node, target.as(ModuleType), record.scope || self)
       next if args.nil? || args.empty?
-      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)
+      instance = hook.as(TypeHook).instantiate_type(generic, args)
+      parents[index] = instance
+      # The instance records what implements it (hosted `include`), as an instance of a generic module does.
+      instance.add_including_type(target.as(ModuleType))
       bump_shape
     end
     @current_imports = saved
@@ -5392,10 +5395,13 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted TypeLookup's `type.remove_alias_if_simple` (type_lookup.cr:176, types.cr:3185): an alias named in a written
   # type is its aliased type. A recursive alias (`alias Rec = Int32 | Array(Rec)`) names itself inside its own value,
   # which keeps it there; hosted keeps such an alias as the type wherever it is named after that (`[] of Rec` is
-  # `Array(Rec)`), which the port's types cannot hold, so that use is refused by name (remove_alias below).
+  # `Array(Rec)`, a value of it typed `Rec`).
   def remove_alias_if_simple(type : Type) : Type
     return type unless type.is_a?(AliasType)
     return type if recursive_alias_now?(type)
+    resolved = type.as(AliasType)
+    resolved.process_value
+    return type unless resolved.simple?
     remove_alias(type)
   end
 
@@ -5405,7 +5411,6 @@ pub class SemanticProgram < NonGenericModuleType
     return type unless type.is_a?(AliasType)
     first = type.as(AliasType)
     current = first.process_value
-    refuse_recursive_alias(first) unless first.simple?
     return current unless current.is_a?(AliasType)
     seen = Set(UInt64).new
     seen.add(first.object_id)
@@ -5417,7 +5422,6 @@ pub class SemanticProgram < NonGenericModuleType
       seen.add(id)
       chained = current.as(AliasType)
       current = chained.process_value
-      refuse_recursive_alias(chained) unless chained.simple?
     end
     current
   end
@@ -5431,10 +5435,6 @@ pub class SemanticProgram < NonGenericModuleType
     true
   end
 
-  def refuse_recursive_alias(alias_type : AliasType) : Nil
-    refuse_port("the recursive alias #{alias_type.name} named as a type is not ported (hosted keeps the alias itself as the type, types.cr AliasType#remove_alias_if_simple)")
-  end
-
   # Bare-file declaration re-resolution must not force an unresolved alias:
   # a file can name external types from a prelude or another unit not loaded
   # by the probe. This is probe tolerance, not hosted alias semantics.
@@ -5446,13 +5446,11 @@ pub class SemanticProgram < NonGenericModuleType
     @optional_aliases[id] = true
     defer @optional_aliases.delete(id)
     if cached = alias_type.aliased_type
-      refuse_recursive_alias(alias_type) unless alias_type.simple?
       return remove_alias?(cached)
     end
     scope = alias_type.namespace || self
     target = lookup_type_node?(alias_type.value, scope)
     return nil if target.nil?
-    refuse_recursive_alias(alias_type) unless alias_type.simple?
     remove_alias?(target.as(Type))
   end
 
@@ -6171,7 +6169,7 @@ pub class SemanticProgram < NonGenericModuleType
         if parents[index].object_id == pending.base.object_id
           parents[index] = resolved
           # The instance is what includes it now: a generic module's instance records its includers (hosted `include`).
-          resolved.add_including_type(pending.owner) if resolved.module? && !resolved.is_a?(ModuleType)
+          resolved.add_including_type(pending.owner) if (resolved.module? && !resolved.is_a?(ModuleType)) || (resolved.trait? && !resolved.is_a?(ModuleType))
           break
         end
         index += 1
@@ -6203,6 +6201,8 @@ pub class SemanticProgram < NonGenericModuleType
           end
           return hook.resolve_node(node, current_type)
         end
+        # An instance of a generic trait is made by the hook's own lookup (`@t : Tr(Int32)`).
+        return hook.resolve_node(node, current_type) if base_type.is_a?(GenericTraitType)
       end
       base_type
     elsif node.is_a?(Union)
@@ -6333,6 +6333,11 @@ pub class SemanticProgram < NonGenericModuleType
           end
           # Non-plain generics need the hook's lookup, just as on the strict path.
           # Preserve the base-only answer for unresolved free splats such as Tuple(*U).
+          if resolved = hook.resolve_node?(node, current_type)
+            return resolved
+          end
+        end
+        if base_type.is_a?(GenericTraitType)
           if resolved = hook.resolve_node?(node, current_type)
             return resolved
           end

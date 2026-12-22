@@ -98,6 +98,9 @@ pub class TypeInstances
       if parent.is_a?(GenericModuleInstanceType)
         known = parent.as(GenericModuleInstanceType).including_types
         parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
+      elsif parent.is_a?(GenericTraitInstanceType)
+        known = parent.as(GenericTraitInstanceType).including_types
+        parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
       elsif parent.is_a?(NonGenericModuleType)
         known = parent.as(NonGenericModuleType).including_types
         parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }

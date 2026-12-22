@@ -3,7 +3,8 @@ module compiler/collector_growth
 # The collector's growth for the compiler's own run, named by the environment variable IYI_GC_GROWTH.
 #
 # Growth is what a program may allocate before its next collection, in hundredths of what survived the last one
-# (`IyiMark.growth` in the prelude; 200 when nothing sets it, a heap three times the live set at its peak). A compile
+# (`IyiMark.growth` in the prelude; 200 when nothing sets it, a heap three times the live set at its peak; the compile
+# itself uses 800 while the live set is small, see adapt_collector_growth). A compile
 # keeps most of what it allocates, so a larger growth buys fewer collections with memory; src/compiler/PIPELINE.md
 # has the measured trade. The command (`iyi build`, `iyi run`) and the tool (tools/compile_native.iyi) read the
 # variable before they compile. Nothing else does: a program the compiler builds keeps the runtime's default, and

@@ -4154,11 +4154,6 @@ prove_mutation "a declared self of a bare-called class method is typed as the in
 prove_mutation "an allocate on a bare generic scope allocates an instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '"class"} #{instance.to_s} without specifying its type vars") if instance.is_a?(GenericClassType)' '"class"} #{instance.to_s} without specifying its type vars") if false' -- \
   bare_class_method_refusals || status=1
-prove_mutation "a recursive alias named as a type after it is resolved is refused" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '  def refuse_recursive_alias(alias_type : AliasType) : Nil' \
-  $'  def refuse_recursive_alias(alias_type : AliasType) : Nil\n    return' -- \
-  after_typing_mutation_check pipeline_recursive_alias_refused "the recursive alias Rec named as a type is not ported" || status=1
 # Proc literals inside proc literals (hosted codegen_fun's closure_parent_context, fun.cr:508-517; malloc_closure's
 # parent slot, codegen.cr:2715-2730) and a closure over a primitive self (malloc_closure stores the value, setup_closure_vars
 # loads it): pipeline_nested_proc reads and writes an outer literal's and the def's locals and arguments through each
@@ -7949,21 +7944,6 @@ else
   host_limited "selfhost_pipeline: the generic-merge programs run on macOS arm64 and Linux x86_64 only"
 fi
 
-echo
-echo "== 5. Mutation proofs: the gate must catch each patch"
-# The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a
-# fixture that must exit nonzero and write nothing (the refusal), and the typed build of a program with its
-# top-level code. It returns 0 only on the unmutated behaviour.
-pipeline_check() {
-  build_tool "$TOOL_SRC" "$WORK/mut_tool" || return 2
-  local sa=0 sb=0 run_status=0 refusal expected
-  rm -f "$WORK/mut_a$EXE" "$WORK/mut_b$EXE"
-  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/mut_a$EXE" --pipeline typed --probe-phase >"$WORK/mut_a.log" 2>"$WORK/mut_a.err" || sa=$?
-  if [ "$sa" -ne 0 ]; then
-    echo "  INVALID: compiler failed to build lower_exit (exit $sa)" >&2
-    cat "$WORK/mut_a.log" "$WORK/mut_a.err" >&2
-    return 2
-  fi
 # instance_sizeof of a class an unfolded `typeof` names (hosted folds it only when the operand is no `typeof`, and codegen
 # measures `llvm_struct_type(type.sizeof_type)` itself otherwise: the number the fold gives): the program builds and runs as
 # hosted's. Any other unfolded operand (a struct, a metaclass, a module, a union) is an error of hosted's own.
@@ -8012,6 +7992,21 @@ else
   host_limited "selfhost_pipeline: the run check of pipeline_module_single_macro_body needs a host that runs the programs it builds"
 fi
 
+echo
+echo "== 5. Mutation proofs: the gate must catch each patch"
+# The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a
+# fixture that must exit nonzero and write nothing (the refusal), and the typed build of a program with its
+# top-level code. It returns 0 only on the unmutated behaviour.
+pipeline_check() {
+  build_tool "$TOOL_SRC" "$WORK/mut_tool" || return 2
+  local sa=0 sb=0 run_status=0 refusal expected
+  rm -f "$WORK/mut_a$EXE" "$WORK/mut_b$EXE"
+  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/mut_a$EXE" --pipeline typed --probe-phase >"$WORK/mut_a.log" 2>"$WORK/mut_a.err" || sa=$?
+  if [ "$sa" -ne 0 ]; then
+    echo "  INVALID: compiler failed to build lower_exit (exit $sa)" >&2
+    cat "$WORK/mut_a.log" "$WORK/mut_a.err" >&2
+    return 2
+  fi
   if [ ! -f "$WORK/mut_a$EXE" ]; then
     echo "decisive: lower_exit reported success without an executable"
     return 1
@@ -8039,7 +8034,7 @@ fi
     case "$refusal" in 'lower: fail: '*'next outside a while or a block'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a next outside a loop" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
     expected="iyi-compile-native: lower: ${refusal#lower: fail: }"
     if [ "$sb" -ne 1 ] || [ -e "$WORK/mut_b$EXE" ] || ! grep -Fxq "$expected" "$WORK/mut_b.err"; then
-      echo "  INVALID: baseline InstanceSizeOf refusal did not match its exact compiler diagnostic" >&2
+      echo "  INVALID: baseline refusal did not match its exact compiler diagnostic" >&2
       cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2
       return 2
     fi

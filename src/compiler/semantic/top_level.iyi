@@ -6221,6 +6221,8 @@ pub class SemanticProgram < NonGenericModuleType
           end
           return hook.resolve_node(node, current_type)
         end
+        # An instance of a generic trait is made by the hook's own lookup (`@t : Tr(Int32)`).
+        return hook.resolve_node(node, current_type) if base_type.is_a?(GenericTraitType)
       end
       base_type
     elsif node.is_a?(Union)
@@ -6236,8 +6238,6 @@ pub class SemanticProgram < NonGenericModuleType
           member
         end
       end
-        # An instance of a generic trait is made by the hook's own lookup (`@t : Tr(Int32)`).
-        return hook.resolve_node(node, current_type) if base_type.is_a?(GenericTraitType)
       type_merge(types)
     elsif node.is_a?(Metaclass)
       m = node.as(Metaclass)
@@ -6357,6 +6357,11 @@ pub class SemanticProgram < NonGenericModuleType
             return resolved
           end
         end
+        if base_type.is_a?(GenericTraitType)
+          if resolved = hook.resolve_node?(node, current_type)
+            return resolved
+          end
+        end
       end
       base_type
     elsif node.is_a?(Union)
@@ -6369,11 +6374,6 @@ pub class SemanticProgram < NonGenericModuleType
         if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))
           raise(message)
         end
-            return resolved
-          end
-        end
-        if base_type.is_a?(GenericTraitType)
-          if resolved = hook.resolve_node?(node, current_type)
         raise("can't use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)
         if hook = @merge_hook
           plain = recursive_alias_now?(t) ? t : remove_alias?(t)

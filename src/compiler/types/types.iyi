@@ -677,16 +677,14 @@ pub class GenericModuleInstanceType < GenericInstanceType
   end
 end
 
-pub class GenericTraitInstanceType < GenericInstanceType
-  def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type))
 # An instance of a generic trait is a generic module instance in hosted (GenericTraitType < GenericModuleType): the types
 # that implement it with its arguments are its including types, so a value of it is laid out and dispatched as the union
 # of them.
-    super(program, generic_type, type_vars, type_args)
+pub class GenericTraitInstanceType < GenericInstanceType
   getter including_types : Array(Type)
 
-  end
-
+  def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type))
+    super(program, generic_type, type_vars, type_args)
     @including_types = [] of Type
   end
 
@@ -696,6 +694,8 @@ pub class GenericTraitInstanceType < GenericInstanceType
     return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
     nil
+  end
+
   def trait? : Bool
     true
   end

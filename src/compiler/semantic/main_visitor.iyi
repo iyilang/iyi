@@ -990,14 +990,14 @@ pub class MainVisitor < TypeNodeHost
   property tail_handlers : Hash(UInt64, Set(UInt64)) = Hash(UInt64, Set(UInt64)).new
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
-  property handler_inside_ensure : Bool = false
-  property handler_inside_defer : Bool = false
-  property handler_direct_exit : Bool = false
   # The variables whose flow after a `defer` leaves out a type its cleanup wrote (hosted keeps the body's variable there),
   # with why a read of their value is refused: hosted reads their slot, which holds that type, as the flow's. A
   # `typeof` and the `class` of a variable of one type read nothing, so they stay. An assignment ends it.
   property misread_vars : Hash(String, String) = Hash(String, String).new
   @misread_class_ok : UInt64 = 0_u64
+  property handler_inside_ensure : Bool = false
+  property handler_inside_defer : Bool = false
+  property handler_direct_exit : Bool = false
 
   def handler_defer_exit(node : ASTNode, keyword : String) : Bool
     refuse(node, "`#{keyword}` can't leave a `defer`\n\nA `defer` runs while its scope is already being left, by a return, by `!`, or by a panic, so its cleanup has no answer of its own to give and nowhere to jump to. Let it run to its end, and answer from the scope. See SPEC.md III.1.4.")
@@ -3103,15 +3103,15 @@ pub class MainVisitor < TypeNodeHost
         t = closured
         @vars[node.name] = t
       end
-      set_type(node, t)
-      observe_nil_if_read(node.name, t)
-      if needs_type_filters?
-        @type_filters = TypeFilters.truthy(node.name)
-      end
       if reason = @misread_vars[node.name]?
         if @typeof_nest == 0 && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
           return refuse(node, reason)
         end
+      end
+      set_type(node, t)
+      observe_nil_if_read(node.name, t)
+      if needs_type_filters?
+        @type_filters = TypeFilters.truthy(node.name)
       end
       return false
     end
@@ -3848,12 +3848,12 @@ pub class MainVisitor < TypeNodeHost
   # Hosted visit(Assign): `@a = self` in an `initialize` hands `self` out before the variables it assigns after.
   def visit(node : Assign) : Bool
     result = visit_assign(node)
+    @misread_vars.delete(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
     if !@init_found_self
       value = node.value
       if value.is_a?(Var) && value.as(Var).name == "self" && initialize_scope?
         @init_found_self = true
       end
-    @misread_vars.delete(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
     end
     result
   end
@@ -5631,6 +5631,13 @@ pub class MainVisitor < TypeNodeHost
       else_untyped.each do |name, reason|
         merged_untyped[name] = reason unless keys.includes?(name)
       end
+    elsif !then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|
+        next if keys.includes?(name) || then_untyped.has_key?(name)
+        merged_vars[name] = @program.nil_type
+        merge_nil_if_read(name)
+        note_rebind(name)
+      end
     end
     @vars = merged_vars
     @untyped_locals = merged_untyped
@@ -5659,13 +5666,6 @@ pub class MainVisitor < TypeNodeHost
     end
     if node.is_a?(Not)
       return 0 - cleanup_truth(node.as(Not).exp)
-    elsif !then_unreachable && !else_unreachable
-      else_untyped.each do |name, reason|
-        next if keys.includes?(name) || then_untyped.has_key?(name)
-        merged_vars[name] = @program.nil_type
-        merge_nil_if_read(name)
-        note_rebind(name)
-      end
     end
     if node.is_a?(If)
       an_if = node.as(If)
@@ -11728,6 +11728,11 @@ pub class MainVisitor < TypeNodeHost
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
     note_reach_call(node)
+    if node.name == "class" && node.args.empty? && !@misread_vars.empty?
+      if receiver = node.obj
+        @misread_class_ok = receiver.object_id if receiver.is_a?(Var)
+      end
+    end
     saved = @clash_call
     @clash_call = node
     written = node.args
@@ -11735,11 +11740,6 @@ pub class MainVisitor < TypeNodeHost
     @call_depth = @call_depth + 1
     result = visit_call(node)
     @call_depth = @call_depth - 1
-    if node.name == "class" && node.args.empty? && !@misread_vars.empty?
-      if receiver = node.obj
-        @misread_class_ok = receiver.object_id if receiver.is_a?(Var)
-      end
-    end
     @scratch_block_types.clear if @call_depth == 0 && !@scratch_block_types.empty?
     note_initialize_call(node) if initialize_scope?
     unless node.args.object_id == written.object_id
@@ -12059,14 +12059,14 @@ pub class MainVisitor < TypeNodeHost
     end
     original_def = matches[0].definition
     @matched_call_args[node] = match_bound_types(matches[0])
-    if infer_class_vars
-      if receiver = infer_constructor_receiver(node, rec_type, original_def)
-        @call_receivers[node] = receiver
     if rotated = matches[0].rotated_bound
       @rotated_free_bound[node] = rotated
     else
       @rotated_free_bound.delete(node)
     end
+    if infer_class_vars
+      if receiver = infer_constructor_receiver(node, rec_type, original_def)
+        @call_receivers[node] = receiver
         # A `new` the class writes is typed on the bare class, as hosted types it: its `self` is the uninstantiated
         # `Box(T).class` and the class's type variables are free variables of the def, bound by the call
         # (type_method_body_in_file). A generated one builds the instance the call inferred.
@@ -12111,27 +12111,13 @@ pub class MainVisitor < TypeNodeHost
       return nil
     end
     infer = node.block_arg.nil?
+    if rec_type.is_a?(VirtualType)
+      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)
+    end
     own = lookup_call_arms(rec_type, rec_type, node.name, node.args, node, ArmWalk::Parents, infer, true, false)
     !own.cover_all?
   end
 
-  # Whether the scope's own lookup (no program or file-private defs) covers the call, with or without autocast. A
-  # partial match does not count: hosted's lookup then has no match and falls back (call.cr:294). A virtual scope's
-  # subtypes count too (hosted `owner.lookup_matches` on the virtual type): the expansion then dispatches over them.
-  def with_scope_covers?(node : Call, ws : Type, autocast : Bool) : Bool
-    infer = node.block_arg.nil?
-    lookup_in = ws.is_a?(VirtualType) ? ws.as(VirtualType).base_type : ws
-    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)
-    return true if found.cover_all?
-    # Hosted's virtual lookup answers through the subtypes only for an abstract base (method_lookup.cr
-    # VirtualTypeLookup); a concrete base without the def does not cover the call, which then falls back.
-    if rec_type.is_a?(VirtualType)
-      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)
-    end
-    return false unless ws.is_a?(VirtualType) && lookup_in.is_a?(ModuleType) && lookup_in.as(ModuleType).abstract?
-    TypeQueries.all_subclasses(lookup_in).each do |sub|
-      next unless sub.is_a?(ModuleType)
-      return true unless lookup_call_arms(sub, sub, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast).matches.empty?
   # Whether the block's own scope, a virtual type, answers the call without autocast: its base type's lookup (the
   # program's and the file's defs too, which the fallback of a with ... yield's call reaches) covers it, or the base is
   # abstract and a subtype's lookup finds a match (hosted VirtualTypeLookup#lookup_matches).
@@ -12147,6 +12133,20 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether the scope's own lookup (no program or file-private defs) covers the call, with or without autocast. A
+  # partial match does not count: hosted's lookup then has no match and falls back (call.cr:294). A virtual scope's
+  # subtypes count too (hosted `owner.lookup_matches` on the virtual type): the expansion then dispatches over them.
+  def with_scope_covers?(node : Call, ws : Type, autocast : Bool) : Bool
+    infer = node.block_arg.nil?
+    lookup_in = ws.is_a?(VirtualType) ? ws.as(VirtualType).base_type : ws
+    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)
+    return true if found.cover_all?
+    # Hosted's virtual lookup answers through the subtypes only for an abstract base (method_lookup.cr
+    # VirtualTypeLookup); a concrete base without the def does not cover the call, which then falls back.
+    return false unless ws.is_a?(VirtualType) && lookup_in.is_a?(ModuleType) && lookup_in.as(ModuleType).abstract?
+    TypeQueries.all_subclasses(lookup_in).each do |sub|
+      next unless sub.is_a?(ModuleType)
+      return true unless lookup_call_arms(sub, sub, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast).matches.empty?
     end
     false
   end
@@ -12873,6 +12873,9 @@ pub class MainVisitor < TypeNodeHost
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
     arms = receiver_dispatch_arms(node, receiver, node.block_arg.nil?)
     return false if arms.nil?
+    unless skipped.empty?
+      arms = arms.as(Array(Match)).reject { |arm| skipped.any? { |type| same_dispatch_owner?(arm.owner, type) } }
+    end
     missing : Type? = nil
     arms.as(Array(Match)).each do |arm|
       known = false
@@ -12884,9 +12887,6 @@ pub class MainVisitor < TypeNodeHost
     if node.block || node.block_arg
       refuse_call(node, "not ported: the call #{node.name} with a block #{late} (hosted semantic/call.cr Call#on_new_subclass)")
       return false
-    unless skipped.empty?
-      arms = arms.as(Array(Match)).reject { |arm| skipped.any? { |type| same_dispatch_owner?(arm.owner, type) } }
-    end
     end
     # Targets are kept per owner below; arms that share an owner with different defs dispatch on an argument. The
     # same owner and def twice is one class met twice (`class BoxKid < Box(Int32)` is a subclass of the instance

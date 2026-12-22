@@ -92,6 +92,9 @@ if ! atomic_free_at_floor; then
   echo "  ATOMIC: one of the instantiated atomic bodies was refused or not reached"
   status=1
 fi
+# A local assigned only in a branch the narrowing empties (`unless node.is_a?(Leaf)` on a `Leaf`) is declared and read as Nil
+# after the `if`, as hosted types it (merge_if_var), so a call that takes it positionally or by name is typed: the fixture builds,
+# and runs as hosted's.
 untyped_call_arguments_safe() {
   if ! "$IYI" build -o "$WORK_NATIVE/untyped_call_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/untyped_call_build.log" 2>&1; then
     body_build_failed "$WORK/untyped_call_build.log"
@@ -643,10 +646,10 @@ bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
 bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString
+bodies_with_yield_autocast_virtual.iyi	scope-i64\nown-h
 bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
-bodies_with_yield_autocast_virtual.iyi	scope-i64\nown-h
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
 # target, one `'`, the symbol of the def holding it, so the literal calls that def again). The port builds each one
 # and its program ends as hosted's does.

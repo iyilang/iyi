@@ -992,8 +992,10 @@ body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped 
   "    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0" \
   "    nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
-  "      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))" \
-  "      nil" -- dead_untyped_literals_at_expected || status=1
+  "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        merged_untyped[name] = reason" \
+  "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
   "        merged_untyped[name] = reason unless keys.includes?(name)" \
   "        nil" -- dead_untyped_literals_at_expected || status=1

@@ -325,6 +325,7 @@ for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; 
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline cold_site changed
+for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
 # A recursive callee is copied once per run, so a second run may copy it again: these check the golden and
 # determinism, not idempotence. guards keeps its other refusals; only its recursive callee is copied now (R1 part 3).
 unroll_fixture_check() {
@@ -356,6 +357,8 @@ unroll_fixture_check inline guards inline
 # The budget is the module's size after each function settles: two callers take the callee and the next two are
 # refused. A second run starts from a larger module and a larger budget, so this checks the golden and determinism.
 unroll_fixture_check inline budget_settled_across_callers inline
+# A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
+unroll_fixture_check inline loop_site_midsize inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function called only from a raise path is still called.
@@ -1441,6 +1444,16 @@ prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/op
   '    next if false && continues_chain?(block, candidate.as(CompareLink)) #' \
   -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
 mutation_result SW7
+prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
+  '(cost <= 64 && in_loop?(fn, block))' \
+  '(cost <= 64)' \
+  -- mutation_check IL1 inline straight_site_midsize_keep || fail 'IL1 was not caught'
+mutation_result IL1
+prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/ir/opt/inline.iyi \
+  '(cost <= 64 && in_loop?(fn, block))' \
+  '(in_loop?(fn, block))' \
+  -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
+mutation_result IL2
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

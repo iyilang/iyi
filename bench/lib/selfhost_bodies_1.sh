@@ -299,7 +299,7 @@ alias_members_at_expected || status=1
 body_prove prove_mutation "qualified alias members resolve through their target" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          c = remove_alias(c)" "          remove_alias(c)" -- alias_members_at_expected || status=1
 body_prove prove_mutation "an alias expression has its target's metaclass" "$MAIN_VISITOR" \
-  "    t = @program.remove_alias(t) if t.is_a?(AliasType)" \
+  "    t = @program.remove_alias_if_simple(t) if t.is_a?(AliasType)" \
   "    nil" -- alias_members_at_expected || status=1
 const_owner_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/const_owner_mut_build.log" 2>&1 || {

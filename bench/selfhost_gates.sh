@@ -255,6 +255,7 @@ LOGDIR="${SELFHOST_GATE_LOGS:-$(mktemp -d)}"
 mkdir -p "$LOGDIR"
 cd "$REPO"
 . "$REPO/bench/lib/host.sh" || exit 1
+. "$REPO/bench/lib/limits.sh" || exit 1
 require_test_host || exit 1
 head="$(git rev-parse HEAD)" || exit 1
 identity="$LOGDIR/run-${head}-${HOST_ID}-${GITHUB_RUN_ATTEMPT:-local}.txt"
@@ -368,8 +369,17 @@ run_gate() {
   gate="$tree/bench/$script"
   log="$LOGDIR/$name.log"
   started=$SECONDS
-  measured bash "$gate" > "$log" 2>&1
-  rc=$?
+  # The gate runs under SELFHOST_GATE_LIMIT seconds (default 10800, three hours: the slowest gate took 8977 s on a Windows
+  # runner, and the job's own limit is four hours, which cancels it and loses every log). Its output is in its log, which is
+  # printed when it ends, so a gate silent for GATE_HEARTBEAT seconds (default 300) says where it is, here, as it runs
+  # (bench/lib/limits.sh). Past the limit the gate's whole process tree is killed, the processes it was running are listed, and
+  # the gate fails with status 124 and the log it wrote.
+  measured bash "$gate" > "$log" 2>&1 &
+  rc=0
+  _gl_wait "$!" "${SELFHOST_GATE_LIMIT:-10800}" "$name" "gate" "$log" || rc=$?
+  if [ "$_GL_TIMED_OUT" -eq 1 ]; then
+    printf 'FAIL: gate %s did not end within %s s: killed, with its process tree\n' "$name" "${SELFHOST_GATE_LIMIT:-10800}" >> "$log"
+  fi
   elapsed=$((SECONDS - started))
   limited="$(grep -c '^host-limited:' "$log" || true)"
   if [ "$LANES" -gt 1 ]; then

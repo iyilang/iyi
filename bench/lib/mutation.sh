@@ -40,9 +40,17 @@
 # does not go unseen. The traps that were
 # set before the call (for example a WORK cleanup) are put back afterwards.
 #
+# The check has MUTATION_LIMIT seconds (default 1800): a mutant that makes the compiler loop would otherwise run until the CI
+# job's own limit, or for a day on a box nobody watches. Past it the check's whole process tree is killed (bench/lib/limits.sh:
+# the group and its descendants, `taskkill /T` on Windows), the line "    FAIL: mutation check did not end within N s: <label>"
+# is printed with the command line and CPU seconds of each process still running, and the proof returns 1 as a failure, never as
+# "caught"; the gate goes on with the next proof. A check still running after GATE_HEARTBEAT seconds (default 300) says so.
+#
 # The check is a command or a shell function. It must return 1 only when
 # the mutated behavior is detected. Build failures and crashes are invalid;
 # checks handle those explicitly, and other check-process statuses fail here.
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/limits.sh" || exit 1
 
 _PM_ARMED=0
 _PM_FILE=""
@@ -262,7 +270,9 @@ _prove_mutation_run() {
   started=$SECONDS
   { "$@" > "$log" 2>&1 & } 2>/dev/null
   _PM_CHILD=$!
-  wait "$_PM_CHILD" || rc=$?
+  local timed_out=0
+  _gl_wait "$_PM_CHILD" "${MUTATION_LIMIT:-1800}" "$label" "mutation check" || rc=$?
+  timed_out=$_GL_TIMED_OUT
   _PM_CHILD=""
   # A proof that took a minute or more says so, with its seconds: how the proofs of a gate are dealt to its parts
   # (MUTATION_PART) is by label alone, so the seconds are what shows a part a slow proof made heavy.
@@ -272,6 +282,12 @@ _prove_mutation_run() {
   [ "$monitor_was_on" -eq 1 ] || set +m
   _PM_MONITOR=0
 
+  if [ "$timed_out" -eq 1 ]; then
+    echo "    check output (last lines):"
+    tail -n 15 "$log" | sed 's/^/      /'
+    rm -f "$log"
+    return 1
+  fi
   if [ "$rc" -eq 1 ]; then
     echo "    caught: $label"
     awk '/^decisive: / { print "      " $0; exit }' "$log"

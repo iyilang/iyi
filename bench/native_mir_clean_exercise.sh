@@ -759,7 +759,7 @@ echo "== 4c. loop rotation: runtime parity with the hosted build at both tiers"
 RUN_PROG="$FIX_LAYOUT/rotate_run.iyi"
 if [ "$HOST_ID" = darwin-arm64 ]; then
   if ./bin/iyi build -o "$(native_path "$WORK/rotate_run.hosted$EXE")" "$(native_path "$RUN_PROG")" >"$WORK/rotate_run.hosted.log" 2>&1 &&
-     bounded_run "$WORK/rotate_run.hosted$EXE" "$WORK/rotate_run.hosted" &&
+     bounded_run 20 "$WORK/rotate_run.hosted$EXE" "$WORK/rotate_run.hosted" &&
      ./bin/iyi build -o "$(native_path "$WORK/compile_native$EXE")" "$(native_path src/compiler/tools/compile_native.iyi)" >"$WORK/compile_native.build.log" 2>&1; then
     printf '0 0 21 4950\n1 2 21008\n0 0 159\n0 9 -1\n' >"$WORK/rotate_run.expected"
     cmp -s "$WORK/rotate_run.expected" "$WORK/rotate_run.hosted.out" || fail "the hosted rotate_run output is not the expected lines"
@@ -772,7 +772,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
         fail "rotate_run does not build at the $tier tier"
         continue
       fi
-      if ! bounded_run "$WORK/rotate_run.$tier$EXE" "$WORK/rotate_run.$tier"; then
+      if ! bounded_run 20 "$WORK/rotate_run.$tier$EXE" "$WORK/rotate_run.$tier"; then
         fail "rotate_run $tier did not run to completion"
         continue
       fi

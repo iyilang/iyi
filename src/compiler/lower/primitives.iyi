@@ -96,7 +96,7 @@ end
 # The hosted `visit(Call)` for a call whose target def is a primitive: the receiver and
 # the arguments are lowered in order, then `codegen_primitive` emits the instruction. The
 # value of the call is left in `low.last`.
-pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
+pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_class_receiver : Type? = nil) : Nil
   name = primitive_name(target.body)
   raise "BUG: lower_primitive_call on a def that is not a primitive (hosted call.cr)" if name.nil?
   if name == "load_atomic"
@@ -205,7 +205,7 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
     got = low.last
     raise "BUG: the receiver of a primitive left no value (hosted call.cr: prepare_call_args)" if got.nil?
     recv = got.as(Value)
-    t1 = receiver_type(low, obj.as(ASTNode))
+    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))
   end
   values = [recv] of Value
   arg_types = [] of Type

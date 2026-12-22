@@ -76,4 +76,30 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   prove_mutation 'symbol offset changes runtime result' "$file" \
     'inst.imm = inst.imm + offset' \
     'inst.imm = 0_i64' -- check_runtime_mutant || exit 1
+
+  synthetic=bench/fixtures/native_aarch64_peephole_synthetic.iyi
+  harness=bench/fixtures/native_aarch64_peephole_runtime.c
+  cc -DREFERENCE "$harness" -o "$WORK/reference" || exit 2
+  "$WORK/reference" >"$WORK/synthetic-expected" || exit 2
+  build_synthetic() {
+    "$IYI" build -o "$WORK/synthetic" "$synthetic" >"$WORK/synthetic-build.log" 2>&1 || { cat "$WORK/synthetic-build.log"; return 2; }
+    "$WORK/synthetic" >"$WORK/synthetic.s" || return 2
+    cc "$WORK/synthetic.s" "$harness" -o "$WORK/synthetic-run" >"$WORK/synthetic-link.log" 2>&1 || { cat "$WORK/synthetic-link.log"; return 2; }
+    "$WORK/synthetic-run" >"$WORK/synthetic-result" 2>&1 || return 2
+    cmp -s "$WORK/synthetic-expected" "$WORK/synthetic-result"
+  }
+  build_synthetic || { echo 'synthetic MIR runtime parity failed'; exit 1; }
+  check_synthetic_mutant() {
+    build_synthetic
+    rc=$?
+    [ "$rc" -eq 1 ] && return 1
+    return 2
+  }
+  prove_mutation 'bit branch changes runtime result' "$file" \
+    'branch.imm = inst.imm' 'branch.imm = 0_i64' -- check_synthetic_mutant || exit 1
+  prove_mutation 'flag branch changes runtime result' "$file" \
+    'inst.cond ^ 1' 'inst.cond' -- check_synthetic_mutant || exit 1
+  prove_mutation 'low-word store changes runtime result' "$file" \
+    $'\n          following.uses[0] = inst.uses[0]\n          result << following' \
+    $'\n          following.uses[0] = Operand.new(OperandKind::Physical, 0)\n          result << following' -- check_synthetic_mutant || exit 1
 fi

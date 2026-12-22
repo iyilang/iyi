@@ -1,0 +1,104 @@
+module peephole_synthetic
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind}
+import compiler/native/aarch64/peephole::{fold_peepholes}
+import compiler/native/aarch64/encode::{encode_function}
+import compiler/native/emit::{EncodedFunction, EncodeError}
+
+def v(reg : Int32) : Operand
+  Operand.new(OperandKind::Virtual, reg)
+end
+
+def p(reg : Int32) : Operand
+  Operand.new(OperandKind::Physical, reg)
+end
+
+def ins(op : MOp) : MInst
+  MInst.new(op.value.to_i32)
+end
+
+def output(fn : MFunction) : Nil
+  fold_peepholes(fn)
+  fn.blocks.each do |block|
+    block.insts.each do |i|
+      i.uses.each_with_index do |operand, index|
+        i.uses[index] = p(operand.reg) if operand.kind == OperandKind::Virtual
+      end
+      i.defs.each_with_index do |operand, index|
+        i.defs[index] = p(operand.reg) if operand.kind == OperandKind::Virtual
+      end
+    end
+  end
+  result = encode_function(fn)
+  raise "encoding" if result.is_a?(EncodeError)
+  STDOUT.puts ".globl _#{fn.name}"
+  STDOUT.puts "_#{fn.name}:"
+  result.as(EncodedFunction).bytes.each { |byte| STDOUT.puts ".byte #{byte}" }
+end
+
+def arm(fn : MFunction) : MBlock
+  first = MBlock.new(0, "entry")
+  yes = MBlock.new(1, "yes")
+  fn.blocks << first
+  fn.blocks << yes
+  zero = ins(MOp::MovImm)
+  zero.defs << p(0)
+  first.insts << zero
+  first.insts << ins(MOp::Ret)
+  one = ins(MOp::MovImm)
+  one.imm = 1_i64
+  one.defs << p(0)
+  yes.insts << one
+  yes.insts << ins(MOp::Ret)
+  first
+end
+
+def main : Nil
+  STDOUT.puts ".text"
+  bit = MFunction.new("test_bit")
+  b = arm(bit)
+  shift = ins(MOp::LsrImm)
+  shift.defs << v(1)
+  shift.uses << p(0)
+  shift.imm = 17_i64
+  mask = ins(MOp::Ubfm)
+  mask.defs << v(2)
+  mask.uses << v(1)
+  mask.imm = 1_i64
+  branch = ins(MOp::Cbnz)
+  branch.uses << v(2)
+  branch.target = 1
+  b.insts = [shift, mask, branch] + b.insts
+  output(bit)
+  flag = MFunction.new("test_flag")
+  f = arm(flag)
+  cmp = ins(MOp::CmpImm)
+  cmp.uses << p(0)
+  cmp.imm = 7_i64
+  set = ins(MOp::Cset)
+  set.defs << v(1)
+  set.cond = 0
+  branch2 = ins(MOp::Cbz)
+  branch2.uses << v(1)
+  branch2.target = 1
+  f.insts = [cmp, set, branch2] + f.insts
+  output(flag)
+  storefn = MFunction.new("test_store")
+  s = MBlock.new(0, "entry")
+  storefn.blocks << s
+  sext = ins(MOp::Sbfm)
+  sext.defs << v(2)
+  sext.uses << p(1)
+  sext.imm = 32_i64
+  store = ins(MOp::Str)
+  store.size = 32
+  store.uses << v(2)
+  store.uses << p(0)
+  load = ins(MOp::Ldr)
+  load.size = 32
+  load.defs << p(0)
+  load.uses << p(0)
+  s.insts = [sext, store, load, ins(MOp::Ret)]
+  output(storefn)
+end
+
+main

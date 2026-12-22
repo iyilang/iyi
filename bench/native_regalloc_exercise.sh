@@ -1684,14 +1684,12 @@ prove_mutation "reload reuse: retain scratch cache across blocks" \
   '  gprs = first_of(scratch_gprs, fn.spill_count)'
 prove_mutation "floating-point frame: remove one matched d9 save and restore" \
   src/compiler/native/frame.iyi check_fpr_frame \
-  '    acc << m
+  '    acc << save_inst(fn, i) if wrap[i] == 0
     i = i + 1' \
-  '    acc << m unless m.fp && f.callee_saved[i] == 41
+  '    acc << save_inst(fn, i) if wrap[i] == 0 && f.callee_saved[i] != 41
     i = i + 1' \
-  '        acc << m
-        i = i + 1' \
-  '        acc << m unless m.fp && f.callee_saved[i] == 41
-        i = i + 1'
+  '        if wrap[i] == 0 || dominates?(idom, wrap[i], index)' \
+  '        if (wrap[i] == 0 || dominates?(idom, wrap[i], index)) && f.callee_saved[i] != 41'
 prove_mutation "floating-point frame: restore FPRs from the wrong offsets" \
   src/compiler/native/frame.iyi check_fpr_frame \
   '        m.imm = f.saves_offset + 8_i64 * i.to_i64' \
@@ -1703,9 +1701,9 @@ prove_mutation "floating-point frame: omit alignment for an odd save" \
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "asm: do not save the caller's x19 before a callee clobbers it" \
     src/compiler/native/frame.iyi check_asm_callee_saved \
-    '    acc << m
+    '    acc << save_inst(fn, i) if wrap[i] == 0
     i = i + 1' \
-    '    acc << m unless fn.name == "clobbered" && f.callee_saved[i] == 19
+    '    acc << save_inst(fn, i) if wrap[i] == 0 && !(fn.name == "clobbered" && f.callee_saved[i] == 19)
     i = i + 1'
 else
   host_limited "runtime mutation: asm callee-saved registers (macOS arm64)"
@@ -1764,15 +1762,17 @@ prove_mutation "intervals: the row walk numbers a later word's registers wrongly
   '      v = w << 5'
 prove_mutation "floating-point frame: omit callee-saved FPR stores" \
   src/compiler/native/frame.iyi check_fpr_frame \
-  '    acc << m
+  '    acc << save_inst(fn, i) if wrap[i] == 0
     i = i + 1' \
-  '    acc << m unless m.fp
+  '    acc << save_inst(fn, i) if wrap[i] == 0 && !fpr_id?(f.callee_saved[i])
     i = i + 1'
 prove_mutation "floating-point frame: omit the FPR restore on the early return" \
   src/compiler/native/frame.iyi check_fpr_frame \
-  '        acc << m
+  '          acc << m
+        end
         i = i + 1' \
-  '        acc << m unless m.fp && block.name == "negative"
+  '          acc << m unless m.fp && block.name == "negative"
+        end
         i = i + 1'
 prove_mutation "coalescing: ignore virtual-register copy hints" \
   src/compiler/native/regalloc_linear.iyi check_copy_hint \

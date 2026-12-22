@@ -1247,8 +1247,8 @@ prove_mutation "frame: the stack size is rounded to 8 bytes, so a call is made o
   check_abi
 prove_mutation "frame: callee-saved registers are not saved in the prologue" \
   src/compiler/native/frame.iyi \
-  '    m = new_inst(fn.isa, Role::SaveReg)' \
-  '    m = MInst.new(0)' \
+  '  m = new_inst(fn.isa, Role::SaveReg)' \
+  '  m = MInst.new(0)' \
   check_abi
 prove_mutation "parameters: a stack argument is read 8 bytes low, at the return address" "$ISEL" \
   '            m.imm = 16_i64 + loc.offset' \

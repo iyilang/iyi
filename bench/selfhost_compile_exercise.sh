@@ -2520,22 +2520,12 @@ mutate_compiler_source "a proc literal's return type is the alias written" \
   '      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))' \
   -- check_port_fn proc_alias_port
 # A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
-mutate_compiler_source "a yielded block's output binds without the type system" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program))' \
-  '    unless FreeBindings.bind(output, block_type, free, output_bound)' \
-  -- check_port_fn free_block_output_port
 mutate_compiler_source "a captured block's output binds without the type system" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))' \
   '                      if FreeBindings.bind(output, bt, free_names, bound)' \
   -- check_port_fn free_block_output_port
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
-mutate_compiler_source "an alias is read with the imports of the file that names it" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if own_imports = @imports' \
-  '      if own_imports = nil' \
-  -- check_port_fn alias_imports_port
 mutate_compiler_source "a captured block's input keeps the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \

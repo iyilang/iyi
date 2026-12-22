@@ -1180,6 +1180,19 @@ pub class MacroMethods
 
     if rec.is_a?(NumberLiteral)
       num = rec.as(NumberLiteral)
+      # Hosted NumberLiteral#- with no argument (methods.cr:751-766) is the negation: an unsigned literal raises, and an
+      # integer kind's smallest value overflows. A float or a 128-bit literal is not ported here (refused by name).
+      if method == "-" && args.empty?
+        return nil if float_kind?(num.kind) || num.kind == NumberKind::I128 || num.kind == NumberKind::U128
+        unless num.kind.signed?
+          return refuse("undefined method '-' for unsigned integer literal: #{node_text(num)}")
+        end
+        value = eval_int(num)
+        bits = num.kind == NumberKind::I8 ? 8 : (num.kind == NumberKind::I16 ? 16 : (num.kind == NumberKind::I32 ? 32 : 64))
+        smallest = bits == 64 ? -9223372036854775808_i64 : -(1_i64 << (bits - 1))
+        return refuse("Arithmetic overflow") if value == smallest
+        return NumberLiteral.new((0_i64 - value).to_s, num.kind)
+      end
       val = eval_int(num)
       other_val = args.size > 0 ? eval_int(args[0]) : 0_i64
       case method

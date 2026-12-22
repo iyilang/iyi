@@ -518,7 +518,17 @@ pub class Lexer
   # place to put back).
   private def location_pragma_text? : Bool
     if @pragma_text == 0
-      @pragma_text = @source.includes?("#<loc:") ? 1 : 2
+      @pragma_text = 2
+      size = @source.bytesize - 5
+      ptr = @source.to_unsafe
+      pos = 0
+      while pos < size
+        if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
+          @pragma_text = 1
+          break
+        end
+        pos = pos + 1
+      end
     end
     @pragma_text == 1
   end
@@ -1605,7 +1615,18 @@ pub class Lexer
     end
   end
 
+  # Runs over the ASCII bytes of a comment a byte at a time, which is nearly all of one;
+  # a byte that is not ASCII, a newline or the end goes on through current_char.
   private def skip_comment
+    size = @source.bytesize
+    ptr = @source.to_unsafe
+    pos = @pos
+    while pos < size
+      b = ptr[pos].to_i
+      break if b >= 0x80 || b == 10 || b == 0
+      pos = pos + 1
+    end
+    @pos = pos
     while current_char != '\n' && current_char != '\0'
       next_char_no_column_increment
     end

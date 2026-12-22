@@ -29,6 +29,7 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/semantic/cover::{CallCover}
+import compiler/lower/instance_var::{OwnerTables}
 import compiler/collector_growth::{clear_dead_stack, collect_garbage}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
@@ -326,6 +327,7 @@ pub class Compiler
     # What the process keeps of the typed program by name: the macro type keys and the cover's answers hold types.
     MacroTypeKeys.reset
     CallCover.reset
+    OwnerTables.reset
     clear_dead_stack
     collect_garbage
     typed_start("native")

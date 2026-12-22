@@ -39,6 +39,7 @@ import compiler/ir/inst::{Block, CallConv}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/typer::{LowerTyper, passed_by_value?}
+import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
@@ -153,6 +154,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
   # initialises only those (codegen_path_assign).
   analysed.mark_reached_constants
+  OwnerTables.reset
   low = Lowerer.new(m, typer, analysed)
   if contexts = context_out
     contexts << low

@@ -29,7 +29,8 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/semantic/cover::{CallCover}
-import compiler/collector_growth::{clear_dead_stack, collect_garbage}
+import compiler/lower/instance_var::{OwnerTables}
+import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -326,6 +327,7 @@ pub class Compiler
     # What the process keeps of the typed program by name: the macro type keys and the cover's answers hold types.
     MacroTypeKeys.reset
     CallCover.reset
+    OwnerTables.reset
     clear_dead_stack
     collect_garbage
     typed_start("native")
@@ -538,6 +540,7 @@ pub class Compiler
 
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.
   def typed_start(phase : String) : Nil
+    adapt_collector_growth
     if @config.probe_phase
       puts "[phase] #{phase}: start"
       STDOUT.flush

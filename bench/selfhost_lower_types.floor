@@ -6,7 +6,7 @@ src/compiler/backend/llvm/emit.iyi 4
 src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/translate.iyi 2
 src/compiler/backend/native.iyi 3
-src/compiler/collector_growth.iyi 2
+src/compiler/collector_growth.iyi 3
 src/compiler/command/daemon.iyi 5
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2
@@ -77,7 +77,7 @@ src/compiler/lower/gc_table.iyi 2
 src/compiler/lower/globals.iyi 5
 src/compiler/lower/headed.iyi 1
 src/compiler/lower/helpers.iyi 4
-src/compiler/lower/instance_var.iyi 1
+src/compiler/lower/instance_var.iyi 2
 src/compiler/lower/layouts.iyi 3
 src/compiler/lower/locals.iyi 2
 src/compiler/lower/lower.iyi 2

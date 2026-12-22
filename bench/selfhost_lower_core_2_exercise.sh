@@ -175,7 +175,22 @@ struct_receiver_check() {
        print "decisive: lower_struct_receiver " at "; " o "; " p; found = 1; exit } END { exit !found }' "$WORK/struct-recv.out" || return 2
   return 1
 }
+# The lowering keeps each owner's instance variable table (OwnerTables), by the owner's object. The fixture reads the fields of
+# several owners (Counter, Wrap, Holder), so a table kept under one key for every owner answers the second owner's field with
+# the first owner's table: the lowering stops on a field it cannot find, which is what decides the proof.
+owner_tables_check() {
+  struct_receiver_check > "$WORK/owner-tables.log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "has no instance variable" "$WORK/owner-tables.log"; then
+    echo "decisive: lower_struct_receiver: a field read finds the instance variable table of another owner"
+    return 1
+  fi
+  cat "$WORK/owner-tables.log"
+  return "$rc"
+}
 if struct_receiver_check; then
+  prove_mutation "an owner's instance variable table is kept under the owner, not under one key for every owner" "$REPO/src/compiler/lower/instance_var.iyi" \
+    "OwnerTables.table_of(owner, owner.object_id) # owner-table-key" "OwnerTables.table_of(owner, 0_u64) # owner-table-key" -- owner_tables_check || status=1
   prove_mutation "a struct instance variable receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  if o.is_a?(InstanceVar)" "  if false && o.is_a?(InstanceVar)" -- struct_receiver_check || status=1
   prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \

@@ -566,19 +566,20 @@ pub class RebindFrame
   getter start : Hash(String, Type) = Hash(String, Type).new
   property all : Bool = false
 
+  # A branch that rebound or filtered nothing has empty tables, and asking an empty table hashes the name all the same.
   def rebound?(name : String) : Bool
-    @all || @names.includes?(name)
+    @all || (!@names.empty? && @names.includes?(name))
   end
 
   # Whether the branch left *name* bound as its filter bound it: hosted `then_var.same?(before_then_vars[name]?)`.
   def kept?(name : String, var : Type, cond_var : Type) : Bool
     return false if rebound?(name)
-    var == (@start[name]? || cond_var)
+    var == ((@start.empty? ? nil : @start[name]?) || cond_var)
   end
 
   # Whether the branch neither filtered nor rebound *name*: the variable is the one from before the `if`.
   def untouched?(name : String) : Bool
-    !rebound?(name) && !@start.has_key?(name)
+    !rebound?(name) && (@start.empty? || !@start.has_key?(name))
   end
 end
 
@@ -5485,85 +5486,53 @@ pub class MainVisitor < TypeNodeHost
   # Merges @vars after an `if`'s two branches (hosted MainVisitor#merge_if_vars). A variable both branches kept as
   # their filters bound it is the one from before the `if` (hosted merge_if_var 2502-2510, RebindFrame); any other
   # merge is a new binding for the branches around this `if`.
+  #
+  # The names are those of the branch's table, then the else branch's that it lacks, then the ones from before the
+  # `if` that neither has. Both branches begin as a copy of the table from before the `if`, which keeps its key objects
+  # and its order, so they are usually the same names in the same places, possibly with names they added after them;
+  # then each is read once by position, and a name the branches added is looked up in the other branch. When a branch
+  # dropped or reordered a name, the tables are read by name.
   def merge_if_vars(cond_vars : Hash(String, Type), then_vars : Hash(String, Type), else_vars : Hash(String, Type), then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
     merged_vars = Hash(String, Type).new
     merged_untyped = Hash(String, String).new
-    keys = [] of String
-    then_vars.each_key { |k| keys << k unless keys.includes?(k) }
-    else_vars.each_key { |k| keys << k unless keys.includes?(k) }
-    cond_vars.each_key { |k| keys << k unless keys.includes?(k) }
-    keys.each do |name|
-      then_var = then_vars[name]?
-      else_var = else_vars[name]?
-      cond_var = cond_vars[name]?
-      restored = false
-      if then_var && else_var
-        if then_unreachable && else_unreachable
-          merged_vars[name] = merge_flow(then_var, else_var)
-        elsif then_unreachable
-          merged_vars[name] = else_var
-        elsif else_unreachable
-          merged_vars[name] = then_var
-        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)
-          merged_vars[name] = cond_var
-          restored = true
-        elsif then_var == else_var
-          merged_vars[name] = then_var
-        else
-          merged_vars[name] = @program.type_merge(then_var, else_var)
-        end
-      elsif then_var
-        if then_unreachable
-          if cond_var && !else_unreachable
-            # Narrowed to empty in else; keep nothing here
-          elsif cond_var
-            merged_vars[name] = cond_var
-          end
-        else
-          # The else branch's filter left the variable no type (hosted: a filtered MetaVar of no type); when neither
-          # branch rebound it, the variable before the `if` stands, as when both branches keep it.
-          if cond_var && !else_unreachable && !else_frame.rebound?(name) && then_frame.kept?(name, then_var, cond_var)
-            merged_vars[name] = cond_var
-            restored = true
-          elsif cond_var
-            merged_vars[name] = then_var
-          elsif else_unreachable || else_untyped.has_key?(name)
-            # Unreachable, or the else branch assigns it a value that has no type there (a branch a filter
-            # emptied): hosted binds the merged variable to both assignments and the untyped one adds nothing.
-            merged_vars[name] = then_var
-          else
-            merged_vars[name] = @program.type_merge(then_var, @program.nil_type)
-            merge_nil_if_read(name)
-          end
-        end
-      elsif else_var
-        if else_unreachable
-          if cond_var && !then_unreachable
-            # Narrowed to empty in then
-          elsif cond_var
-            merged_vars[name] = cond_var
-          end
-        else
-          if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)
-            merged_vars[name] = cond_var
-            restored = true
-          elsif cond_var
-            merged_vars[name] = else_var
-          elsif then_unreachable || then_untyped.has_key?(name)
-            merged_vars[name] = else_var
-          else
-            merged_vars[name] = @program.type_merge(else_var, @program.nil_type)
-            merge_nil_if_read(name)
-          end
-        end
+    keys = then_vars.keys
+    cond_keys = cond_vars.keys
+    else_keys = else_vars.keys
+    cond_count = cond_keys.size
+    shared = keys.size >= cond_count && else_keys.size >= cond_count
+    i = 0
+    while shared && i < cond_count
+      shared = keys[i].object_id == cond_keys[i].object_id && else_keys[i].object_id == cond_keys[i].object_id
+      i = i + 1
+    end
+    if shared
+      then_values = then_vars.values
+      else_values = else_vars.values
+      cond_values = cond_vars.values
+      i = 0
+      while i < cond_count
+        merge_if_var(cond_keys[i], then_values[i], else_values[i], cond_values[i], merged_vars, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
+        i = i + 1
       end
-      unless restored || (then_var && else_var && then_frame.untouched?(name) && else_frame.untouched?(name))
-        note_rebind(name)
+      i = cond_count
+      while i < keys.size
+        merge_if_var(keys[i], then_values[i], else_vars[keys[i]]?, nil, merged_vars, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
+        i = i + 1
       end
-      unless merged_vars.has_key?(name)
-        if reason = (else_unreachable ? then_untyped[name]? : (then_unreachable ? else_untyped[name]? : (then_untyped[name]? || else_untyped[name]?)))
-          merged_untyped[name] = reason
+      i = cond_count
+      while i < else_keys.size
+        name = else_keys[i]
+        unless then_vars.has_key?(name)
+          keys << name
+          merge_if_var(name, nil, else_values[i], nil, merged_vars, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
         end
+        i = i + 1
+      end
+    else
+      else_keys.each { |k| keys << k unless keys.includes?(k) }
+      cond_keys.each { |k| keys << k unless keys.includes?(k) }
+      keys.each do |name|
+        merge_if_var(name, then_vars[name]?, else_vars[name]?, cond_vars[name]?, merged_vars, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
       end
     end
     # A local with no type on every path that goes on past the `if` (the value of a yield its narrowed-out block
@@ -5579,6 +5548,82 @@ pub class MainVisitor < TypeNodeHost
     end
     @vars = merged_vars
     @untyped_locals = merged_untyped
+    nil
+  end
+
+  # One name of merge_if_vars: its type in the then branch, the else branch and before the `if`, each nil when the
+  # table has none. It is bound in merged_vars, or its lack of a type recorded in merged_untyped.
+  def merge_if_var(name : String, then_var : Type?, else_var : Type?, cond_var : Type?, merged_vars : Hash(String, Type), merged_untyped : Hash(String, String), then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
+    bound = merged_vars.size
+    restored = false
+    if then_var && else_var
+      if then_unreachable && else_unreachable
+        merged_vars[name] = merge_flow(then_var, else_var)
+      elsif then_unreachable
+        merged_vars[name] = else_var
+      elsif else_unreachable
+        merged_vars[name] = then_var
+      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)
+        merged_vars[name] = cond_var
+        restored = true
+      elsif then_var == else_var
+        merged_vars[name] = then_var
+      else
+        merged_vars[name] = @program.type_merge(then_var, else_var)
+      end
+    elsif then_var
+      if then_unreachable
+        if cond_var && !else_unreachable
+          # Narrowed to empty in else; keep nothing here
+        elsif cond_var
+          merged_vars[name] = cond_var
+        end
+      else
+        # The else branch's filter left the variable no type (hosted: a filtered MetaVar of no type); when neither
+        # branch rebound it, the variable before the `if` stands, as when both branches keep it.
+        if cond_var && !else_unreachable && !else_frame.rebound?(name) && then_frame.kept?(name, then_var, cond_var)
+          merged_vars[name] = cond_var
+          restored = true
+        elsif cond_var
+          merged_vars[name] = then_var
+        elsif else_unreachable || else_untyped.has_key?(name)
+          # Unreachable, or the else branch assigns it a value that has no type there (a branch a filter
+          # emptied): hosted binds the merged variable to both assignments and the untyped one adds nothing.
+          merged_vars[name] = then_var
+        else
+          merged_vars[name] = @program.type_merge(then_var, @program.nil_type)
+          merge_nil_if_read(name)
+        end
+      end
+    elsif else_var
+      if else_unreachable
+        if cond_var && !then_unreachable
+          # Narrowed to empty in then
+        elsif cond_var
+          merged_vars[name] = cond_var
+        end
+      else
+        if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)
+          merged_vars[name] = cond_var
+          restored = true
+        elsif cond_var
+          merged_vars[name] = else_var
+        elsif then_unreachable || then_untyped.has_key?(name)
+          merged_vars[name] = else_var
+        else
+          merged_vars[name] = @program.type_merge(else_var, @program.nil_type)
+          merge_nil_if_read(name)
+        end
+      end
+    end
+    unless restored || (then_var && else_var && then_frame.untouched?(name) && else_frame.untouched?(name))
+      note_rebind(name)
+    end
+    if merged_vars.size == bound
+      if reason = (else_unreachable ? then_untyped[name]? : (then_unreachable ? else_untyped[name]? : (then_untyped[name]? || else_untyped[name]?)))
+        merged_untyped[name] = reason
+      end
+    end
     nil
   end
 

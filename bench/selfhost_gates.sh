@@ -403,7 +403,7 @@ run_gate() {
   # when it ends, so a gate silent for GATE_HEARTBEAT seconds (default 300) says where it is, here, as it runs
   # (bench/lib/limits.sh).
   limit="$(gate_limit "$name")"
-  measured bash "$gate" > "$log" 2>&1 &
+  measured bash "$gate" > "$log" 2>&1 < /dev/null &
   rc=0
   _gl_wait "$!" "$limit" "$name" "gate" "$log" || rc=$?
   if [ "$_GL_TIMED_OUT" -eq 1 ]; then

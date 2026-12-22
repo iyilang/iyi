@@ -268,7 +268,7 @@ _prove_mutation_run() {
   rm -f "$patched"
 
   started=$SECONDS
-  { "$@" > "$log" 2>&1 & } 2>/dev/null
+  { "$@" > "$log" 2>&1 < /dev/null & } 2>/dev/null
   _PM_CHILD=$!
   local timed_out=0
   _gl_wait "$_PM_CHILD" "${MUTATION_LIMIT:-1800}" "$label" "mutation check" || rc=$?

@@ -269,7 +269,9 @@ _gl_label() {
 gate_run() {
   local limit="${GATE_RUN_LIMIT:-1800}" label rc=0
   label="$(_gl_label "$@")"
-  "$@" &
+  # No input: a run that reads standard input would wait for a CI step's open pipe for ever (a background job of a shell
+  # without job control has /dev/null, one of a shell with it keeps the pipe).
+  "$@" < /dev/null &
   _gl_wait "$!" "$limit" "$label" "compiler run" || rc=$?
   return "$rc"
 }

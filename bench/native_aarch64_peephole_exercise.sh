@@ -29,7 +29,7 @@ mutation() {
 build_fixture || exit 2
 "$WORK/test" || exit 1
 file=src/compiler/native/aarch64/peephole.iyi
-mutation 'flag branch condition' 'condition branch' "$file" 'inst.cond ^ 1' 'inst.cond' || exit 1
+mutation 'flag branch condition' 'condition branch' "$file" 'following.cond = following.opcode == MOp::Cbz.value.to_i32 ? inst.cond ^ 1 : inst.cond' 'following.cond = inst.cond' || exit 1
 mutation 'bit branch index' 'bit branch' "$file" 'branch.imm = inst.imm' 'branch.imm = 0_i64' || exit 1
 mutation 'symbol field offset' 'address offset' "$file" 'inst.imm = inst.imm + offset' 'inst.imm = 0_i64' || exit 1
 mutation 'constant reuse' 'constant reuse' "$file" 'constants[inst.imm]?' 'constants[0_i64]?' || exit 1
@@ -98,7 +98,13 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   prove_mutation 'bit branch changes runtime result' "$file" \
     'branch.imm = inst.imm' 'branch.imm = 0_i64' -- check_synthetic_mutant || exit 1
   prove_mutation 'flag branch changes runtime result' "$file" \
-    'inst.cond ^ 1' 'inst.cond' -- check_synthetic_mutant || exit 1
+    'branch.cond = branch.opcode == MOp::Cbz.value.to_i32 ? inst.cond ^ 1 : inst.cond' \
+    'branch.cond = inst.cond' -- check_synthetic_mutant || exit 1
+  prove_mutation 'shifted bit branch changes runtime result' "$file" \
+    'following.imm = following.imm + inst.imm' 'following.imm = 0_i64' -- check_synthetic_mutant || exit 1
+  prove_mutation 'copy compaction changes runtime result' "$file" \
+    'inst.defs[0] = following.defs[0]' \
+    'inst.defs[0] = Operand.new(OperandKind::Virtual, 5)' -- check_synthetic_mutant || exit 1
   prove_mutation 'low-word store changes runtime result' "$file" \
     $'\n          following.uses[0] = inst.uses[0]\n          result << following' \
     $'\n          following.uses[0] = Operand.new(OperandKind::Physical, 0)\n          result << following' -- check_synthetic_mutant || exit 1

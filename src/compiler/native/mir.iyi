@@ -161,7 +161,7 @@ pub enum MOp
   Stp        # [uses[2] + imm] <- uses[0], then uses[1]
 end
 
-pub class Operand
+pub struct Operand
   getter kind : OperandKind
   getter reg : Int32
   getter imm : Int64

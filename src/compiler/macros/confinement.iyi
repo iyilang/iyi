@@ -1,5 +1,6 @@
 module compiler/macros/confinement
 
+import compiler/command/build_inputs::{BuildInputs}
 import std/path::{Path}
 import std/file::{File}
 import std/dir::{Dir}
@@ -89,10 +90,12 @@ pub class MacroConfinement
     i = 0
     while i < search_path.size
       entry = File.expand_path(search_path[i], base)
+      BuildInputs.observe(File.join(entry, "iyi", "prelude.iyi"))
       if File.file?(File.join(entry, "iyi", "prelude.iyi"))
         j = 0
         while j < names.size
           dir = File.join(entry, names[j])
+          BuildInputs.observe(dir)
           roots << File.real_path(dir) if Dir.exists?(dir)
           j = j + 1
         end
@@ -119,12 +122,14 @@ pub class MacroConfinement
       full = Path.new(path).absolute? ? path : File.join(@base_dir, path)
     {% end %}
     missing = [] of String
+    BuildInputs.observe(full)
     until File.exists?(full)
       return PathCheck.new("", "unresolved", "cannot resolve a symbolic link") if File.symlink?(full)
       parent = File.dirname(full)
       return PathCheck.new("", "unresolved", "cannot resolve the path") if parent == full
       missing << File.basename(full)
       full = parent
+      BuildInputs.observe(full)
     end
     real = File.real_path(full)
     i = missing.size - 1
@@ -138,6 +143,8 @@ pub class MacroConfinement
   # hosted Iyi.same_file? (src/compiler/iyi/util.cr 338-343), asked of the file
   # system: two spellings of one file are the same file.
   def self.same_file?(a : String, b : String) : Bool
+    BuildInputs.observe(a)
+    BuildInputs.observe(b)
     return true if File.expand_path(a) == File.expand_path(b)
     File.exists?(a) && File.exists?(b) && File.same?(a, b)
   end
@@ -160,10 +167,12 @@ pub class MacroConfinement
   # the nearest ancestor with an iyi.mod, else the file's own directory.
   def self.standalone_root(real_source : String) : String
     root = File.dirname(real_source)
+    BuildInputs.observe(File.join(root, "iyi.mod"))
     while !File.file?(File.join(root, "iyi.mod"))
       parent = File.dirname(root)
       break if parent == root
       root = parent
+      BuildInputs.observe(File.join(root, "iyi.mod"))
     end
     File.file?(File.join(root, "iyi.mod")) ? root : File.dirname(real_source)
   end

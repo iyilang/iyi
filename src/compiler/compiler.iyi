@@ -10,6 +10,7 @@
 
 module compiler/compiler
 
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
 import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
@@ -227,9 +228,11 @@ pub class Compiler
   def macro_confinement(root_filename : String) : MacroConfinement
     current = hosted_current_dir
     absolute = File.expand_path(root_filename, current)
+    BuildInputs.observe(absolute)
     read = File.read?(absolute)
     text = read.is_a?(String) ? read.as(String) : ""
     package = IyiPath.header_root_of(absolute, text) || File.dirname(absolute)
+    BuildInputs.observe(File.join(package, "iyi.mod"))
     root = File.file?(File.join(package, "iyi.mod")) ? package : File.dirname(absolute)
     MacroConfinement.new(root, MacroConfinement.library_roots_of(@loader.iyi_path.entries, current), current)
   end

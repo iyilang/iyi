@@ -2,6 +2,7 @@ module compiler/command/execute
 
 import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
 import compiler/command/test_runner::{TestRunner}
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader, IyiPath}
@@ -166,7 +167,25 @@ pub class CommandExecutor
     if reason = unsupported(opts)
       return fail(reason)
     end
-    compile(opts, opts.output_filename.as(String), config_path)
+    output = opts.output_filename.as(String)
+    inputs = BuildInputs.new(output, Dir.tempdir)
+    unless opts.force
+      if inputs.up_to_date?
+        puts "#{output} is up to date"
+        return 0
+      end
+    end
+    inputs.forget
+    BuildInputs.current = inputs
+    if executable = Process.executable
+      BuildInputs.observe(executable)
+    else
+      BuildInputs.cannot
+    end
+    result = compile(opts, output, config_path)
+    BuildInputs.current = nil
+    inputs.record(output) if result == 0
+    result
   end
 
   def self.remove_temporary(path : String) : Nil

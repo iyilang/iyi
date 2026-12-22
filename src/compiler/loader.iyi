@@ -162,6 +162,7 @@ pub class IyiPath
     {% if flag?(:darwin) %}
       return false unless path.bytesize >= suffix.bytesize
       return false unless path[path.bytesize - suffix.bytesize, suffix.bytesize].downcase == suffix.downcase
+      BuildInputs.cannot
       File.same?(path[0, path.bytesize - suffix.bytesize] + suffix, path)
     {% else %}
       false
@@ -487,6 +488,7 @@ pub class Loader
     BuildInputs.observe(Loader.clean_path(root_file))
     entry_text = File.read?(Loader.clean_path(root_file))
     if entry_text.is_a?(String)
+      BuildInputs.observed_bytes(Loader.clean_path(root_file), entry_text.as(String))
       @header_root = IyiPath.header_root_of(root_file, entry_text.as(String), @working_dir)
     end
     HostNames.clear(@working_dir)
@@ -705,6 +707,7 @@ pub class Loader
     end
 
     source = File.read(clean_fn)
+    BuildInputs.observed_bytes(clean_fn, source)
     # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's, with the
     # last component of the entry in the case the file system holds it (Windows only: elsewhere a name of another case is
     # another file).

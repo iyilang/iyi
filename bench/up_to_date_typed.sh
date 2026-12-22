@@ -5,8 +5,19 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 STAGE1="${STAGE1:-$REPO/.build/iyi-stage1}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/tmp" "$WORK/app"
-export TMPDIR="$WORK/tmp" IYI_PATH="${IYI_PATH:-$REPO/src}"
+mkdir -p "$WORK/tmp" "$WORK/cache" "$WORK/app"
+EXE=""
+NATIVE_TMP="$WORK/tmp"
+NATIVE_CACHE="$WORK/cache"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    EXE=".exe"
+    STAGE1="$(cygpath -m "$STAGE1")"
+    NATIVE_TMP="$(cygpath -m "$WORK/tmp")"
+    NATIVE_CACHE="$(cygpath -m "$WORK/cache")"
+    ;;
+esac
+export TMPDIR="$NATIVE_TMP" IYI_CACHE_DIR="$NATIVE_CACHE" IYI_PATH="${IYI_PATH:-$REPO/src}"
 cd "$WORK/app"
 printf 'name = "app"\n' > iyi.mod
 cat > main.iyi <<'EOF'
@@ -16,7 +27,7 @@ fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
 end
 EOF
 printf 'fun dep_value : Int32\n  20\nend\n' > dep.iyi
-build() { "$STAGE1" build --prelude=empty -o program main.iyi >"$WORK/build.log" 2>&1; }
+build() { "$STAGE1" build --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1; }
 rebuilt() {
   build || { cat "$WORK/build.log"; exit 1; }
   if grep -q ' is up to date' "$WORK/build.log"; then
@@ -31,21 +42,24 @@ skipped() {
 }
 rebuilt initial
 skipped unchanged
-python3 - "$STAGE1" "$WORK/tmp" <<'PY'
+python3 - "$STAGE1" "$NATIVE_CACHE" "$EXE" <<'PY'
 import pathlib, subprocess, sys
 
-cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program', 'main.iyi']
+output = 'program' + sys.argv[3]
+cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', output, 'main.iyi']
 root = pathlib.Path.cwd().resolve()
-records = list(pathlib.Path(sys.argv[2]).glob('up-to-date-*'))
+records = [p for p in pathlib.Path(sys.argv[2]).glob('up-to-date-*') if not p.name.endswith('.lock')]
 if len(records) != 1:
     raise SystemExit('FAIL: expected exactly one build record, found %d' % len(records))
 record = records[0]
 cases = []
 for line in record.read_text().splitlines()[1:]:
+    if line == 'end':
+        continue
     kind, encoded, value = line.split(' ')
     path = pathlib.Path(bytes.fromhex(encoded).decode()).resolve()
     stamp = bytes.fromhex(value).decode()
-    if kind != 'f' or not path.is_relative_to(root) or path == root / 'program':
+    if kind != 'f' or not path.is_relative_to(root) or path == root / output:
         continue
     if stamp.startswith('file:'):
         cases.append((path, True))
@@ -81,25 +95,64 @@ skipped dependency-stable
 printf '\n# manifest change\n' >> iyi.mod
 rebuilt manifest
 skipped manifest-stable
-chmod a-x program
-rebuilt output-permissions
-skipped permissions-stable
-printf x >> program
+if [ -z "$EXE" ]; then
+  chmod a-x "program$EXE"
+  rebuilt output-permissions
+  skipped permissions-stable
+fi
+printf x >> "program$EXE"
 rebuilt output-content
 skipped output-stable
-"$STAGE1" build --force --prelude=empty -o program main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+rm "program$EXE"
+rebuilt missing-output
+skipped missing-output-stable
+python3 - "$NATIVE_CACHE" <<'PY'
+import pathlib, sys
+records = [p for p in pathlib.Path(sys.argv[1]).glob('up-to-date-*') if not p.name.endswith('.lock')]
+assert len(records) == 1
+lines = records[0].read_text().splitlines()
+records[0].write_text('\n'.join(lines[:2]) + '\n')
+PY
+rebuilt truncated-record
+skipped record-stable
+"$STAGE1" build --force --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 ! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: force skipped'; exit 1; }
 echo 'PASS: force rebuilt'
+rebuilt force-successor
 skipped force-stable
+"$STAGE1" build -D --force --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+"$STAGE1" build -D --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: literal define collided'; exit 1; }
+echo 'PASS: literal --force define invalidated'
+rebuilt normal-after-define
+skipped normal-after-define-stable
 mkdir mods
 if build; then echo 'FAIL: workspace mods accepted'; exit 1; fi
 grep -q 'workspace mods are not in the self-hosted compiler yet' "$WORK/build.log" || { cat "$WORK/build.log"; exit 1; }
 echo 'PASS: workspace mods refused'
 rmdir mods
 skipped workspace-restored
-python3 - "$STAGE1" <<'PY'
+cat > race.iyi <<'EOF'
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  {% if flag?(:race_a) %} 1 {% else %} 2 {% end %}
+end
+EOF
+"$STAGE1" build --prelude=empty -D race_a -o "race$EXE" race.iyi >"$WORK/a.log" 2>&1 &
+a=$!
+"$STAGE1" build --prelude=empty -D race_b -o "race$EXE" race.iyi >"$WORK/b.log" 2>&1 &
+b=$!
+wait "$a" || { cat "$WORK/a.log"; exit 1; }
+wait "$b" || { cat "$WORK/b.log"; exit 1; }
+for pair in 'race_a 1' 'race_b 2'; do
+  set -- $pair
+  "$STAGE1" build --prelude=empty -D "$1" -o "race$EXE" race.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+  if "./race$EXE"; then rc=0; else rc=$?; fi
+  [ "$rc" -eq "$2" ] || { echo "FAIL: concurrent build left wrong executable for $1: $rc"; exit 1; }
+done
+echo 'PASS: concurrent builds preserve output identity'
+python3 - "$STAGE1" "$EXE" <<'PY'
 import statistics, subprocess, sys, time
-cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program', 'main.iyi']
+cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program' + sys.argv[2], 'main.iyi']
 subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
 times = []
 for _ in range(5):

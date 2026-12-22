@@ -11,7 +11,6 @@ module compiler/stage1
 
 import compiler/command/driver::{CommandDriver, OutputBuffer, CommandResult}
 import compiler/command/execute::{CommandExecutor}
-import compiler/command/build_inputs::{BuildInputs}
 
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -19,8 +18,6 @@ end
 
 def run_driver : Nil
   IyiFiber.stack_bytes = CommandExecutor::PHASE_STACK_BYTES
-  BuildInputs.build_inputs = {{ env("IYI_CONFIG_BUILD_INPUTS") }}
-  BuildInputs.build_commit = {{ env("IYI_CONFIG_BUILD_COMMIT") }}
   CommandDriver.program_name = "iyi"
   driver = CommandDriver.new(Program.args)
   result = driver.run

@@ -231,6 +231,7 @@ pub class Compiler
     BuildInputs.observe(absolute)
     read = File.read?(absolute)
     text = read.is_a?(String) ? read.as(String) : ""
+    BuildInputs.observed_bytes(absolute, text) if read.is_a?(String)
     package = IyiPath.header_root_of(absolute, text) || File.dirname(absolute)
     BuildInputs.observe(File.join(package, "iyi.mod"))
     root = File.file?(File.join(package, "iyi.mod")) ? package : File.dirname(absolute)

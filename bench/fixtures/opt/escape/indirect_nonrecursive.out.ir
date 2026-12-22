@@ -9,8 +9,8 @@ entry:
 }
 define internal i64 @caller(ptr %f, i64 %n) {
 entry:
-  %0 = alloca [8 x i8], align 16
-  intrinsic llvm.memset.p0.i64(ptr %0, i8 0, i64 8, i1 false)
+  %0 = alloca [160 x i8], align 16
+  intrinsic llvm.memset.p0.i64(ptr %0, i8 0, i64 160, i1 false)
   %next = call i64 (i64) %f(i64 %n)
   %v = load i64, ptr %0, align 8
   %sum = add i64 %v, %next

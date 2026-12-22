@@ -1373,11 +1373,31 @@ prove_mutation 'M15: induction bound is not one too wide' src/compiler/ir/opt/pr
   '        return upper + step + 1_i64 if add_fits?(upper, step, lo, hi - 1_i64) # mutation M15: widen induction range' \
   -- mutation_check M15 prove bounded_exit || fail 'M15 was not caught'
 mutation_result M15
+prove_mutation 'P1a: a branch on a value known on its path takes the other way' src/compiler/ir/opt/prove.iyi \
+  '        @branch_values << decided' \
+  '        @branch_values << 1 - decided' \
+  -- mutation_check P1a prove branch_known || fail 'P1a was not caught'
+mutation_result P1a
+prove_mutation 'P1b: a value known on one edge stays known past the end of its region' src/compiler/ir/opt/prove.iyi \
+  '          @known.delete(@known_undo.pop)' \
+  '          @known_undo.pop' \
+  -- mutation_check P1b prove branch_known_keep || fail 'P1b was not caught'
+mutation_result P1b
 prove_mutation 'CFS1: a test whose arms lead to different blocks is dropped' src/compiler/ir/opt/cfg_simplify.iyi \
   '      if first == forwarded_to(term.targets[1]) && first != block' \
   '      if true && first != block' \
   -- mutation_check CFS1 cfg-simplify forwarded_arms_phi_keep || fail 'CFS1 was not caught'
 mutation_result CFS1
+prove_mutation 'SD1: a division by a negative divisor is unsigned' src/compiler/ir/opt/prove.iyi \
+  'divisor.lo >= 1_i64 # nonnegative-signed-division' \
+  'divisor.lo >= -3_i64 # nonnegative-signed-division' \
+  -- mutation_check SD1 prove sdiv_nonneg_keep || fail 'SD1 was not caught'
+mutation_result SD1
+prove_mutation 'SD2: the unsigned operation of a signed remainder is the quotient' src/compiler/ir/opt/prove.iyi \
+  'old.op == Op::SDiv ? Op::UDiv : Op::URem' \
+  'old.op == Op::SDiv ? Op::URem : Op::UDiv' \
+  -- mutation_check SD2 prove sdiv_nonneg || fail 'SD2 was not caught'
+mutation_result SD2
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

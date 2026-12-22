@@ -1330,8 +1330,8 @@ prove_mutation 'R3M13: a loop header is a test (licm after cfg-simplify)' src/co
   -- mutation_check R3M13 cfg-simplify,licm thread_loop_header_licm cfg-simplify || fail 'R3M13 was not caught'
 mutation_result R3M13
 prove_mutation 'M12: stores invalidate earlier loads' src/compiler/ir/opt/cse.iyi \
-  '        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store' \
-  '        version = @entry_version[block] # mutation CSE-store: invalidate loads at each store' \
+  '        advance_versions(inst, versions) # mutation CSE-store: invalidate loads at each store' \
+  '        nil # mutation CSE-store: invalidate loads at each store' \
   -- mutation_check M12 cse store_clobber_keep || fail 'M12 was not caught'
 mutation_result M12
 prove_mutation 'M13: opaque accesses cannot be merged' src/compiler/ir/opt/cse.iyi \
@@ -1454,6 +1454,16 @@ prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/i
   '(in_loop?(fn, block))' \
   -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
 mutation_result IL2
+prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
+  '    return 2 # mutation CSE-class: an element is read as any memory' \
+  '    return 0 # mutation CSE-class: an element is read as any memory' \
+  -- mutation_check CSE-class cse array_classes || fail 'CSE-class was not caught'
+mutation_result CSE-class
+prove_mutation 'CSE-leaves: a store of a field leaves the fields as they were' src/compiler/ir/opt/cse.iyi \
+  '    store_class(inst) == (channel == 1 ? 2 : 1)' \
+  '    store_class(inst) == (channel == 1 ? 1 : 2)' \
+  -- mutation_check CSE-leaves cse array_classes || fail 'CSE-leaves was not caught'
+mutation_result CSE-leaves
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

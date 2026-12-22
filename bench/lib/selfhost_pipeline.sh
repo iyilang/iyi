@@ -5378,6 +5378,10 @@ prelude_run() {
     echo "decisive: $fixture ends by signal $RUN_STATUS, hosted's exits 0"
     return 1
   fi
+  if [ "$RUN_KIND" = timeout ]; then
+    echo "decisive: $fixture does not finish, hosted's exits 0"
+    return 1
+  fi
   [ "$RUN_KIND" = exit ] || return 2
   # A fixture whose macros run a counting program (IYI_GATE_RUN_COUNTER) is also judged by how many runs the compile made:
   # a second run whose answer is dropped changes no output.

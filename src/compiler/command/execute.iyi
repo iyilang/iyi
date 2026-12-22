@@ -184,11 +184,6 @@ pub class CommandExecutor
       BuildInputs.current = nil
       return fail(reason)
     end
-    if executable = Process.executable
-      BuildInputs.observe(executable)
-    else
-      BuildInputs.cannot
-    end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
     inputs.record(output) if result == 0

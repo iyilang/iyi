@@ -1,6 +1,6 @@
 module compiler/command/build_inputs
 
-import std/digest::{SHA256, XXH64}
+import std/digest::{SHA256}
 import std/dir::{Dir}
 import std/env::{ENV}
 import std/file::{File}
@@ -11,6 +11,9 @@ import std/text
 # still has the same value after compilation and again at the next invocation.
 pub class BuildInputs
   @@current : BuildInputs? = nil
+  @@build_inputs : String? = nil
+  @@build_commit : String? = nil
+  @compiler : String?
   @files : Hash(String, String)
   @directories : Hash(String, String)
   @cacheable : Bool
@@ -20,9 +23,34 @@ pub class BuildInputs
   def initialize(output : String, cache_root : String)
     @files = Hash(String, String).new
     @directories = Hash(String, String).new
-    @cacheable = true
-    @identity = BuildInputs.identity(output)
+    @compiler = BuildInputs.compiler_stamp
+    @cacheable = !@compiler.nil?
+    @identity = BuildInputs.identity(output, @compiler || "")
     @record = File.join(cache_root, "up-to-date-#{SHA256.hexdigest(File.expand_path(output))}")
+  end
+
+  def self.build_inputs=(value : String?) : Nil
+    @@build_inputs = value
+  end
+
+  def self.build_commit=(value : String?) : Nil
+    @@build_commit = value
+  end
+
+  # The build fingerprint identifies the compiler's source and configuration.
+  # Without one, metadata is the fallback and can miss a same-size replacement
+  # with the same whole-second modification time.
+  def self.compiler_stamp : String?
+    if fingerprint = @@build_inputs
+      unless fingerprint.empty?
+        return "build:" + field(@@build_commit || "") + field(fingerprint)
+      end
+    end
+    executable = Process.executable
+    return nil unless executable
+    info = File.info?(executable)
+    return nil unless info && info.file?
+    "metadata:" + field(File.real_path(executable)) + field(info.size.to_s) + field(info.modification_time.to_s)
   end
 
   def self.current : BuildInputs?
@@ -60,8 +88,8 @@ pub class BuildInputs
     "#{value.bytesize}:#{value}"
   end
 
-  def self.identity(output : String) : String
-    text = field(Dir.current) + field(File.expand_path(output))
+  def self.identity(output : String, compiler : String) : String
+    text = field(Dir.current) + field(File.expand_path(output)) + field(compiler)
     Program.args.each { |arg| text = text + field(arg) unless arg == "--force" }
     names = ENV.keys.sorted
     names.each { |name| text = text + field(name) + field(ENV[name]) }
@@ -110,7 +138,7 @@ pub class BuildInputs
     if info.file?
       content = File.read?(path)
       return nil unless content.is_a?(String)
-      return "file:#{File.real_path(path)}:#{info.permissions.to_i}:#{XXH64.hexdigest(content.as(String))}"
+      return "file:#{File.real_path(path)}:#{info.permissions.to_i}:#{SHA256.hexdigest(content.as(String))}"
     end
     return "dir:#{File.real_path(path)}" if info.directory?
     nil
@@ -218,6 +246,7 @@ pub class BuildInputs
   end
 
   def up_to_date? : Bool
+    return false unless @cacheable
     text = File.read?(@record)
     return false unless text.is_a?(String)
     lines = text.as(String).lines
@@ -237,7 +266,7 @@ pub class BuildInputs
   end
 
   def record(output : String) : Nil
-    return unless @cacheable
+    return unless @cacheable && BuildInputs.compiler_stamp == @compiler
     observe(output)
     @files.each { |path, stamp| return unless BuildInputs.file_stamp(path) == stamp }
     @directories.each { |path, stamp| return unless BuildInputs.directory_stamp(path) == stamp }

@@ -2189,6 +2189,19 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  # A block is its writer's code: typed while the callee's `defer` handler was live, what it read or wrote by a name the
+  # callee's local shares joined the callee's handler variables (std_http_parallel's `group` against the program's
+  # `early`), and the cleanup's read was typed with the block's types, refused by name.
+  if closure_run_check "$WORK/tool$EXE" pipeline_yield_handler_scope; then
+    echo "  pipeline_yield_handler_scope runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_yield_handler_scope.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_yield_handler_scope does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a block typed at a yield stands in the callee's handler" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    @handler_vars = [] of Hash(String, Type)\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
+    closure_run_refusal_check pipeline_yield_handler_scope || status=1
   # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
   # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
   # parameter `x` is read as Nil alone.

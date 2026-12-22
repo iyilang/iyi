@@ -6571,6 +6571,17 @@ pub class MainVisitor < TypeNodeHost
     @jump_whiles = [] of While
     old_handler_direct_exit = @handler_direct_exit
     @handler_direct_exit = false
+    # The block is its writer's code, not the callee's: the handlers the callee stands in (a `defer` of its own) are not
+    # the block's, so a variable the block reads or writes by a name the callee's local shares is not the callee's. What
+    # the block writes reaches the handler of the call that yields it when the call ends (handler_block_write).
+    saved_yield_handler_vars = @handler_vars
+    saved_yield_handler_writes = @handler_writes
+    saved_yield_inside_ensure = @handler_inside_ensure
+    saved_yield_inside_defer = @handler_inside_defer
+    @handler_vars = [] of Hash(String, Type)
+    @handler_writes = [] of Set(String)
+    @handler_inside_ensure = false
+    @handler_inside_defer = false
     # Hosted types the block with a visitor of the code it is written in (main_visitor.cr:1316-1322): inside a proc
     # literal, that literal's def and enclosing def.
     saved_literal_def = @literal_def
@@ -6714,6 +6725,10 @@ pub class MainVisitor < TypeNodeHost
     @current_call_block = callee_block
     @current_block_context_vars = callee_context_vars
     @current_yield_nodes = callee_yield_nodes
+    @handler_vars = saved_yield_handler_vars
+    @handler_writes = saved_yield_handler_writes
+    @handler_inside_ensure = saved_yield_inside_ensure
+    @handler_inside_defer = saved_yield_inside_defer
     @scope = old_scope
     @return_owner = callee_return_owner
     # A block written in a narrowed-out branch may leave its body untyped (hosted: no type, so the

@@ -4790,7 +4790,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a splat restricted by a free variable binds nothing" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      elsif splat_restriction && !ts.nil?' '      elsif splat_restriction && ts.nil?' -- \
-    closure_run_mutation_check pipeline_free_bound_splat || status=1
+    closure_run_refusal_check pipeline_free_bound_splat || status=1
   prove_mutation "an element a splat restriction narrows is an exact match" \
     "$REPO/src/compiler/semantic/match.iyi" \
     '            exact = false if restricted.as(Type) != element' '            exact = true if false' -- \
@@ -8638,8 +8638,8 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       '    Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
       '    Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes getcwd off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    return spelled unless cwd = hosted_working_dir' \
-      '    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir' \
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes the collapsed working directory off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
       $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir\n    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), ' \
       $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir\n    relative_to(spelled, TopLevelVisitor.host_spelling(Loader.collapse(cwd)), ' -- r3_link_mutation || status=1

@@ -3785,7 +3785,8 @@ fi
 # a program hosted refuses. The leaf shapes hosted takes are the run check pipeline_union_metaclass_leaf_store above.
 for pair in "union_metaclass_virtual_store:expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]=' to be ((Foo | Nil).class | Int32), not (Foo | Nil).class" \
             "union_metaclass_virtual_union:expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]=' to be ((Foo | Nil).class | Int32), not ((Foo | Nil).class | Int32)" \
-            "generic_metaclass_virtual_store:expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]=' to be (GB(Int32).class | Int32), not GB(Int32).class"; do
+            "generic_metaclass_virtual_store:expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]=' to be (GB(Int32).class | Int32), not GB(Int32).class" \
+            "generic_metaclass_virtual_single:expected argument #2 to 'Pointer(GB(Int32).class)#[]=' to be GB(Int32).class, not GB(Int32).class"; do
   bad="pipeline_${pair%%:*}_broken"
   expected="${pair#*:}"
   if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
@@ -3815,7 +3816,7 @@ prove_mutation "a generic instance's metaclass is restricted to itself though ho
 prove_mutation "a virtual metaclass is taken for the metaclass of the generic instance it stands for" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    if restriction.is_a?(VirtualMetaclassType) && type.is_a?(GenericClassInstanceMetaclassType)' '    if false' -- \
-  refuses_with_mutation_check pipeline_generic_metaclass_virtual_store_broken "expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]='" || status=1
+  refuses_with_mutation_check pipeline_generic_metaclass_virtual_single_broken "expected argument #2 to 'Pointer(GB(Int32).class)#[]='" || status=1
 prove_mutation "a store of such a metaclass is refused as no overload taking the argument" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)' '          virtual_gap = false' -- \

@@ -116,6 +116,21 @@ emit() {
   return 2
 }
 
+# The selector's fold fixtures (bench/fixtures/native_isel_fold, written for the aarch64 selector and generic IR: compares
+# fused into their branch, overflow flags, immediates, indexed addresses, narrow arithmetic, selects, constant division)
+# are fixtures here too, as fold_<name>, each with its hosted twin: the x86_64 selector folds the same shapes.
+FOLD="$REPO/bench/fixtures/native_isel_fold"
+mkdir -p "$WORK/fold"
+if ! "$PY" "$(native_path "$FOLD/division_table.py")" "$(native_path "$WORK/fold")"; then
+  fail "the division table of the fold fixtures was not generated"
+fi
+for f in "$FOLD"/*.ir "$WORK/fold/division.ir"; do
+  b=$(basename "$f" .ir)
+  sed -e "s/^module \"$b\"/module \"fold_$b\"/" "$f" >"$WORK/fold/fold_$b.ir"
+  sed -e "s/^module $b\$/module fold_$b/" "${f%.ir}.iyi" >"$WORK/fold/fold_$b.iyi"
+done
+rm -f "$WORK/fold/division.ir" "$WORK/fold/division.iyi"
+
 echo "== 2. every native_cg fixture, retargeted, is an object or a refusal that names its function and its reason"
 mkdir -p "$WORK/x"
 : >"$WORK/measured"
@@ -123,7 +138,7 @@ fixture_total=0
 objects=""
 # The fixtures: every native_cg one, retargeted, and the x86_64 twins of the ones whose inline asm is written for
 # aarch64 (native_amd64_cg/x86_*.ir, each with its own hosted twin).
-for ir in "$FIX"/*.ir "$XFIX"/x86_*.ir; do
+for ir in "$FIX"/*.ir "$XFIX"/x86_*.ir "$WORK/fold"/fold_*.ir; do
   [ -f "$ir" ] || continue
   base=$(basename "$ir" .ir)
   fixture_total=$((fixture_total + 1))
@@ -497,6 +512,7 @@ if [ "$runs" -eq 1 ]; then
     state=differs
     twin="$FIX/$base.iyi"
     [ -f "$twin" ] || twin="$XFIX/$base.iyi"
+    [ -f "$twin" ] || twin="$WORK/fold/$base.iyi"
     if [ ! -f "$twin" ]; then
       fail "$base.ir has no equivalent $base.iyi"
     elif ! "$IYI" build "$(native_path "$twin")" -o "$(native_path "$WORK/x/$base.hosted")" >"$WORK/x/$base.hosted.log" 2>&1; then
@@ -708,6 +724,20 @@ check_fixture() {
   same_run "$WORK/m.$base" "$WORK/x/$base.hosted"
 }
 check_arith() { check_fixture "$1" arith; }
+check_overflow_order() { check_fixture "$1" x86_overflow_order; }
+# check_folds DRV NAME...: each fold fixture (fold_<name>), compiled by DRV, runs as the hosted twin does. Returns the
+# first mismatch's status.
+check_folds() {
+  local drv=$1 name rc
+  shift
+  for name in "$@"; do
+    check_fixture "$drv" "fold_$name"
+    rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  done
+  return 0
+}
+check_fold_all() { check_folds "$1" branches deferred immediates indexed memory narrow overflow select unsigned_shift division mulacc; }
 check_narrow_call() { check_fixture "$1" narrow_call; }
 check_iyiresult() { check_fixture "$1" iyiresult; }
 check_wide() { check_fixture "$1" wide; }
@@ -1162,9 +1192,11 @@ prove_mutation "two-address: the result is a fresh register, not the one the fir
 prove_mutation "two-address: the destination takes the second source, so a subtraction is b - b" "$ISEL" \
   '    move(vop(d), vop(a), false)
     m = xop(op)
+    m.size = bits
     m.defs << vop(d) # tied-destination' \
   '    move(vop(d), vop(b), false)
     m = xop(op)
+    m.size = bits
     m.defs << vop(d) # tied-destination' \
   check_hazards
 prove_mutation "shift: the count is not moved into cl" "$ISEL" \
@@ -1358,8 +1390,12 @@ prove_mutation "pin: a parameter is pinned to a register an asm input is staged 
   '    pool << r # pin-skips-named-register' \
   check_asm_rt_pin
 prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" src/compiler/native/regalloc_linear.iyi \
-  '      live = @live_out[b].dup' \
-  '      live = bit_row(@vcount)' \
+  '      live = @live_out[b].dup
+      insts = @fn.blocks[b].insts
+      unwind = unwind_live(b)' \
+  '      live = bit_row(@vcount)
+      insts = @fn.blocks[b].insts
+      unwind = unwind_live(b)' \
   check_hazards
 prove_mutation "rounding: the result does not take the argument's sign, so -0.5 truncates to +0" "$ISEL" \
   '    signed_bits = tied(XOp::Or, move_bits_to_gp(r, bits), tied(XOp::And, xbits, const_gpr(sign))) # round-keeps-sign' \
@@ -1647,12 +1683,38 @@ prove_mutation "C subset: labs gives a negative argument back" "$LIBC_TEXT" \
   'lines << "  %r = select i1 %neg, i64 %m, i64 %x"' \
   'lines << "  %r = select i1 %neg, i64 %x, i64 %x"' \
   check_libc_subset link_elf
+# The selector's folds: each rewrite of a compare, an overflow flag, a division or an address is run against the
+# hosted twin's results, so a wrong flag, a wrong shift or a wrong scale changes what the program prints.
+prove_mutation "division: a signed quotient by a power of two is biased by the wrong count" "$ISEL" \
+  '      bias = tied_imm(XOp::ShrImm, tied_imm(XOp::SarImm, dividend, 63_i64), (64 - shift).to_i64)' \
+  '      bias = tied_imm(XOp::ShrImm, tied_imm(XOp::SarImm, dividend, 63_i64), (63 - shift).to_i64)' \
+  check_fold_all
+prove_mutation "division: a negative divisor keeps the sign of its magnitude's quotient" "$ISEL" \
+  '      sign = tied_imm(XOp::XorImm, sign, -1_i64) if raw < 0_i64' \
+  '      sign = tied_imm(XOp::XorImm, sign, -1_i64) if raw > 0_i64' \
+  check_fold_all
+prove_mutation "division: the reciprocal that needs one more bit is used without its correction" "$ISEL" \
+  '    if magic.adjust' \
+  '    if false' \
+  check_fold_all
+prove_mutation "division: the remainder adds the product it should take" "$ISEL" \
+  '      quotient = tied(XOp::Sub, dividend, product)' \
+  '      quotient = tied(XOp::Add, dividend, product)' \
+  check_fold_all
+prove_mutation "overflow: the branch reads the flags after an instruction that wrote them" "$ISEL" \
+  '      unless (between.op == Op::ExtractValue && between.args[0] == op) || between == flag || (!hint.nil? && between == hint.as(Inst))
+        return false
+      end' \
+  '      if false
+        return false
+      end' \
+  check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 115 ] || fail "the mutation inventory is not 115"
+[ "$mutation_total" -eq 120 ] || fail "the mutation inventory is not 120"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 115 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 120 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 115 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 120 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

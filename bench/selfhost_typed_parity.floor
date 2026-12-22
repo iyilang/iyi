@@ -233,6 +233,7 @@ src/compiler/semantic/match.iyi 100
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 49
 # file shrank: the file holds 34 nodes and every one matches; this row was 37 while the file held more
+# t18-silent: the 3 nodes of generic_class_instance_ancestor? (its public and private defs) moved from new.iyi to method_lookup.iyi: new 37 - 3 = 34, method_lookup 46 + 3 = 49, the two files together unchanged
 src/compiler/semantic/new.iyi 34
 src/compiler/semantic/normalizer.iyi 96
 src/compiler/semantic/recursive_struct_checker.iyi 14

@@ -127,6 +127,7 @@ FIXTURES=(
   "bench/fixtures/compile_const_type_alias.iyi"
   "bench/fixtures/compile_param_string_name.iyi"
   "bench/fixtures/compile_self_responds_to.iyi"
+  "bench/fixtures/compile_forall_unused.iyi"
   "bench/fixtures/compile_ivar_guess_ok.iyi"
 )
 
@@ -1025,6 +1026,9 @@ check_refusal() {
     compile_generic_guess_refused.iyi)
       expected="can't infer the type of instance variable '@value' of GuessIncluder"
       ;;
+    compile_forall_unbound_refused.iyi)
+      expected="undefined constant T"
+      ;;
     compile_toplevel_self_refused.iyi)
       expected="there's no self in this scope"
       ;;
@@ -1227,12 +1231,14 @@ clean_must_pass "a macro parameter's magic default is the macro call's lines, as
 clean_must_pass "a constant that is a path to a type is the type, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
 clean_must_pass "a string literal is an external parameter name, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_param_string_name.iyi" "$WORK/out_cr_compile_param_string_name.txt"
 clean_must_pass "responds_to? with no receiver asks self, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_self_responds_to.iyi" "$WORK/out_cr_compile_self_responds_to.txt"
+clean_must_pass "a free variable nothing names is never unbound, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_forall_unused.iyi" "$WORK/out_cr_compile_forall_unused.txt"
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
+clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
 clean_must_pass "a parameter whose default is nil gives its variable the type Nil" check_refusal "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
@@ -1441,6 +1447,13 @@ mutate_compiler_source "self in a top-level def is the program" \
   ' if sc.is_a?(SemanticProgram)' \
   ' if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
+
+# A free variable nothing in the def names is not unbound (compile_forall_unused): the match refused every call of the def.
+mutate_compiler_source "a free variable no text of the def names is unbound" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])' \
+  '          nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_forall_unused.iyi" "$WORK/out_cr_compile_forall_unused.txt"
 
 # A class takes the `initialize` of the first ancestor that has one, so a variable only another included module's
 # initialize assigns (or a method of it) is nil in the class: the class holds its own nilable copy of the module's

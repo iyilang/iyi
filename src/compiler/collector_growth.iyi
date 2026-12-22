@@ -9,6 +9,33 @@ module compiler/collector_growth
 # variable before they compile. Nothing else does: a program the compiler builds keeps the runtime's default, and
 # what the compiler writes does not depend on the setting. bench/native_opt_pipeline_exercise.sh holds this.
 
+# Whether the environment named a growth: the compile then keeps it all the way, as it always has.
+class CollectorGrowth
+  # The live set below which a collection is not worth saving memory for: a small program (hello keeps 12 to 27 MB) was
+  # collected seven times for a heap that peaks at 125 MB, each collection a fixed price of stopping and sweeping.
+  SMALL_LIVE = 33554432_u64
+
+  @@asked : Bool = false
+
+  def self.asked : Bool
+    @@asked
+  end
+
+  def self.asked=(value : Bool) : Nil
+    @@asked = value
+  end
+end
+
+# At the start of each phase, without a growth from the environment: a live set under SMALL_LIVE grows 800 before the
+# next collection, a larger one 200, as the compile always did. The budget is read when a collection ends, so a live
+# set that passes the line is collected under the old rate once more.
+pub def adapt_collector_growth : Nil
+  return if CollectorGrowth.asked
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    IyiMark.growth = IyiMark.bytes_marked < CollectorGrowth::SMALL_LIVE ? 800_u64 : 200_u64
+  {% end %}
+end
+
 # Sets the growth IYI_GC_GROWTH names and answers nil, or answers the refusal for a value that is not a whole
 # percentage from 1 to 100000. Unset and empty leave the default.
 pub def set_collector_growth : String?
@@ -35,6 +62,7 @@ pub def set_collector_growth : String?
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     IyiMark.growth = percent
   {% end %}
+  CollectorGrowth.asked = true
   nil
 end
 

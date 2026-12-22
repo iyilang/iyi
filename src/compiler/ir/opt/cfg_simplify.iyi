@@ -23,7 +23,7 @@ def replace_predecessor(block : Block, old : Block, replacement : Block) : Nil
   block.preds[0, block.preds.size] = preds
 end
 
-def remove_unreachable(fn : Function) : Bool
+pub def remove_unreachable(fn : Function) : Bool
   fn.relink
   cfg = Cfg.new(fn)
   kept = [] of Block
@@ -44,6 +44,12 @@ def remove_unreachable(fn : Function) : Bool
   true
 end
 
+# Where an empty block that only branches leads; any other block leads to itself.
+def forwarded_to(block : Block) : Block
+  return block unless block.insts.size == 1 && block.terminator.op == Op::Br
+  block.terminator.targets[0]
+end
+
 def collapse_same_targets(mod : Module, fn : Function) : Bool
   changed = false
   fn.blocks.each do |block|
@@ -51,6 +57,14 @@ def collapse_same_targets(mod : Module, fn : Function) : Bool
     if term.op == Op::CondBr && term.targets[0] == term.targets[1]
       block.insts[block.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [term.targets[0]] of Block)
       changed = true
+    elsif term.op == Op::CondBr
+      # Both arms are empty hops to one block, or one is that block: the test decides nothing. The common block has
+      # no phi, so no incoming value names which arm was taken.
+      first = forwarded_to(term.targets[0])
+      if first == forwarded_to(term.targets[1]) && first != block && (first.insts.empty? || first.insts[0].op != Op::Phi) # forwarded-arms-collapse
+        block.insts[block.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [first] of Block)
+        changed = true
+      end
     end
   end
   fn.relink if changed
@@ -583,12 +597,13 @@ end
 pub def run_cfg_simplify(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
   changed = remove_unreachable(fn)
-  changed = true if collapse_same_targets(mod, fn)
   while true
+    collapsed = collapse_same_targets(mod, fn)
+    remove_unreachable(fn) if collapsed # the arms the test no longer reaches
     merged = BlockMerger.new(fn).run
     forwarded = EmptyBlockForwarder.new(fn).run
     threaded = thread_bool_phis(fn)
-    break unless merged || forwarded || threaded
+    break unless collapsed || merged || forwarded || threaded
     changed = true
   end
   changed

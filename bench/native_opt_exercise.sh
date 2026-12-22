@@ -295,8 +295,9 @@ if ! build_driver "$DRV"; then
 fi
 
 echo '== 2. individual pass fixtures, determinism and idempotence'
-for name in unreachable_block merge_chain forward_empty condbr_same_targets; do fixture_check cfg-simplify "$name" changed; done
+for name in unreachable_block merge_chain forward_empty condbr_same_targets forwarded_arms; do fixture_check cfg-simplify "$name" changed; done
 fixture_check cfg-simplify forward_blocked_by_phi_conflict keep
+fixture_check cfg-simplify forwarded_arms_phi_keep keep
 for name in thread_or thread_and thread_const thread_inverted; do fixture_check cfg-simplify "$name" changed; done
 for name in thread_shared_succ thread_two_phis thread_side_effect thread_phi_used_elsewhere thread_into_bool_phi thread_switch_edges thread_back_edge; do fixture_check cfg-simplify "$name" keep; done
 # Review fixtures for the threading rules no fixture pinned: the branch's and the value's inversions, the successor's
@@ -1372,6 +1373,11 @@ prove_mutation 'M15: induction bound is not one too wide' src/compiler/ir/opt/pr
   '        return upper + step + 1_i64 if add_fits?(upper, step, lo, hi - 1_i64) # mutation M15: widen induction range' \
   -- mutation_check M15 prove bounded_exit || fail 'M15 was not caught'
 mutation_result M15
+prove_mutation 'CFS1: a test whose arms lead to different blocks is dropped' src/compiler/ir/opt/cfg_simplify.iyi \
+  '      if first == forwarded_to(term.targets[1]) && first != block' \
+  '      if true && first != block' \
+  -- mutation_check CFS1 cfg-simplify forwarded_arms_phi_keep || fail 'CFS1 was not caught'
+mutation_result CFS1
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

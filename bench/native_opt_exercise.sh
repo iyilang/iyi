@@ -684,7 +684,7 @@ CGDRV="$WORK/native_cg$EXE"
 optimized_runs_check() {
   "$PY" - "$(native_path "$1")" "$(native_path "$CGDRV")" "$(native_path "$WORK/e2e")" \
     "$(native_path "$REPO/bench/fixtures/native_cg")" "$(native_path "$REPO/bench/native_amd64_gen.py")" <<'PY'
-import glob, os, subprocess, sys
+import glob, os, re, subprocess, sys
 opt, cg, work, fixtures, generator = sys.argv[1:]
 TRIPLE = 'target triple = "x86_64-unknown-linux-gnu"\n'
 LAYOUT = 'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
@@ -748,6 +748,8 @@ try:
                 raise Unavailable('the backend does not compile generated program %s' % name)
             refused += 1
             continue
+        if name == 'escape_reentry' and reference != (b'10\n', 0):
+            differing.append('escape_reentry: expected 10 and exit 0')
         printed = call([opt, 'print', ir])
         for tier in ('default', 'release'):
             runs += 1
@@ -757,6 +759,10 @@ try:
                 continue
             if optimized.stdout != printed.stdout:
                 changed += 1
+            if name == 'escape_reentry' and tier == 'release':
+                callback = re.search(rb'define internal i64 @callback\([^{}]*\{(.*?)\n\}', optimized.stdout, re.S)
+                if not callback or b'alloca ' not in callback.group(1):
+                    differing.append('release escape_reentry: callback allocation was not promoted')
             with open(stem + '.' + tier + '.ir', 'wb') as f:
                 f.write(optimized.stdout)
             got = observed(stem + '.' + tier + '.ir', stem + '.' + tier)

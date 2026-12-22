@@ -255,7 +255,7 @@ pub class MethodLookup
     found.each do |m|
       matches_array << m
     end
-    Matches.new(matches_array, CallCover.all?(signature, matches_array))
+    Matches.new(matches_array, CallCover.all?(signature, matches_array, ts.program.cover_epoch))
   end
 
   # During autocast, find a candidate whose declared restrictions are each a

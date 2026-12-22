@@ -2169,7 +2169,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
     prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start ($fixture)" \
       "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      "            revisit = true unless after.subtype_of?(entry)" "            revisit = false" -- \
+      "          revisit = true unless after.subtype_of?(entry)" "          revisit = false" -- \
       block_entry_run_mutation_check "$fixture" || status=1
   done
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
@@ -5413,7 +5413,7 @@ pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
-pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars"
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -5433,6 +5433,10 @@ prelude_run() {
   run_fixture "$WORK/$fixture.prelude$EXE" "$fixture.prelude" || return 2
   if [ "$RUN_KIND" = signal ]; then
     echo "decisive: $fixture ends by signal $RUN_STATUS, hosted's exits 0"
+    return 1
+  fi
+  if [ "$RUN_KIND" = timeout ]; then
+    echo "decisive: $fixture does not finish, hosted's exits 0"
     return 1
   fi
   [ "$RUN_KIND" = exit ] || return 2
@@ -9356,6 +9360,36 @@ prove_mutation "the names a file imports are searched" "$REPO/src/compiler/seman
 prove_mutation "the refusal names the file that declares the type" "$REPO/src/compiler/semantic/top_level.iyi" \
   '}`)" unless first.macro_expansion' '}`)" unless true' -- \
   reopen_text_check pipeline_reopen_nested_std_broken "$reopen_text_nested" || status=1
+
+echo "== 4p. A call's argument unions are covered by a search over sets of arms, and copies are merged by what names them"
+# pipeline_cover_union_args: calls whose arguments are unions, in two and three positions, over a restricted and an
+# unrestricted one and a module's includers, are covered (hosted Cover) and run as hosted's; pipeline_cover_union_args_broken
+# has a combination of an Int32 and a String no overload takes, which hosted refuses.
+cover_refusal="expected argument #1 to 'pick' to be Int32, not (Int32 | String)"
+if "$IYI" build -o "$WORK_NATIVE/pipeline_cover_union_args_broken.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_cover_union_args_broken.iyi" > "$WORK/pipeline_cover_union_args_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$cover_refusal" "$WORK/pipeline_cover_union_args_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_cover_union_args_broken with '$cover_refusal'"
+  head -8 "$WORK/pipeline_cover_union_args_broken.hosted"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_cover_union_args_broken "$cover_refusal"; then
+  echo "  pipeline_cover_union_args_broken refused by hosted and native: $cover_refusal"
+else
+  echo "  FAIL: the port did not refuse pipeline_cover_union_args_broken with '$cover_refusal'"
+  status=1
+fi
+prove_mutation "a combination no arm accepts is not found" "$REPO/src/compiler/semantic/cover.iyi" \
+  '    return true if none' '    return false if none' -- \
+  refuses_with_mutation_check pipeline_cover_union_args_broken "$cover_refusal" || status=1
+prove_mutation "a search that ends on a combination some arm accepts ends uncovered" "$REPO/src/compiler/semantic/cover.iyi" \
+  '    return false if depth == positions.size' '    return true if depth == positions.size' -- \
+  prelude_mutation pipeline_cover_union_args || status=1
+# pipeline_regalloc_copies: copies the allocator may merge into one register only when the two values are never live
+# together; the numbers it prints change when two of them share a register (the source-side rule has its proof in
+# native_regalloc_exercise.sh).
+prove_mutation "a copy whose destination is redefined while its source lives is merged" "$REPO/src/compiler/native/regalloc_linear.iyi" \
+  $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
+  $'        d_k = dst_cand[op.reg]\n        conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])' -- \
+  prelude_mutation pipeline_regalloc_copies || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

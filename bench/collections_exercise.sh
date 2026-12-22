@@ -513,6 +513,19 @@ prove_fails "dup drops the default" dup_default hash.iyi \
   'no such key "missing"' \
   '/^    copy.adopt_default(@default)$/d'
 
+# dup copies the entries and the index as they stand, deletions included, and hashes nothing again.
+prove_fails "dup forgets what was deleted" dup_gone hash.iyi \
+  "hash: dup keeps the order and leaves out what was deleted" \
+  's/^        @gone\[entry\] = other.@gone\[entry\]$/        @gone[entry] = false/'
+
+prove_fails "dup starts before the first entry left" dup_first hash.iyi \
+  "hash: dup starts at the first entry left" \
+  's/^    @first = other.@first$/    @first = 0/'
+
+prove_fails "dup's index is empty" dup_index hash.iyi \
+  "hash: merge_in_place" \
+  's/^      @index\[slot\] = other.@index\[slot\]$/      @index[slot] = -1/'
+
 # 22. Equality that reads only the keys, and a hash that counts the order.
 prove_fails "== reads only the keys" keys_only hash.iyi \
   "hash: a different value is unequal" \

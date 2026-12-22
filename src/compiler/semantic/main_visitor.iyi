@@ -946,6 +946,13 @@ pub class MainVisitor < TypeNodeHost
   # twice to the power of the depth). Cleared when the outermost block is done.
   property block_hints : Hash(UInt64, Hash(String, Type)) = Hash(UInt64, Hash(String, Type)).new
   property block_hint_depth : Int32 = 0
+  # The type a block's scratch typing before the body answered (type_block_before_body), by what that typing reads: the
+  # block, the parameter types it takes, the locals in scope, the scope and the program's shape. A call whose def binds
+  # its free output from the block types the block twice, once here and once at the yield; a block written in such a
+  # call's block is then reached twice at every level, so each level doubled the typing of the levels inside it (hosted
+  # types a block once). Kept until the outermost call is done (call_depth is back to 0).
+  property scratch_block_types : Hash(String, Type) = Hash(String, Type).new
+  property call_depth : Int32 = 0
   # A captured block's `next` returns from its proc when no inner jump boundary applies.
   # Keep this separate from current_def, which carries the writer's lookup bindings.
   property jump_proc : Def? = nil
@@ -5849,6 +5856,7 @@ pub class MainVisitor < TypeNodeHost
 
   # Discard dirty instances and their descendants without replacing the shared array.
   def discard_loop_pass(entry_mark : Int32, refusal_mark : Int32) : Nil
+    @scratch_block_types.clear
     entries = @speculation.entries
     if entries.size == entry_mark
       truncate_refusals(refusal_mark)
@@ -6602,20 +6610,18 @@ pub class MainVisitor < TypeNodeHost
     # writes): a read before the block's own write sees the entry type joined with what the block leaves, in a def
     # that yields once as in one that yields in a loop. A block that leaves a captured name with another type is
     # revisited too.
-    revisit = @block_may_repeat
-    unless revisit
-      if ctx = callee_context_vars
-        ctx.each do |name, _|
-          next if blk.args.any? { |arg| arg.name == name }
-          # The type the block started with: a `next` already merged its flow into the writer's.
-          next unless entry = block_entry[name]?
-          if after = @vars[name]?
+    revisit = false
+    if ctx = callee_context_vars
+      ctx.each do |name, _|
+        next if blk.args.any? { |arg| arg.name == name }
+        # The type the block started with: a `next` already merged its flow into the writer's.
+        next unless entry = block_entry[name]?
+        if after = @vars[name]?
+          revisit = true unless after.subtype_of?(entry)
+        end
+        @block_next_states.each do |state|
+          if after = state[name]?
             revisit = true unless after.subtype_of?(entry)
-          end
-          @block_next_states.each do |state|
-            if after = state[name]?
-              revisit = true unless after.subtype_of?(entry)
-            end
           end
         end
       end
@@ -7570,7 +7576,7 @@ pub class MainVisitor < TypeNodeHost
       end
       named_types = collected
     end
-    CallCover.all?(CallSignature.new(signature.name, types, named_types, signature.block), matches)
+    CallCover.all?(CallSignature.new(signature.name, types, named_types, signature.block), matches, @program.cover_epoch)
   end
 
   def lookup_arm_levels(levels : Array(Type), owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, signature : CallSignature) : Matches
@@ -7633,11 +7639,11 @@ pub class MainVisitor < TypeNodeHost
       if signature.autocast_nodes && matches.size > level_start
         return Matches.new(matches, true)
       end
-      return Matches.new(matches, CallCover.all?(signature, matches)) if walk == ArmWalk::Modules && matches.size > level_start
-      return Matches.new(matches, true) if signature.autocast_nodes.nil? && CallCover.all?(signature, matches)
+      return Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch)) if walk == ArmWalk::Modules && matches.size > level_start
+      return Matches.new(matches, true) if signature.autocast_nodes.nil? && CallCover.all?(signature, matches, @program.cover_epoch)
     end
     return Matches.new(matches, false, first_error) if matches.empty? && first_error
-    Matches.new(matches, CallCover.all?(signature, matches))
+    Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch))
   end
 
   # Two imports supplying a def named *name* (recorded by `add_imported_defs`): hosted
@@ -10419,6 +10425,16 @@ pub class MainVisitor < TypeNodeHost
   # Type the block in its writer's environment with isolated body scratch state.
   # Each yield types it again, joining parameter types with earlier typings.
   def type_block_before_body(blk : Block, input_types : Array(Type), writer_type : ModuleType) : Type?
+    # Only inside another call (a call's own scratch typing and its yield reach a nested block twice), and where the
+    # typing reads nothing a recursive def being inferred holds. A pass visit(Expressions) throws away takes the table
+    # with it (discard_loop_pass).
+    memo : String? = nil
+    if @call_depth > 1 && @dead_depth == 0 && @speculation.recursive_frames.none? { |frame| frame.cyclic || frame.estimating }
+      memo = scratch_block_key(blk, input_types, writer_type)
+      if known = @scratch_block_types[memo]?
+        return known
+      end
+    end
     block_vars = @vars.dup
     blk.args.each_with_index do |arg, index|
       if index < input_types.size
@@ -10522,7 +10538,30 @@ pub class MainVisitor < TypeNodeHost
     @untyped_locals = saved_untyped_locals
     @while_break_vars = saved_while_break_vars
     @while_next_vars = saved_while_next_vars
+    if (key = memo) && (known = answered)
+      @scratch_block_types[key] = known
+    end
     answered
+  end
+
+  # What type_block_before_body reads: see scratch_block_types.
+  def scratch_block_key(blk : Block, input_types : Array(Type), writer_type : ModuleType) : String
+    scope = @scope
+    current_def = @current_def
+    parts = [blk.object_id.to_s, writer_type.object_id.to_s, (scope ? scope.object_id : 0_u64).to_s, (current_def ? current_def.object_id : 0_u64).to_s, @program.shape_epoch.to_s]
+    blk.args.each_with_index do |arg, index|
+      next unless index < input_types.size
+      param_type = input_types[index]
+      if earlier = type_of?(arg)
+        param_type = @program.type_merge(earlier, param_type)
+      end
+      parts << param_type.full_name
+    end
+    @vars.each do |name, type|
+      parts << name
+      parts << type.full_name
+    end
+    parts.join("|")
   end
 
   # iyi: `out x` in a lib call declares `x` as the parameter's pointee (see declare_out). Visited
@@ -11628,7 +11667,10 @@ pub class MainVisitor < TypeNodeHost
     @clash_call = node
     written = node.args
     written_named = node.named_args
+    @call_depth = @call_depth + 1
     result = visit_call(node)
+    @call_depth = @call_depth - 1
+    @scratch_block_types.clear if @call_depth == 0 && !@scratch_block_types.empty?
     note_initialize_call(node) if initialize_scope?
     unless node.args.object_id == written.object_id
       @call_arguments[node] = node.args if @call_arguments[node]?.nil?

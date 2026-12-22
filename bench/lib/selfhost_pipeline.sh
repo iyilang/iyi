@@ -2654,6 +2654,23 @@ else
   host_limited "selfhost_pipeline: the variable annotation run checks need a host that runs the programs they build"
 fi
 
+# An annotation a macro writes as a call's argument makes the call a raise (T19PrvMacro; hosted cleanup_transformer.cr:711-720,
+# untyped_call_raise): pipeline_macro_ann_value builds and panics where the call is reached, as hosted's does. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_ann_value panic; then
+    echo "  pipeline_macro_ann_value panics as hosted's does: $(head -n 1 "$WORK/pipeline_macro_ann_value.runcheck.typed.err" | cut -c1-120)"
+  else
+    echo "  FAIL: pipeline_macro_ann_value does not panic as hosted's does"
+    status=1
+  fi
+  prove_mutation "an annotation written as a call's argument has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no type"' \
+    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no value"' -- \
+    closure_run_mutation_check pipeline_macro_ann_value panic || status=1
+else
+  host_limited "selfhost_pipeline: the annotation as an argument run checks need a host that runs the programs they build"
+fi
+
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_annotation_pub; then
@@ -2698,7 +2715,7 @@ fi
 # after the program's own code. The port refused each by name, or never ran it. The program prints as hosted's build does.
 # A hook macro with another parameter count, an annotation before an instance variable that names no type, a second
 # argument to `env` are refused by both (UNUSED_CHECKS above); an annotation a macro writes where a value is read
-# (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the port refuses by name.
+# (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the reads section above compares.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for hook_fixture in pipeline_hook_inherited pipeline_hook_module pipeline_hook_method_added pipeline_hook_finished pipeline_hook_finished_nested pipeline_hook_finished_import; do
     if closure_run_check "$WORK/tool$EXE" "$hook_fixture"; then
@@ -2747,16 +2764,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      accept_type_body(node.body)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' \
     $'      node.body.accept(self)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' -- \
     closure_run_refusal_check pipeline_hook_finished_import || status=1
-  if refused_with "$WORK/tool$EXE" pipeline_macro_ann_value "written where a value is read"; then
-    echo "  pipeline_macro_ann_value is refused by name"
-  else
-    echo "  FAIL: pipeline_macro_ann_value is not refused by name"
-    status=1
-  fi
-  prove_mutation "an annotation read as a value is typed no value" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    refuse(node, "not ported: the annotation #{node} written where a value is read' \
-    '    false && refuse(node, "not ported: the annotation #{node} written where a value is read' -- \
-    refused_mutation pipeline_macro_ann_value "written where a value is read" || status=1
 else
   host_limited "selfhost_pipeline: the macro hooks' run checks need a host that runs the programs they build"
 fi

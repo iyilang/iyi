@@ -1337,7 +1337,18 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
+  # Whether *mod*, or a module it includes, is this module: including it would make a cycle (hosted ModuleType#include).
+  def include_cycle?(mod : Type) : Bool
+    return true if mod.object_id == object_id
+    return false unless mod.is_a?(ModuleType)
+    mod.as(ModuleType).parents.each do |parent|
+      return true if include_cycle?(parent)
+    end
+    false
+  end
+
   def include(mod : Type) : Nil
+    raise("cyclic include detected") if include_cycle?(mod)
     # Hosted ModuleType#include (types.cr 1240): a module already included keeps its place.
     # A generic is held alone until its instance is made, and each include of it is an instance of its own.
     unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)
@@ -2647,6 +2658,12 @@ pub class RestrictionResolver
 end
 
 pub abstract class ClassType < ModuleType
+  # Hosted ModuleType#module? is false for a class and a struct: `include`, `extend`, a module reopened and an import's
+  # names all ask it ("Service is not a module, it's a class").
+  def module? : Bool
+    false
+  end
+
   property superclass : Type?
   property superclass_display : String?
   # A superclass written as a generic instance, `< GBase(Int32)`, and the scope it was written in:
@@ -3270,6 +3287,11 @@ pub class Const < NamedType
 end
 
 pub class EnumType < ModuleType
+  # An enum is no module: `include` and `extend` refuse it and a `module` of its name is refused (hosted EnumType#module?).
+  def module? : Bool
+    false
+  end
+
   property base_type : Type
   getter members : Hash(String, Const)
   # `@[Flags]` (hosted types.cr:3251 `flags?`).

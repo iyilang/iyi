@@ -2834,6 +2834,22 @@ pub class MainVisitor < TypeNodeHost
     nil_to_pointer = actual == @program.nil_type && expected.is_a?(PointerInstanceType)
     to_void_pointer = actual.is_a?(PointerInstanceType) && expected.is_a?(PointerInstanceType) && expected.as(PointerInstanceType).element_type.is_a?(VoidType)
     if actual != expected && !nil_to_pointer && !to_void_pointer
+      # Hosted converts a number by calling `to_<kind>!` on it and any other value by its `to_unsafe`; with neither it
+      # refuses the assignment (Conversions.numeric_argument, Conversions.to_unsafe). Only those two conversions are
+      # not ported.
+      numeric = LibCall.numeric_conversion?(@program, actual, expected)
+      unsafe = LibCall.to_unsafe_target(actual, type_node_system(@program))
+      if numeric != true && unsafe.nil?
+        return refuse(node, "field '#{field_name}' of #{scope.as(NonGenericClassType).type_desc} #{scope.as(NonGenericClassType).full_name} has type #{expected.full_name}, not #{actual.full_name}")
+      end
+      if numeric != true && (target = unsafe) && target.error.nil?
+        if returned = target.declared_return
+          if returned.as(Type) != expected
+            # Hosted Conversions.to_unsafe: the converted value must be the field's type.
+            return refuse(node, "invoked 'to_unsafe' to convert from #{actual.full_name} to #{expected.full_name}, but got #{returned.as(Type).full_name}")
+          end
+        end
+      end
       return refuse(node, "assigning #{actual.full_name} to C struct field '#{field_name}' of #{expected.full_name} (conversion not ported, hosted visit_struct_or_union_set)")
     end
     set_type(node, actual)
@@ -13699,6 +13715,12 @@ pub class MainVisitor < TypeNodeHost
           return false
         end
       end
+    end
+    unless exp.is_a?(Var) || exp.is_a?(ReadInstanceVar)
+      # Hosted visit(PointerOf) (main_visitor.cr 3133-3146): an expression that is no variable, constant or lib variable is
+      # visited, then refused. A `pointerof(obj.@x)` is the one valid form left, which is not ported.
+      exp.accept(self)
+      return refuse(exp, "can't take address of #{exp.to_s} because it's a #{node_class_name(exp)}. `pointerof` expects a variable or constant.")
     end
     visit_pointer_of(self, node)
   end

@@ -32,15 +32,18 @@ skipped() {
 rebuilt initial
 skipped unchanged
 python3 - "$STAGE1" "$WORK/tmp" <<'PY'
-import hashlib, pathlib, subprocess, sys
+import pathlib, subprocess, sys
 
 cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program', 'main.iyi']
-root = pathlib.Path.cwd()
-record = pathlib.Path(sys.argv[2]) / ('up-to-date-' + hashlib.sha256(str(root / 'program').encode()).hexdigest())
+root = pathlib.Path.cwd().resolve()
+records = list(pathlib.Path(sys.argv[2]).glob('up-to-date-*'))
+if len(records) != 1:
+    raise SystemExit('FAIL: expected exactly one build record, found %d' % len(records))
+record = records[0]
 cases = []
 for line in record.read_text().splitlines()[1:]:
     kind, encoded, value = line.split(' ')
-    path = pathlib.Path(bytes.fromhex(encoded).decode())
+    path = pathlib.Path(bytes.fromhex(encoded).decode()).resolve()
     stamp = bytes.fromhex(value).decode()
     if kind != 'f' or not path.is_relative_to(root) or path == root / 'program':
         continue

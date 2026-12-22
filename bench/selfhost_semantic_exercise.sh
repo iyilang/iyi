@@ -558,18 +558,6 @@ else
   status=1
 fi
 
-# Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
-# and refuses by name rather than with the mismatch text hosted never gives.
-SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
-"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_symbol_enum.iyi" --expr > "$WORK/symbol_enum.out" 2>&1
-symbol_enum_err=$(grep "iyi: panic:" "$WORK/symbol_enum.out" | head -1 | sed 's/.*iyi: panic: //')
-if [ "$symbol_enum_err" = "$SYMBOL_ENUM_REFUSAL" ]; then
-  echo "  bench/fixtures/sem_local_symbol_enum.iyi: refused by name ($symbol_enum_err)"
-else
-  echo "  bench/fixtures/sem_local_symbol_enum.iyi: NOT REFUSED BY NAME: ${symbol_enum_err:-accepted}"
-  status=1
-fi
-
 # A write to a declared local that only a macro expanded while typing makes, after a read: hosted types the read with
 # every value written to the local; the port meets the write too late to type the read again, so this driver, which
 # types once, refuses by name (the compiler types the program again, pipeline_declared_macro_write).
@@ -2126,7 +2114,7 @@ prove_mutation "a StaticArray sized by a big constant is accepted" "$REPO/src/co
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Locals with a written type (hosted MetaVar#freeze_type): sem_err_local_* carry hosted's refusals,
-# sem_expr_declared_locals what hosted types, sem_local_symbol_enum the refusal by name.
+# sem_expr_declared_locals what hosted types, sem_expr_symbol_enum_local the symbol hosted check_automatic_cast turns into an enum local's member.
 prove_mutation "an assignment to a declared local is not held to its written type" "$SEM_MAIN" \
   "    unless merged.subtype_of?(frozen)" \
   "    unless true || merged.subtype_of?(frozen)" \
@@ -2195,10 +2183,10 @@ prove_mutation "a declaration's value of another type is refused without hosted'
   -- check_err_text_diverge sem_err_local_value.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a symbol declared to an enum local is refused with a mismatch hosted never gives" "$SEM_MAIN" \
+prove_mutation "a symbol declared to an enum local is the member, not a mismatch hosted never gives" "$SEM_MAIN" \
   "    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
   "    return nil unless false && value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
-  -- check_err_text_diverge sem_local_symbol_enum.iyi "$SYMBOL_ENUM_REFUSAL" || status=1
+  -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A local declared without a value is in no flow until written; a yielded block's first write must still reach its

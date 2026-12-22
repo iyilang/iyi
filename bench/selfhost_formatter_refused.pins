@@ -19,7 +19,10 @@ bench/fixtures/cg_raise.iyi
 bench/fixtures/compile_enum_reopen_macro.iyi
 bench/fixtures/compile_macro_magic_default.iyi
 bench/fixtures/compile_new_magic.iyi
+bench/fixtures/compile_param_string_name.iyi
 bench/fixtures/compile_rescue_refused.iyi
+bench/fixtures/compile_self_responds_to.iyi
+bench/fixtures/compile_toplevel_self_refused.iyi
 bench/fixtures/decl_classes_and_structs.iyi
 bench/fixtures/decl_lib_and_fun.iyi
 bench/fixtures/decl_operators.iyi

@@ -121,6 +121,8 @@ pub class Lexer
 
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
   property macro_site_line : Int32 = 0
+  # The column of that site: it holds for the whole expansion, so no push, pop or pragma saves or clears it.
+  property macro_site_column : Int32 = 0
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
   property line_origins : Hash(Int32, Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
@@ -447,6 +449,7 @@ pub class Lexer
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.macro_site_column = @macro_site_column
     @token.origin_line = origin_line_here
     @token.pragma_file = @pragma_file
     @token.macro_origin = @origin
@@ -501,6 +504,7 @@ pub class Lexer
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.macro_site_column = @macro_site_column
     @token.origin_line = origin_line_here
   end
 
@@ -592,6 +596,7 @@ pub class Lexer
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.macro_site_column = @macro_site_column
     @token.origin_line = origin_line_here
     @token.pragma_file = @pragma_file
     @token.macro_origin = @origin
@@ -717,6 +722,11 @@ pub class Lexer
       text = msg
       text = "#{msg} (in a macro body the self-hosted formatter cannot read as code; the hosted formatter keeps such a body as written)" if @macro_body_kept
       return SyntaxException.new(text, line + @macro_body_line - 1, line == 1 ? col + @macro_body_column - 1 : col, filename).to_s
+    end
+    if @macro_expansion && @macro_site_line > 0
+      # What a macro wrote is no file's text: the line and column are the expansion's own, so they follow the sentence hosted
+      # gives alone ("There was a problem expanding macro", then `Error: <message>`), after the place the expansion was written.
+      return "#{msg}\n  in the text a macro wrote, expanded at #{filename}:#{@macro_site_line}:#{@macro_site_column} (the text's own line #{line}, column #{col})"
     end
     SyntaxException.new(msg, line, col, filename).to_s
   end

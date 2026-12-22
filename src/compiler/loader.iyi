@@ -633,6 +633,12 @@ pub class Loader
           locals.each { |name| scopes[0].add(name) }
           expansion_parser = Parser.new(text, filename, nil, scopes)
           expansion_parser.host_paths = true
+          # What a site writes is a macro's text: a syntax error in it names the site's place (Lexer#syntax_error_text).
+          if site = node.location
+            expansion_parser.macro_expansion = true
+            expansion_parser.macro_site_line = site.expanded_line
+            expansion_parser.macro_site_column = site.expanded_column
+          end
           parsed = expansion_parser.parse
           collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body)
           # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
@@ -936,6 +942,12 @@ pub class Loader
     return written if report.output.bytesize == 0
     written_parser = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String))
     written_parser.host_paths = true
+    # What the call wrote is a macro's text: a syntax error in it names the call's place (Lexer#syntax_error_text).
+    if site = call.location
+      written_parser.macro_expansion = true
+      written_parser.macro_site_line = site.expanded_line
+      written_parser.macro_site_column = site.expanded_column
+    end
     parsed = written_parser.parse
     Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)
     written

@@ -238,11 +238,14 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
   # body is: "can't require inside type declarations". That includes the body a module header makes and a hook's.
   parser.type_nest = 1 if in_type
   site_line = line
+  site_column = 0
   if written = site.location
     site_line = written.expanded_line
+    site_column = written.expanded_column
     parser.pragma_named = written.pragma_file
   end
   parser.macro_site_line = site_line
+  parser.macro_site_column = site_column
   parser.location_marks = marks
   parser.line_origins = LocMark.line_origins(text, marks)
   parsed = in_lib ? parser.parse_lib_body : parser.parse

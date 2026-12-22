@@ -2476,10 +2476,9 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"
 fi
 
-# What the port cannot match to hosted is refused by name, never run differently (pipeline_macro_push_*, _methods_later,
-# _ivar_generic; hosted builds each): `<<` on an array a `for` or `map` is walking (hosted's `for` visits what is appended,
-# its `map` does not), on a constant's array (hosted runs a top-level site in source order), `methods` of a type with a
-# def after the site, and a generic instance's variable defaults and annotations.
+# What the port cannot match to hosted is refused by name, never run differently (hosted builds each of these fixtures): `<<`
+# on a constant's array, which hosted runs where its top-level site is reached, in source order, and the port expands a
+# top-level expression's `{{ }}` after the later top-level sites. A case the port runs as hosted does is checked below.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   RW_ROWS=(
     "pipeline_macro_push_for|on a collection a loop or block is walking"
@@ -2488,10 +2487,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "pipeline_macro_methods_later|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
     "pipeline_macro_annotation_index|only a small integer index is ported"
-    "pipeline_macro_interp_ann|holds a string interpolation"
-    "pipeline_macro_interp_args|holds a string interpolation"
-    "pipeline_macro_interp_default|holds a string interpolation"
-    "pipeline_macro_interp_arg|holds a string interpolation"
     "pipeline_macro_ann_later|an annotation is written after this top-level site"
     "pipeline_macro_std_later|a def is written after this top-level site"
     "pipeline_macro_default_first|MetaMacroVar#annotation on x"
@@ -2524,18 +2519,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
       'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
       refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
-    prove_mutation "an annotation's collection holding an interpolation is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)' '            nil' -- \
-      refused_mutation pipeline_macro_interp_ann "holds a string interpolation" || status=1
-    prove_mutation "an annotation's interpolated arguments are read" "$REPO/src/compiler/macros/methods.iyi" \
-      '        return refuse_interpolation("Annotation##{method} on #{written.path}") if held' '        nil' -- \
-      refused_mutation pipeline_macro_interp_args "holds a string interpolation" || status=1
-    prove_mutation "a variable's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '      if (held = initial) && folds_interpolation?(held)' '      if false' -- \
-      refused_mutation pipeline_macro_interp_default "holds a string interpolation" || status=1
-    prove_mutation "an argument's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)' '          nil' -- \
-      refused_mutation pipeline_macro_interp_arg "holds a string interpolation" || status=1
     prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
       '                if declared_after_site?(written.location)' '                if false' -- \
       refused_mutation pipeline_macro_ann_later "an annotation is written after this top-level site" || status=1
@@ -2554,6 +2537,37 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
 else
   host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
+fi
+
+# What a macro reads of an interpolation (T19PrvMacro; hosted macros/methods.cr): an annotation's argument, a variable's or an
+# argument's default value that holds one is printed as written, not folded (pipeline_macro_interp_ann, _interp_args,
+# _interp_default, _interp_arg). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_interp_ann pipeline_macro_interp_args pipeline_macro_interp_default pipeline_macro_interp_arg; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an annotation's argument is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    $'            item = written.args[written_index]\n            return item' \
+    $'            item = written.args[written_index]\n            return StringLiteral.new(node_stringify(item))' -- \
+    closure_run_mutation_check pipeline_macro_interp_ann || status=1
+  prove_mutation "an annotation's arguments are an array" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return TupleLiteral.new(positional)' '        return ArrayLiteral.new(positional)' -- \
+    closure_run_mutation_check pipeline_macro_interp_args || status=1
+  prove_mutation "a variable's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return initial.as(ASTNode) unless initial.nil?' \
+    '      return StringLiteral.new(node_stringify(initial.as(ASTNode))) unless initial.nil?' -- \
+    closure_run_mutation_check pipeline_macro_interp_default || status=1
+  prove_mutation "an argument's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    $'        if dv = arg_node.default_value\n          return dv' \
+    $'        if dv = arg_node.default_value\n          return StringLiteral.new(node_stringify(dv))' -- \
+    closure_run_mutation_check pipeline_macro_interp_arg || status=1
+else
+  host_limited "selfhost_pipeline: the interpolation run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).

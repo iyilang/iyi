@@ -12092,7 +12092,7 @@ pub class MainVisitor < TypeNodeHost
     return true if with_scope_covers?(node, ws, false)
     return false unless with_scope_covers?(node, ws, true)
     # The scope answers only with autocast: it wins unless the block's own scope answers without it.
-    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)
+    if rec_type.is_a?(UnionType)
       refuse(node, "not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is #{rec_type.full_name} (hosted call.cr:155-165 asks the block's own scope first, without autocast)")
       return nil
     end
@@ -12111,10 +12111,28 @@ pub class MainVisitor < TypeNodeHost
     return true if found.cover_all?
     # Hosted's virtual lookup answers through the subtypes only for an abstract base (method_lookup.cr
     # VirtualTypeLookup); a concrete base without the def does not cover the call, which then falls back.
+    if rec_type.is_a?(VirtualType)
+      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)
+    end
     return false unless ws.is_a?(VirtualType) && lookup_in.is_a?(ModuleType) && lookup_in.as(ModuleType).abstract?
     TypeQueries.all_subclasses(lookup_in).each do |sub|
       next unless sub.is_a?(ModuleType)
       return true unless lookup_call_arms(sub, sub, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast).matches.empty?
+  # Whether the block's own scope, a virtual type, answers the call without autocast: its base type's lookup (the
+  # program's and the file's defs too, which the fallback of a with ... yield's call reaches) covers it, or the base is
+  # abstract and a subtype's lookup finds a match (hosted VirtualTypeLookup#lookup_matches).
+  def own_virtual_scope_covers?(node : Call, rec_type : VirtualType, infer : Bool) : Bool
+    base = rec_type.base_type
+    found = lookup_call_arms(base, rec_type, node.name, node.args, node, ArmWalk::Parents, infer, true, false)
+    return true if found.cover_all?
+    return false unless base.is_a?(ModuleType) && base.as(ModuleType).abstract?
+    TypeQueries.all_subclasses(base).each do |sub|
+      next unless sub.is_a?(ModuleType)
+      return true unless lookup_call_arms(sub, sub, node.name, node.args, node, ArmWalk::Parents, infer, false, false).matches.empty?
+    end
+    false
+  end
+
     end
     false
   end

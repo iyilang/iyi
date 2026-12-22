@@ -604,7 +604,6 @@ cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
 bodies_with_yield_macro.iyi	7	not ported: a macro call in a with ... yield block that the scope TcWyMac answers (hosted call.cr:1216 in_macro_target)
 bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
-bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
 bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
@@ -647,6 +646,7 @@ bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64
 bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
+bodies_with_yield_autocast_virtual.iyi	scope-i64\nown-h
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
 # target, one `'`, the symbol of the def holding it, so the literal calls that def again). The port builds each one
 # and its program ends as hosted's does.
@@ -997,9 +997,9 @@ body_prove prove_mutation "a macro only the with scope defines is refused by nam
 body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
   '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).full_name != scope_type.as(Type).full_name)' \
   '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1
-body_prove prove_mutation "an autocast-only scope match where self is virtual is refused by name" "$MAIN_VISITOR" \
-  '    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)' \
-  '    if false' -- typecheck_at_expected bodies_with_yield_autocast_virtual.iyi || status=1
+body_prove prove_mutation "a virtual self's own scope is looked up before the autocast is tried" "$MAIN_VISITOR" \
+  '      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)' \
+  '      return true' -- typecheck_at_expected bodies_with_yield_autocast_virtual.iyi || status=1
 body_prove prove_mutation "a literal's flags are Regex::Options of the same number" "$MAIN_VISITOR" \
   '    return Call.new(regex, "compile", [value] of ASTNode).at(at) if options.value == 0' \
   '    return Call.new(regex, "compile", [value] of ASTNode).at(at)' -- typecheck_at_expected bodies_regex_literal.iyi || status=1

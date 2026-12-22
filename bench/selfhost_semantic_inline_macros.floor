@@ -39,7 +39,7 @@ src/compiler/backend/llvm/translate.iyi 0
 # file shrank: the file holds 4 declarations and every one agrees; this row was 6 while the file held more
 src/compiler/backend/native.iyi 4
 src/compiler/codegen/codegen.iyi 309
-src/compiler/collector_growth.iyi 3
+src/compiler/collector_growth.iyi 6
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/daemon.iyi@windows 96
@@ -104,7 +104,7 @@ src/compiler/lower/cast.iyi 52
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
-src/compiler/lower/const.iyi 59
+src/compiler/lower/const.iyi 60
 src/compiler/lower/context.iyi 258
 src/compiler/lower/ensure.iyi 13
 src/compiler/lower/fun.iyi 44
@@ -157,7 +157,7 @@ src/compiler/native/aarch64/opcodes.iyi 5
 src/compiler/native/aarch64/regs.iyi 37
 src/compiler/native/amd64/abi.iyi 44
 src/compiler/native/amd64/asm.iyi 65
-src/compiler/native/amd64/encode.iyi 148
+src/compiler/native/amd64/encode.iyi 151
 src/compiler/native/amd64/encode_fn.iyi 38
 src/compiler/native/amd64/isel.iyi 183
 src/compiler/native/amd64/opcodes.iyi 101
@@ -193,7 +193,7 @@ src/compiler/native/obj/elf.iyi 179
 src/compiler/native/obj/macho.iyi 220
 src/compiler/native/obj/object.iyi 200
 src/compiler/native/regalloc.iyi 6
-src/compiler/native/regalloc_linear.iyi 132
+src/compiler/native/regalloc_linear.iyi 133
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/libc_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_linux_amd64_text.iyi 5
@@ -216,7 +216,7 @@ src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closured_hints.iyi 38
 src/compiler/semantic/closures.iyi 155
-src/compiler/semantic/cover.iyi 7
+src/compiler/semantic/cover.iyi 17
 src/compiler/semantic/default_arguments.iyi 18
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
@@ -227,7 +227,7 @@ src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 22
-src/compiler/semantic/main_visitor.iyi 1013
+src/compiler/semantic/main_visitor.iyi 1020
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 92
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -245,7 +245,7 @@ src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 259
 # t17 batch: 1197 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1196, measured 1196; t18-prv: +3 (symbol enum autocast, module-typed variables, bare generic traits) = 1199 (t18-batch merge: RAISE re-measures)
-src/compiler/semantic/top_level.iyi 1206
+src/compiler/semantic/top_level.iyi 1230
 src/compiler/semantic/type_node_host.iyi 19
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
 src/compiler/semantic/type_nodes.iyi 32
@@ -290,7 +290,7 @@ src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 9
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 32
-src/compiler/types/types.iyi 306
+src/compiler/types/types.iyi 307
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9
@@ -305,7 +305,7 @@ src/iyi/file.iyi@windows 12
 src/iyi/float.iyi 68
 src/iyi/float.iyi@linux 71
 src/iyi/float.iyi@windows 71
-src/iyi/hash.iyi 72
+src/iyi/hash.iyi 73
 src/iyi/heap_partition.iyi 295
 src/iyi/heap_verify.iyi 85
 src/iyi/heap_verify.iyi@linux 87

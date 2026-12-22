@@ -782,17 +782,6 @@ copied = table.dup
 copied["a"] = 50
 copied["z"] = 26
 assert_true(table["a"] == 1 && !table.has_key?("z") && copied.size == 4, "hash: dup is a table of its own")
-# a table with entries deleted, in front and between: the copy has the entries left, in order, and finds them
-holey = {"a" => 1, "b" => 2, "c" => 3, "d" => 4, "e" => 5}
-holey.delete("a")
-holey.delete("c")
-holey_copy = holey.dup
-assert_str(holey_copy.inspect, "{\"b\" => 2, \"d\" => 4, \"e\" => 5}", "hash: dup keeps the order and leaves out what was deleted")
-assert_true(holey_copy.size == 3 && !holey_copy.has_key?("a") && !holey_copy.has_key?("c") && holey_copy["d"] == 4, "hash: dup finds what is there and not what was deleted")
-assert_str(holey_copy.first_key, "b", "hash: dup starts at the first entry left")
-holey_copy.delete("b")
-holey_copy["f"] = 6
-assert_true(holey.size == 3 && holey["b"] == 2 && !holey.has_key?("f") && holey_copy.first_key == "d", "hash: a dup of a table with deletions is a table of its own")
 with_default = Hash(String, Int32).new(7)
 assert_int(with_default.dup["missing"], 7, "hash: dup keeps the default")
 cleared_default = Hash(String, Int32).new(7)

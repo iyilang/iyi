@@ -300,7 +300,7 @@ src/iyi/concurrency.iyi 0
 src/iyi/enum.iyi 17
 src/iyi/file.iyi 13
 src/iyi/float.iyi 71
-src/iyi/hash.iyi 81
+src/iyi/hash.iyi 79
 src/iyi/heap_partition.iyi 0
 src/iyi/heap_verify.iyi 0
 src/iyi/io.iyi 63

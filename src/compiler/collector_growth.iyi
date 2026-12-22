@@ -23,6 +23,11 @@ class CollectorGrowth
   # peaks; heap_drain-sized programs (51 MB kept) ran 70% longer without it.
   SMALL_HEAP = 167772160_u64
 
+  # What the compile may allocate before its first collection. The collector's own first budget is 4 MB, and the
+  # parse that follows keeps nearly all it allocates (the syntax trees of the prelude, 25 to 60 MB), so the collections
+  # it starts there mark everything and free nothing.
+  FIRST_BUDGET = 50331648_u64
+
   @@asked : Bool = false
 
   def self.asked : Bool
@@ -44,10 +49,18 @@ pub def adapt_collector_growth : Nil
   {% end %}
 end
 
+# The budget of the first collection (CollectorGrowth::FIRST_BUDGET), when the environment names no growth.
+def first_collection_budget : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    IyiStat.set(IyiStat::BUDGET, CollectorGrowth::FIRST_BUDGET)
+  {% end %}
+end
+
 # Sets the growth IYI_GC_GROWTH names and answers nil, or answers the refusal for a value that is not a whole
 # percentage from 1 to 100000. Unset and empty leave the default.
 pub def set_collector_growth : String?
   text = Program.env("IYI_GC_GROWTH")
+  first_collection_budget if text.nil? || text.empty?
   return nil unless text
   return nil if text.empty?
   percent = 0_u64

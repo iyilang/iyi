@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, Union, Yield}
+import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter}
@@ -121,6 +121,65 @@ pub class YieldFinder < Visitor
 
   def visit(node : Def) : Bool
     false
+  end
+end
+
+# Whether a def's text can name a free variable: a path of that one name anywhere in its parameters, return type or
+# body, or any macro (whose expansion may). A free variable nothing names is never looked up, so hosted never reports
+# it unbound (`def f(p : Int32) forall T`).
+class FreeNameFinder < Visitor
+  getter found : Bool
+
+  def initialize(@name : String)
+    @found = false
+  end
+
+  def visit(node : Path) : Bool
+    names = node.names
+    @found = true if names.size == 1 && names[0] == @name
+    true
+  end
+
+  def visit(node : MacroExpression) : Bool
+    @found = true
+    false
+  end
+
+  def visit(node : MacroIf) : Bool
+    @found = true
+    false
+  end
+
+  def visit(node : MacroFor) : Bool
+    @found = true
+    false
+  end
+
+  def visit(node : MacroLiteral) : Bool
+    @found = true
+    false
+  end
+
+  def self.mentioned_in?(definition : Def, name : String) : Bool
+    finder = FreeNameFinder.new(name)
+    definition.args.each do |arg|
+      if restriction = arg.restriction
+        restriction.accept(finder)
+      end
+      if default = arg.default_value
+        default.accept(finder)
+      end
+    end
+    if output = definition.return_type
+      output.accept(finder)
+    end
+    if block_arg = definition.block_arg
+      if restriction = block_arg.restriction
+        restriction.accept(finder)
+      end
+    end
+    definition.body.accept(finder)
+    finder.found
   end
 end
 
@@ -831,6 +890,7 @@ pub class CallMatch
             end
             deferred = true unless named
           end
+          deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])
           return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred
         end
         j += 1

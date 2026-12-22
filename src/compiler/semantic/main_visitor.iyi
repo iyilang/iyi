@@ -5589,7 +5589,15 @@ pub class MainVisitor < TypeNodeHost
     # leaves unbound) keeps none: hosted binds nothing to it there, and a later read of it is no error.
     then_untyped.each do |name, reason|
       next if keys.includes?(name)
-      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+      if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)
+        # Assigned a value with no type in one branch only, the other path never assigning it (hosted merge_if_var 2545-2551): the
+        # variable is bound to Nil there, nil if read, and the untyped assignment adds nothing.
+        merged_vars[name] = @program.nil_type
+        merge_nil_if_read(name)
+        note_rebind(name)
+      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        merged_untyped[name] = reason
+      end
     end
     if then_unreachable && !else_unreachable
       else_untyped.each do |name, reason|
@@ -5623,6 +5631,13 @@ pub class MainVisitor < TypeNodeHost
     end
     if node.is_a?(Not)
       return 0 - cleanup_truth(node.as(Not).exp)
+    elsif !then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|
+        next if keys.includes?(name) || then_untyped.has_key?(name)
+        merged_vars[name] = @program.nil_type
+        merge_nil_if_read(name)
+        note_rebind(name)
+      end
     end
     if node.is_a?(If)
       an_if = node.as(If)

@@ -98,35 +98,41 @@ untyped_call_arguments_safe() {
     return $?
   fi
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/untyped_call_tool$EXE"; then return 2; fi
-  body_table_probe "$WORK/untyped_call_tool$EXE" "$REPO_NATIVE/bench/fixtures/sem_bodies_untyped_call_argument.iyi" untyped_call || return 2
-  if [ -e "$WORK/untyped_call" ] || ! grep -Eq '^iyi-compile-native: lower: body typing recorded [1-9][0-9]* refusal\(s\); whole-program lowering is unavailable$' "$WORK/untyped_call.err"; then
-    echo "INVALID PROOF: untyped-call probe did not refuse whole-program lowering" >&9
-    cat "$WORK/untyped_call.log" "$WORK/untyped_call.err" >&9
-    return 2
-  fi
+  local rc=0 fixture="$REPO_NATIVE/bench/fixtures/sem_bodies_untyped_call_argument.iyi" target=() runs=1
+  case "$HOST_ID" in
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    darwin-arm64) ;;
+    *) runs=0 ;;
+  esac
+  rm -f "$WORK/untyped_call_port$EXE"
+  "$WORK/untyped_call_tool$EXE" "$fixture" -o "$WORK_NATIVE/untyped_call_port$EXE" --pipeline typed --prelude --probe-phase ${target[@]+"${target[@]}"} > "$WORK/untyped_call.log" 2> "$WORK/untyped_call.err" || rc=$?
   if grep -q 'BUG:' "$WORK/untyped_call.log" "$WORK/untyped_call.err"; then
     echo "INVALID PROOF: untyped-call probe reported a compiler BUG" >&9
     return 2
   fi
-  [ -f "$WORK/untyped_call.refusals" ] || { echo "INVALID PROOF: no untyped-call refusal table" >&9; return 2; }
-  grep -Fq '[phase] bodies: pass' "$WORK/untyped_call.log" || return 1
-  grep -Eq '^table: sem_bodies_untyped_call_argument refusal 4 owner=.* reason=an argument was not typed: fresh ' "$WORK/untyped_call.log" || return 1
-  awk -F '\t' '
-    $1 == "lowering" && $2 == "CensusDerived#compute" && $4 ~ /^(body typing|depends on )/ { derived = 1 }
-    $1 == "lowering" && $2 == "CensusLeaf#compute" && $4 ~ /^(body typing|depends on )/ { leaf = 1 }
-    END { exit !(derived && leaf) }
-  ' "$WORK/untyped_call.refusals"
+  if [ "$rc" -ne 0 ] || [ ! -f "$WORK/untyped_call_port$EXE" ] || ! grep -Fq '[phase] bodies: pass' "$WORK/untyped_call.log"; then
+    echo "decisive: the port refused the fixture hosted types: $(grep -m1 '^iyi-compile-native' "$WORK/untyped_call.err")"
+    return 1
+  fi
+  if [ "$runs" = 1 ]; then
+    "$WORK/untyped_call_port$EXE" > "$WORK/untyped_call.port.out" 2>&1 || { echo "decisive: the port's build of the fixture failed to run"; return 1; }
+    [ ! -s "$WORK/untyped_call.port.out" ] || { echo "decisive: the port's build prints $(head -c 100 "$WORK/untyped_call.port.out"), hosted's prints nothing"; return 1; }
+  fi
+  return 0
 }
 if ! untyped_call_arguments_safe; then
-  echo "  UNTYPED CALL: positional and named arguments must be refused without a bodies panic"
+  echo "  UNTYPED CALL: a local assigned only in an emptied branch must be Nil after it, as hosted types it"
   status=1
 fi
-body_prove prove_mutation "an untyped positional argument stops before call matching" "$MAIN_VISITOR" \
-  'return untyped(node, "an argument was not typed: #{arg}") if child_type(arg).nil?' \
-  'set_type(arg, @program.nil_type) if child_type(arg).nil?' -- untyped_call_arguments_safe || status=1
-body_prove prove_mutation "an untyped named argument stops before call matching" "$MAIN_VISITOR" \
-  'return untyped(node, "an argument was not typed: #{arg.value}") if child_type(arg.value).nil?' \
-  'set_type(arg.value, @program.nil_type) if child_type(arg.value).nil?' -- untyped_call_arguments_safe || status=1
+body_prove prove_mutation "a local assigned an untyped value in one branch only is Nil after the if" "$MAIN_VISITOR" \
+  '      if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)' \
+  '      if false && !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)' -- untyped_call_arguments_safe || status=1
+body_prove prove_mutation "a local assigned an untyped value in the else branch only is Nil after the if" "$MAIN_VISITOR" \
+  '    elsif !then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|' \
+  '    elsif false && !then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|' -- untyped_call_arguments_safe || status=1
 generic_alias_restriction_safe() {
   if ! "$IYI" build -o "$WORK_NATIVE/alias_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/alias_build.log" 2>&1; then
     body_build_failed "$WORK/alias_build.log"

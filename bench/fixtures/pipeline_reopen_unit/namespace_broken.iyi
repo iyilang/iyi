@@ -1,0 +1,11 @@
+# ... and in the ancestors of each namespace around it: Slot is Base's, found from Inner through Outer.
+import app/base::{Base}
+
+class Outer < Base
+  class Inner
+    class Slot::In
+    end
+  end
+end
+
+puts 1

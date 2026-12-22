@@ -1,0 +1,17 @@
+# The lines after a `#<loc:...>` pragma (bench/selfhost_default_values_exercise.sh, "file names"): the pragma's line for
+# the text after it, the next line for each line break, and the place saved by a push back after a pop.
+macro text_lines
+  {{ "#<loc:\"magic_names/virtual/c.iyi\",100,1>\nat\n\nat\n#<loc:push>\n#<loc:\"magic_names/virtual/d.iyi\",20,5>\nat\n#<loc:pop>\nat".id }}
+end
+
+def at(line = __LINE__) : Nil
+  puts line
+end
+
+at
+text_lines
+at
+#<loc:"magic_names/virtual/e.iyi",300,1>
+at
+#<loc:"magic_names/virtual/f.iyi",0,9>
+at

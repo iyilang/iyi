@@ -1,0 +1,12 @@
+# The same block, yielded by the callee: its cast is its writer's code, in a branch the cleanup never walks.
+def foo(&block : Int32 -> Int32)
+  yield 1
+end
+
+if false
+  foo do |a|
+    a.as(String)
+    3
+  end
+end
+puts 1

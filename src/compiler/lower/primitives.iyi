@@ -1482,7 +1482,7 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   to_name = build_string_constant(low, cast_type_name(target), "str")
   location : Value = low.builder.const_null(low.module.types.ptr(0))
   if loc = node.location
-    location = build_string_constant(low, host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?), "str")
+    location = build_string_constant(low, host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?, loc.pragma_file), "str")
   end
   raise_fn = fn.as(Function)
   call_raise(low, raise_fn, [from_name, to_name, location] of Value)

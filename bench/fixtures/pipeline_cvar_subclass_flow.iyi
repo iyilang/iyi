@@ -1,0 +1,65 @@
+# A class variable of a superclass assigned in a subclass's body where hosted does not read the statement as an
+# initializer (inside an `if`, `unless`, `case`, a ternary, `&&`, `||`, a block, a proc, a def, a nested class) builds and
+# runs. Hosted refuses the statement itself, in a `begin`, a macro `if`, or as an argument of a call (the broken copies).
+class P
+  @@n = 0
+
+  def self.n
+    @@n
+  end
+end
+
+class A < P
+  if true
+    @@n += 1
+  end
+end
+
+class B < P
+  unless false
+    @@n += 1
+  end
+end
+
+class C < P
+  case 1
+  when 1
+    @@n += 1
+  end
+end
+
+class D < P
+  true ? (@@n += 1) : 0
+end
+
+class E < P
+  true && (@@n += 1)
+end
+
+class F < P
+  false || (@@n += 1)
+end
+
+class G < P
+  1.times do
+    @@n += 1
+  end
+end
+
+class H < P
+  f = -> { @@n += 1 }
+end
+
+class I < P
+  def self.inc
+    @@n += 1
+  end
+end
+
+class J < P
+  class Inner
+    @@n = 5
+  end
+end
+
+puts P.n

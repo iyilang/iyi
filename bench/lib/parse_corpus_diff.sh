@@ -47,6 +47,14 @@ except OSError as error:
 sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
 PY
 }
+# An uncaught raise ends a macOS executable with its message, its `at` line and one line per stack frame:
+# `<n>  <executable>  0x<address> <symbol> + <offset>`. The executable's name, the addresses and the offsets belong
+# to the build and the frame count to its inlining, so two builds of one parser never write the same frames (the
+# message and the `at` line, which carry what the parser said, are compared as written). Linux writes no frames.
+without_frames() {
+  grep -v -E '^[0-9]+ +[^ ]+ +0x[0-9a-fA-F]+ ' "$1"
+  return 0
+}
 compare() {
   local label="$1" hs cs
   shift
@@ -54,14 +62,16 @@ compare() {
   hs=$?
   run_timed "$candidate_native" "$@" >"$work/candidate.out" 2>"$work/candidate.err"
   cs=$?
-  if [ "$hs" -ne 142 ] && [ "$cs" -ne 142 ] && [ "$hs" -eq "$cs" ] && cmp -s "$work/hosted.out" "$work/candidate.out" && cmp -s "$work/hosted.err" "$work/candidate.err"; then
+  without_frames "$work/hosted.err" >"$work/hosted.msg"
+  without_frames "$work/candidate.err" >"$work/candidate.msg"
+  if [ "$hs" -ne 142 ] && [ "$cs" -ne 142 ] && [ "$hs" -eq "$cs" ] && cmp -s "$work/hosted.out" "$work/candidate.out" && cmp -s "$work/hosted.msg" "$work/candidate.msg"; then
     printf 'agree %s\n' "$label"
     agree=$((agree + 1))
   else
     printf 'differ %s (status %s/%s; stdout ' "$label" "$hs" "$cs"
     if cmp -s "$work/hosted.out" "$work/candidate.out"; then printf 'equal'; else printf 'different'; fi
     printf '; stderr '
-    if cmp -s "$work/hosted.err" "$work/candidate.err"; then printf 'equal'; else printf 'different'; fi
+    if cmp -s "$work/hosted.msg" "$work/candidate.msg"; then printf 'equal'; else printf 'different'; fi
     printf ')\n'
     differ=$((differ + 1))
     if [ -n "${PARSE_CORPUS_DIFF_DIR:-}" ]; then

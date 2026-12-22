@@ -1,0 +1,16 @@
+# A parameter with no written type is guessed from its default value, and a call is no guess: hosted refuses the
+# variable it is assigned to, `can't infer the type of instance variable '@v'`.
+def default_one
+  1
+end
+
+class Svc
+  def initialize(a = default_one)
+    @v = a
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  Svc.new(1)
+  0
+end

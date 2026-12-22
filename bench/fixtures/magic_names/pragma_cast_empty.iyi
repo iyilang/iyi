@@ -1,0 +1,5 @@
+# A pragma that names no file: a failed cast's place has an empty file, `:11:6`, as hosted writes it
+# (bench/selfhost_default_values_exercise.sh, "file names").
+#<loc:"",9,1>
+value = 1.as(Int32 | String)
+puts value.as(String)

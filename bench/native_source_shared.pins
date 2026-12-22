@@ -2,21 +2,51 @@
 # given here (checkout written as <repo>): an iyi-compile-native: line, or the hosted compiler's own refusal line, which
 # the port prints for a refusal made before its phases. A shared refusal not named here, or refused with another line,
 # fails bench/native_source_exercise.sh; a name the run no longer finds is printed as a ratchet. The same on every host.
-# Measured on linux-x86_64 at 017ea86a5.
+# Measured on linux-x86_64 at 017ea86a5; thirty rows for fixtures new in train17 at 5c817ad24.
 cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
+compile_class_method_ivar_read_refused iyi-compile-native: bodies: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
+compile_class_method_ivar_refused iyi-compile-native: declarations: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
+compile_cvar_nested_value_refused iyi-compile-native: bodies: class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer
+compile_cvar_opassign_refused iyi-compile-native: bodies: can't infer the type of class variable '@@y' of K
+compile_cvar_typed_value_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of K
 compile_cwd_spelling Error: can't find module 'compile_cwd_mod'. A module's path is its file's path, so this one is `compile_cwd_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_dynamic_class iyi-compile-native: declarations: can't declare class dynamically
+compile_dynamic_const iyi-compile-native: declarations: can't declare constant dynamically
+compile_dynamic_cvar iyi-compile-native: bodies: class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer
+compile_dynamic_def iyi-compile-native: declarations: can't declare def dynamically
+compile_dynamic_include iyi-compile-native: declarations: can't include dynamically
+compile_dynamic_ivar iyi-compile-native: declarations: can't use instance variables at the top level
+compile_dynamic_macro iyi-compile-native: declarations: can't declare def dynamically
+compile_enum_alias_named_refused iyi-compile-native: declarations: enum base type must be an integer type
+compile_enum_alias_refused iyi-compile-native: declarations: enum base type must be an integer type
 compile_enum_base iyi-compile-native: declarations: enum Color's base type is UInt8, not Int32
 compile_enum_reopen iyi-compile-native: declarations: can't reopen enum and add more constants to it
 compile_enum_reopen_macro iyi-compile-native: declarations: can't reopen enum and add more constants to it
 compile_generic_guess_refused iyi-compile-native: bodies: can't infer the type of instance variable '@value' of GuessIncluder
 compile_implicit_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
+compile_ivar_array_of_object_refused iyi-compile-native: declarations: can't use Object as the type of instance variable '@v' of K, use a more specific type
+compile_ivar_block_param_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_ivar_block_value_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_ivar_cast_object_refused iyi-compile-native: declarations: can't use Object as the type of instance variable '@v' of K, use a more specific type
+compile_ivar_cast_union_refused iyi-compile-native: declarations: can't use Object in unions yet, use a more specific type
+compile_ivar_constant_call_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of K
+compile_ivar_default_param_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_ivar_multi_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_ivar_nil_default_refused iyi-compile-native: declarations: instance variable @a of K was inferred to be Nil, but Nil alone provides no information
+compile_ivar_proc_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_ivar_tuple_index_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of K
+compile_ivar_tuple_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_ivar_untyped_param_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
 compile_ivar_untyped_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
 compile_missing_import Error: can't find module 'nonexistent/missing_mod'. A module's path is its file's path, so this one is `nonexistent/missing_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
 compile_raise_norescue iyi-compile-native: bodies: undefined method 'raise' for top-level
-compile_require_again_class_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_again/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_again_class_refused.iyi requires "./compile_require_again/r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)
-compile_require_again_module_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_again/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_again_module_refused.iyi requires "./compile_require_again/r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)
+compile_require_again_class_refused iyi-compile-native: declarations: can't require inside type declarations
+compile_require_again_module_refused iyi-compile-native: declarations: can't require inside type declarations
 compile_rescue_refused Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
+compile_restriction_conditional_refused iyi-compile-native: bodies: instance variable '@a' of K must be Float64, not Int32
 compile_search Error: can't find module 'compile_shadow'. A module's path is its file's path, so this one is `compile_shadow.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_toplevel_def_cvar_refused iyi-compile-native: declarations: can't use class variables at the top level
+compile_toplevel_receiver_def_ivar_refused iyi-compile-native: declarations: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_undefined_type Error: undefined constant UndefinedTypeInGeneric

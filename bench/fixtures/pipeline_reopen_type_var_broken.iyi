@@ -1,0 +1,13 @@
+# A generic's type variable ends the search through the namespaces, and the program is asked next: `Array` here is the
+# variable of Gen, so the Array of Ns is not the one named, and the prelude's is.
+module Ns
+  class Array
+  end
+
+  class Gen(Array)
+    class Array::Deep
+    end
+  end
+end
+
+puts 1

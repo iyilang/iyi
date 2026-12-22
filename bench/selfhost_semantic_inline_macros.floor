@@ -137,8 +137,8 @@ src/compiler/macros/ast.iyi 43
 src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
 # t17 batch: t16-batch 149; t17-macro-gaps +4 = 153; t17-file-names deleted the pragma text reader = -8: 145; t18-silent +1 = 146 (larger row of the merge; RAISE re-measures)
-# t19-prv-macro: begin_walk and end_walk deleted = -2: 144
-src/compiler/macros/interpreter.iyi 144
+# t19-prv-macro: begin_walk and end_walk deleted = -2: 144; t19-prv-macro2 +3 (checked_no_args?, range_to_a_call, range_values) = 147
+src/compiler/macros/interpreter.iyi 147
 src/compiler/macros/interpreter.iyi@windows 147
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 54 declarations and every one agrees; this row was 58 while the file held more

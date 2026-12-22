@@ -2181,7 +2181,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
-  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested; do
+  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested pipeline_closure_capture_sibling; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
     else

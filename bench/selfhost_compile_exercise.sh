@@ -663,6 +663,10 @@ enum_import_port() {
 proc_alias_port() {
   prelude_port proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi
 }
+# A block's output binds a free variable written beside a nil (`R?`) from a union the block answers.
+free_block_output_port() {
+  prelude_port free_block_output "$REPO/bench/fixtures/compile_free_block_output" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
@@ -735,6 +739,15 @@ if prelude_shipped proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi
   echo "  compile_proc_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_alias.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: an alias in a proc literal's types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_block_output "$REPO/bench/fixtures/compile_free_block_output" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_block_output.txt")" = "$(printf 'Int32\nBool\nNil\nInt32\nBool\nArray(Int32)\nInt32\nInt32\nBool\nInt32\nBool\nInt32\nBool\nNil')" ] \
+   && free_block_output_port; then
+  echo "  compile_free_block_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_block_output.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a block output binding a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2493,6 +2506,17 @@ mutate_compiler_source "a proc literal's return type is the alias written" \
   '      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))' \
   '      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))' \
   -- check_port_fn proc_alias_port
+# A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
+mutate_compiler_source "a yielded block's output binds without the type system" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program))' \
+  '    unless FreeBindings.bind(output, block_type, free, output_bound)' \
+  -- check_port_fn free_block_output_port
+mutate_compiler_source "a captured block's output binds without the type system" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))' \
+  '                      if FreeBindings.bind(output, bt, free_names, bound)' \
+  -- check_port_fn free_block_output_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

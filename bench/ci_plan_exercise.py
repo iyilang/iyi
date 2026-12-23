@@ -85,7 +85,7 @@ check("a dispatch with no only_jobs runs the full set, as before", reason.starts
       f"{reason}: {len(jobs)} jobs")
 reason, jobs = dispatched("selfhost-windows")
 check("a dispatch of only_jobs runs those jobs and what they need, and says it is partial",
-      reason.startswith("PARTIAL dispatch: only selfhost-windows") and jobs == {"selfhost-windows", "selfhost-ir-oracle", "build"},
+      reason.startswith("PARTIAL dispatch: only selfhost-windows") and jobs == {"selfhost-windows", "selfhost-ir-oracle", "build", "selfhost-build-windows"},
       f"{reason}: {sorted(jobs)}")
 reason, jobs = dispatched("no-such-job")
 check("an only_jobs name the workflow does not plan is refused", reason.startswith("exit 1") and not jobs, reason)
@@ -221,8 +221,8 @@ reason, jobs = planned("bench/" + "std_base32" + "_exercise.iyi")
 std_exercise_before = {
     "build", "darwin", "darwin-build", "darwin-std", "darwin-std-siblings",
     "docs", "iyi", "samples", "samples-surfaces", "selfhost", "selfhost-darwin",
-    "selfhost-ir-oracle", "selfhost-windows", "stale-callpath", "stale-darwin",
-    "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
+    "selfhost-ir-oracle", "selfhost-windows", "selfhost-build-linux", "selfhost-build-windows",
+    "stale-callpath", "stale-darwin", "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
     "stale-rg3", "stale-windows", "stale-windows-fresh", "stale-windows-gates",
     "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
     "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
@@ -574,7 +574,7 @@ check("V3: V2 detects a hosted compiler recipe reading the port",
       changed_recipe != make_text and "src/compiler/probe.iyi" in "\n".join(recipe_violations))
 
 check("the Windows shards wait for the oracle, not the Linux shards",
-      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle"],
+      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle", "selfhost-build-windows"],
       str(actual_jobs["selfhost-windows"]["needs"]))
 for selected in ("selfhost", "selfhost-windows", "selfhost-linux-arm64"):
     closed = planner.close_over_needs(actual_jobs, {selected})

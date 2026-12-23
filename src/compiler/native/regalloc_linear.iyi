@@ -278,6 +278,69 @@ pub def rewrite_spills(fn : MFunction) : Nil
     rewrite_block(fn, block)
   end
   drop_dead_spill_stores(fn)
+  drop_overwritten_spill_stores(fn)
+end
+
+# A store to a spill slot that the same block stores to again before anything reads it, and with no way out of the block
+# between the two, is never seen: a copy into a spilled value and the two-address instruction that updates it write the
+# slot twice in a row. A call does not read a spill slot (the slots are the allocator's own), unless it can unwind into
+# a handler of this function.
+pub def drop_overwritten_spill_stores(fn : MFunction) : Nil
+  top = -1
+  fn.vreg_slot.each do |slot|
+    top = slot if slot > top
+  end
+  return nil if top < 0
+  spill = bool_row(top + 1)
+  fn.vreg_home.each_with_index do |home, v|
+    spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
+  end
+  pending = int_row(top + 1, -1)
+  touched = [] of Int32
+  fn.blocks.each do |block|
+    insts = block.insts
+    gone = nil.as(Array(Bool)?)
+    k = 0
+    while k < insts.size
+      inst = insts[k]
+      if is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot
+        slot = inst.uses[0].reg
+        pending[slot] = -1 if slot >= 0 && slot <= top
+      elsif is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot
+        slot = inst.uses[1].reg
+        if slot >= 0 && slot <= top && spill[slot]
+          if pending[slot] >= 0
+            rows = gone
+            if rows.nil?
+              rows = Array(Bool).new(insts.size, false)
+              gone = rows
+            end
+            rows[pending[slot]] = true
+          else
+            touched << slot
+          end
+          pending[slot] = k
+        end
+      elsif block_branch?(fn.isa, inst) || table_branch?(fn.isa, inst) || leaves_block?(fn.isa, inst) || inst.terminator || !inst.asm.nil? || (inst.call && !block.eh_succs.empty?)
+        touched.each { |s| pending[s] = -1 }
+        touched.clear
+      end
+      k = k + 1
+    end
+    touched.each { |s| pending[s] = -1 }
+    touched.clear
+    rows = gone
+    unless rows.nil?
+      kept = Array(MInst).new(insts.size)
+      k = 0
+      while k < insts.size
+        kept << insts[k] unless rows[k]
+        k = k + 1
+      end
+      block.insts = kept
+    end
+  end
+  nil
 end
 
 # Spill slots are private to the allocator. A store to one is unnecessary when no reload reads the slot.
@@ -372,6 +435,23 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
         gprs.each { |r| cache[r] = -1 if cache[r] == d.reg } # fixed-store-invalidates-reload
         acc << slot_access(fn.isa, false, s.reg, fn.vreg_slot[d.reg], false)
         next
+      end
+    end
+    # A copy between a spilled value and one in a register moves it between the slot and the register itself, with no
+    # scratch register in between.
+    if is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.defs.size == 1 && inst.uses.size == 1
+      d = inst.defs[0]
+      s = inst.uses[0]
+      if d.kind == OperandKind::Virtual && s.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == RegClass::Gpr && fn.vreg_classes[s.reg] == RegClass::Gpr
+        if fn.vreg_home[d.reg] >= 0 && spilled_gpr?(fn, s.reg) # spill-copy-load
+          acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg])
+          next
+        end
+        if fn.vreg_home[s.reg] >= 0 && spilled_gpr?(fn, d.reg) && !fn.vreg_rematerializable[d.reg] # spill-copy-store
+          gprs.each { |r| cache[r] = -1 if cache[r] == d.reg }
+          acc << slot_access(fn.isa, false, fn.vreg_home[s.reg], fn.vreg_slot[d.reg], false)
+          next
+        end
       end
     end
     inst.uses.each_with_index do |op, k|
@@ -1758,7 +1838,8 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
       s = inst.uses[0].reg
       next if d == s
       next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too
-      next unless fn.vreg_pointer[d] == fn.vreg_pointer[s]
+      # The pointer flag only matters to a floating-point register (the collector's constraint), not to a general one.
+      next unless fn.vreg_classes[d] == RegClass::Gpr || fn.vreg_pointer[d] == fn.vreg_pointer[s]
       next if fn.vreg_rematerializable[d] || fn.vreg_rematerializable[s]
       next unless first[d] < 0 || first[d] == s
       if first[d] < 0
@@ -1797,19 +1878,6 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
     live = scan.live_out[b].dup
-    # A pair live together at the block's end: each register in it meets the candidates it is in. This looks at the
-    # live registers, not at every candidate of the function for every block.
-    w = 0
-    while w < words
-      word = live[w]
-      bit = 0
-      while word != 0_u64
-        coalesce_set_conflicts(w * 64 + bit, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict) if (word & 1_u64) != 0_u64
-        word = word.unsafe_shr(1_u64)
-        bit = bit + 1
-      end
-      w = w + 1
-    end
     i = insts.size - 1
     unwind = scan.unwind_live(b)
     while i >= 0
@@ -1836,10 +1904,14 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
           coalesce_set_conflicts(op.reg, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
         end
       end
+      # Two registers interfere where one is written while the other is live: the same value in both is no
+      # interference, so the copy itself, which leaves its source live, is not one, nor are the two live together.
+      copy = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1 && inst.uses[0].kind == OperandKind::Virtual
       inst.defs.each do |op|
         next unless op.kind == OperandKind::Virtual
         d_k = dst_cand[op.reg]
-        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])
+        own = copy && d_k >= 0 && inst.uses[0].reg == cand_src[d_k] # coalesce-own-copy
+        conflict[d_k] = true if d_k >= 0 && !own && bit?(live, cand_src[d_k])
         s_k = src_head[op.reg]
         while s_k >= 0
           conflict[s_k] = true if bit?(live, cand_dst[s_k])
@@ -1850,9 +1922,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
         bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
       end
       inst.uses.each do |op|
-        next unless op.kind == OperandKind::Virtual
-        bit_set(live, op.reg)
-        coalesce_set_conflicts(op.reg, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
+        bit_set(live, op.reg) if op.kind == OperandKind::Virtual
       end
       i = i - 1
     end
@@ -1869,6 +1939,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
       taken[d] = true
       taken[s] = true
       rename[s] = d
+      fn.vreg_pointer[d] = fn.vreg_pointer[d] || fn.vreg_pointer[s]
       merged = merged + 1
     end
     k = k + 1

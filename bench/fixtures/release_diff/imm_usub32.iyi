@@ -1,0 +1,16 @@
+# A checked subtract of a variable and a constant at the edge of UInt32: the values that do not overflow print, and the one that
+# does panics the same way as hosted's, after the same output. The constant is the instruction's immediate.
+import std/int
+@[NoInline]
+def id(x : UInt32) : UInt32
+  x
+end
+
+def ok(x : UInt32) : UInt32
+  (x - 1_u32) &+ (x - 0_u32)
+end
+
+[1_u32, 2_u32, 4294967295_u32, 100_u32].each do |v|
+  puts ok(id(v))
+end
+puts(id(0_u32) - 1_u32)

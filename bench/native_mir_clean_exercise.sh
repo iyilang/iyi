@@ -209,6 +209,77 @@ def branch_cases(enabled : Bool) : Nil
   require_contract(first.insts.size == (enabled ? 1 : 2), "inversion branch count")
   require_contract(cond.target == (enabled ? 2 : 1), "inversion target")
   require_contract(cond.cond == (enabled ? cond_eq : cond_ne), "inversion condition")
+
+  # A conditional branch over a block that is only a jump, to the block after that one: the opposite condition goes to the
+  # jump's destination and the jump block is left empty, so the code falls through it.
+  fn = MFunction.new("skip")
+  blocks = [] of MBlock
+  k = 0
+  while k < 4
+    blocks << MBlock.new(k, "b#{k}")
+    k = k + 1
+  end
+  blocks.each { |blk| fn.blocks << blk }
+  cond = ins(MOp::Bcond)
+  cond.cond = cond_ne
+  cond.target = 2
+  blocks[0].insts << cond
+  jump = ins(MOp::B)
+  jump.target = 3
+  blocks[1].insts << jump
+  blocks[2].insts << ins(MOp::Mov)
+  blocks[3].insts << ins(MOp::Mov)
+  removed = elide_fallthrough(fn)
+  require_contract(removed == (enabled ? 1 : 0), "skip count")
+  require_contract(cond.target == (enabled ? 3 : 2), "skip target")
+  require_contract(cond.cond == (enabled ? cond_eq : cond_ne), "skip condition")
+  require_contract(blocks[1].insts.size == (enabled ? 0 : 1), "skip jump block")
+
+  # Another branch names the jump block: it stays a jump.
+  fn = MFunction.new("skip_named")
+  blocks = [] of MBlock
+  k = 0
+  while k < 4
+    blocks << MBlock.new(k, "b#{k}")
+    k = k + 1
+  end
+  blocks.each { |blk| fn.blocks << blk }
+  cond = ins(MOp::Bcond)
+  cond.cond = cond_ne
+  cond.target = 2
+  blocks[0].insts << cond
+  jump = ins(MOp::B)
+  jump.target = 3
+  blocks[1].insts << jump
+  blocks[2].insts << ins(MOp::Mov)
+  back = ins(MOp::B)
+  back.target = 1
+  blocks[3].insts << back
+  removed = elide_fallthrough(fn)
+  require_contract(removed == 0, "skip_named count")
+  require_contract(cond.target == 2 && cond.cond == cond_ne && blocks[1].insts.size == 1, "skip_named changed")
+
+  # The branch does not go to the block after the jump block: it is left alone.
+  fn = MFunction.new("skip_far")
+  blocks = [] of MBlock
+  k = 0
+  while k < 4
+    blocks << MBlock.new(k, "b#{k}")
+    k = k + 1
+  end
+  blocks.each { |blk| fn.blocks << blk }
+  cond = ins(MOp::Bcond)
+  cond.cond = cond_ne
+  cond.target = 3
+  blocks[0].insts << cond
+  jump = ins(MOp::B)
+  jump.target = 3
+  blocks[1].insts << jump
+  blocks[2].insts << ins(MOp::Mov)
+  blocks[3].insts << ins(MOp::Mov)
+  removed = elide_fallthrough(fn)
+  require_contract(removed == 0, "skip_far count")
+  require_contract(cond.target == 3 && cond.cond == cond_ne && blocks[1].insts.size == 1, "skip_far changed")
 end
 
 enabled = ENV["IYI_NATIVE_MIR_CLEAN"]? != "0"
@@ -728,6 +799,18 @@ check_mutant() {
     fi
     return "$result"
   fi
+  if [ "$kind" = contract ]; then
+    if ! ./bin/iyi build -o "$(native_path "$WORK/mutant-contract$EXE")" "$(native_path "$WORK/mir_contract.iyi")" >"$WORK/mutant-contract.build.log" 2>&1; then
+      cat "$WORK/mutant-contract.build.log"
+      mutation_invalid "mutant contract program did not build"
+      return 2
+    fi
+    if IYI_NATIVE_MIR_CLEAN=1 "$WORK/mutant-contract$EXE" >"$WORK/mutant-contract.log" 2>&1; then
+      return 0
+    fi
+    grep -Fq 'MIR contract' "$WORK/mutant-contract.log" || { cat "$WORK/mutant-contract.log"; mutation_invalid "the mutant contract program failed for another reason"; return 2; }
+    return 1
+  fi
   if ! build_driver "$mutant"; then
     cat "$WORK/build.$(basename "$mutant").log"
     mutation_invalid "mutant driver did not build"
@@ -838,6 +921,33 @@ prove_clean_mutation "kind: Tbz and Tbnz inversions keep their opcode" \
       return true
     elsif inst.opcode == MOp::Tbnz.value.to_i32
       inst.opcode = inst.opcode' shape
+prove_clean_mutation "skip: a conditional is retargeted past a jump block another branch names" \
+  src/compiler/native/mir_clean.iyi \
+  ' && !named[b + 1] && over.funclet' \
+  ' && over.funclet' contract
+prove_clean_mutation "skip: a conditional is retargeted whatever block it names" \
+  src/compiler/native/mir_clean.iyi \
+  'tail.target == block.index + 2 # skip-jump-block' \
+  'tail.target >= block.index + 2 # skip-jump-block' contract
+prove_clean_mutation "skip: the jump block keeps its jump" \
+  src/compiler/native/mir_clean.iyi \
+  '          over.insts.pop
+          removed = removed + 1
+        end
+      end
+    end
+    b = b + 1
+  end
+  removed
+end' \
+  '          removed = removed + 1
+        end
+      end
+    end
+    b = b + 1
+  end
+  removed
+end' contract
 prove_clean_mutation "branch: drop an unconditional branch regardless of its target" \
   src/compiler/native/mir_clean.iyi \
   '        if tail.target == block.index + 1 # fallthrough-branch' \

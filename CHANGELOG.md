@@ -2503,6 +2503,18 @@
 
 ### Fixed
 
+- **Windows: a thread whose registers cannot be read for a moment no longer
+  ends the program in a memory fault (#397).** `GetThreadContext` can refuse
+  a live, suspended thread (`ERROR_GEN_FAILURE`) and answer when asked
+  again. The stop took the refusal for a stack pointer of 0, so the
+  collector scanned up from address 0 and died reading past the shared page
+  at `0x7FFE0000`. It asks again now, and a thread whose registers never
+  come, or one that has ended, ends the program with "a stopped thread's
+  registers could not be read". Reported with the cause and the retry by
+  @deAYS, whose program that draws with Direct2D crashed in 2 of 400 runs
+  and in 0 of 1,000 with it. `bench/windows_exercise.sh` refuses each stop
+  103 times, and its copy that answers 0 again dies.
+
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
   the CHANGELOG has said since 0.15.1 that a consumer's `import` reads that
@@ -32592,7 +32604,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,419-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

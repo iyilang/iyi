@@ -810,6 +810,10 @@ free_nil_default_port() {
 virtual_self_single_port() {
   prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
 }
+# A def declared to answer an error type has it as a virtual type.
+error_contract_virtual_port() {
+  prelude_port error_contract_virtual "$REPO/bench/fixtures/compile_error_contract_virtual" main.iyi
+}
 
 # compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
 # the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
@@ -1250,6 +1254,15 @@ if prelude_shipped virtual_self_single "$REPO/bench/fixtures/compile_virtual_sel
   echo "  compile_virtual_self_single: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_self_single.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a receiverless call on a virtual self one subclass answers diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped error_contract_virtual "$REPO/bench/fixtures/compile_error_contract_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_error_contract_virtual.txt")" = "$(printf 'Sub\nUnable')" ] \
+   && error_contract_virtual_port; then
+  echo "  compile_error_contract_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_error_contract_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a def declared to answer an error type diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3590,6 +3603,13 @@ mutate_compiler_source "a def several subclasses share has their class, virtual,
   '        if false && arm_receiver.is_a?(VirtualType)
           # The def several' \
   -- check_port_fn virtual_self_single_port
+mutate_compiler_source "a def declared to answer an error type has it virtual" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return virtual_contract(contract) if error_contract?(contract)
+' \
+  '    return contract if error_contract?(contract)
+' \
+  -- check_port_fn error_contract_virtual_port
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \

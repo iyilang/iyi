@@ -11605,8 +11605,20 @@ pub class MainVisitor < TypeNodeHost
   def retained_return(body : Type, contract : Type) : Type
     resolved = @program.remove_alias(body)
     return body if resolved == contract
-    return contract if contract.nil_type? || error_contract?(contract) || proc_contract?(resolved, contract)
+    return contract if contract.nil_type? || proc_contract?(resolved, contract)
+    # Hosted Def#map_type (bindings.cr 375-381): a def declared to answer an error type has that type, virtual, whatever its body
+    # answers, so that a source build and an artifact build type, check and mangle a call alike.
+    return virtual_contract(contract) if error_contract?(contract)
     body
+  end
+
+  def virtual_contract(contract : Type) : Type
+    if contract.is_a?(UnionType)
+      members = [] of Type
+      contract.as(UnionType).union_types.each { |member| members << TypeQueries.virtual_type(member) }
+      return @program.type_merge(members)
+    end
+    TypeQueries.virtual_type(contract)
   end
 
   # The type of a body, block or call with the values its jumps carry merged in (hosted: `return`

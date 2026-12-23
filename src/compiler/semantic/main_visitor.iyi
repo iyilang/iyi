@@ -675,6 +675,8 @@ pub class DeclaredSettle
   property fresh_before : Bool = false
   # ClosuredHints#read_log's size when this pass started, and whether the list's passes settle closured reads too.
   property closured_mark : Int32 = 0
+  # The cleanup's own entries where the pass starts (MainVisitor#cleanup_entries_after).
+  property cleanup_entries : Array(String) = [] of String
   property closured : Bool = false
 
   def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
@@ -981,6 +983,14 @@ pub class MainVisitor < TypeNodeHost
   # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
   # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
   property leaf_calls : Array(Call) = [] of Call
+  # The variables of the scope a `defer` cleanup's proc is written in, nil in any other code.
+  property cleanup_scope : Hash(String, Type)? = nil
+  # Those the cleanup has narrowed or assigned itself where it is being typed (hosted iyi_defer_entries): they are typed from
+  # the flow, where every other read is one of any value the scope assigns.
+  @cleanup_entries : Array(String) = [] of String
+  # The variables the cleanup gave a new entry, in order ("" for all of them, by a loop or a block): what a branch renewed is
+  # what its typing added.
+  @cleanup_renewed : Array(String) = [] of String
   property in_type_args : Int32 = 0
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
@@ -1087,29 +1097,6 @@ pub class MainVisitor < TypeNodeHost
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
-  # The written defs (Def#origin) typed for more than one argument list, for the instances typed so far: kept for the
-  # closure analysis of every lowered def, which asks again and again over an unchanged list.
-  @shared_origins : Set(UInt64)? = nil
-  @shared_origins_size : Int32 = -1
-  @shared_origins_last : UInt64 = 0_u64
-
-  def shared_def_origins : Set(UInt64)
-    last = @typed_instances.empty? ? 0_u64 : @typed_instances[@typed_instances.size - 1].object_id
-    if held = @shared_origins
-      return held if @shared_origins_size == @typed_instances.size && @shared_origins_last == last
-    end
-    shared = Set(UInt64).new
-    seen = Set(UInt64).new
-    @typed_instances.each do |instance|
-      origin = (instance.definition.origin || instance.definition).node_id
-      shared.add(origin) if seen.includes?(origin)
-      seen.add(origin)
-    end
-    @shared_origins = shared
-    @shared_origins_size = @typed_instances.size
-    @shared_origins_last = last
-    shared
-  end
 
   # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
@@ -3408,10 +3395,12 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, ws.as(Type))
       return false
     end
+    cleanup = cleanup_outer?(node.name)
+    note_cleanup_read(node) if cleanup
     if t = @vars[node.name]?
       # Hosted binds a read of a mutably closured variable to its MetaVar (check_mutably_closured): it, and the entry
       # it reads, hold every value the variable is assigned (ClosuredHints).
-      if closured = closured_read(node, t)
+      if closured = closured_read(node, t, cleanup)
         t = closured
         @vars[node.name] = t
       end
@@ -4314,6 +4303,10 @@ pub class MainVisitor < TypeNodeHost
       # variable's storage type is the union over the body's assignments, kept
       # apart in `def_var_unions` for the lowering.
       @vars[v.name] = val_type
+      if cleanup_outer?(v.name)
+        note_cleanup_entry(v.name)
+        @cleanup_renewed << v.name
+      end
       note_rebind(v.name)
       handler_assign(v.name, val_type)
       set_type(v, val_type)
@@ -4582,18 +4575,14 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The union a hinted read of a mutably closured variable takes, its flow type joined to it; nil when not hinted.
-  def closured_read(node : Var, flow : Type) : Type?
+  def closured_read(node : Var, flow : Type, cleanup : Bool) : Type?
     hints = ClosuredHints.active
     return nil if hints.empty?
     if key = ClosuredHints.key(node, node.name)
       # A read inside a `defer` cleanup's proc is hinted by its own key, the scope's inline copy of the cleanup by the
       # plain one (ClosuredHints.cleanup_key).
-      if (literal = @literal_def) && literal.iyi_defer?
-        if found = hints.read_type(ClosuredHints.cleanup_key(key), flow, @program)
-          return found
-        end
-      end
-      return hints.read_type(key, flow, @program)
+      key = ClosuredHints.cleanup_key(key, @cleanup_entries.includes?(node.name)) if cleanup
+      return hints.read_type(key, flow, @program, typing_def, param_type?(node.name))
     end
     nil
   end
@@ -4603,9 +4592,23 @@ pub class MainVisitor < TypeNodeHost
     hints = ClosuredHints.active
     return nil if hints.empty? || value.is_a?(NoReturnType)
     if key = ClosuredHints.key(target, target.name)
-      return hints.assign_type(key, value, @program)
+      return hints.assign_type(key, value, @program, typing_def, param_type?(target.name))
     end
     nil
+  end
+
+  # The type of the parameter *name* of the def instance being typed (typing_def).
+  def param_type?(name : String) : Type?
+    if instance = typing_def
+      instance.args.each { |arg| return type_of?(arg) if arg.name == name }
+    end
+    nil
+  end
+
+  # The def instance whose body is being typed, that of the scope a proc literal or a captured block is written in; nil in
+  # top-level code.
+  def typing_def : Def?
+    @literal_def ? @literal_enclosing : @current_def
   end
 
   def merge_nil_if_read(name : String) : Nil
@@ -5566,6 +5569,7 @@ pub class MainVisitor < TypeNodeHost
             started.fresh_before = @speculation.fresh
             started.closured = closured_from >= 0
             started.closured_mark = ClosuredHints.active.read_log.size
+            started.cleanup_entries = @cleanup_entries
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
@@ -5637,6 +5641,7 @@ pub class MainVisitor < TypeNodeHost
             @dead_refusal_nodes.pop
           end
           @vars = pass.vars.dup
+          @cleanup_entries = pass.cleanup_entries
           @untyped_locals = pass.untyped.dup
           @unreachable = pass.unreachable
           @type_filters = nil
@@ -5936,11 +5941,73 @@ pub class MainVisitor < TypeNodeHost
     "variable '#{name}' cannot be typed"
   end
 
+  # Whether *name* is a variable from outside the `defer` cleanup whose proc is being typed (hosted iyi_defer_read?).
+  def cleanup_outer?(name : String) : Bool
+    scope = @cleanup_scope
+    return false if scope.nil?
+    literal = @literal_def
+    !literal.nil? && literal.iyi_defer? && scope.has_key?(name)
+  end
+
+  # Records for the closure analysis whether a read in a cleanup is one of the cleanup's own entries (ClosuredHints#own_reads).
+  def note_cleanup_read(node : Var) : Nil
+    if @cleanup_entries.includes?(node.name)
+      ClosuredHints.active.own_reads[node] = true
+    else
+      ClosuredHints.active.own_reads.delete(node)
+    end
+    nil
+  end
+
+  # The set is never changed in place: a branch keeps the one it started with and puts it back when it ends.
+  def note_cleanup_entry(name : String) : Nil
+    @cleanup_entries = @cleanup_entries + [name] unless @cleanup_entries.includes?(name)
+    nil
+  end
+
+  # A loop and a block give every variable a new entry, which is none of the cleanup's own.
+  def renew_cleanup_entries : Nil
+    literal = @literal_def
+    return nil if @cleanup_scope.nil? || literal.nil? || !literal.iyi_defer?
+    @cleanup_entries = [] of String
+    @cleanup_renewed << ""
+    nil
+  end
+
+  # The entries after an `if` that began with *entries* (hosted merge_if_var): a variable a branch gave a new entry (since
+  # *mark*) has a new one, and so has one the condition narrowed (*filters*) where a branch does not reach the end.
+  def cleanup_entries_after(entries : Array(String), mark : Int32, filters : TypeFilters?, ended : Bool) : Array(String)
+    return entries if @cleanup_scope.nil?
+    if ended && filters
+      filters.pos.each_key { |name| @cleanup_renewed << name }
+      if others = TypeFilters.invert(filters)
+        others.pos.each_key { |name| @cleanup_renewed << name }
+      end
+    end
+    return entries if entries.empty? || mark == @cleanup_renewed.size
+    renewed = @cleanup_renewed[mark, @cleanup_renewed.size - mark]
+    return [] of String if renewed.includes?("")
+    entries.reject { |name| renewed.includes?(name) }
+  end
+
+  # What a `defer` cleanup's proc narrows *name* from (hosted filter_vars with iyi_defer_read?): every type the scope assigns
+  # it, until the cleanup has narrowed or assigned the variable itself (iyi_defer_entries); *flow* anywhere else.
+  def cleanup_narrowed_from(name : String, flow : Type) : Type
+    literal = @literal_def
+    return flow if literal.nil? || @cleanup_entries.includes?(name) || ClosuredHints.active.narrows.empty?
+    if key = ClosuredHints.key(literal, name)
+      return ClosuredHints.active.narrowed_type(key, flow, @program, typing_def, param_type?(name)) || flow
+    end
+    flow
+  end
+
   # Applies a TypeFilters map to @vars for the current branch.
   def filter_vars(filters : TypeFilters?) : Nil
     return nil if filters.nil?
     filters.as(TypeFilters).pos.each do |name, spec|
+      cleanup = cleanup_outer?(name)
       if existing = @vars[name]?
+        existing = cleanup_narrowed_from(name, existing) if cleanup
         if narrowed = TypeFilter.apply(@program, spec, existing)
           @vars[name] = narrowed
         else
@@ -5949,6 +6016,7 @@ pub class MainVisitor < TypeNodeHost
           @narrowed_out = true
         end
       end
+      note_cleanup_entry(name) if cleanup
     end
     nil
   end
@@ -6290,6 +6358,8 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     @unreachable = false
     @narrowed_out = false
+    cleanup_entries = @cleanup_entries
+    cleanup_mark = @cleanup_renewed.size
     filter_vars(cond_type_filters)
     then_dead = @narrowed_out
     then_frame = open_branch_frame(cond_type_filters, false)
@@ -6319,6 +6389,7 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     @unreachable = false
     @narrowed_out = false
+    @cleanup_entries = cleanup_entries
     filter_vars(TypeFilters.invert(cond_type_filters))
     else_dead = @narrowed_out
     else_frame = open_branch_frame(cond_type_filters, true)
@@ -6357,6 +6428,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    @cleanup_entries = cleanup_entries_after(cleanup_entries, cleanup_mark, cond_type_filters, then_unreachable || else_unreachable)
     @unreachable = then_unreachable && else_unreachable
     @flow_dead = (then_unreachable && else_dead) || (else_unreachable && then_dead) || (then_dead && else_dead)
 
@@ -6562,6 +6634,7 @@ pub class MainVisitor < TypeNodeHost
       @loop_speculation = @loop_speculation + 1
       pass_start_vars = @vars.dup
       @type_filters = nil
+      renew_cleanup_entries
       @needs_type_filters = @needs_type_filters + 1
       node.cond.accept(self)
       @needs_type_filters = @needs_type_filters - 1
@@ -6671,6 +6744,7 @@ pub class MainVisitor < TypeNodeHost
     endless_while = endless_while_cond?(node.cond)
     merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list)
 
+    renew_cleanup_entries
     if break_vars_list.empty?
       if endless_while
         set_type(node, @program.no_return_type)
@@ -7220,6 +7294,8 @@ pub class MainVisitor < TypeNodeHost
       @literal_def = owner.literal_def
       @literal_enclosing = owner.literal_enclosing
     end
+    # A block takes every variable as a new entry, as the code after its call does (visit(Call)).
+    renew_cleanup_entries
     entry_untyped_locals = @untyped_locals.dup
     # The caller's block is typed apart from the callee's flow: its rebinds are not the callee's branches'.
     saved_rebind_frames = @rebind_frames
@@ -12656,6 +12732,7 @@ pub class MainVisitor < TypeNodeHost
     @call_depth = @call_depth + 1
     result = visit_call(node)
     @call_depth = @call_depth - 1
+    renew_cleanup_entries if node.block || node.block_arg
     @scratch_block_types.clear if @call_depth == 0 && !@scratch_block_types.empty?
     note_initialize_call(node) if initialize_scope?
     unless node.args.object_id == written.object_id
@@ -14686,6 +14763,7 @@ pub class MainVisitor < TypeNodeHost
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope
     inner.literal_def = def_node
+    inner.cleanup_scope = fun_vars.dup if def_node.iyi_defer?
     inner.literal_enclosing = @literal_enclosing || @current_def
     inner.init_block_depth = @init_block_depth + 1
     inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL
@@ -15933,7 +16011,7 @@ class ClosuredHintScan < Visitor
     if node.is_a?(Var)
       name = node.as(Var).name
       if key = ClosuredHints.key(node, name)
-        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key)) || @hints.assigns.has_key?(key)
+        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, false)) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, true)) || @hints.assigns.has_key?(key)
       end
     end
     true

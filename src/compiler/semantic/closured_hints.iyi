@@ -167,7 +167,14 @@ pub class ClosuredHints
   def self.key(node : ASTNode, name : String) : String?
     if where = node.location
       return nil if where.macro_expansion
-      return "#{where.filename}:#{where.line_number}:#{where.column_number}:#{name}"
+      file = where.filename
+      return String.build(file.bytesize + name.bytesize + 24) do |io|
+        io << file << ':'
+        io << where.line_number
+        io << ':'
+        io << where.column_number
+        io << ':' << name
+      end
     end
     nil
   end

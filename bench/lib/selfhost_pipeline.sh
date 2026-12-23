@@ -167,6 +167,31 @@ build_tool() {
   fi
 }
 
+# site_build OUT: the tool, for a check of a macro's place. A `{{ }}` in a top-level expression is expanded where the
+# declarations pass reads it, before anything after it is declared. Sites the body typer expands (LATE_SITES=1, for the proofs
+# of the rules that hide what stands after a site) are expanded with the whole program declared, and only there the rules show.
+site_build() {
+  if [ "${LATE_SITES:-0}" = 1 ]; then
+    mutation_with_line "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '    @program.nested_site_expansions[node.object_id]?' '    nil' \
+      build_tool "$TOOL_SRC" "$1"
+  else
+    build_tool "$TOOL_SRC" "$1"
+  fi
+}
+
+# cast_members_check <check...>: runs a check with the lowering's rule that takes any value but a tuple under a union member
+# it implements switched back to references alone. That rule also takes what the rules proved with this check take.
+cast_members_check() {
+  mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+    '  if !member && TypeQueries.reference_like?(value_type)' \
+    mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+    '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+    "$@"
+}
+
 # A shell status alone cannot distinguish exit 145 from signal 17 or a
 # deliberate exit 124 from timeout. Record the child termination separately.
 # The stem's native path is $WORK_NATIVE/STEM, not cygpath's: MSYS cygpath resolves a path with no file to its
@@ -1465,7 +1490,7 @@ port_builds_fixture() {
   return 2
 }
 builds_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/builds_tool" || return 2
+  site_build "$WORK/builds_tool" || return 2
   port_builds_fixture "$WORK/builds_tool$EXE" "$@"
 }
 # A class variable's initializer that assigns it to itself builds on both (pipeline_self_assign_type_body reads the
@@ -1772,7 +1797,7 @@ closure_run_check() {
 # fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
 # refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
 closure_run_refusal_check() {
-  closure_run_build || return 2
+  site_build "$WORK/closure_run_tool" || return 2
   local rc=0
   closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
@@ -2034,23 +2059,11 @@ prove_mutation "a declared local a later proc literal writes is read at its decl
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
-# closure_run_build: the tool of a closure run check. A `{{ }}` in a top-level expression is expanded where the declarations
-# pass reads it, before anything after it is declared. Sites the body typer expands (LATE_SITES=1, for the proofs of the rules
-# that leave out what stands after a site) are expanded with the whole program declared, and only there the rules show.
-closure_run_build() {
-  if [ "${LATE_SITES:-0}" = 1 ]; then
-    mutation_with_line "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      '    @program.nested_site_expansions[node.object_id]?' '    nil' \
-      build_tool "$TOOL_SRC" "$WORK/closure_run_tool"
-  else
-    build_tool "$TOOL_SRC" "$WORK/closure_run_tool"
-  fi
-}
 # closure_run_mutation_check FIXTURE: as closure_run_check with a tool built from the mutated tree. The unmutated tree
 # builds FIXTURE and runs it as hosted's (checked above), so a mutant the typed pipeline refuses to build as not ported
 # (a type the mutant gives that the lowering has no path for) is a divergence too, not an invalid proof.
 closure_run_mutation_check() {
-  closure_run_build || return 2
+  site_build "$WORK/closure_run_tool" || return 2
   local rc=0
   closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
@@ -2636,7 +2649,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a condition that ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
     '  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)' '  nil' -- \
-    closure_run_verifier_mutation_check pipeline_noreturn_operands panic || status=1
+    closure_run_bug_mutation_check pipeline_noreturn_operands panic || status=1
   # The loop, tuple and interpolation forms of the same rule (T20Batch): each fixture is built and run as hosted's, and the
   # statements that no other path covers are proved one by one.
   for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp; do
@@ -2750,7 +2763,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
     '    elsif false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
-    closure_run_mutation_check pipeline_macro_primitive_ivars || status=1
+    closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
 else
   host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
 fi
@@ -5052,10 +5065,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/top_level.iyi" \
     '    found = @program.remove_alias(found) if found.is_a?(AliasType)' '    nil' -- \
     builds_mutation_check pipeline_std_tail "Experimental is not an annotation" || status=1
+  LATE_SITES=1
   prove_mutation "a top-level macro expansion is read in its site's file" \
     "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '    parse_file = at.filename if parse_file.empty? || at.pragma_file' '    parse_file = "" if parse_file.empty? || at.pragma_file' -- \
     builds_mutation_check pipeline_macro_site_file "undefined constant Signal::TERM" || status=1
+  LATE_SITES=0
 else
   host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
 fi
@@ -6545,18 +6560,10 @@ if [ "$decl_baseline" -eq 1 ]; then
     '            if member.is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
-  # The rule that takes any value but a tuple under a member it implements takes this metaclass too, so the check has it
-  # take references alone (as bench/selfhost_lower_cast_exercise.sh does).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
     '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \
     '  false' \
-    -- mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
-    '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
-    '  if !member && TypeQueries.reference_like?(value_type)' \
-    mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
-    '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
-    '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
-    decl_mutation pipeline_metaclass_virtual_union 147 || status=1
+    -- cast_members_check decl_mutation pipeline_metaclass_virtual_union 147 || status=1
   # A restriction naming an alias of a generic instance (`alias NI = Named(Int32)`) compares as that instance, more
   # specific than the bare generic (restrictions.cr, Path against Path through lookup_path); taking it as the bare
   # generic, as the alias reads before the type system is installed, lets the later def replace the earlier.
@@ -7522,10 +7529,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # reading a field at the type id word, the port refuses or prints what hosted does not.
   prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
     '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' \
-    -- prelude_mutation pipeline_virtual_struct_union || status=1
+    -- cast_members_check prelude_mutation pipeline_virtual_struct_union || status=1
   prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
     '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' \
-    -- prelude_mutation pipeline_virtual_struct_union || status=1
+    -- cast_members_check prelude_mutation pipeline_virtual_struct_union || status=1
   prove_mutation "a virtual struct's method takes its self by value" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)' '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)' \
     -- prelude_mutation pipeline_virtual_struct_union || status=1

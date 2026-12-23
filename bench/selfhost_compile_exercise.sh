@@ -679,6 +679,10 @@ scope_fallthrough_port() {
 tuple_union_cast_port() {
   prelude_port tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi
 }
+# A macro another module exports is called by the file that imports it.
+import_macro_port() {
+  prelude_port import_macro "$REPO/bench/fixtures/compile_import_macro" main.iyi
+}
 # A struct assigned where the trait it implements is the union's member keeps its tag and payload.
 struct_trait_union_port() {
   prelude_port struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi
@@ -808,6 +812,15 @@ if prelude_shipped free_metaclass_named "$REPO/bench/fixtures/compile_free_metac
   echo "  compile_free_metaclass_named: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_metaclass_named.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a free metaclass named argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_macro "$REPO/bench/fixtures/compile_import_macro" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_macro.txt")" = "$(printf '<top>\n<page>\n<a><b>\nouter(inner)\n[<both>]')" ] \
+   && import_macro_port; then
+  echo "  compile_import_macro: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_macro.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an imported macro diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2631,6 +2644,12 @@ mutate_compiler_source "a tuple member of a union assigned into a union is not c
   '  casts = value_type.union_types.select { |vt| needs_value_cast_inside_union?(vt, target) }' \
   '  casts = [] of Type' \
   -- check_port_fn tuple_union_cast_port
+# A macro another module exports and the file imported is found by its calls.
+mutate_compiler_source "an imported macro is not found by a call" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @program.lookup_imported_macro?(call)' \
+  '    nil' \
+  -- check_port_fn import_macro_port
 # A struct under a trait member of a union is copied as it is, from a union and as one value.
 mutate_compiler_source "a union's struct member under a trait member is not a member" \
   "$REPO/src/compiler/lower/cast.iyi" \

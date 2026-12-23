@@ -121,6 +121,16 @@ mutation() {
       fi
       ;;
   esac
+  # Shrink-wrapping is frame.iyi's lay_out; a Windows function is laid out by win64_lay_out (amd64/win64.iyi), which saves
+  # every callee-saved register in its prologue, so the rule never runs there and its mutants change nothing.
+  case "$file" in
+    */native/frame.iyi)
+      if [ "$HOST_OS" = windows ]; then
+        host_limited "mutation $label: Windows frames are laid out by win64_lay_out, not by frame.iyi"
+        return 0
+      fi
+      ;;
+  esac
   # A register-allocation rule that only a register file small enough to spill or to run out of callee-saved registers
   # reaches: the programs of this gate do that on x86_64's sixteen registers and not on arm64's thirty-one, where the
   # mutant builds the same code. The rule has its own fixtures in native_regalloc_exercise.sh.

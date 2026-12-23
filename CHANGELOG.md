@@ -1198,6 +1198,70 @@
 
 ### Changed
 
+- **The self-hosted compiler refuses and builds more programs as hosted does**
+  (train 19: gaps, types, rest, realworld). A recursive alias stays a type
+  (`typeof` of its value, proc calls, overloads of two recursive aliases and
+  generic arguments follow hosted); an alias is read with the imports of the
+  file that wrote it, and a block parameter written with one is the type it
+  names; a free variable named like a class is told from it by identity (a
+  requirement's `U` beside a class `U` is accepted); a call retried with the
+  arguments restricted in another order binds the free names in that order; a
+  union metaclass given as a named argument is restricted as a positional one
+  is; a module's class variable is the includer's own copy; instances of a
+  generic trait are laid out and dispatched as the union of their
+  implementers; a call missing a late generic subclass that an arm on a
+  virtual owner covers keeps its targets; a call on an abstract type no
+  concrete class descends from has no type and no refusal; the flow after a
+  `defer`, a local assigned only in a branch the narrowing empties, a yielded
+  block typed apart from the callee's defer handler and a closured variable
+  hosted leaves unbound follow hosted. The loader reads a file first required
+  in a module header's body, and a file a macro's finished hook loads, as
+  hosted reads them. A closure over a wide struct `self` and a proc constant
+  lower, a `StaticArray` size keeps how it was written (`2`, `2_u8` and `+2`
+  are three types), the empty prelude's stand-in declares hosted's whole
+  primitive surface, and a failed cast names its place. Every def that does
+  not type is told, and the refusals name what hosted names: a class or enum
+  is no module, a cyclic include, a C struct field assigned another type,
+  `pointerof` of a library call, an unsafe module's report. A class variable
+  only a macro writes into a def is refused, and a generic instance's macros,
+  global paths through imports and aliases as ancestors resolve.
+
+- **Macros read what hosted reads** (train 19). A macro call in a `with ...
+  yield` scope asks that scope first; an annotation a macro writes as a call's
+  argument makes the call a raise; a variable's annotations and default value
+  are hosted's; `TypeNode#includers` of a generic module lists the types that
+  include its instances; a top-level site reads the declarations hosted has
+  read at that point, in its file and in others; `Annotation#[]` takes an
+  index as hosted does and `NamedTupleLiteral#[]` refuses a non-name key; `<<`
+  on an array a `for` or `map` walks and an interpolation in an annotation, a
+  default value or an argument are read as written; `offsetof` is an `Int32`
+  of the layout, as hosted folds it.
+
+- **The self-hosted optimizer and the amd64 back end do more** (train 19).
+  The IR optimizer collapses a branch whose arms forward to one block, folds a
+  repeated branch on a known value, makes a signed division of a non-negative
+  value unsigned, turns a chain of equality tests into a switch (and a
+  constant switch into arithmetic), keeps array fields and elements apart in
+  common-subexpression elimination, hoists loads of array fields out of loops
+  that cannot write them, inlines a callee of cost up to 64 from inside a
+  loop, folds the compares no value can fail or pass, and marks the narrow
+  adds that cannot wrap `nsw` so the selector skips their extension. The
+  register allocator coalesces copies in rounds, merges floating-point copies,
+  and lets a value that crosses calls live in a caller-saved register, saved
+  around them. The amd64 selector uses indexed addressing, constant division
+  and multiplication, sends compares and overflow flags straight into their
+  branch, writes a constant-length `memset` as stores in line and saves
+  callee-saved registers where they are first written; a peephole after
+  allocation forwards copies and drops dead writes and tests.
+
+- **The self-hosted compiler spends less time collecting and building its
+  tables** (train 19). The first collection comes after 48 MiB, not 4 MiB, the
+  collection before the native phase is skipped when the heap is small, and a
+  small live set grows 800 before the next collection; the lexer skips a
+  comment over its ASCII bytes, the instance-variable table of an owner is
+  built once per lowering, `Operand` and `XMem` are structs, and
+  `merge_if_vars` reads its variable tables by position.
+
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**
   The typed program was still reachable when the native back end ran, so the
@@ -2149,6 +2213,24 @@
 
 ### Gates
 
+- **Gates are limited, named and watched** (train 19). A run, a mutation check
+  and each gate of a lane have a deadline and a heartbeat
+  (`MUTATION_LIMIT`, `GATE_RUN_LIMIT`, `SELFHOST_GATE_LIMIT`, weights per
+  gate): one that hangs is killed with its process tree and named, never
+  counted caught, with its resources in the heartbeat; a run, a check and a
+  lane's gate read no standard input; on MSYS the tree is found by MSYS's own
+  parent links. A partial dispatch (`only_jobs`, shards, `gate_limit`) runs
+  part of the gates of a run.
+
+- **A release differential gate.** `bench/native_release_diff_exercise.sh`
+  builds the programs of `bench/fixtures/release_diff` with the hosted compiler
+  and with the port's tool at every tier and requires the same output and
+  status; its mutation proofs break the optimizer, the register allocator, the
+  frame and the selector and require a difference.
+  `bench/native_regalloc_exercise.sh` proves on MIR, for both instruction
+  sets, that values a call crosses in caller-saved registers are saved and that
+  a copy between two spilled values of different slots is kept.
+
 - **The compiler written in iyi builds and runs the std exercise programs
   (#307).** `bench/selfhost_std_programs_exercise.sh` builds stage one,
   then builds and runs each `bench/std_*_exercise.iyi` with it on macOS,
@@ -2520,8 +2602,9 @@
   hosted compiler and by the self-hosted one (7 in 3,000 by the C library's). A program of
   yours that declares the C library's `exit` in a `lib` and calls it keeps the
   hazard on Windows: call `exit` instead. `bench/selfhost_win_exit_exercise.sh`
-  runs the tool over refusals, the stress program, and the mutant that ends
-  with the C `exit`.
+  runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
+  a stress program (a fifth thread collecting back to back) whose control, the
+  C `exit`, hangs 88 runs in 1,500.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,

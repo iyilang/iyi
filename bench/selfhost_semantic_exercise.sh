@@ -2005,7 +2005,7 @@ prove_mutation "a requirement's free variable a class of its name shares is refu
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a type parameter is equal to a class of its name" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "    return false if is_a?(TypeParameterType) != other.is_a?(TypeParameterType)" \
+  "    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)" \
   "    nil" \
   -- check_free_var_shared_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

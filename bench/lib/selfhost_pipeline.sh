@@ -1767,6 +1767,21 @@ closure_run_check() {
   echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
   return 1
 }
+# closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
+# fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
+# refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
+closure_run_refusal_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # A made-after type that an arm of the call on a virtual owner covers (a value narrowed by a module GB includes: the arm on
 # GB(Int32)+) is dispatched to that arm by hosted, which prints `gb` for GD(Int32). The call keeps its targets (the lowering's
 # cover check leaves it as typed) and the arms of the types hosted's lookup saw.
@@ -2028,21 +2043,6 @@ closure_run_mutation_check() {
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
      grep -q 'is not ported yet$' "$WORK/$1.runcheck.log"; then
     echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'is not ported yet$' "$WORK/$1.runcheck.log")"
-    return 1
-  fi
-  cat "$WORK/$1.runcheck.mutant.err" >&2
-  return "$rc"
-}
-# closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
-# fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
-# refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
-closure_run_refusal_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
-  local rc=0
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
-  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
-     ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
-    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
     return 1
   fi
   cat "$WORK/$1.runcheck.mutant.err" >&2

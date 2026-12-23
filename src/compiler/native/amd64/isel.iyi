@@ -81,14 +81,22 @@ end
 # What a producer skipped at its own place is for: the instruction that consumes it emits it, in the form the
 # consumer wants. A producer is deferred only when its one use is that consumer, in the same block.
 enum DeferredKind
-  Compare        # an icmp read by the conditional branch that ends its block
-  FloatCompare   # an fcmp read by that branch, for the predicates one condition code answers
-  Hint           # the expect intrinsic between a producer and the branch
-  OverflowFlag   # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
-  Address        # a getelementptr with constant indices that the one load or store through it takes as its displacement
-  IndexedAddress # a getelementptr with one index scaled by 1, 2, 4 or 8: the access names base, index and scale
-  Rotate         # a shl or lshr of one value by constants that add up to its width, whose one use is the or that joins them
-  IntAddress     # an inttoptr of integer arithmetic (add, shl by 0..3) that the loads and stores through it take as base, index and displacement
+  # an icmp read by the conditional branch that ends its block
+  Compare
+  # an fcmp read by that branch, for the predicates one condition code answers
+  FloatCompare
+  # the expect intrinsic between a producer and the branch
+  Hint
+  # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
+  OverflowFlag
+  # a getelementptr with constant indices that the one load or store through it takes as its displacement
+  Address
+  # a getelementptr with one index scaled by 1, 2, 4 or 8: the access names base, index and scale
+  IndexedAddress
+  # a shl or lshr of one value by constants that add up to its width, whose one use is the or that joins them
+  Rotate
+  # an inttoptr of integer arithmetic (add, shl by 0..3) that the loads and stores through it take as base, index and displacement
+  IntAddress
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.

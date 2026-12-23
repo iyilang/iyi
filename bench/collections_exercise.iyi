@@ -55,6 +55,7 @@ while size <= 16
     index += 1
   end
   assert_true(values[(-2147483647 - 1)]?.nil?, "array: minimum index")
+  assert_true(values[2147483647]?.nil?, "array: maximum index")
   size += 1
 end
 

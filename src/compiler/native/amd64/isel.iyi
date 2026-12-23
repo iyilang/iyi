@@ -179,6 +179,7 @@ class X64Isel
     @inst_blocks = Hash(Value, Int32).new
     @deferred = Hash(Value, DeferredKind).new
     @rotates = Hash(Value, Inst).new
+    @zero_loads = Hash(Value, Bool).new
     @mem_uses = Hash(Value, Int32).new
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
@@ -871,14 +872,14 @@ class X64Isel
   end
 
   # One leaf read from memory at base + off, in its register form.
-  def load_leaf(base : Operand, off : Int64, lt : IrType) : Int32
+  def load_leaf(base : Operand, off : Int64, lt : IrType, zero : Bool = false) : Int32
     d = @mf.new_vreg(leaf_class(lt))
     @mf.mark_pointer(d) if lt.pointer?
     frame = base.kind == OperandKind::FrameSlot
     m = xop(frame ? XOp::LoadFrame : XOp::Load)
     m.size = mem_bits(lt)
     m.fp = lt.float?
-    m.signed = lt.int? && lt.bits > 1
+    m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = frame ? 0_i64 : off
     m.defs << vop(d)
     m.uses << (frame ? Operand.new(OperandKind::FrameSlot, base.reg, base.imm + off) : base)
@@ -1401,7 +1402,7 @@ class X64Isel
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
-        regs << load_leaf_at(a, l[0], l[1])
+        regs << load_leaf_at(a, l[0], l[1], @zero_loads.has_key?(i))
       end
       bind_result(i, regs)
       return
@@ -1415,7 +1416,7 @@ class X64Isel
         fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
-      regs << load_leaf(base, l[0], l[1])
+      regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
     end
     bind_result(i, regs)
   end
@@ -2503,6 +2504,8 @@ class X64Isel
     end
     if op == Op::Trunc
       bind_result(i, [canon(src, t)])
+    elsif op == Op::ZExt && @zero_loads.has_key?(i.args[0])
+      bind_result(i, [src]) # the load zero-extended it
     elsif op == Op::ZExt
       bind_result(i, [canon(zext(src, src_type), t)])
     elsif op == Op::SExt
@@ -2751,6 +2754,8 @@ class X64Isel
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst
           plan_address(i.args[1], block)
           plan_narrow_store(i, block)
+        elsif i.op == Op::ZExt
+          plan_zero_load(i, block)
         end
       end
       block = block + 1
@@ -2766,6 +2771,17 @@ class X64Isel
     src = value.as(Inst).args[0].type
     return unless t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) && src.int? && !i128?(src) && !long_int?(src)
     @deferred[value] = DeferredKind::Narrow
+  end
+
+  # A `zext` of a load of 8, 16 or 32 bits that nothing else reads: the load zero-extends as it reads (movzx), where the
+  # canonical form would sign-extend it and the zext then clear what the sign extension set.
+  def plan_zero_load(z : Inst, block : Int32) : Nil
+    load = z.args[0]
+    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0 && single_local_use?(load, block)
+    from = load.type
+    return unless from.int? && (from.bits == 8 || from.bits == 16 || from.bits == 32) && z.type.int? && z.type.bits > from.bits && z.type.bits <= 64
+    return unless load.as(Inst).args[0].type.address_space == 0
+    @zero_loads[load] = true
   end
 
   # `or (shl x, k), (lshr x, w - k)` over a value of w bits is a rotate left by k: one instruction where the two
@@ -2963,16 +2979,16 @@ class X64Isel
     d
   end
 
-  def load_leaf_at(a : FoldedAddress, off : Int64, lt : IrType) : Int32
-    return load_leaf(a.base, a.disp + off, lt) if a.index < 0
+  def load_leaf_at(a : FoldedAddress, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    return load_leaf(a.base, a.disp + off, lt, zero) if a.index < 0
     bits = mem_bits(lt)
-    return load_leaf(vop(address_register(a)), off, lt) unless a.scale * 8 == bits
+    return load_leaf(vop(address_register(a)), off, lt, zero) unless a.scale * 8 == bits
     d = @mf.new_vreg(leaf_class(lt))
     @mf.mark_pointer(d) if lt.pointer?
     m = xop(XOp::LoadIdx)
     m.size = bits
     m.fp = lt.float?
-    m.signed = lt.int? && lt.bits > 1
+    m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = a.disp + off
     m.defs << vop(d)
     m.uses << a.base

@@ -1342,8 +1342,13 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A new binding of *name*: no enclosing `if` branch keeps the variable it had before.
+  # A binding goes to every frame there is, so where the innermost frame that has it is found, the ones around it have it.
   def note_rebind(name : String) : Nil
-    @rebind_frames.each { |frame| frame.rebind(name) }
+    k = @rebind_frames.size - 1
+    while k >= 0 && !@rebind_frames[k].rebound?(name)
+      @rebind_frames[k].rebind(name)
+      k = k - 1
+    end
     nil
   end
 

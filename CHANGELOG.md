@@ -2702,6 +2702,20 @@
 
 ### Fixed
 
+- **The self-hosted compiler computes the numbers of macro code as hosted
+  does.** `{{ 7 / 2 }}` is `3.5` (it was `3`), `{{ 1.5 + 2 }}` is `3.5`
+  (`2.0`), `{{ 1.5 > 1.2 }}` is true, `{{ 1 == 1_i64 }}` is false and an
+  unsigned 64-bit or a 128-bit literal keeps all of its digits: every
+  literal was read as an `Int64`. `**`, `//`, `<<`, `>>`, `<=>`, `~`,
+  `chr`, `kind`, `to_number` and `zero?` were refused by name. A result
+  that does not fit its kind and a division by zero are refused with
+  hosted's message.
+- **The self-hosted compiler keeps what a block returns out of a method
+  called in a loop's block.** Under a local declared with a type
+  (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
+  was typed as `find`'s last value alone: a value stored elsewhere in the
+  same block read as nil, and most such programs were refused with
+  "downcast Nil to (Int32 | Nil)".
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a

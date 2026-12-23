@@ -36,11 +36,12 @@ def free_use_mask(op : XOp) : Int32
   end
 end
 
-# Whether the instruction does nothing but write its outputs: dropped when they are dead.
+# Whether the instruction does nothing but write its outputs: dropped when they are dead. A load of the frame is one; a load
+# through a pointer may be the fault the program is to take.
 def pure_write?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && !inst.terminator
   case op
-  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
+  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaFrame, XOp::LoadFrame, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
     true
   else
     false

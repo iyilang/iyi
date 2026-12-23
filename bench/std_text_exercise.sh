@@ -248,6 +248,9 @@ prove_fails_prelude() {
     "$(grep -m1 "$phrase" "$WORK/$dir/out" | sed 's/^iyi: panic: //')"
 }
 
+prove_fails_prelude "string equality tail shifted" string_eq_shift "string equality: difference" \
+  's/^      index = bytesize - 8$/      index = bytesize - 9/'
+
 # 8. Multi-byte char to_s encoding broken, in the prelude
 # A string built without its count is counted by `size`; answering the
 # stored zero instead is wrong for every string the prelude builds.

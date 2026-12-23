@@ -574,9 +574,8 @@ class String
     end
   end
 
-  # Thirty-two bytes a step while they last, then one at a time, and the
-  # same string is itself: a byte a step was eleven times Python's `==`,
-  # 230 ms for 1,000 compares of equal megabytes. No load needs alignment.
+  # Compare full words without reading beyond either string. Loads need no
+  # alignment, and the final word may overlap one already compared.
   def ==(other : String) : Bool
     return false unless bytesize == other.bytesize
     a = to_unsafe
@@ -589,10 +588,24 @@ class String
       return false unless (x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]) == 0_u64
       index = index + 32
     end
-    while index < bytesize
-      return false unless a[index] == b[index]
-      index = index + 1
+    if bytesize >= 8
+      while index + 8 <= bytesize
+        return false unless (a + index).as(Pointer(UInt64)).value == (b + index).as(Pointer(UInt64)).value
+        index = index + 8
+      end
+      return true if index == bytesize
+      index = bytesize - 8
+      return (a + index).as(Pointer(UInt64)).value == (b + index).as(Pointer(UInt64)).value
     end
+    if bytesize >= 4
+      return false unless a.as(Pointer(UInt32)).value == b.as(Pointer(UInt32)).value
+      index = 4
+    end
+    if index + 2 <= bytesize
+      return false unless (a + index).as(Pointer(UInt16)).value == (b + index).as(Pointer(UInt16)).value
+      index = index + 2
+    end
+    return false if index < bytesize && a[index] != b[index]
     true
   end
 

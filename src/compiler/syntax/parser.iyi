@@ -967,6 +967,24 @@ pub class Parser < Lexer
     parse_atomic_method_suffix(atomic, location)
   end
 
+  # Hosted `lookahead { next_token.type.op_lcurly? }`: reads the next token, and keeps it only when it opens a brace.
+  def advance_to_lcurly? : Bool
+    old_pos = @pos
+    old_line = @line_number
+    old_column = @column_number
+    old_place = location_place
+    old_token = @temp_token
+    old_token.copy_from(@token)
+    next_token
+    return true if @token.type == TokenKind::OP_LCURLY
+    @pos = old_pos
+    @line_number = old_line
+    @column_number = old_column
+    self.location_place = old_place
+    @token.copy_from(old_token)
+    false
+  end
+
   def lookahead_period? : Bool
     old_pos = @pos
     old_line = @line_number
@@ -5066,7 +5084,7 @@ pub class Parser < Lexer
         macro_var_name = @token.value
         loc = @token.location
         macro_var_exps : Array(ASTNode)? = nil
-        if @token.type == TokenKind::OP_LCURLY
+        if advance_to_lcurly?
           macro_var_exps = parse_macro_var_exps
         end
         pieces << MacroVar.new(macro_var_name, macro_var_exps).at(loc)

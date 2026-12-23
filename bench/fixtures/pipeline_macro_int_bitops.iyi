@@ -1,0 +1,15 @@
+# Hosted NumberLiteral#& | ^ (macros/methods.cr:773-778, int_bin_op): iyi-web's router keeps a route's arguments by a bit mask,
+# `{% if mask & [1, 2, 4, 8][index] != 0 %}`.
+{% for mask in (0..7).to_a %}
+  def picked_{{mask}} : String
+    "{% for index in (0..2).to_a %}{% if mask & [1, 2, 4][index] != 0 %}{{index}}{% end %}{% end %}"
+  end
+{% end %}
+
+puts picked_0.inspect, picked_5.inspect, picked_7.inspect
+
+macro bits
+  puts({{ 12 & 10 }}, {{ 12 | 3 }}, {{ 12 ^ 10 }}, {{ 255_u8 & 15_u8 }}, {{ (6 | 1) & 5 }}, {{ (-1) & 255 }})
+end
+
+bits

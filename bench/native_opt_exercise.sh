@@ -315,11 +315,27 @@ for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stor
 for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
+# An overflow intrinsic of two constants is its result and its flag, at every width and for both signs; one with a
+# variable operand is left to the selector.
+fixture_check simplify fold_overflow_const changed
+fixture_check simplify fold_overflow_var_keep keep
+# An address of the base plus a first index of zero is the base: the integer arithmetic around a pointer reads back through one.
+fixture_check simplify gep_zero changed
+fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
 for name in escaping dynamic volatile volatile_memset; do fixture_check sroa "$name" keep; done
+# The front end writes the length of a zeroed or copied slot as `ptrtoint (getelementptr (T, ptr null, i32 1))`, which
+# no pass folds to a number: SROA reads it as the size of T. Only a length of exactly the slot's bytes, from a null
+# base, covers the slot; padding, a pointer field and a different type of the same size keep working.
+for name in memset_sizeof memset_sizeof_padding memset_sizeof_pointer memcpy_sizeof; do fixture_check sroa "$name" changed; done
+# The front end clears the padding of a struct it builds with byte, half and word stores at odd offsets; stores whole inside
+# the padding are dead for the slot, any other access through such an address keeps the slot.
+fixture_check sroa padding_stores changed
+for name in padding_into_field padding_into_next padding_past_end padding_loaded padding_escaped padding_dynamic padding_volatile padding_other_unit; do fixture_check sroa "$name" keep; done
+for name in memset_sizeof_double memset_sizeof_short memset_sizeof_based memset_sizeof_volatile memset_sizeof_fill memset_sizeof_escaping memset_sizeof_union memcpy_sizeof_outside memcpy_sizeof_type memcpy_sizeof_volatile; do fixture_check sroa "$name" keep; done
 for name in leaf_two returns bottom_up top_level runtime_marking; do fixture_check inline "$name" changed; done
 for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; done
 fixture_check release budget_cold_init changed inline
@@ -574,6 +590,9 @@ fixture_check release scalar_slot changed
 fixture_check release frame_cap changed
 fixture_check release returns_twice changed
 fixture_check release nested_objects changed
+# A struct built on the stack with its write barriers left in the front end's shape is scalar-replaced once the stack barrier
+# pass has taken them away, in a function the escape pass did not rewrite.
+fixture_check release barrier_sroa changed
 if ! "$DRV" print "$(native_path "$FIXTURES/licm/invariant_arith.out.ir")" >"$WORK/licm-release-expected.ir" 2>"$WORK/licm-release.err" || \
    ! "$DRV" run --verify-each release "$(native_path "$FIXTURES/licm/invariant_arith.ir")" >"$WORK/licm-release-actual.ir" 2>"$WORK/licm-release.err" || \
    ! cmp -s "$WORK/licm-release-expected.ir" "$WORK/licm-release-actual.ir"; then
@@ -1241,6 +1260,85 @@ prove_mutation 'M8: actual field offset' src/compiler/ir/opt/sroa.iyi \
   '      offset = offset + mod.layout.offset_of(type, 0) # mutation S6-offset: select the actual field' \
   -- mutation_check M8 sroa fields || fail 'M8 was not caught'
 mutation_result M8
+prove_mutation 'SZ1: a length past the slot' src/compiler/ir/opt/sroa.iyi \
+  'address.base.nil? && address.offset == expected # mutation SZ-len' \
+  'address.base.nil? && address.offset >= expected # mutation SZ-len' \
+  -- mutation_check SZ1 sroa memset_sizeof_double || fail 'SZ1 was not caught'
+mutation_result SZ1
+prove_mutation 'FO1: an unsigned subtract of equal constants borrows' src/compiler/ir/opt/fold.iyi \
+  '      return {value, ua < ub}' \
+  '      return {value, ua <= ub}' \
+  -- mutation_check FO1 simplify fold_overflow_const || fail 'FO1 was not caught'
+mutation_result FO1
+prove_mutation 'BG1: the cleanup after the stack barrier pass waits for an escape rewrite' src/compiler/ir/opt/pipeline.iyi \
+  'selective_escape && !gate_changed && !barrier_changed # barrier-gate' \
+  'selective_escape && !gate_changed # barrier-gate' \
+  -- mutation_check BG1 release barrier_sroa || fail 'BG1 was not caught'
+mutation_result BG1
+prove_mutation 'GZ1: any constant index is zero' src/compiler/ir/opt/simplify.iyi \
+  'if inst.args.size == 2 && int_value(inst.args[1]) == 0_i64 && inst.type == inst.args[0].type # gep-zero' \
+  'if inst.args.size == 2 && !int_value(inst.args[1]).nil? && inst.type == inst.args[0].type # gep-zero' \
+  -- mutation_check GZ1 simplify gep_nonzero_keep || fail 'GZ1 was not caught'
+mutation_result GZ1
+prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
+  '      return {value, uv < ua}' \
+  '      return {value, uv <= ua}' \
+  -- mutation_check FO2 simplify fold_overflow_const || fail 'FO2 was not caught'
+mutation_result FO2
+prove_mutation 'FO3: a narrow signed result that fits is taken to overflow' src/compiler/ir/opt/fold.iyi \
+  '  fits = signed ? stored == exact : unsigned_value(bits, stored).unsafe_to_i64 == exact' \
+  '  fits = signed ? false : unsigned_value(bits, stored).unsafe_to_i64 == exact' \
+  -- mutation_check FO3 simplify fold_overflow_const || fail 'FO3 was not caught'
+mutation_result FO3
+prove_mutation 'SZ2: a length short of the slot' src/compiler/ir/opt/sroa.iyi \
+  'address.base.nil? && address.offset == expected # mutation SZ-len' \
+  'address.base.nil? && address.offset <= expected # mutation SZ-len' \
+  -- mutation_check SZ2 sroa memset_sizeof_short || fail 'SZ2 was not caught'
+mutation_result SZ2
+prove_mutation 'SZ3: a length from a base' src/compiler/ir/opt/sroa.iyi \
+  'address.base.nil? && address.offset == expected # mutation SZ-len' \
+  'address.offset == expected # mutation SZ-len' \
+  -- mutation_check SZ3 sroa memset_sizeof_based || fail 'SZ3 was not caught'
+mutation_result SZ3
+prove_mutation 'SZ4: a volatile memset of a sized slot' src/compiler/ir/opt/sroa.iyi \
+  'size_is?(mod, inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)' \
+  'size_is?(mod, inst.args[2], mod.layout.alloc_size(slot.type)) && true' \
+  -- mutation_check SZ4 sroa memset_sizeof_volatile || fail 'SZ4 was not caught'
+mutation_result SZ4
+prove_mutation 'SZ5: a fill that is not zero' src/compiler/ir/opt/sroa.iyi \
+  'id == IntrinsicId::Memset && use.index == 0 && inst.args.size == 4 && const_int?(inst.args[1], 0_i64) &&' \
+  'id == IntrinsicId::Memset && use.index == 0 && inst.args.size == 4 &&' \
+  -- mutation_check SZ5 sroa memset_sizeof_fill || fail 'SZ5 was not caught'
+mutation_result SZ5
+prove_mutation 'SZ6: a volatile memcpy of sized slots' src/compiler/ir/opt/sroa.iyi \
+  'const_int?(inst.args[3], 0_i64)
+          other = inst.args' \
+  'true
+          other = inst.args' \
+  -- mutation_check SZ6 sroa memcpy_sizeof_volatile || fail 'SZ6 was not caught'
+mutation_result SZ6
+prove_mutation 'SZ7: a zeroed union area with a whole-object operation' src/compiler/ir/opt/sroa.iyi \
+  '    slot.valid = false if slot.bulk
+' \
+  '    nil
+' \
+  -- mutation_check SZ7 sroa memset_sizeof_union || fail 'SZ7 was not caught'
+mutation_result SZ7
+prove_mutation 'PD1: a padding store that reaches into a field' src/compiler/ir/opt/sroa.iyi \
+  'return false if start < range[0] + range[1] && range[0] < start + size # padding-overlap' \
+  'return false if false # padding-overlap' \
+  -- mutation_check PD1 sroa padding_into_field || fail 'PD1 was not caught'
+mutation_result PD1
+prove_mutation 'PD2: a padding store past the end of the slot' src/compiler/ir/opt/sroa.iyi \
+  'return false if size <= 0_i64 || start + size > mod.layout.alloc_size(slot.type)' \
+  'return false if size <= 0_i64' \
+  -- mutation_check PD2 sroa padding_past_end || fail 'PD2 was not caught'
+mutation_result PD2
+prove_mutation 'PD3: a volatile store in the padding' src/compiler/ir/opt/sroa.iyi \
+  'return false unless user.op == Op::Store && use.index == 1 && user.args.size == 2 && ordinary?(user)' \
+  'return false unless user.op == Op::Store && use.index == 1 && user.args.size == 2' \
+  -- mutation_check PD3 sroa padding_volatile || fail 'PD3 was not caught'
+mutation_result PD3
 prove_mutation 'M9: address-taken roots' src/compiler/ir/opt/deadfn.iyi \
   '            note_address(value, live, work, seen) # mutation S6-address: keep address-taken functions' \
   '            nil # mutation S6-address: keep address-taken functions' \

@@ -180,7 +180,7 @@ def join_range_tests(fn : Function) : Bool
       below = first.targets[1 - side]
       away = way_out(below, head)
       second = plain_branch(inside)
-      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test
+      next if second.nil? || inside.insts.size != 2 || inside.insts[0] != second.args[0] || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test
       again = way_out(second.targets[0], inside) == away ? 1 : 0
       beyond = second.targets[1 - again]
       into = second.targets[again]

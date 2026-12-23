@@ -53,6 +53,7 @@ class Threading
     @du = DefUse.new(@fn)
     @gone = Hash(Block, Bool).new
     @behind = Hash(Block, Int32).new
+    @copied = Hash(Block, Block).new
   end
 
   # Where a block is in the graph as it was: a copy stands behind the block it is entered from.
@@ -112,7 +113,8 @@ class Threading
       @du.uses(inst).each do |use|
         user = use.user
         next if block.insts.any? { |own| own == user }
-        return false unless user.op == Op::Phi && user.targets[use.index] == block # thread-local-values
+        return false unless user.op == Op::Phi # thread-local-values
+        user.args.each_with_index { |arg, k| return false if arg == inst && user.targets[k] != block }
       end
     end
     true
@@ -128,8 +130,13 @@ class Threading
       next if test == block
       2.times do |side|
         entry = test.terminator.targets[side]
-        next unless entry.preds.size == 1                       # thread-one-way
-        return side == 0 if @dom.dominates?(place(entry), from) # thread-side
+        if @copied.has_key?(entry)
+          return side == 0 if entry == pred
+          next # thread-copy-alone
+        end
+        # The test may be gone itself: a copy of it that goes this way says the same.
+        next unless entry.preds.size == 1 && (entry.preds[0] == test || @copied[entry.preds[0]]? == test) # thread-one-way
+        return side == 0 if @dom.dominates?(place(entry), from)                                           # thread-side
       end
     end
     nil
@@ -138,6 +145,7 @@ class Threading
   def copy_onto(block : Block, pred : Block, to : Block) : Nil
     copy = @fn.append_basic_block("thread")
     @behind[copy] = place(pred)
+    @copied[copy] = block
     values = Hash(Value, Value).new
     block.insts.each do |inst|
       break if inst == block.terminator

@@ -78,6 +78,20 @@ fixture_stats() {
 # The status is written before doing work, and changed only once the mutant's
 # behavior is observed. Older mutation.sh counts every nonzero as caught, so
 # the caller separately requires status 1, never a build/runtime failure (2).
+# 1 when the random functions show that the mutant's pass changes what one of them does.
+flow_mutation_check() {
+  local label="$1" passes="$2" rc=0
+  printf '2\n' >"$WORK/$label.status"
+  if ! build_driver "$MUTANT"; then
+    echo "mutant $label did not build" >&2; cat "$WORK/build.log" >&2; return 2
+  fi
+  "$PY" "$(native_path "$REPO/bench/native_opt_flow.py")" "$(native_path "$MUTANT")" "$passes" 0 3000 >"$WORK/flow.log" 2>&1 || rc=$?
+  tail -n 2 "$WORK/flow.log" >&2
+  [ "$rc" -ne 1 ] || grep -Eq '^seed [0-9]+: ' "$WORK/flow.log" || rc=2
+  printf '%s\n' "$rc" >"$WORK/$label.status"
+  return "$rc"
+}
+
 mutation_check() {
   local label="$1" pass="$2" name="$3" folder="${4:-$2}" option="${5:-}" status="$WORK/$1.status" rc=0 expected
   printf '2\n' >"$status"
@@ -722,6 +736,11 @@ if ! "$DRV" print "$(native_path "$FIXTURES/layout/invariant_arith_release.out.i
 else
   echo '  ok: release/live invariant arithmetic'
 fi
+
+echo '== 3b. random control flow, before and after a pass'
+for passes in thread ifconv release; do
+  "$PY" "$(native_path "$REPO/bench/native_opt_flow.py")" "$(native_path "$DRV")" "$passes" 0 3000 || fail "$passes changed what a function does"
+done
 
 echo '== 4. CLI contract'
 printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\n' >"$WORK/passes.expected"
@@ -1430,13 +1449,13 @@ prove_mutation 'TH2: a block that calls goes twice' src/compiler/ir/opt/thread.i
 mutation_result TH2
 
 prove_mutation 'TH3: a value another block reads is made in the copies alone' src/compiler/ir/opt/thread.iyi \
-  '        return false unless user.op == Op::Phi && user.targets[use.index] == block # thread-local-values' \
-  '        next unless user.op == Op::Phi && user.targets[use.index] == block # thread-local-values' \
+  '        return false unless user.op == Op::Phi # thread-local-values' \
+  '        next unless user.op == Op::Phi # thread-local-values' \
   -- mutation_check TH3 thread known_keep || fail 'TH3 was not caught'
 mutation_result TH3
 
 prove_mutation 'TH4: a side entered from elsewhere too says the answer' src/compiler/ir/opt/thread.iyi \
-  '        next unless entry.preds.size == 1                       # thread-one-way' \
+  '        next unless entry.preds.size == 1 && (entry.preds[0] == test || @copied[entry.preds[0]]? == test) # thread-one-way' \
   '        nil # thread-one-way' \
   -- mutation_check TH4 thread known_keep || fail 'TH4 was not caught'
 mutation_result TH4
@@ -1448,16 +1467,40 @@ prove_mutation 'TH5: the way straight from a test is taken for the other side' s
 mutation_result TH5
 
 prove_mutation 'TH6: the two sides of the earlier test are exchanged' src/compiler/ir/opt/thread.iyi \
-  '        return side == 0 if @dom.dominates?(place(entry), from) # thread-side' \
-  '        return side == 1 if @dom.dominates?(place(entry), from) # thread-side' \
+  '        return side == 0 if @dom.dominates?(place(entry), from)                                           # thread-side' \
+  '        return side == 1 if @dom.dominates?(place(entry), from)                                           # thread-side' \
   -- mutation_check TH6 thread known || fail 'TH6 was not caught'
 mutation_result TH6
+prove_mutation 'TH7: a side entered from a block that never asked says the answer' src/compiler/ir/opt/thread.iyi \
+  ' && (entry.preds[0] == test || @copied[entry.preds[0]]? == test)' \
+  '' \
+  -- mutation_check TH7 thread known || fail 'TH7 was not caught'
+mutation_result TH7
+prove_mutation 'TH8: what a copy knows holds for all behind the test' src/compiler/ir/opt/thread.iyi \
+  '          next # thread-copy-alone
+' \
+  '          return side == 0 if @dom.dominates?(place(entry), from) # thread-copy-alone
+' \
+  -- mutation_check TH8 thread known || fail 'TH8 was not caught'
+mutation_result TH8
+prove_mutation 'FL1: the random functions see what a copy knows go too far' src/compiler/ir/opt/thread.iyi \
+  '          next # thread-copy-alone
+' \
+  '          return side == 0 if @dom.dominates?(place(entry), from) # thread-copy-alone
+' \
+  -- flow_mutation_check FL1 thread || fail 'FL1 was not caught'
+mutation_result FL1
 
 prove_mutation 'RG1: work between the two compares is dropped' src/compiler/ir/opt/ifconv.iyi \
-  '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
+  '      next if second.nil? || inside.insts.size != 2 || inside.insts[0] != second.args[0] || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
   '      next if second.nil? || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
   -- mutation_check RG1 ifconv range_keep || fail 'RG1 was not caught'
 mutation_result RG1
+prove_mutation 'RG10: work before a test made earlier is dropped' src/compiler/ir/opt/ifconv.iyi \
+  '      next if second.nil? || inside.insts.size != 2 || inside.insts[0] != second.args[0] || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
+  '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
+  -- mutation_check RG10 ifconv range_keep || fail 'RG10 was not caught'
+mutation_result RG10
 
 prove_mutation 'RG2: the way above the range is taken for the way below' src/compiler/ir/opt/ifconv.iyi \
   '      next unless way_out(beyond, inside) == away && into != away # range-one-way-out' \

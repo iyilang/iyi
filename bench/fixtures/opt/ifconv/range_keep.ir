@@ -128,3 +128,18 @@ in:
 out:
   ret i32 0
 }
+
+; The second test was made earlier, and what stands before its branch is work.
+define external i32 @tested_before(i32 %x, ptr %p) {
+entry:
+  %high = icmp sle i32 %x, 9
+  %low = icmp sge i32 %x, 1
+  br i1 %low, label %more, label %out
+more:
+  store i32 %x, ptr %p, align 4
+  br i1 %high, label %in, label %out
+in:
+  ret i32 1
+out:
+  ret i32 0
+}

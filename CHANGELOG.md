@@ -2721,6 +2721,10 @@
   two argument lists was refused when a closure read a variable assigned
   again, and so was a `defer` that narrows one
   (`conn = nil; conn = open; defer conn.close if conn`).
+- **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
+  hosted compiler does.** A word ended at every nested bracket, escape and
+  interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and
+  `%w()` with no word stopped the compiler.
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a

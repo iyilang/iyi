@@ -5,7 +5,7 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 define internal i64 @part_written(i64 %n) {
 entry:
   %a = alloca [2 x i64], align 8
-  %b = alloca [2 x i64], align 8
+  %b = alloca i64, align 8
   br label %loop
 loop:
   %i = phi i64 [ 0, label %entry ], [ %next, label %loop ]

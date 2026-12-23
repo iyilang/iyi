@@ -7395,8 +7395,8 @@ fi
 # parser refuses the require with hosted's bare sentence; without that it read the
 # require, found r no place, and refused it by another sentence (the loader's, for a file whose code has none).
 # pipeline_require_in_def has the require in a def body: the port parses the expansion as the def's body, as hosted
-# does, and its parser refuses the require there with hosted's sentence at the expansion's line and column
-# (inline_macros.iyi expand_inline_macro); without that it reached lower and failed there on the Require.
+# does, and its parser refuses the require there with hosted's bare sentence (a macro text's syntax error carries no
+# place of its own: its site is named on a line after it); without that it reached lower and failed there on the Require.
 # require_body_refusal TOOL FIXTURE PATTERN: 0 when TOOL refuses FIXTURE, writes nothing and says PATTERN (an ERE);
 # 1 when it writes the executable or refuses with another sentence; 2 otherwise.
 require_body_refusal() {
@@ -7418,7 +7418,7 @@ require_body_mutation() {
   require_body_refusal "$WORK/req_tool$EXE" "$@"
 }
 REQ_IMPL_PATTERN="^iyi-compile-native: declarations: can't require inside type declarations$"
-REQ_DEF_PATTERN="^iyi-compile-native: bodies: Syntax error in .*pipeline_require_in_def\.iyi:2:5: can't require inside def$"
+REQ_DEF_PATTERN="^iyi-compile-native: bodies: can't require inside def$"
 req_baseline=1
 for spec in "pipeline_require_again_impl|can't require inside type declarations|$REQ_IMPL_PATTERN" \
   "pipeline_require_in_def|can't require inside def|$REQ_DEF_PATTERN"; do

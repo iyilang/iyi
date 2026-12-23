@@ -77,6 +77,19 @@ def tail_write(flag : Bool)
   puts v
 end
 
+# The same with the variable written before and after the `if`: not refused either where nothing follows the cleanup.
+def tail_write_twice(flag : Bool)
+  v = true
+  defer begin
+    v = 'c'
+    if flag
+      puts 1
+    end
+    v = 2
+  end
+  puts v
+end
+
 before_literal
 same_type_after
 before_if(true)
@@ -84,3 +97,5 @@ before_if(false)
 inner_locals(true)
 tail_write(true)
 tail_write(false)
+tail_write_twice(true)
+tail_write_twice(false)

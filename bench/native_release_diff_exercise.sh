@@ -212,9 +212,11 @@ mutation 'isel: a 32-bit checked operation with an immediate is done in 64 bits,
 mutation 'isel: the constant on the left of a checked subtract is taken as the right operand' "$ISEL" \
   '      if constant.nil? && !form.sub' \
   '      if constant.nil?' default,release imm_sub32 imm_sub64
-mutation 'isel: every constant is an immediate of a checked operation, wide ones too' "$ISEL" \
-  'fits_simm32?(constant.as(Int64)) # overflow-immediate' \
-  'true # overflow-immediate' default,release imm_add64
+mutation 'isel: a constant that does not fit 32 bits is cut to its low half as the immediate of a checked operation' "$ISEL" \
+  '      immediate = constant if fits
+' \
+  '      immediate = (constant.as(Int64) << 32) >> 32 if !constant.nil?
+' default,release imm_add64
 mutation 'isel: the operands of a commutative checked operation are exchanged when its left constant does not fit an immediate' "$ISEL" \
   'source = i.args[1] if swapped && fits # overflow-swap' \
   'source = i.args[1] if swapped # overflow-swap' default,release imm_add64

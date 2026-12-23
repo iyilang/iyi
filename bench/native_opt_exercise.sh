@@ -388,6 +388,8 @@ unroll_fixture_check inline guards inline
 unroll_fixture_check inline budget_settled_across_callers inline
 # A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
 unroll_fixture_check inline loop_site_midsize inline
+# Larger callees have a sixth of the budget: two of three calls in a loop are copied.
+unroll_fixture_check inline loop_site_large inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function called only from a raise path is still called.
@@ -1767,15 +1769,20 @@ prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/op
   -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
 mutation_result SW7
 prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 64 && in_loop?(fn, block))' \
-  '(cost <= 64)' \
+  '(cost <= 120 && in_loop?(fn, block))' \
+  '(cost <= 120)' \
   -- mutation_check IL1 inline straight_site_midsize_keep || fail 'IL1 was not caught'
 mutation_result IL1
 prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 64 && in_loop?(fn, block))' \
+  '(cost <= 120 && in_loop?(fn, block))' \
   '(in_loop?(fn, block))' \
   -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
 mutation_result IL2
+prove_mutation 'IL3: the copies of larger callees have the whole budget' src/compiler/ir/opt/inline.iyi \
+  '    return false if budget.large_used + growth > budget.limit // 6' \
+  '    return false if budget.large_used + growth > budget.limit' \
+  -- mutation_check IL3 inline loop_site_large || fail 'IL3 was not caught'
+mutation_result IL3
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
   '    return 2 # mutation CSE-class: an element is read as any memory' \
   '    return 0 # mutation CSE-class: an element is read as any memory' \

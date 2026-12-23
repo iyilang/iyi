@@ -13,6 +13,9 @@ import compiler/ir/opt/edit::{new_inst, new_phi}
 pub class InlineBudget
   getter limit : Int32
   property used : Int32
+  # The copies of callees over the usual size, made for calls inside loops: they have a share of their own, so that they do
+  # not take the room of the small ones.
+  property large_used : Int32
   # The round of run_inline in progress. A recursive callee is copied only in round 0.
   property round : Int32
 
@@ -22,6 +25,7 @@ pub class InlineBudget
       fn.blocks.each { |block| total = total + block.insts.size }
     end
     @used = total
+    @large_used = 0
     @limit = total + total // 2
     @round = 0
     @eligible = Hash(Function, Int32).new
@@ -293,14 +297,19 @@ def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, 
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
   # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
   # still worth its copy there.
-  unless match_helper || cost <= 40 || (cost <= 64 && in_loop?(fn, block)) || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400) # loop-site-limit
+  unless match_helper || cost <= 40 || (cost <= 120 && in_loop?(fn, block)) || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400) # loop-site-limit
     return false
   end
   # Removing the call and adding the entry branch cancel; cloning preserves
   # the body's instruction count, plus a result phi for non-void calls.
   growth = instruction_count(callee) + (call.type.void? ? 0 : 1)
   return false if instruction_count(fn) + growth > 3000
-  return false if budget.used + growth > budget.limit
+  if !match_helper && cost > 64 && !(callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1)
+    return false if budget.large_used + growth > budget.limit // 6
+    budget.large_used = budget.large_used + growth
+    return true
+  end
+  return false if budget.used - budget.large_used + growth > budget.limit
   true
 end
 

@@ -265,14 +265,28 @@ pub class TypeLookup
     if known = alias_type.aliased_type
       return known
     end
+    resolved = alias_value(alias_type)
+    return resolved if resolved.is_a?(LookupError)
+    alias_type.aliased_type = resolved.as(Type)
+    resolved.as(Type)
+  end
+
+  # What an alias value names, looked up from the alias's scope with the imports of the file that wrote it (hosted
+  # types.cr:3209-3214 reads the path in the alias's own scope): `Bytes` of `alias V = String | Bytes | Array(V)`
+  # is the one the file imported, wherever the alias is met from (the instance `Array(V)` of a recursive alias,
+  # which stays an alias, is restricted from inside Array's own scope).
+  def alias_value(alias_type : AliasType) : Type | LookupError
     scope : ModuleType = program
     if ns = alias_type.namespace
       scope = ns
     end
+    saved = program.current_imports
+    if imports = program.written_imports(alias_type.value)
+      program.current_imports = imports
+    end
     resolved = lookup(scope, alias_type.value)
-    return resolved if resolved.is_a?(LookupError)
-    alias_type.aliased_type = resolved.as(Type)
-    resolved.as(Type)
+    program.current_imports = saved
+    resolved
   end
 
   # ---- unions, metaclasses, procs, self ----

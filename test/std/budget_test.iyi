@@ -1,0 +1,74 @@
+module std/budget_test
+
+import std/budget::{assert_max_allocs, count_allocs}
+
+class Node
+  def initialize(@value : Int32)
+  end
+
+  def value : Int32
+    @value
+  end
+end
+
+def three : Int32
+  a = Node.new(1)
+  b = Node.new(2)
+  c = Node.new(3)
+  a.value + b.value + c.value
+end
+
+def suffix(text : String) : String
+  text + "!"
+end
+
+test "three objects are three allocations" do
+  kept = [] of Node
+  used = count_allocs do
+    kept << Node.new(1)
+    kept << Node.new(2)
+    kept << Node.new(3)
+  end
+  # The array's buffer is grown on the first push.
+  assert_eq(4_i64, used.count)
+end
+
+test "a built string is an allocation" do
+  made = ""
+  used = count_allocs { made = suffix("hi") }
+  assert_eq("hi!", made)
+  assert_eq(1_i64, used.count)
+end
+
+test "a budget passes at the count and fails below it" do
+  kept = [] of Node
+  kept << Node.new(0)
+  assert_max_allocs(3) do
+    kept << Node.new(1)
+    kept << Node.new(2)
+    kept << Node.new(3)
+  end
+  assert_panics("at most 2 allocations") do
+    assert_max_allocs(2) do
+      kept << Node.new(4)
+      kept << Node.new(5)
+      kept << Node.new(6)
+    end
+  end
+  assert_panics("bytes") do
+    assert_max_allocs(1, bytes: 1_i64) { kept << Node.new(7) }
+  end
+end
+
+test "the count is the same every time" do
+  first = count_allocs { puts "" if three > 100 }.count
+  20.times do
+    assert_eq(first, count_allocs { puts "" if three > 100 }.count)
+  end
+end
+
+test "nothing allocated is zero" do
+  total = 0
+  assert_max_allocs(0) { 100.times { |i| total += i } }
+  assert_eq(4950, total)
+end

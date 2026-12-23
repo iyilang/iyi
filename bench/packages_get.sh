@@ -21,6 +21,12 @@
 # that is not there, not the module, or not spelled as a directory is
 # refused by name.
 #
+# Then `iyi mod graph` and `iyi mod why`: every requirement edge the
+# resolver read, root edges first, including an outbid version's manifest;
+# and why a selected module is there, with each requirement that asks for it
+# and a path from the root, the highest minimum MVS picks, and the
+# own-module and absent answers.
+#
 # Then `iyi mod tidy`: a package imported without a `require` gets one -
 # at the version the graph already builds when it has it; a `require`
 # nothing imports is removed, unless it raises a version another module
@@ -176,6 +182,42 @@ step "a module another one outbids is named"
 grep -q "example.test/user/liba builds at v1.1.0: iyi.mod names v1.0.0" get3.log || fail "the raise was not said: $(cat get3.log)"
 "$IYI" run use.iyi > run1.log 2>&1 || { fail "the program did not build"; cat run1.log; }
 grep -q "liba 1.1.0" run1.log || fail "the program ran liba '$(cat run1.log)', not what MVS selected"
+
+step "mod graph and why show the resolved requirement edges"
+cp iyi.mod iyi.mod.before-explain
+cp iyi.sum iyi.sum.before-explain
+"$IYI" mod graph > graph.log 2>&1 || { fail "mod graph failed"; cat graph.log; }
+expected_graph="example.test/user/app -> example.test/user/liba v1.0.0
+example.test/user/app -> example.test/user/libb v1.0.0
+example.test/user/libb v1.0.0 -> example.test/user/liba v1.1.0"
+if [ "$(cat graph.log)" != "$expected_graph" ]; then
+  fail "mod graph printed:
+$(sed 's/^/    /' graph.log)"
+fi
+"$IYI" mod why example.test/user/liba > why-a.log 2>&1 || { fail "mod why liba failed"; cat why-a.log; }
+for line in \
+  "example.test/user/liba v1.1.0 is selected: the highest minimum (v1.0.0, v1.1.0)" \
+  "required through:" \
+  "  example.test/user/app -> example.test/user/liba v1.0.0" \
+  "  example.test/user/app -> example.test/user/libb v1.0.0 -> example.test/user/liba v1.1.0"; do
+  grep -qF -- "$line" why-a.log || fail "mod why liba did not say '$line': $(cat why-a.log)"
+done
+"$IYI" mod why example.test/user/libb > why-b.log 2>&1 || { fail "mod why libb failed"; cat why-b.log; }
+grep -qF "example.test/user/libb v1.0.0 is selected: the highest minimum (v1.0.0)" why-b.log ||
+  fail "mod why libb did not name the selected version: $(cat why-b.log)"
+grep -qF "  example.test/user/app -> example.test/user/libb v1.0.0" why-b.log ||
+  fail "mod why libb did not name its path: $(cat why-b.log)"
+"$IYI" mod why example.test/user/app > why-self.log 2>&1 || { fail "mod why on the root failed"; cat why-self.log; }
+grep -qF "example.test/user/app is this module's own path" why-self.log ||
+  fail "mod why on the root did not say so: $(cat why-self.log)"
+"$IYI" mod why example.test/user/nope > why-none.log 2>&1 || { fail "mod why on an absent module failed"; cat why-none.log; }
+grep -qF "example.test/user/nope is not required by example.test/user/app" why-none.log ||
+  fail "mod why on an absent module did not say so: $(cat why-none.log)"
+if "$IYI" mod graph extra > graph-bad.log 2>&1; then fail "mod graph accepted an extra argument"; fi
+if "$IYI" mod why example.test/user/liba example.test/user/libb > why-bad.log 2>&1; then fail "mod why accepted two modules"; fi
+cmp -s iyi.mod iyi.mod.before-explain || fail "mod graph or why wrote iyi.mod"
+cmp -s iyi.sum iyi.sum.before-explain || fail "mod graph or why wrote iyi.sum"
+[ "$status" -eq 0 ] && echo "  graph lists every edge; why names the highest minimum and each incoming requirement's path"
 
 # A build inside a cached checkout verifies and never writes there. The
 # test was a string prefix, so on Windows a cache spelled in another case

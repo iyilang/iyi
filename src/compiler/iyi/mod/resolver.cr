@@ -19,16 +19,42 @@ module Iyi::Mod
     end
   end
 
+  # One requirement read from a manifest in the resolved graph. The root has
+  # no version of its own; a dependency's edge names the exact version whose
+  # manifest wrote it, which can be a version MVS outbids.
+  record Edge, from_path : String, from_version : SemanticVersion?, requirement : Requirement do
+    def to_s(io : IO) : Nil
+      io << from_path
+      if version = from_version
+        io << " v" << version
+      end
+      io << " -> " << requirement.path << " v" << requirement.version
+    end
+  end
+
+  record Resolution, selections : Array(Selection), edges : Array(Edge)
+
   module Resolver
     # *root* is the program's own manifest. *fetch* answers a module's
     # manifest at an exact version — from a checkout, a fixture, or a test
     # table — and its cost is why visited pairs are asked exactly once.
     def self.resolve(root : ModFile, &fetch : String, SemanticVersion -> ModFile) : Array(Selection)
-      chosen = {} of String => SemanticVersion
-      queue = root.requirements.dup
-      visited = Set({String, SemanticVersion}).new
+      resolve_with_edges(root) { |path, version| fetch.call(path, version) }.selections
+    end
 
-      while requirement = queue.shift?
+    # The same walk, keeping every requirement edge it read. `edges` is
+    # ordered with the root's first, then by the manifest that wrote each,
+    # so the graph says the same thing on every run.
+    def self.resolve_with_edges(root : ModFile, &fetch : String, SemanticVersion -> ModFile) : Resolution
+      chosen = {} of String => SemanticVersion
+      queue = [] of {String, SemanticVersion?, Requirement}
+      root.requirements.each { |requirement| queue << {root.path, nil, requirement} }
+      visited = Set({String, SemanticVersion}).new
+      edges = [] of Edge
+
+      while entry = queue.shift?
+        from_path, from_version, requirement = entry
+        edges << Edge.new(from_path, from_version, requirement)
         if requirement.path == root.path
           raise ModError.new("#{root.path} requires itself; a module's own version is whatever is checked out")
         end
@@ -46,10 +72,17 @@ module Iyi::Mod
             "#{requirement.path} v#{requirement.version} says it is '#{manifest.path}'; " \
             "identity is the path, and these disagree")
         end
-        queue.concat(manifest.requirements)
+        manifest.requirements.each do |child|
+          queue << {manifest.path, requirement.version, child}
+        end
       end
 
-      chosen.map { |path, version| Selection.new(path, version) }.sort_by!(&.path)
+      selections = chosen.map { |path, version| Selection.new(path, version) }.sort_by!(&.path)
+      edges.sort_by! do |edge|
+        {edge.from_version.nil? ? 0 : 1, edge.from_path, edge.from_version.try(&.to_s) || "",
+         edge.requirement.path, edge.requirement.version.to_s}
+      end
+      Resolution.new(selections, edges)
     end
   end
 end

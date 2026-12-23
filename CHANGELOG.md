@@ -1267,8 +1267,8 @@
   registers in every build, and the temporaries of unions and structs with
   `--release`. A task keeps every page its deepest call touched, so a server
   held them for each task's stack: an iyi-web server under 32 connections for
-  15 minutes kept 15.4 KB a stack and 431 MB in all, and keeps 7.8 KB and
-  251 MB (hosted's: 7.0 KB and 241 MB). A chain of `||` or `&&` tests whose
+  15 minutes held 15.3 KB a stack and 501 MB in all, and holds 7.8 KB and
+  325 MB (hosted's: 7.0 KB and 329 MB). A chain of `||` or `&&` tests whose
   value is kept is also compiled as compares and branches rather than one
   boolean per test.
 

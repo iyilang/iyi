@@ -3295,6 +3295,10 @@ class X64Isel
       return
     end
     v = first_leaf(i.args[0])
+    if i.cases.size >= 5
+      lower_switch_tree(i, v, keys)
+      return
+    end
     k = 0
     while k < i.cases.size
       dest = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
@@ -3303,6 +3307,54 @@ class X64Isel
       k = k + 1
     end
     emit_edge_branch(i.targets[0].name)
+  end
+
+  # A switch of five cases or more that no table takes: a binary search over its keys, as many compares as the tree is deep
+  # where a chain makes one for each case a value passes. Each node tests the middle key, goes to its case on equal, to
+  # the lower half on less and on to the upper half otherwise; a run of three keys or fewer is a chain.
+  def lower_switch_tree(i : Inst, v : Int32, keys : Array(Int64)) : Nil
+    order = [] of Int32
+    k = 0
+    while k < keys.size
+      at = order.size
+      while at > 0 && keys[order[at - 1]] > keys[k]
+        at = at - 1
+      end
+      order.insert(at, k)
+      k = k + 1
+    end
+    dests = [] of Int32
+    k = 0
+    while k < keys.size
+      dests << edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+      k = k + 1
+    end
+    fallback = edge_block(@cur_ir_name, i.targets[0].name, true)
+    switch_tree_node(v, keys, order, dests, fallback, 0, order.size - 1)
+  end
+
+  def switch_tree_node(v : Int32, keys : Array(Int64), order : Array(Int32), dests : Array(Int32), fallback : Int32, lo : Int32, hi : Int32) : Nil
+    if hi - lo < 3
+      k = lo
+      while k <= hi
+        compare_const(v, keys[order[k]])
+        branch_if(cc_e, dests[order[k]])
+        k = k + 1
+      end
+      emit(branch(fallback))
+      return
+    end
+    mid = (lo + hi) // 2
+    below = new_block("switch.#{@edge_count}")
+    @edge_count = @edge_count + 1
+    compare_const(v, keys[order[mid]])
+    branch_if(cc_e, dests[order[mid]])
+    branch_if(cc_l, below.index)
+    switch_tree_node(v, keys, order, dests, fallback, mid + 1, hi)
+    saved = @cur
+    @cur = below
+    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 1)
+    @cur = saved
   end
 
   # A switch as a jump table: the value less the lowest case indexes a table of 8-byte block addresses, which the

@@ -1368,6 +1368,14 @@ prove_mutation "thread-locals: an offset another instruction reads too is folded
   '    return nil unless single_local_use?(first, block) && single_local_use?(second, block)' \
   '    return nil unless single_local_use?(first, block)' \
   check_tls_hosted
+prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
+  '    branch_if(cc_l, below.index)' \
+  '    branch_if(cc_g, below.index)' \
+  check_hazards
+prove_mutation "switch search: the lower half leaves out its highest key" "$ISEL" \
+  '    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 1)' \
+  '    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 2)' \
+  check_hazards
 prove_mutation "jump table: a value outside the table is not sent to the default" "$ISEL" \
   '    branch_if(cc_a, default_dest) # table-range-check' \
   '    branch_if(cc_a, default_dest) if false # table-range-check' \
@@ -1735,11 +1743,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 126 ] || fail "the mutation inventory is not 126"
+[ "$mutation_total" -eq 128 ] || fail "the mutation inventory is not 128"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 126 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 128 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 126 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 128 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

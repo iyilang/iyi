@@ -267,7 +267,7 @@ mutation 'peephole: a sum whose overflow is asked for becomes an address' "$PEEP
   ' && !flags_wanted?(insts, k + 1) # sum-flags-unread' \
   ' # sum-flags-unread' release operand_forms
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
-  '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst)))) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias
 
 FRAME=src/compiler/native/frame.iyi

@@ -8,6 +8,7 @@ import compiler/ir/opt/analysis::{Cfg, DomTree}
 import compiler/ir/opt/effects::{pure?, writes_memory?, opaque?}
 import compiler/ir/opt/cse::{memory_class}
 import compiler/ir/opt/fold::{int_value, icmp_holds?}
+import compiler/ir/opt/edit::{new_inst}
 
 # The effects classifier describes side effects, not whether integer division
 # can trap. A zero-trip loop must not execute division in its preheader.
@@ -78,6 +79,7 @@ class Licm
     @writes = [] of Int32
     @jumps = [] of Array(Int32)
     @first_turns = Hash(Int32, Int32).new
+    @entry_ways = Hash(Int32, Array(Int32)).new
     k = 0
     while k < @cfg.size
       @inner << -1
@@ -389,25 +391,101 @@ class Licm
     false
   end
 
-  # The block a load of a field may be moved to: the preheader of the outermost loop that does not write what the load
-  # reads, whose entry touches the same object, and in which the address is available. -1 when it stays.
+  # The blocks the loop's first turn goes through whatever the program did before it: the header, the block its test is known
+  # to go to, and those a plain branch leads on to. The last may end in a branch of its own. A call, which may not come
+  # back, and a write end the way before their block.
+  def entry_way(loop_id : Int32) : Array(Int32)
+    if known = @entry_ways[loop_id]?
+      return known
+    end
+    way = [] of Int32
+    b = @headers[loop_id]
+    while way.size < 6 && @cfg.block(b).insts.none? { |inst| inst.op == Op::Call || inst.op == Op::Invoke || writes_memory?(inst) || opaque?(inst) } # entry-way-quiet
+      way << b
+      following = @cfg.block(b).terminator.op == Op::Br ? @cfg.succs(b)[0] : (way.size == 1 ? first_turn(loop_id) : -1)
+      break if following < 0 || @cfg.preds(following).size != 1 || !inside?(following, loop_id)
+      b = following
+    end
+    @entry_ways[loop_id] = way
+    way
+  end
+
+  # The block a load may be moved to: the preheader of the outermost loop that does not write what the load reads, in which
+  # the address is available, and whose first turn runs the load itself or touches the same object. -1 when it stays.
   def load_destination(inst : Inst, location : Int32, owner : Int32) : Int32
-    return -1 if opaque?(inst) || !field_of?(inst.args[0])
-    gep = inst.args[0].as(Inst)
-    cls = memory_class(gep)
+    return -1 if opaque?(inst)
+    field = field_of?(inst.args[0])
+    cls = memory_class(inst.args[0])
+    return -1 unless inst.args[0].is_a?(Inst) # licm-global-stays: another thread's news may come through a global
+    at = @places[inst]
     blocked = cls == 1 ? 3 : (cls == 2 ? 5 : 7) # a load of a class is changed by a write to it or to anything
     best = -1
     loop_id = @nearest[owner]
     while loop_id >= 0
       break unless @preheaders[loop_id] >= 0 && available?(location, @preheaders[loop_id])
-      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard
+      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst)))) # licm-load-guard
       best = @preheaders[loop_id]
+      at = best
       loop_id = @parents[loop_id]
       while loop_id >= 0 && @preheaders[loop_id] < 0
         loop_id = @parents[loop_id]
       end
     end
     best
+  end
+
+  # A check the first turn of a loop makes in any case, of a value the loop does not change, is made once, before the loop: every
+  # turn would answer it alike. Its other way ends the program's way here (it raises), and reads nothing the loop makes. One
+  # check a call; the control flow has changed after it.
+  def hoist_check : Bool
+    loop_id = 0
+    while loop_id < @headers.size
+      return true if @preheaders[loop_id] >= 0 && hoist_check_of(loop_id)
+      loop_id = loop_id + 1
+    end
+    false
+  end
+
+  def hoist_check_of(loop_id : Int32) : Bool
+    way = entry_way(loop_id)
+    return false if way.empty?
+    checking = @cfg.block(way[way.size - 1])
+    check = checking.terminator
+    return false unless check.op == Op::CondBr && check.loop_mark == 0 && check.targets.size == 2 && check.targets[0] != check.targets[1]
+    entry = @preheaders[loop_id]
+    return false unless outside_value?(check.args[0], entry) # check-invariant
+    raises = @cfg.block(@cfg.index(check.targets[0])).terminator.op == Op::Unreachable ? 0 : 1
+    raising = check.targets[raises]
+    return false unless raising.terminator.op == Op::Unreachable && raising.preds.size == 1
+    own = Hash(Inst, Bool).new
+    raising.insts.each do |inst|
+      return false if inst.op == Op::Phi || inst.args.any? { |arg| !(arg.is_a?(Inst) && own.has_key?(arg.as(Inst))) && !outside_value?(arg, entry) } # check-raises-alone
+      own[inst] = true
+    end
+    before = @cfg.block(entry)
+    header = @cfg.block(@headers[loop_id])
+    after = @fn.append_basic_block("licm.checked")
+    jump = before.insts.pop
+    before.insts << new_inst(Op::CondBr, check.type, [check.args[0]] of Value, 0_i64, nil, raises == 0 ? [raising, after] : [after, raising]) # check-ways
+    after.insts << jump
+    header.insts.each do |inst|
+      break unless inst.op == Op::Phi
+      k = 0
+      while k < inst.targets.size
+        inst.targets[k] = after if inst.targets[k] == before
+        k = k + 1
+      end
+    end
+    checking.insts.pop
+    checking.insts << new_inst(Op::Br, check.type, [] of Value, 0_i64, nil, [check.targets[1 - raises]])
+    true
+  end
+
+  # Whether a value is there at the end of the block before the loop: a constant is in no block.
+  def outside_value?(value : Value, entry : Int32) : Bool
+    return true unless value.is_a?(Inst)
+    location = @places[value.as(Inst)]?
+    location.nil? || @dom.dominates?(location.as(Int32), entry)
   end
 
   def run : Bool
@@ -473,5 +551,18 @@ pub def run_licm(mod : Module, fn : Function) : Bool
   return false unless retreating
   dom = DomTree.new(cfg)
   return false if irreducible?(cfg, dom)
-  Licm.new(fn, cfg, dom).run
+  changed = false
+  rounds = 0
+  loop do
+    pass = Licm.new(fn, cfg, dom)
+    changed = true if pass.run
+    # What follows a check that has left the loop may leave it too.
+    break unless rounds < 8 && pass.hoist_check
+    changed = true
+    rounds = rounds + 1
+    fn.relink
+    cfg = Cfg.new(fn)
+    dom = DomTree.new(cfg)
+  end
+  changed
 end

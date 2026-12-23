@@ -1860,7 +1860,7 @@ prove_mutation 'CSE-leaves: a store of a field leaves the fields as they were' s
   -- mutation_check CSE-leaves cse array_classes || fail 'CSE-leaves was not caught'
 mutation_result CSE-leaves
 prove_mutation 'LH1: a load of an array field leaves a loop whose header never touches the array' src/compiler/ir/opt/licm.iyi \
-  '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst)))) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' \
   -- mutation_check LH1 licm array_field_stays || fail 'LH1 was not caught'
 mutation_result LH1
@@ -1879,6 +1879,36 @@ prove_mutation 'LH4: the first turn of any counted loop runs its body' src/compi
   '    target = @cfg.index(term.targets[0]) # licm-first-turn' \
   -- mutation_check LH4 licm array_field_first_turn || fail 'LH4 was not caught'
 mutation_result LH4
+prove_mutation 'LC1: a check leaves a loop past a call or a store' src/compiler/ir/opt/licm.iyi \
+  '    while way.size < 6 && @cfg.block(b).insts.none? { |inst| inst.op == Op::Call || inst.op == Op::Invoke || writes_memory?(inst) || opaque?(inst) } # entry-way-quiet' \
+  '    while way.size < 6 # entry-way-quiet' \
+  -- mutation_check LC1 licm check_stays || fail 'LC1 was not caught'
+mutation_result LC1
+prove_mutation 'LC2: a check of the turn leaves the loop' src/compiler/ir/opt/licm.iyi \
+  '    return false unless outside_value?(check.args[0], entry) # check-invariant' \
+  '    nil # check-invariant' \
+  -- mutation_check LC2 licm check_stays || fail 'LC2 was not caught'
+mutation_result LC2
+prove_mutation 'LC3: a check that names the turn in what it raises leaves the loop' src/compiler/ir/opt/licm.iyi \
+  '!(arg.is_a?(Inst) && own.has_key?(arg.as(Inst))) && !outside_value?(arg, entry) } # check-raises-alone' \
+  'false } # check-raises-alone' \
+  -- mutation_check LC3 licm check_stays || fail 'LC3 was not caught'
+mutation_result LC3
+prove_mutation 'LC4: a check leaves a loop that may not turn' src/compiler/ir/opt/licm.iyi \
+  '      following = @cfg.block(b).terminator.op == Op::Br ? @cfg.succs(b)[0] : (way.size == 1 ? first_turn(loop_id) : -1)' \
+  '      following = @cfg.succs(b)[0]' \
+  -- mutation_check LC4 licm check_stays || fail 'LC4 was not caught'
+mutation_result LC4
+prove_mutation 'LC5: the two ways of a check are exchanged' src/compiler/ir/opt/licm.iyi \
+  'raises == 0 ? [raising, after] : [after, raising]) # check-ways' \
+  'raises == 0 ? [after, raising] : [raising, after]) # check-ways' \
+  -- mutation_check LC5 licm check_first_turn || fail 'LC5 was not caught'
+mutation_result LC5
+prove_mutation 'LC6: a load of a global leaves the loop' src/compiler/ir/opt/licm.iyi \
+  '    return -1 unless inst.args[0].is_a?(Inst) # licm-global-stays' \
+  '    nil # licm-global-stays' \
+  -- mutation_check LC6 licm first_turn_load_stays || fail 'LC6 was not caught'
+mutation_result LC6
 prove_mutation 'PX1: a zero extension keeps the signed order' src/compiler/ir/opt/prove.iyi \
   'left.as(Inst).op == Op::SExt && right.as(Inst).op == Op::SExt # prove-extended-pair' \
   '(left.as(Inst).op == Op::SExt || left.as(Inst).op == Op::ZExt) && (right.as(Inst).op == Op::SExt || right.as(Inst).op == Op::ZExt) # prove-extended-pair' \

@@ -1465,23 +1465,45 @@ prove_mutation 'ID14: a fill writes the byte one higher' src/compiler/ir/opt/idi
   '@builder.const_int(types.int8, fill + 1_i64)' \
   -- mutation_check ID14 idiom fill_ones || fail 'ID14 was not caught'
 mutation_result ID14
-prove_mutation 'BD1: the bound of a mask is one past the mask' src/compiler/ir/opt/simplify.iyi \
-  '      c.as(Int64).unsafe_to_u64 & all' \
-  '      (c.as(Int64).unsafe_to_u64 & all) + 1_u64' \
+prove_mutation 'BD1: the bound of a constant is one past the constant' src/compiler/ir/opt/fold.iyi \
+  '  when Op::ConstInt
+    unsigned_value(bits, inst.aux_int)
+  when Op::And' \
+  '  when Op::ConstInt
+    unsigned_value(bits, inst.aux_int) &+ 1_u64
+  when Op::And' \
   -- mutation_check BD1 simplify fold_bounded || fail 'BD1 was not caught'
 mutation_result BD1
 prove_mutation 'BD2: a compare at the bound itself is settled' src/compiler/ir/opt/simplify.iyi \
-  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)' \
-  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k + 1_u64 >= limit.as(UInt64)' \
+  '    result = if pred == IntPredicate::UGT.value.to_i64 && k >= limit' \
+  '    result = if pred == IntPredicate::UGT.value.to_i64 && k + 1_u64 >= limit' \
   -- mutation_check BD2 simplify fold_bounded_keep || fail 'BD2 was not caught'
 mutation_result BD2
-prove_mutation 'BD3: a signed compare is settled by the unsigned bound' src/compiler/ir/opt/simplify.iyi \
-  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)
-               false' \
-  '    result = if (inst.aux_int == IntPredicate::UGT.value.to_i64 || inst.aux_int == IntPredicate::SGT.value.to_i64) && k >= limit.as(UInt64)
-               false' \
+prove_mutation 'BD3: a signed compare is settled by a bound that reaches the sign' src/compiler/ir/opt/simplify.iyi \
+  '      return nil if limit >= half # signed-bound' \
+  '      nil # signed-bound' \
   -- mutation_check BD3 simplify fold_bounded_keep || fail 'BD3 was not caught'
 mutation_result BD3
+prove_mutation 'BD4: a sum that may wrap is bounded by the sum of the bounds' src/compiler/ir/opt/fold.iyi \
+  '    return nil if b.nil? || a.as(UInt64) > all &- b.as(UInt64) # add-bound: the sum does not wrap' \
+  '    return nil if b.nil? # add-bound: the sum does not wrap' \
+  -- mutation_check BD4 simplify fold_bounded_keep || fail 'BD4 was not caught'
+mutation_result BD4
+prove_mutation 'BD5: a sign extension keeps a bound that reaches the sign' src/compiler/ir/opt/fold.iyi \
+  '    return nil if a.nil? || a.as(UInt64).unsafe_shr(from.bits - 1) != 0_u64 # sext-bound: the sign is clear' \
+  '    return nil if a.nil? # sext-bound: the sign is clear' \
+  -- mutation_check BD5 simplify fold_bounded_keep || fail 'BD5 was not caught'
+mutation_result BD5
+prove_mutation 'BD6: the greatest remainder is two less than the divisor' src/compiler/ir/opt/fold.iyi \
+  '    return divisor &- 1_u64 if inst.op == Op::URem # urem-bound' \
+  '    return divisor &- 2_u64 if inst.op == Op::URem # urem-bound' \
+  -- mutation_check BD6 simplify fold_bounded_keep || fail 'BD6 was not caught'
+mutation_result BD6
+prove_mutation 'BD7: a signed compare against a negative constant is settled the wrong way' src/compiler/ir/opt/simplify.iyi \
+  '      return @builder.const_int(@mod.types.int1, greater ? 1_i64 : 0_i64) if negative' \
+  '      return @builder.const_int(@mod.types.int1, greater ? 0_i64 : 1_i64) if negative' \
+  -- mutation_check BD7 simplify fold_bounded || fail 'BD7 was not caught'
+mutation_result BD7
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \

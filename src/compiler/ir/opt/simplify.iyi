@@ -10,7 +10,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{DefUse, Use, local_value?}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast, fold_overflow}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast, fold_overflow, value_bound}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -399,49 +399,47 @@ class Simplifier
     nil
   end
 
-  # The greatest value `v` can have as an unsigned integer, when its instruction says so: a logical shift right by a
-  # constant, an and with a constant, a zero extension, a remainder by a constant. nil when nothing is known.
-  def unsigned_bound(v : Value) : UInt64?
-    return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits <= 64
-    inst = v.as(Inst)
-    bits = v.type.bits
-    all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_u64)
-    case inst.op
-    when Op::LShr
-      k = int_value(inst.args[1])
-      return nil if k.nil? || k.as(Int64) <= 0_i64 || k.as(Int64) >= bits.to_i64
-      all.unsafe_shr(k.as(Int64).to_u64) # lshr-bound
-    when Op::And
-      c = int_value(inst.args[1])
-      c = int_value(inst.args[0]) if c.nil?
-      return nil if c.nil?
-      c.as(Int64).unsafe_to_u64 & all
-    when Op::ZExt
-      from = inst.args[0].type
-      return nil unless from.int? && from.bits < bits
-      0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - from.bits).to_u64)
-    else
-      nil
-    end
-  end
-
-  # An unsigned compare of a value with a known bound against a constant that settles it: `x >> 3 > 2^63 - 1`.
+  # A compare of a value with a known bound against a constant that settles it: `x >> 3 > 2^63 - 1` unsigned, and signed when
+  # the bound leaves the sign clear, `(x & 4095) / 64 < 0`.
   def fold_bounded_icmp(inst : Inst) : Value?
     return nil unless inst.args[0].type.int? && inst.args[0].type.bits <= 64
-    limit = unsigned_bound(inst.args[0])
     c = int_value(inst.args[1])
-    return nil if limit.nil? || c.nil?
+    return nil if c.nil?
+    found = value_bound(inst.args[0])
+    return nil if found.nil?
+    limit = found.as(UInt64)
     bits = inst.args[0].type.bits
-    all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_u64)
-    k = c.as(Int64).unsafe_to_u64 & all
-    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)
+    k = c.as(Int64).unsafe_to_u64 & 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+    pred = inst.aux_int
+    if pred == IntPredicate::SGT.value.to_i64 || pred == IntPredicate::SLE.value.to_i64 || pred == IntPredicate::SLT.value.to_i64 || pred == IntPredicate::SGE.value.to_i64
+      half = 1_u64.unsafe_shl(bits - 1)
+      return nil if limit >= half # signed-bound
+      negative = k >= half
+      greater = pred == IntPredicate::SGT.value.to_i64 || pred == IntPredicate::SGE.value.to_i64
+      return @builder.const_int(@mod.types.int1, greater ? 1_i64 : 0_i64) if negative
+      # Neither side has its sign set: the unsigned predicate says the same.
+      pred = if pred == IntPredicate::SGT.value.to_i64
+               IntPredicate::UGT.value.to_i64
+             elsif pred == IntPredicate::SLE.value.to_i64
+               IntPredicate::ULE.value.to_i64
+             elsif pred == IntPredicate::SLT.value.to_i64
+               IntPredicate::ULT.value.to_i64
+             else
+               IntPredicate::UGE.value.to_i64
+             end
+    end
+    result = if pred == IntPredicate::UGT.value.to_i64 && k >= limit
                false
-             elsif inst.aux_int == IntPredicate::ULE.value.to_i64 && k >= limit.as(UInt64)
+             elsif pred == IntPredicate::ULE.value.to_i64 && k >= limit
                true
-             elsif inst.aux_int == IntPredicate::ULT.value.to_i64 && k > limit.as(UInt64)
+             elsif pred == IntPredicate::ULT.value.to_i64 && k > limit
                true
-             elsif inst.aux_int == IntPredicate::UGE.value.to_i64 && k > limit.as(UInt64)
+             elsif pred == IntPredicate::UGE.value.to_i64 && k > limit
                false
+             elsif pred == IntPredicate::ULT.value.to_i64 && k == 0_u64
+               false
+             elsif pred == IntPredicate::UGE.value.to_i64 && k == 0_u64
+               true
              else
                return nil
              end

@@ -191,7 +191,7 @@ prove_mutation "unbound generic name drops its type variables" "$TOP_LEVEL" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "nilable cast is typed as its target without Nil" "$TYPE_NODES" \
-  "visitor.program.type_merge(TypeQueries.virtual_type(result), visitor.program.nil_type)" \
+  "TypeIntersect.union_or_nil(visitor.program, [TypeQueries.virtual_type(result), visitor.program.nil_type] of Type).as(Type)" \
   "TypeQueries.virtual_type(result)" \
   -- check_outputs_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

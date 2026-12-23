@@ -781,6 +781,19 @@ is_a_union_port() {
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
 }
+# A failed cast says the same on both sides: its message names the type as written.
+cast_failure_port() {
+  local side
+  (cd "$REPO/bench/fixtures/compile_cast_failure" && "$COMPILE" main.iyi -o "$WORK_NATIVE/iyi_cast_failure$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cast_failure.log" 2>&1 || {
+    printf '%s\n' "cast_failure is refused: $(port_message "$WORK/iyi_cast_failure.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_cast_failure$EXE" > /dev/null 2> "$WORK/iyi_cast_failure.err"
+  side=$(grep -o 'Cast from .* failed' "$WORK/iyi_cast_failure.err")
+  [ "$side" = "Cast from Line to Round failed" ] && return 0
+  printf '%s\n' "the port's failed cast says: $(head -1 "$WORK/iyi_cast_failure.err")" > "$WORK/why"
+  return 1
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1384,7 +1397,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_is_a_union.txt")" = "$(printf 'closed (Circle | Square)\nclosed\nfalse\nfalse\nclosed (Circle | Square)\nclosed\ntrue\ntrue\nopen Shape\nopen 3\ntrue\nfalse\nclosed (Circle | Square)\nclosed\nfalse\nfalse\nnumber\nnothing\ntrue\n3\n7\nfalse\n2\nNil\n')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_is_a_union.txt")" = "$(printf 'closed (Circle | Square)\nclosed\nfalse\nfalse\nclosed (Circle | Square)\nclosed\ntrue\ntrue\nopen Shape\nopen 3\ntrue\nfalse\nclosed (Circle | Square)\nclosed\nfalse\nfalse\nnumber\nnothing\ntrue\n3\n7\nfalse\n2\nNil\n\ntrue\nfalse true true false')" ] \
    && is_a_union_port; then
   echo "  compile_is_a_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_is_a_union.txt" | tr '\n' ' '))"
 else
@@ -1398,6 +1411,15 @@ if prelude_shipped union_member_virtual "$REPO/bench/fixtures/compile_union_memb
   echo "  compile_union_member_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_member_virtual.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_member_virtual diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+(cd "$REPO/bench/fixtures/compile_cast_failure" && "$IYI" build -o "$WORK_NATIVE/cr_cast_failure$EXE" main.iyi) > "$WORK/cr_cast_failure.log" 2>&1 || true
+"$WORK/cr_cast_failure$EXE" > /dev/null 2> "$WORK/cr_cast_failure.err" || true
+if [ "$(grep -o 'Cast from .* failed' "$WORK/cr_cast_failure.err")" = "Cast from Line to Round failed" ] && cast_failure_port; then
+  echo "  compile_cast_failure: identical message (Cast from Line to Round failed)"
+else
+  echo "  FAIL: compile_cast_failure: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3967,6 +3989,12 @@ mutate_compiler_source "a class in a union a container holds is only itself, not
   '      if members.any? { |member| virtual_type(member) != member }' \
   '      if false' \
   -- check_port_fn union_member_virtual_port
+# The message of a failed cast names the type as written.
+mutate_compiler_source "a failed cast to a module names the classes that include it" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    raise_cast_failed(low, tid, TypeQueries.virtual_type(to_raw.as(Type)), node)' \
+  '    raise_cast_failed(low, tid, to_type, node)' \
+  -- check_port_fn cast_failure_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

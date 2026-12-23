@@ -55,3 +55,18 @@ puts shapes.reject { |x| !x.is_a?(Tilted | Line) }.size
 # A type no variable is held as, asked of a value that is never of it: the answer is nil, not that type or nil.
 never = Square.new(6).as(Shape).as?(Int)
 puts typeof(never), never
+
+# A module two of the classes include.
+module Round
+end
+
+class Ball < Shape
+  include Round
+end
+
+class Ring < Shape
+  include Round
+end
+
+puts Line.new(7).as(Shape).as?(Round).nil?
+puts shapes.map { |x| x.as?(Square | Round) }.map { |x| x.nil? }.join(" ")

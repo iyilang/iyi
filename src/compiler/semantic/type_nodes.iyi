@@ -552,7 +552,8 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
       result = f.as(Type)
     end
   end
-  visitor.set_type(node, visitor.program.type_merge(TypeQueries.virtual_type(result), visitor.program.nil_type))
+  # Hosted Program#nilable adds nil to the members as they are.
+  visitor.set_type(node, TypeIntersect.union_or_nil(visitor.program, [TypeQueries.virtual_type(result), visitor.program.nil_type] of Type).as(Type))
   false
 end
 

@@ -752,6 +752,37 @@ free_metaclass_named_port() {
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
 }
+# A `new` generated from an initialize a class inherits reads its restrictions in the class's own scope.
+inherited_new_scope_port() {
+  prelude_port inherited_new_scope "$REPO/bench/fixtures/compile_inherited_new_scope" main.iyi
+}
+inherited_new_program_port() {
+  prelude_port inherited_new_program "$REPO/bench/fixtures/compile_inherited_new_scope" open.iyi
+}
+# Overloads compared through an alias read the traits an impl gave a type as parents at the impl's arguments.
+# A lib names its types with aliases and typedefs: an alias is the type it names in a fun's types, and a typedef'd pointer's methods are the pointer's.
+lib_alias_port() {
+  prelude_port lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi
+}
+# `T.class` and `T.type_vars` of the type a def's free variable names.
+macro_type_class_port() {
+  prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
+}
+# A block's parameter types are the virtual types of the classes the proc type written for it names.
+block_input_virtual_port() {
+  prelude_port block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi
+}
+# A union written in a return type of a def with free variables holds the virtual type of each class.
+free_union_virtual_port() {
+  prelude_port free_union_virtual "$REPO/bench/fixtures/compile_free_union_virtual" main.iyi
+}
+alias_overload_trait_parent_port() {
+  prelude_port alias_overload_trait_parent "$REPO/bench/fixtures/compile_alias_overload_trait_parent" main.iyi
+}
+# A free variable only a nil argument's union restriction writes stays unbound, and no lookup of it is made.
+free_nil_default_port() {
+  prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
+}
 
 # compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
 # the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
@@ -1129,6 +1160,78 @@ if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" ma
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a call on an abstract leaf diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_scope "$REPO/bench/fixtures/compile_inherited_new_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_scope.txt")" = "$(printf 'InsCoreGlob::LinkLost\nInsErrors::StreamError\nNil\nInsErrors::StreamError\nArray(Int32)\nNil')" ] \
+   && inherited_new_scope_port; then
+  echo "  compile_inherited_new_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_program "$REPO/bench/fixtures/compile_inherited_new_scope" open.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_program.txt")" = "$(printf 'InsCoreOpen::WireLost\nInsErrors::DBError\nInsErrors::DBError\nNil\nInsCoreGlob::LinkLost\nNil')" ] \
+   && inherited_new_program_port; then
+  echo "  compile_inherited_new_program: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_program.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize read a name of the program's imports otherwise: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2')" ] \
+   && free_nil_default_port; then
+  echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_overload_trait_parent "$REPO/bench/fixtures/compile_alias_overload_trait_parent" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_overload_trait_parent.txt")" = "$(printf 'bytes\narray\nstring\narray\ndeque\npair\npair\narray')" ] \
+   && alias_overload_trait_parent_port; then
+  echo "  compile_alias_overload_trait_parent: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_overload_trait_parent.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: overloads compared through an alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_union_virtual "$REPO/bench/fixtures/compile_free_union_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt")" = "$(printf 'rows\ntrue\nrows\nempty\nderived\nderived\nNil\ntrue\ntrue')" ] \
+   && free_union_virtual_port; then
+  echo "  compile_free_union_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a union in the return type of a def with free variables diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_alias.txt")" = "$(printf 'true\nfalse\n7\n4\n6\nInt32')" ] \
+   && lib_alias_port; then
+  echo "  compile_lib_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_alias.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a lib's alias or typedef diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt")" = "$(printf 'rows\n4\nempty\nderived\nrows\ndone')" ] \
+   && block_input_virtual_port; then
+  echo "  compile_block_input_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a block parameter's class diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_class.txt")" = "$(printf 'builds\nplain\nplain\nplain\n0\n0\n1\n2\n3\nnone\nInt32\nString, Int32\nInt32, String\nArray(Int32)\ntuple of 2\nother\nother')" ] \
+   && macro_type_class_port; then
+  echo "  compile_macro_type_class: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_type_class.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: T.class or T.type_vars in a macro diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3179,6 +3282,11 @@ mutate_compiler_source "a captured block's output binds without the type system"
   '                      if FreeBindings.bind(output, bt, free_names, bound)' \
   -- check_port_fn free_block_output_port
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
+mutate_compiler_source "a captured block's input keeps the alias written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
+  '                inputs.each { |input| input_types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, target_def)) }' \
+  -- check_port_fn alias_imports_port
 # An alias is read with the imports of the file that wrote it.
 mutate_compiler_source "an alias is read with the imports of the file that asks for it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -3371,6 +3479,83 @@ mutate_compiler_source "a generic class nothing instantiates is no leaf" \
   '      return instances.all? { |instance| abstract_leaf?(instance) }' \
   '      return false' \
   -- check_port_fn abstract_leaf_port
+# A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
+# without a header import.
+mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.is_a?(Def) && @program.typing_new?(node.as(Def))' \
+  '    if false && node.is_a?(Def) && @program.typing_new?(node.as(Def))' \
+  -- check_port_fn inherited_new_scope_port
+mutate_compiler_source "a path reads no name the program's files imported that its own file declares" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?' \
+  '      curr = nil if curr.nil?' \
+  -- check_port_fn inherited_new_program_port
+# A free variable only union restrictions write, which the argument met by another alternative, is not looked up.
+mutate_compiler_source "a union restriction's free variable the argument did not bind is looked up" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
+  '          deferred = true if false' \
+  -- check_port_fn free_nil_default_port
+mutate_compiler_source "a named argument's free variable restriction is looked up bound" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  -- check_port_fn free_nil_default_port
+# The classes of a union a def with free variables answers are virtual types.
+mutate_compiler_source "a union looked up with free variables holds plain classes" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
+      return member if member.is_a?(LookupError)
+      members << TypeQueries.virtual_type(member.as(Type))' \
+  '      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
+      return member if member.is_a?(LookupError)
+      members << member.as(Type)' \
+  -- check_port_fn free_union_virtual_port
+# What a macro reads of the type a free variable names: its metaclass and its type arguments.
+mutate_compiler_source "a free variable's type node reads no relatives" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))' \
+  '    nil' \
+  -- check_port_fn macro_type_class_port
+mutate_compiler_source "a free variable's type node has no type arguments" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '    if members = type_var_nodes(owner)' \
+  '    if members = (type_var_nodes(owner) if false)' \
+  -- check_port_fn macro_type_class_port
+# A block's input types are virtual types.
+mutate_compiler_source "a yielded block's input type is the plain class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      input_type = TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def)))' \
+  '      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))' \
+  -- check_port_fn block_input_virtual_port
+mutate_compiler_source "a captured block's input type is the plain class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
+  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  -- check_port_fn block_input_virtual_port
+# A lib's alias is the type it names in a fun's argument and return types; a typedef'd pointer is called as the pointer is.
+mutate_compiler_source "a lib fun's argument type keeps the alias written" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        f.arg_types[i] = remove_alias_if_simple(f.arg_types[i])' \
+  '        f.arg_types[i] = f.arg_types[i]' \
+  -- check_port_fn lib_alias_port
+mutate_compiler_source "a lib fun's return type keeps the alias written" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        f.resolved_return = remove_alias_if_simple(declared)' \
+  '        f.resolved_return = declared' \
+  -- check_port_fn lib_alias_port
+mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)' \
+  '        rec_type = rec_type' \
+  -- check_port_fn lib_alias_port
+# The traits an impl gave a type are its parents at the impl's arguments.
+mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if parent.is_a?(GenericTraitType)' \
+  '      if false && parent.is_a?(GenericTraitType)' \
+  -- check_port_fn alias_overload_trait_parent_port
 mutate_compiler_source "a global path is not looked up in the program's ancestors" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if found = lookup_path_item_in_parents(self, name)' \

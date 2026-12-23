@@ -2,7 +2,7 @@ module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
-import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, GenericTraitType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
@@ -349,6 +349,12 @@ pub class MacroBindings
       set_union_members(result.facts.as(MacroTypeFacts), type.as(UnionType), written)
     end
     owner = type.devirtualize
+    # What a macro reads of the type besides its name (`T.class`, `T.superclass`, `T.has_method?`), as of a type named in a
+    # path.
+    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))
+    if members = type_var_nodes(owner)
+      result.facts.as(MacroTypeFacts).type_var_members = members
+    end
     if has_instance_vars?(owner)
       # Hosted TypeNode.instance_vars: read when the macro asks, as the type then holds them; a virtual type holds its
       # base type's.
@@ -391,6 +397,31 @@ pub class MacroBindings
     return [other, nil_member] of Type if other.virtual?
     return [nil_member, other] of Type if written
     nil
+  end
+
+  # Hosted TypeNode.type_vars (methods.cr:2602-2632): a tuple's members, a generic instance's arguments, nothing for a class
+  # with none. Nil for the types whose arguments are not all types (a static array's size) or that the port does not list
+  # as hosted does (a named tuple, a proc, a pointer, a generic that is not instantiated).
+  def self.type_var_nodes(type : Type) : Array(MacroMemberNode)?
+    members : Array(Type)
+    if type.is_a?(TupleInstanceType)
+      members = type.as(TupleInstanceType).tuple_types
+    elsif type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
+      return nil
+    elsif type.is_a?(GenericInstanceType)
+      members = [] of Type
+      type.as(GenericInstanceType).type_vars.each_value { |var| members << var }
+    elsif type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+      return nil
+    else
+      members = [] of Type
+    end
+    nodes = [] of MacroMemberNode
+    members.each do |member|
+      shape = binding(member.to_s, member, false)
+      nodes << MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
+    end
+    nodes
   end
 
   def self.hierarchy_type?(type : Type) : Bool

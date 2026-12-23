@@ -841,7 +841,9 @@ pub def store_pointer_value(low : Lowerer, dest : Value, value : Value, type : T
 end
 
 # The element type of a pointer's analysed type (`Pointer(T)` gives `T`).
-pub def pointer_element_of(t : Type) : Type
+pub def pointer_element_of(type : Type) : Type
+  # A lib's `type H = Void*` is the pointer it names (hosted remove_typedef).
+  t = type.remove_typedef
   if t.is_a?(PointerInstanceType)
     return t.as(PointerInstanceType).element_type
   end

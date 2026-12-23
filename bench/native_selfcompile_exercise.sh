@@ -74,7 +74,12 @@ probe_one() {
   rc=$?
   cat "$log.out" "$log.err" >"$log"
   PROBE_RC=$rc
-  REACHED=$(awk '/^\[phase\] [a-z]+: pass/ { r = $2; sub(":", "", r) } END { print (r == "" ? "none" : r) }' "$log")
+  # The furthest phase, not the last one printed: a refusal can type the program again from its start, and a probe that is
+  # ended during that has passed the later phases already.
+  REACHED=$(awk '
+    BEGIN { n = split("parse declarations bodies lower verify native link", p, " "); for (i = 1; i <= n; i++) rank[p[i]] = i }
+    /^\[phase\] [a-z]+: pass/ { r = $2; sub(":", "", r); if (rank[r] > rank[best]) best = r }
+    END { print (best == "" ? "none" : best) }' "$log")
   REFUSED_IN=""
   REFUSAL=""
   fail_line=$(awk '/^[a-z]+: fail: / { print; exit }' "$log")

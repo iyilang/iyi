@@ -133,23 +133,29 @@ class Array(T)
   # index in `0...size` is taken after one unsigned test (a size is never
   # negative); only another is wrapped, with `&+`, which cannot overflow.
   def [](index : Int32) : T
-    return @buffer.array_at(index) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
-    at = index < 0 ? @size &+ index : index
-    raise "index #{index} out of range for #{@size} elements" if at < 0 || at >= @size
+    at = index
+    if index.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+      at = index < 0 ? @size &+ index : index
+      raise "index #{index} out of range for #{@size} elements" if at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+    end
     @buffer.array_at(at)
   end
 
   def []?(index : Int32) : T?
-    return @buffer.array_at(index) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
-    at = index < 0 ? @size &+ index : index
-    return nil if at < 0 || at >= @size
+    at = index
+    if index.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+      at = index < 0 ? @size &+ index : index
+      return nil if at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+    end
     @buffer.array_at(at)
   end
 
   def []=(index : Int32, value : T) : T
-    return @buffer.array_put(index, value) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
-    at = index < 0 ? @size &+ index : index
-    raise "index #{index} out of range for #{@size} elements" if at < 0 || at >= @size
+    at = index
+    if index.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+      at = index < 0 ? @size &+ index : index
+      raise "index #{index} out of range for #{@size} elements" if at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+    end
     @buffer.array_put(at, value)
   end
 

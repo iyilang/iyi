@@ -129,6 +129,11 @@ panics_with "first of an empty array" first_empty "first of an empty array" "([]
 panics_with "last of an empty array" last_empty "last of an empty array" "([] of Int32).last"
 panics_with "an index past the end" index_past "out of range for 2 elements" "[1, 2][5]"
 panics_with "an index before the start" index_before "out of range for 2 elements" "[1, 2][-5]"
+panics_with "minimum index read" index_min "index -2147483648 out of range for 2 elements" "[1, 2][(-2147483647 - 1)]"
+panics_with "minimum index write" set_index_min "index -2147483648 out of range for 2 elements" "[1, 2][(-2147483647 - 1)] = 9"
+panics_with "index at end read" index_end "index 2 out of range for 2 elements" "[1, 2][2]"
+panics_with "index before start write" set_index_before "index -3 out of range for 2 elements" "[1, 2][-3] = 9"
+panics_with "index at end write" set_index_end "index 2 out of range for 2 elements" "[1, 2][2] = 9"
 panics_with "a key nobody put in" missing_key "no such key" "({} of Int32 => Int32)[5]"
 panics_with "a negative count" negative_count "negative count" "[1, 2].first(-1).size"
 # A zip with a shorter array is refused, as the other library refuses it:

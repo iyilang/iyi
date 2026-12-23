@@ -34,6 +34,30 @@ def assert_str(actual : String, expected : String, msg : String) : Nil
   raise "assert failed: #{msg} (#{actual} != #{expected})" unless actual == expected
 end
 
+# Compare checked indexing with the original signed bounds predicate.
+size = 0
+while size <= 16
+  values = [] of Int32
+  size.times { |i| values << i &* 7 }
+  index = -20
+  while index <= 20
+    at = index < 0 ? size &+ index : index
+    valid = at >= 0 && at < size
+    if valid
+      assert_int(values[index], at &* 7, "array: checked read")
+      assert_int(values[index]? || -1, at &* 7, "array: optional read")
+      values[index] = 999
+      assert_int(values[at], 999, "array: checked write")
+      values[at] = at &* 7
+    else
+      assert_true(values[index]?.nil?, "array: optional out of bounds")
+    end
+    index += 1
+  end
+  assert_true(values[(-2147483647 - 1)]?.nil?, "array: minimum index")
+  size += 1
+end
+
 # ---- Hash: one key, one entry, whatever it is written with
 counts = {} of String => Int32
 counts["a"] = 1

@@ -3260,6 +3260,13 @@ mutate_compiler_source "a require a macro writes in a type is read as one at the
   '  nil' \
   -- check_require_again_refused
 
+# The loader reads the same text without type_nest, so the declarations do not take the tree it kept (SiteTrees).
+mutate_compiler_source "the loader's tree of a text with a require is taken for a type's body" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '    return nil if in_type && text.includes?("require")' \
+  '    nil' \
+  -- check_require_again_refused
+
 # A macro call written in a class body, whose macro writes a require, is refused with hosted's sentence
 # (require_macro_call_type_refused): without type_nest on the call's expansion the port reads the require, finds r no place
 # and refuses it by another sentence.

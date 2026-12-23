@@ -329,6 +329,20 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
   removed
 end
 
+# The ALU digit of a two-register operation that can read its second operand from memory, or -1.
+def register_alu_digit(op : XOp) : Int32
+  case op
+  when XOp::Add then 0
+  when XOp::Or  then 1
+  when XOp::And then 4
+  when XOp::Sub then 5
+  when XOp::Xor then 6
+  when XOp::Cmp then 7
+  else
+    -1
+  end
+end
+
 # The digit of the ALU form that does the same as an immediate operation on a register, or -1.
 def frame_alu_digit(op : XOp) : Int32
   case op
@@ -384,6 +398,19 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
           k = k + 3
           next
         end
+      elsif second.asm.nil? && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0 && (second.size == 64 || second.size == 32) && !second.fp && second.uses.size == 2 && second.uses[1].kind == OperandKind::Physical && second.uses[1].reg == r && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg != r && (sop == XOp::Cmp ? second.defs.empty? : (second.defs.size == 1 && second.defs[0].kind == OperandKind::Physical && second.defs[0].reg == second.uses[0].reg))
+        # The register is the second operand of an ALU operation or a compare: the operation reads the slot itself.
+        m = MInst.new(XOp::FrameAlu.value.to_i32)
+        m.size = second.size
+        m.cond = register_alu_digit(sop)
+        second.defs.each { |d| m.defs << d }
+        m.uses << second.uses[0]
+        m.uses << slot
+        insts[k + 1] = m
+        gone[k] = true
+        removed = removed + 1
+        k = k + 2
+        next
       elsif second.asm.nil? && (live_after[k + 1] & bit_of(r)) == 0_u64
         compare = nil.as(Int64?)
         if sop == XOp::CmpImm && second.size == 64 && second.uses.size == 1 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r && second.defs.empty?

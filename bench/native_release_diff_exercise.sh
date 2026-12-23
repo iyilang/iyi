@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold pressure_frame"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -271,6 +271,19 @@ mutation 'encode: a thread-local load folded into %fs is made through %gs' "$ENC
   'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
   'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' default,release tls_fold
 # tls-end
+
+# framealu-begin
+# A spilled value that is the second operand of an add, subtract, and, or, xor or compare is read by the instruction from its
+# slot, when nothing reads the register it passed through; the digit is the operation's own.
+X86_PRESSURE=1 mutation 'peephole: a slot read by a subtract is read by an add' "$PEEP" \
+  '  when XOp::Sub then 5
+  when XOp::Xor then 6' \
+  '  when XOp::Sub then 0
+  when XOp::Xor then 6' release pressure_frame
+X86_PRESSURE=1 mutation 'peephole: a slot is read by the operation though its register is read after' "$PEEP" \
+  ' && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0' \
+  ' && register_alu_digit(sop) >= 0' release pressure_frame
+# framealu-end
 
 # imm-begin
 # A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the

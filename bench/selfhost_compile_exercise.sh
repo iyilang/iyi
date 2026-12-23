@@ -771,6 +771,12 @@ class_var_virtual_port() {
 tuple_element_receiver_port() {
   prelude_port tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi
 }
+# A pointer to a class variable points at the value the program left there: its first value is made once. The shipped compiler
+# makes it again at a `pointerof`, so the port is held to the written answer.
+class_var_pointer_port() {
+  printf 'made 8\n23\n23\n38\n38\n' > "$WORK/out_cr_class_var_pointer.txt"
+  prelude_port class_var_pointer "$REPO/bench/fixtures/compile_class_var_pointer" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1315,6 +1321,13 @@ if prelude_shipped tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_el
   echo "  compile_tuple_element_receiver: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_tuple_element_receiver diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if class_var_pointer_port; then
+  echo "  compile_class_var_pointer: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_class_var_pointer.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_var_pointer: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3648,6 +3661,12 @@ mutate_compiler_source "a tuple's element is read from a loaded copy of the tupl
   '    visit_node_address(low, receiver)' \
   '    visit_node(low, receiver)' \
   -- check_port_fn tuple_element_receiver_port
+# `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
+mutate_compiler_source "every pointer to a class variable makes its first value again" \
+  "$REPO/src/compiler/lower/class_var.iyi" \
+  '  low.last = class_var_pointer(low, class_var_of(low, node))' \
+  $'  initialize_class_var(low, class_var_of(low, node))\n  low.last = class_var_pointer(low, class_var_of(low, node))' \
+  -- check_port_fn class_var_pointer_port
 # A field of a C struct held by another C struct is set where the outer one lives.
 mutate_compiler_source "a field of a nested C struct is set in a loaded value, not where the struct lives" \
   "$REPO/src/compiler/lower/primitives.iyi" \

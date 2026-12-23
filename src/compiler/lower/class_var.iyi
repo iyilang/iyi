@@ -708,14 +708,12 @@ pub def codegen_class_var_read(low : Lowerer, node : Compiler::Syntax::Ast::Clas
   low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)
 end
 
-# The hosted `visit(PointerOf)` of a class variable (codegen.cr:1007-1021): initialise it if it has an
-# initialiser, then the address of its global (the thread-local accessor's address when it is thread-local).
+# The hosted `visit(PointerOf)` of a class variable (codegen.cr:1007-1021): the address of its global (the thread-local
+# accessor's address when it is thread-local), initialised first. Hosted calls the initialiser itself at every
+# `pointerof` no read came before, which puts the first value back over what the program wrote. Here a pointer is a read
+# like any other: the value was set by the declaration above it, or is set once, behind the flag.
 pub def codegen_pointerof_class_var(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Nil
-  cvar = class_var_of(low, node)
-  if cvar.initializer
-    initialize_class_var(low, cvar)
-  end
-  low.last = class_var_pointer(low, cvar)
+  low.last = class_var_pointer(low, class_var_of(low, node))
 end
 
 # The hosted class-variable assignment stores through the shared conversion path.

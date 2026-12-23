@@ -2645,6 +2645,34 @@ else
   host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi
 
+# An array or hash literal element that is a call with an argument that never returns (T20Batch; hosted cleanup_transformer.cr
+# transform(Expressions), transform(Assign)): hosted leaves the stores of the literal untyped, so the statement holding it
+# panics with "can't execute ..." before the elements written ahead of it run. The port would run those and raise the
+# argument's own panic, so it refuses both literals by name (18 programs of the NoReturn battery printed the wrong panic).
+# Each mutation drops one refusal: that literal builds.
+NORETURN_LITERAL_REFUSAL="that is a call with a NoReturn argument"
+for literal_fixture in pipeline_noreturn_literal_array pipeline_noreturn_literal_hash; do
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$literal_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$literal_fixture.iyi" > "$WORK/$literal_fixture.hosted" 2>&1; then
+    if port_refuses_with "$WORK/tool$EXE" "$literal_fixture" "$NORETURN_LITERAL_REFUSAL"; then
+      echo "  $literal_fixture built by hosted, refused by the port: $NORETURN_LITERAL_REFUSAL"
+    else
+      echo "  FAIL: the port did not refuse $literal_fixture with '$NORETURN_LITERAL_REFUSAL'"
+      status=1
+    fi
+  else
+    echo "  FAIL: hosted did not build $literal_fixture"
+    status=1
+  fi
+done
+prove_mutation "an array literal element that is a call with a NoReturn argument is typed as written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    refuse_noreturn_entry(node, "an array literal element")' '    nil' -- \
+  refuses_with_mutation_check pipeline_noreturn_literal_array "$NORETURN_LITERAL_REFUSAL" || status=1
+prove_mutation "a hash literal entry that is a call with a NoReturn argument is typed as written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    refuse_noreturn_entry(node, "a hash literal entry")' '    nil' -- \
+  refuses_with_mutation_check pipeline_noreturn_literal_hash "$NORETURN_LITERAL_REFUSAL" || status=1
+
 # A range's `to_a` is the array its `map` walks (T19PrvMacro; hosted macros/methods.cr:1667-1670): pipeline_macro_range_to_a, the
 # loop of defs iyi-web's router writes per method and mask. The port refused it by name.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then

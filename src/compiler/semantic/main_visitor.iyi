@@ -2175,26 +2175,39 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ArrayLiteral) : Bool
-    expand_literal(node)
+    expanded = expand_literal(node)
+    refuse_noreturn_entry(node, "an array literal element")
+    expanded
   end
 
   def visit(node : HashLiteral) : Bool
     expanded = expand_literal(node)
-    # The literal is `h[key] = value` calls hosted types before any cleanup: an entry that is a call with a NoReturn argument has no
-    # type there, so the whole statement panics with "can't execute `...`" when it is reached, and this port would run the entry.
-    # The expansion holds each such entry in a temporary of its own (a clone of the written call).
-    if expansion = @expansions[node]?
-      if expansion.is_a?(Expressions)
-        expansion.as(Expressions).expressions.each do |part|
-          next unless part.is_a?(Assign)
-          entry = part.as(Assign).value
-          if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
-            return refuse(node, "not ported: a hash literal entry that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
-          end
+    refuse_noreturn_entry(node, "a hash literal entry")
+    expanded
+  end
+
+  # The array and hash literals are `buf[i] = element` / `h[key] = value` calls hosted types before any cleanup: an element that
+  # is a call with a NoReturn argument has no type there, so the sequence is left untyped by the cleanup and the whole statement
+  # that holds it panics with "can't execute `...`" when it is reached, before the elements written ahead of it run. This port
+  # would run those elements and raise the argument's own panic, so it refuses (T20Batch: 18 programs of the NoReturn battery).
+  # The expansion holds each such element in a temporary of its own or as an argument of the store (a clone of the written call).
+  def refuse_noreturn_entry(node : ASTNode, what : String) : Nil
+    expansion = @expansions[node]?
+    return unless expansion.is_a?(Expressions)
+    expansion.as(Expressions).expressions.each do |part|
+      candidates = [] of ASTNode
+      if part.is_a?(Assign)
+        candidates << part.as(Assign).value
+      elsif part.is_a?(Call)
+        candidates.concat(part.as(Call).args)
+      end
+      candidates.each do |entry|
+        if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
+          refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
+          return
         end
       end
     end
-    expanded
   end
 
   def visit(node : RangeLiteral) : Bool

@@ -295,8 +295,9 @@ if ! build_driver "$DRV"; then
 fi
 
 echo '== 2. individual pass fixtures, determinism and idempotence'
-for name in unreachable_block merge_chain forward_empty condbr_same_targets; do fixture_check cfg-simplify "$name" changed; done
+for name in unreachable_block merge_chain forward_empty condbr_same_targets forwarded_arms; do fixture_check cfg-simplify "$name" changed; done
 fixture_check cfg-simplify forward_blocked_by_phi_conflict keep
+fixture_check cfg-simplify forwarded_arms_phi_keep keep
 for name in thread_or thread_and thread_const thread_inverted; do fixture_check cfg-simplify "$name" changed; done
 for name in thread_shared_succ thread_two_phis thread_side_effect thread_phi_used_elsewhere thread_into_bool_phi thread_switch_edges thread_back_edge; do fixture_check cfg-simplify "$name" keep; done
 # Review fixtures for the threading rules no fixture pinned: the branch's and the value's inversions, the successor's
@@ -311,10 +312,10 @@ for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fix
 fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
-for name in fold_int fold_icmp_signed identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
+for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
-for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
+for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
@@ -324,6 +325,7 @@ for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; 
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline cold_site changed
+for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
 # A recursive callee is copied once per run, so a second run may copy it again: these check the golden and
 # determinism, not idempotence. guards keeps its other refusals; only its recursive callee is copied now (R1 part 3).
 unroll_fixture_check() {
@@ -355,6 +357,8 @@ unroll_fixture_check inline guards inline
 # The budget is the module's size after each function settles: two callers take the callee and the next two are
 # refused. A second run starts from a larger module and a larger budget, so this checks the golden and determinism.
 unroll_fixture_check inline budget_settled_across_callers inline
+# A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
+unroll_fixture_check inline loop_site_midsize inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function called only from a raise path is still called.
@@ -506,6 +510,14 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 
+echo '== 2b2. switch formation and the constant switch'
+for file in "$FIXTURES/switch/"*.ir; do
+  case "$file" in *.out.ir) continue ;; esac
+  name=$(basename "$file" .ir)
+  if [ -f "$FIXTURES/switch/$name.out.ir" ]; then fixture_check switch "$name" changed; else fixture_check switch "$name" keep; fi
+  fixture_stats switch "$file"
+done
+
 echo '== 2c. loop-invariant code motion'
 for file in "$FIXTURES/licm/"*.ir; do
   case "$file" in *.out.ir) continue ;; esac
@@ -572,7 +584,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1318,8 +1330,8 @@ prove_mutation 'R3M13: a loop header is a test (licm after cfg-simplify)' src/co
   -- mutation_check R3M13 cfg-simplify,licm thread_loop_header_licm cfg-simplify || fail 'R3M13 was not caught'
 mutation_result R3M13
 prove_mutation 'M12: stores invalidate earlier loads' src/compiler/ir/opt/cse.iyi \
-  '        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store' \
-  '        version = @entry_version[block] # mutation CSE-store: invalidate loads at each store' \
+  '        advance_versions(inst, versions) # mutation CSE-store: invalidate loads at each store' \
+  '        nil # mutation CSE-store: invalidate loads at each store' \
   -- mutation_check M12 cse store_clobber_keep || fail 'M12 was not caught'
 mutation_result M12
 prove_mutation 'M13: opaque accesses cannot be merged' src/compiler/ir/opt/cse.iyi \
@@ -1372,6 +1384,128 @@ prove_mutation 'M15: induction bound is not one too wide' src/compiler/ir/opt/pr
   '        return upper + step + 1_i64 if add_fits?(upper, step, lo, hi - 1_i64) # mutation M15: widen induction range' \
   -- mutation_check M15 prove bounded_exit || fail 'M15 was not caught'
 mutation_result M15
+prove_mutation 'P1a: a branch on a value known on its path takes the other way' src/compiler/ir/opt/prove.iyi \
+  '        @branch_values << decided' \
+  '        @branch_values << 1 - decided' \
+  -- mutation_check P1a prove branch_known || fail 'P1a was not caught'
+mutation_result P1a
+prove_mutation 'P1b: a value known on one edge stays known past the end of its region' src/compiler/ir/opt/prove.iyi \
+  '          @known.delete(@known_undo.pop)' \
+  '          @known_undo.pop' \
+  -- mutation_check P1b prove branch_known_keep || fail 'P1b was not caught'
+mutation_result P1b
+prove_mutation 'CFS1: a test whose arms lead to different blocks is dropped' src/compiler/ir/opt/cfg_simplify.iyi \
+  '      if first == forwarded_to(term.targets[1]) && first != block' \
+  '      if true && first != block' \
+  -- mutation_check CFS1 cfg-simplify forwarded_arms_phi_keep || fail 'CFS1 was not caught'
+mutation_result CFS1
+prove_mutation 'SD1: a division by a negative divisor is unsigned' src/compiler/ir/opt/prove.iyi \
+  'divisor.lo >= 1_i64 # nonnegative-signed-division' \
+  'divisor.lo >= -3_i64 # nonnegative-signed-division' \
+  -- mutation_check SD1 prove sdiv_nonneg_keep || fail 'SD1 was not caught'
+mutation_result SD1
+prove_mutation 'SD2: the unsigned operation of a signed remainder is the quotient' src/compiler/ir/opt/prove.iyi \
+  'old.op == Op::SDiv ? Op::UDiv : Op::URem' \
+  'old.op == Op::SDiv ? Op::URem : Op::UDiv' \
+  -- mutation_check SD2 prove sdiv_nonneg || fail 'SD2 was not caught'
+mutation_result SD2
+prove_mutation 'NW1: a sum that may pass the top of its type carries nsw' src/compiler/ir/opt/prove.iyi \
+  '      add_fits?(x.lo, y.lo, lo, hi) && add_fits?(x.hi, y.hi, lo, hi) # prove-no-wrap' \
+  '      add_fits?(x.lo, y.lo, lo, hi) # prove-no-wrap' \
+  -- mutation_check NW1 prove nsw_range_keep || fail 'NW1 was not caught'
+mutation_result NW1
+prove_mutation 'NW2: the value of a checked operation whose flag is clear loses its nsw' src/compiler/ir/opt/prove.iyi \
+  '[pair.args[0], pair.args[1]] of Value, 2_i64, nil, [] of Block, [] of Int64, values[0].name) # prove-flag-clear-nsw' \
+  '[pair.args[0], pair.args[1]] of Value, 0_i64, nil, [] of Block, [] of Int64, values[0].name) # prove-flag-clear-nsw' \
+  -- mutation_check NW2 prove nsw_range || fail 'NW2 was not caught'
+mutation_result NW2
+prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
+  '  return nil unless links.size >= 3 &&' \
+  '  return nil unless links.size >= 2 &&' \
+  -- mutation_check SW1 switch chain_to_switch_keep || fail 'SW1 was not caught'
+mutation_result SW1
+prove_mutation 'SW2: two arms of a chain may share a block' src/compiler/ir/opt/switch.iyi \
+  '    break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)' \
+  '    break if seen_values.includes?(next_link.constant)' \
+  -- mutation_check SW2 switch chain_to_switch_keep || fail 'SW2 was not caught'
+mutation_result SW2
+prove_mutation 'SW3: a chain test read elsewhere is a switch case' src/compiler/ir/opt/switch.iyi \
+  '    break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays' \
+  '    break unless true # a chain test read elsewhere stays' \
+  -- mutation_check SW3 switch chain_to_switch_keep || fail 'SW3 was not caught'
+mutation_result SW3
+prove_mutation 'SW4: an open default over a range with holes is arithmetic' src/compiler/ir/opt/switch.iyi \
+  '  return false if default_open && span != count.to_i64' \
+  '  return false if false && span != count.to_i64' \
+  -- mutation_check SW4 switch constant_linear_keep || fail 'SW4 was not caught'
+mutation_result SW4
+prove_mutation 'SW5: a line through the first two points is taken without checking the rest' src/compiler/ir/opt/switch.iyi \
+  '    return nil unless canonical(bits, slope &* xs[k] &+ offset) == ys[k]' \
+  '    return nil unless true || canonical(bits, slope &* xs[k] &+ offset) == ys[k]' \
+  -- mutation_check SW5 switch constant_linear_keep || fail 'SW5 was not caught'
+mutation_result SW5
+prove_mutation 'SW6: the slope of a line is its first difference' src/compiler/ir/opt/switch.iyi \
+  '  slope = dx == -1_i64 ? 0_i64 &- dy : dy // dx' \
+  '  slope = dx == -1_i64 ? 0_i64 &- dy : dy' \
+  -- mutation_check SW6 switch constant_linear || fail 'SW6 was not caught'
+mutation_result SW6
+prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/opt/switch.iyi \
+  '    next if continues_chain?(block, candidate.as(CompareLink)) #' \
+  '    next if false && continues_chain?(block, candidate.as(CompareLink)) #' \
+  -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
+mutation_result SW7
+prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
+  '(cost <= 64 && in_loop?(fn, block))' \
+  '(cost <= 64)' \
+  -- mutation_check IL1 inline straight_site_midsize_keep || fail 'IL1 was not caught'
+mutation_result IL1
+prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/ir/opt/inline.iyi \
+  '(cost <= 64 && in_loop?(fn, block))' \
+  '(in_loop?(fn, block))' \
+  -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
+mutation_result IL2
+prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
+  '    return 2 # mutation CSE-class: an element is read as any memory' \
+  '    return 0 # mutation CSE-class: an element is read as any memory' \
+  -- mutation_check CSE-class cse array_classes || fail 'CSE-class was not caught'
+mutation_result CSE-class
+prove_mutation 'CSE-leaves: a store of a field leaves the fields as they were' src/compiler/ir/opt/cse.iyi \
+  '    store_class(inst) == (channel == 1 ? 2 : 1)' \
+  '    store_class(inst) == (channel == 1 ? 1 : 2)' \
+  -- mutation_check CSE-leaves cse array_classes || fail 'CSE-leaves was not caught'
+mutation_result CSE-leaves
+prove_mutation 'LH1: a load of an array field leaves a loop whose header never touches the array' src/compiler/ir/opt/licm.iyi \
+  '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' \
+  -- mutation_check LH1 licm array_field_stays || fail 'LH1 was not caught'
+mutation_result LH1
+prove_mutation 'LH2: a call in the loop does not stop a field load leaving it' src/compiler/ir/opt/licm.iyi \
+  '    blocked = cls == 1 ? 3 : (cls == 2 ? 5 : 7) # a load of a class is changed by a write to it or to anything' \
+  '    blocked = cls == 1 ? 2 : (cls == 2 ? 4 : 6) # a load of a class is changed by a write to it or to anything' \
+  -- mutation_check LH2 licm array_field_stays || fail 'LH2 was not caught'
+mutation_result LH2
+prove_mutation 'LH3: a store of an array field does not stop a field load leaving the loop' src/compiler/ir/opt/licm.iyi \
+  '    return 2 if cls == 1' \
+  '    return 4 if cls == 1' \
+  -- mutation_check LH3 licm array_field_stays || fail 'LH3 was not caught'
+mutation_result LH3
+prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on the right' src/compiler/ir/opt/fold.iyi \
+  '  if swapped
+    predicate = if' \
+  '  if false
+    predicate = if' \
+  -- mutation_check FR1 simplify fold_icmp_range_keep || fail 'FR1 was not caught'
+mutation_result FR1
+prove_mutation 'FR2: x > the second largest is never true' src/compiler/ir/opt/fold.iyi \
+  '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu == largest' \
+  '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu >= largest &- 1_u64' \
+  -- mutation_check FR2 simplify fold_icmp_range_keep || fail 'FR2 was not caught'
+mutation_result FR2
+prove_mutation 'FR3: x > the signed largest minus one is never true' src/compiler/ir/opt/fold.iyi \
+  '           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half - 1_u64' \
+  '           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half' \
+  -- mutation_check FR3 simplify fold_icmp_range || fail 'FR3 was not caught'
+mutation_result FR3
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

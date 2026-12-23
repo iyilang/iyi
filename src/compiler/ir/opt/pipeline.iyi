@@ -14,6 +14,7 @@ import compiler/ir/opt/deadfn::{run_deadfn}
 import compiler/ir/opt/cse::{run_cse, marking_contained?}
 import compiler/ir/opt/prove::{run_prove}
 import compiler/ir/opt/licm::{run_licm}
+import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/layout::{run_layout}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
 import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
@@ -34,6 +35,7 @@ pub enum PassId
   Escape
   Barrier
   BarrierStack
+  Switch
 end
 
 pub enum OptTier
@@ -70,6 +72,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Escape       then "escape"
   when PassId::Barrier      then "barrier"
   when PassId::BarrierStack then "barrier-stack"
+  when PassId::Switch       then "switch"
   else
     raise "BUG: unknown IR pass"
   end
@@ -91,6 +94,7 @@ pub def pass_named(name : String) : PassId?
   when "escape"        then PassId::Escape
   when "barrier"       then PassId::Barrier
   when "barrier-stack" then PassId::BarrierStack
+  when "switch"        then PassId::Switch
   else
     nil
   end
@@ -104,7 +108,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
-            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
+            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch,
             PassId::Licm, PassId::Cse, PassId::Barrier, PassId::Layout, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
@@ -130,6 +134,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Escape       then run_escape(mod, fn)
   when PassId::Barrier      then run_barrier(mod, fn)
   when PassId::BarrierStack then run_stack_barrier(mod, fn)
+  when PassId::Switch       then run_switch(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end

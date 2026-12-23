@@ -112,6 +112,18 @@ pub class Compiler
 
   LATE_RUNS = 5
 
+  # Hosted types the definition probes one at a time and keeps what each finds, so a program with several defs that do not type
+  # is refused with every one (CodeErrors: one error per definition, the later ones after the first). A probe the typing stopped
+  # in is left out of the next compilation of the program, which finds the next: *probe_errors* are what they said, in order,
+  # *skip_probes* the numbers of those probes among all the probes, and *probe_failed* the number the last typing stopped in
+  # among the probes it had (-1 when it stopped elsewhere), with *probe_said* what it stopped with.
+  @probe_errors : Array(String) = [] of String
+  @skip_probes : Array(Int32) = [] of Int32
+  @probe_failed : Int32 = -1
+  @probe_said : String = ""
+
+  PROBE_RUNS = 64
+
   def initialize(@config : CompilerConfig, @loader : Loader = Loader.new)
     @emit_ir = false
     @refusal = nil
@@ -130,6 +142,36 @@ pub class Compiler
   # end), and again with them made before anything is typed (LateInstances); the first refusal then stands when no
   # instance is new or hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
+    @probe_errors = [] of String
+    @skip_probes = [] of Int32
+    result = compile_retrying(root_filename)
+    probe_runs = 0
+    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < PROBE_RUNS
+      probe_runs += 1
+      # A later probe that stops with what only the port says (a construct it does not port) is where hosted's probing stops
+      # too, for it keeps only a code error and stops at any other.
+      break if !@probe_errors.empty? && Compiler.port_refusal?(@probe_said)
+      # A def whose probe stopped is not typed again by the next probes that call it, so what it said is said once: the same
+      # message, or the same `method X must return T`, from another probe is that def typed again here, which hosted does not do.
+      @probe_errors << @probe_said unless Compiler.said_before?(@probe_errors, @probe_said)
+      @skip_probes << Compiler.original_probe(@probe_failed, @skip_probes)
+      @refusal = nil
+      @typed_links = [] of LinkAnnotationRecord
+      @typed_thread_call = nil
+      @typed_iyi_funs = [] of String
+      InlineMacroLedger.reset
+      @loader = fresh_loader(@loader)
+      result = compile_retrying(root_filename)
+    end
+    unless @probe_errors.empty?
+      # What the probes found is raised before the program's own code is typed.
+      @refusal = "bodies: " + Compiler.probe_errors_text(@probe_errors)
+    end
+    result
+  end
+
+  # The compilations of one probe set, each after the first typing again what the closure analysis and the generic instances ask.
+  def compile_retrying(root_filename : String) : CompileResult
     ClosuredHints.reset
     ClosuredHints.retries = !@config.keep_going
     LateInstances.reset
@@ -170,6 +212,33 @@ pub class Compiler
     ClosuredHints.reset
     record_requires(result) if @refusal.nil?
     result
+  end
+
+  # The number, among all the probes, of the probe the *index*th of those a run kept: the skipped ones were before it.
+  def self.original_probe(index : Int32, skipped : Array(Int32)) : Int32
+    found = index
+    skipped.sorted.each { |number| found += 1 if number <= found }
+    found
+  end
+
+  def self.said_before?(errors : Array(String), message : String) : Bool
+    return true if errors.includes?(message)
+    cut = message.index(" but it is returning ")
+    return false if cut.nil?
+    head = message[0, cut.as(Int32)]
+    errors.any? { |error| error.starts_with?(head + " but it is returning ") }
+  end
+
+  # Whether *message* is the port saying it does not port something, not an error hosted would report.
+  def self.port_refusal?(message : String) : Bool
+    message.includes?("not ported") || message.includes?("(hosted ") || message.starts_with?("lower:")
+  end
+
+  # What hosted prints for several errors, one per definition: the first, the others as `Error:` lines, and their count.
+  def self.probe_errors_text(errors : Array(String)) : String
+    return errors[0] if errors.size == 1
+    rest = errors[1, errors.size - 1].map { |message| "\nError: #{message}" }.join
+    "#{errors[0]}#{rest}\n#{errors.size} errors, one per definition that does not type"
   end
 
   # The files a build loaded, for the program that started this one to keep what it built (macros/runner.iyi,
@@ -369,10 +438,11 @@ pub class Compiler
   @[NoInline]
   def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
     reached = "parse"
+    @probe_failed = -1
     typed_start("declarations")
 
     declared = group do |g|
-      task = g.spawn { Compiler.typed_declare(resolved_modules, flags, @loader, @loader.load_prelude) }
+      task = g.spawn { Compiler.typed_declare(resolved_modules, flags, @loader, @loader.load_prelude, true, @skip_probes) }
       task.value
     end
     if declared.is_a?(Panicked)
@@ -410,6 +480,8 @@ pub class Compiler
       live.close
     end
     if bodies.is_a?(Panicked)
+      @probe_failed = typed.visitor.probe_index
+      @probe_said = bodies.message
       typed_refusal_site(typed, bodies.message)
       typed_refuse("bodies", reached, bodies.message)
       return nil
@@ -438,6 +510,11 @@ pub class Compiler
     if closured_retry?(typed)
       # Not a refusal: compile types the program again, and a probe reads the phases of that run, printed after these.
       @refusal = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
+      return nil
+    end
+    unless @probe_errors.empty?
+      # The probes the earlier runs stopped in found what compile says at the end; the program's own code is not looked at.
+      @refusal = "bodies: " + Compiler.probe_errors_text(@probe_errors)
       return nil
     end
     # The cleanup of the typed program: a cast live code leaves impossible (hosted cleanup_transformer.cr transform(Cast)),
@@ -626,12 +703,52 @@ pub class Compiler
     names.sorted.join(", ")
   end
 
+  # A require written in the body a `module` header makes (the lines below the file's leading requires) reads the file
+  # inside that module, where hosted expands it (semantic_visitor.cr visit(Require)): the file's types, methods and
+  # constants are the module's (`Mm::D`) and its code runs where the require is written. The file's top-level nodes
+  # take the require's place in the module's body, and the file is left empty, so it is declared and run once, there.
+  # A file an earlier require loaded is not moved; the requires of a moved file are read in the module too.
+  def self.splice_header_requires(resolved : Array(ModuleInfo)) : Nil
+    by_file = Hash(String, ModuleInfo).new
+    resolved.each { |info| by_file[info.filename] = info }
+    moved = Hash(String, Bool).new
+    resolved.each do |info|
+      nodes = info.ast.is_a?(Expressions) ? info.ast.as(Expressions).expressions : [info.ast]
+      nodes.each do |node|
+        if node.is_a?(ModuleDef) && node.as(ModuleDef).iyi_unit
+          node.as(ModuleDef).body = Compiler.expand_body_requires(node.as(ModuleDef).body, info, by_file, moved)
+        end
+      end
+    end
+  end
+
+  def self.expand_body_requires(body : ASTNode, info : ModuleInfo, by_file : Hash(String, ModuleInfo), moved : Hash(String, Bool), nested : Bool = false) : ASTNode
+    return body unless body.is_a?(Expressions)
+    nodes = [] of ASTNode
+    body.as(Expressions).expressions.each do |node|
+      if node.is_a?(Require) && (nested || info.body_loads.has_key?(node.as(Require).string))
+        (info.loads[node.as(Require).string]? || [] of String).each do |fn|
+          next if moved.has_key?(fn)
+          dep = by_file[fn]?
+          next if dep.nil?
+          moved[fn] = true
+          taken = dep.ast.is_a?(Expressions) ? dep.ast.as(Expressions).expressions : [dep.ast]
+          expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions.each { |inner| nodes << inner }
+          dep.ast = Expressions.new([] of ASTNode)
+        end
+      else
+        nodes << node
+      end
+    end
+    Expressions.new(nodes)
+  end
+
   # The declarations phase of the typed pipeline: each unit is normalised, its declarations are collected as the hosted
   # compiler collects them, and they are declared as one program. The builtin stand-ins apply only when no prelude is loaded.
   # Its macros answer flag? from the same target flags used to resolve imports. With *probes* false no definition probe
   # is appended, as hosted `top_level_semantic` followed by `semantic_after_top_level` appends none (the typed oracle's
   # sequence, bench/selfhost_typed_oracle.cr).
-  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true) : TypedProgram
+  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true, skip_probes : Array(Int32) = [] of Int32) : TypedProgram
     resolved.each do |mod_info|
       refuse_exception_handlers(mod_info.ast)
     end
@@ -654,6 +771,7 @@ pub class Compiler
       end
       mod_info.ast = ast
     end
+    Compiler.splice_header_requires(resolved)
     classes = [] of ClassDef
     funs = [] of FunDef
     defs = Hash(String, Def).new
@@ -694,6 +812,8 @@ pub class Compiler
     Loader.initialiser_order(resolved).each do |mod_info|
       units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename
     end
+    # The files a `macro finished` hook is the first to load are declared last, as the hook reads them.
+    resolved.each { |mod_info| units << mod_info if mod_info.hooked && !units.includes?(mod_info) }
     typed = declare_program(classes, libs, all_defs, funs, top_level, !prelude, prog, units)
     # Inline declarations now hold the nodes registered by the declarations pass.
     # Classify each unit once, hoisting declarations and keeping its runtime order: a class's or module's
@@ -718,9 +838,8 @@ pub class Compiler
       end
       runtime_by_unit[mod_info.filename] = runtime
     end
-    if refusal = Loader.run_order(resolved, runtime_by_unit, top_level)
-      raise refusal
-    end
+    placed = Hash(String, Bool).new
+    Loader.run_order(resolved, runtime_by_unit, top_level, placed)
     # Hosted visits the `finished` hooks' expansions after the program's code (codegen.cr process_finished_hooks), in the
     # order the macros were read, each with the type it was written in as the scope.
     typed.prog.finished_expansions.each do |finished|
@@ -728,8 +847,16 @@ pub class Compiler
       tops = [] of ASTNode
       Compiler.unit_tops(finished_scope_node(finished.scope, finished.node), tops)
       tops.each do |top|
-        # A require a hook writes loads nothing: the pass refused the ones that would (visit_finished_require).
-        next if top.is_a?(Require)
+        # A require a hook writes loads nothing but the files the hook is the first to load: their code runs here.
+        if top.is_a?(Require)
+          resolved.each do |writer|
+            next unless normalize_path(writer.filename) == normalize_path(finished.file)
+            (writer.hook_loads[top.as(Require).string]? || [] of String).each do |fn|
+              Loader.splice_hooked(fn, resolved, runtime_by_unit, placed, runtime)
+            end
+          end
+          next
+        end
         Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
       end
       runtime.each { |node| top_level << node }
@@ -744,7 +871,7 @@ pub class Compiler
       end
     end
     typed.prog.user_files = user_files
-    append_definition_probes(typed.prog, root, user_files) if probes
+    append_definition_probes(typed.prog, root, user_files, skip_probes) if probes
     TypedProgram.new(root, typed.prog, typed.visitor)
   end
 
@@ -834,6 +961,15 @@ pub class Compiler
       # (Loader.run_order): there is nothing of it to lower. Hosted generates the code a require loaded where it is
       # written, and nothing for one that loaded none.
       next if child.is_a?(Require)
+      # A body that is one inline macro site keeps the site (the declarations pass splices the sites of a list in place,
+      # and leaves the node of a one-statement body as written, which the main pass expands): its branch is not walked
+      # here, where it is the unexpanded macro text.
+      if child.is_a?(MacroIf)
+        declarations.concat(annotations)
+        declarations << child
+        annotations.clear
+        next
+      end
       classes.clear
       funs.clear
       defs.clear

@@ -129,7 +129,6 @@ pub class MacroInterpreter
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
     @unread_ends = Set(UInt64).new
-    @iterating = Hash(UInt64, Int32).new
     @shared = Set(UInt64).new
   end
 
@@ -194,28 +193,6 @@ pub class MacroInterpreter
   # number with a number, a string or identifier with either; anything else "can't compare"). The order is
   # Crystal's stable Slice.merge_sort! (sort_merge below), comparison for comparison, so a pair that cannot
   # be compared is the one hosted names.
-  # The array and tuple literals a `for`, `map`, `any?`, `find` or `sort_by` is walking now. Hosted's `for` visits
-  # what the body appends and its `map` walks a snapshot, and the port does the opposite, so `<<` and `push` on a
-  # literal under a walk are refused by name (refuse_push).
-  def begin_walk(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
-      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1
-    end
-    nil
-  end
-
-  def end_walk(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
-      left = (@iterating[node.object_id]? || 1) - 1
-      if left <= 0
-        @iterating.delete(node.object_id)
-      else
-        @iterating[node.object_id] = left
-      end
-    end
-    nil
-  end
-
   # A constant's array or tuple literal (and the ones inside it): hosted runs a `<<` on it where the site is reached,
   # in source order, and the port expands a top-level expression's `{{ }}` after the later top-level sites.
   def mark_shared(node : ASTNode) : Nil
@@ -236,10 +213,6 @@ pub class MacroInterpreter
     return false unless call.name == "<<" || call.name == "push"
     return false unless receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral)
     class_name = MacroMethods.node_class_name(receiver)
-    if @iterating.has_key?(receiver.object_id)
-      fail_at(call, "macro method '#{class_name}##{call.name}' on a collection a loop or block is walking is not ported: hosted's `for` visits what is appended and its `map` does not")
-      return true
-    end
     if @shared.includes?(receiver.object_id)
       fail_at(call, "macro method '#{class_name}##{call.name}' on the value of a constant is not ported: hosted runs it where the site is reached, in source order")
       return true
@@ -276,7 +249,8 @@ pub class MacroInterpreter
     keys = collection_block(elements, block.as(Block), "map", false).as(ArrayLiteral).elements
     return Nop.new if halted?
     order = [] of Int32
-    elements.size.times { |index| order << index }
+    # Hosted `sort_by` keys the elements the literal held when it began (a block that appends to it adds none).
+    keys.size.times { |index| order << index }
     @sort_keys = keys
     @sort_call = call
     @sort_failed = false
@@ -473,7 +447,11 @@ pub class MacroInterpreter
     results = [] of ASTNode
     any = false
     i = 0
-    while i < elements.size && !halted?
+    # Hosted `map` (ArrayLiteral.map over Array#map) makes an array of the size the literal had when it began, and
+    # `any?`, `select` and `reject` walk it with `each`, which reads the size at every step: a block that appends to the
+    # literal is visited by those and not by `map`.
+    limit = method == "map" ? elements.size : -1
+    while i < elements.size && (limit < 0 || i < limit) && !halted?
       @vars[name] = elements[i] unless name == ""
       value = eval_block_body(block.body)
       if method == "any?"
@@ -1296,26 +1274,17 @@ pub class MacroInterpreter
         return Nop.new
       end
       if cl.name == "find" && receiver.is_a?(ArrayLiteral) && cl.block
-        begin_walk(receiver)
-        found = find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
-        end_walk(receiver)
-        return found
+        return find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
       end
       if (cl.name == "map" || cl.name == "any?" || cl.name == "select" || cl.name == "reject") && cl.args.empty? && cl.named_args.nil?
         if block = cl.block
           if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || (cl.name == "map" && receiver.is_a?(RangeLiteral))
-            begin_walk(receiver)
-            walked = collection_call(receiver, cl, block)
-            end_walk(receiver)
-            return walked
+            return collection_call(receiver, cl, block)
           end
         end
       end
       if cl.name == "sort_by" && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
-        begin_walk(receiver)
-        sorted = sort_by_call(receiver, cl)
-        end_walk(receiver)
-        return sorted
+        return sort_by_call(receiver, cl)
       end
       return Nop.new if refuse_push(receiver, cl)
       eval_args = cl.args.map { |a| evaluate(a) }
@@ -1615,10 +1584,7 @@ pub class MacroInterpreter
     if halted?
       return Nop.new
     end
-    begin_walk(exp_val)
-    walked = interpret_for_over(mf, exp_val)
-    end_walk(exp_val)
-    walked
+    interpret_for_over(mf, exp_val)
   end
 
   def interpret_for_over(mf : MacroFor, exp_val : ASTNode) : ASTNode
@@ -1627,14 +1593,19 @@ pub class MacroInterpreter
     thirds = [] of ASTNode
 
     if exp_val.is_a?(ArrayLiteral) || exp_val.is_a?(TupleLiteral)
+      # Hosted visit_macro_for_array_like (interpreter.cr:309-327) walks the literal's own elements with each_with_index,
+      # which reads its size at every step: what the body appends is visited.
       elems = exp_val.is_a?(ArrayLiteral) ? exp_val.as(ArrayLiteral).elements : exp_val.as(TupleLiteral).elements
       i = 0
-      while i < elems.size
-        firsts << elems[i]
-        seconds << NumberLiteral.new(i.to_s, NumberKind::I32)
+      while i < elems.size && !halted?
+        @vars[mf.vars[0].name] = elems[i]
+        if mf.vars.size > 1
+          @vars[mf.vars[1].name] = NumberLiteral.new(i.to_s, NumberKind::I32)
+        end
+        interpret(mf.body)
         i = i + 1
       end
-      run_for_body(mf, firsts, seconds, thirds)
+      mf.vars.each { |v| @vars.delete(v.name) }
     elsif exp_val.is_a?(HashLiteral)
       entries = exp_val.as(HashLiteral).entries
       i = 0

@@ -292,8 +292,8 @@ names_refused() {
   return 0
 }
 
-# names_place LABEL ENTRY: the place a failed cast of ENTRY names, hosted's (its panic says `at file:line:column`, and the line
-# once more) is a string constant of the port's IR.
+# names_place LABEL ENTRY: the place a failed cast of ENTRY names, hosted's (its panic says `at file:line:column:line`: the
+# expanded place, then the node's own line) is a string constant of the port's IR.
 names_place() {
   local label="$1" entry="$2" place cache
   cache="$WORK/names.place.$(printf '%s' "$entry" | cksum | cut -d' ' -f1)"
@@ -303,7 +303,7 @@ names_place() {
       tail -5 "$WORK/names.$label.log"
       exit 1
     fi
-    (cd "$names_dir" && "$WORK/place.hosted$EXE") 2>&1 | tr -d '\r' | sed -n 's/.*failed, at \(.*\)$/\1/p' | sed 's/\(:[0-9]*:[0-9]*\):[0-9]*$/\1/' | head -n 1 > "$cache" || true
+    (cd "$names_dir" && "$WORK/place.hosted$EXE") 2>&1 | tr -d '\r' | sed -n 's/.*failed, at \(.*\)$/\1/p' | head -n 1 > "$cache" || true
   fi
   place="$(cat "$cache")"
   if [ -z "$place" ]; then
@@ -457,6 +457,7 @@ names_refused pragma_bad 'magic_names/pragma_bad.iyi'
 names_place place_absolute "$names_dir/magic_names/casts.iyi"
 names_place place_relative 'magic_names/casts.iyi'
 names_place place_pragma 'magic_names/pragma_cast.iyi'
+names_place place_site 'magic_names/cast_site.iyi'
 echo 'file names: __FILE__, __DIR__, defaults, casts, required and imported files, pragmas are named as hosted names them'
 
 # The mutants change code every host runs.
@@ -500,7 +501,8 @@ names_mutant_check() {
     names_lines mutant_pragma_lines 'magic_names/pragma_lines.iyi' >> "$WORK/names.mutant.out" &&
     names_refused mutant_pragma_bad 'magic_names/pragma_bad.iyi' >> "$WORK/names.mutant.out" &&
     names_place mutant_place_relative 'magic_names/casts.iyi' >> "$WORK/names.mutant.out" &&
-    names_place mutant_place_pragma 'magic_names/pragma_cast.iyi' >> "$WORK/names.mutant.out" || rc=$?
+    names_place mutant_place_pragma 'magic_names/pragma_cast.iyi' >> "$WORK/names.mutant.out" &&
+    names_place mutant_place_site 'magic_names/cast_site.iyi' >> "$WORK/names.mutant.out" || rc=$?
   names_tool="$WORK/native$EXE"
   [ "$rc" = 2 ] && return 2
   return "$rc"
@@ -553,6 +555,14 @@ prove_mutation "a statement's __DIR__ reads the name the parser was given" "$REP
 prove_mutation "a default argument's __FILE__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
   '    HostNames.of(location.filename)' \
   '    location.filename' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a failed cast's place ends with the node's own line" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")' \
+  '    place = place' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a failed cast in a macro's text names the text's own column, not the site's" "$REPO/src/compiler/foundation/location.iyi" \
+  '    @macro_expansion && @site_line > 0 ? @site_column : @column_number' \
+  '    @column_number' \
   -- names_mutant_check || names_status=1
 prove_mutation "a default argument's __FILE__ names a pragma's file as hosted names a file" "$REPO/src/compiler/syntax/ast.iyi" \
   '    return location.filename if location.pragma_file' \

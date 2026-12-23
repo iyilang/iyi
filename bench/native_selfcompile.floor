@@ -43,6 +43,7 @@ src/compiler/ir/opt/pipeline.iyi verify
 src/compiler/ir/opt/prove.iyi verify
 src/compiler/ir/opt/simplify.iyi verify
 src/compiler/ir/opt/sroa.iyi verify
+src/compiler/ir/opt/switch.iyi verify
 src/compiler/ir/parser.iyi verify
 src/compiler/ir/printer.iyi verify
 src/compiler/ir/types.iyi verify
@@ -113,6 +114,7 @@ src/compiler/native/amd64/encode.iyi verify
 src/compiler/native/amd64/encode_fn.iyi verify
 src/compiler/native/amd64/isel.iyi verify
 src/compiler/native/amd64/opcodes.iyi verify
+src/compiler/native/amd64/peephole.iyi verify
 src/compiler/native/amd64/regs.iyi verify
 src/compiler/native/amd64/win64.iyi verify
 src/compiler/native/amd64/win64_eh.iyi verify

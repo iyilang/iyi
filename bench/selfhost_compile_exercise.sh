@@ -85,8 +85,6 @@ echo "== 2. Whole program execution parity: pure iyi compiler vs shipped compile
 # exception lowering is retired in the port, which refuses rescue and ensure by name
 # (section 5). Under the default prelude the oracle refuses it for another reason:
 # it redefines Pointer(T)#[], a prelude method.
-# compile_pointers.iyi is refused by name with no prelude (section 5): the typed
-# pipeline's builtin stand-ins have no Pointer#value.
 FIXTURES=(
   "bench/fixtures/compile_exit.iyi"
   "bench/fixtures/compile_arith.iyi"
@@ -135,6 +133,14 @@ FIXTURES=(
   "bench/fixtures/compile_alias_ancestor.iyi"
   "bench/fixtures/compile_macro_cvar_declared.iyi"
   "bench/fixtures/compile_restriction_undefined_soft.iyi"
+  "bench/fixtures/compile_static_array_suffix.iyi"
+  "bench/fixtures/compile_static_array_signed.iyi"
+  "bench/fixtures/compile_static_array_spelled.iyi"
+  "bench/fixtures/empty_prelude_surface.iyi"
+  "bench/fixtures/compile_pointers.iyi"
+  "bench/fixtures/compile_require_body.iyi"
+  "bench/fixtures/empty_prelude_float_narrow.iyi"
+  "bench/fixtures/empty_prelude_float_narrow_low.iyi"
 )
 
 matched=0
@@ -835,18 +841,9 @@ global_path_port() {
   prelude_port global_main "$GP_DIR" main.iyi && prelude_port global_own "$GP_DIR" own_ok.iyi && prelude_port global_lone "$GP_DIR" lone.iyi \
     && prelude_port global_parents "$GP_DIR" parents.iyi && refusal_port global_wall "$GP_DIR" wall_refused.iyi prelude
 }
-# The pure compiler refuses what a hook would load for the first time, by name: hosted loads the file where the hook runs.
-finished_first_port() {
-  local rc=0
-  rm -f "$WORK/iyi_finished_first$EXE"
-  (cd "$FR_DIR" && "$COMPILE" first_refused.iyi -o "$WORK_NATIVE/iyi_finished_first$EXE" --target "$PORT_TARGET") > "$WORK/iyi_finished_first.log" 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_finished_first$EXE" ] && grep -Eq "^(iyi-compile-native: [a-z]+: |Error: )can't load .*x\.iyi where hosted loads it: the .macro finished. hook" "$WORK/iyi_finished_first.log" && return 0
-  printf '%s\n' "first_refused is not refused by name: rc=$rc $(port_message "$WORK/iyi_finished_first.log")" > "$WORK/why"
-  return 1
-}
 finished_port() {
   init_rank_port finished_loaded "$FR_DIR" loaded.iyi && init_rank_port finished_late "$FR_DIR" loaded_late.iyi \
-    && init_rank_port finished_dir "$FR_DIR" other_dir.iyi && finished_first_port
+    && init_rank_port finished_dir "$FR_DIR" other_dir.iyi && init_rank_port finished_first "$FR_DIR" first_refused.iyi
 }
 if init_rank_shipped req_path "$RP_DIR" main.iyi "$RP_PATH" && init_rank_shipped req_dot "$RP_DIR" dot.iyi "$RP_DOT_PATH" \
    && [ "$(cat "$WORK/out_cr_req_path.txt")" = Q867abcdE ] && [ "$(cat "$WORK/out_cr_req_dot.txt")" = QTE ] \
@@ -967,7 +964,7 @@ if init_rank_shipped finished_loaded "$FR_DIR" loaded.iyi && init_rank_shipped f
    && [ "$(cat "$WORK/out_cr_finished_dir.txt")" = SWE ] \
    && init_rank_shipped finished_first "$FR_DIR" first_refused.iyi && [ "$(cat "$WORK/out_cr_finished_first.txt")" = EX ] \
    && finished_port; then
-  echo "  compile_finished_require: identical stdout ($(cat "$WORK/out_cr_finished_loaded.txt"), $(cat "$WORK/out_cr_finished_late.txt"), $(cat "$WORK/out_cr_finished_dir.txt")); the file a hook would load first is refused by name (hosted prints $(cat "$WORK/out_cr_finished_first.txt"))"
+  echo "  compile_finished_require: identical stdout ($(cat "$WORK/out_cr_finished_loaded.txt"), $(cat "$WORK/out_cr_finished_late.txt"), $(cat "$WORK/out_cr_finished_dir.txt")); the file a hook loads first runs after the program, as hosted ($(cat "$WORK/out_cr_finished_first.txt"))"
 else
   echo "  FAIL: a require a macro finished hook writes diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
@@ -1159,6 +1156,72 @@ refusal_parity "a local declared a union holding Reference" bench/fixtures/compi
 refusal_parity "a local declared nilable Value" bench/fixtures/compile_union_object_nilable_refused.iyi --prelude=empty
 refusal_parity "an instance variable declared a union holding Object" bench/fixtures/compile_union_object_ivar_refused.iyi --prelude=empty
 refusal_parity "a return type that is a union holding Object" bench/fixtures/compile_union_object_return_refused.iyi --prelude=empty
+# 8g. Sentences that name the cause as hosted does: `next` in a proc literal, an initializer's joined types, a require that finds
+# no file, an ambiguous implicit cast of a value that is no literal.
+refusal_parity "next in a proc literal" bench/fixtures/compile_next_proc_refused.iyi --prelude=empty
+refusal_parity "an initializer of another type, joined to the declared nilable" bench/fixtures/compile_ivar_union_refused.iyi --prelude=empty
+refusal_parity "a require that finds no file" bench/fixtures/compile_require_missing_refused.iyi --prelude=empty
+refusal_parity "an implicit cast of a value that is no literal matches several overloads" bench/fixtures/compile_ambiguous_value_refused.iyi --prelude=empty
+refusal_parity "include of a class" bench/fixtures/compile_include_class_refused.iyi --prelude=empty
+refusal_parity "include of an enum" bench/fixtures/compile_include_enum_refused.iyi --prelude=empty
+refusal_parity "a module that includes itself" bench/fixtures/compile_include_self_refused.iyi --prelude=empty
+refusal_parity "a C struct field assigned another type" bench/fixtures/compile_cfield_unsafe_refused.iyi --prelude=empty
+# 8h. A call's refusal names the argument and the receiver as hosted names them: a named argument by its name, a call on a
+# virtual type by the first type that cannot take it, a typedef and a constant's proc literal by what hosted calls them.
+refusal_parity "a named argument that disagrees with a free variable's type" bench/fixtures/compile_named_free_refused.iyi --prelude=empty
+refusal_parity "a named argument no overload takes, beside an overload its name does not fit" bench/fixtures/compile_named_overload_refused.iyi --prelude=empty
+refusal_parity "an integer literal past the type a free variable is bound to" bench/fixtures/compile_named_range_refused.iyi --prelude=empty
+refusal_parity "a call on the virtual type of a class that can be built" bench/fixtures/compile_virtual_concrete_refused.iyi --prelude=empty
+refusal_parity "a call on the virtual type of an abstract class" bench/fixtures/compile_virtual_abstract_refused.iyi --prelude=empty
+refusal_parity "a class method called on the virtual type of an abstract class" bench/fixtures/compile_virtual_meta_refused.iyi --prelude=empty
+refusal_parity "new on a typedef's name" bench/fixtures/compile_typedef_new_refused.iyi --prelude=empty
+refusal_parity "previous_def in a constant's proc literal" bench/fixtures/compile_previous_def_const_refused.iyi --prelude=empty
+refusal_parity "new of a generic class by its bare name" bench/fixtures/compile_generic_new_refused.iyi --prelude=empty
+refusal_parity "an instance variable read of a type that has none" bench/fixtures/compile_ivar_read_refused.iyi --prelude=empty
+refusal_parity "a selective import of a name the module does not declare" bench/fixtures/compile_import_absent_refused.iyi --prelude=empty
+# 8i. Several defs that do not type: hosted prints one error per def, the first and then the others as `Error:` lines, and
+# their count; the port's refusal carries the same lines, and says what a def said once.
+probe_errors_lines() {
+  # The lines of the errors a build said: hosted's `Error:` lines and count, or the port's first message (after its phase) and
+  # the lines of that kind that follow it.
+  if [ "$1" = hosted ]; then
+    sed 's/\x1b\[[0-9;]*m//g' "$2" | grep -E '^(Error: |[0-9]+ errors, one per definition)'
+  else
+    sed -n '/^iyi-compile-native: /,$p' "$2" | sed '1s/^iyi-compile-native: [a-z]*: /Error: /' | grep -E '^(Error: |[0-9]+ errors, one per definition)'
+  fi
+}
+probe_errors_parity() {
+  local label="$1" fixture="$2" shipped_rc=0 selfhost_rc=0
+  rm -f "$WORK/refused$EXE"
+  "$IYI" build --prelude=empty -o "$WORK_NATIVE/shipped_refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/shipped_refused.log" 2>&1 || shipped_rc=$?
+  port_compile "$WORK_NATIVE/refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/selfhost_refused.log" 2>&1 || selfhost_rc=$?
+  probe_errors_lines hosted "$WORK/shipped_refused.log" > "$WORK/probe_hosted.txt"
+  probe_errors_lines port "$WORK/selfhost_refused.log" > "$WORK/probe_port.txt"
+  if [ "$selfhost_rc" -eq 1 ] && [ "$shipped_rc" -eq 1 ] && [ ! -e "$WORK/refused$EXE" ] && [ -s "$WORK/probe_hosted.txt" ] && cmp -s "$WORK/probe_hosted.txt" "$WORK/probe_port.txt"; then
+    echo "  properly refused: $label, the same errors in the same order ($(grep -c '^Error: ' "$WORK/probe_hosted.txt"))"
+    refusals=$((refusals + 1))
+  else
+    echo "  FAIL: $label: pure iyi rc=$selfhost_rc, shipped rc=$shipped_rc"
+    echo "    shipped:"; sed 's/^/      /' "$WORK/probe_hosted.txt"
+    echo "    pure iyi:"; sed 's/^/      /' "$WORK/probe_port.txt"
+    status=1
+  fi
+}
+probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_errors_refused.iyi
+probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
+# A def's parameters without parentheses: the port's syntax error carries its own place, the sentence is hosted's.
+def_parens_refused() {
+  local rc=0
+  rm -f "$WORK/parens$EXE"
+  port_compile "$WORK_NATIVE/parens$EXE" "$REPO_NATIVE/bench/fixtures/compile_def_parens_refused.iyi" > "$WORK/parens.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/parens$EXE" ] && grep -q 'unexpected token: "y" (parentheses are mandatory for def parameters)' "$WORK/parens.log"
+}
+if def_parens_refused; then
+  echo "  properly refused: a def's parameters without parentheses"
+else
+  echo "  FAIL: a def's parameters without parentheses were not refused as hosted refuses them"
+  status=1
+fi
 # 8d-b. A StaticArray size past an Int32 in an alias nothing uses: hosted instantiates the type where it is written.
 refusal_parity "an alias of a StaticArray sized past an Int32" bench/fixtures/compile_static_array_alias_big_refused.iyi --prelude=empty
 refusal_parity "an alias of a StaticArray sized by a constant past an Int32" bench/fixtures/compile_static_array_alias_big_const_refused.iyi --prelude=empty
@@ -1175,82 +1238,22 @@ refusal_parity "a class variable assigned only by a macro call in a def" bench/f
 refusal_parity "a class variable assigned only by a macro site in a def" bench/fixtures/compile_macro_cvar_site_refused.iyi --prelude=empty
 refusal_parity "a class variable assigned only by a generic class's macro" bench/fixtures/compile_macro_cvar_generic_refused.iyi --prelude=empty
 
-# 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
-# runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
-# elsewhere. Not compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
-require_body_refused() {
-  local rc=0
-  rm -f "$WORK/body$EXE"
-  port_compile "$WORK_NATIVE/body$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_body_refused.iyi" > "$WORK/body.log" 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] && [ ! -e "$WORK/body$EXE" ] &&
-    grep -q "can't run .*compile_require_body/r\.iyi's top-level code where hosted runs it: .*compile_require_body/m\.iyi requires \"\./r\" inside a class or module body" "$WORK/body.log"
+# 9. A file first required below the first code of a module header is read inside that module (hosted declares its types,
+# methods and constants as the module's, `Mm::D`, and runs its code where the require is written): both compilers build
+# require_header_first_refused and print the same (M, then Z).
+header_body_first() {
+  init_rank_shipped header_body_first "$REPO/bench/fixtures" require_header_first_refused.iyi && init_rank_is header_body_first MZ \
+    && init_rank_port header_body_first "$REPO/bench/fixtures" require_header_first_refused.iyi
 }
-if require_body_refused; then
-  echo "  properly refused: a require in a module's body, by name"
+if header_body_first; then
+  echo "  require_header_first_refused: identical stdout ($(cat "$WORK/out_cr_header_body_first.txt")); a file first required in a module header's body is declared in that module"
 else
-  echo "  FAIL: a require in a module's body was not refused by name"
-  cat "$WORK/body.log"
-  status=1
-fi
-
-# 10. A program the pure compiler cannot build with no prelude yet: compile_pointers reads and writes through
-# Pointer#value, which the builtin stand-ins do not define. It must be refused by that name, with no executable; the
-# shipped compiler builds it (exit 42), so this is a gap, not parity.
-pointers_rc=0
-port_compile "$WORK_NATIVE/pointers$EXE" "$REPO_NATIVE/bench/fixtures/compile_pointers.iyi" > "$WORK/pointers.log" 2>&1 || pointers_rc=$?
-if [ "$pointers_rc" -eq 1 ] && [ ! -e "$WORK/pointers$EXE" ] && [ "$(port_message "$WORK/pointers.log")" = "undefined method 'value' for Pointer(Int32)" ]; then
-  echo "  gap refused by name: compile_pointers (undefined method 'value' for Pointer(Int32))"
-else
-  echo "  FAIL: compile_pointers was neither refused by name nor added to the parity fixtures: rc=$pointers_rc"
-  cat "$WORK/pointers.log"
-  status=1
-fi
-
-# 10b. A file first required below the first code of a module header, which hosted reads inside that module (its
-# declarations are the module's: `Mm::D`). The port declares a required file's at the top level, so it refuses the
-# program by name, whether the file runs code (section 9) or only declares (require_header_first_refused). Not
-# compared with the shipped compiler (it accepts this program), and not counted in the refusal summary.
-require_header_first_refused() {
-  local rc=0
-  rm -f "$WORK/header_first$EXE"
-  port_compile "$WORK_NATIVE/header_first$EXE" "$REPO_NATIVE/bench/fixtures/require_header_first_refused.iyi" > "$WORK/header_first.log" 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] && [ ! -e "$WORK/header_first$EXE" ] &&
-    grep -q "can't declare .*require_header_first_refused/d\.iyi where hosted declares it: .*require_header_first_refused\.iyi requires \"\./require_header_first_refused/d\" in the body of its \`module\` header" "$WORK/header_first.log"
-}
-if require_header_first_refused; then
-  echo "  properly refused: a file that declares first required in a module header's body, by name"
-else
-  echo "  FAIL: a file that declares first required in a module header's body was not refused by name"
-  cat "$WORK/header_first.log"
-  status=1
-fi
-
-# 10c. A StaticArray size written with a suffix or a sign: hosted names the type with the literal as written, and `2_u8` and
-# `2` are two types there; the pure compiler names an instance by its number, so it refuses such a size by name (the shipped
-# compiler builds both, so this is a gap, not parity).
-check_static_array_spelled() {
-  local fixture rc literal
-  for fixture in compile_static_array_suffix:2_u8 compile_static_array_signed:+2; do
-    literal="${fixture#*:}"; fixture="${fixture%%:*}"
-    rc=0
-    rm -f "$WORK/spelled$EXE"
-    port_compile "$WORK_NATIVE/spelled$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/spelled.log" 2>&1 || rc=$?
-    if [ "$rc" -ne 1 ] || [ -e "$WORK/spelled$EXE" ] || ! grep -qF "a StaticArray size written as $literal is not ported" "$WORK/spelled.log"; then
-      set_why "$fixture was not refused by name (rc=$rc): $(port_message "$WORK/spelled.log")"
-      return 1
-    fi
-  done
-  return 0
-}
-if check_static_array_spelled; then
-  echo "  gap refused by name: a StaticArray size written 2_u8 and +2"
-else
-  echo "  FAIL: a StaticArray size with a suffix or a sign: $(cat "$WORK/why" 2>/dev/null)"
+  echo "  FAIL: a file first required in a module header's body diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
 
-# 11. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
+# 10. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
 # at the require (can't require inside type declarations: it reads a macro's expansion in a type with type_nest set), and
 # so does the port, with the same bare sentence. Not counted in the refusal summary.
 require_again_refused() {
@@ -1608,6 +1611,63 @@ check_refusal() {
       ;;
     compile_macro_cvar_generic_refused.iyi)
       expected="can't infer the type of class variable '@@x' of Holder(T)"
+      ;;
+    compile_next_proc_refused.iyi)
+      expected="invalid next"
+      ;;
+    compile_ivar_union_refused.iyi)
+      expected="instance variable '@a' of K must be (Int32 | Nil), not (Int32 | String | Nil)"
+      ;;
+    compile_require_missing_refused.iyi)
+      expected="can't find file './compile_require_missing_nothing_here' relative to '$REPO_NATIVE/bench/fixtures/compile_require_missing_refused.iyi'"
+      ;;
+    compile_ambiguous_value_refused.iyi)
+      expected="ambiguous call, implicit cast of UInt32 matches all of Int64, UInt64, Float64"
+      ;;
+    compile_named_free_refused.iyi)
+      expected="expected argument 'second' to 'pair' to be Int32, not String"
+      ;;
+    compile_named_overload_refused.iyi)
+      expected="expected argument 'buffer_size' to 'Stream.new' to be Int32, not String"
+      ;;
+    compile_named_range_refused.iyi)
+      expected="expected argument 'second' to 'pair' to be Int32, not Int64"
+      ;;
+    compile_virtual_concrete_refused.iyi)
+      expected="expected argument #1 to 'B#a' to be Int32, not String"
+      ;;
+    compile_virtual_abstract_refused.iyi)
+      expected="expected argument #1 to 'K#a' to be Int32, not String"
+      ;;
+    compile_virtual_meta_refused.iyi)
+      expected="undefined method 'zzz' for K.class (compile-time type is B+.class)"
+      ;;
+    compile_typedef_new_refused.iyi)
+      expected="undefined method 'new' for LibNet::BufT.class"
+      ;;
+    compile_previous_def_const_refused.iyi)
+      expected="there is no previous definition of 'const'"
+      ;;
+    compile_generic_new_refused.iyi)
+      expected="\`Hold.new\` can't infer \`T\` from its arguments: write it, \`Hold(Int32).new\`"
+      ;;
+    compile_ivar_read_refused.iyi)
+      expected="can't infer the type of instance variable '@n' of B"
+      ;;
+    compile_import_absent_refused.iyi)
+      expected="CompileImportAbsent::Z has no \`zf\`: nothing by that name is declared in \`compile_import_absent/z\`, \`pub\` or not."
+      ;;
+    compile_include_class_refused.iyi)
+      expected="Base is not a module, it's a class"
+      ;;
+    compile_include_enum_refused.iyi)
+      expected="Color is not a module, it's a enum"
+      ;;
+    compile_include_self_refused.iyi)
+      expected="cyclic include detected"
+      ;;
+    compile_cfield_unsafe_refused.iyi)
+      expected="field 'count' of struct LibC::Pair has type Int32, not String"
       ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
@@ -2413,28 +2473,209 @@ mutate_compiler_source "an entry's header lines are not stripped of their line e
   $'      trimmed = line\n      next if trimmed.empty?' \
   -- check_init_rank
 
-# A StaticArray size written with a suffix or a sign is refused (compile_static_array_suffix, _signed): taking its number
-# builds the type under the name `StaticArray(Int32, 2)`, where hosted names it `StaticArray(Int32, 2_u8)`.
-check_static_array_spelled_rebuilt() {
+# A StaticArray size written with a suffix or a sign names a type of its own, as hosted names it: `2`, `2_u8` and `+2` are
+# three types (compile_static_array_spelled), each overload and each union member apart.
+mutate_compiler_source "a StaticArray's cache key forgets how its size was written" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    key = "#{cache_name(element_type)}, #{written.value_key}:#{written.kind}"' \
+  '    key = "#{cache_name(element_type)}, #{written.value_key}"' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
+
+mutate_compiler_source "a StaticArray size written as a literal is kept by its number" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, size_node.as(NumberLiteral))' \
+  '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, NumberLiteral.new(size_node.as(NumberLiteral).value.to_i64.to_s))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
+
+# A checked Float64 to Float32 conversion raises past Float32's range and not at an infinity (empty_prelude_float_narrow,
+# empty_prelude_float_narrow_low): each part of hosted's `(arg < -MAX || arg > MAX) && arg != 2 * arg` is a proof of its own.
+NARROW_CHECK='        raise_overflow_cond(low, low.builder.build_and(low.builder.build_or(below, above), finite))'
+mutate_compiler_source "a checked float narrowing never raises" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow.iyi" "$WORK/out_cr_empty_prelude_float_narrow.txt"
+mutate_compiler_source "a checked float narrowing raises at an infinity" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        raise_overflow_cond(low, low.builder.build_or(below, above))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow.iyi" "$WORK/out_cr_empty_prelude_float_narrow.txt"
+mutate_compiler_source "a checked float narrowing does not raise above Float32's maximum" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        raise_overflow_cond(low, low.builder.build_and(below, finite))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow.iyi" "$WORK/out_cr_empty_prelude_float_narrow.txt"
+mutate_compiler_source "a checked float narrowing does not raise below Float32's minimum" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  "$NARROW_CHECK" \
+  '        raise_overflow_cond(low, low.builder.build_and(above, finite))' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/empty_prelude_float_narrow_low.iyi" "$WORK/out_cr_empty_prelude_float_narrow_low.txt"
+
+# Sentences that name the cause as hosted does (compile_next_proc_refused, compile_ivar_union_refused,
+# compile_require_missing_refused, compile_ambiguous_value_refused).
+mutate_compiler_source "next in a proc literal is a jump target" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif (proc_def = @jump_proc) && proc_def.captured_block' \
+  '    elsif (proc_def = @jump_proc)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_next_proc_refused.iyi"
+mutate_compiler_source "an initializer's refusal names the declared type joined to the value's without merging them" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            seen = type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(declared, val_type).full_name' \
+  '            seen = "(#{declared.full_name} | #{val_type.full_name})"' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_union_refused.iyi"
+mutate_compiler_source "a require that finds no file says module" \
+  "$LOADER_SRC" \
+  '        if entry.is_import
+          STDERR.puts' \
+  '        if true
+          STDERR.puts' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
+mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(args[i].is_a?(SymbolLiteral) ? args[i].to_s : type_of(args[i]).to_s)' \
+  '(args[i].is_a?(SymbolLiteral) ? args[i].to_s : "0")' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_value_refused.iyi"
+
+mutate_compiler_source "a class is a module for include" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  # names all ask it ("Service is not a module, it'"'"'s a class").
+  def module? : Bool
+    false' \
+  '  # names all ask it ("Service is not a module, it'"'"'s a class").
+  def module? : Bool
+    true' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_include_class_refused.iyi"
+mutate_compiler_source "an enum is a module for include" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  # An enum is no module: `include` and `extend` refuse it and a `module` of its name is refused (hosted EnumType#module?).
+  def module? : Bool
+    false
+  end' \
+  '  def module? : Bool
+    true
+  end' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_include_enum_refused.iyi"
+mutate_compiler_source "a module may include itself" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    raise("cyclic include detected") if include_cycle?(mod)' \
+  '    nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_include_self_refused.iyi"
+mutate_compiler_source "a C struct field assigned another type is not told what to_unsafe would have to answer" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return refuse(node, "assigning #{actual.full_name} to C struct field' \
+  '      return refuse(node, "field is not ported: assigning #{actual.full_name} to C struct field' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cfield_unsafe_refused.iyi"
+mutate_compiler_source "a named argument is named by its position" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        keys << "\'#{entry.name}\'"' \
+  $'        keys << "#1"' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_free_refused.iyi"
+mutate_compiler_source "a def the call's names do not fit is compared with its arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      next if named_types && CallError.named_reason(d, args.size, named_types, written, objects)[0] >= 0' \
+  $'      next if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_overload_refused.iyi"
+mutate_compiler_source "an integer literal past a free variable's type is a retry hosted might make" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $' && !literal_beyond_range?(call_node, args, found_key, widened)' \
+  $' && true' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_range_refused.iyi"
+mutate_compiler_source "a call on a virtual type is named by the virtual type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return owner\n    end\n    if type.is_a?(VirtualMetaclassType)' \
+  $'      return type\n    end\n    if type.is_a?(VirtualMetaclassType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_concrete_refused.iyi"
+mutate_compiler_source "a call on the virtual type of an abstract class is named by the base" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'          owner = concrete' \
+  $'          owner = owner' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_abstract_refused.iyi"
+mutate_compiler_source "a class method on a virtual type is named by the virtual metaclass" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return inner.as(ModuleType).metaclass if inner.is_a?(ModuleType)' \
+  $'      return type if inner.is_a?(ModuleType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_meta_refused.iyi"
+mutate_compiler_source "new on a typedef's name is told about the typedef, not its metaclass" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : owner.full_name' \
+  $'owner_name = owner.full_name' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typedef_new_refused.iyi"
+mutate_compiler_source "a proc literal in a constant is the def previous_def asks about" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      if @literal_enclosing.nil? && @reach_owner != 0_u64' \
+  $'      if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_previous_def_const_refused.iyi"
+mutate_compiler_source "new of a generic class by its bare name is told about allocate" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'            if made = @new_generic\n              vars = made.type_vars' \
+  $'            if false\n              vars = made.type_vars' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_new_refused.iyi"
+mutate_compiler_source "an instance variable read is told as undefined" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.\n    refuse(node, "can\'t infer the type of instance variable \'#{node.name}\' of #{owner.full_name}")' \
+  $'    refuse(node, "undefined instance variable \'#{node.name}\' for #{owner.full_name}")' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_read_refused.iyi"
+mutate_compiler_source "a name the module does not declare is told it is not exported" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    if absent.empty?\n      raise("#{unit.to_s} does not export' \
+  $'    if true\n      raise("#{unit.to_s} does not export' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_import_absent_refused.iyi"
+# The errors a mutated compiler's refusal carries, against hosted's (probe_errors_lines).
+check_probe_errors_rebuilt() {
+  local fixture="$1" rc=0
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
     return 2
   fi
-  rm -f "$WORK/why"
-  check_static_array_spelled
+  rm -f "$WORK/mut_refusal$EXE"
+  "$IYI" build --prelude=empty -o "$WORK_NATIVE/mut_shipped$EXE" "$(native_path "$fixture")" > "$WORK/mut_shipped.log" 2>&1 || true
+  port_compile "$WORK_NATIVE/mut_refusal$EXE" "$(native_path "$fixture")" > "$WORK/mut_refusal.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 1 ] || [ -e "$WORK/mut_refusal$EXE" ]; then
+    echo "INVALID MUTANT: unexpected acceptance or crash" >&2
+    cat "$WORK/mut_refusal.log" >&2
+    return 2
+  fi
+  probe_errors_lines hosted "$WORK/mut_shipped.log" > "$WORK/mut_probe_hosted.txt"
+  probe_errors_lines port "$WORK/mut_refusal.log" > "$WORK/mut_probe_port.txt"
+  cmp -s "$WORK/mut_probe_hosted.txt" "$WORK/mut_probe_port.txt" && return 0
+  set_why "the refusal carries other errors than hosted's: $(tr '\n' '|' < "$WORK/mut_probe_port.txt")"
+  return 1
 }
-mutate_compiler_source "a StaticArray size written with a suffix is taken by its number" \
-  "$REPO/src/compiler/types/lookup.iyi" \
-  '    return true if literal.to_s != literal.value' \
-  '    return false' \
-  -- check_static_array_spelled_rebuilt
-
-mutate_compiler_source "a StaticArray size written with a sign is taken by its number" \
-  "$REPO/src/compiler/types/lookup.iyi" \
-  '    !number.nil? && number.to_s != literal.value' \
-  '    false' \
-  -- check_static_array_spelled_rebuilt
-
+mutate_compiler_source "only the first def that does not type is told" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < PROBE_RUNS' \
+  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < 1' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+mutate_compiler_source "the errors of several defs are not set after the first as Error lines" \
+  "$REPO/src/compiler/compiler.iyi" \
+  $'    rest = errors[1, errors.size - 1].map { |message| "\\nError: #{message}" }.join' \
+  $'    rest = errors[1, errors.size - 1].map { |message| "\\n#{message}" }.join' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+mutate_compiler_source "a probe's number among all the probes forgets the ones left out" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    skipped.sorted.each { |number| found += 1 if number <= found }' \
+  '    skipped.sorted.each { |number| found += 0 if number <= found }' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+mutate_compiler_source "a def that did not type is told again by the def that calls it" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      @probe_errors << @probe_said unless Compiler.said_before?(@probe_errors, @probe_said)' \
+  '      @probe_errors << @probe_said' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_once_refused.iyi"
+check_def_parens() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  def_parens_refused && { set_why "a def's parameters without parentheses are still refused"; return 0; }
+  return 1
+}
+mutate_compiler_source "a def takes its parameters without parentheses" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '      # Hosted parser.cr 5322-5333: a parameter written where the parentheses should open.
+      case @token.type' \
+  '      # Hosted parser.cr 5322-5333: a parameter written where the parentheses should open.
+      case TokenKind::OP_AMP' \
+  -- check_def_parens
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.
 check_glob_dotdot() {
@@ -2512,23 +2753,6 @@ mutate_compiler_source "a directory named like a candidate is a file" \
   '      return cleaned if File.exists?(cleaned)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_dirname.iyi" "$WORK/out_cr_compile_require_dirname.txt"
 
-# A required file whose code has no place is refused by name: without the refusal, compile_require_body_refused
-# compiles and its r never runs.
-check_require_body_refused() {
-  if ! rebuild_mutated_compile; then
-    set_why "the mutated compiler did not build"
-    return 2
-  fi
-  require_body_refused && return 0
-  set_why "compile_require_body_refused is not refused by name"
-  return 1
-}
-mutate_compiler_source "a required file with no place for its code is not refused" \
-  "$LOADER_SRC" \
-  '          if code.any? { |node| !node.is_a?(Require) }' \
-  '          if false' \
-  -- check_require_body_refused
-
 # A macro's expansion in a type is read with type_nest set, as hosted reads it (inline_macros.iyi expand_inline_macro), so a
 # require it writes is refused with hosted's sentence. Without it the expansion's require is read and the port refuses r by
 # another sentence (the loader's, for a file with no place), which the check does not take for the same refusal.
@@ -2583,23 +2807,41 @@ mutate_compiler_source "a require left in a module's body reaches the lowering" 
   '      next if false' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_header.iyi" "$WORK/out_cr_compile_require_header.txt"
 
-# A file that declares and is first required below a module header's first code is refused by name
-# (require_header_first_refused): without the refusal the port builds it and declares the file's types at the top
-# level, where hosted declares them in the module.
-check_require_header_first_refused() {
+# A file first required below a module header's first code is read inside the module (require_header_first_refused): without
+# the splice the port declares the file's types at the top level, and a file a hook is the first to load runs nowhere.
+check_header_body_first() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
     return 2
   fi
-  require_header_first_refused && { set_why "require_header_first_refused is still refused by name"; return 0; }
-  set_why "require_header_first_refused is not refused by name"
+  header_body_first && { set_why "the file first required in the module header's body is still declared in the module"; return 0; }
   return 1
 }
-mutate_compiler_source "a file that declares, first required in a module header's body, is not refused" \
-  "$LOADER_SRC" \
-  '            if code.none? { |node| !node.is_a?(Require) } && Loader.declares?(dep)' \
-  '            if false' \
-  -- check_require_header_first_refused
+mutate_compiler_source "a file first required in a module header's body is declared at the top level" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    Compiler.splice_header_requires(resolved)' \
+  '    nil' \
+  -- check_header_body_first
+check_finished_first() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  init_rank_port finished_first "$FR_DIR" first_refused.iyi && { set_why "the file a hook loads first still runs after the program"; return 0; }
+  return 1
+}
+mutate_compiler_source "a file a macro finished hook loads first runs nowhere" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '              Loader.splice_hooked(fn, resolved, runtime_by_unit, placed, runtime)' \
+  '              nil' \
+  -- check_finished_first
+mutate_compiler_source "a file a macro finished hook loads first is declared with the program's own" \
+  "$REPO/src/compiler/loader.iyi" \
+  '    return if placed.has_key?(fn)
+    all = {} of String => ModuleInfo' \
+  '    return if true
+    all = {} of String => ModuleInfo' \
+  -- check_finished_first
 
 # Section 2h: each check rebuilds the mutated compiler and runs the section's own comparison with the shipped compiler's
 # results; a divergence is what the mutation makes (the reason is the check's own).
@@ -2814,23 +3056,23 @@ mutate_compiler_source "a type position's global path reads no imported name" \
 # directory it is refused; the file it would load first is refused by name.
 mutate_compiler_source "a require a finished hook writes reaches the lowering" \
   "$REPO/src/compiler/compiler.iyi" \
-  '        next if top.is_a?(Require)' \
-  '        next if false' \
+  '        if top.is_a?(Require)' \
+  '        if false' \
   -- check_port_fn finished_port
 mutate_compiler_source "the requires of a finished hook are not recorded" \
   "$LOADER_SRC" \
-  '          info.finished[entry.path] = named' \
-  '          info.finished["!!#{entry.path}"] = named' \
+  '        info.finished[entry.path] = named' \
+  '        info.finished["!!#{entry.path}"] = named' \
   -- check_port_fn finished_port
 mutate_compiler_source "a finished hook's require is read from the working directory" \
   "$LOADER_SRC" \
   'entry.base_dir || Loader.dirname(hook_file), @header_root' \
   'entry.base_dir || ".", @header_root' \
   -- check_port_fn finished_port
-mutate_compiler_source "a file a finished hook would load first is not refused by name" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if row && (first = row["!#{name}"]?)' \
-  '    if false && row && (first = row["!#{name}"]?)' \
+mutate_compiler_source "a file a finished hook loads first is read but not marked as the hook's" \
+  "$LOADER_SRC" \
+  '              loaded.hooked = true' \
+  '              loaded.hooked = false' \
   -- check_port_fn finished_port
 
 # The later of two reopened definitions of one method runs (compile_resolve_order exits 20, as hosted): the

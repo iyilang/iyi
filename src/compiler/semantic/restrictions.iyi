@@ -1,9 +1,9 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, Path, ProcNotation, Self, Splat, Union, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Union, Visibility}
 import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
-import compiler/types/lookup::{LookupError, TypeLookup}
+import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
@@ -56,14 +56,17 @@ pub class ArgRestriction
     return element if element.is_a?(LookupError)
     size_node = node.type_vars[1]
     size : Int64 = 0_i64
+    literal : NumberLiteral? = nil
     if size_node.is_a?(Path) && !size_node.as(Path).global && size_node.as(Path).names.size == 1 && size_node.as(Path).names[0] == base.type_vars[1]
       size = instance.as(StaticArrayInstanceType).size_int
+      literal = instance.as(StaticArrayInstanceType).size_literal
     else
       written = TypeLookup.new(ts.instances).static_array_size(scope, size_node)
       return written if written.is_a?(LookupError)
-      size = written.as(Int64)
+      size = written.as(StaticSize).value
+      literal = written.as(StaticSize).literal
     end
-    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size)
+    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size, literal)
   end
 
   # The type a written type names in *scope*. For a receiver *owner* that is a
@@ -800,11 +803,11 @@ pub class ArgRestriction
       size_node = node.type_vars[1]
       receiver : Type? = owner
       receiver = receiver.as(MetaclassType).instance_type if receiver.is_a?(MetaclassType)
-      written : Int64? = nil
+      written : NumberLiteral? = nil
       if size_node.is_a?(Path) && receiver.is_a?(StaticArrayInstanceType) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
         vars = static.generic_type.as(GenericClassType).type_vars
         if vars.size == 2 && size_node.as(Path).names[0] == vars[1]
-          written = receiver.as(StaticArrayInstanceType).size_int
+          written = receiver.as(StaticArrayInstanceType).size_literal
         end
       end
       if written.nil?
@@ -820,9 +823,9 @@ pub class ArgRestriction
         end
         found = TypeLookup.new(ts.instances).static_array_written_size(scope, size_node)
         return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
-        written = found.as(Int64)
+        written = found.as(StaticSize).literal
       end
-      return RestrictResult.no_match unless written == static.size_int
+      return RestrictResult.no_match unless written == static.size_literal
       return RestrictResult.matched(inst)
     end
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size

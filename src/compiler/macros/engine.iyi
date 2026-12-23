@@ -49,7 +49,7 @@ pub class MacroOrigin < Visitor
   def visit_any(node : ASTNode) : Bool
     if loc = node.location
       if loc.macro_origin.empty?
-        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file)
+        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file, loc.site_column)
       end
     end
     true
@@ -296,12 +296,14 @@ pub class MacroEngine
     file = ""
     site_line = 0
     site_column = 0
+    site_expanded_column = 0
     written = false
     if loc = call.location
       file = loc.filename
       written = loc.pragma_file
       site_line = loc.expanded_line
       site_column = loc.column_number
+      site_expanded_column = loc.expanded_column
     end
     # Hosted ends the body that holds the call at a `skip_file` in its expansion (top_level_visitor.cr
     # visit(Expressions)). The declarations pass does that for a call written as a statement (the failure's `skipped`);
@@ -324,6 +326,7 @@ pub class MacroEngine
     # "can't require inside type declarations".
     parser.type_nest = 1 if inside_type
     parser.macro_site_line = site_line
+    parser.macro_site_column = site_expanded_column
     parser.location_marks = rep.marks
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
     parser.visibility = call.visibility

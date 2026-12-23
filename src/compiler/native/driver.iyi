@@ -19,6 +19,7 @@ import compiler/native/target::{op_name, register_name, condition_shown?, Target
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
+import compiler/native/amd64/peephole::{peephole_function}
 import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
@@ -178,6 +179,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   fold_result_copies(mf)
   hoist_constants(mf)
   allocate(mf)
+  peephole_function(mf) if mf.isa == isa_amd64
   if mf.naked
     if mf.frame.slots.size > 0 || mf.frame.callee_saved.size > 0
       return "#{fn.name}: a naked function holds no value in a frame slot or a callee-saved register"

@@ -1,0 +1,11 @@
+# `new` of a generic class by its bare name, with nothing to infer its type variable from, says what the call left out
+# (bench/selfhost_compile_exercise.sh).
+class Base
+  def initialize(n : Int32)
+  end
+end
+
+class Hold(T) < Base
+end
+
+Hold.new(7)

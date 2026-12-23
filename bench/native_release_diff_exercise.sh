@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# native_release_diff: the programs of bench/fixtures/release_diff, built by the hosted compiler and by the port's tool at
+# the default tier, -O0 and --release, print the same stdout, write the same first line of stderr and exit with the same
+# status. They are written for what the release tier and the amd64 back end do to a loop: compares fused into their
+# branch (every width, a constant on either side, NaN), checked arithmetic, constant division and multiplication,
+# indexed addresses over a frame slot, values kept across calls in caller-saved registers, pointers kept only in
+# registers across allocations while the collector runs, array fields and elements read after stores, a panic and an
+# overflow inside an optimised loop.
+#
+#   1. the hosted compiler builds the port's tool
+#   2. every program, at every tier, equals the hosted program's run
+#   3. mutation proofs: each mutant of the tool is built and the programs it is meant to break are run again; a mutant
+#      that every program still equals is not caught, and the proof fails
+#
+# RELEASE_DIFF_ALL=1 runs section 2 over every program of bench/fixtures and samples/iyi as well and prints the counts
+# (programs the hosted compiler refuses or that do not repeat themselves are set aside; refusals by the port are listed,
+# a difference stops the gate). RELEASE_DIFF_JOBS sets how many run at once (default 6).
+#
+#   bash bench/native_release_diff_exercise.sh
+set -uo pipefail
+export LC_ALL=C
+
+REPO="$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
+. "$REPO/bench/lib/host.sh" || exit 1
+require_test_host || exit 1
+# The triple the port's tool builds for on each host (its default is aarch64-apple-darwin everywhere), and the programs
+# it writes are run here: a Linux x86_64 ELF, a macOS arm64 Mach-O, a Windows x86_64 PE.
+case "$HOST_ID" in
+  linux-x86_64) TRIPLE=x86_64-unknown-linux-gnu ;;
+  darwin-arm64) TRIPLE=aarch64-apple-darwin ;;
+  windows-x86_64) TRIPLE=x86_64-pc-windows-msvc ;;
+  *)
+    host_limited 'native_release_diff: the programs are built for and run on Linux x86_64, macOS arm64 and Windows x86_64'
+    exit 0
+    ;;
+esac
+[ -n "$PY" ] || { echo 'FAIL: a working Python interpreter is required' >&2; exit 1; }
+. "$REPO/bench/lib/mutation.sh" || exit 1
+cd "$REPO" || exit 1
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-release-diff.XXXXXX")" || exit 1
+WORK="$(cd "$WORK" && pwd -P)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+FIX="$REPO/bench/fixtures/release_diff"
+DIFF="$REPO/bench/native_release_diff.py"
+TOOL="$WORK/tool$EXE"
+unset IYI_PATH IYI_OPTS IYI_NATIVE_REGALLOC IYI_NATIVE_PEEPHOLE IYI_NATIVE_LIVENESS IYI_VERIFY_PASSES IYI_TIME_PASSES
+export IYI_CACHE_DIR="$WORK/cache-build"
+failures=0
+fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
+
+build_tool() {
+  "$IYI" build -o "$1" "$REPO/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1
+}
+
+echo '== 1. the hosted compiler builds the tool'
+if ! build_tool "$TOOL"; then
+  tail -n 20 "$WORK/build.log"
+  fail 'the tool did not build'
+  exit 1
+fi
+
+# diff_programs <tool> <tiers> <program name>...: 0 when every build equals the hosted run, 1 when one differs.
+diff_programs() {
+  local tool="$1" tiers="$2" name list=()
+  shift 2
+  for name in "$@"; do list+=("$FIX/$name.iyi"); done
+  "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
+    --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
+}
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap"
+
+echo '== 2. every program equals the hosted run at every tier'
+if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
+  cat "$WORK/pristine.log"
+else
+  cat "$WORK/pristine.log"
+  fail 'a program differs from the hosted run, or did not build'
+fi
+if [ "${RELEASE_DIFF_ALL:-0}" = 1 ]; then
+  echo '== 2b. every program of bench/fixtures and samples/iyi'
+  { find "$REPO/bench/fixtures" -name '*.iyi' | sort; ls "$REPO"/samples/iyi/*.iyi; } >"$WORK/everything.txt"
+  grep -v '^#' "$FIX/known_differences.txt" | awk '{ print "'"$REPO"'/bench/fixtures/" $1 }' | sort >"$WORK/known.txt"
+  grep -vxFf "$WORK/known.txt" "$WORK/everything.txt" >"$WORK/all.txt"
+  echo "$(wc -l <"$WORK/all.txt" | tr -d ' ') programs, $(wc -l <"$WORK/known.txt" | tr -d ' ') left out as known differences"
+  if "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff-all")" "$(native_path "$IYI")" "$(native_path "$TOOL")" "$(native_path "$REPO")" \
+      --target "$TRIPLE" --exe "$EXE" --jobs "${RELEASE_DIFF_JOBS:-6}" --list "$(native_path "$WORK/all.txt")" \
+      --report "$(native_path "${RELEASE_DIFF_REPORT:-$WORK/report.txt}")"; then
+    :
+  else
+    fail 'a program of the corpus differs from the hosted run'
+  fi
+fi
+
+# A check for prove_mutation: build the mutant tool and run the programs it is meant to break. 1 = a difference is seen.
+mutant_differs() {
+  local tiers="$1" status
+  shift
+  if ! build_tool "$WORK/mutant"; then
+    tail -n 20 "$WORK/build.log"
+    return 2
+  fi
+  diff_programs "$WORK/mutant$EXE" "$tiers" "$@" >"$WORK/mutant.log" 2>&1
+  status=$?
+  tail -n 3 "$WORK/mutant.log"
+  [ "$status" -le 1 ] || return 2
+  return "$status"
+}
+MUTATIONS_RUN=0
+mutation() {
+  # mutation <label> <file> <old> <new> <tiers> <program>...
+  local label="$1" file="$2" old="$3" new="$4" tiers="$5"
+  shift 5
+  # The selector and peephole mutants are x86_64's: an arm64 host proves its own in native_isel_fold_exercise.
+  case "$file" in
+    */amd64/*|*/native/frame.iyi)
+      if [ "$HOST_ARCH" != x86_64 ]; then
+        host_limited "mutation $label: the amd64 selector is not this host's"
+        return 0
+      fi
+      ;;
+  esac
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "$label" "$REPO/$file" "$old" "$new" -- mutant_differs "$tiers" "$@" || fail "$label was not caught"
+}
+
+echo '== 3. mutation proofs'
+ISEL=src/compiler/native/amd64/isel.iyi
+PEEP=src/compiler/native/amd64/peephole.iyi
+RA=src/compiler/native/regalloc_linear.iyi
+mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
+  '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
+mutation 'isel: an unsigned narrow compare keeps its constant wider than the type' "$ISEL" \
+  '          c = c & ((1_i64 << w) - 1_i64)' '          c = c & 4294967295_i64' default isel_edges
+mutation 'isel: a multiply by 3 is an lea of the wrong scale' "$ISEL" \
+  '      m.size = c == 3_i64 ? 16 : (c == 5_i64 ? 32 : 64)' '      m.size = c == 3_i64 ? 32 : (c == 5_i64 ? 32 : 64)' default isel_edges
+mutation 'isel: every narrow add, subtract and multiply is taken as one that cannot wrap' "$ISEL" \
+  '(i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' \
+  'true && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' default,release narrow_wrap
+mutation 'peephole: a test after an add is dropped, though an add leaves the overflow flag set' "$PEEP" \
+  '      logical = pop == XOp::And ||' '      logical = pop == XOp::Add || pop == XOp::And ||' release isel_edges
+mutation 'peephole: a test after a subtract is dropped' "$PEEP" \
+  '      logical = pop == XOp::And ||' '      logical = pop == XOp::Sub || pop == XOp::And ||' release isel_edges
+mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
+  '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
+mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \
+  '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \
+  '  return involved if (involved & (1_u64 << reg)) != 0_u64 # forget-uninvolved' release caller_save isel_edges
+mutation 'peephole: a result move is folded into its producer while the producer'"'"'s register is read later' "$PEEP" \
+  ' && (live_after[k + 1] & bit_of(a)) == 0_u64' '' release caller_save isel_edges
+mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
+  '  scan.insert_call_saves
+' '  nil
+' release caller_save gc_loop
+mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
+  'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release caller_save isel_edges
+mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
+  '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias
+
+FRAME=src/compiler/native/frame.iyi
+# Shrink-wrapping: a callee-saved register is saved in the block that dominates every write of it, once, and restored
+# only on the returns that block dominates. Every mutant of a rule makes a callee or a caller lose a register.
+mutation 'frame: a save is placed in a loop, so it runs again over a register the function has written' "$FRAME" \
+  '      ok = !on_a_cycle?(succs, where) # shrink-wrap-once' '      ok = true # shrink-wrap-once' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a save is placed where a return can be reached without it' "$FRAME" \
+  '          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns' '          nil # shrink-wrap-returns' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a return that the save does not dominate restores the register' "$FRAME" \
+  '        if wrap[i] == 0 || dominates?(idom, wrap[i], index)' '        if true' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: the save is placed in the last block that writes the register, not in their common dominator' "$FRAME" \
+  $'        where = x\n      end\n    end\n    steps = 0' $'        where = k\n      end\n    end\n    steps = 0' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a wrapped save is never written' "$FRAME" \
+  '    block.insts = saves + block.insts unless saves.empty?' '    nil' default,release shrink_wrap caller_save gc_loop
+
+# memory-begin
+# A constant-length memset, and a memcpy up to 64 bytes, is stores in line: a chunk that does not cover the tail leaves
+# stack bytes behind, and a pattern that is not the byte leaves the wrong ones.
+mutation 'isel: an inline fill steps eight bytes past a smaller final chunk, so its tail is never written' "$ISEL" \
+  '      off = off + width.to_i64' '      off = off + 8_i64' default,release memory_ops
+mutation 'isel: an inline zero fill writes ones' "$ISEL" \
+  '        pattern = const_gpr(byte &* 72340172838076673_i64)' '        pattern = const_gpr(1_i64)' default,release memory_ops
+# memory-end
+
+echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"
+if [ "$failures" -eq 0 ]; then
+  echo 'ALL NATIVE RELEASE DIFFERENTIAL CHECKS PASSED'
+  exit 0
+fi
+echo 'SOME NATIVE RELEASE DIFFERENTIAL CHECKS FAILED'
+exit 1

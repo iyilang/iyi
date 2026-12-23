@@ -25,7 +25,7 @@ import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/cast::{assign, copy_value, to_lhs, type_id_value}
 import compiler/lower/typer::{passed_by_value?}
-import compiler/types/types::{NamedTupleInstanceType, TupleInstanceType}
+import compiler/types/types::{NamedTupleInstanceType, NilableProcType, ProcInstanceType, TupleInstanceType}
 import compiler/types/types::{IntegerType}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type, symbol_enum_target}
@@ -247,6 +247,9 @@ pub def check_const_type(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
     return
   end
   t = low.analysed.type_of?(const.value).as(Type)
+  # A proc is a scalar the hosted initialiser stores as it is (`store @last, global`), or keeps as the global's
+  # constant initialiser when it is one (const.cr:205-213); make_const_init_function does the same.
+  return if t.is_a?(ProcInstanceType) || t.is_a?(NilableProcType)
   if !passed_by_value?(t)
     refuse_port("lower: constant #{const.full_name} requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)")
   end

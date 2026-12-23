@@ -66,7 +66,29 @@ def planned(*files, base=None):
     return lines[0], {line.strip() for line in lines[1:] if line.startswith("  ")}
 
 
+def dispatched(only=""):
+    """The reason and the selected jobs of a manual dispatch, whose `only_jobs` input is CI_ONLY_JOBS."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_PATH", "GITHUB_TOKEN", "GITHUB_REPOSITORY")}
+    env["CI_ONLY_JOBS"] = only
+    ran = subprocess.run([sys.executable, str(PLANNER), "--event", "workflow_dispatch"], cwd=ROOT, capture_output=True,
+                         text=True, encoding="utf-8", env=env)
+    lines = ran.stdout.splitlines()
+    if ran.returncode != 0 or not lines:
+        return f"exit {ran.returncode}: {ran.stderr.strip()}", set()
+    return lines[0], {line.strip() for line in lines[1:] if line.startswith("  ")}
+
+
 print("== this tree, as CI plans it")
+
+reason, jobs = dispatched()
+check("a dispatch with no only_jobs runs the full set, as before", reason.startswith("`workflow_dispatch` runs the full set"),
+      f"{reason}: {len(jobs)} jobs")
+reason, jobs = dispatched("selfhost-windows")
+check("a dispatch of only_jobs runs those jobs and what they need, and says it is partial",
+      reason.startswith("PARTIAL dispatch: only selfhost-windows") and jobs == {"selfhost-windows", "selfhost-ir-oracle", "build"},
+      f"{reason}: {sorted(jobs)}")
+reason, jobs = dispatched("no-such-job")
+check("an only_jobs name the workflow does not plan is refused", reason.startswith("exit 1") and not jobs, reason)
 
 reason, jobs = planned("bench/std_tls_exercise.sh")
 check("a module exercise selects the jobs that run every sibling",
@@ -891,8 +913,11 @@ default = re.search(r"^DEFAULT_SHARDS=(\d+)$", driver.read_text(encoding="utf-8"
 shards = int(default.group(1)) if default else 0
 for job in ["selfhost", "selfhost-darwin", "selfhost-windows"]:
     block = job_block(workflow_text, job)
-    matrix = re.search(r"^        shard: \[([0-9, ]+)\]$", block, re.M)
-    listed = [int(n) for n in matrix.group(1).split(",")] if matrix else []
+    # The Windows job's matrix may be narrowed by a partial dispatch (`shards`); its default, the list a push and a pull request
+    # run, is the one written in the expression.
+    matrix = re.search(r"^        shard: (?:\[([0-9, ]+)\]|\$\{\{ fromJSON\(inputs\.shards != '' && format\('\[\{0\}\]', inputs\.shards\) "
+                       r"\|\| '\[([0-9, ]+)\]'\) \}\})$", block, re.M)
+    listed = [int(n) for n in (matrix.group(1) or matrix.group(2)).split(",")] if matrix else []
     run = re.search(r"bash bench/selfhost_gates\.sh --shard \$\{\{ matrix\.shard \}\}/(\d+)", block)
     check(f"{job} runs shard K of N for each shard of its matrix, with N the driver's default",
           shards >= 1 and listed == list(range(1, shards + 1)) and run is not None and int(run.group(1)) == shards,

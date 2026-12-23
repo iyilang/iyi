@@ -6444,7 +6444,7 @@ fi
 # other, AliasType#restrict). Built and run as hosted's below, each decisive mutant refused or different.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for fixture in pipeline_recursive_alias pipeline_alias_recursive_overload; do
-    if closure_run_check gate_run "$WORK/tool$EXE" "$fixture"; then
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-100)"
     else
       echo "  FAIL: $fixture does not run as hosted's"

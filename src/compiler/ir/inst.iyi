@@ -294,6 +294,7 @@ end
 #   LandingPad:        aux_int bit 0 marks a cleanup; args are the typed clauses.
 #   Intrinsic:         aux is IntrinsicAux; args are the call's arguments.
 pub class Inst < Value
+  # Declared first, so that it shares a word with Value's `number`.
   getter op : Op
   @args : Array(Value)?
   getter aux_int : Int64
@@ -544,8 +545,11 @@ pub class Block
   # on the block, not keyed by its address: a function the port removes frees its blocks, and a later header at a
   # reused address must not take the old loop's ID.
   property loop_id : Int32
+  # This block's place in the tables of the pass that runs now (ir/numbering.iyi); 0 when no pass numbered it.
+  property number : Int32
 
   def initialize(@name : String)
+    @number = 0
     @insts = [] of Inst
     @preds = [] of Block
     @no_vectorize = false

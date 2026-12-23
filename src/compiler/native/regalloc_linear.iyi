@@ -40,7 +40,7 @@ module compiler/native/regalloc_linear
 # No hash table decides anything.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
-import compiler/native/target::{new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
+import compiler/native/target::{isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
 
 # Where a register's first reservation starts: far past any position, so an unused vreg has no interval.
 def big_position : Int32
@@ -178,6 +178,18 @@ def slot_access(isa : Int32, load : Bool, reg : Int32, slot : Int32, fp : Bool) 
     m.uses << Operand.new(OperandKind::FrameSlot, slot, 0_i64)
   end
   m
+end
+
+# Whether an instruction names a scratch register as a physical operand: it may have been staged across instructions.
+def names_scratch?(fn : MFunction) : Bool
+  scratch = regs_of(fn).scratch_gprs
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.uses.each { |op| return true if op.kind == OperandKind::Physical && member?(scratch, op.reg) }
+      inst.defs.each { |op| return true if op.kind == OperandKind::Physical && member?(scratch, op.reg) }
+    end
+  end
+  false
 end
 
 # Keep enough scratch registers for the largest instruction. A physical operand naming any target scratch register
@@ -1012,7 +1024,9 @@ class LinearScan
   property callee_fpr_pool : Array(Int32)
   property spill_gprs : Array(Int32)
 
-  def initialize(@fn : MFunction)
+  # `optimistic`: no register is kept back for spill reloads, so the scratch registers are allocatable like any other. The
+  # caller keeps the result only if nothing was spilled (spilled?), where no reload needs one.
+  def initialize(@fn : MFunction, optimistic : Bool = false)
     @vcount = fn.vreg_count
     @npos = 0
     @block_first = [] of Int32
@@ -1044,7 +1058,7 @@ class LinearScan
     @homes = [] of Int32
     @active = [] of Int32
     regs = regs_of(fn)
-    fn.spill_count = spill_scratch_count(fn)
+    fn.spill_count = optimistic ? 0 : spill_scratch_count(fn)
     scratch = regs.scratch_gprs.to_a
     @spill_gprs = first_of(scratch, fn.spill_count)
     @caller_pool = caller_gpr_pool(regs)
@@ -1062,6 +1076,22 @@ class LinearScan
 
   # Runs every stage and leaves the homes and the frame slots on the function.
   def run : Nil
+    assign_homes
+    finish_frame
+  end
+
+  # Whether a value with an interval has no register: it is reloaded from its slot or rebuilt where it is read.
+  def spilled? : Bool
+    v = 0
+    while v < @vcount
+      return true if @has_interval[v] && @homes[v] < 0
+      v = v + 1
+    end
+    false
+  end
+
+  # Every stage but the frame's: the homes, on the scan only.
+  def assign_homes : Nil
     assert_pools(@fn.isa, regs_of(@fn), @gpr_pool, @fpr_pool, @spill_gprs)
     number_positions
     build_successors unless @liveness_ready
@@ -1072,7 +1102,6 @@ class LinearScan
     record_reservations
     assign
     assert_assignment
-    finish_frame
   end
 
   # The coalescing scan already solved these rows on the rewritten function.
@@ -2192,6 +2221,19 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
     round = coalesce_copies_solved(fn, carry_liveness, carry_liveness ? solved : nil)
     solved = round[1]
     rounds = rounds + 1
+  end
+  # x86_64's two scratch registers serve spill reloads and nothing else, so a function that spills nothing has them to
+  # allocate: it is allocated first as if it had, and again with them kept back if it spilled after all.
+  if fn.isa == isa_amd64 && !names_scratch?(fn)
+    trial = LinearScan.new(fn, true)
+    trial.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
+    trial.assign_homes
+    unless trial.spilled? # scratch-for-spills-only
+      trial.finish_frame
+      trial.insert_call_saves
+      rewrite_spills(fn)
+      return nil
+    end
   end
   scan = LinearScan.new(fn)
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?

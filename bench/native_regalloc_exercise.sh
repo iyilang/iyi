@@ -894,6 +894,28 @@ else
   cat "$WORK/caller_saved_cross.pristine.log"
 fi
 
+# On x86_64 the two scratch registers serve spill reloads only: a function that spills nothing allocates them like the others,
+# and one that spills keeps them for its reloads.
+check_scratch_free() {
+  local ignored=$1 exe="$WORK/scratch-free-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/scratch_free.iyi")" >"$WORK/scratch-free.log" 2>&1; then
+    cat "$WORK/scratch-free.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "amd64 kept scratch kept scratch spilled no-scratch spilled no-scratch spilled no-scratch" ]; then
+    echo "a function that spills nothing did not get the scratch registers, or one that spills lost them: $line"
+    return 1
+  fi
+  echo "scratch registers: a function that spills nothing allocates them, one that spills keeps them for its reloads"
+}
+if ! check_scratch_free "$DRV" >"$WORK/scratch_free.pristine.log" 2>&1; then
+  cat "$WORK/scratch_free.pristine.log"
+  fail "scratch-free fixture"
+else
+  cat "$WORK/scratch_free.pristine.log"
+fi
+
 # A store of a register to a spill slot is no store when the register was loaded from the slot or stored to it and neither
 # has changed since.
 check_spill_store_redundant() {
@@ -1944,6 +1966,18 @@ prove_mutation "redundant spill stores: a load of another slot keeps the registe
   '          equal[r].clear
           equal[r] << inst.uses[0].reg' \
   '          equal[r] << inst.uses[0].reg'
+prove_mutation "scratch registers: a function that spills nothing never gets them" \
+  src/compiler/native/regalloc_linear.iyi check_scratch_free \
+  '  if fn.isa == isa_amd64 && !names_scratch?(fn)' \
+  '  if false && fn.isa == isa_amd64 && !names_scratch?(fn)'
+prove_mutation "scratch registers: a function that names one is given both" \
+  src/compiler/native/regalloc_linear.iyi check_scratch_free \
+  '  if fn.isa == isa_amd64 && !names_scratch?(fn)' \
+  '  if fn.isa == isa_amd64 && true'
+prove_mutation "scratch registers: a function that spills keeps the allocation that gave them away" \
+  src/compiler/native/regalloc_linear.iyi check_scratch_free \
+  '    unless trial.spilled? # scratch-for-spills-only' \
+  '    unless false # scratch-for-spills-only'
 prove_mutation "cold crossing: a block a branch guards runs as often as the block that guards it" \
   src/compiler/native/regalloc_linear.iyi check_cold_cross \
   '        cold[s] = cold[b] + step if cold[b] + step < cold[s]' \

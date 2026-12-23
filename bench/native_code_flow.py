@@ -697,7 +697,7 @@ def main():
                 print(what, flush=True)
             wrong += len(found)
     if path and options["write"]:
-        Path(path).write_text("\n\n".join("\n".join(rows) for _, rows in sorted(options["written"].items())) + "\n", newline="\n")
+        Path(path).write_bytes(("\n\n".join("\n".join(rows) for _, rows in sorted(options["written"].items())) + "\n").encode())
     if options["rewritten"]:
         print("functions rewritten: " + ", ".join(f"{name} {count}" for name, count in options["rewritten"].items()), flush=True)
     print(f"code flow: {options['passes'] or 'no passes'}: {last - first} functions, {wrong} wrong", flush=True)

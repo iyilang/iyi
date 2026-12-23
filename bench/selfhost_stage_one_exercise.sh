@@ -346,6 +346,22 @@ check_build_without_tmp() {
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout"
 }
 
+# A name the link would take is already a file (one a user keeps beside the output): the link goes on to the next name, writes the
+# executable under it and leaves what was there as it was.
+check_build_beside_taken_name() {
+  rm -f "$WORK/out/taken$EXE"
+  printf 'keep' > "$WORK/out/.iyi-link_0"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/taken$EXE"
+  local rc="$RC" kept
+  kept=$(cat "$WORK/out/.iyi-link_0" 2>/dev/null)
+  rm -f "$WORK/out/.iyi-link_0"
+  [ "$rc" -eq 0 ] || { show_failure "build beside a taken link name exited $rc"; return 1; }
+  [ "$kept" = keep ] || return 1
+  [ -z "$(ls -A "$WORK/out" | grep '^\.iyi-link')" ] || return 1
+  execute_native "$WORK/out/taken$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
+    cmp -s "$WORK/hello.expected" "$WORK/native.stdout"
+}
+
 check_invalid_sources() {
   printf 'def broken(\n' >"$WORK/parse_error.iyi"
   printf 'unknown_stage_one_name_xyz\n' >"$WORK/name_error.iyi"
@@ -1107,6 +1123,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if [ "$primary_ok" -eq 1 ]; then
     case_run "output directories and new-inode rebuild" check_hello_paths
     case_run "the link needs no temporary directory and leaves no file" check_build_without_tmp
+    case_run "the link leaves a file it did not make alone" check_build_beside_taken_name
     case_run "accepted options and empty prelude" check_accepted_options
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
@@ -1259,6 +1276,18 @@ check_tmp_regresses() {
   return 0
 }
 
+check_taken_name_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || return 2
+  rm -f "$WORK/out/mut-taken$EXE"
+  printf 'keep' > "$WORK/out/.iyi-link_0"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/mut-taken$EXE"
+  local rc="$RC"
+  rm -f "$WORK/out/.iyi-link_0"
+  if [ "$rc" -ne 0 ] && [ ! -e "$WORK/out/mut-taken$EXE" ]; then return 1; fi
+  return 0
+}
+
 check_windows_triple_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
@@ -1320,6 +1349,14 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if prove_mutation "the link makes its file under the temporary directory" "$REPO/src/compiler/lower/program.iyi" \
     '  temp = fresh_link_file(File.dirname(File.expand_path(output)))' '  temp = File.tempfile(".iyi-link")' \
     -- check_tmp_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "the link's name is the same whatever is at it" "$REPO/src/compiler/lower/program.iyi" \
+    '    path = File.join(dir, ".iyi-link_#{attempt}")' '    path = File.join(dir, ".iyi-link_0")' \
+    -- check_taken_name_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1

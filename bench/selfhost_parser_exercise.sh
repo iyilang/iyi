@@ -1979,6 +1979,15 @@ named_forward_syntax_matches() {
     return $?
   fi
 }
+# Legality proofs of #414 (jwaldrip): syntax_short_block.iyi holds an indexed store, a `!` and the other forms of a short block;
+# each mutation undoes one of the branches the PR added to the port's parser, and the fixture's tree stops being hosted's.
+run_proof "a short block's indexed store is read as an index with one more argument" \
+  '        indexed.name = "#{indexed.name}="' \
+  '        indexed.name = indexed.name'
+run_proof "a short block's bang is no negation" \
+  '      return parse_atomic_method_suffix(Not.new(obj).at_end(end_location).at(location), location)' \
+  '      return parse_atomic_method_suffix(obj.at_end(end_location).at(location), location)'
+
 named_forward_syntax_matches || status=1
 prove_mutation "parenthesized named arguments cannot precede a forwarded block" "$PARSER" \
   '          # Hosted parse_call_args_named_args permits a trailing &block.

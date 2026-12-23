@@ -721,6 +721,23 @@ run_fixture_proof "aligned assigned numbers not right-aligned" \
   'lines.size' \
   "bench/fixtures/formatter_enum_body.fixture"
 
+# Legality proofs of #411 (jwaldrip): the inline comment alignment and the braces of an empty block are each what a fixture line pins.
+run_fixture_proof "consecutive inline comments keep their own columns" \
+  '        if ascii
+          j = first' \
+  '        if false
+          j = first' \
+  "bench/fixtures/formatter_inline_alignment.fixture"
+
+run_fixture_proof "an empty brace block gets two spaces between its braces" \
+  '        unless block.body.is_a?(Nop)
+          write(" ")
+          accept(block.body)
+        end' \
+  '        write(" ")
+        accept(block.body)' \
+  "bench/fixtures/formatter_inline_alignment.fixture"
+
 run_fixture_proof "wrapping operators not written as binary operators" \
   'name == "**" || name == "&+" || name == "&-" || name == "&*" || name == "&**"' \
   'name == "**"' \

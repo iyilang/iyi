@@ -1093,7 +1093,7 @@ prove_rotate_mutation() {
   [ ! -e "$MUTATION_INVALID" ] || fail "mutation check had invalid setup: $label"
 }
 prove_rotate_mutation "layout: keep the loop test first in its region" \
-  '      orders << rotated_order(post.reversed, region - 1) # mutation R7-rotate: the header stays first' \
+  '      orders << rotated_order(post.reversed, region - 1, early) # mutation R7-rotate: the header stays first' \
   '      orders << post.reversed # mutation R7-rotate: the header stays first'
 
 [ ! -e "$NATIVE_SIGNATURE_FAILURE_FILE" ] || fail "a native executable failed signature verification"

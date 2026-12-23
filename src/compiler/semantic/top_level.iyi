@@ -6733,6 +6733,48 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  # The walk past a walled type ends at the program, whose imports are the ones the files without a `module` header wrote
+  # (hosted: the program's `using_modules?`, read after the scopes between): `Base?` of an initialize in `lib/errors` read from
+  # `class Child < Lost(Conn)` of `lib/core`, which declares its own `Base` the writer's file does not reach, is the `Base` the
+  # program's file imported.
+  def headerless_import_past_wall(name : String) : Type?
+    imported_type_in(headerless_imports, name)
+  end
+
+  # Hosted Program#iyi_walled_unit?: whether *found* lives in a unit module the file that wrote *location* does not reach
+  # (its own imports, then onward only through `pub import` edges), so the name is not in scope there and a lexical lookup goes
+  # on outward (R-1). Only a unit some file imported counts, and only for a writer the build read as a file.
+  def walled_unit?(location : Location, found : Type) : Bool
+    unit : Type? = found
+    guard = 0
+    while unit && guard < 64
+      break if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+      outer = unit.namespace
+      unit = outer.nil? || outer.object_id == unit.object_id ? nil : outer
+      guard += 1
+    end
+    return false unless unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+    places = unit.locations
+    return false if places.nil? || places.empty?
+    unit_file = TopLevelVisitor.expanded_source(places[0].filename)
+    unit_path = @module_paths[unit_file]?
+    return false if unit_path.nil?
+    writer_name = location.import_file
+    writer = TopLevelVisitor.expanded_source(writer_name)
+    return false if writer == unit_file
+    return false unless writer == TopLevelVisitor.expanded_source(@entry_file) || @module_paths.has_key?(writer)
+    seen = Set(String).new
+    queue = [] of String
+    (@module_edges[normalize_path(writer_name)]? || [] of String).each { |file| queue << file }
+    while file = queue.pop?
+      next if seen.includes?(file)
+      seen.add(file)
+      return false if @module_paths[TopLevelVisitor.expanded_source(file)]? == unit_path
+      (@exported_edges[file]? || [] of String).each { |handed| queue << handed }
+    end
+    true
+  end
+
   # Whether *scope* is written in a file that has a `module` header: its unit module is somewhere around it.
   def in_unit_file?(scope : ModuleType) : Bool
     curr : ModuleType? = scope

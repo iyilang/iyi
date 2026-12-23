@@ -1,5 +1,6 @@
 module compiler/types/lookup
 
+import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
 import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported}
@@ -133,7 +134,7 @@ pub class TypeLookup
       root = program
       curr = program.lookup_global_first(path.names[0], scope)
     else
-      curr = find_first(root, path.names[0])
+      curr = find_first(root, path.names[0], path.location)
       curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?
     end
     i = 1
@@ -160,13 +161,22 @@ pub class TypeLookup
   # types, (the scope itself only) its own name, its ancestors, and the names its imports supply. A file's imports live
   # in the scope that wrote them, the program or the unit module the file's header made, so the first of those the
   # walk reaches answers for them (path_lookup.cr:118-176).
-  def find_first(root : ModuleType, name : String) : Type?
+  def find_first(root : ModuleType, name : String, location : Location? = nil) : Type?
     scope : ModuleType? = root
     own = true
     imports_open = true
+    walled : Type? = nil
     while scope
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
-      found = find_item(scope, name, own)
+      # A type of a unit module the file that wrote the path does not reach is no name in scope: the walk goes on outward,
+      # and the walled type is the answer only when nothing else is found (hosted path_lookup.cr `iyi_walled_unit?`).
+      found = scope.lookup_type(name)
+      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
+        walled = found
+        found = find_item_beyond_own(scope, name, own)
+      elsif found.nil?
+        found = find_item_beyond_own(scope, name, own)
+      end
       if found
         found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
       elsif hosts && imports_open
@@ -180,7 +190,8 @@ pub class TypeLookup
       own = false
       scope = scope.namespace
     end
-    nil
+    return nil if walled.nil?
+    program.headerless_import_past_wall(name) || walled
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,
@@ -190,6 +201,11 @@ pub class TypeLookup
     if found = scope.lookup_type(name)
       return found
     end
+    find_item_beyond_own(scope, name, lookup_self)
+  end
+
+  # `find_item` past the scope's own types: its own name, then its parents.
+  def find_item_beyond_own(scope : ModuleType, name : String, lookup_self : Bool) : Type?
     if lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name
       return scope
     end

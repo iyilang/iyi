@@ -1,5 +1,17 @@
+# A proc literal whose parameter is a struct above 128 bytes, which the port's lowering refuses by name (hosted builds it);
+# one def holds it and two defs call that one, so the refusal is made once for the def that holds it.
+struct PipelineBig
+  def initialize(@a : Int64, @b : Int64, @c : Int64, @d : Int64, @e : Int64, @f : Int64, @g : Int64, @h : Int64, @i : Int64, @j : Int64, @k : Int64, @l : Int64, @m : Int64, @n : Int64, @o : Int64, @p : Int64, @q : Int64)
+  end
+
+  def a
+    @a
+  end
+end
+
 def callee
-  next
+  pr = ->(b : PipelineBig) { b.a }
+  1
 end
 
 def first

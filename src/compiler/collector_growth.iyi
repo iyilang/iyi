@@ -34,9 +34,25 @@ pub class CollectorGrowth
   # was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each step paid in the marker's work.
   CEILING = 5368709120_u64
 
-  # The live set from which the growth follows it between phases. Below it a compile collects as it did when the growth
-  # was set at the start of a phase only.
-  PACE_LIVE = 268435456_u64
+  # The live set from which the growth follows it between phases. A compile below it, which is every program but one of the
+  # compiler's own size, collects as it did when the growth was set at the start of a phase only.
+  PACE_LIVE = 805306368_u64
+
+  # The least a compile under PACE_LIVE may allocate between two collections in its optimizer. The optimizer runs after the
+  # typed program is dropped, and a budget that is a percentage of what is left would collect a small program twice as often
+  # as when the typed program was live (hello with --release: 8 collections of 100 to 140 MB for 4 of 130 to 360).
+  OPTIMIZER_BUDGET = 268435456_u64
+
+  # The budget `hold_collection_budget` keeps, 0 for none.
+  @@held : UInt64 = 0_u64
+
+  def self.held : UInt64
+    @@held
+  end
+
+  def self.held=(value : UInt64) : Nil
+    @@held = value
+  end
 
   # The growth the ceiling leaves a live set, in percent of it: at most 200 (what a compile of a small program is given), at
   # least 50 (a collection per half a live set allocated, below which the collector's marking is most of the work).
@@ -88,20 +104,25 @@ pub def adapt_collector_growth : Nil
   {% end %}
 end
 
-# Whether the live set the last collection found is one `pace_collector` follows (CollectorGrowth::PACE_LIVE).
-def paced_live? : Bool
+# Called when the optimizer starts: from here on a compile whose live set is under PACE_LIVE is given a budget of
+# OPTIMIZER_BUDGET at the least.
+pub def hold_collection_budget : Nil
+  return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    IyiMark.bytes_marked >= CollectorGrowth::PACE_LIVE
-  {% else %}
-    false
+    CollectorGrowth.held = IyiMark.bytes_marked < CollectorGrowth::PACE_LIVE ? CollectorGrowth::OPTIMIZER_BUDGET : 0_u64
   {% end %}
 end
 
-# Called where the compile finishes one unit of work (a def typed, a function lowered, optimized or encoded): every 256th
-# call, with a live set of PACE_LIVE or more, sets the growth again, the live set having moved since a phase began. A
-# smaller one keeps the growth its phase began with, as a small program always did.
+# Called where the compile finishes one unit of work (a def typed, a function lowered, optimized or encoded). It gives a
+# budget under the held one back its size, and every 256th call, with a live set of PACE_LIVE or more, sets the growth
+# again, the live set having moved since a phase began.
 pub def pace_collector : Nil
-  adapt_collector_growth if CollectorGrowth.tick && paced_live?
+  return if CollectorGrowth.asked
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    held = CollectorGrowth.held
+    IyiStat.set(IyiStat::BUDGET, held) if IyiStat.get(IyiStat::BUDGET) < held
+    adapt_collector_growth if CollectorGrowth.tick && IyiMark.bytes_marked >= CollectorGrowth::PACE_LIVE
+  {% end %}
 end
 
 # The budget of the first collection (CollectorGrowth::FIRST_BUDGET), when the environment names no growth.

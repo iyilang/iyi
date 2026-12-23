@@ -745,7 +745,7 @@ preempt_check() {
   for t in $PREEMPT_TARGETS; do
     for f in $PREEMPT_FIXTURES; do
       if ! IYI_PATH="$(native_path "$REPO/bench/fixtures/lower_preempt_prelude")" "$WORK/preempt-cn$EXE" "$REPO_NATIVE/bench/fixtures/$f.iyi" -o "$WORK_NATIVE/pre-$t/$f.ir" \
-          --pipeline typed --prelude --emit ir --target "$t" > "$WORK/pre-$t/$f.port.log" 2>&1; then
+          --pipeline typed --prelude --emit ir --target "$t" -O0 > "$WORK/pre-$t/$f.port.log" 2>&1; then
         echo "decisive: $f $t: the port did not lower: $(awk 'NR==1' "$WORK/pre-$t/$f.port.log")"
         return 1
       fi

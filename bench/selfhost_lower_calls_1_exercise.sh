@@ -550,7 +550,7 @@ generic_constructor_check() {
   for name in lowcallinfer_generic_new lowcallinfer_explicit_struct lowcallwait_generic_handwritten_new; do
     fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
     result=0
-    "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir > "$WORK/constructor.check.log" 2>"$WORK/constructor.check.err" || result=$?
+    "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir -O0 > "$WORK/constructor.check.log" 2>"$WORK/constructor.check.err" || result=$?
     if [ "$result" -ne 0 ]; then
       if [ "${CONSTRUCTOR_REFUSAL:-}" = inferred ] && [ "$name" = lowcallinfer_generic_new ] &&
          [ -f "$WORK/constructor.baseline" ] &&

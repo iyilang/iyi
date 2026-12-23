@@ -5330,7 +5330,7 @@ prelude_class_run() {
   local tool="$1"
   rm -f "$WORK/prelude_class.ll"
   (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_class.ll" \
-    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir) > "$WORK/prelude_class.log" 2>&1 || return 2
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir -O0) > "$WORK/prelude_class.log" 2>&1 || return 2
   prelude_class_loads "$WORK/prelude_class.ll" > "$WORK/prelude_class.port.loads"
   cmp -s "$WORK/prelude_class.port.loads" "$WORK/prelude_class.hosted.loads" && return 0
   echo "decisive: pipeline_prelude_type_ids's module loads$(tr -s ' \n' ' ' < "$WORK/prelude_class.port.loads" | cut -c1-200)"

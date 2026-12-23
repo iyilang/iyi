@@ -431,7 +431,7 @@ block_local_init_at_expected() {
   local fixture="$REPO/bench/fixtures/$base.iyi"
   rm -f "$WORK/${base}_hosted.ll" "$WORK/$base.port.ll"
   ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${base}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$base.err" 2>&1 || { cat "$WORK/$base.err" >&9; return 2; }
-  if ! "$WORK/local_init_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed "${target[@]}" --prelude --emit ir > "$WORK/$base.err" 2>&1; then
+  if ! "$WORK/local_init_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed "${target[@]}" --prelude --emit ir -O0 > "$WORK/$base.err" 2>&1; then
     echo "decisive: the port refused $base: $(grep -m1 -E 'Error|panic|refused' "$WORK/$base.err")"
     return 1
   fi

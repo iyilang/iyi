@@ -246,7 +246,67 @@ pub def peephole_function(fn : MFunction) : Int32
     removed = removed + fold_copied_sums(fn.blocks[b])
     b = b + 1
   end
+  copy_loop_tests(fn)
   removed
+end
+
+# The most a loop's test may do before it branches to be copied: a compare, and what one compare reads.
+LOOP_TEST_INSTS = 2
+
+# A turn of a loop that ends in a jump to the loop's test, `jmp test` ... `test: cmp; jcc body; jmp out`, makes the test itself
+# and jumps once: a copy of the test takes the place of the jump. Registers are given out already, so the copy reads what the
+# test would have read.
+def copy_loop_tests(fn : MFunction) : Nil
+  b = 0
+  while b < fn.blocks.size
+    block = fn.blocks[b]
+    n = block.insts.size
+    if n > 0 && amd64_op(block.insts[n - 1].opcode) == XOp::Jmp && block.eh_succs.empty?
+      t = block.insts[n - 1].target
+      if t != b + 1 && t != b && loop_test_of?(fn, t, b)
+        block.insts.pop
+        fn.blocks[t].insts.each { |inst| block.insts << copy_of_inst(inst) }
+      end
+    end
+    b = b + 1
+  end
+end
+
+# Whether block t is a test that sends a turn ending in block b back to a block at or before b: it holds a few instructions, a
+# branch and a jump, and calls nothing.
+def loop_test_of?(fn : MFunction, t : Int32, b : Int32) : Bool
+  test = fn.blocks[t]
+  n = test.insts.size
+  return false unless n >= 2 && n <= LOOP_TEST_INSTS + 2 && test.eh_succs.empty?
+  jump = test.insts[n - 1]
+  branch = test.insts[n - 2]
+  return false unless amd64_op(jump.opcode) == XOp::Jmp && amd64_op(branch.opcode) == XOp::Jcc
+  return false unless t <= b || branch.target <= b || jump.target <= b # loop-test-turns
+  k = 0
+  while k < n - 2
+    inst = test.insts[k]
+    return false if inst.call || inst.terminator || !inst.asm.nil? || inst.loc >= 0
+    k = k + 1
+  end
+  true
+end
+
+def copy_of_inst(inst : MInst) : MInst
+  m = MInst.new(inst.opcode)
+  m.size = inst.size
+  m.fp = inst.fp
+  m.signed = inst.signed
+  m.cond = inst.cond
+  m.imm = inst.imm
+  inst.defs.each { |d| m.defs << d }
+  inst.uses.each { |u| m.uses << u }
+  m.clobbers = inst.clobbers
+  m.sym = inst.sym
+  m.reloc = inst.reloc
+  m.target = inst.target
+  m.table = inst.table
+  m.terminator = inst.terminator
+  m
 end
 
 # `and`, `or` and `xor` set the flags a test of their result sets (the zero, sign and parity flags of the result, the

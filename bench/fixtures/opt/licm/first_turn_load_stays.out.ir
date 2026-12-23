@@ -1,0 +1,63 @@
+; iyi-ir 1
+source_filename = "first_turn_load_stays"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+@word = external global i64 0, align 8
+define internal i64 @of_a_global(ptr %p, ptr %q, i64 %i) {
+entry:
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %rest ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  br label %rest
+rest:
+  %v = load i64, ptr @word, align 8
+  %next = add i64 %k, %v
+  br label %head
+done:
+  ret i64 %k
+}
+
+define internal i64 @writes(ptr %p, ptr %q, i64 %i) {
+entry:
+  %from = getelementptr inbounds i64, ptr %p, i64 %i
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %rest ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  br label %rest
+rest:
+  %v = load i64, ptr %from, align 8
+  store i64 %k, ptr %q, align 8
+  %next = add i64 %k, %v
+  br label %head
+done:
+  ret i64 %k
+}
+
+define internal i64 @not_reached(ptr %p, ptr %q, i64 %i) {
+entry:
+  %from = getelementptr inbounds i64, ptr %p, i64 %i
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %rest ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  %odd = icmp eq i64 %k, %i
+  br i1 %odd, label %reads, label %rest
+reads:
+  %v = load i64, ptr %from, align 8
+  br label %rest
+rest:
+  %w = phi i64 [ %v, label %reads ], [ 1, label %body ]
+  %next = add i64 %k, %w
+  br label %head
+done:
+  ret i64 %k
+}
+

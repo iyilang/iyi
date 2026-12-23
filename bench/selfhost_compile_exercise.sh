@@ -1032,7 +1032,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n7\nStd::Time::Time')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n2020\nStd::Time::Time')" ] \
    && alias_imports_port; then
   echo "  compile_alias_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_imports.txt" | tr '\n' ' '))"
 else

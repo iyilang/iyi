@@ -915,6 +915,29 @@ else
   cat "$WORK/spill_copy_slots.pristine.log"
 fi
 
+# The peephole reads a copy through its source only while nothing has written the source: a call clobbers the caller-saved
+# registers of either convention, so a compare after it must still read the copy. The fixture builds the MIR and runs the
+# peephole under the System V and the Win64 clobber sets, on any host.
+check_peephole_call_clobber() {
+  local ignored=$1 exe="$WORK/peephole-call-clobber-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/peephole_call_clobber.iyi")" >"$WORK/peephole-call-clobber.log" 2>&1; then
+    cat "$WORK/peephole-call-clobber.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "sysv 3 win64 3 rbx 3" ]; then
+    echo "a copy was read through its source after a call clobbered the source: $line"
+    return 1
+  fi
+  echo "peephole: a copy is not read through a source a call clobbered, under the System V and the Win64 convention"
+}
+if ! check_peephole_call_clobber "$DRV" >"$WORK/peephole_call_clobber.pristine.log" 2>&1; then
+  cat "$WORK/peephole_call_clobber.pristine.log"
+  fail "peephole call clobber fixture"
+else
+  cat "$WORK/peephole_call_clobber.pristine.log"
+fi
+
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
 # Without the edge, w takes v's register inside carry.
@@ -1936,6 +1959,10 @@ prove_mutation "spill copies: a copy between two spilled values of one slot is k
   src/compiler/native/regalloc_linear.iyi check_spill_copy_slots \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' \
   'false # copy-same-slot'
+prove_mutation "peephole: a copy is read through its source after a call has clobbered the source" \
+  src/compiler/native/amd64/peephole.iyi check_peephole_call_clobber \
+  '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' \
+  '      nil'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

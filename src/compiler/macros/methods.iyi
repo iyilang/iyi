@@ -1193,6 +1193,17 @@ pub class MacroMethods
         return refuse("Arithmetic overflow") if value == smallest
         return NumberLiteral.new((0_i64 - value).to_s, num.kind)
       end
+      # Hosted int_bin_op (methods.cr:824-844): `&`, `|` and `^` of two integer literals of one kind are that kind's
+      # number; another kind (the result is the wider one, hosted's `Int#&`) and a float literal stay refused by name.
+      if (method == "&" || method == "|" || method == "^") && args.size == 1 && args[0].is_a?(NumberLiteral)
+        other = args[0].as(NumberLiteral)
+        return nil if float_kind?(num.kind) || float_kind?(other.kind) || num.kind == NumberKind::I128 || num.kind == NumberKind::U128
+        return nil if num.kind != other.kind
+        left = eval_int(num)
+        right = eval_int(other)
+        combined = method == "&" ? (left & right) : (method == "|" ? (left | right) : (left ^ right))
+        return NumberLiteral.new(combined.to_s, num.kind)
+      end
       val = eval_int(num)
       other_val = args.size > 0 ? eval_int(args[0]) : 0_i64
       case method

@@ -2575,6 +2575,25 @@ else
   host_limited "selfhost_pipeline: the range to_a run checks need a host that runs the programs they build"
 fi
 
+# `&`, `|` and `^` of two integer literals (T19Apps; hosted macros/methods.cr:773-778): iyi-web's router keeps a route's arguments by
+# a bit mask. The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_int_bitops; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/macros/methods.iyi" \
+    '        combined = method == "&" ? (left & right) : (method == "|" ? (left | right) : (left ^ right))' \
+    '        combined = method == "&" ? (left | right) : (method == "|" ? (left | right) : (left ^ right))' -- \
+    closure_run_mutation_check pipeline_macro_int_bitops || status=1
+else
+  host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
+fi
+
 # An array's and a tuple's `sort` orders the elements by hosted's interpret_compare (T19PrvMacro; macros/methods.cr:3610-3611), and a
 # negated number is its negation (NumberLiteral#-): pipeline_macro_array_sort. The port refused `sort` by name and read `-e` as `e`.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then

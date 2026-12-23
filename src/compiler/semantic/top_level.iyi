@@ -3455,9 +3455,16 @@ pub class AliasType < NamedType
     end
     @resolving_value = true
     defer @resolving_value = false
+    saved_imports = @program.current_imports
+    defer @program.current_imports = saved_imports
     if at = @aliased_type
       at
     else
+      # The value is read with the imports of the file that wrote it (hosted types.cr:3209-3214 reads
+      # the path in the alias's own scope), not those of whichever file names the alias first.
+      if imports = @program.written_imports(@value)
+        @program.current_imports = imports
+      end
       scope = @namespace || @program
       if @value.is_a?(Generic) && @program.merge_hook.nil?
         # Before the type system is installed this is only a display name, not
@@ -6313,6 +6320,13 @@ pub class SemanticProgram < NonGenericModuleType
   # file that wrote it: hosted Type#lookup_path_item reads the writing scope's imported
   # modules (path_lookup.cr), so a pass run after the files are visited must not read
   # whichever file's imports were in force last. A node with no location keeps them.
+  # The imports of the file that wrote *written*; nil for a node with no location or from a file not visited.
+  def written_imports(written : ASTNode) : Hash(String, Type)?
+    if location = written.location
+      @file_imports[location.import_file]? || @file_imports[normalize_path(location.import_file)]?
+    end
+  end
+
   def lookup_written_type?(node : ASTNode, current_type : ModuleType, written : ASTNode = node) : Type?
     saved = @current_imports
     if location = written.location

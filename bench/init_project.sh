@@ -48,7 +48,7 @@ say "init writes a project and says what it wrote" \
   "$([ $? -eq 0 ] && grep -qE 'wrote app[/\\]hello.iyi' init.txt && grep -q 'run hello.iyi' init.txt; echo $?)"
 say "three files and no more: .gitattributes, iyi.mod and hello.iyi" \
   "$([ "$(ls -A app | LC_ALL=C sort | tr '\n' ' ')" = ".gitattributes hello.iyi iyi.mod " ]; echo $?)"
-grep -qx '\*\.iyi linguist-language=Crystal' app/.gitattributes
+grep -qx '\*\.iyi linguist-language=Crystal linguist-detectable=false' app/.gitattributes
 say "GitHub is told how to read .iyi" $?
 grep -q '^module example.com/me/hello$' app/iyi.mod
 say "the manifest names the module" $?
@@ -79,7 +79,7 @@ say "and changes not one byte" "$([ "$before" = "$after" ]; echo $?)"
 mkdir -p kept && printf '* text=auto' > kept/.gitattributes
 "$IYI" init example.com/me/kept kept > kept.txt 2>&1
 say "a .gitattributes already there is added to, not refused" \
-  "$([ $? -eq 0 ] && [ "$(cat kept/.gitattributes)" = "$(printf '* text=auto\n*.iyi linguist-language=Crystal')" ]; echo $?)"
+  "$([ $? -eq 0 ] && [ "$(cat kept/.gitattributes)" = "$(printf '* text=auto\n*.iyi linguist-language=Crystal linguist-detectable=false')" ]; echo $?)"
 mkdir -p ruled && printf '*.iyi text linguist-language=Ruby\n' > ruled/.gitattributes
 "$IYI" init example.com/me/ruled ruled > ruled.txt 2>&1
 say "and its own rule for .iyi is left alone" \

@@ -158,17 +158,19 @@ class Iyi::Command
     {% end %}
   end
 
-  # GitHub has no iyi language, so `.iyi` is read as Crystal, whose grammar
-  # it shares. A `.gitattributes` is often there before the project is (a
-  # repository's `text=auto`), so it is added to rather than refused, and
-  # one that already says something about `*.iyi`'s language is left alone.
+  # GitHub has no iyi language, so `.iyi` is highlighted with Crystal's
+  # grammar, which it shares, and kept out of the language stats so a
+  # project is not listed as Crystal. A `.gitattributes` is often there
+  # before the project is (a repository's `text=auto`), so it is added to
+  # rather than refused, and one that already says something about `*.iyi`'s
+  # language is left alone.
   private def iyi_init_gitattributes(directory : String) : Nil
     path = File.join(directory, ".gitattributes")
     old = File.file?(path) ? File.read(path) : ""
     return if old.each_line.any? { |line| line.starts_with?("*.iyi ") && line.includes?("linguist-language") }
 
     separator = old.empty? || old.ends_with?('\n') ? "" : "\n"
-    File.write(path, "#{old}#{separator}*.iyi linguist-language=Crystal\n")
+    File.write(path, "#{old}#{separator}*.iyi linguist-language=Crystal linguist-detectable=false\n")
     puts "#{old.empty? ? "wrote" : "added *.iyi to"} #{Iyi.relative_filename(path)}"
   end
 
@@ -196,9 +198,10 @@ class Iyi::Command
     module, where NAME is MODULE's last segment (`-` written `_`) - `iyi
     init kemal` writes iyi.mod and kemal.iyi. DIR is where, and the current
     directory when it is left out. Nothing that is already there is
-    overwritten. `*.iyi linguist-language=Crystal` goes into
-    `.gitattributes`, so GitHub highlights the source; it is added to a
-    `.gitattributes` that is already there.
+    overwritten. `*.iyi linguist-language=Crystal linguist-detectable=false`
+    goes into `.gitattributes`, so GitHub highlights the source without
+    listing it as Crystal; it is added to a `.gitattributes` that is
+    already there.
 
     MODULE is the path other projects would import this one by — a URL's
     path half, `example.com/me/hello` — or a bare name like `hello` for a

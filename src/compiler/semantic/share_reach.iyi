@@ -402,9 +402,8 @@ pub class ShareReach
   end
 
   def std_dir?(dir : String) : Bool
-    if known = @std_dirs[dir]?
-      return known
-    end
+    known = @std_dirs[dir]?
+    return known unless known.nil?
     parent = File.dirname(dir)
     answer = File.exists?(File.join(dir, "iyi", "prelude.iyi")) || (parent != dir && std_dir?(parent))
     @std_dirs[dir] = answer

@@ -193,8 +193,8 @@ pub struct Attribute
   end
 end
 
-# A class, not a struct: an instruction holds one 8-byte reference to it, nil for every instruction of a program built
-# without debug information, where a nilable struct held 24 bytes in each.
+# A class, not a struct: an instruction holds an 8-byte reference, where a nilable struct took 24 bytes in each, and the
+# instructions of one source place share the object. Nothing changes one once it is made.
 pub class DebugLoc
   getter file : Int32 # index into Module#files
   getter line : Int32

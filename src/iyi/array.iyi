@@ -130,32 +130,26 @@ class Array(T)
 
   # A negative index counts from the end, so `a[-1]` is the last element.
   # Still out of range after that wrap (or empty) raises, same message. An
-  # index in `0...size` is taken after one unsigned test (a size is never
-  # negative); only another is wrapped, with `&+`, which cannot overflow.
+  # index is wrapped with `&+`, then tested as unsigned (a size is never
+  # negative). Each checked access uses one load or store.
   def [](index : Int32) : T
-    at = index
-    if index.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
-      at = index < 0 ? @size &+ index : index
-      raise "index #{index} out of range for #{@size} elements" if at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
-    end
+    at = index < 0 ? @size &+ index : index
+    outside = at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+    raise "index #{index} out of range for #{@size} elements" if outside
     @buffer.array_at(at)
   end
 
   def []?(index : Int32) : T?
-    at = index
-    if index.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
-      at = index < 0 ? @size &+ index : index
-      return nil if at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
-    end
+    at = index < 0 ? @size &+ index : index
+    outside = at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+    return nil if outside
     @buffer.array_at(at)
   end
 
   def []=(index : Int32, value : T) : T
-    at = index
-    if index.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
-      at = index < 0 ? @size &+ index : index
-      raise "index #{index} out of range for #{@size} elements" if at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
-    end
+    at = index < 0 ? @size &+ index : index
+    outside = at.to_i64.unsafe_to_u64 >= @size.to_i64.unsafe_to_u64
+    raise "index #{index} out of range for #{@size} elements" if outside
     @buffer.array_put(at, value)
   end
 

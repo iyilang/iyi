@@ -3,8 +3,11 @@ lib LibC
   fun putchar(c : Int32) : Int32
 end
 
-f = -> do
-  next 1 if true
-  2
+def make : Proc(Int32)
+  -> do
+    next 1 if true
+    2
+  end
 end
-LibC.putchar(f.call)
+
+LibC.putchar(make.call)

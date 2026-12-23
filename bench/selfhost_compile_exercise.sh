@@ -1068,7 +1068,7 @@ refusal_parity "a class variable assigned only by a generic class's macro" bench
 # methods and constants as the module's, `Mm::D`, and runs its code where the require is written): both compilers build
 # require_header_first_refused and print the same (M, then Z).
 header_body_first() {
-  init_rank_shipped header_body_first "$REPO/bench/fixtures" require_header_first_refused.iyi && init_rank_is header_body_first MZ \
+  init_rank_shipped header_body_first "$REPO/bench/fixtures" require_header_first_refused.iyi && init_rank_is header_body_first M7Z \
     && init_rank_port header_body_first "$REPO/bench/fixtures" require_header_first_refused.iyi
 }
 if header_body_first; then
@@ -2339,15 +2339,15 @@ mutate_compiler_source "a checked float narrowing does not raise below Float32's
 
 # Sentences that name the cause as hosted does (compile_next_proc_refused, compile_ivar_union_refused,
 # compile_require_missing_refused, compile_ambiguous_value_refused).
-mutate_compiler_source "next in a proc literal is a jump target" \
+mutate_compiler_source "next in a proc literal is told as no target" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    elsif (proc_def = @jump_proc) && proc_def.captured_block' \
-  '    elsif (proc_def = @jump_proc)' \
+  '      return refuse(node, "invalid next")' \
+  '      return refuse(node, "next has no target here")' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_next_proc_refused.iyi"
 mutate_compiler_source "an initializer's refusal names the declared type joined to the value's without merging them" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '            seen = type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(declared, val_type).full_name' \
-  '            seen = "(#{declared.full_name} | #{val_type.full_name})"' \
+  '          seen = target_type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(decl_type, val_type).full_name' \
+  '          seen = "(#{decl_type.full_name} | #{val_type.full_name})"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_union_refused.iyi"
 mutate_compiler_source "a require that finds no file says module" \
   "$LOADER_SRC" \
@@ -2386,10 +2386,10 @@ mutate_compiler_source "a module may include itself" \
   '    raise("cyclic include detected") if include_cycle?(mod)' \
   '    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_include_self_refused.iyi"
-mutate_compiler_source "a C struct field assigned another type is not told what to_unsafe would have to answer" \
+mutate_compiler_source "a C struct field assigned another type is told what the field has and what it was given" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return refuse(node, "assigning #{actual.full_name} to C struct field' \
-  '      return refuse(node, "field is not ported: assigning #{actual.full_name} to C struct field' \
+  $'        return refuse(node, "field \'#{field_name}\' of #{scope.as(NonGenericClassType).type_desc}' \
+  $'        return refuse(node, "field is not ported: \'#{field_name}\' of #{scope.as(NonGenericClassType).type_desc}' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cfield_unsafe_refused.iyi"
 mutate_compiler_source "a named argument is named by its position" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -2414,7 +2414,7 @@ mutate_compiler_source "a call on a virtual type is named by the virtual type" \
 mutate_compiler_source "a call on the virtual type of an abstract class is named by the base" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'          owner = concrete' \
-  $'          owner = owner' \
+  $'          owner = virtual.base_type' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_abstract_refused.iyi"
 mutate_compiler_source "a class method on a virtual type is named by the virtual metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -2434,7 +2434,7 @@ mutate_compiler_source "a proc literal in a constant is the def previous_def ask
 mutate_compiler_source "new of a generic class by its bare name is told about allocate" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'            if made = @new_generic\n              vars = made.type_vars' \
-  $'            if false\n              vars = made.type_vars' \
+  $'            if made = nil.as(GenericClassType?)\n              vars = made.type_vars' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_new_refused.iyi"
 mutate_compiler_source "an instance variable read is told as undefined" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -2497,10 +2497,8 @@ check_def_parens() {
 }
 mutate_compiler_source "a def takes its parameters without parentheses" \
   "$REPO/src/compiler/syntax/parser.iyi" \
-  '      # Hosted parser.cr 5322-5333: a parameter written where the parentheses should open.
-      case @token.type' \
-  '      # Hosted parser.cr 5322-5333: a parameter written where the parentheses should open.
-      case TokenKind::OP_AMP' \
+  $'          unexpected_token("parentheses are mandatory for def parameters")\n        end\n      when TokenKind::OP_AMP' \
+  $'          unexpected_token("def parameters need parentheses")\n        end\n      when TokenKind::OP_AMP' \
   -- check_def_parens
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.

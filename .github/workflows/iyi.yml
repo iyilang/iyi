@@ -6338,9 +6338,9 @@ jobs:
   # --shard K/12): one job per shard, so no job holds every gate. PR #217's
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
-  # proofs each rebuild the port driver. The shard dealer first spreads gates
-  # that cannot fit beside the largest measured peak under the default memory
-  # budget, then places the other gates by weight. The weights and their
+  # proofs each rebuild the port driver. The dealer puts each gate, heaviest
+  # first, in the shard whose longest lane is the shortest with it, by the lanes
+  # two gates at a time take within the memory limit. The weights and their
   # measurement limits are in bench/selfhost_gates.weights.
   # The body-typing gate is split into four and the calls gate into two. A
   # weight is a gate's largest share of any host's limit, so one deal holds

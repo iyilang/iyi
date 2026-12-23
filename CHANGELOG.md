@@ -45,15 +45,20 @@
 - **The self-hosted AArch64 backend selects shorter code** (#399, #405 and
   #407, Jason Waldrip). Immediate arithmetic, signed loads, some branches
   and multiplication by a power of two take the shorter forms (#399); bit and
-  flag branches, symbol offsets, repeated constants, low-word stores and
-  multiplication by one are folded before register allocation, and a value
-  used once is retargeted across the copies that match, with literals not
-  reused across a call or inline assembly (#405); callee-saved register
+  flag branches, symbol offsets, low-word stores and multiplication by one
+  are folded before register allocation, and a value used once is retargeted
+  across the copies that match (#405); callee-saved register
   saves and restores are paired where the frame layout permits, the
   epilogue kept on each return path (#407). Each has encoder and selection
   fixtures, native runtime parity programs and mutation proofs in
   `native_isel_fold_exercise.sh`, `native_regalloc_exercise.sh` and
   `native_encode_exercise.sh`.
+
+- **`iyi build` in the self-hosted compiler skips a build with nothing
+  changed (#404, Jason Waldrip).** It records what a build read and wrote,
+  and builds again when a source, `iyi.mod`, `iyi.sum`, the compiler, the
+  program or the `.dwarf` file beside it changed. A build that depends on a
+  fetched package is never skipped.
 
 - **CI keeps the fixed-point compiler as a seed artifact (#402, Jason
   Waldrip).** When the fixed-point gate builds the compiler by itself, the
@@ -2648,6 +2653,13 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **A class variable after a struct is no longer cleared by a write of the
+  struct.** The self-hosted compiler placed a global right after the last
+  field of the struct before it, inside the struct's trailing padding, and a
+  copy of the whole struct overwrote it: `@@b : UInt8 = 200_u8` after a
+  struct ending in an `Int16` read 0. Thread-local class variables had the
+  same fault.
 
 - **The self-hosted compiler builds, as hosted does, more of the programs
   real projects write** (sdogruyol). A refused

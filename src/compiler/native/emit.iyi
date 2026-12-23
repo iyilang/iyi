@@ -115,6 +115,16 @@ pub def to_bytes(data : Array(UInt8)) : Bytes
   acc
 end
 
+# The bytes and relocations of one defined global, or the reason they cannot be written. A struct is copied with the padding
+# after its last field, so its global holds that padding too: the next global does not start inside it.
+pub def global_bytes(layout : DataLayout, index : Hash(String, Int32), g : Global, coff : Bool = false) : SectionWriter | String
+  w = SectionWriter.new
+  message = write_initializer(layout, w, index, g.value_type, g.initializer, 0_i64, coff)
+  return "#{g.name}: #{message}" if message
+  w.pad_to(layout.abi_align(g.value_type).to_i64) # global-trailing-padding
+  w
+end
+
 # Writes one initializer of type `t` at `at` in `w`, recording a pointer relocation where it names a symbol.
 # `index` maps a symbol name to its index in the object's table. With `coff`, an image-relative address (a symbol
 # less `__ImageBase`, const_expr.iyi) is a 32-bit field with an IMAGE_REL_AMD64_ADDR32NB relocation.

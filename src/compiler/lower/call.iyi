@@ -70,7 +70,7 @@ import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar, TupleLiteral, NamedTupleLiteral}
+import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
@@ -183,24 +183,11 @@ end
 
 def never_made_call?(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Bool
   if obj = node.obj
-    return true if never_returns_operand?(low, obj)
+    return true if low.analysed.type_of?(obj).is_a?(NoReturnType)
   end
-  return true if node.args.any? { |arg| never_returns_operand?(low, arg) }
+  return true if node.args.any? { |arg| low.analysed.type_of?(arg).is_a?(NoReturnType) }
   if named = node.named_args
-    return true if named.any? { |arg| never_returns_operand?(low, arg.value) }
-  end
-  false
-end
-
-# An operand hosted's cleanup replaces by what never returns in it: a NoReturn expression, and a tuple or named tuple literal
-# that holds one (transform(TupleLiteral), transform(NamedTupleLiteral) keep the elements up to the first).
-def never_returns_operand?(low : Lowerer, node : ASTNode) : Bool
-  return true if low.analysed.type_of?(node).is_a?(NoReturnType)
-  if node.is_a?(TupleLiteral)
-    return node.as(TupleLiteral).elements.any? { |element| never_returns_operand?(low, element) }
-  end
-  if node.is_a?(NamedTupleLiteral)
-    return node.as(NamedTupleLiteral).entries.any? { |entry| never_returns_operand?(low, entry.value) }
+    return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }
   end
   false
 end

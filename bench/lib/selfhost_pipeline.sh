@@ -2046,6 +2046,20 @@ closure_run_verifier_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# closure_run_bug_mutation_check FIXTURE [panic]: as closure_run_mutation_check for a mutant the lowering stops on with one of
+# its own checks ("BUG: a never-made call has no NoReturn operand"): the crash is the difference the proof looks for.
+closure_run_bug_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     grep -q 'BUG: ' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's lowering stops: $(grep -m1 'BUG: ' "$WORK/$1.runcheck.log" | cut -c1-160)"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
 # fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
 # refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
@@ -2592,6 +2606,37 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a condition that ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
     '  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)' '  nil' -- \
     closure_run_verifier_mutation_check pipeline_noreturn_operands panic || status=1
+  # The loop, tuple and interpolation forms of the same rule (T20Batch): each fixture is built and run as hosted's, and the
+  # statements that no other path covers are proved one by one.
+  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp; do
+    if closure_run_check "$WORK/tool$EXE" "$noreturn_fixture" panic; then
+      echo "  $noreturn_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$noreturn_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $noreturn_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a loop whose condition ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
+    '  # As in codegen_branch: a condition that never returns is the whole loop (transform(While)).
+  if block_ended?(low)' '  # As in codegen_branch: a condition that never returns is the whole loop (transform(While)).
+  if false' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_loops panic || status=1
+  prove_mutation "a tuple literal goes on after an element that never returns" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_node(low, element)
+    if tuple_literal_ends?(low, element)' '    codegen_node(low, element)
+    if false' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_tuples panic || status=1
+  prove_mutation "a named tuple literal goes on after an entry that never returns" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_node(low, entry.value)
+    if tuple_literal_ends?(low, entry.value)' '    codegen_node(low, entry.value)
+    if false' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_tuples panic || status=1
+  prove_mutation "a call whose receiver never returns is made" "$REPO/src/compiler/lower/call.iyi" \
+    '    return true if low.analysed.type_of?(obj).is_a?(NoReturnType)' '    nil' -- \
+    closure_run_bug_mutation_check pipeline_noreturn_calls panic || status=1
+  prove_mutation "a call whose named argument never returns is made" "$REPO/src/compiler/lower/call.iyi" \
+    '    return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }' '    nil' -- \
+    closure_run_bug_mutation_check pipeline_noreturn_calls panic || status=1
 else
   host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi

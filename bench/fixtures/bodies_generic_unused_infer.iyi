@@ -1,0 +1,11 @@
+# Hosted cannot guess the type of a generic class's variable from `missing_fn(1)`, and says so where the class is read: no
+# instance of it is made.
+def gen_unused_missing(x)
+  x
+end
+
+class GenUnusedInfer(T)
+  @x = gen_unused_missing(1)
+end
+
+puts 1

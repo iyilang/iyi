@@ -1231,6 +1231,10 @@ pub class MainVisitor < TypeNodeHost
   # The free variables of each instantiated def as its call's arguments bound them (hosted
   # MatchContext free_vars), kept per def: a macro site in the body names them (def_inline_bindings).
   property def_free_types : NodeMap(Hash(String, Type))
+  # The free variables of each instantiated def that a `T.class` restriction bound to a union the call wrote as a type argument list
+  # (`X?`, `Union(X, Nil)`): hosted holds that union of the plain classes, where one written `X | Nil`, or read from a variable,
+  # holds their virtual types, and the two list their members in another order (MacroBindings.union_member_order).
+  property def_written_unions : NodeMap(Set(String))
   # The declared locals a `defer` cleanup proc reads as their meta var's type, keyed by the cleanup's def
   # (visit(TypeDeclaration), hosted iyi_defer_read?).
   property defer_reads : NodeMap(Set(String))
@@ -1272,6 +1276,7 @@ pub class MainVisitor < TypeNodeHost
     @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
     @def_free_types = NodeMap(Hash(String, Type)).new
+    @def_written_unions = NodeMap(Set(String)).new
     @defer_reads = NodeMap(Set(String)).new
     @untyped_locals = Hash(String, String).new
     @current_def = nil
@@ -1957,6 +1962,11 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The expansion the declarations pass made of a site written inside a top-level expression (SemanticProgram#nested_site_expansions).
+  def nested_expansion(node : ASTNode) : ASTNode?
+    @program.nested_site_expansions[node.object_id]?
+  end
+
   def visit(node : MacroIf) : Bool
     if saved = InlineMacroLedger.sites(node).first?
       if reason = saved.reason
@@ -1965,7 +1975,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse(node, "macro control expansion: #{reason}")
@@ -1990,7 +2000,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse(node, "macro control expansion: #{reason}")
@@ -2015,7 +2025,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse(node, "macro control expansion: #{reason}")
@@ -2121,7 +2131,22 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : HashLiteral) : Bool
-    expand_literal(node)
+    expanded = expand_literal(node)
+    # The literal is `h[key] = value` calls hosted types before any cleanup: an entry that is a call with a NoReturn argument has no
+    # type there, so the whole statement panics with "can't execute `...`" when it is reached, and this port would run the entry.
+    # The expansion holds each such entry in a temporary of its own (a clone of the written call).
+    if expansion = @expansions[node]?
+      if expansion.is_a?(Expressions)
+        expansion.as(Expressions).expressions.each do |part|
+          next unless part.is_a?(Assign)
+          entry = part.as(Assign).value
+          if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
+            return refuse(node, "not ported: a hash literal entry that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
+          end
+        end
+      end
+    end
+    expanded
   end
 
   def visit(node : RangeLiteral) : Bool
@@ -2635,7 +2660,16 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : Not) : Bool
     @type_filters = nil
     node.exp.accept(self)
-    set_type(node, @program.bool_type)
+    # Hosted bindings.cr Not#update: the `!` of a NoReturn operand is NoReturn. A call with a NoReturn argument is untyped
+    # while hosted types it (call.cr:113-114 never looks it up) and NoReturn only after its cleanup, so the `!` of one has
+    # no type there, and what holds it panics with "can't execute" where this port would have it print the raise.
+    operand = node.exp
+    operand = operand.as(Expressions).expressions[0] if operand.is_a?(Expressions) && operand.as(Expressions).expressions.size == 1
+    if operand.is_a?(Call) && no_return_operand?(operand.as(Call))
+      return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`): hosted leaves the `!` untyped, and the program panics where it is reached with \"can't execute ...: has no type\"")
+    end
+    exp_type = type_of?(node.exp)
+    set_type(node, exp_type.is_a?(NoReturnType) ? @program.no_return_type : @program.bool_type)
     if needs_type_filters?
       @type_filters = TypeFilters.invert(@type_filters)
     end
@@ -3853,7 +3887,47 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def prepare_allocation_initializers(real : Type) : Nil
+  # Hosted GenericClassType#instantiate types the initializers a generic class holds (its own, its superclasses' and its
+  # modules') in each instance it makes, whether or not anything allocates it (types.cr run_instance_vars_initializers), so an
+  # initializer that is wrong for an instance is an error where `sizeof(G(Int8))`, a type argument or a superclass only names the
+  # instance. The port types them where an instance is allocated; this types the ones left, once the body typer is done, in the
+  # order the instances were made, and again for the instances those initializers make. The prelude's own generics are left out:
+  # their initializers are typed where their instances are allocated, and no instance of them is wrong.
+  def type_unallocated_instance_initializers : Nil
+    declared = [] of GenericClassType
+    LateInstances.collect_generics(@program, Set(UInt64).new, declared)
+    prelude = @program.iyi_prelude_dir
+    generics = [] of GenericClassType
+    declared.each do |generic|
+      in_prelude = false
+      if dir = prelude
+        if locs = generic.locations
+          if first_loc = locs.first?
+            in_prelude = first_loc.filename.starts_with?("#{dir}/")
+          end
+        end
+      end
+      generics << generic unless in_prelude
+    end
+    seen = Set(UInt64).new
+    progress = true
+    while progress
+      progress = false
+      generics.each do |generic|
+        generic.instantiated_types.dup.each do |instance|
+          next unless instance.is_a?(GenericClassInstanceType)
+          next if seen.includes?(instance.object_id)
+          seen.add(instance.object_id)
+          progress = true
+          next if TypeQueries.unbound?(instance)
+          prepare_allocation_initializers(instance, true)
+        end
+      end
+    end
+    nil
+  end
+
+  def prepare_allocation_initializers(real : Type, lenient : Bool = false) : Nil
     allocation_initializer_chain(real).each do |type|
       next if @instance_var_initializer_lists[type.object_id]?
       entries = [] of InstanceVarInitializer
@@ -3896,6 +3970,7 @@ pub class MainVisitor < TypeNodeHost
             end
             text = value.to_s
             if hit = raw_names.find { |name| names[name]?.nil? && mentions_word?(text, name) }
+              next if lenient
               refuse(value, "the initializer of #{entry.name} in #{entry.owner.full_name} reads type parameter '#{hit}', which hosted resolves in #{type.full_name} through an argument that holds a type parameter, or as a splat's tuple (not ported)")
               next
             end
@@ -3914,7 +3989,7 @@ pub class MainVisitor < TypeNodeHost
           # looking at, so it refuses either by name.
           if @program.uninferable_ivars.includes?("#{entry.owner.full_name} #{entry.name}")
             refuse(value, "can't infer the type of instance variable '#{entry.name}' of #{entry.owner.full_name}")
-          else
+          elsif !lenient
             refuse(value, "the type of instance variable '#{entry.name}' of #{type.full_name} is guessed from its initializer, which this port's guess does not cover (not ported)")
           end
           next
@@ -3923,10 +3998,15 @@ pub class MainVisitor < TypeNodeHost
           declared = ivar.as(MetaTypeVar).type
           # A symbol literal is the enum member it names (check_automatic_cast); the allocation lowers it as that member.
           unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?
-            # Hosted names the declared type merged with the value's (a type is frozen against its union), except in an
-            # instance of a generic class, whose initializer is typed on its own: the value's type alone.
-            seen = type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(declared, val_type).full_name
-            refuse(value, "instance variable '#{entry.name}' of #{type.full_name} must be #{declared.full_name}, not #{seen}")
+            # A number literal takes the declared type where it fits (hosted run_instance_var_initializer: check_automatic_cast).
+            cast = assign_autocast(value, val_type, declared)
+            next if cast.nil?
+            unless cast.subtype_of?(declared)
+              # Hosted names the declared type merged with the value's (a type is frozen against its union), except in an
+              # instance of a generic class, whose initializer is typed on its own: the value's type alone.
+              seen = type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(declared, val_type).full_name
+              refuse(value, "instance variable '#{entry.name}' of #{type.full_name} must be #{declared.full_name}, not #{seen}")
+            end
           end
         end
         entries << InstanceVarInitializer.new(entry.owner, entry.name, value)
@@ -3972,6 +4052,12 @@ pub class MainVisitor < TypeNodeHost
     end
     if node.target.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? && !@current_type.is_a?(SemanticProgram)
       if @current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType)
+        # Hosted cannot guess the variable of a generic class either, and says so where the class is read, with an instance made
+        # or not (the instance's own initializers are typed with the instance).
+        name = node.target.as(InstanceVar).name
+        if @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")
+          return refuse(node, "can't infer the type of instance variable '#{name}' of #{@current_type}")
+        end
         set_type(node, @program.nil_type)
         return false
       end
@@ -5139,7 +5225,13 @@ pub class MainVisitor < TypeNodeHost
         free = bound
       end
     end
-    MacroBindings.of(@scope, free)
+    written = Set(String).new
+    if cd = @current_def
+      if names = @def_written_unions[cd]?
+        written = names
+      end
+    end
+    MacroBindings.of(@scope, free, written)
   end
 
   # Whether a node is an inline macro site the splice expands.
@@ -9494,6 +9586,19 @@ pub class MainVisitor < TypeNodeHost
       if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
+      written_union_names = Set(String).new
+      args.each_with_index do |call_arg, index|
+        break if index >= target_def.args.size
+        meta_restriction = target_def.args[index].restriction
+        next unless meta_restriction.is_a?(Metaclass)
+        meta_name = meta_restriction.as(Metaclass).name
+        next unless meta_name.is_a?(Path) && meta_name.as(Path).names.size == 1
+        spelled_arg = call_arg
+        spelled_arg = spelled_arg.as(Expressions).expressions[0] if spelled_arg.is_a?(Expressions) && spelled_arg.as(Expressions).expressions.size == 1
+        next unless spelled_arg.is_a?(Generic) && spelled_arg.as(Generic).name.is_a?(Path) && spelled_arg.as(Generic).name.as(Path).names.last == "Union"
+        written_union_names.add(meta_name.as(Path).names[0])
+      end
+      @def_written_unions[target_def] = written_union_names unless written_union_names.empty?
     end
     # A `new` the class writes, called through its bare name: the instance typing inferred binds the class's type
     # variables, which the body reads as the free variables of the def (hosted binds them in the match context).
@@ -11369,6 +11474,18 @@ pub class MainVisitor < TypeNodeHost
   def receives_no_return?(node : Call, rec_type : Type) : Bool
     return true if !node.obj.nil? && rec_type.is_a?(NoReturnType)
     return false if rec_type.is_a?(LibType)
+    return true if node.args.any? { |arg| type_of?(arg).is_a?(NoReturnType) }
+    if named = node.named_args
+      return true if named.any? { |arg| type_of?(arg.value).is_a?(NoReturnType) }
+    end
+    false
+  end
+
+  # Whether an operand of the call never returns, so hosted does not look the call up (call.cr:113-114) and leaves it untyped.
+  def no_return_operand?(node : Call) : Bool
+    if obj = node.obj
+      return true if type_of?(obj).is_a?(NoReturnType)
+    end
     return true if node.args.any? { |arg| type_of?(arg).is_a?(NoReturnType) }
     if named = node.named_args
       return true if named.any? { |arg| type_of?(arg.value).is_a?(NoReturnType) }

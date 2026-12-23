@@ -4612,6 +4612,10 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted Program#finished_hooks: what those macros wrote, which the later passes visit after the program's own
   # code (the program lowers them after its top-level code).
   getter finished_expansions : Array(FinishedExpansion) = [] of FinishedExpansion
+  # What the declarations pass made of a macro site written inside a top-level expression (a call's argument, an assignment's
+  # value), by the node's identity: hosted expands it there, once, in source order (top_level_visitor.cr visit(MacroExpression)
+  # as an expression), and the body typer reads that expansion instead of expanding the site again.
+  getter nested_site_expansions : Hash(UInt64, ASTNode) = Hash(UInt64, ASTNode).new
   # Hosted TopLevelVisitor's `@vars` (top_level_visitor.cr 2550-2554, 2650-2770, 2972-2997): the locals the
   # declaration pass has read in top-level code, one list for every file. A macro it expands there is parsed with
   # them as its locals, so a name among them is a variable in the expansion and any other name is a call.
@@ -12081,18 +12085,29 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : MacroIf) : Bool
-    Expressions.new([node] of ASTNode).accept(self)
+    expand_nested_site(node)
     false
   end
 
   def visit(node : MacroFor) : Bool
-    Expressions.new([node] of ASTNode).accept(self)
+    expand_nested_site(node)
     false
   end
 
   def visit(node : MacroExpression) : Bool
-    Expressions.new([node] of ASTNode).accept(self)
+    expand_nested_site(node)
     false
+  end
+
+  # A site inside a top-level expression: expanded where it is read, in source order, and the expansion kept for the body typer
+  # (nested_site_expansions). A site the engine refuses stays as it was, with its reason on the ledger.
+  def expand_nested_site(node : ASTNode) : Nil
+    holder = Expressions.new([node] of ASTNode)
+    holder.accept(self)
+    pieces = holder.expressions
+    return nil if pieces.size == 1 && pieces[0].object_id == node.object_id
+    @program.nested_site_expansions[node.object_id] = pieces.empty? ? Nop.new : (pieces.size == 1 ? pieces[0] : Expressions.new(pieces))
+    nil
   end
 
   def visit(node : MacroLiteral) : Bool

@@ -2033,6 +2033,19 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# closure_run_verifier_mutation_check FIXTURE [panic]: as closure_run_mutation_check for a mutant whose IR the verifier refuses
+# ("block entry has a terminator before its last instruction"): the refusal is the difference the proof looks for.
+closure_run_verifier_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'the IR verifier refused the module' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's IR fails the verifier: $(grep -m1 'the IR verifier refused the module' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
 # fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
 # refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
@@ -2341,10 +2354,13 @@ else
 fi
 
 # The order of `union_types` for a nilable hierarchy type (pipeline_macro_union_derive_order, a derive's field types;
-# pipeline_macro_union_nil_order_abstract and _subclass, `A?` passed as a type). Hosted lists Nil last for a generic
-# class instance whose generic is abstract or has a subclass declared before the derive, and for a class that is
-# abstract or has subclasses when it is a derive's field type; the same classes written as a type argument list Nil
-# first, which the port cannot tell from a variable's type, so it refuses those macro calls by name.
+# pipeline_macro_union_nil_order_abstract and _subclass, `A?` passed as a type; _pipe, `A | Nil` passed as a type; _array, the
+# element type of an array written `of Union(Nil, A)`). Hosted lists Nil last for a generic class instance whose generic is
+# abstract or has a subclass declared before the derive, and for a class that is abstract or has subclasses when it is a derive's
+# field type. The same classes written as a type argument list `X?` and `Union(X, Nil)` as [Nil, X] (the plain class), and `X | Nil`,
+# a variable's type, an array's element type and an instance variable's as [X, Nil] (the virtual type). The port holds the plain
+# class for most of them: it answers the order where the call wrote `X?` or `Union(X, Nil)` as the type argument, and where its
+# member is virtual (`X | Nil`), and refuses the macro method by name where it cannot tell (T19Macro2).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_derive_order; then
     echo "  pipeline_macro_union_derive_order runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_derive_order.runcheck.typed.out" | cut -c1-160)"
@@ -2359,25 +2375,29 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' \
     '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
     closure_run_mutation_check pipeline_macro_union_derive_order || status=1
-  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass; do
-    if [ ! -x "$WORK/$order_fixture.hosted$EXE" ] &&
-       ! gate_run "$IYI" build -o "$WORK_NATIVE/$order_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$order_fixture.iyi" > "$WORK/$order_fixture.hosted.log" 2>&1; then
-      echo "  FAIL: hosted did not build $order_fixture"
-      cat "$WORK/$order_fixture.hosted.log"
-      status=1
-    elif port_refuses_fixture "$WORK/tool$EXE" "$order_fixture" "macro method 'TypeNode#union_types' is not ported"; then
-      echo "  $order_fixture is refused by name"
+  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass pipeline_macro_union_nil_order_pipe; do
+    if closure_run_check "$WORK/tool$EXE" "$order_fixture"; then
+      echo "  $order_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$order_fixture.runcheck.typed.out" | cut -c1-160)"
     else
-      echo "  FAIL: the port did not refuse $order_fixture by name"
+      echo "  FAIL: $order_fixture does not run as hosted's"
       status=1
     fi
   done
-  prove_mutation "an abstract class with Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    return true if type.virtual? || type.abstract?' '    return false' -- \
-    after_typing_mutation_check pipeline_macro_union_nil_order_abstract "macro method 'TypeNode#union_types' is not ported" || status=1
-  prove_mutation "a class with a subclass and Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?' '    false' -- \
-    after_typing_mutation_check pipeline_macro_union_nil_order_subclass "macro method 'TypeNode#union_types' is not ported" || status=1
+  if refused_with "$WORK/tool$EXE" pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported"; then
+    echo "  pipeline_macro_union_nil_order_array is refused by name"
+  else
+    echo "  FAIL: the port did not refuse pipeline_macro_union_nil_order_array by name"
+    status=1
+  fi
+  prove_mutation "a union written as a type argument list lists Nil first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return [nil_member, other] of Type if written' '    return [other, nil_member] of Type if written' -- \
+    closure_run_mutation_check pipeline_macro_union_nil_order_abstract || status=1
+  prove_mutation "a union of a virtual hierarchy type lists Nil last now" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return [other, nil_member] of Type if other.virtual?' '    return [nil_member, other] of Type if other.virtual?' -- \
+    closure_run_mutation_check pipeline_macro_union_nil_order_pipe || status=1
+  prove_mutation "a hierarchy union of unknown order is answered as such" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    $'    return [nil_member, other] of Type if written\n    nil' $'    return [nil_member, other] of Type if written\n    [nil_member, other] of Type' -- \
+    after_typing_mutation_check pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_union_derive_order's run check needs a host that runs the programs it builds"
 fi
@@ -2519,29 +2539,61 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"
 fi
 
-# What the port cannot match to hosted is refused by name, never run differently (hosted builds each of these fixtures): `<<`
-# on a constant's array, which hosted runs where its top-level site is reached, in source order, and the port expands a
-# top-level expression's `{{ }}` after the later top-level sites. A case the port runs as hosted does is checked below.
+# A `{{ }}` written inside a top-level expression is expanded where the declarations pass reads it, in source order, so a `<<` on a
+# constant's array that a later site makes is not seen by it (T19Macro2; hosted top_level_visitor.cr): pipeline_macro_push_const
+# (a call's argument) and pipeline_macro_push_positions (each place a top-level expression holds one). The port expanded it where the
+# body typer reached it, after the later top-level sites, and refused a `<<` on a constant's array by name.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  RW_ROWS=(
-    "pipeline_macro_push_const|on the value of a constant"
-  )
-  rw_ok=1
-  for row in "${RW_ROWS[@]}"; do
-    if refused_with "$WORK/tool$EXE" "${row%%|*}" "${row#*|}"; then
-      echo "  ${row%%|*} is refused by name"
+  for push_fixture in pipeline_macro_push_const pipeline_macro_push_positions; do
+    if closure_run_check "$WORK/tool$EXE" "$push_fixture"; then
+      echo "  $push_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$push_fixture.runcheck.typed.out" | cut -c1-160)"
     else
-      echo "  FAIL: ${row%%|*} is not refused by name"
-      rw_ok=0; status=1
+      echo "  FAIL: $push_fixture does not run as hosted's"
+      status=1
     fi
   done
-  if [ "$rw_ok" -eq 1 ]; then
-    prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '          mark_shared(constant)' '          nil' -- \
-      refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
-  fi
+  prove_mutation "a site inside a top-level expression is expanded again where it is typed anywhere" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @program.nested_site_expansions[node.object_id] = pieces.empty? ? Nop.new : (pieces.size == 1 ? pieces[0] : Expressions.new(pieces))' \
+    '    nil' -- \
+    closure_run_mutation_check pipeline_macro_push_const || status=1
 else
-  host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the macro push run checks need a host that runs the programs they build"
+fi
+
+# `@type` at the top level is the program, `main` as a name (T19Macro2; hosted interpreter.cr:736-738, Type#to_s):
+# pipeline_macro_type_program reads it in a top-level call, def and macro and in a `with ... yield` block.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_type_program; then
+    echo "  pipeline_macro_type_program runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_type_program.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_type_program does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "the program's name is its printed form then" "$REPO/src/compiler/macros/methods.iyi" \
+    '        name = "main" if name == "<Program>"' '        nil' -- \
+    closure_run_mutation_check pipeline_macro_type_program || status=1
+  prove_mutation "the program's id is its printed form too" "$REPO/src/compiler/macros/methods.iyi" \
+    '    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"' '    elsif false' -- \
+    closure_run_mutation_check pipeline_macro_type_program || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_type_program's run check needs a host that runs the programs it builds"
+fi
+
+# An operand that never returns ends the construct that holds it (T19Macro2; hosted cleanup_transformer.cr transform(If),
+# transform(While), transform(Call), transform(TupleLiteral)): pipeline_noreturn_operands. The port lowered the rest of the
+# construct after the `unreachable`, and the IR verifier refused the module.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_noreturn_operands panic; then
+    echo "  pipeline_noreturn_operands runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_noreturn_operands.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_noreturn_operands does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a condition that ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
+    '  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)' '  nil' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_operands panic || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi
 
 # What a macro reads of an interpolation (T19PrvMacro; hosted macros/methods.cr): an annotation's argument, a variable's or an

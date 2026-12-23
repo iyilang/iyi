@@ -494,6 +494,15 @@ def interpolation_constant(low : Lowerer, node : StringInterpolation) : String?
   end
 end
 
+# Hosted cleanup_transformer.cr transform(TupleLiteral) and transform(NamedTupleLiteral) keep the elements up to the first one
+# that never returns and drop the literal: an element that ended the block ends the literal, and nothing follows its terminator.
+def tuple_literal_ends?(low : Lowerer, element : ASTNode) : Bool
+  return false unless block_ended?(low) || low.analysed.type_of?(element).is_a?(NoReturnType)
+  low.builder.unreachable unless block_ended?(low)
+  low.last = llvm_nil(low)
+  true
+end
+
 # The hosted `codegen` visitor's dispatch over one node. A sequence visits each of its
 # expressions in order; the value of the last one is `low.last`.
 # The hosted visit(NamedTupleLiteral) allocates its aggregate and assigns entries
@@ -509,6 +518,10 @@ def codegen_named_tuple(low : Lowerer, node : NamedTupleLiteral) : Nil
   low.needs_value = true
   node.entries.each do |entry|
     codegen_node(low, entry.value)
+    if tuple_literal_ends?(low, entry.value)
+      low.needs_value = wants
+      return
+    end
     index = tuple_type.entries.index { |field| field.name == entry.key }
     raise "BUG: missing named tuple field #{entry.key}" if index.nil?
     field_index = index.as(Int32)
@@ -537,6 +550,10 @@ def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
       refuse_port("a splatted tuple literal (hosted visit(TupleLiteral), splat typing not ported)")
     end
     codegen_node(low, element)
+    if tuple_literal_ends?(low, element)
+      low.needs_value = wants
+      return
+    end
     ptr = low.builder.inbounds_gep(ir_type, tuple, [zero, low.builder.const_int(low.module.types.int32, index).as(Value)] of Value)
     value_type = low.analysed.type_of?(element)
     raise "BUG: tuple entry has no type" if value_type.nil?
@@ -1526,8 +1543,12 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
 
   low.needs_value = true
   codegen_node(low, cond_node)
-  cond_value = cond_bool(low, cond_node, low.last.as(Value))
   low.needs_value = wants
+  # Hosted cleanup_transformer.cr transform(If) makes the `if` of a condition that never returns that condition (a NoReturn call or
+  # one with a NoReturn argument, a `(a; b)` that stops at its first NoReturn expression, an `&&` whose left side never returns):
+  # neither branch exists, and nothing may follow the terminator the condition ended in.
+  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)
+  cond_value = cond_bool(low, cond_node, low.last.as(Value))
   low.builder.cond_br(cond_value, then_block, else_block)
 
   merge_type : IrType? = nil
@@ -1715,8 +1736,11 @@ pub def codegen_not(low : Lowerer, node : Not) : Nil
   wants = low.needs_value
   low.needs_value = true
   codegen_node(low, node.exp)
-  v = cond_bool(low, node.exp, low.last.as(Value))
   low.needs_value = wants
+  # A NoReturn operand ends the block, and the `!` of it never produces a value (hosted Not#update: a NoReturn operand
+  # gives a NoReturn `!`).
+  return if block_ended?(low)
+  v = cond_bool(low, node.exp, low.last.as(Value))
   low.last = low.builder.bitwise_xor(v, int1(low, 1_i64))
 end
 
@@ -1744,6 +1768,17 @@ pub def jump_target(node : ASTNode, lexical : ASTNode?) : ASTNode?
     return typed
   end
   lexical
+end
+
+# The blocks a construct made before its condition, when the condition ended the block: they have no way in, and are closed so the
+# function holds no block without a terminator.
+def close_dead_blocks(low : Lowerer, blocks : Array(Block)) : Nil
+  blocks.each do |dead|
+    low.builder.position_at_end(dead)
+    low.builder.unreachable
+  end
+  low.last = llvm_nil(low)
+  nil
 end
 
 # The hosted `visit(While)`. The `while` block tests the condition, the `body` runs and branches
@@ -1790,6 +1825,13 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
   low.builder.position_at_end(while_block)
   low.needs_value = true
   codegen_node(low, node.cond)
+  # As in codegen_branch: a condition that never returns is the whole loop (transform(While)).
+  if block_ended?(low)
+    low.loop_next = saved_next
+    low.loop_break = saved_break
+    low.loop_target = saved_target
+    return close_dead_blocks(low, [body_block, fail_block])
+  end
   cond_value = cond_bool(low, node.cond, low.last.as(Value))
   low.builder.cond_br(cond_value, body_block, fail_block)
 

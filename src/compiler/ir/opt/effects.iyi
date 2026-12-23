@@ -216,12 +216,17 @@ pub def asm_named_functions(mod : Module) : Hash(Function, Bool)
       while i < text.bytesize && identifier_byte?(text.byte_at(i))
         i = i + 1
       end
-      symbol = text.byte_slice(start, i - start)
+      symbol = String.new(i - start) do |buffer|
+        buffer.copy_from(text.to_unsafe + start, i - start)
+      end
       if functions = by_name[symbol]?
         functions.each { |fn| named[fn] = true }
       end
       if symbol.byte_at(0) == 95_u8 && symbol.bytesize > 1
-        if functions = by_name[symbol.byte_slice(1, symbol.bytesize - 1)]?
+        unprefixed = String.new(symbol.bytesize - 1) do |buffer|
+          buffer.copy_from(symbol.to_unsafe + 1, symbol.bytesize - 1)
+        end
+        if functions = by_name[unprefixed]?
           functions.each { |fn| named[fn] = true }
         end
       end

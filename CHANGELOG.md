@@ -2720,7 +2720,9 @@
   over once per instance of its method.** A generic method called with
   two argument lists was refused when a closure read a variable assigned
   again, and so was a `defer` that narrows one
-  (`conn = nil; conn = open; defer conn.close if conn`).
+  (`conn = nil; conn = open; defer conn.close if conn`). A `defer` that
+  wrote a variable in a branch, a loop or a block and read it after printed
+  the type of the last write only when a panic ran it.
 - **The self-hosted compiler divides where hosted divides.** `k.v/2`,
   `list[0]/3`, `(a + b)/2` and `nil/x` read the `/` as the start of a
   regex literal.

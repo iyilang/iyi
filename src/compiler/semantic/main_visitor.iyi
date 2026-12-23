@@ -15006,8 +15006,13 @@ pub class MainVisitor < TypeNodeHost
     inner
   end
 
+  # Hosted main_visitor.cr visit(Cast | NilableCast) reads the object and the target without type filters: that `x.as(T)`
+  # or `x.as?(T)` is truthy says nothing about *x*.
   def visit(node : Cast) : Bool
+    saved = @needs_type_filters
+    @needs_type_filters = 0
     result = visit_cast(self, node)
+    @needs_type_filters = saved
     refuse_impossible_cast(node)
     result
   end
@@ -15106,7 +15111,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : NilableCast) : Bool
-    visit_nilable_cast(self, node)
+    saved = @needs_type_filters
+    @needs_type_filters = 0
+    result = visit_nilable_cast(self, node)
+    @needs_type_filters = saved
+    result
   end
 
   # Whether the node being visited is inside a type argument.

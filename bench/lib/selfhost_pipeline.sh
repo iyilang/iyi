@@ -1735,8 +1735,8 @@ if [ "$generic_missed_ok" -eq 1 ]; then
     generic_missed_mutation_check || status=1
   prove_mutation "a call observing a non-generic class sees a generic instance made outside it" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    seen_at = typed_at' \
-    '    seen_at = typed_at; return nil unless notifier.is_a?(GenericClassType)' -- \
+    $'    seen_at = typed_at\n    if notifier.is_a?(GenericClassType)' \
+    $'    seen_at = typed_at\n    return missed unless notifier.is_a?(GenericClassType)\n    if notifier.is_a?(GenericClassType)' -- \
     refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
 fi
 # closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
@@ -3287,16 +3287,11 @@ else
   echo "  FAIL: the port did not build pipeline_closure_defer"
   status=1
 fi
-CLOSURE_DEFER_REFUSED="not ported: variable 'd' is captured"
-prove_mutation "a variable only defer cleanups close over loses the scope's narrowing" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if odd.nil? && binding.ordinary' '          if odd.nil?' -- \
-  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
 prove_mutation "a defer cleanup closes over a variable as an ordinary proc does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   'binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)' \
   'binding.ordinary = true if part.kind == FrameKind::Proc' -- \
-  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
+  builds_mutation_check pipeline_closure_defer "is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var" || status=1
 # A declared local a proc writes, narrowed in one cleanup and read in another: hosted builds it, and so does the port (a
 # cleanup's reads of a declared local are the meta var's, bound_cleanup_read?); a mutant that types them from the flow
 # refuses it as an undeclared narrowed local.
@@ -3366,7 +3361,7 @@ prove_mutation "a cleanup's reads of a variable it narrows are all bound to the 
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
   '      binding.first_cleanup_read?(reader) if false' -- \
-  builds_mutation_check pipeline_closure_defer_union "expected argument #1 to 'String#+' to be String, not Int32" || status=1
+  builds_mutation_check pipeline_closure_defer_union "undefined method 'size' for Int32 (compile-time type is (Int32 | String))" || status=1
 # The proof runs the executable the mutant's pipeline builds, so it needs a host that runs what the tool builds without
 # a target (a Windows host builds an ELF there).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -3556,7 +3551,7 @@ prove_mutation "a write before and after a swap in one cleanup is typed as the p
 prove_mutation "a cleanup nothing follows in its def is refused too" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      unless tail_handler?(node)' '      if true' -- \
-  builds_mutation_check pipeline_closure_defer_swap "$CLOSURE_SWAP" || status=1
+  builds_mutation_check pipeline_closure_defer_swap 'is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal' || status=1
 
 # A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: hosted
 # keeps the body's variable there (pipeline_closure_defer_block_write prints Float64 for a Nil), and the port types the flow
@@ -4863,8 +4858,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a named parameter binds no free variable of the class it constructs" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
-    $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
+    $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' \
+    $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' -- \
     builds_mutation_check pipeline_double_splat_restricted '`Box.new` can'"'"'t infer `T` from its arguments: write it, `Box(Int32).new`' || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \

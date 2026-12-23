@@ -42,6 +42,8 @@ WORK="$(cd "$WORK" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+# Python starts it: on Windows bin/iyi is a shell script, which CreateProcess refuses (WinError 193).
+[ ! -x "$REPO/.build/iyi.exe" ] || IYI="${IYI_COMPILER:-$REPO_NATIVE/.build/iyi.exe}"
 FIX="$REPO/bench/fixtures/release_diff"
 DIFF="$REPO/bench/native_release_diff.py"
 TOOL="$WORK/tool$EXE"

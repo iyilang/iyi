@@ -42,11 +42,26 @@ CEILING="$REPO/bench/compile_speed.ceiling"
 "$PY" "$HELPER" compile-speed --old "$WORK/release/bin/iyi" --new "$WORK/self" \
   --old-path "$WORK/release/share/iyi/src" --new-path "$REPO/src" \
   --sources "$REPO/samples/iyi/hello.iyi" "$REPO/samples/iyi/std_text.iyi" "$REPO/bench/fixtures/pipeline_declared_chain.iyi" \
-  --runs "${COMPILE_SPEED_RUNS:-5}" --timeout "${COMPILE_SPEED_TIMEOUT:-1800}" \
+  --self-source "$REPO/src/compiler/stage1.iyi" \
+  --runs "${COMPILE_SPEED_RUNS:-10}" --timeout "${COMPILE_SPEED_TIMEOUT:-1800}" \
   --directory "$WORK/runs" --out "$WORK/measurements.json"
 LOGDIR=${SELFHOST_GATE_LOGS:-"$WORK"}
 mkdir -p "$LOGDIR"
 cp "$WORK/measurements.json" "$LOGDIR/compile_speed.json"
+"$PY" - "$WORK/measurements.json" <<'PY'
+import json
+import sys
+
+for row in json.load(open(sys.argv[1], encoding="utf-8"))["rows"]:
+    if row["metric"] != "cpu":
+        continue
+    counts = {arm: [sample["instructions"] for sample in row[arm]] for arm in ("hosted", "native")}
+    if all(all(value > 0 for value in values) for values in counts.values()):
+        print("%s %s instructions hosted=%s native=%s" %
+              (row["workload"], row["mode"], min(counts["hosted"]), min(counts["native"])))
+    else:
+        print("%s %s instructions unavailable" % (row["workload"], row["mode"]))
+PY
 if [ "${COMPILE_SPEED_RECORD:-0}" = 1 ]; then
   [ "${COMPILE_SPEED_MUTATION:-0}" != 1 ] || { echo 'FAIL: cannot record a mutation' >&2; exit 1; }
   "$PY" "$HELPER" lower --allow-time-rows --metric cpu --ceiling "$CEILING" --measurements "$WORK/measurements.json" --write "$WORK/ceiling"
@@ -62,8 +77,9 @@ _, ceilings = parse_ceiling(Path(sys.argv[1]).read_text())
 expected = {(w, tier + '_' + case, metric)
             for w in ('hello', 'std_text', 'pipeline_declared_chain')
             for tier in ('default', 'release')
-            for case in ('cold', 'edited', 'unchanged')
+            for case in ('cold', 'comment_edit', 'code_edit', 'unchanged')
             for metric in ('cpu',)}
+expected.add(('self_compile', 'release_cold', 'cpu'))
 if set(ceilings) != expected:
     raise SystemExit('FAIL: missing or unexpected compile speed ceilings: ' + repr(expected ^ set(ceilings)))
 PY

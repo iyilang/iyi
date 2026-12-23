@@ -306,11 +306,12 @@ def compile_speed(args):
     root = Path(args.directory)
     root.mkdir(parents=True, exist_ok=True)
     rows = []
-    for source_arg in args.sources:
-        source = Path(source_arg).resolve()
-        workload = source.stem
-        for tier in ("default", "release"):
-            for case in ("cold", "edited", "unchanged"):
+    sources = [(Path(path).resolve(), False) for path in args.sources]
+    sources.append((Path(args.self_source).resolve(), True))
+    for source, self_compile in sources:
+        workload = "self_compile" if self_compile else source.stem
+        for tier in (("release",) if self_compile else ("default", "release")):
+            for case in (("cold",) if self_compile else ("cold", "comment_edit", "code_edit", "unchanged")):
                 runs = {"hosted": [], "native": []}
                 for turn in range(args.runs):
                     order = (("hosted", args.old), ("native", args.new))
@@ -325,7 +326,7 @@ def compile_speed(args):
                         shutil.copyfile(source, local_source)
                         output = directory / "program"
                         env = os.environ.copy()
-                        env["IYI_PATH"] = args.old_path if arm == "hosted" else args.new_path
+                        env["IYI_PATH"] = args.new_path if self_compile or arm == "native" else args.old_path
                         env["IYI_CACHE_DIR"] = str(directory / "iyi-cache")
                         env["CRYSTAL_CACHE_DIR"] = str(directory / "crystal-cache")
                         command = [compiler, "build", str(local_source), "-o", str(output)]
@@ -335,19 +336,31 @@ def compile_speed(args):
                             wait_timed(command, timeout, require_result=False, env=env)
                             if not output.is_file():
                                 raise GateError("warm build did not create " + str(output))
-                        if case == "edited":
+                        if case in ("comment_edit", "code_edit"):
                             with local_source.open("a", encoding="utf-8") as out:
-                                out.write("\n")
+                                if case == "comment_edit":
+                                    out.write("\n# compile-speed comment edit\n")
+                                else:
+                                    out.write('\nputs "compile-speed-code-edit"\n')
                         sample = wait_timed(command, timeout, require_result=False, env=env)
                         if not output.is_file():
                             raise GateError("compiler did not create " + str(output))
-                        try:
-                            completed = subprocess.run([str(output)], capture_output=True, timeout=timeout)
-                        except subprocess.TimeoutExpired:
-                            raise GateError("compiled program timed out: " + workload)
-                        if completed.returncode:
-                            raise GateError("compiled program failed: " + workload)
-                        sample["result"] = completed.stdout.decode("utf-8", "replace").strip() or "<empty>"
+                        if self_compile:
+                            sample["result"] = "compiler built"
+                        else:
+                            try:
+                                completed = subprocess.run([str(output)], capture_output=True, timeout=timeout)
+                            except subprocess.TimeoutExpired:
+                                raise GateError("compiled program timed out: " + workload)
+                            if completed.returncode:
+                                raise GateError("compiled program failed: " + workload)
+                            result = completed.stdout.decode("utf-8", "replace")
+                            if case == "code_edit":
+                                suffix = "compile-speed-code-edit\n"
+                                if not result.endswith(suffix):
+                                    raise GateError("code edit did not execute: " + workload)
+                                result = result[:-len(suffix)]
+                            sample["result"] = result.strip() or "<empty>"
                         runs[arm].append(sample)
                 for metric in ("wall", "cpu"):
                     rows.append(dict(workload=workload, mode=tier + "_" + case, metric=metric, **runs))
@@ -574,6 +587,7 @@ def parser():
     comp.add_argument("--old-path", required=True)
     comp.add_argument("--new-path", required=True)
     comp.add_argument("--sources", nargs="+", required=True)
+    comp.add_argument("--self-source", required=True)
     comp.add_argument("--runs", type=int, required=True)
     comp.add_argument("--timeout", type=float, default=1800)
     comp.add_argument("--directory", required=True)

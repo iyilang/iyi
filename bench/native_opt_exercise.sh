@@ -320,6 +320,9 @@ fixture_check simplify review_fold_xor_overlap changed
 fixture_check simplify fold_overflow_const changed
 fixture_check simplify fold_overflow_var_keep keep
 # An address of the base plus a first index of zero is the base: the integer arithmetic around a pointer reads back through one.
+# A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
+fixture_check simplify narrow_range changed
+fixture_check simplify narrow_range_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
@@ -1280,6 +1283,16 @@ prove_mutation 'GZ1: any constant index is zero' src/compiler/ir/opt/simplify.iy
   'if inst.args.size == 2 && !int_value(inst.args[1]).nil? && inst.type == inst.args[0].type # gep-zero' \
   -- mutation_check GZ1 simplify gep_nonzero_keep || fail 'GZ1 was not caught'
 mutation_result GZ1
+prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
+  'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
+  'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \
+  -- mutation_check NR1 simplify narrow_range_keep || fail 'NR1 was not caught'
+mutation_result NR1
+prove_mutation 'NR2: the predicates of the two compares are not looked at' src/compiler/ir/opt/simplify.iyi \
+  'return nil unless low.aux_int == IntPredicate::SLT.value.to_i64 && high.aux_int == IntPredicate::SGT.value.to_i64' \
+  'return nil unless low.aux_int >= 0_i64' \
+  -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
+mutation_result NR2
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \

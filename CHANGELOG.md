@@ -60,6 +60,21 @@
   program or the `.dwarf` file beside it changed. A build that depends on a
   fetched package is never skipped.
 
+- **The self-hosted compiler's release optimizer makes faster programs**
+  (#398, #400, #416 and #422, Jason Waldrip). The range prover reads
+  arithmetic, the start of an induction and the branches above a use, and
+  marks what cannot overflow (#398). A loop whose test is its one exit has
+  it last, so an iteration takes one branch instead of two; a search that
+  returns from its body keeps its test first (#400). An object that does
+  not escape lives on the stack in a function that a callback may enter
+  again, up to 128 bytes for each entry (#416). A checked step of one under
+  a bit test is a select instead of a branch, and still overflows only
+  where the program took the step (#422).
+
+- **`--release` builds in the self-hosted compiler look assembly symbols up
+  once (#420, Jason Waldrip)** instead of searching every template for
+  every function: compiling `hello` runs 8% fewer instructions.
+
 - **CI keeps the fixed-point compiler as a seed artifact (#402, Jason
   Waldrip).** When the fixed-point gate builds the compiler by itself, the
   shard that built it uploads the binary per host (`iyi-seed-<host>`, 30
@@ -1348,14 +1363,15 @@
   built once per lowering, `Operand` and `XMem` are structs, and
   `merge_if_vars` reads its variable tables by position.
 
-- **A large program takes the self-hosted compiler half the memory with
-  `--release`.** The typed program and the syntax trees are dropped before the
-  optimizer, not after it; an IR instruction is 112 bytes, from 144, and a
-  source location 16, from 48; and from 768 MB of live data on the collector
-  runs often enough to keep the heap near 5 GiB. The compiler's own source
-  peaks at 4.8 GB, from 11.8, with `--release` and at 3.5 GB, from 5.0,
-  without (Linux x86_64). Such a compile spends more time collecting: 33% and
-  10% more CPU time in those two builds. What the compiler writes is the same.
+- **The self-hosted compiler takes a third less memory for a mid-size or
+  large program, and less time.** The typed program and the syntax trees are
+  dropped before the optimizer, not after it; an IR instruction is 112 bytes,
+  from 144, and a source location 16, from 48; and a compile whose heap is
+  2 GB or more when the optimizer starts collects often enough to stay near
+  5 GiB. On Linux x86_64 the compiler's own source peaks at 5.6 GB, from 9.0,
+  in 112 s of CPU time, from 131. Two iyi-web programs peak at 1.0 and 1.2 GB,
+  from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
+  in 11% and 13% fewer instructions. What the compiler writes is the same.
 
 - **A program the self-hosted compiler refuses is typed once or twice, not up
   to 64 times.** Every def that does not type is found in one pass; a second
@@ -2686,6 +2702,20 @@
 
 ### Fixed
 
+- **The self-hosted compiler computes the numbers of macro code as hosted
+  does.** `{{ 7 / 2 }}` is `3.5` (it was `3`), `{{ 1.5 + 2 }}` is `3.5`
+  (`2.0`), `{{ 1.5 > 1.2 }}` is true, `{{ 1 == 1_i64 }}` is false and an
+  unsigned 64-bit or a 128-bit literal keeps all of its digits: every
+  literal was read as an `Int64`. `**`, `//`, `<<`, `>>`, `<=>`, `~`,
+  `chr`, `kind`, `to_number` and `zero?` were refused by name. A result
+  that does not fit its kind and a division by zero are refused with
+  hosted's message.
+- **The self-hosted compiler keeps what a block returns out of a method
+  called in a loop's block.** Under a local declared with a type
+  (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
+  was typed as `find`'s last value alone: a value stored elsewhere in the
+  same block read as nil, and most such programs were refused with
+  "downcast Nil to (Int32 | Nil)".
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a

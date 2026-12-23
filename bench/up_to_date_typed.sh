@@ -180,10 +180,15 @@ def build():
 build()
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity baseline rebuilt')
-stamp = candidate.stat().st_mtime
-os.utime(candidate, (stamp + 5, stamp + 5))
+if sys.argv[3]:
+    # A PE image has no build ID to stand for its content, so the content is read and the file's time says nothing.
+    with open(candidate, 'ab') as image:
+        image.write(b'\0')
+else:
+    stamp = candidate.stat().st_mtime
+    os.utime(candidate, (stamp + 5, stamp + 5))
 if b' is up to date' in build():
-    raise SystemExit('FAIL: changed compiler metadata skipped')
+    raise SystemExit('FAIL: changed compiler skipped')
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity did not stabilize')
 print('PASS: compiler identity invalidated')

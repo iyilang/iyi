@@ -314,7 +314,7 @@ class BlockLayout
     graph
   end
 
-  def region_orders(graph : Array(Array(Int32)), hot : Array(Bool)) : Array(Array(Int32))
+  def region_orders(graph : Array(Array(Int32)), hot : Array(Bool), early : Array(Bool)) : Array(Array(Int32))
     orders = [] of Array(Int32)
     seen = [] of Bool
     i = 0
@@ -350,10 +350,76 @@ class BlockLayout
           end
         end
       end
-      orders << post.reversed
+      orders << rotated_order(post.reversed, region - 1, early) # mutation R7-rotate: the header stays first
       region = region + 1
     end
     orders
+  end
+
+  # The loops a hot path leaves from a block other than their header: a search that returns what it found. Such a loop
+  # often runs once or twice, and the jump to a test put last costs more than the branch each iteration saves.
+  # An exit leaves every loop deeper than the region it reaches, so each loop keeps the least depth its exits reach
+  # and hands it to its parent; children come before their parents in @headers.
+  def early_exits(hot : Array(Bool), unlikely : Array(Int32)) : Array(Bool)
+    body = @depths[0, @depths.size]
+    whole = @depths[0, @depths.size]
+    @cfg.rpo.each do |b|
+      loop_id = @inner[b]
+      next if loop_id < 0 || !hot[b]
+      @cfg.succs(b).each do |s|
+        next if !hot[s] || unlikely[b] == s
+        region = common_region(loop_id, @inner[s])
+        reached = region < 0 ? 0 : @depths[region]
+        whole[loop_id] = reached if reached < whole[loop_id]
+        body[loop_id] = reached if b != @headers[loop_id] && reached < body[loop_id]
+      end
+    end
+    early = [] of Bool
+    i = 0
+    while i < @headers.size
+      early << (body[i] < @depths[i])
+      least = body[i] < whole[i] ? body[i] : whole[i]
+      outer = @parents[i]
+      if outer >= 0
+        whole[outer] = least if least < whole[outer]
+        body[outer] = least if least < body[outer]
+      end
+      i = i + 1
+    end
+    early
+  end
+
+  # A loop whose header ends in a two-way branch with exactly one successor inside
+  # the loop has its region emitted with the header last: the latch falls into the
+  # test, and the test's edge back to the body is the one branch taken per iteration.
+  def loop_test?(loop_id : Int32) : Bool
+    header = @headers[loop_id]
+    term = @cfg.block(header).terminator
+    return false unless term.op == Op::CondBr && term.targets[0] != term.targets[1]
+    succs = @cfg.succs(header)
+    inside = 0
+    i = 0
+    while i < succs.size
+      inside = inside + 1 if loop_contains?(loop_id, succs[i])
+      i = i + 1
+    end
+    inside == 1
+  end
+
+  def loop_contains?(loop_id : Int32, block : Int32) : Bool
+    inner = @inner[block]
+    return false if inner < 0 || @depths[inner] < @depths[loop_id]
+    lift_loop(inner, @depths[inner] - @depths[loop_id]) == loop_id
+  end
+
+  # A loop region starts at its header, so the header is its first node in the
+  # depth-first order. The root region (loop_id -1) keeps its order.
+  def rotated_order(order : Array(Int32), loop_id : Int32, early : Array(Bool)) : Array(Int32)
+    return order if loop_id < 0 || order.size < 2 || early[loop_id] || !loop_test?(loop_id)
+    raise "BUG: loop region does not start at its header" unless order[0] == @headers[loop_id]
+    rotated = order[1, order.size - 1]
+    rotated << order[0]
+    rotated
   end
 
   def run : Bool
@@ -367,7 +433,7 @@ class BlockLayout
     end
     hot = hot_blocks(cold, unlikely)
     graph = region_edges(hot, unlikely)
-    orders = region_orders(graph, hot)
+    orders = region_orders(graph, hot, early_exits(hot, unlikely))
     ordered = [] of Block
     regions = [0] of Int32
     positions = [0] of Int32

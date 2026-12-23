@@ -19,6 +19,7 @@ calls run-equal-libc
 constexpr run-equal
 constexpr_mul run-equal
 control run-equal
+escape_reentry run-equal-libc
 fold_branches run-equal
 fold_deferred run-equal
 fold_division run-equal

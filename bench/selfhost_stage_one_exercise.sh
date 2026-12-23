@@ -1182,7 +1182,11 @@ if [ "$STAGE1_FLOOR" = run ]; then
     case_run "the link needs no temporary directory and leaves no file" check_build_without_tmp
     case_run "the link leaves a file it did not make alone" check_build_beside_taken_name
     case_run "builds into one directory at once each write their own program" check_parallel_links
-    case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
+    if [ "$HOST_OS" = windows ]; then
+      host_limited "an output on Windows ends in .exe, so none has the name of the link's file"
+    else
+      case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
+    fi
     case_run "accepted options and empty prelude" check_accepted_options
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
@@ -1440,13 +1444,15 @@ if [ "$STAGE1_FLOOR" = run ]; then
   else
     status=1
   fi
-  mutations_run=$((mutations_run + 1))
-  if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
-    '  renamed = true' '  renamed = false' \
-    -- check_named_as_link_regresses; then
-    mutations_caught=$((mutations_caught + 1))
-  else
-    status=1
+  if [ "$HOST_OS" != windows ]; then
+    mutations_run=$((mutations_run + 1))
+    if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
+      '  renamed = true' '  renamed = false' \
+      -- check_named_as_link_regresses; then
+      mutations_caught=$((mutations_caught + 1))
+    else
+      status=1
+    fi
   fi
   mutations_run=$((mutations_run + 1))
   if prove_mutation "build returns without compiling" "$REPO/src/compiler/command/execute.iyi" \

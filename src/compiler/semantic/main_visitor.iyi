@@ -29,11 +29,11 @@ import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{RegexOptions, Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
-import compiler/semantic/closured_hints::{ClosuredHints, ClosuredMeta}
+import compiler/semantic/closured_hints::{ClosuredHints, ClosuredMeta, PointerRead}
 import compiler/semantic/late_instances::{LateInstances}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/type_nodes::{visit_offset_of, visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
+import compiler/semantic/type_nodes::{visit_offset_of, visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_enum_def, visit_uninitialized_var}
 import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, set_pointer_of_type}
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
@@ -982,6 +982,7 @@ pub class MainVisitor < TypeNodeHost
   # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
   property leaf_calls : Array(Call) = [] of Call
   property in_type_args : Int32 = 0
+  @inside_is_a : Bool = false
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
   # type, and never reports that: an untyped node there is no error.
@@ -2822,7 +2823,9 @@ pub class MainVisitor < TypeNodeHost
     @in_type_args = @in_type_args + 1
     saved_ntf = @needs_type_filters
     @needs_type_filters = 0
+    @inside_is_a = true
     node.const.accept(self)
+    @inside_is_a = false
     @needs_type_filters = saved_ntf
     @in_type_args = @in_type_args - 1
     set_type(node, @program.bool_type)
@@ -2933,7 +2936,10 @@ pub class MainVisitor < TypeNodeHost
       node.target = block
       @block_next_states << @vars.dup
       if ctx = @jump_block_context
-        merge_block_exit(ctx, @vars, block)
+        writer_untyped = if owner = @block_owners[block]?
+                           owner.untyped_locals
+                         end
+        merge_block_exit(ctx, @vars, block, writer_untyped || Hash(String, String).new)
       end
     elsif (proc_def = @jump_proc) && proc_def.captured_block
       node.target = proc_def
@@ -3434,6 +3440,10 @@ pub class MainVisitor < TypeNodeHost
       if reason == narrowed_out_reason(node.name)
         @node_types.delete(node)
         @untyped_reasons[node] = reason
+        # Hosted filters by a variable of no type like any other: `(a = nil) && a` is false for a nil *a*.
+        if needs_type_filters?
+          @type_filters = TypeFilters.truthy(node.name)
+        end
         return false
       end
       if reason == LEAF_CALL_REASON
@@ -4580,6 +4590,9 @@ pub class MainVisitor < TypeNodeHost
       unions[name] = @program.type_merge(previous, type)
     else
       unions[name] = type
+    end
+    unless ClosuredHints.active.pointers.empty?
+      ClosuredHints.active.pointer_write(pointer_group(name), unions[name], @program)
     end
     nil
   end
@@ -6410,7 +6423,9 @@ pub class MainVisitor < TypeNodeHost
     c.is_a?(BoolLiteral) && c.as(BoolLiteral).value
   end
 
-  def merge_while_vars(endless : Bool, before_cond_vars : Hash(String, Type), after_cond_vars : Hash(String, Type), body_vars : Hash(String, Type), break_vars_list : Array(Hash(String, Type))) : Nil
+  # *before_untyped* names the variables that were there before the loop with no type (narrowed out by the branch the loop is
+  # in): hosted keeps their untyped MetaVar, so one the loop assigns has the assigned type after it, not that or Nil.
+  def merge_while_vars(endless : Bool, before_cond_vars : Hash(String, Type), after_cond_vars : Hash(String, Type), body_vars : Hash(String, Type), break_vars_list : Array(Hash(String, Type)), before_untyped : Hash(String, String)) : Nil
     after_while = Hash(String, Type).new
     if endless
       if !break_vars_list.empty?
@@ -6429,7 +6444,7 @@ pub class MainVisitor < TypeNodeHost
             end
           end
           if mt = merged
-            unless all_have || before_cond_vars.has_key?(name)
+            unless all_have || before_cond_vars.has_key?(name) || before_untyped.has_key?(name)
               mt = @program.type_merge(mt, @program.nil_type)
               merge_nil_if_read(name)
             end
@@ -6441,7 +6456,7 @@ pub class MainVisitor < TypeNodeHost
         # loop's body leaves it (`merge_while_vars` binds the variable after the loop to its type at the end of the
         # body); a variable first written inside the loop can be read before it was, so it is nilable.
         body_vars.each do |name, body_type|
-          if before_cond_vars.has_key?(name)
+          if before_cond_vars.has_key?(name) || before_untyped.has_key?(name)
             after_while[name] = body_type
           else
             after_while[name] = @program.type_merge(body_type, @program.nil_type)
@@ -6474,6 +6489,8 @@ pub class MainVisitor < TypeNodeHost
         bv.each do |name, bt|
           if existing = after_while[name]?
             after_while[name] = @program.type_merge(existing, bt) unless existing == bt
+          elsif before_untyped.has_key?(name)
+            after_while[name] = bt
           else
             after_while[name] = @program.type_merge(bt, @program.nil_type)
             merge_nil_if_read(name)
@@ -6609,6 +6626,15 @@ pub class MainVisitor < TypeNodeHost
           next_vars[name] = start_t
         end
       end
+      # A variable there before the loop with no type (narrowed out) and assigned in the body has the assigned type at the
+      # loop's head on the next turn: hosted binds the variable before the condition to the one after the body.
+      before_cond_untyped.each_key do |name|
+        next if pass_start_vars.has_key?(name)
+        if end_t = body_vars[name]?
+          next_vars[name] = end_t
+          changed = true
+        end
+      end
       # Next carries its own flow back to the loop head (hosted bind_vars).
       next_states.each do |state|
         state.each do |name, next_t|
@@ -6672,7 +6698,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     endless_while = endless_while_cond?(node.cond)
-    merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list)
+    merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list, before_cond_untyped)
 
     if break_vars_list.empty?
       if endless_while
@@ -7389,6 +7415,16 @@ pub class MainVisitor < TypeNodeHost
         if new_v = @vars[k]?
           note_settle_entry(ctx, k)
           ctx[k] = @program.type_merge(ctx[k], new_v)
+        end
+      end
+      # A variable of the writer with no type (its branch narrowed it out) gets the type the block gives it.
+      if (owner = @block_owners[blk]?) && (writer_untyped = owner.untyped_locals)
+        writer_untyped.each do |k, reason|
+          next if ctx.has_key?(k) || reason != narrowed_out_reason(k) || blk.args.any? { |arg| arg.name == k }
+          if new_v = @vars[k]?
+            note_settle_entry(ctx, k)
+            ctx[k] = new_v
+          end
         end
       end
     end
@@ -9403,6 +9439,8 @@ pub class MainVisitor < TypeNodeHost
     flow.delta.each do |name, written|
       if now = @vars[name]?
         @vars[name] = @program.type_merge(now, written) if now != written
+      elsif @untyped_locals[name]? == narrowed_out_reason(name)
+        @vars[name] = written
       end
     end
     flow.writes.each do |name, written|
@@ -9446,7 +9484,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run.
-  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type), outer_block : Block?, outer_context : Hash(String, Type)?, reads : Array(Tuple(ClosuredMeta, Int32))) : BlockFlow
+  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type), outer_block : Block?, outer_context : Hash(String, Type)?, reads : Array(Tuple(ClosuredMeta, Int32)), untyped : Hash(String, String)) : BlockFlow
     walk = BlockNames.new(self)
     blk.body.accept(walk)
     entry = Hash(String, Type).new
@@ -9459,6 +9497,8 @@ pub class MainVisitor < TypeNodeHost
     ctx.each do |name, left|
       if before = caller_vars[name]?
         delta[name] = left if before != left
+      elsif untyped[name]? == narrowed_out_reason(name)
+        delta[name] = left
       end
     end
     scan = BlockWrites.new(self)
@@ -9518,7 +9558,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Only captured names leave a yielded block; its arguments own their slots.
-  def merge_block_exit(flow : Hash(String, Type), state : Hash(String, Type), blk : Block) : Nil
+  # *untyped* are the caller's variables with no type: one its branch narrowed out has the type the block leaves it.
+  def merge_block_exit(flow : Hash(String, Type), state : Hash(String, Type), blk : Block, untyped : Hash(String, String)) : Nil
     flow.each do |name, before|
       shadowed = false
       blk.args.each { |arg| shadowed = true if arg.name == name }
@@ -9528,6 +9569,13 @@ pub class MainVisitor < TypeNodeHost
           note_settle_entry(flow, name)
           flow[name] = @program.type_merge(before, left)
         end
+      end
+    end
+    untyped.each do |name, reason|
+      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.args.any? { |arg| arg.name == name }
+      if left = state[name]?
+        note_settle_entry(flow, name)
+        flow[name] = left
       end
     end
     nil
@@ -11107,10 +11155,10 @@ pub class MainVisitor < TypeNodeHost
       if blk = block
         # Break changes the after-call flow, never a later yield's entry.
         if exit_owner = @block_owners[blk]?
-          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk) }
+          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk, old_untyped_locals) }
         end
         if cache_key && !target_def.uses_block_arg?
-          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark))
+          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
         end
       end
       scan = BlockWrites.new(self)
@@ -11128,6 +11176,8 @@ pub class MainVisitor < TypeNodeHost
             old_vars[k] = @program.type_merge(old_v, new_v)
           end
           handler_block_write(old_handler_vars, old_handler_writes, k, written, old_v, old_handler_inside_ensure, all)
+        elsif old_untyped_locals[k]? == narrowed_out_reason(k)
+          old_vars[k] = new_v
         end
       end
     end
@@ -14843,13 +14893,51 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    unless exp.is_a?(Var) || exp.is_a?(ReadInstanceVar)
+    return pointerof_local(node, exp) if exp.is_a?(Var)
+    unless exp.is_a?(ReadInstanceVar)
       # Hosted visit(PointerOf) (main_visitor.cr 3133-3146): an expression that is no variable, constant or lib variable is
       # visited, then refused. A `pointerof(obj.@x)` is the one valid form left, which is not ported.
       exp.accept(self)
       return refuse(exp, "can't take address of #{exp.to_s} because it's a #{node_class_name(exp)}. `pointerof` expects a variable or constant.")
     end
-    visit_pointer_of(self, node)
+    refuse(node, "pointerof of #{exp.to_s} is not ported yet: only a local variable is")
+  end
+
+  # `pointerof(x)` of a local: hosted types it by the variable's MetaVar (main_visitor.cr pointerof_var), every value the
+  # variable is ever assigned, which is the type of its slot, not the type a condition left the read here.
+  def pointerof_local(node : PointerOf, var : Var) : Bool
+    var.accept(self)
+    held = child_type(var)
+    return refuse(node, "pointerof operand has no type") if held.nil?
+    unions = @var_unions
+    if owner = @var_owners[var.name]?
+      unions = owner.unions
+    end
+    if known = unions[var.name]?
+      held = @program.type_merge(known, held)
+    end
+    if definition = @current_def
+      definition.args.each do |arg|
+        next unless arg.name == var.name
+        if passed = type_of?(arg)
+          held = @program.type_merge(passed, held)
+        end
+      end
+    end
+    key = ClosuredHints.key(var, var.name)
+    if key
+      held = ClosuredHints.active.pointer_type(key, pointer_group(var.name), held, @program)
+    end
+    ClosuredHints.note_pointer(node, PointerRead.new(key, var.name, unions, held))
+    set_type(var, held)
+    set_pointer_of_type(self, node, held)
+    false
+  end
+
+  # The local *name* of the def being typed, as ClosuredHints#pointer_type and #pointer_write name it.
+  def pointer_group(name : String) : String
+    typed = @current_def
+    "pointerof:#{typed ? typed.object_id : 0_u64}:#{name}"
   end
 
   # `pointerof(@x)` and `pointerof(@@x)`: a pointer to the variable's type, as the
@@ -15119,6 +15207,11 @@ pub class MainVisitor < TypeNodeHost
     result = visit_nilable_cast(self, node)
     @needs_type_filters = saved
     result
+  end
+
+  # Whether the node being visited is the type of an `is_a?`.
+  def inside_is_a? : Bool
+    @inside_is_a
   end
 
   # Whether the node being visited is inside a type argument.
@@ -15936,7 +16029,7 @@ class ClosuredHintScan < Visitor
     if node.is_a?(Var)
       name = node.as(Var).name
       if key = ClosuredHints.key(node, name)
-        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key)) || @hints.assigns.has_key?(key)
+        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key)) || @hints.assigns.has_key?(key) || @hints.pointers.has_key?(key)
       end
     end
     true

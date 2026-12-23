@@ -1761,7 +1761,7 @@ prove_mutation 'M20: preserve every block during layout' src/compiler/ir/opt/lay
   -- mutation_check M20 layout unreachable_phi || fail 'M20 was not caught'
 mutation_result M20
 prove_mutation 'R7a: a loop test stays first in its region' src/compiler/ir/opt/layout.iyi \
-  '      orders << rotated_order(post.reversed, region - 1) # mutation R7-rotate: the header stays first' \
+  '      orders << rotated_order(post.reversed, region - 1, early) # mutation R7-rotate: the header stays first' \
   '      orders << post.reversed # mutation R7-rotate: the header stays first' \
   -- mutation_check R7a layout rotate_while || fail 'R7a was not caught'
 mutation_result R7a
@@ -1775,6 +1775,21 @@ prove_mutation 'R7c: an unconditional header is not rotated' src/compiler/ir/opt
   '    return false unless (term.op == Op::CondBr && term.targets[0] != term.targets[1]) || term.op == Op::Br # mutation R7-condbr: an unconditional header is rotated' \
   -- mutation_check R7c layout uncond_header || fail 'R7c was not caught'
 mutation_result R7c
+prove_mutation 'R7d: a search that returns from its body is rotated' src/compiler/ir/opt/layout.iyi \
+  ' || early[loop_id] || ' \
+  ' || ' \
+  -- mutation_check R7d layout early_exit || fail 'R7d was not caught'
+mutation_result R7d
+prove_mutation 'R7e: an exit through two loops is forgotten by the outer one' src/compiler/ir/opt/layout.iyi \
+  '        body[outer] = least if least < body[outer]' \
+  '        body[outer] = body[outer]' \
+  -- mutation_check R7e layout early_exit || fail 'R7e was not caught'
+mutation_result R7e
+prove_mutation 'R7f: the exit of a loop test counts as an early one' src/compiler/ir/opt/layout.iyi \
+  'if b != @headers[loop_id] && reached < body[loop_id]' \
+  'if reached < body[loop_id]' \
+  -- mutation_check R7f layout rotate_while || fail 'R7f was not caught'
+mutation_result R7f
 prove_mutation 'S6P1: forward five-arm dispatch limit' src/compiler/ir/opt/inline.iyi \
   '    return true if suffix > 4 # mutation S6P1: a five-arm chain exceeds the limit' \
   '    return true if suffix > 5 # mutation S6P1: a five-arm chain exceeds the limit' \

@@ -587,7 +587,7 @@ fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
 if ./bin/iyi build -o "$(native_path "$WORK/ifconv-compiler$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/ifconv-build.log" 2>&1 &&
-   "$WORK/ifconv-compiler$EXE" "$(native_path "$FIXTURES/ifconv/overflow.iyi")" -o "$(native_path "$WORK/ifconv-overflow$EXE")" --prelude --release >>"$WORK/ifconv-build.log" 2>&1; then
+   "$WORK/ifconv-compiler$EXE" "$(native_path "$FIXTURES/ifconv/overflow.iyi")" -o "$(native_path "$WORK/ifconv-overflow$EXE")" --pipeline typed --prelude --release --target "$NATIVE_TARGET" >>"$WORK/ifconv-build.log" 2>&1; then
   if ! "$WORK/ifconv-overflow$EXE" >"$WORK/ifconv-output" 2>"$WORK/ifconv-error" ||
      [ "$(tr -d '\r' <"$WORK/ifconv-output")" != "$(printf '9223372036854775807\n-9223372036854775808')" ]; then
     fail 'ifconv: untaken overflow changed the result'

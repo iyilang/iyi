@@ -90,6 +90,8 @@ pub def block_successors(fn : MFunction, b : Int32) : Array(Int32)
   acc = [] of Int32
   block = fn.blocks[b]
   block.insts.each do |inst|
+    # A branch names a block, a jump through a table the table: no other instruction is asked for its role.
+    next if inst.target < 0 && inst.table < 0
     if block_branch?(fn.isa, inst)
       acc << inst.target
     end

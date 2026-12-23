@@ -127,6 +127,7 @@ def branch_targets(fn : MFunction) : Array(Bool)
   named = bool_row(fn.blocks.size)
   fn.blocks.each do |block|
     block.insts.each do |inst|
+      next if inst.target < 0 && inst.table < 0
       if block_branch?(fn.isa, inst) && inst.target >= 0 && inst.target < named.size
         named[inst.target] = true
       end

@@ -32,6 +32,11 @@ case "$(uname -s)" in
     make_args="-o .build/crystal iyi iyi-daemon"
     ;;
 esac
+# On Windows `iyi.exe` cannot start without the DLLs the build copied beside it (LLVM-C.dll, gc.dll, ...): they are part of
+# the artifact, stamped one by one.
+if [ "$exe" = .exe ] && [ -z "${SELFHOST_HOSTED_FILES:-}" ] && [ "${1:-}" = stamp ]; then
+  for d in .build/*.dll; do [ -f "$d" ] && binaries="$binaries $d"; done
+fi
 # SELFHOST_HOSTED_FILES names other files than the host's own (to try the checks on a build that has no daemon).
 binaries="${SELFHOST_HOSTED_FILES:-$binaries}"
 stamp=.build/selfhost-hosted.stamp
@@ -48,7 +53,7 @@ sum_of() {
 
 release_check() {
   for b in $binaries; do
-    case "$b" in *crystal*) continue ;; esac
+    case "$b" in *crystal* | *.dll) continue ;; esac
     if "$b" --version 2>&1 | grep -q "not built in release mode"; then
       echo "selfhost_hosted: $b is not an optimised build" >&2
       return 1
@@ -75,11 +80,18 @@ case "${1:-}" in
       echo "  checkout: $want" >&2
       exit 1
     }
+    listed=$(sed -n 's/^sha256 [0-9a-f]* //p' "$stamp")
+    [ -n "$listed" ] || { echo "selfhost_hosted: the stamp lists no file" >&2; exit 1; }
     for b in $binaries; do
+      case " $listed " in *" $b "*) ;; *) echo "selfhost_hosted: the stamp does not list $b" >&2; exit 1 ;; esac
+    done
+    for b in $listed; do
+      [ -f "$b" ] || { echo "selfhost_hosted: $b is in the stamp and not in the artifact" >&2; exit 1; }
       chmod +x "$b"
       got="sha256 $(sum_of "$b") $b"
       grep -qxF "$got" "$stamp" || { echo "selfhost_hosted: $b is not the file the build job stamped" >&2; exit 1; }
     done
+    binaries="$listed"
     release_check
     touch $binaries
     # shellcheck disable=SC2086

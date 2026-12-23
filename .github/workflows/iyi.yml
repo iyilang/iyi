@@ -6661,6 +6661,7 @@ jobs:
           path: |
             .build/iyi.exe
             .build/crystal.exe
+            .build/*.dll
             .build/selfhost-hosted.stamp
           if-no-files-found: error
           retention-days: 1

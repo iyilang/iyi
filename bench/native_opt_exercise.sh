@@ -322,6 +322,8 @@ fixture_check simplify review_fold_xor_overlap changed
 # variable operand is left to the selector.
 fixture_check simplify fold_overflow_const changed
 fixture_check simplify fold_overflow_var_keep keep
+fixture_check simplify overflow_neutral changed
+fixture_check simplify overflow_neutral_keep keep
 # An address of the base plus a first index of zero is the base: the integer arithmetic around a pointer reads back through one.
 # A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
 fixture_check simplify narrow_range changed
@@ -1458,6 +1460,18 @@ prove_mutation 'RG8: a compare that failed says what one that held does' src/com
   '  order = 3_i64 - order if sense                                                                # range-sense' \
   -- mutation_check RG8 ifconv range || fail 'RG8 was not caught'
 mutation_result RG8
+
+prove_mutation 'NO1: nothing less x is x' src/compiler/ir/opt/simplify.iyi \
+  'kept = inst.args[1] if a == neutral && op != Op::Sub' \
+  'kept = inst.args[1] if a == neutral' \
+  -- mutation_check NO1 simplify overflow_neutral_keep || fail 'NO1 was not caught'
+mutation_result NO1
+
+prove_mutation 'NO2: a product with nothing is the other factor' src/compiler/ir/opt/simplify.iyi \
+  'neutral = op == Op::Mul ? 1_i64 : 0_i64' \
+  'neutral = 0_i64' \
+  -- mutation_check NO2 simplify overflow_neutral || fail 'NO2 was not caught'
+mutation_result NO2
 
 prove_mutation 'ID1: a copy whose ranges meet is made by the call' src/compiler/ir/opt/idiom.iyi \
   '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \

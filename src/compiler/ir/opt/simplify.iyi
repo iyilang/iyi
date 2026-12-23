@@ -356,24 +356,34 @@ class Simplifier
     end
   end
 
-  # An overflow intrinsic of two constants is two constants: its result and whether it overflowed.
+  # An overflow intrinsic of two constants is two constants: its result and whether it overflowed. A sum or a difference with zero
+  # and a product with one are the other operand, and overflow for none.
   def fold_constant_overflow(inst : Inst, id : IntrinsicId) : Bool
     return false unless inst.args.size == 2 && inst.args[0].type.int? && inst.args[0].type == inst.args[1].type
     a = int_value(inst.args[0])
     b = int_value(inst.args[1])
-    return false if a.nil? || b.nil?
-    folded = fold_overflow(id, inst.args[0].type.bits, a.as(Int64), b.as(Int64))
-    return false if folded.nil?
+    kept = nil.as(Value?)
+    pair = {0_i64, false}
+    if a.nil? || b.nil?
+      op = overflow_op(id)
+      neutral = op == Op::Mul ? 1_i64 : 0_i64
+      kept = inst.args[0] if b == neutral # neutral-overflow
+      kept = inst.args[1] if a == neutral && op != Op::Sub
+      return false if kept.nil?
+    else
+      folded = fold_overflow(id, inst.args[0].type.bits, a.as(Int64), b.as(Int64))
+      return false if folded.nil?
+      pair = folded.as({Int64, Bool})
+    end
     uses = [] of Use
     @du.uses(inst).each { |use| uses << use }
     uses.each do |use|
       return false unless use.user.op == Op::ExtractValue && use.index == 0 && (use.user.aux_int == 0_i64 || use.user.aux_int == 1_i64)
     end
-    pair = folded.as({Int64, Bool})
     uses.each do |use|
       extract = use.user
       if extract.aux_int == 0_i64
-        replace(extract, @builder.const_int(inst.args[0].type, canonical(inst.args[0].type.bits, pair[0])))
+        replace(extract, kept || @builder.const_int(inst.args[0].type, canonical(inst.args[0].type.bits, pair[0])))
       else
         replace(extract, @builder.const_int(extract.type, pair[1] ? 1_i64 : 0_i64))
       end

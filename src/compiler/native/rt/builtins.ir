@@ -8,15 +8,52 @@ target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:
 ; native program by the driver. Division by zero gives 0 for both the quotient and the remainder; the hosted
 ; compiler's LLVM leaves that case undefined, and the native runtime does not trap.
 
-; memcpy: 8 bytes at a time, then the tail a byte at a time. The regions must not overlap.
+; memcpy: under 8 bytes a byte at a time; from 8 bytes up 32 bytes a step while they last, then 8 a step, and the last
+; 8 bytes of the range, read before the first store, written over whatever the steps left. The regions must not overlap;
+; a copy forward from a higher address (memmove's forward case) reads every byte before it is overwritten too.
 define void @__iyi_native_memcpy(ptr %dst, ptr %src, i64 %n) {
 entry:
-  %words = and i64 %n, -8
-  br label %wh
+  %small = icmp ult i64 %n, 8
+  br i1 %small, label %bh, label %big
+big:
+  %last = sub i64 %n, 8
+  %tsp = getelementptr i8, ptr %src, i64 %last
+  %tail = load i64, ptr %tsp, align 1
+  %wide = icmp uge i64 %n, 32
+  br i1 %wide, label %qpre, label %wh
+qpre:
+  %lim = sub i64 %n, 32
+  br label %qh
+qh:
+  %qi = phi i64 [ 0, label %qpre ], [ %qi2, label %qbody ]
+  %qmore = icmp ule i64 %qi, %lim
+  br i1 %qmore, label %qbody, label %wh
+qbody:
+  %q0s = getelementptr i8, ptr %src, i64 %qi
+  %q0d = getelementptr i8, ptr %dst, i64 %qi
+  %q0 = load i64, ptr %q0s, align 1
+  %qi1 = add i64 %qi, 8
+  %q1s = getelementptr i8, ptr %src, i64 %qi1
+  %q1 = load i64, ptr %q1s, align 1
+  %qi2x = add i64 %qi, 16
+  %q2s = getelementptr i8, ptr %src, i64 %qi2x
+  %q2 = load i64, ptr %q2s, align 1
+  %qi3 = add i64 %qi, 24
+  %q3s = getelementptr i8, ptr %src, i64 %qi3
+  %q3 = load i64, ptr %q3s, align 1
+  store i64 %q0, ptr %q0d, align 1
+  %q1d = getelementptr i8, ptr %dst, i64 %qi1
+  store i64 %q1, ptr %q1d, align 1
+  %q2d = getelementptr i8, ptr %dst, i64 %qi2x
+  store i64 %q2, ptr %q2d, align 1
+  %q3d = getelementptr i8, ptr %dst, i64 %qi3
+  store i64 %q3, ptr %q3d, align 1
+  %qi2 = add i64 %qi, 32
+  br label %qh
 wh:
-  %wi = phi i64 [ 0, label %entry ], [ %wi2, label %wbody ]
-  %wmore = icmp ult i64 %wi, %words
-  br i1 %wmore, label %wbody, label %bh
+  %wi = phi i64 [ 0, label %big ], [ %qi, label %qh ], [ %wi2, label %wbody ]
+  %wmore = icmp ule i64 %wi, %last
+  br i1 %wmore, label %wbody, label %wdone
 wbody:
   %wsp = getelementptr i8, ptr %src, i64 %wi
   %wdp = getelementptr i8, ptr %dst, i64 %wi
@@ -24,8 +61,12 @@ wbody:
   store i64 %wv, ptr %wdp, align 1
   %wi2 = add i64 %wi, 8
   br label %wh
+wdone:
+  %tdp = getelementptr i8, ptr %dst, i64 %last
+  store i64 %tail, ptr %tdp, align 1
+  ret void
 bh:
-  %bi = phi i64 [ %wi, label %wh ], [ %bi2, label %bbody ]
+  %bi = phi i64 [ 0, label %entry ], [ %bi2, label %bbody ]
   %bmore = icmp ult i64 %bi, %n
   br i1 %bmore, label %bbody, label %bdone
 bbody:
@@ -71,20 +112,64 @@ kdone:
   ret void
 }
 
-; memset: the low byte of the value, stored n times.
+; memset: the low byte of the value. Under 8 bytes a byte at a time; from 8 bytes up 32 bytes a step while they last, then
+; 8 a step, and the last 8 bytes of the range written over what the steps left.
 define void @__iyi_native_memset(ptr %dst, i64 %value, i64 %n) {
 entry:
-  %byte = trunc i64 %value to i8
-  br label %sh
+  %small = icmp ult i64 %n, 8
+  br i1 %small, label %sh, label %big
+big:
+  %low = and i64 %value, 255
+  %pattern = mul i64 %low, 72340172838076673
+  %last = sub i64 %n, 8
+  %wide = icmp uge i64 %n, 32
+  br i1 %wide, label %qpre, label %wh
+qpre:
+  %lim = sub i64 %n, 32
+  br label %qh
+qh:
+  %qi = phi i64 [ 0, label %qpre ], [ %qi2, label %qbody ]
+  %qmore = icmp ule i64 %qi, %lim
+  br i1 %qmore, label %qbody, label %wh
+qbody:
+  %q0d = getelementptr i8, ptr %dst, i64 %qi
+  store i64 %pattern, ptr %q0d, align 1
+  %qi1 = add i64 %qi, 8
+  %q1d = getelementptr i8, ptr %dst, i64 %qi1
+  store i64 %pattern, ptr %q1d, align 1
+  %qi2x = add i64 %qi, 16
+  %q2d = getelementptr i8, ptr %dst, i64 %qi2x
+  store i64 %pattern, ptr %q2d, align 1
+  %qi3 = add i64 %qi, 24
+  %q3d = getelementptr i8, ptr %dst, i64 %qi3
+  store i64 %pattern, ptr %q3d, align 1
+  %qi2 = add i64 %qi, 32
+  br label %qh
+wh:
+  %wi = phi i64 [ 0, label %big ], [ %qi, label %qh ], [ %wi2, label %wbody ]
+  %wmore = icmp ule i64 %wi, %last
+  br i1 %wmore, label %wbody, label %wdone
+wbody:
+  %wdp = getelementptr i8, ptr %dst, i64 %wi
+  store i64 %pattern, ptr %wdp, align 1
+  %wi2 = add i64 %wi, 8
+  br label %wh
+wdone:
+  %tdp = getelementptr i8, ptr %dst, i64 %last
+  store i64 %pattern, ptr %tdp, align 1
+  ret void
 sh:
-  %si = phi i64 [ 0, label %entry ], [ %si2, label %sbody ]
+  %byte = trunc i64 %value to i8
+  br label %sl
+sl:
+  %si = phi i64 [ 0, label %sh ], [ %si2, label %sbody ]
   %smore = icmp ult i64 %si, %n
   br i1 %smore, label %sbody, label %sdone
 sbody:
   %sp = getelementptr i8, ptr %dst, i64 %si
   store i8 %byte, ptr %sp, align 1
   %si2 = add i64 %si, 1
-  br label %sh
+  br label %sl
 sdone:
   ret void
 }

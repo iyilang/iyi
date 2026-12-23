@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross narrow_store zero_load narrow_conv idiom_loops"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -170,7 +170,7 @@ mutation 'peephole: a result move is folded into its producer while the producer
 X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
   '  scan.insert_call_saves
 ' '  nil
-' release caller_save gc_loop
+' release caller_save gc_loop cold_cross
 X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release caller_save isel_edges
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
@@ -212,6 +212,34 @@ mutation 'isel: a 32-bit rotate is done in 64 bits' "$ISEL" \
   '    m.size = t.bits == 32 ? 32 : 64' \
   '    m.size = 64' release rotates
 # rotate-end
+
+# narrow-begin
+# A store of a cut value writes its low bytes only when the cut value has no other reader; a load widened without sign is a
+# zero-extending load only when nothing else reads the loaded value; a failed narrowing range check is a compare of the
+# value with its own cut and extended form, and a range check one past the edge lets one value through.
+mutation 'isel: a cut value with a second reader is still left out, so the reader sees a register nobody wrote' "$ISEL" \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc && single_local_use?(value, block)' \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc' release narrow_store
+mutation 'isel: a loaded value with a second reader is loaded without sign' "$ISEL" \
+  '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0 && single_local_use?(load, block)' \
+  '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0' release zero_load
+mutation 'simplify: a narrowing range check lets one value above the edge through' src/compiler/ir/opt/simplify.iyi \
+  'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
+  'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' default,release narrow_conv
+# narrow-end
+# idiom-begin
+# A loop that copies or fills one element at a time is a call of memmove or memset for a run of enough bytes (min_bytes): the
+# size of the call is the count of elements times their size, and a fill's byte is the one the word repeats.
+mutation 'idiom: the size of a copy of words is the count of them, in bytes' src/compiler/ir/opt/idiom.iyi \
+  '    bytes = size == 1_i64 ? count : @builder.mul(count, @builder.const_int(i64, size))' \
+  '    bytes = count' release idiom_loops
+mutation 'idiom: a fill writes the byte one higher' src/compiler/ir/opt/idiom.iyi \
+  '      byte = fill_value.nil? ? @builder.const_int(types.int8, fill) : fill_value.as(Value)' \
+  '      byte = fill_value.nil? ? @builder.const_int(types.int8, fill + 1_i64) : fill_value.as(Value)' release idiom_loops
+mutation 'idiom: a negative count is a huge one' src/compiler/ir/opt/idiom.iyi \
+  '    count = @builder.select(positive, wide, @builder.const_int(i64, 0_i64))' \
+  '    count = wide' release idiom_loops
+# idiom-end
 
 # imm-begin
 # A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the

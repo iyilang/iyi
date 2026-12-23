@@ -1343,6 +1343,26 @@ prove_mutation "thread-locals: the offset from the thread pointer is 8 bytes hig
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation' \
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 8_i64))) # tpoff-relocation' \
   check_tls_abi
+prove_mutation "thread-locals: a load folded into %fs is made through %gs" "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  check_tls_hosted
+prove_mutation "thread-locals: a store folded into %fs lands one word past the variable" "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-store' \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm + 8_i64)) # tpoff-store' \
+  check_tls_hosted
+prove_mutation "thread-locals: an offset another instruction reads too is folded away with the address" "$ISEL" \
+  '    return nil unless single_local_use?(first, block) && single_local_use?(second, block)' \
+  '    return nil unless single_local_use?(first, block)' \
+  check_tls_hosted
+prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
+  '    branch_if(cc_l, below.index)' \
+  '    branch_if(cc_g, below.index)' \
+  check_hazards
+prove_mutation "switch search: the lower half leaves out its highest key" "$ISEL" \
+  '    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 1)' \
+  '    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 2)' \
+  check_hazards
 prove_mutation "jump table: a value outside the table is not sent to the default" "$ISEL" \
   '    branch_if(cc_a, default_dest) # table-range-check' \
   '    branch_if(cc_a, default_dest) if false # table-range-check' \
@@ -1710,7 +1730,7 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 120 ] || fail "the mutation inventory is not 120"
+[ "$mutation_total" -eq 125 ] || fail "the mutation inventory is not 125"
 if [ "$runs" -eq 1 ]; then
   [ "$mutation_caught" -eq 120 ] || fail "not every mutation was caught"
 else

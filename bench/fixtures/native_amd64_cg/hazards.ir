@@ -228,6 +228,111 @@ entry:
   ret i64 %r5
 }
 
+; A switch of eleven sparse cases, which no table takes: a search through its keys. Each case adds a number of its own, and
+; a value between two keys, below the lowest and above the highest takes the default.
+define internal i64 @sparse(i64 %v) {
+entry:
+  switch i64 %v, label %other [ i64 -900, label %c0, i64 -7, label %c1, i64 0, label %c2, i64 3, label %c3, i64 40, label %c4, i64 41, label %c5, i64 500, label %c6, i64 9000, label %c7, i64 70000, label %c8, i64 5000000000, label %c9, i64 -5000000000, label %c10 ]
+c0:
+  ret i64 1001
+c1:
+  ret i64 1002
+c2:
+  ret i64 1003
+c3:
+  ret i64 1004
+c4:
+  ret i64 1005
+c5:
+  ret i64 1006
+c6:
+  ret i64 1007
+c7:
+  ret i64 1008
+c8:
+  ret i64 1009
+c9:
+  ret i64 1010
+c10:
+  ret i64 1011
+other:
+  %d = add i64 %v, 7
+  ret i64 %d
+}
+
+; Five cases on a byte that all go to one block with a phi, whose default is a sixth way in: the edges carry the copies.
+define internal i64 @bytes(i8 %c) {
+entry:
+  switch i8 %c, label %none [ i8 10, label %nl, i8 32, label %sp, i8 92, label %bs, i8 123, label %lb, i8 -5, label %neg ]
+nl:
+  br label %join
+sp:
+  br label %join
+bs:
+  br label %join
+lb:
+  br label %join
+neg:
+  br label %join
+none:
+  br label %join
+join:
+  %r = phi i64 [ 1, label %nl ], [ 2, label %sp ], [ 3, label %bs ], [ 4, label %lb ], [ 5, label %neg ], [ 6, label %none ]
+  ret i64 %r
+}
+
+; Sums the switches over a run of values.
+define internal i64 @sweep() {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ -5000000010, label %entry ], [ %next, label %loop ]
+  %acc = phi i64 [ 0, label %entry ], [ %acc2, label %loop ]
+  %s = call i64 (i64) @sparse(i64 %i)
+  %t = mul i64 %acc, 31
+  %acc2 = add i64 %t, %s
+  %big = icmp slt i64 %i, -4999999980
+  %step = select i1 %big, i64 1, i64 1250000003
+  %next = add i64 %i, %step
+  %more = icmp slt i64 %next, 5000000020
+  br i1 %more, label %loop, label %done
+done:
+  ret i64 %acc2
+}
+
+define internal i64 @sweep_small() {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ -1000, label %entry ], [ %next, label %loop ]
+  %acc = phi i64 [ 0, label %entry ], [ %acc2, label %loop ]
+  %s = call i64 (i64) @sparse(i64 %i)
+  %t = mul i64 %acc, 31
+  %acc2 = add i64 %t, %s
+  %next = add i64 %i, 1
+  %more = icmp slt i64 %next, 9100
+  br i1 %more, label %loop, label %done
+done:
+  ret i64 %acc2
+}
+
+define internal i64 @sweep_bytes() {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %loop ]
+  %acc = phi i64 [ 0, label %entry ], [ %acc2, label %loop ]
+  %c = trunc i64 %i to i8
+  %s = call i64 (i8) @bytes(i8 %c)
+  %t = mul i64 %acc, 7
+  %acc2 = add i64 %t, %s
+  %next = add i64 %i, 1
+  %more = icmp slt i64 %next, 256
+  br i1 %more, label %loop, label %done
+done:
+  ret i64 %acc2
+}
+
 define i32 @main() {
 entry:
   %a1 = call i64 (i64, i64, i64, i64) @sub_shift(i64 1000, i64 7, i64 -123456789, i64 45)
@@ -256,6 +361,12 @@ entry:
   %p12 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f1)
   %f2 = call i64 (i64) @ripdata(i64 -8)
   %p13 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f2)
+  %h1 = call i64 () @sweep()
+  %ph1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h1)
+  %h2 = call i64 () @sweep_small()
+  %ph2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h2)
+  %h3 = call i64 () @sweep_bytes()
+  %ph3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h3)
   %g1 = call i64 (i64, i64) @live_out(i64 6, i64 10)
   %p14 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g1)
   %g2 = call i64 (i64, i64) @live_out(i64 6, i64 -5)

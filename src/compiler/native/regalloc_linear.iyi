@@ -40,7 +40,7 @@ module compiler/native/regalloc_linear
 # No hash table decides anything.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
-import compiler/native/target::{new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
+import compiler/native/target::{isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
 
 # Where a register's first reservation starts: far past any position, so an unused vreg has no interval.
 def big_position : Int32
@@ -180,6 +180,18 @@ def slot_access(isa : Int32, load : Bool, reg : Int32, slot : Int32, fp : Bool) 
   m
 end
 
+# Whether an instruction names a scratch register as a physical operand: it may have been staged across instructions.
+def names_scratch?(fn : MFunction) : Bool
+  scratch = regs_of(fn).scratch_gprs
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.uses.each { |op| return true if op.kind == OperandKind::Physical && member?(scratch, op.reg) }
+      inst.defs.each { |op| return true if op.kind == OperandKind::Physical && member?(scratch, op.reg) }
+    end
+  end
+  false
+end
+
 # Keep enough scratch registers for the largest instruction. A physical operand naming any target scratch register
 # keeps the whole set, since it may have been staged across instructions.
 pub def spill_scratch_count(fn : MFunction) : Int32
@@ -279,6 +291,97 @@ pub def rewrite_spills(fn : MFunction) : Nil
   end
   drop_dead_spill_stores(fn)
   drop_overwritten_spill_stores(fn)
+  drop_redundant_spill_stores(fn)
+end
+
+# The physical register an operand is, once the homes are chosen: itself, or its value's home. -1 for a spilled value.
+def register_of(fn : MFunction, op : Operand) : Int32
+  return op.reg if op.kind == OperandKind::Physical
+  return fn.vreg_home[op.reg] if op.kind == OperandKind::Virtual && op.reg >= 0 && op.reg < fn.vreg_home.size
+  -1
+end
+
+# A store of a register to a spill slot is no store when the register was loaded from that slot, or stored to it, and
+# neither has changed since: a loop's back edge reloads the values the iteration left alone and stores them back. A
+# register is forgotten when anything writes it, a call or an asm statement clobbers it, and a slot when anything but
+# a spill store names it (a read-modify-write instruction on the slot). Only the allocator's own slots are tracked.
+pub def drop_redundant_spill_stores(fn : MFunction) : Nil
+  top = -1
+  fn.vreg_slot.each do |slot|
+    top = slot if slot > top
+  end
+  return nil if top < 0
+  spill = bool_row(top + 1)
+  fn.vreg_home.each_with_index do |home, v|
+    spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
+  end
+  fn.blocks.each do |block|
+    insts = block.insts
+    # The slots each register is known to equal.
+    equal = Array(Array(Int32)).new(64) { [] of Int32 }
+    gone = nil.as(Array(Bool)?)
+    k = 0
+    while k < insts.size
+      inst = insts[k]
+      if is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot && inst.uses[1].reg >= 0 && inst.uses[1].reg <= top && spill[inst.uses[1].reg]
+        r = register_of(fn, inst.uses[0])
+        slot = inst.uses[1].reg
+        if r >= 0 && r < 64 && member?(equal[r], slot) # redundant-spill-store
+          rows = gone
+          if rows.nil?
+            rows = Array(Bool).new(insts.size, false)
+            gone = rows
+          end
+          rows[k] = true
+        else
+          forget_slot(equal, slot)
+          equal[r] << slot if r >= 0 && r < 64
+        end
+      elsif is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot && inst.uses[0].reg >= 0 && inst.uses[0].reg <= top && spill[inst.uses[0].reg] && inst.defs.size == 1
+        r = register_of(fn, inst.defs[0])
+        if r >= 0 && r < 64
+          equal[r].clear
+          equal[r] << inst.uses[0].reg
+        end
+      else
+        inst.defs.each do |op|
+          r = register_of(fn, op)
+          equal[r].clear if r >= 0 && r < 64
+        end
+        inst.clobbers.each { |r| equal[r].clear if r >= 0 && r < 64 }
+        if inst.call || !inst.asm.nil?
+          equal.each { |slots| slots.clear }
+        end
+        inst.uses.each do |op|
+          forget_slot(equal, op.reg) if op.kind == OperandKind::FrameSlot
+        end
+      end
+      k = k + 1
+    end
+    rows = gone
+    unless rows.nil?
+      kept = Array(MInst).new(insts.size)
+      k = 0
+      while k < insts.size
+        kept << insts[k] unless rows[k]
+        k = k + 1
+      end
+      block.insts = kept
+    end
+  end
+  nil
+end
+
+# No register is known to equal the slot any more.
+def forget_slot(equal : Array(Array(Int32)), slot : Int32) : Nil
+  equal.each do |slots|
+    next unless member?(slots, slot)
+    kept = [] of Int32
+    slots.each { |s| kept << s if s != slot }
+    slots.clear
+    kept.each { |s| slots << s }
+  end
+  nil
 end
 
 # A store to a spill slot that the same block stores to again before anything reads it, and with no way out of the block
@@ -821,6 +924,72 @@ def spill_weight_limit : Int64
   1152921504606846976_i64
 end
 
+# How often the entry block runs, in the unit of the block frequencies: a loop level multiplies a block's by 8, and a
+# guarded block (block_coldness) divides it by 4 per level, down to 1.
+def entry_frequency : Int64
+  256_i64
+end
+
+# Whether the block holds a call.
+def block_calls?(block : MBlock) : Bool
+  block.insts.each { |inst| return true if inst.call }
+  false
+end
+
+# Whether the block ends in a trap: a checked operation's failure, which no later code returns from.
+def block_traps?(isa : Int32, block : MBlock) : Bool
+  return false if block.insts.empty?
+  is_role?(isa, block.insts[block.insts.size - 1], Role::Trap)
+end
+
+# How many times less often than the entry block (in quarters) each block is expected to run, from the branches
+# that guard it: of the two ways out of a conditional branch, the one that ends in a trap runs a sixteenth as often as
+# the other, and one that holds a call, when the other holds none, a quarter. Only edges to a later block count (a
+# loop's back edge leaves a block as often as the loop is entered, and the loop depth already weights it); a block
+# several branches reach is as often run as its most frequent way in. A block no earlier block reaches counts as hot.
+pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int32)
+  n = fn.blocks.size
+  far = 1_000_000
+  cold = int_row(n, far)
+  calls = bool_row(n)
+  traps = bool_row(n)
+  b = 0
+  while b < n
+    calls[b] = block_calls?(fn.blocks[b])
+    traps[b] = block_traps?(fn.isa, fn.blocks[b])
+    b = b + 1
+  end
+  cold[0] = 0 if n > 0
+  b = 0
+  while b < n
+    if cold[b] < far
+      targets = [] of Int32
+      succs[b].each { |s| targets << s unless member?(targets, s) }
+      two = targets.size == 2 && fn.blocks[b].eh_succs.empty?
+      targets.each do |s|
+        next if s <= b || s >= n
+        step = 0
+        if two
+          other = targets[0] == s ? targets[1] : targets[0]
+          if traps[s] && !traps[other]
+            step = 2
+          elsif calls[s] && !calls[other] && !traps[other]
+            step = 1
+          end
+        end
+        cold[s] = cold[b] + step if cold[b] + step < cold[s]
+      end
+    end
+    b = b + 1
+  end
+  b = 0
+  while b < n
+    cold[b] = 0 if cold[b] >= far
+    b = b + 1
+  end
+  cold
+end
+
 class LinearScan
   property fn : MFunction
   property vcount : Int32
@@ -854,8 +1023,13 @@ class LinearScan
   property fpr_pool : Array(Int32)
   property callee_fpr_pool : Array(Int32)
   property spill_gprs : Array(Int32)
+  property seg_off : Array(Int32)
+  property seg_lo : Array(Int32)
+  property seg_hi : Array(Int32)
 
-  def initialize(@fn : MFunction)
+  # `optimistic`: no register is kept back for spill reloads, so the scratch registers are allocatable like any other. The
+  # caller keeps the result only if nothing was spilled (spilled?), where no reload needs one.
+  def initialize(@fn : MFunction, optimistic : Bool = false)
     @vcount = fn.vreg_count
     @npos = 0
     @block_first = [] of Int32
@@ -886,8 +1060,11 @@ class LinearScan
     end
     @homes = [] of Int32
     @active = [] of Int32
+    @seg_off = [] of Int32
+    @seg_lo = [] of Int32
+    @seg_hi = [] of Int32
     regs = regs_of(fn)
-    fn.spill_count = spill_scratch_count(fn)
+    fn.spill_count = optimistic ? 0 : spill_scratch_count(fn)
     scratch = regs.scratch_gprs.to_a
     @spill_gprs = first_of(scratch, fn.spill_count)
     @caller_pool = caller_gpr_pool(regs)
@@ -905,6 +1082,22 @@ class LinearScan
 
   # Runs every stage and leaves the homes and the frame slots on the function.
   def run : Nil
+    assign_homes
+    finish_frame
+  end
+
+  # Whether a value with an interval has no register: it is reloaded from its slot or rebuilt where it is read.
+  def spilled? : Bool
+    v = 0
+    while v < @vcount
+      return true if @has_interval[v] && @homes[v] < 0
+      v = v + 1
+    end
+    false
+  end
+
+  # Every stage but the frame's: the homes, on the scan only.
+  def assign_homes : Nil
     assert_pools(@fn.isa, regs_of(@fn), @gpr_pool, @fpr_pool, @spill_gprs)
     number_positions
     build_successors unless @liveness_ready
@@ -915,7 +1108,6 @@ class LinearScan
     record_reservations
     assign
     assert_assignment
-    finish_frame
   end
 
   # The coalescing scan already solved these rows on the rewritten function.
@@ -935,15 +1127,19 @@ class LinearScan
       v = v + 1
     end
     depths = block_loop_depths(@succs)
+    cold = block_coldness(@fn, @succs)
     limit = spill_weight_limit
     b = 0
     while b < @fn.blocks.size
-      factor = 1_i64
+      factor = entry_frequency
       d = depths[b]
       while d > 0 && factor < limit
         factor = factor * 8_i64
         d = d - 1
       end
+      # A block a call or a trap guards runs a quarter or a sixteenth as often as the block that guards it.
+      factor = factor >> (2 * cold[b])
+      factor = 1_i64 if factor < 1_i64
       @block_factor << factor
       @fn.blocks[b].insts.each do |inst|
         inst.uses.each do |op|
@@ -1210,6 +1406,114 @@ class LinearScan
       @pointer << (pointers[v] || @fn.vreg_pointer[v])
       v = v + 1
     end
+  end
+
+  # Where each value is live, as the pieces of its hull a block holds: from the block's start when the value is live into
+  # it, or from its first reference; to the block's end when it is live out, or to its last. The hull is the least start and
+  # the greatest end of the pieces. The pieces of a value are in position order, in `@seg_lo` and `@seg_hi` from
+  # `@seg_off[v]` to `@seg_off[v + 1]`.
+  def build_segments : Nil
+    n = @vcount
+    sv = [] of Int32
+    slo = [] of Int32
+    shi = [] of Int32
+    lo_of = int_row(n, big_position)
+    hi_of = int_row(n, -1)
+    touched = [] of Int32
+    b = 0
+    while b < @fn.blocks.size
+      first = @block_first[b]
+      last = @block_last[b]
+      if last >= first
+        insts = @fn.blocks[b].insts
+        k = 0
+        while k < insts.size
+          inst = insts[k]
+          pos = first + 2 * k
+          use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos
+          inst.uses.each do |op|
+            next unless op.kind == OperandKind::Virtual
+            v = op.reg
+            touched << v if hi_of[v] < 0
+            lo_of[v] = use_end if use_end < lo_of[v]
+            hi_of[v] = use_end if use_end > hi_of[v]
+          end
+          inst.defs.each do |op|
+            next unless op.kind == OperandKind::Virtual
+            v = op.reg
+            touched << v if hi_of[v] < 0
+            lo_of[v] = pos + 1 if pos + 1 < lo_of[v]
+            hi_of[v] = pos + 1 if pos + 1 > hi_of[v]
+          end
+          k = k + 1
+        end
+        touched.each do |v|
+          from = bit?(@live_in[b], v) ? first : lo_of[v]
+          to = bit?(@live_out[b], v) ? last : hi_of[v]
+          sv << v
+          slo << from
+          shi << to
+        end
+        # A value live through the block and not read or written in it.
+        w = 0
+        while w < @live_in[b].size
+          bits = @live_in[b][w] & @live_out[b][w]
+          v = w << 6
+          while bits != 0_u64
+            if (bits & 1_u64) != 0_u64 && hi_of[v] < 0
+              sv << v
+              slo << first
+              shi << last
+            end
+            bits = bits >> 1
+            v = v + 1
+          end
+          w = w + 1
+        end
+        touched.each do |v|
+          lo_of[v] = big_position
+          hi_of[v] = -1
+        end
+        touched.clear
+      end
+      b = b + 1
+    end
+    count = int_row(n + 1, 0)
+    sv.each { |v| count[v + 1] = count[v + 1] + 1 }
+    v = 0
+    while v < n
+      count[v + 1] = count[v + 1] + count[v]
+      v = v + 1
+    end
+    @seg_off = count.dup
+    @seg_lo = int_row(sv.size, 0)
+    @seg_hi = int_row(sv.size, 0)
+    fill = count
+    k = 0
+    while k < sv.size
+      v = sv[k]
+      @seg_lo[fill[v]] = slo[k]
+      @seg_hi[fill[v]] = shi[k]
+      fill[v] = fill[v] + 1
+      k = k + 1
+    end
+    nil
+  end
+
+  # Whether the value is live at some position of [s, e].
+  def live_within?(v : Int32, s : Int32, e : Int32) : Bool
+    lo = @seg_off[v]
+    stop = @seg_off[v + 1]
+    hi = stop
+    while lo < hi
+      mid = lo + (hi - lo) // 2
+      if @seg_hi[mid] < s
+        lo = mid + 1
+      else
+        hi = mid
+      end
+    end
+    lo < stop && @seg_lo[lo] <= e
   end
 
   # Walk each block backward from live-out. A boundary crosses exactly the values live after it,
@@ -1544,6 +1848,31 @@ class LinearScan
     end
   end
 
+  # Whether register `reg` has a reservation that value `iv` is live in: a value live in two stretches with a hole between
+  # them may take the register of a call's arguments that the hole holds.
+  def reserved_for?(reg : Int32, iv : Int32) : Bool
+    build_segments if @seg_off.empty?
+    starts = @res_start[reg]
+    ends = @res_end[reg]
+    s = @starts[iv]
+    e = @ends[iv]
+    lo = 0
+    hi = ends.size
+    while lo < hi
+      mid = lo + (hi - lo) // 2
+      if ends[mid] < s
+        lo = mid + 1
+      else
+        hi = mid
+      end
+    end
+    while lo < ends.size && starts[lo] <= e
+      return true if live_within?(iv, starts[lo], ends[lo])
+      lo = lo + 1
+    end
+    false
+  end
+
   # Whether register `reg` has a reservation overlapping the span [s, e].
   def reserved?(reg : Int32, s : Int32, e : Int32) : Bool
     starts = @res_start[reg]
@@ -1623,11 +1952,11 @@ class LinearScan
     preferred = @hint_reg[iv]
     other = @hint_vreg[iv]
     preferred = @homes[other] if other >= 0 && @homes[other] >= 0
-    if preferred >= 0 && member?(pool, preferred) && !held?(preferred) && !reserved?(preferred, @starts[iv], @ends[iv])
+    if preferred >= 0 && member?(pool, preferred) && !held?(preferred) && !reserved_for?(preferred, iv)
       return preferred
     end
     pool.each do |reg|
-      return reg unless held?(reg) || reserved?(reg, @starts[iv], @ends[iv])
+      return reg unless held?(reg) || reserved_for?(reg, iv)
     end
     -1
   end
@@ -1641,7 +1970,7 @@ class LinearScan
       a = @active[k]
       reg = @homes[a]
       cheaper = @weights[a] < @weights[iv] || (@weights[a] == @weights[iv] && @ends[a] > @ends[iv])
-      if member?(pool, reg) && cheaper && !reserved?(reg, @starts[iv], @ends[iv])
+      if member?(pool, reg) && cheaper && !reserved_for?(reg, iv)
         if best < 0 || @weights[a] < @weights[best] || (@weights[a] == @weights[best] && @ends[a] > @ends[best])
           best = a
         end
@@ -1661,6 +1990,15 @@ class LinearScan
     order = sort_by_start(order, @starts)
     order.each do |iv|
       @occupied = expire(@starts[iv])
+      if saves_cheaply?(iv)
+        reg = find_free(iv, @fn.vreg_classes[iv] == RegClass::Fpr ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool)
+        if reg >= 0
+          @homes[iv] = reg
+          @saver[iv] = true
+          @active << iv
+          next
+        end
+      end
       pool = pool_for(iv)
       reg = find_free(iv, pool)
       if reg >= 0
@@ -1680,6 +2018,15 @@ class LinearScan
         end
       end
     end
+  end
+
+  # Whether a value that crosses calls is better kept in a caller-saved register and saved around each call it
+  # crosses than in a callee-saved one, which the function saves and restores once whatever its calls: when the
+  # calls it crosses run, all together, less often than the function is entered.
+  def saves_cheaply?(iv : Int32) : Bool
+    return false unless @crossing[iv] && @fn.eh.nil? && !@asm_cross[iv] && !@fn.vreg_rematerializable[iv]
+    return false if @fn.vreg_classes[iv] == RegClass::Fpr && @pointer[iv]
+    @cross_cost[iv] > 0_i64 && @cross_cost[iv] < entry_frequency # cheap-caller-save
   end
 
   # A value that crosses calls and found no callee-saved register may take a caller-saved one, saved before each call
@@ -2013,6 +2360,19 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
     round = coalesce_copies_solved(fn, carry_liveness, carry_liveness ? solved : nil)
     solved = round[1]
     rounds = rounds + 1
+  end
+  # x86_64's two scratch registers serve spill reloads and nothing else, so a function that spills nothing has them to
+  # allocate: it is allocated first as if it had, and again with them kept back if it spilled after all.
+  if fn.isa == isa_amd64 && !names_scratch?(fn)
+    trial = LinearScan.new(fn, true)
+    trial.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
+    trial.assign_homes
+    unless trial.spilled? # scratch-for-spills-only
+      trial.finish_frame
+      trial.insert_call_saves
+      rewrite_spills(fn)
+      return nil
+    end
   end
   scan = LinearScan.new(fn)
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?

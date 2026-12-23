@@ -97,6 +97,11 @@ enum DeferredKind
   Rotate
   # an inttoptr of integer arithmetic (add, shl by 0..3) that the loads and stores through it take as base, index and displacement
   IntAddress
+  # a trunc to 8, 16 or 32 bits whose one use is the store of it: the store writes the low bytes of the wider register
+  Narrow
+  # a piece of a thread-local's address (the thread pointer, the variable's offset, their sum, the pointer made of it) that
+  # the loads and stores through the pointer fold into %fs:sym@TPOFF
+  TlsAddress
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
@@ -177,6 +182,8 @@ class X64Isel
     @inst_blocks = Hash(Value, Int32).new
     @deferred = Hash(Value, DeferredKind).new
     @rotates = Hash(Value, Inst).new
+    @zero_loads = Hash(Value, Bool).new
+    @tls_addresses = Hash(Value, {Int32, Int64}).new
     @mem_uses = Hash(Value, Int32).new
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
@@ -869,20 +876,72 @@ class X64Isel
   end
 
   # One leaf read from memory at base + off, in its register form.
-  def load_leaf(base : Operand, off : Int64, lt : IrType) : Int32
+  # A leaf read from a global's own symbol, `mov d, [rip + sym + off]`.
+  def load_leaf_sym(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    d = @mf.new_vreg(leaf_class(lt))
+    @mf.mark_pointer(d) if lt.pointer?
+    m = xop(XOp::LoadSym)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = off
+    m.sym = sym
+    m.defs << vop(d)
+    emit(m)
+    return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
+    d
+  end
+
+  def load_leaf(base : Operand, off : Int64, lt : IrType, zero : Bool = false) : Int32
     d = @mf.new_vreg(leaf_class(lt))
     @mf.mark_pointer(d) if lt.pointer?
     frame = base.kind == OperandKind::FrameSlot
     m = xop(frame ? XOp::LoadFrame : XOp::Load)
     m.size = mem_bits(lt)
     m.fp = lt.float?
-    m.signed = lt.int? && lt.bits > 1
+    m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = frame ? 0_i64 : off
     m.defs << vop(d)
     m.uses << (frame ? Operand.new(OperandKind::FrameSlot, base.reg, base.imm + off) : base)
     emit(m)
     return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
     d
+  end
+
+  # A leaf of this thread's local-exec thread-local, `mov d, %fs:[sym@TPOFF + off]`.
+  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    d = @mf.new_vreg(leaf_class(lt))
+    @mf.mark_pointer(d) if lt.pointer?
+    m = xop(XOp::LoadTpOff)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = off
+    m.sym = sym
+    m.defs << vop(d)
+    emit(m)
+    return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
+    d
+  end
+
+  def store_leaf_tls(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
+    m = xop(XOp::StoreTpOff)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.imm = off
+    m.sym = sym
+    m.uses << vop(v)
+    emit(m)
+  end
+
+  def store_leaf_sym(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
+    m = xop(XOp::StoreSym)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.imm = off
+    m.sym = sym
+    m.uses << vop(v)
+    emit(m)
   end
 
   def store_leaf(v : Int32, base : Operand, off : Int64, lt : IrType) : Nil
@@ -1316,6 +1375,18 @@ class X64Isel
     t.bits
   end
 
+  # The symbol index of the global an access through `pointer` goes to when the access can name it itself, rip-relative:
+  # a plain global this program defines (or, on Windows, any), not a thread-local and not one reached through the GOT.
+  # nil for any other pointer.
+  def direct_global(pointer : Value) : Int32?
+    return nil unless pointer.is_a?(Global) && pointer.type.address_space == 0
+    g = pointer.as(Global)
+    return nil if g.tls != TlsModel::None
+    external = g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local)
+    return nil if external && !win64?
+    symbol_index(g.name)
+  end
+
   # The base operand of an access through `pointer`: the alloca's frame slot, or the register holding the address.
   def memory_base(pointer : Value) : Operand
     if slot = @slots[pointer]?
@@ -1390,6 +1461,19 @@ class X64Isel
   # A load. On x86_64 an aligned load of any ordering is a plain mov: the processor's ordering is stronger than
   # acquire.
   def lower_load(i : Inst) : Nil
+    tls = @tls_addresses[i.args[0]]?
+    unless tls.nil?
+      regs = [] of Int32
+      flatten_leaves(@layout, i.type).each do |l|
+        unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+          fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
+          return
+        end
+        regs << load_leaf_tls(tls[0], tls[1] + l[0], l[1], @zero_loads.has_key?(i)) # tpoff-load-fold
+      end
+      bind_result(i, regs)
+      return
+    end
     folded = folded_address(i.args[0])
     unless folded.nil?
       a = folded.as(FoldedAddress)
@@ -1399,12 +1483,13 @@ class X64Isel
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
-        regs << load_leaf_at(a, l[0], l[1])
+        regs << load_leaf_at(a, l[0], l[1], @zero_loads.has_key?(i))
       end
       bind_result(i, regs)
       return
     end
-    found = load_base(i)
+    sym = direct_global(i.args[0])
+    found = sym.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
     return if found.nil?
     base = found.as(Operand)
     regs = [] of Int32
@@ -1413,7 +1498,11 @@ class X64Isel
         fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
-      regs << load_leaf(base, l[0], l[1])
+      if sym.nil?
+        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
+      else
+        regs << load_leaf_sym(sym.as(Int32), l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
+      end
     end
     bind_result(i, regs)
   end
@@ -1424,6 +1513,44 @@ class X64Isel
     aux = i.aux.as(MemAux)
     if aux.ordering == Ordering::SeqCst
       lower_seq_cst_store(i)
+      return
+    end
+    tls = @tls_addresses[i.args[1]]?
+    unless tls.nil?
+      value = i.args[0]
+      value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+      vals = materialize(value)
+      flat = flatten_leaves(@layout, i.args[0].type)
+      k = 0
+      while k < flat.size
+        lt = flat[k][1]
+        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+          fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
+          return
+        end
+        store_leaf_tls(vals[k], tls[0], tls[1] + flat[k][0], lt) # tpoff-store-fold
+        k = k + 1
+      end
+      return
+    end
+    sym = direct_global(i.args[1])
+    if !sym.nil? && store_immediate(i.args[0]).nil?
+      # A store to a global of this program names its symbol: no address register. A constant goes the other way, as the
+      # instruction's immediate beside an address.
+      value = i.args[0]
+      value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+      vals = materialize(value)
+      flat = flatten_leaves(@layout, i.args[0].type)
+      k = 0
+      while k < flat.size
+        lt = flat[k][1]
+        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+          fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
+          return
+        end
+        store_leaf_sym(vals[k], sym.as(Int32), flat[k][0], lt) # rip-relative-store-fold
+        k = k + 1
+      end
       return
     end
     folded = folded_address(i.args[1])
@@ -1458,7 +1585,9 @@ class X64Isel
       emit(m)
       return
     end
-    vals = materialize(i.args[0])
+    value = i.args[0]
+    value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+    vals = materialize(value)
     flat = flatten_leaves(@layout, i.args[0].type)
     k = 0
     while k < flat.size
@@ -2499,10 +2628,14 @@ class X64Isel
     end
     if op == Op::Trunc
       bind_result(i, [canon(src, t)])
+    elsif op == Op::ZExt && @zero_loads.has_key?(i.args[0])
+      bind_result(i, [src]) # the load zero-extended it
     elsif op == Op::ZExt
-      bind_result(i, [canon(zext(src, src_type), t)])
+      # The zero extension of an operand narrower than the result is a positive value of the result's width: canonical.
+      bind_result(i, [zext(src, src_type)]) # zext-canonical
     elsif op == Op::SExt
-      bind_result(i, [canon(signed_value(src, src_type), t)])
+      # The sign extension of a canonical operand is the same value in a wider type, which the register already holds.
+      bind_result(i, [signed_value(src, src_type)]) # sext-canonical
     elsif op == Op::PtrToInt
       bind_result(i, [canon(src, t)])
     elsif op == Op::BitCast && src_type.float? && t.int?
@@ -2746,10 +2879,35 @@ class X64Isel
           plan_address(i.args[0], block)
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst
           plan_address(i.args[1], block)
+          plan_narrow_store(i, block)
+        elsif i.op == Op::ZExt
+          plan_zero_load(i, block)
         end
       end
       block = block + 1
     end
+  end
+
+  # A store of `trunc x to iN` (N of 8, 16 or 32) that nothing else reads writes the low N bits of x's register: the
+  # truncation's own sign extension, which the canonical form asks for, would be dead.
+  def plan_narrow_store(store : Inst, block : Int32) : Nil
+    value = store.args[0]
+    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc && single_local_use?(value, block)
+    t = value.type
+    src = value.as(Inst).args[0].type
+    return unless t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) && src.int? && !i128?(src) && !long_int?(src)
+    @deferred[value] = DeferredKind::Narrow
+  end
+
+  # A `zext` of a load of 8, 16 or 32 bits that nothing else reads: the load zero-extends as it reads (movzx), where the
+  # canonical form would sign-extend it and the zext then clear what the sign extension set.
+  def plan_zero_load(z : Inst, block : Int32) : Nil
+    load = z.args[0]
+    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0 && single_local_use?(load, block)
+    from = load.type
+    return unless from.int? && (from.bits == 8 || from.bits == 16 || from.bits == 32) && z.type.int? && z.type.bits > from.bits && z.type.bits <= 64
+    return unless load.as(Inst).args[0].type.address_space == 0
+    @zero_loads[load] = true
   end
 
   # `or (shl x, k), (lshr x, w - k)` over a value of w bits is a rotate left by k: one instruction where the two
@@ -2902,10 +3060,52 @@ class X64Isel
     found = match_int_address(p.args[0], block, consumed)
     return if found.nil?
     address = found.as(IntAddress)
+    tls = tls_address(address, block)
+    unless tls.nil?
+      @deferred[p] = DeferredKind::TlsAddress
+      consumed.each { |c| @deferred[c] = DeferredKind::TlsAddress }
+      @tls_addresses[p] = {tls.as(Int32), address.disp}
+      return
+    end
     return unless single || address.index.nil?
     @deferred[p] = DeferredKind::IntAddress
     consumed.each { |c| @deferred[c] = DeferredKind::IntAddress }
     @int_addresses[p] = address
+  end
+
+  # The thread pointer read the way the hosted front end writes it: a load of %fs:0.
+  def thread_pointer_read?(v : Value) : Bool
+    return false unless v.is_a?(Inst) && v.as(Inst).op == Op::Load && v.type.int? && v.type.bits == 64
+    pointer = v.as(Inst).args[0]
+    pointer.type.address_space == 257 && pointer.is_a?(Inst) && pointer.as(Inst).op == Op::ConstNull
+  end
+
+  # A thread-local's offset from the thread pointer, the asm statement `movq $sym@TPOFF, %reg`.
+  def thread_offset_read?(v : Value) : Bool
+    return false unless v.is_a?(Inst) && v.as(Inst).op == Op::Call && v.as(Inst).args.size == 2
+    callee = v.as(Inst).args[0]
+    return false unless callee.is_a?(Inst) && callee.as(Inst).aux.is_a?(AsmAux)
+    aux = callee.as(Inst).aux.as(AsmAux)
+    target = v.as(Inst).args[1]
+    aux.template == "movq $$${1:P}@TPOFF, $0" && aux.constraints == "=r,s" && target.is_a?(Global) && target.as(Global).tls == TlsModel::LocalExec
+  end
+
+  # The symbol of a thread-local when `address` is the thread pointer plus its offset (and a constant): the access names
+  # %fs:sym@TPOFF itself. The two reads are deferred with the address, so neither is made.
+  def tls_address(address : IntAddress, block : Int32) : Int32?
+    return nil unless address.scale == 1 && !address.index.nil? && !win64? && @desc.tls == TlsForm::LocalExec
+    first = address.base
+    second = address.index.as(Value)
+    if thread_pointer_read?(second) && thread_offset_read?(first)
+      swapped = first
+      first = second
+      second = swapped
+    end
+    return nil unless thread_pointer_read?(first) && thread_offset_read?(second)
+    return nil unless single_local_use?(first, block) && single_local_use?(second, block)
+    @deferred[first.as(Inst)] = DeferredKind::TlsAddress
+    @deferred[second.as(Inst)] = DeferredKind::TlsAddress
+    symbol_index(second.as(Inst).args[1].as(Global).name)
   end
 
   # The address of a load or store through `pointer`, when the getelementptr that makes it was folded into the access.
@@ -2927,10 +3127,25 @@ class X64Isel
     if slot = @slots[base_value]?
       return FoldedAddress.new(Operand.new(OperandKind::FrameSlot, slot, shape.const_off), -1, 1, 0_i64)
     end
+    disp = shape.const_off
+    # A base that is itself the address of a constant offset from another pointer adds its offset to this one's: the
+    # access names that pointer, and the intermediate address is made only if something else reads it.
+    peeled = true
+    while peeled
+      peeled = false
+      if base_value.is_a?(Inst) && base_value.as(Inst).op == Op::Gep && base_value.type.address_space == 0 && base_value.as(Inst).aux.is_a?(GepAux) && @slots[base_value.as(Inst).args[0]]?.nil?
+        inner = plan_gep(@layout, base_value.as(Inst).aux.as(GepAux).source_type, base_value.as(Inst).args)
+        if inner.is_a?(GepPlan) && inner.as(GepPlan).terms.empty? && disp + inner.as(GepPlan).const_off >= -1073741824_i64 && disp + inner.as(GepPlan).const_off <= 1073741824_i64 # peel-constant-base
+          disp = disp + inner.as(GepPlan).const_off
+          base_value = base_value.as(Inst).args[0]
+          peeled = true
+        end
+      end
+    end
     base = vop(first_leaf(base_value))
-    return FoldedAddress.new(base, -1, 1, shape.const_off) if kind == DeferredKind::Address
+    return FoldedAddress.new(base, -1, 1, disp) if kind == DeferredKind::Address
     term = shape.terms[0]
-    FoldedAddress.new(base, first_leaf(gep.args[term[0]]), term[1].to_i32, shape.const_off)
+    FoldedAddress.new(base, first_leaf(gep.args[term[0]]), term[1].to_i32, disp)
   end
 
   # dst <- base + index * scale + disp: the address a fold could not put in the access itself.
@@ -2947,16 +3162,16 @@ class X64Isel
     d
   end
 
-  def load_leaf_at(a : FoldedAddress, off : Int64, lt : IrType) : Int32
-    return load_leaf(a.base, a.disp + off, lt) if a.index < 0
+  def load_leaf_at(a : FoldedAddress, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    return load_leaf(a.base, a.disp + off, lt, zero) if a.index < 0
     bits = mem_bits(lt)
-    return load_leaf(vop(address_register(a)), off, lt) unless a.scale * 8 == bits
+    return load_leaf(vop(address_register(a)), off, lt, zero) unless a.scale * 8 == bits
     d = @mf.new_vreg(leaf_class(lt))
     @mf.mark_pointer(d) if lt.pointer?
     m = xop(XOp::LoadIdx)
     m.size = bits
     m.fp = lt.float?
-    m.signed = lt.int? && lt.bits > 1
+    m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = a.disp + off
     m.defs << vop(d)
     m.uses << a.base
@@ -3095,6 +3310,10 @@ class X64Isel
       return
     end
     v = first_leaf(i.args[0])
+    if i.cases.size >= 5
+      lower_switch_tree(i, v, keys)
+      return
+    end
     k = 0
     while k < i.cases.size
       dest = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
@@ -3103,6 +3322,54 @@ class X64Isel
       k = k + 1
     end
     emit_edge_branch(i.targets[0].name)
+  end
+
+  # A switch of five cases or more that no table takes: a binary search over its keys, as many compares as the tree is deep
+  # where a chain makes one for each case a value passes. Each node tests the middle key, goes to its case on equal, to
+  # the lower half on less and on to the upper half otherwise; a run of three keys or fewer is a chain.
+  def lower_switch_tree(i : Inst, v : Int32, keys : Array(Int64)) : Nil
+    order = [] of Int32
+    k = 0
+    while k < keys.size
+      at = order.size
+      while at > 0 && keys[order[at - 1]] > keys[k]
+        at = at - 1
+      end
+      order.insert(at, k)
+      k = k + 1
+    end
+    dests = [] of Int32
+    k = 0
+    while k < keys.size
+      dests << edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+      k = k + 1
+    end
+    fallback = edge_block(@cur_ir_name, i.targets[0].name, true)
+    switch_tree_node(v, keys, order, dests, fallback, 0, order.size - 1)
+  end
+
+  def switch_tree_node(v : Int32, keys : Array(Int64), order : Array(Int32), dests : Array(Int32), fallback : Int32, lo : Int32, hi : Int32) : Nil
+    if hi - lo < 3
+      k = lo
+      while k <= hi
+        compare_const(v, keys[order[k]])
+        branch_if(cc_e, dests[order[k]])
+        k = k + 1
+      end
+      emit(branch(fallback))
+      return
+    end
+    mid = (lo + hi) // 2
+    below = new_block("switch.#{@edge_count}")
+    @edge_count = @edge_count + 1
+    compare_const(v, keys[order[mid]])
+    branch_if(cc_e, dests[order[mid]])
+    branch_if(cc_l, below.index)
+    switch_tree_node(v, keys, order, dests, fallback, mid + 1, hi)
+    saved = @cur
+    @cur = below
+    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 1)
+    @cur = saved
   end
 
   # A switch as a jump table: the value less the lowest case indexes a table of 8-byte block addresses, which the

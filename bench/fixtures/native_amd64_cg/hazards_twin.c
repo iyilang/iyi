@@ -137,6 +137,56 @@ static i64 ripdata(i64 a) {
   return mix(r, called);
 }
 
+static int64_t sparse(int64_t v) {
+  switch (v) {
+    case -900: return 1001;
+    case -7: return 1002;
+    case 0: return 1003;
+    case 3: return 1004;
+    case 40: return 1005;
+    case 41: return 1006;
+    case 500: return 1007;
+    case 9000: return 1008;
+    case 70000: return 1009;
+    case 5000000000ll: return 1010;
+    case -5000000000ll: return 1011;
+    default: return v + 7;
+  }
+}
+
+static int64_t bytes(int8_t c) {
+  switch (c) {
+    case 10: return 1;
+    case 32: return 2;
+    case 92: return 3;
+    case 123: return 4;
+    case -5: return 5;
+    default: return 6;
+  }
+}
+
+static int64_t sweep(void) {
+  int64_t acc = 0;
+  int64_t i = -5000000010ll;
+  do {
+    acc = acc * 31 + sparse(i);
+    i += i < -4999999980ll ? 1 : 1250000003ll;
+  } while (i < 5000000020ll);
+  return acc;
+}
+
+static int64_t sweep_small(void) {
+  int64_t acc = 0;
+  for (int64_t i = -1000; i < 9100; i++) acc = acc * 31 + sparse(i);
+  return acc;
+}
+
+static int64_t sweep_bytes(void) {
+  int64_t acc = 0;
+  for (int64_t i = 0; i < 256; i++) acc = acc * 7 + bytes((int8_t)i);
+  return acc;
+}
+
 int main(void) {
   printf("%ld\n", sub_shift(1000, 7, -123456789, 45));
   printf("%ld\n", sub_shift(-5, 9000000000ll, 77, -3));
@@ -151,6 +201,9 @@ int main(void) {
   printf("%ld\n", consts(5));
   printf("%ld\n", ripdata(4000));
   printf("%ld\n", ripdata(-8));
+  printf("%ld\n", sweep());
+  printf("%ld\n", sweep_small());
+  printf("%ld\n", sweep_bytes());
   printf("%ld\n", live_out(6, 10));
   printf("%ld\n", live_out(6, -5));
   return 0;

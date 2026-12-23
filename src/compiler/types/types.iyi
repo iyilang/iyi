@@ -1722,6 +1722,13 @@ pub class TypeQueries
       return type if is_struct
       return virtual_type_bang(type)
     end
+    if type.is_a?(UnionType)
+      # Hosted UnionType#virtual_type: what holds an Int32 or an Animal (`[1, Animal.new]`) holds any class below Animal too.
+      members = type.as(UnionType).union_types
+      if members.any? { |member| virtual_type(member) != member }
+        return type.program.type_merge(members.map { |member| virtual_type(member) })
+      end
+    end
     type
   end
 

@@ -777,6 +777,10 @@ pointer_of_union_port() {
 is_a_union_port() {
   prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
 }
+# A class in a union stands for the classes below it where the union is an element, a value or a field.
+union_member_virtual_port() {
+  prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1385,6 +1389,15 @@ if prelude_shipped is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
   echo "  compile_is_a_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_is_a_union.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_is_a_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_member_virtual.txt")" = "$(printf 'number\nfalse\nnone\nanimal\ntrue\nAda\ndog\ntrue\nwoof\n1\nanimal\n2\nnumber\n3\ndog\nanimal nothing dog\ndog\n(Animal | Int32)\n1')" ] \
+   && union_member_virtual_port; then
+  echo "  compile_union_member_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_member_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_union_member_virtual diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3948,6 +3961,12 @@ mutate_compiler_source "x.as?(Int) of a value that is never an Int is an Int or 
   '  if filtered.nil? && !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type)' \
   '  if false' \
   -- check_port_fn is_a_union_port
+# Hosted UnionType#virtual_type.
+mutate_compiler_source "a class in a union a container holds is only itself, not the classes below it" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      if members.any? { |member| virtual_type(member) != member }' \
+  '      if false' \
+  -- check_port_fn union_member_virtual_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

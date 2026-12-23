@@ -129,27 +129,47 @@ end
 # let the collector free a node nothing else referred to (a discarded clone), and the next node allocated at that
 # address then found the dead node's entry: a type or a target that belonged to another node, and at a point that
 # depended on when the collector ran, so two runs of one compiler on one program could differ.
+#
+# Every pass asks several maps about every node, and most answers are that the node is not there: the node keeps a bit
+# for each map it was put in (maps past the 64th share one), and one without the map's bit is not looked for.
 pub class NodeMap(V)
-  @store : Hash(UInt64, V)
-  @nodes : Hash(UInt64, ASTNode)
+  # The entries in the order they were put in; one taken out leaves nil until the map grows.
+  @nodes : Array(ASTNode?)
+  @values : Array(V)
+  # An open-addressed table of positions in the entries, at most half full, its size a power of two; -1 is a free place.
+  @index : Array(Int32)
+  @size : Int32 = 0
+  @bit : UInt64
 
   def initialize
-    @store = Hash(UInt64, V).new
-    @nodes = Hash(UInt64, ASTNode).new
+    @nodes = [] of ASTNode?
+    @values = [] of V
+    @index = [] of Int32
+    @bit = ASTNode.next_map_bit
   end
 
   def []=(node : ASTNode, value : V) : V
-    @nodes[node.node_id] = node
-    @store[node.node_id] = value
+    at = entry_of(node)
+    if at >= 0
+      @values[at] = value
+      return value
+    end
+    grow if (@nodes.size + 1) * 2 > @index.size
+    place(node, @nodes.size)
+    @nodes << node
+    @values << value
+    @size = @size + 1
+    node.maps = node.maps | @bit
     value
   end
 
   def []?(node : ASTNode) : V?
-    @store[node.node_id]?
+    at = entry_of(node)
+    at < 0 ? nil : @values[at]
   end
 
   def [](node : ASTNode) : V
-    if val = @store[node.node_id]?
+    if val = self[node]?
       val
     else
       raise "Key not found in NodeMap"
@@ -157,29 +177,84 @@ pub class NodeMap(V)
   end
 
   def has_key?(node : ASTNode) : Bool
-    @store.has_key?(node.node_id)
+    entry_of(node) >= 0
   end
 
   def delete(node : ASTNode) : V?
-    @nodes.delete(node.node_id)
-    @store.delete(node.node_id)
+    at = entry_of(node)
+    return nil if at < 0
+    @nodes[at] = nil
+    @size = @size - 1
+    @values[at]
   end
 
   def values : Array(V)
-    @store.values
+    kept = Array(V).new(@size)
+    @nodes.each_with_index { |node, at| kept << @values[at] unless node.nil? }
+    kept
   end
 
   def size : Int32
-    @store.size
+    @size
   end
 
   def empty? : Bool
-    @store.empty?
+    @size == 0
   end
 
   def clear : Nil
-    @store = Hash(UInt64, V).new
-    @nodes = Hash(UInt64, ASTNode).new
+    @nodes = [] of ASTNode?
+    @values = [] of V
+    @index = [] of Int32
+    @size = 0
+  end
+
+  # The position of *node*'s entry, or -1.
+  private def entry_of(node : ASTNode) : Int32
+    return -1 if (node.maps & @bit) == 0_u64 || @index.empty?
+    mask = @index.size - 1
+    slot = first_slot(node, mask)
+    while (at = @index[slot]) >= 0
+      found = @nodes[at]
+      return at if found && found.object_id == node.object_id
+      slot = (slot + 1) & mask
+    end
+    -1
+  end
+
+  private def first_slot(node : ASTNode, mask : Int32) : Int32
+    # The heap hands nodes out side by side: the multiplier spreads the address over the high half.
+    ((node.object_id.unsafe_shr(4_u64) &* 0x9E3779B97F4A7C15_u64).unsafe_shr(33_u64) & mask.to_u64).to_i32
+  end
+
+  private def place(node : ASTNode, at : Int32) : Nil
+    mask = @index.size - 1
+    slot = first_slot(node, mask)
+    while @index[slot] >= 0
+      slot = (slot + 1) & mask
+    end
+    @index[slot] = at
+  end
+
+  # Room for one entry more and as many again, with the entries taken out left behind.
+  private def grow : Nil
+    if @size < @nodes.size
+      nodes = Array(ASTNode?).new(@size + 1)
+      values = Array(V).new(@size + 1)
+      @nodes.each_with_index do |node, at|
+        next if node.nil?
+        nodes << node
+        values << @values[at]
+      end
+      @nodes = nodes
+      @values = values
+    end
+    room = 8
+    while room < (@size + 1) * 4
+      room = room * 2
+    end
+    @index = Array(Int32).new(room, -1)
+    @nodes.each_with_index { |node, at| place(node, at) if node }
   end
 end
 
@@ -188,6 +263,16 @@ pub abstract class ASTNode
   property end_location : Location?
   property doc : String?
   property visibility : Visibility?
+  # A bit for each NodeMap the node was put in.
+  property maps : UInt64 = 0_u64
+
+  @@maps_made : Int32 = 0
+
+  def self.next_map_bit : UInt64
+    bit = 1_u64 << (@@maps_made & 63)
+    @@maps_made = @@maps_made &+ 1
+    bit
+  end
 
   def at(@location : Location?) : self
     self

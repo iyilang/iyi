@@ -172,7 +172,7 @@ pub def add_eh_frame(obj : ObjectFile) : Nil
   patch32(w, 0_i64, w.offset - 4_i64)
   obj.frame_descs.each do |desc|
     start = w.offset
-    w.put_le(0_i64, 4) # length, patched below
+    w.put_le(0_i64, 4)            # length, patched below
     w.put_le(w.offset - 0_i64, 4) # CIE pointer: back to the CIE at 0
     w.reloc(RelocKind::PcRel32, desc.symbol, 0_i64)
     w.put_le(0_i64, 4)
@@ -399,23 +399,23 @@ pub def macho_dwarf_file(line : Array(UInt8)) : Bytes
   w.put_le(0x19_i64, 4) # LC_SEGMENT_64
   w.put_le(72_i64 + 80_i64, 4)
   put_fixed(w, "__DWARF", 16)
-  w.put_le(0_i64, 8) # vmaddr
+  w.put_le(0_i64, 8)            # vmaddr
   w.put_le(line.size.to_i64, 8) # vmsize
-  w.put_le(data, 8) # fileoff
+  w.put_le(data, 8)             # fileoff
   w.put_le(line.size.to_i64, 8) # filesize
-  w.put_le(7_i64, 4) # maxprot
-  w.put_le(3_i64, 4) # initprot
-  w.put_le(1_i64, 4) # nsects
+  w.put_le(7_i64, 4)            # maxprot
+  w.put_le(3_i64, 4)            # initprot
+  w.put_le(1_i64, 4)            # nsects
   w.put_le(0_i64, 4)
   put_fixed(w, "__debug_line", 16)
   put_fixed(w, "__DWARF", 16)
-  w.put_le(0_i64, 8) # addr
+  w.put_le(0_i64, 8)            # addr
   w.put_le(line.size.to_i64, 8) # size
-  w.put_le(data, 4) # offset
-  w.put_le(0_i64, 4) # align
-  w.put_le(0_i64, 4) # reloff
-  w.put_le(0_i64, 4) # nreloc
-  w.put_le(0x02000000_i64, 4) # S_ATTR_DEBUG
+  w.put_le(data, 4)             # offset
+  w.put_le(0_i64, 4)            # align
+  w.put_le(0_i64, 4)            # reloff
+  w.put_le(0_i64, 4)            # nreloc
+  w.put_le(0x02000000_i64, 4)   # S_ATTR_DEBUG
   w.put_le(0_i64, 4)
   w.put_le(0_i64, 4)
   w.put_le(0_i64, 4)

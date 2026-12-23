@@ -231,7 +231,7 @@ pub class ObjectFile
   property debug_funcs : Array(DebugFunc)
   property frame_descs : Array(FrameDesc)
   property files : Array(String)
-  property debug_files : Array(String) # the file table DebugFunc rows index
+  property debug_files : Array(String)           # the file table DebugFunc rows index
   property build_version : BuildVersion?         # Mach-O LC_BUILD_VERSION
   property linker_options : Array(String)        # Mach-O LC_LINKER_OPTION
   property data_in_code : Array(DataInCodeEntry) # Mach-O LC_DATA_IN_CODE

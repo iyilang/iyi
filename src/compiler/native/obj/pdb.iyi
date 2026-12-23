@@ -57,9 +57,9 @@ def pdb_info_stream(guid : Array(UInt8), age : Int64) : Array(UInt8)
   w.put_le(1_i64, 4) # capacity
   w.put_le(1_i64, 4) # present bit vector: one word
   w.put_le(1_i64, 4)
-  w.put_le(0_i64, 4) # deleted bit vector: no words
-  w.put_le(0_i64, 4) # the key, an offset into the string buffer
-  w.put_le(5_i64, 4) # the value, the stream
+  w.put_le(0_i64, 4)        # deleted bit vector: no words
+  w.put_le(0_i64, 4)        # the key, an offset into the string buffer
+  w.put_le(5_i64, 4)        # the value, the stream
   w.put_le(20140508_i64, 4) # the features: VC140
   w.bytes
 end
@@ -68,13 +68,13 @@ end
 def pdb_empty_type_stream(version : Int64) : Array(UInt8)
   w = SectionWriter.new
   w.put_le(version, 4)
-  w.put_le(56_i64, 4)  # header size
-  w.put_le(4096_i64, 4) # first type index
-  w.put_le(4096_i64, 4) # one past the last
-  w.put_le(0_i64, 4)   # record bytes
+  w.put_le(56_i64, 4)     # header size
+  w.put_le(4096_i64, 4)   # first type index
+  w.put_le(4096_i64, 4)   # one past the last
+  w.put_le(0_i64, 4)      # record bytes
   w.put_le(0xffff_i64, 2) # hash stream
   w.put_le(0xffff_i64, 2)
-  w.put_le(4_i64, 4) # hash key size
+  w.put_le(4_i64, 4)       # hash key size
   w.put_le(0x3ffff_i64, 4) # hash buckets
   w.put_le(0_i64, 4)
   w.put_le(0_i64, 4)
@@ -104,7 +104,7 @@ end
 
 def pdb_symbol_record(w : SectionWriter, f : PdbFunction) : Nil
   start = w.offset
-  w.put_le(0_i64, 2) # length, patched below
+  w.put_le(0_i64, 2)      # length, patched below
   w.put_le(0x1110_i64, 2) # S_GPROC32
   w.put_le(0_i64, 4)
   w.put_le(0_i64, 4)
@@ -215,7 +215,7 @@ def pdb_dbi_stream(functions : Array(PdbFunction), module_stream : Int64, sym_by
   w = SectionWriter.new
   w.put_le(0xffffffff_i64, 4)
   w.put_le(19990903_i64, 4)
-  w.put_le(1_i64, 4) # age
+  w.put_le(1_i64, 4)      # age
   w.put_le(0xffff_i64, 2) # global, public and symbol-record streams: none
   w.put_le(0_i64, 2)
   w.put_le(0xffff_i64, 2)

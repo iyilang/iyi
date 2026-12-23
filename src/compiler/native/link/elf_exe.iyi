@@ -26,24 +26,24 @@ import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind,
 import std/slice::{Slice, Bytes}
 
 class ExeConst
-  G_TEXT    =  0_i64
-  G_RODATA  =  1_i64
-  G_EHFRAME =  2_i64
-  G_RELRO   =  3_i64
-  G_GOT     =  4_i64
-  G_TDATA   =  5_i64
-  G_DATA    =  6_i64
-  G_TBSS    =  7_i64
-  G_BSS     =  8_i64
-  G_RELA    =  9_i64
+  G_TEXT    = 0_i64
+  G_RODATA  = 1_i64
+  G_EHFRAME = 2_i64
+  G_RELRO   = 3_i64
+  G_GOT     = 4_i64
+  G_TDATA   = 5_i64
+  G_DATA    = 6_i64
+  G_TBSS    = 7_i64
+  G_BSS     = 8_i64
+  G_RELA    = 9_i64
   # The unwind table's index, and the debug sections: they are not loaded, so the linker lays them out in the file
   # after the loaded part and a symbol in them is the offset within its group.
-  G_EHHDR   = 10_i64
-  G_LINE    = 11_i64
-  G_INFO    = 12_i64
-  G_ABBREV  = 13_i64
-  G_STR     = 14_i64
-  G_COUNT   = 15_i64
+  G_EHHDR  = 10_i64
+  G_LINE   = 11_i64
+  G_INFO   = 12_i64
+  G_ABBREV = 13_i64
+  G_STR    = 14_i64
+  G_COUNT  = 15_i64
   # Section header numbers. The header table is ELF's: 0 is null, 1 .text, and so on to .shstrtab.
   SH_TEXT     =  1_i64
   SH_RODATA   =  2_i64
@@ -65,42 +65,42 @@ class ExeConst
   SH_STR      = 18_i64
   SH_COUNT    = 19_i64
   # How a symbol resolves.
-  R_NONE        =         -1_i64
-  R_GROUP       =          0_i64
-  R_CONST       =          1_i64
-  R_ZERO        =          2_i64
-  R_LINK        =          3_i64
-  R_TLS         =          4_i64
-  R_DROPPED     =          5_i64
-  PAGE_X86      =     0x1000_i64
-  PAGE_ARM      =    0x10000_i64
-  LOW12         =      0xfff_i64
-  EHDR_SIZE     =         64_i64
-  PHDR_SIZE     =         56_i64
-  SHDR_SIZE     =         64_i64
-  SYM_SIZE      =         24_i64
-  TLS_TCB       =         16_i64
-  ET_DYN        =          3_i64
-  EM_X86_64     =         62_i64
-  EM_AARCH64    =        183_i64
-  PF_X          =          1_i64
-  PF_W          =          2_i64
-  PF_R          =          4_i64
-  PT_LOAD       =          1_i64
-  PT_TLS        =          7_i64
-  PT_PHDR       =          6_i64
-  PT_GNU_RELRO  = 0x6474e552_i64
+  R_NONE          =         -1_i64
+  R_GROUP         =          0_i64
+  R_CONST         =          1_i64
+  R_ZERO          =          2_i64
+  R_LINK          =          3_i64
+  R_TLS           =          4_i64
+  R_DROPPED       =          5_i64
+  PAGE_X86        =     0x1000_i64
+  PAGE_ARM        =    0x10000_i64
+  LOW12           =      0xfff_i64
+  EHDR_SIZE       =         64_i64
+  PHDR_SIZE       =         56_i64
+  SHDR_SIZE       =         64_i64
+  SYM_SIZE        =         24_i64
+  TLS_TCB         =         16_i64
+  ET_DYN          =          3_i64
+  EM_X86_64       =         62_i64
+  EM_AARCH64      =        183_i64
+  PF_X            =          1_i64
+  PF_W            =          2_i64
+  PF_R            =          4_i64
+  PT_LOAD         =          1_i64
+  PT_TLS          =          7_i64
+  PT_PHDR         =          6_i64
+  PT_GNU_RELRO    = 0x6474e552_i64
   PT_GNU_EH_FRAME = 0x6474e550_i64
-  PT_GNU_STACK  = 0x6474e551_i64
-  SHT_PROGBITS  =          1_i64
-  SHT_SYMTAB    =          2_i64
-  SHT_STRTAB    =          3_i64
-  SHT_NOBITS    =          8_i64
-  SHF_WRITE     =          1_i64
-  SHF_ALLOC     =          2_i64
-  SHF_EXECINSTR =          4_i64
-  SHF_TLS       =      0x400_i64
-  SHN_ABS       =     0xfff1_i64
+  PT_GNU_STACK    = 0x6474e551_i64
+  SHT_PROGBITS    =          1_i64
+  SHT_SYMTAB      =          2_i64
+  SHT_STRTAB      =          3_i64
+  SHT_NOBITS      =          8_i64
+  SHF_WRITE       =          1_i64
+  SHF_ALLOC       =          2_i64
+  SHF_EXECINSTR   =          4_i64
+  SHF_TLS         =      0x400_i64
+  SHN_ABS         =     0xfff1_i64
 end
 
 # Whether an output group is one of the debug sections, which are not loaded.

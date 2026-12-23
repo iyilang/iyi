@@ -563,6 +563,7 @@ def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32)) : Array(
         same_home = fn.vreg_home[d.reg] >= 0 && fn.vreg_home[d.reg] == fn.vreg_home[s.reg]
         same_slot = fn.vreg_home[d.reg] < 0 && fn.vreg_home[s.reg] < 0 && !fn.vreg_rematerializable[d.reg] && !fn.vreg_rematerializable[s.reg] && fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot
         if d.reg == s.reg || same_home || same_slot
+          cache.each_with_index { |v, r| cache[r] = -1 if v == d.reg } if same_slot && d.reg != s.reg # shared-slot-forgets
           next
         end
       end

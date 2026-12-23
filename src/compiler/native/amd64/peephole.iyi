@@ -784,7 +784,8 @@ def memory_update(insts : Array(MInst), k : Int32) : MInst?
   r = load.defs[0].reg
   base = load.uses[0].reg
   return nil unless base != r && store.uses[0].reg == r && store.uses[1].reg == base && sum.defs[0].reg == r && sum.uses[0].reg == r
-  return nil if (sum.size == 32 ? 32 : 64) != size && flags_wanted?(insts, k + 1) # memory-update-flags
+  # An operation on 32 bits clears the upper half of what a 64-bit store writes.
+  return nil if (sum.size == 32 ? 32 : 64) != size && (size == 64 || flags_wanted?(insts, k + 1)) # memory-update-width
   if sum.uses.size == 2
     return nil if sum.uses[1].reg == r
     m = MInst.new(XOp::MemAlu.value.to_i32)

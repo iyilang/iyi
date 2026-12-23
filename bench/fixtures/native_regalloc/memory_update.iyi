@@ -1,0 +1,90 @@
+module memory_update
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/regs::{rax, rbx, rcx}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/amd64/peephole::{peephole_function}
+
+# A load, an addition to what it brought and the store of that back are one instruction when the addition is as wide as the
+# memory. A 32-bit one behind a 64-bit load clears the upper half, and the overflow of a 64-bit one is not that of 32 bits; where
+# nothing asks for the flags the low half is the same. Prints how many instructions are left ahead of the way out.
+def left(memory : Int32, sum : Int32, asked : Bool) : Int32
+  fn = MFunction.new("update")
+  fn.isa = isa_amd64
+  2.times { |k| fn.blocks << MBlock.new(k, "b#{k}") }
+  block = fn.blocks[0]
+  load = MInst.new(XOp::Load.value.to_i32)
+  load.size = memory
+  load.signed = true
+  load.defs << Operand.new(OperandKind::Physical, rax)
+  load.uses << Operand.new(OperandKind::Physical, rbx)
+  add = MInst.new(XOp::AddImm.value.to_i32)
+  add.size = sum
+  add.imm = 5_i64
+  add.defs << Operand.new(OperandKind::Physical, rax)
+  add.uses << Operand.new(OperandKind::Physical, rax)
+  store = MInst.new(XOp::Store.value.to_i32)
+  store.size = memory
+  store.uses << Operand.new(OperandKind::Physical, rax)
+  store.uses << Operand.new(OperandKind::Physical, rbx)
+  block.insts << load
+  block.insts << add
+  block.insts << store
+  if asked
+    over = MInst.new(XOp::Jcc.value.to_i32)
+    over.target = 1
+    block.insts << over
+  end
+  block.insts << MInst.new(XOp::Ret.value.to_i32)
+  fn.blocks[1].insts << MInst.new(XOp::Ret.value.to_i32)
+  peephole_function(fn)
+  block.insts.size - (asked ? 2 : 1)
+end
+
+def slot(n : Int32) : Operand
+  Operand.new(OperandKind::FrameSlot, n)
+end
+
+# The same of a frame slot, with something between the addition and the store: a load of the slot (0), a load of another (1), or a
+# store through a pointer, which may be the slot when its address is taken (2), and is not when it holds a spilled value (3).
+def framed(between : Int32) : Int32
+  fn = MFunction.new("frame")
+  fn.isa = isa_amd64
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  2.times { fn.frame.add_slot(8_i64, 8) }
+  fn.new_vreg(RegClass::Gpr)
+  fn.vreg_home << -1
+  fn.vreg_slot << (between == 2 ? 1 : 0)
+  load = MInst.new(XOp::LoadFrame.value.to_i32)
+  load.size = 64
+  load.defs << Operand.new(OperandKind::Physical, rax)
+  load.uses << slot(0)
+  add = MInst.new(XOp::AddImm.value.to_i32)
+  add.size = 64
+  add.imm = 5_i64
+  add.defs << Operand.new(OperandKind::Physical, rax)
+  add.uses << Operand.new(OperandKind::Physical, rax)
+  other = MInst.new((between < 2 ? XOp::LoadFrame : XOp::Store).value.to_i32)
+  other.size = 64
+  if between < 2
+    other.defs << Operand.new(OperandKind::Physical, rcx)
+    other.uses << slot(between)
+  else
+    other.uses << Operand.new(OperandKind::Physical, rcx)
+    other.uses << Operand.new(OperandKind::Physical, rbx)
+  end
+  store = MInst.new(XOp::StoreFrame.value.to_i32)
+  store.size = 64
+  store.uses << Operand.new(OperandKind::Physical, rax)
+  store.uses << slot(0)
+  ret = MInst.new(XOp::Ret.value.to_i32)
+  ret.uses << Operand.new(OperandKind::Physical, rcx)
+  [load, add, other, store, ret].each { |inst| block.insts << inst }
+  peephole_function(fn)
+  block.insts.size - 1
+end
+
+puts "#{framed(0)} #{framed(1)} #{framed(2)} #{framed(3)}"
+puts "#{left(64, 64, true)} #{left(32, 32, true)} #{left(32, 64, false)} #{left(32, 64, true)} #{left(64, 32, false)}"

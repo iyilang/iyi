@@ -1073,6 +1073,25 @@ else
   cat "$WORK/peephole_call_clobber.pristine.log"
 fi
 
+# An update of a value in memory by one instruction is as wide as the memory, or nothing asks for more than its low half, and
+# nothing else touches the value meanwhile.
+check_memory_update() {
+  local ignored=$1 exe="$WORK/memory-update-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/memory_update.iyi")" >"$WORK/memory-update.log" 2>&1; then
+    cat "$WORK/memory-update.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != $'4 2 4 2\n1 1 1 3 3' ]; then
+    echo "updates in memory: got $line, expected 4 2 4 2 and 1 1 1 3 3"
+    return 1
+  fi
+  echo "peephole: an update in memory does what the instructions it stands for did"
+}
+if ! check_memory_update "$DRV"; then
+  fail "memory update fixture"
+fi
+
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
 # Without the edge, w takes v's register inside carry.
@@ -1426,8 +1445,8 @@ check_reload_carried() {
     echo "carried reload fixture could not run"
     return 2
   fi
-  if [ "$values" != '0 1 1' ]; then
-    echo "carried reloads: got $values, expected 0 1 1"
+  if [ "$values" != '0 1 1 2' ]; then
+    echo "carried reloads: got $values, expected 0 1 1 2"
     return 1
   fi
 }
@@ -1929,6 +1948,10 @@ prove_mutation "reload carried: a block entered from two takes what the last of 
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   'entered[s] == 1 ? b : -1 # reload-sole-way' \
   'b # reload-sole-way'
+prove_mutation "reload carried: a register keeps the old value of a copy that shares its source's slot" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  '          cache.each_with_index { |v, r| cache[r] = -1 if v == d.reg } if same_slot && d.reg != s.reg # shared-slot-forgets' \
+  '          nil # shared-slot-forgets'
 prove_mutation "reload reuse: retain GPR scratch across inline asm" \
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   '      gprs.each { |r| cache[r] = -1 } # asm-clears-scratch-cache' \
@@ -2250,6 +2273,22 @@ prove_mutation "peephole: a copy is read through its source after a call has clo
   src/compiler/native/amd64/peephole.iyi check_peephole_call_clobber \
   '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' \
   '      nil'
+prove_mutation "peephole: a 64-bit value in memory is updated by an operation on its low half" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '(size == 64 || flags_wanted?(insts, k + 1)) # memory-update-width' \
+  'flags_wanted?(insts, k + 1) # memory-update-width'
+prove_mutation "peephole: the overflow of a 32-bit update answers for a 64-bit sum" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '(size == 64 || flags_wanted?(insts, k + 1)) # memory-update-width' \
+  'size == 64 # memory-update-width'
+prove_mutation "peephole: a slot is updated in place past another use of the slot" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '    return nil if i != j && (insts[i].uses.any? { |u| u.kind == OperandKind::FrameSlot && u.reg == slot.reg } || !(spilled[slot.reg] || memory_free?(amd64_op(insts[i].opcode), insts[i]))) # frame-rmw-between' \
+  '    nil # frame-rmw-between'
+prove_mutation "peephole: a slot whose address is taken is updated in place past a store" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '!(spilled[slot.reg] || memory_free?(' \
+  '!(true || memory_free?('
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

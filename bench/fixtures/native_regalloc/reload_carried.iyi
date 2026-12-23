@@ -65,4 +65,20 @@ compare.size = 64
 compare.uses << virtual(other)
 compare.uses << virtual(0)
 rewrite_spills(fn)
-puts "#{carried} #{behind} #{loads(fn, 1)}"
+framed = loads(fn, 1)
+
+# A copy between two values that share a slot moves nothing, but the register that held the first no longer does.
+fn = spilled(1, false)
+source = fn.new_vreg(RegClass::Gpr)
+fn.vreg_home << -1
+fn.vreg_slot << fn.vreg_slot[0]
+add(fn, 0, MOp::CmpImm.value.to_i32).uses << virtual(0)
+add(fn, 0, MOp::MovImm.value.to_i32).defs << virtual(source)
+copy = add(fn, 0, MOp::Mov.value.to_i32)
+copy.size = 64
+copy.defs << virtual(0)
+copy.uses << virtual(source)
+last = add(fn, 0, MOp::CmpImm.value.to_i32)
+last.uses << virtual(0)
+rewrite_spills(fn)
+puts "#{carried} #{behind} #{framed} #{loads(fn, 0)}"

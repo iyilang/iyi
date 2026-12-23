@@ -522,9 +522,6 @@ X86_PRESSURE=1 mutation 'peephole: a slot compared with a constant is subtracted
 X86_PRESSURE=1 mutation 'peephole: a slot is updated in place though its register is read after' "$PEEP" \
   '  return nil if n < 0 || (live_after[n] & bit_of(r)) != 0_u64 # frame-rmw-dead' \
   '  return nil if n < 0 # frame-rmw-dead' default,release coalesce_spill addr_fold
-X86_PRESSURE=1 mutation 'peephole: a slot is updated in place past another use of the slot' "$PEEP" \
-  '    return nil if i != j && (insts[i].uses.any? { |u| u.kind == OperandKind::FrameSlot && u.reg == slot.reg } || !(spilled[slot.reg] || memory_free?(amd64_op(insts[i].opcode), insts[i]))) # frame-rmw-between' \
-  '    nil # frame-rmw-between' default,release coalesce_spill addr_fold address_forms pressure_frame
 X86_PRESSURE=1 mutation 'encoder: a slot updated by a register is compared with it' "$ENCODE" \
   'put(with_mem(alu(inst.cond, 64, reg(inst.uses[0]), 0), slot_mem(inst.uses[1])))' \
   'put(with_mem(alu(7, 64, reg(inst.uses[0]), 0), slot_mem(inst.uses[1])))' default,release coalesce_spill addr_fold address_forms pressure_frame

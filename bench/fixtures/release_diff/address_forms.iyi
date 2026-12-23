@@ -68,6 +68,15 @@ def widths(p : Pointer(UInt8), i : Int64) : Int64
   a &+ b &* 3_i64 &+ c &* 5_i64 &+ d &* 7_i64 &+ (p + i).value.to_i64
 end
 
+# A sum of the low half, stored whole.
+@[NoInline]
+def low_halves(p : Pointer(UInt64), q : Pointer(Int64), step : UInt32) : Nil
+  p.value = (p.value.unsafe_to_u32 &+ step).to_u64
+  p[1] = (p[1].unsafe_to_u32 &+ 7_u32).to_u64
+  p[2] = (p[2].unsafe_to_u32 & 4042322160_u32).to_u64
+  q.value = (q.value.unsafe_to_i32 ^ -5).unsafe_to_u32.to_i64
+end
+
 # Constants stored behind an address: the address' own distance, and the store's.
 @[NoInline]
 def stamped(p : Pointer(Int32), q : Pointer(Int64), j : Int64) : Nil
@@ -288,6 +297,12 @@ p32 = Pointer(Int32).malloc(16_u64)
 p64 = fresh(16)
 puts "updated #{updated(p32, p64, 3, 7)} #{updated(p32, p64, 5, 5)} #{(0...16).map { |i| p32[i] }}"
 puts "moved #{moved_index(fresh(12), 9)} walked #{walked(fresh(12), 9)}"
+halves = Pointer(UInt64).malloc(3_u64)
+3.times { |i| halves[i] = 18446744073709551615_u64 }
+signed = Pointer(Int64).malloc(1_u64)
+signed.value = -1_i64
+low_halves(halves, signed, 9_u32)
+puts "halves #{(0...3).map { |i| halves[i] }} #{signed.value}"
 stamps = Pointer(Int32).malloc(8_u64)
 wide = Pointer(Int64).malloc(8_u64)
 stamped(stamps, wide, 2_i64)

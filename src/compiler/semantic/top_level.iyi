@@ -21,6 +21,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, ex
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/loader::{Loader}
+import compiler/mod/resolution::{ImportResolution}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 
 pub class TypeException
@@ -357,6 +358,8 @@ pub abstract class Type
 
   def ==(other : Type) : Bool
     return true if object_id == other.object_id
+    # A type parameter is no class, module or alias of its name (hosted compares types by identity).
+    return false if is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
     full_name == other.full_name
   end
 
@@ -465,6 +468,14 @@ pub abstract class Type
   # own override), its completed answer memoized here.
   def subtype_of?(other : Type, walk : SubtypeWalk) : Bool
     return true if self == other
+    # A recursive alias stays a type of its own (Type#remove_alias_if_simple); hosted's implements? goes through the type it
+    # stands for, on either side.
+    if other.is_a?(AliasType)
+      return subtype_of?(@program.remove_alias(other), walk)
+    end
+    if self.is_a?(AliasType)
+      return @program.remove_alias(self).subtype_of?(other, walk)
+    end
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
     return subtype_of?(target, walk) unless target == other
@@ -2403,31 +2414,28 @@ pub class RestrictionResolver
     a.name == b.name
   end
 
-  # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own
-  # target's type arguments, so `R` and `Array(R)` with `alias R = Array(R)` are one type; any other
-  # answer that rests on a recursive alias is refused by name, since this port's calls don't match
-  # such a restriction as hosted does.
+  # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own target's type arguments, so `R`
+  # and `Array(R)` with `alias R = Array(R)` are one type, and two different recursive aliases are two types, neither a
+  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Any other answer that rests
+  # on a recursive alias is refused by name, since this port's calls don't match such a restriction as hosted does.
   def compare(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    if recursive = cycle_in(a) || cycle_in(b)
-      raise "the recursive alias #{recursive.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
-    end
     restriction_of?(a, b)
   end
 
-  def cycle_in(resolved : ResolvedRestriction) : Type?
-    return resolved.base if resolved.kind == ResolvedRestriction::Kind::Cycle
-    resolved.args.each do |arg|
-      if found = cycle_in(arg)
-        return found
-      end
-    end
-    nil
+  # A recursive alias (a Cycle) met where two restrictions are compared: it is the alias it is and no other, so two different
+  # ones are unrelated; against anything else the answer is hosted's walk of the alias's target, which is not ported.
+  def cycle_unrelated?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    cycle = ResolvedRestriction::Kind::Cycle
+    return false unless a.kind == cycle || b.kind == cycle
+    return true if a.kind == cycle && b.kind == cycle
+    raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
   end
 
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
+    return false if cycle_unrelated?(a, b)
     if a.members?
       return a.args.all? { |member| restriction_of?(member, b) }
     end
@@ -2493,6 +2501,7 @@ pub class RestrictionResolver
   # Hosted Type#implements?, *a* implements *b*.
   def implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
+    return false if cycle_unrelated?(a, b)
     if b.members?
       return b.args.any? { |member| implements?(a, member) }
     end
@@ -3414,6 +3423,18 @@ pub class AliasType < NamedType
     nil
   end
 
+  # Hosted Type#metaclass of an alias that stays one (`typeof(recs[0])` of a `recs : Array(Rec)`): a metaclass of its own.
+  def alias_metaclass : MetaclassType
+    if meta = @alias_metaclass
+      return meta
+    end
+    meta = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @alias_metaclass = meta
+    meta
+  end
+
+  @alias_metaclass : MetaclassType? = nil
+
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @value : ASTNode)
     super(program, namespace, name)
   end
@@ -3450,9 +3471,16 @@ pub class AliasType < NamedType
     end
     @resolving_value = true
     defer @resolving_value = false
+    saved_imports = @program.current_imports
+    defer @program.current_imports = saved_imports
     if at = @aliased_type
       at
     else
+      # The value is read with the imports of the file that wrote it (hosted types.cr:3209-3214 reads
+      # the path in the alias's own scope), not those of whichever file names the alias first.
+      if imports = @program.written_imports(@value)
+        @program.current_imports = imports
+      end
       scope = @namespace || @program
       if @value.is_a?(Generic) && @program.merge_hook.nil?
         # Before the type system is installed this is only a display name, not
@@ -4721,9 +4749,16 @@ pub class SemanticProgram < NonGenericModuleType
   # Program#iyi_import_root (the entry's directory). A driver sets it; nil leaves the
   # project root and IYI_PATH.
   property entry_dir : String?
-  # The file each `import`'s module path named in the loader's resolution, by that path (Loader#import_files), under the
-  # name the loader loaded it by. Empty for a program the loader did not read; import_file then looks for the file.
-  property import_files : Hash(String, String)
+  # What each `import` named in the loader's resolution (Loader#resolutions), by ImportResolution.key of the package the
+  # importing file belongs to and the path as written, the file under the name the loader loaded it by. Empty for a program
+  # the loader did not read; import_file then looks for the file.
+  property import_resolutions : Hash(String, ImportResolution)
+  # The prefix of the package each file was loaded in (Loader#file_packages), by the name the loader loaded it by.
+  property file_packages : Hash(String, String)
+  # The files each file imports, and the ones a `pub import` hands on, by normal path (Loader's ModuleInfo#user_imports,
+  # #exported_imports): the reach of an import's names (hosted `iyi_module_imports`, `iyi_exported_imports`).
+  getter module_edges : Hash(String, Array(String)) = Hash(String, Array(String)).new
+  getter exported_edges : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # Whether a refusal the pass can carry on past (an impl of an unresolved target) is
   # skipped instead of raised. The typed dump of a whole program sets it.
   property total_mode : Bool
@@ -5432,10 +5467,13 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted TypeLookup's `type.remove_alias_if_simple` (type_lookup.cr:176, types.cr:3185): an alias named in a written
   # type is its aliased type. A recursive alias (`alias Rec = Int32 | Array(Rec)`) names itself inside its own value,
   # which keeps it there; hosted keeps such an alias as the type wherever it is named after that (`[] of Rec` is
-  # `Array(Rec)`), which the port's types cannot hold, so that use is refused by name (remove_alias below).
+  # `Array(Rec)`, a value of it typed `Rec`).
   def remove_alias_if_simple(type : Type) : Type
     return type unless type.is_a?(AliasType)
     return type if recursive_alias_now?(type)
+    resolved = type.as(AliasType)
+    resolved.process_value
+    return type unless resolved.simple?
     remove_alias(type)
   end
 
@@ -5445,7 +5483,6 @@ pub class SemanticProgram < NonGenericModuleType
     return type unless type.is_a?(AliasType)
     first = type.as(AliasType)
     current = first.process_value
-    refuse_recursive_alias(first) unless first.simple?
     return current unless current.is_a?(AliasType)
     seen = Set(UInt64).new
     seen.add(first.object_id)
@@ -5457,7 +5494,6 @@ pub class SemanticProgram < NonGenericModuleType
       seen.add(id)
       chained = current.as(AliasType)
       current = chained.process_value
-      refuse_recursive_alias(chained) unless chained.simple?
     end
     current
   end
@@ -5471,10 +5507,6 @@ pub class SemanticProgram < NonGenericModuleType
     true
   end
 
-  def refuse_recursive_alias(alias_type : AliasType) : Nil
-    refuse_port("the recursive alias #{alias_type.name} named as a type is not ported (hosted keeps the alias itself as the type, types.cr AliasType#remove_alias_if_simple)")
-  end
-
   # Bare-file declaration re-resolution must not force an unresolved alias:
   # a file can name external types from a prelude or another unit not loaded
   # by the probe. This is probe tolerance, not hosted alias semantics.
@@ -5486,13 +5518,11 @@ pub class SemanticProgram < NonGenericModuleType
     @optional_aliases[id] = true
     defer @optional_aliases.delete(id)
     if cached = alias_type.aliased_type
-      refuse_recursive_alias(alias_type) unless alias_type.simple?
       return remove_alias?(cached)
     end
     scope = alias_type.namespace || self
     target = lookup_type_node?(alias_type.value, scope)
     return nil if target.nil?
-    refuse_recursive_alias(alias_type) unless alias_type.simple?
     remove_alias?(target.as(Type))
   end
 
@@ -5535,7 +5565,8 @@ pub class SemanticProgram < NonGenericModuleType
     @current_import_defs = Hash(String, Array(Def)).new
     @project_root = nil
     @entry_dir = nil
-    @import_files = Hash(String, String).new
+    @import_resolutions = Hash(String, ImportResolution).new
+    @file_packages = Hash(String, String).new
     @total_mode = false
     @normalizer = NormalizerProgram.new(false)
     @carried_refusals = [] of String
@@ -6333,6 +6364,13 @@ pub class SemanticProgram < NonGenericModuleType
   # file that wrote it: hosted Type#lookup_path_item reads the writing scope's imported
   # modules (path_lookup.cr), so a pass run after the files are visited must not read
   # whichever file's imports were in force last. A node with no location keeps them.
+  # The imports of the file that wrote *written*; nil for a node with no location or from a file not visited.
+  def written_imports(written : ASTNode) : Hash(String, Type)?
+    if location = written.location
+      @file_imports[location.import_file]? || @file_imports[normalize_path(location.import_file)]?
+    end
+  end
+
   def lookup_written_type?(node : ASTNode, current_type : ModuleType, written : ASTNode = node) : Type?
     saved = @current_imports
     if location = written.location
@@ -6360,7 +6398,7 @@ pub class SemanticProgram < NonGenericModuleType
             g.type_vars.each do |t|
               arg = lookup_type_node?(t, current_type)
               return nil unless arg
-              type_args << (recursive_alias_now?(arg) ? arg : remove_alias(arg))
+              type_args << remove_alias_if_simple(arg)
             end
             # Hosted's lookup_type? answers nil for a type its instantiation refuses (type_lookup.cr 287-389 rescue CodeError
             # when it does not raise): a ReferenceStorage of a type that cannot be stored, as `def f(x : ReferenceStorage(Int32))`
@@ -7504,15 +7542,19 @@ pub class TopLevelVisitor < Visitor
       @program.file_import_defs[loc.filename] = @program.current_import_defs
       @program.file_import_macros[loc.filename] = @import_macros
     end
-    file = import_file(written)
+    resolution = import_resolution(written, @file)
+    file = import_file(written, @file)
     unless file
       refuse_port("can't find module '#{written}'")
     end
-    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it.
+    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it. The path is the
+    # canonical one: a package's module is its requirement's prefix and its path inside the package.
+    canonical = resolution ? resolution.canonical : written
     key = TopLevelVisitor.expanded_source(file.as(String))
-    @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
+    @program.module_paths[key] = canonical unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true)
-    unit = using_module(node, written, file.as(String)) if node.names || node.glob
+    unit = using_module(node, resolution ? resolution.expanded : written, file.as(String), resolution ? resolution.segments : nil) if node.names || node.glob
+    check_names_reach(unit.as(ModuleType), resolution ? resolution.expanded : written) if (node.names || node.glob) && unit
     if names = node.names
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
@@ -7555,12 +7597,34 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 483-507), the wall made per file: a file reaches with an import's names
+  # exactly what it imported, plus what those imports re-export with `pub import`, transitively - a facade may hand its
+  # dependencies on, a private import may not. Only for a module somebody imported under that path: a unit that appears in no
+  # import edge exists because this very source declared it.
+  def check_names_reach(unit : ModuleType, written : String) : Nil
+    return unless unit.iyi_unit
+    registered = false
+    @program.module_paths.each_value { |path| registered = true if path == written }
+    return unless registered
+    start = normalize_path(@file || @program.entry_file)
+    seen = Set(String).new
+    queue = [] of String
+    (@program.module_edges[start]? || [] of String).each { |file| queue << file }
+    while file = queue.pop?
+      next if seen.includes?(file)
+      seen.add(file)
+      return if @program.module_paths[TopLevelVisitor.expanded_source(file)]? == written
+      (@program.exported_edges[file]? || [] of String).each { |handed| queue << handed }
+    end
+    raise("`import #{written}` names a module this file does not reach \u{2014} it is in the program only because some other file imported it. Import it from this file, or have a module this file imports re-export it with `pub import #{written}` (SPEC.md R-1, R-2b)")
+  end
+
   # Hosted visit(UsingDecl) (top_level_visitor.cr 376-433): the scope half of `import a/b::{x}` and `import a/b::*` names
   # the type `A::B` its path spells (R-1: a module's path is its file's path), whichever file declares it, and brings names
   # of that type. The type is not there when the file declares another module, or none: the file the import loaded is read
   # for its own header and says which of the two it is. A trait or a type that is no module has no names to bring.
-  def using_module(node : ImportDecl, written : String, file : String) : ModuleType
-    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
+  def using_module(node : ImportDecl, written : String, file : String, namespace : Array(String)? = nil) : ModuleType
+    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }
     found = @program.lookup_type_path?(Path.new(segments, true), @current_type)
     if found
       if found.trait?
@@ -7738,14 +7802,26 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
+  # What the loader found for an `import` of *written* written in *file* (hosted resolves an import where it is visited, and a
+  # short name, a requirement's prefix and a package's own files mean different files in different packages): nil when the
+  # loader did not read the program.
+  def import_resolution(written : String, file : String?) : ImportResolution?
+    context = ""
+    if from = file
+      context = @program.file_packages[normalize_path(from)]? || @program.file_packages[from]? || ""
+    end
+    @program.import_resolutions[ImportResolution.key(context, written)]?
+  end
+
   # iyi: `import a/b` resolved as the hosted build resolves it (Program#iyi_import_candidates):
   # the entry file's directory first, then the root its header names (only when the entry's
   # path ends with that header), then IYI_PATH. A `.cr` file found at a root is Crystal's
   # library, which this pass does not read, so it is refused by name.
-  def import_file(written : String) : String?
+  def import_file(written : String, from : String? = nil) : String?
     # The loader resolved this path already, as hosted does once for the whole program: the file it names is one file
     # under the name it was first loaded by, however the roots spell it.
-    if resolved = @program.import_files[written]?
+    if found = import_resolution(written, from || @file)
+      resolved = found.file
       if resolved.ends_with?(".cr")
         refuse_port("`#{written}` is Crystal's library (#{resolved}), which this pass does not read")
       end

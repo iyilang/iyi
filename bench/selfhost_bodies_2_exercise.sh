@@ -100,7 +100,9 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       end
       obj.accept(self)
       if ot = child_type(obj)
-        rec_type = ot
+        # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
+        # lookup_matches to its aliased type).
+        rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -154,7 +156,9 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       end
       obj.accept(self)
       if ot = child_type(obj)
-        rec_type = ot
+        # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
+        # lookup_matches to its aliased type).
+        rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil

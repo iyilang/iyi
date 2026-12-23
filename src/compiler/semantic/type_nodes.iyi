@@ -20,7 +20,7 @@ module compiler/semantic/type_nodes
 
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NamedArgument, NilableCast, NumberLiteral, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/top_level::{bare_generic_trait?, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
@@ -56,6 +56,10 @@ pub def type_node_metaclass(type : Type) : Type?
   # Hosted UnionType#metaclass (types.cr 3569): `typeof` of a union value is the union's metaclass.
   if type.is_a?(UnionType)
     return type.as(UnionType).metaclass
+  end
+  # A recursive alias stays itself as a type, so its value's `typeof` is the alias's own metaclass.
+  if type.is_a?(AliasType) && !type.as(AliasType).simple?
+    return type.as(AliasType).alias_metaclass
   end
   TypeUnification.metaclass_of(type)
 end

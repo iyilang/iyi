@@ -3724,7 +3724,6 @@ prove_mutation "an alias of a virtual type names its base's metaclass in an expr
 for refused in "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
-               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported" \
                "pipeline_bare_class_method_self_refused:whose return type names self" \
                "pipeline_bare_class_method_self_class_refused:whose return type names self" \
                "pipeline_bare_class_method_allocate_refused:can't create instance of generic class Box(T) without specifying its type vars" \
@@ -6259,23 +6258,47 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1
 fi
-# Two recursive aliases as overload restrictions: hosted builds the program; the port's calls don't match such a
-# restriction as hosted does, so the overload comparison refuses it by name instead of building it with the wrong def.
-ALIAS_CYCLE_REFUSED="the recursive alias S as a restriction next to another overload"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_alias_recursive_overload_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_alias_recursive_overload_refused.iyi" > "$WORK/alias_cycle_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_alias_recursive_overload_refused"
-  cat "$WORK/alias_cycle_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED"; then
-  echo "  pipeline_alias_recursive_overload_refused built by hosted, refused by native: $ALIAS_CYCLE_REFUSED"
+# Recursive aliases and what hosted keeps of them. Hosted keeps a recursive alias as the type wherever it is named after it is
+# resolved (`[] of Rec` is `Array(Rec)`, a value of it is typed `Rec`, `typeof` of one prints `Rec`), looks a call on such a
+# value up in the type the alias stands for, takes an argument of any member of it where a proc or a generic argument is
+# written with it, and keeps two different recursive aliases apart as overload restrictions (neither is a restriction of the
+# other, AliasType#restrict). Built and run as hosted's below, each decisive mutant refused or different.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for fixture in pipeline_recursive_alias pipeline_alias_recursive_overload; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-100)"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a recursive alias named as a type after it is resolved is removed" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return type unless resolved.simple?' '    nil' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "the metaclass of a recursive alias's value is its own" \
+    "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '  if type.is_a?(AliasType) && !type.as(AliasType).simple?' '  if false' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "a generic argument written with a recursive alias keeps it" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '              type_args << remove_alias_if_simple(arg)' '              type_args << remove_alias(arg)' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "an instance is a subtype of the recursive alias it is a member of" \
+    "$REPO/src/compiler/types/types.iyi" \
+    $'    return subtype_of?(@program.remove_alias(other)) if other.is_a?(AliasType)\n' '' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "a call on a value typed as a recursive alias looks the union up" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot' '        rec_type = ot' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "two different recursive aliases are unrelated restrictions" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    return true if a.kind == cycle && b.kind == cycle\n' '' -- \
+    closure_run_refusal_check pipeline_alias_recursive_overload || status=1
 else
-  echo "  FAIL: the port did not refuse pipeline_alias_recursive_overload_refused"
-  status=1
+  host_limited "selfhost_pipeline: the run checks of pipeline_recursive_alias and pipeline_alias_recursive_overload need a host that runs the programs they build"
 fi
-prove_mutation "an overload comparison that rests on a recursive alias is answered" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if recursive = cycle_in(a) || cycle_in(b)' '    if (recursive = cycle_in(a) || cycle_in(b)) && false' -- \
-  refuses_with_mutation_check pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED" || status=1
 # `ReferenceStorage(T)` holds an instance of a class: hosted refuses a value type or a struct as T when the type is written
 # (GenericReferenceStorageType#new_generic_instance), and a malformed `@[Primitive(:ReferenceStorageType)]` declaration with
 # its own sentences (top_level_visitor.cr visit(ClassDef)). The port refuses each with hosted's sentence.
@@ -8754,8 +8777,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   elif late_run "$WORK/tool$EXE"; then
     echo "    unmutated: pass (A X 1 L Z, as hosted)"
     prove_mutation "an import's path is read from the directory of the file that writes it" "$LOADER_SRC" \
-      'if one = @iyi_path.find(mod_path, @project_root, @header_root, false)' \
-      'if one = @iyi_path.find(mod_path, relative_dir, @header_root, false)' -- late_mutation || status=1
+      '    relative = inside_package ? nil : @project_root' \
+      '    relative = inside_package ? nil : Loader.dirname(@import_stack.last)' -- late_mutation || status=1
     prove_mutation "only the entry's imports run as initialisers" "$LOADER_SRC" \
       $'    modules.each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' \
       $'    modules[modules.size - 1, 1].each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' -- late_mutation || status=1

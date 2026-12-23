@@ -234,7 +234,13 @@ pub class Compiler
     text = read.is_a?(String) ? read.as(String) : ""
     package = IyiPath.header_root_of(absolute, text) || File.dirname(absolute)
     root = File.file?(File.join(package, "iyi.mod")) ? package : File.dirname(absolute)
-    MacroConfinement.new(root, MacroConfinement.library_roots_of(@loader.iyi_path.entries, current), current)
+    made = MacroConfinement.new(root, MacroConfinement.library_roots_of(@loader.iyi_path.entries, current), current)
+    # The directories the program's `iyi.mod` gives its requirements, each a package a macro may be written in.
+    @loader.read_manifest(root_filename)
+    @loader.mod_table.each do |row|
+      made.package_roots << row[1] unless row[0].starts_with?("@")
+    end
+    made
   end
 
   # The programs a `run` builds and starts in this compile. One runner for every run of the compile (the program is
@@ -271,6 +277,9 @@ pub class Compiler
     made.header_root = old.header_root
     made.project_root = old.project_root
     made.load_prelude = old.load_prelude
+    made.mod_table = old.mod_table
+    made.root_package = old.root_package
+    made.modules_read = old.modules_read
     made
   end
 
@@ -658,7 +667,16 @@ pub class Compiler
     prog.search_path = loader.iyi_path.entries
     prog.project_root = loader.header_root || dir_of(entry.filename)
     prog.entry_dir = dir_of(entry.filename)
-    prog.import_files = loader.import_files
+    prog.import_resolutions = loader.resolutions
+    loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }
+    resolved.each do |info|
+      edges = [] of String
+      info.user_imports.each { |file| edges << normalize_path(file) }
+      prog.module_edges[normalize_path(info.filename)] = edges
+      handed = [] of String
+      info.exported_imports.each { |file| handed << normalize_path(file) }
+      prog.exported_edges[normalize_path(info.filename)] = handed
+    end
     # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
     # prelude first, as the program's first require, then the entry, and every other file where the require or import
     # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a

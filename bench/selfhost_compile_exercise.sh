@@ -699,6 +699,160 @@ free_metaclass_named_port() {
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
 }
+
+# compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
+# the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
+# package reads its own files and the standard library and nothing of the program's; MVS takes the highest minimum, and the
+# first build writes the `iyi.sum` a second one holds the checkouts to. The checkouts are in the module cache already
+# (IYI_CACHE_DIR), so no network or git is involved here; compile_mod_fetch below clones them.
+MP_FIX="$REPO/bench/fixtures/compile_mod_packages"
+MP_H="$WORK/mp_h"
+MP_P="$WORK/mp_p"
+# mod_seed DIR: a copy of the fixture with the checkouts of liba and libb in DIR's module cache.
+mod_seed() {
+  rm -rf "$1"
+  mkdir -p "$1/cache/mod/example.test/user" "$1/proj"
+  cp -R "$MP_FIX/app" "$MP_FIX/libc" "$1/proj/"
+  cp -R "$MP_FIX/liba_v1.0.0" "$1/cache/mod/example.test/user/liba@v1.0.0"
+  cp -R "$MP_FIX/liba_v1.1.0" "$1/cache/mod/example.test/user/liba@v1.1.0"
+  cp -R "$MP_FIX/libb" "$1/cache/mod/example.test/user/libb@v1.0.0"
+}
+# mod_shipped TAG DIR ENTRY: the shipped compiler builds ENTRY of DIR/proj/app against DIR's cache; it runs.
+mod_shipped() {
+  local tag=$1 dir=$2 entry=$3 rc=0
+  rm -f "$dir/out_cr$EXE"
+  (cd "$dir/proj/app" && IYI_CACHE_DIR="$(native_path "$dir")/cache" "$IYI" build -o "$(native_path "$dir")/out_cr$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  "$dir/out_cr$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null
+}
+# mod_port TAG DIR ENTRY: the pure compiler builds it; it prints what the shipped build printed, and iyi.sum is the same file.
+mod_port() {
+  local tag=$1 dir=$2 entry=$3 run_rc=0
+  rm -f "$dir/out_iyi$EXE"
+  (cd "$dir/proj/app" && IYI_CACHE_DIR="$(native_path "$dir")/cache" "$COMPILE" "$entry" -o "$(native_path "$dir")/out_iyi$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || {
+    printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
+    return 1
+  }
+  "$dir/out_iyi$EXE" > "$WORK/out_iyi_$tag.txt" 2> /dev/null || run_rc=$?
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$WORK/out_iyi_$tag.txt" "$WORK/out_cr_$tag.txt"; then
+    printf '%s\n' "$tag printed $(tr '\n' '|' < "$WORK/out_iyi_$tag.txt") (rc=$run_rc), the shipped build $(tr '\n' '|' < "$WORK/out_cr_$tag.txt")" > "$WORK/why"
+    return 1
+  fi
+  return 0
+}
+# mod_pair TAG ENTRY: both compilers, each in its own seeded copy with no iyi.sum; the sums they write are the same file, and
+# a second build of each holds the checkouts to it.
+mod_pair_shipped() {
+  mod_seed "$MP_H" && mod_shipped "$1" "$MP_H" "$2"
+}
+mod_pair_port() {
+  mod_seed "$MP_P" && mod_port "$1" "$MP_P" "$2" || return 1
+  if ! cmp -s "$MP_H/proj/app/iyi.sum" "$MP_P/proj/app/iyi.sum"; then
+    printf '%s\n' "$1 wrote another iyi.sum: $(tr '\n' '|' < "$MP_P/proj/app/iyi.sum") (the shipped compiler: $(tr '\n' '|' < "$MP_H/proj/app/iyi.sum"))" > "$WORK/why"
+    return 1
+  fi
+  # The second build reads the sum it wrote and builds the same program.
+  mod_port "$1" "$MP_P" "$2"
+}
+# mod_refusal TAG EDIT...: both compilers refuse the fixture as edited by the shell commands EDIT (run in a seeded copy's
+# proj directory), with the same first Error line.
+mod_refusal() {
+  local tag=$1 edit=$2 entry=${3:-main.iyi} rc_h=0 rc_p=0 dir
+  for dir in "$MP_H" "$MP_P"; do
+    mod_seed "$dir"
+    (cd "$dir/proj" && eval "$edit") > /dev/null 2>&1 || { printf '%s\n' "$tag: the edit failed" > "$WORK/why"; return 1; }
+  done
+  (cd "$MP_H/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_H")/cache" "$IYI" build -o "$(native_path "$MP_H")/out_cr$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc_h=$?
+  local expected got
+  expected="$(hosted_message "$WORK/cr_$tag.log" | sed "s#$(native_path "$MP_H")#DIR#g")"
+  if [ "$rc_h" -eq 0 ] || [ -z "$expected" ]; then
+    printf '%s\n' "$tag: the shipped compiler builds it (rc=$rc_h)" > "$WORK/why"
+    return 1
+  fi
+  rm -f "$MP_P/out_iyi$EXE"
+  (cd "$MP_P/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_P")/cache" "$COMPILE" "$entry" -o "$(native_path "$MP_P")/out_iyi$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || rc_p=$?
+  got="$(port_message "$WORK/iyi_$tag.log" | sed "s#$(native_path "$MP_P")#DIR#g")"
+  if [ "$rc_p" -ne 1 ] || [ -e "$MP_P/out_iyi$EXE" ] || [ "$got" != "$expected" ]; then
+    printf '%s\n' "$tag is refused (rc=$rc_p) with: $got (the shipped compiler: $expected)" > "$WORK/why"
+    return 1
+  fi
+  return 0
+}
+mod_refusals_port() {
+  mod_refusal uncovered "printf 'import github.com/x/y\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal uncovered_inside "printf 'import example.test/user/libz/deep\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal no_module "printf 'import example.test/user/liba/nope\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal no_short_module "printf 'import a/nope\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal package_no_module "printf 'module ext\nimport missing\n' > libc/ext.iyi" &&
+  mod_refusal short_and_directory "mkdir app/a && printf 'module a/x\npub def x : Int32\n  1\nend\n' > app/a/x.iyi && printf 'import a/x\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal tampered_sum "cp \"$MP_FIX/iyi.sum.pinned\" app/iyi.sum && sed -i.bak 's/liba v1.1.0 h2:9f69/liba v1.1.0 h2:0000/' app/iyi.sum && rm -f app/iyi.sum.bak" &&
+  mod_refusal using_wall "printf 'import util\nimport a::{greeting}\nputs greeting\n' > app/wall.iyi" wall.iyi &&
+  mod_refusal bad_directive "printf 'module example.test/user/app\nbogus x\n' > app/iyi.mod" &&
+  mod_refusal bad_require "printf 'module example.test/user/app\nrequire example.test/user/liba\n' > app/iyi.mod" &&
+  mod_refusal replace_missing "printf 'module example.test/user/app\nrequire example.test/user/libc v1.0.0\nreplace example.test/user/libc => ../nowhere\n' > app/iyi.mod" &&
+  mod_refusal major_mismatch "printf 'module example.test/user/app\nrequire example.test/user/lib/v2 v1.0.0\n' > app/iyi.mod"
+}
+mod_packages_port() {
+  mod_pair_port mod_packages main.iyi && mod_refusals_port
+}
+
+# compile_mod_fetch: a requirement not in the module cache is fetched - git, from IYI_MOD_MIRROR, the offline hook, at the tag
+# `v<version>` - verified, written to iyi.sum and kept: the second build reads the cache and needs no mirror. What the pure
+# compiler fetches hashes to what the shipped compiler's fetch does (the sums are the same file), and the build prints the same.
+MM_ROOT="$WORK/mm"
+mod_mirror_setup() {
+  local name tag src
+  rm -rf "$MM_ROOT"
+  mkdir -p "$MM_ROOT/work" "$MM_ROOT/mirror/example.test/user"
+  printf '[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[user]\n\tname = t\n\temail = t@t\n' > "$MM_ROOT/gitconfig"
+  export GIT_CONFIG_GLOBAL="$(native_path "$MM_ROOT")/gitconfig" GIT_CONFIG_NOSYSTEM=1
+  git init -q "$MM_ROOT/work/liba" && git init -q "$MM_ROOT/work/libb" || return 1
+  for tag in 1.0.0 1.1.0; do
+    find "$MM_ROOT/work/liba" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    cp -R "$MP_FIX/liba_v$tag/." "$MM_ROOT/work/liba/"
+    git -C "$MM_ROOT/work/liba" add -A && git -C "$MM_ROOT/work/liba" commit -qm "v$tag" && git -C "$MM_ROOT/work/liba" tag "v$tag" || return 1
+  done
+  cp -R "$MP_FIX/libb/." "$MM_ROOT/work/libb/"
+  git -C "$MM_ROOT/work/libb" add -A && git -C "$MM_ROOT/work/libb" commit -qm v1.0.0 && git -C "$MM_ROOT/work/libb" tag v1.0.0 || return 1
+  for name in liba libb; do
+    git clone -q --bare "$MM_ROOT/work/$name" "$MM_ROOT/mirror/example.test/user/$name" || return 1
+  done
+}
+# mod_fetch_build WHO DIR: DIR gets the project and an empty cache, and WHO ("shipped" or "port") builds main.iyi in it against the mirror.
+mod_fetch_build() {
+  local who=$1 dir=$2 rc=0
+  rm -rf "$dir"
+  mkdir -p "$dir/proj" "$dir/cache"
+  cp -R "$MP_FIX/app" "$MP_FIX/libc" "$dir/proj/"
+  mod_fetch_again "$who" "$dir" "$(native_path "$MM_ROOT")/mirror"
+}
+# mod_fetch_again WHO DIR MIRROR: build again in DIR (a mirror that is not there is no mirror).
+mod_fetch_again() {
+  local who=$1 dir=$2 mirror=$3 rc=0
+  rm -f "$dir/out$EXE"
+  if [ "$who" = shipped ]; then
+    (cd "$dir/proj/app" && IYI_MOD_MIRROR="$mirror" IYI_CACHE_DIR="$(native_path "$dir")/cache" "$IYI" build -o "$(native_path "$dir")/out$EXE" main.iyi) > "$dir/build.log" 2>&1 || return 1
+  else
+    (cd "$dir/proj/app" && IYI_MOD_MIRROR="$mirror" IYI_CACHE_DIR="$(native_path "$dir")/cache" "$COMPILE" main.iyi -o "$(native_path "$dir")/out$EXE" --target "$PORT_TARGET" --prelude) > "$dir/build.log" 2>&1 || {
+      printf '%s\n' "the pure compiler's fetch is refused: $(port_message "$dir/build.log")" > "$WORK/why"
+      return 1
+    }
+  fi
+  "$dir/out$EXE" > "$dir/out.txt" 2> /dev/null
+}
+mod_fetch_port() {
+  mod_fetch_build port "$WORK/mm_p" || { [ -s "$WORK/why" ] || printf '%s\n' "the pure compiler's fetch did not build" > "$WORK/why"; return 1; }
+  if ! cmp -s "$WORK/mm_h/out.txt" "$WORK/mm_p/out.txt"; then
+    printf '%s\n' "the fetched program printed $(tr '\n' '|' < "$WORK/mm_p/out.txt"), the shipped compiler's $(tr '\n' '|' < "$WORK/mm_h/out.txt")" > "$WORK/why"
+    return 1
+  fi
+  if ! cmp -s "$WORK/mm_h/proj/app/iyi.sum" "$WORK/mm_p/proj/app/iyi.sum"; then
+    printf '%s\n' "the fetched tree sums differently: $(tr '\n' '|' < "$WORK/mm_p/proj/app/iyi.sum") (the shipped compiler: $(tr '\n' '|' < "$WORK/mm_h/proj/app/iyi.sum"))" > "$WORK/why"
+    return 1
+  fi
+  # The checkouts are kept: with no mirror the second build is the cache's.
+  mod_fetch_again port "$WORK/mm_p" "$(native_path "$WORK")/no-mirror" || { [ -s "$WORK/why" ] || printf '%s\n' "the second build did not read the cache" > "$WORK/why"; return 1; }
+  cmp -s "$WORK/mm_h/out.txt" "$WORK/mm_p/out.txt"
+}
 # A global path (`::Base`) reads the names the files without a module header import; a file with a header reaches one of them
 # only by importing it itself, and a macro's path meets no such wall.
 global_path_port() {
@@ -848,6 +1002,26 @@ if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" ma
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a call on an abstract leaf diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if mod_pair_shipped mod_packages main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_mod_packages.txt")" = "$(printf "hello from liba v1.1.0, util says liba's util\ngreen\nhello from liba v1.1.0, util says liba's util / green\next of libc, libc's util\nliba's util\nthe program's util")" ] \
+   && mod_packages_port; then
+  echo "  compile_mod_packages: identical stdout and iyi.sum ($(tr -d '\r' < "$WORK/out_cr_mod_packages.txt" | head -n 1)); the manifest's refusals are the shipped compiler's"
+else
+  echo "  FAIL: an iyi.mod's requirements diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_mod_packages.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if mod_mirror_setup && mod_fetch_build shipped "$WORK/mm_h" \
+   && [ "$(tr -d '\r' < "$WORK/mm_h/out.txt" | head -n 1)" = "hello from liba v1.1.0, util says liba's util" ] \
+   && mod_fetch_port; then
+  echo "  compile_mod_fetch: the requirements are cloned from the mirror at their tags, sum to the same iyi.sum, and the second build needs no mirror"
+else
+  echo "  FAIL: a fetch of requirements diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/mm_h/build.log" "$WORK/mm_p/build.log" 2>/dev/null | head -20
   status=1
 fi
 rm -f "$WORK/why"
@@ -2280,7 +2454,7 @@ mutate_compiler_source "a seed above the UInt64 range wraps" \
 # constant CZ is then declared twice.
 mutate_compiler_source "the declarations pass looks an import up again" \
   "$LOADER_SRC" \
-  '          @import_files[mod_path] = clean_res unless @import_files.has_key?(mod_path)' \
+  '          @resolutions[key] = ImportResolution.new(clean_res, chosen.canonical, chosen.expanded, using_segments(chosen.expanded, context)) unless @resolutions.has_key?(key)' \
   '          nil' \
   -- check_init_rank
 # A search root written `./lib` names its files as written (compile_init_dot_root): cleaned to `lib`, the file lib/pkg/z that
@@ -2553,8 +2727,8 @@ mutate_compiler_source "a file with another header is told it has none" \
   -- check_port_fn header_names_port
 mutate_compiler_source "the module an import spells is looked up without camelcase" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }' \
-  '    segments = written.split("/")' \
+  '    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }' \
+  '    segments = (namespace || written.split("/"))' \
   -- check_port_fn header_names_port
 # A private top-level name is its file's own: another file's is no name, and the file's own is found.
 mutate_compiler_source "a private top-level name of another file is found" \
@@ -2679,6 +2853,60 @@ mutate_compiler_source "a metaclass restriction with a bound variable is looked 
   '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
   '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
   -- check_port_fn free_metaclass_named_port
+# The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
+# own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
+# replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it
+# imported.
+mutate_compiler_source "a package's import reads the program's own files" \
+  "$LOADER_SRC" \
+  '    relative = inside_package ? nil : @project_root' \
+  '    relative = @project_root' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a package's short name is the program's" \
+  "$LOADER_SRC" \
+  '      table = names.as(Array(Tuple(String, String)))' \
+  '      table = @mod_table' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "minimal version selection takes the lowest minimum" \
+  "$REPO/src/compiler/mod/resolver.iyi" \
+  '      elsif (requirement.version <=> chosen_versions[at]) > 0' \
+  '      elsif (requirement.version <=> chosen_versions[at]) < 0' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a package's modules live outside its package's name" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    return segments if package.nil? || (segments.size > 0 && segments[0] == package)' \
+  '    return segments' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "the tree hash lists its files without line ends" \
+  "$REPO/src/compiler/mod/sum.iyi" \
+  '      list.update("#{file.hexfinal} #{kind} #{relative}\n")' \
+  '      list.update("#{file.hexfinal} #{kind} #{relative}")' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a replaced module is fetched like any other" \
+  "$REPO/src/compiler/mod/installer.iyi" \
+  '      where = replaced[selection.path]?' \
+  '      where = nil.as(String?)' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "an import is resolved in no package" \
+  "$LOADER_SRC" \
+  '          key = ImportResolution.key(context ? context[0] : "", mod_path)' \
+  '          key = ImportResolution.key("", mod_path)' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a file reaches every module the program holds" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return unless registered' \
+  '    return' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a fetched checkout keeps its .git" \
+  "$REPO/src/compiler/mod/fetcher.iyi" \
+  '    FileUtils.rm_rf(File.join(staging, ".git"))' \
+  '    File.join(staging, ".git")' \
+  -- check_port_fn mod_fetch_port
+mutate_compiler_source "a fetch ignores the mirror" \
+  "$REPO/src/compiler/mod/fetcher.iyi" \
+  '    if mirror = Program.env("IYI_MOD_MIRROR")' \
+  '    if mirror = nil.as(String?)' \
+  -- check_port_fn mod_fetch_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -2965,8 +3193,8 @@ mutate_compiler_source "an instance variable read in a class method is typed as 
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \
-  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
-  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
+  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil, entry.is_import ? target.as(ImportTarget).expanded : nil)' \
+  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil, entry.is_import ? target.as(ImportTarget).expanded : nil)' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 
 # Each unit's top-level code is what the program runs: dropping it leaves compile_top_level's exit status at 0.

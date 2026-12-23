@@ -1,0 +1,18 @@
+def increment(value : Int64, take : Bool) : Int64
+  value = value + 1_i64 if take
+  value
+end
+
+def decrement(value : Int64, take : Bool) : Int64
+  value = value - 1_i64 unless take
+  value
+end
+
+if ARGC_UNSAFE == 1
+  puts increment(Int64::MAX, false)
+  puts decrement(Int64::MIN, true)
+elsif ARGC_UNSAFE == 2
+  puts increment(Int64::MAX, true)
+else
+  puts decrement(Int64::MIN, false)
+end

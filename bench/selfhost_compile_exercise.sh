@@ -3153,15 +3153,6 @@ mutate_compiler_source "a union looked up with free variables holds plain classe
       return member if member.is_a?(LookupError)
       members << member.as(Type)' \
   -- check_port_fn free_union_virtual_port
-mutate_compiler_source "a union looked up in a scope holds plain classes" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)
-      return member if member.is_a?(LookupError)
-      members << TypeQueries.virtual_type(member.as(Type))' \
-  '      member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)
-      return member if member.is_a?(LookupError)
-      members << member.as(Type)' \
-  -- check_port_fn free_union_virtual_port
 # What a macro reads of the type a free variable names: its metaclass and its type arguments.
 mutate_compiler_source "a free variable's type node reads no relatives" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \

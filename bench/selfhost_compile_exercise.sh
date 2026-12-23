@@ -810,6 +810,10 @@ free_nil_default_port() {
 share_metaclass_port() {
   prelude_port share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi
 }
+# A macro writes an entry of a hash or named tuple literal it holds, `[]=`.
+macro_hash_assign_port() {
+  prelude_port macro_hash_assign "$REPO/bench/fixtures/compile_macro_hash_assign" main.iyi
+}
 generic_metaclass_restriction_port() {
   prelude_port generic_metaclass_restriction "$REPO/bench/fixtures/compile_generic_metaclass_restriction" main.iyi
 }
@@ -1290,6 +1294,15 @@ if prelude_shipped generic_metaclass_restriction "$REPO/bench/fixtures/compile_g
   echo "  compile_generic_metaclass_restriction: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_metaclass_restriction.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a restriction written as the metaclass of a generic instance diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_hash_assign "$REPO/bench/fixtures/compile_macro_hash_assign" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_hash_assign.txt")" = "$(printf 'alpha 100 1\nbe 3 0\ngamma_long 11 1')" ] \
+   && macro_hash_assign_port; then
+  echo "  compile_macro_hash_assign: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_hash_assign.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's `[]=` on a hash or named tuple literal diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3733,6 +3746,24 @@ mutate_compiler_source "a metaclass written in a spawn block names a type the wa
   '    elsif false && node.is_a?(Metaclass)
 ' \
   -- check_port_fn share_metaclass_port
+mutate_compiler_source "HashLiteral#[]= replaces an equal key" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '          if ast_equal?(hash.entries[i].key, args[0])
+            hash.entries[i] = entry
+' \
+  '          if false && ast_equal?(hash.entries[i].key, args[0])
+            hash.entries[i] = entry
+' \
+  -- check_port_fn macro_hash_assign_port
+mutate_compiler_source "NamedTupleLiteral#[]= replaces an equal key" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '          if nt.entries[i].key == k
+            nt.entries[i] = entry
+' \
+  '          if false && nt.entries[i].key == k
+            nt.entries[i] = entry
+' \
+  -- check_port_fn macro_hash_assign_port
 mutate_compiler_source "a macro reads the metaclass of a union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass

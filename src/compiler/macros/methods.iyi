@@ -1283,6 +1283,21 @@ pub class MacroMethods
           end
           return NilLiteral.new
         end
+      when "[]="
+        # Hosted HashLiteral#[]= (methods.cr:1360-1370): the entry of an equal key is replaced, else one is added to the
+        # literal itself, which is what a macro variable holding it sees; the value is answered.
+        return nil unless plain_args?("HashLiteral", method, args, named_args, block, 2, 2)
+        entry = HashLiteral::Entry.new(args[0], args[1])
+        i = 0
+        while i < hash.entries.size
+          if ast_equal?(hash.entries[i].key, args[0])
+            hash.entries[i] = entry
+            return args[1]
+          end
+          i = i + 1
+        end
+        hash.entries << entry
+        return args[1]
       end
       return nil
     end
@@ -1452,6 +1467,26 @@ pub class MacroMethods
           end
           return NilLiteral.new
         end
+      when "[]="
+        # Hosted NamedTupleLiteral#[]= (methods.cr:1521-1538): the key is a symbol, an identifier or a string; the
+        # entry of that key is replaced, else one is added to the literal itself; the value is answered.
+        return nil unless plain_args?("NamedTupleLiteral", method, args, named_args, block, 2, 2)
+        key_node = args[0]
+        unless key_node.is_a?(SymbolLiteral) || key_node.is_a?(MacroId) || key_node.is_a?(StringLiteral)
+          return refuse("expected 'NamedTupleLiteral#[]=' first argument to be a SymbolLiteral or MacroId, not #{node_class_name(key_node)}")
+        end
+        k = to_macro_id(key_node)
+        entry = NamedTupleLiteral::Entry.new(k, args[1])
+        i = 0
+        while i < nt.entries.size
+          if nt.entries[i].key == k
+            nt.entries[i] = entry
+            return args[1]
+          end
+          i = i + 1
+        end
+        nt.entries << entry
+        return args[1]
       when "has_key?"
         if args.size == 1
           k = to_macro_id(args[0])

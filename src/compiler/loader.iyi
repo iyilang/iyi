@@ -936,8 +936,8 @@ pub class Loader
         found = @iyi_path.find_all(mod_path, entry.base_dir || relative_dir, @header_root)
       end
       unless found
+        shown = target ? target.expanded : mod_path
         if entry.is_import
-          shown = target ? target.expanded : mod_path
           STDERR.puts "Error: can't find module '#{shown}'. A module's path is its file's path, so this one is `#{shown}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
         else
           # A require that finds no file (hosted require_file): the text as written and the file that writes it.

@@ -21,6 +21,7 @@ module compiler/semantic/unsafe_check
 # `Crystal::IYI_UNSAFE_MODULES` list, the `iyi fix` edit, and one refusal per module (the port
 # raises the first: the entry's, else the first file's, as hosted lists them).
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Call, Cast, ClassVar, Def, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/visitor::{Visitor}
@@ -542,6 +543,7 @@ pub class UnsafeCheck < Visitor
   def written_at(node : ASTNode) : Location?
     written : Location? = nil
     if node.is_a?(Call)
+      return nil if node.as(Call).iyi_synthetic
       written = node.as(Call).name_location
     end
     written = node.location if written.nil?

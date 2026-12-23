@@ -1,9 +1,18 @@
 module compiler/semantic/recursive_struct_checker
 
-import compiler/semantic/top_level::{AliasType, ClassType, ModuleType, NamedType, SemanticProgram, Type}
+# Refuses a struct that holds itself, directly or through what it holds: a union, a tuple, a module's includers, another
+# struct (hosted RecursiveStructChecker). Such a struct has no size. A recursive alias is one as well.
+
+import compiler/semantic/error_sites::{raise_at_place}
+import compiler/semantic/top_level::{AliasType, GenericClassType, ModuleType, NonGenericModuleType, SemanticProgram, Type, UnionType}
+import compiler/types/intersect::{TypeIntersect}
+import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedTupleInstanceType, PrimitiveType, ProcInstanceType, TupleInstanceType, VirtualType}
 
 pub class RecursiveStructChecker
-  property program : SemanticProgram
+  # The structs the walk is inside of, and how it got there: each step as it is written in the sentence, with the type it is
+  # at (0 for a variable), so a type met twice in a row is one step.
+  @checked : Set(UInt64) = Set(UInt64).new
+  @path : Array(Tuple(UInt64, String)) = [] of Tuple(UInt64, String)
 
   def initialize(@program : SemanticProgram)
   end
@@ -12,61 +21,94 @@ pub class RecursiveStructChecker
     check_types(@program)
   end
 
-  def check_types(mod : ModuleType) : Nil
-    mod.types.each_value do |t|
-      check_single(t)
-    end
+  private def check_types(holder : ModuleType) : Nil
+    holder.types.each_value { |type| check_single(type) }
   end
 
-  def check_single(t : Type) : Nil
-    if t.struct? && !t.abstract?
-      checked = Set(String).new
-      check_recursive_instance_vars(t, t, checked)
-    end
-
-    if t.is_a?(AliasType)
-      al = t.as(AliasType)
-      checked = Set(String).new
-      if al_val = al.aliased_type
-        check_recursive(al, al_val, checked)
+  private def check_single(type : Type) : Nil
+    if holds_variables?(type)
+      @path.clear
+      check_variables(type, type)
+    elsif type.is_a?(AliasType) && !type.as(AliasType).simple?
+      if held = type.as(AliasType).aliased_type
+        @path.clear
+        check(type, held)
       end
     end
-
-    if t.is_a?(ModuleType)
-      check_types(t.as(ModuleType))
+    check_types(type.as(ModuleType)) if type.is_a?(ModuleType)
+    if type.struct? && type.is_a?(GenericClassType)
+      type.as(GenericClassType).instantiated_types.each { |instance| check_single(instance) }
     end
   end
 
-  def check_recursive_instance_vars(target : Type, current : Type, checked : Set(String)) : Nil
-    if checked.includes?(current.full_name)
-      return
-    end
-    checked.add(current.full_name)
+  # A struct laid out by its instance variables: not a primitive, a proc or an abstract one.
+  private def holds_variables?(type : Type) : Bool
+    return false unless type.struct? && !type.abstract?
+    return false if type.is_a?(PrimitiveType) || type.is_a?(ProcInstanceType) || type.is_a?(TupleInstanceType) || type.is_a?(NamedTupleInstanceType)
+    type.is_a?(ModuleType) || type.is_a?(GenericClassInstanceType)
+  end
 
-    if current.is_a?(ModuleType)
-      mod = current.as(ModuleType)
-      mod.all_instance_vars.each_value do |ivar|
-        if ivar_type = ivar.type?
-          check_recursive(target, ivar_type, checked)
+  private def check_variables(target : Type, type : Type) : Nil
+    @checked.add(type.object_id)
+    all = type.all_instance_vars?
+    all = type.as(ModuleType).all_instance_vars if all.nil? && type.is_a?(ModuleType)
+    if variables = all
+      variables.each do |name, variable|
+        if held = variable.type?
+          @path << {0_u64, "`#{name} : #{held.devirtualize.to_s}`"}
+          check(target, held)
+          @path.pop
         end
       end
     end
-
-    checked.delete(current.full_name)
+    @checked.delete(type.object_id)
   end
 
-  def check_recursive(target : Type, current : Type, checked : Set(String)) : Nil
-    if target.full_name == current.full_name
-      alias_msg = target.is_a?(AliasType) ? " (recursive aliases are structs)" : ""
-      raise("recursive struct #{target.full_name} detected#{alias_msg}")
-    end
+  # Checks *member*, which *type* holds or stands for.
+  private def step(target : Type, type : Type, member : Type) : Nil
+    outer = enter(type)
+    inner = enter(member)
+    check(target, member)
+    @path.pop if inner
+    @path.pop if outer
+    nil
+  end
 
-    if checked.includes?(current.full_name)
-      return
-    end
+  private def enter(type : Type) : Bool
+    last = @path.last?
+    return false if last && last[0] == type.object_id
+    @path << {type.object_id, "`#{type.devirtualize.to_s}`"}
+    true
+  end
 
-    if current.struct? && !current.abstract?
-      check_recursive_instance_vars(target, current, checked)
+  private def check(target : Type, type : Type) : Nil
+    refuse(target) if target == type
+    return nil if @checked.includes?(type.object_id)
+
+    if type.is_a?(VirtualType)
+      type.as(VirtualType).subtypes.each { |subtype| step(target, type, subtype) } if type.struct?
+    elsif type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType)
+      # A module that includes itself through another is walked once.
+      @checked.add(type.object_id)
+      members = [] of Type
+      TypeIntersect.add_including_types(type, members)
+      members.each { |member| step(target, type, member) }
+      @checked.delete(type.object_id)
+    elsif type.is_a?(UnionType)
+      type.as(UnionType).union_types.each { |member| step(target, type, member) }
+    elsif type.is_a?(TupleInstanceType)
+      type.as(TupleInstanceType).tuple_types.each { |member| step(target, type, member) }
+    elsif type.is_a?(NamedTupleInstanceType)
+      type.as(NamedTupleInstanceType).entries.each { |entry| step(target, type, entry.type) }
+    elsif holds_variables?(type)
+      check_variables(target, type)
     end
+    nil
+  end
+
+  private def refuse(target : Type) : NoReturn
+    note = target.is_a?(AliasType) ? " (recursive aliases are structs)" : ""
+    named = target.is_a?(GenericClassInstanceType) ? target.as(GenericClassInstanceType).generic_type : target
+    raise_at_place(named.first_location, "recursive struct #{target.to_s} detected#{note}\n\n  #{@path.map { |step| step[1] }.join(" -> ")}\n\nThe struct #{target.to_s} has, either directly or indirectly,\nan instance variable whose type is, eventually, this same\nstruct. This makes it impossible to represent the struct\nin memory, because the size of this instance variable depends\non the size of this struct, which depends on the size of\nthis instance variable, causing an infinite cycle.\n\nYou should probably be using classes here, as classes\ninstance variables are always behind a pointer, which makes\nit possible to always compute a size for them.")
   end
 end

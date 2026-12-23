@@ -85,7 +85,7 @@ native_opt_exercise 745
 native_pe_exercise 791
 native_regalloc_exercise 695
 native_release_diff_exercise 2900
-native_selfcompile_exercise 2859
+native_selfcompile_exercise 9000
 native_source_exercise 2819
 native_wasm_exercise 2701
 native_whole_program_exercise 6899

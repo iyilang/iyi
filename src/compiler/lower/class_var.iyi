@@ -37,7 +37,7 @@ module compiler/lower/class_var
 
 import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Attribute, Inst, Op, CallConv, Ordering}
+import compiler/ir/inst::{Attribute, Inst, IntPredicate, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
@@ -47,18 +47,27 @@ import compiler/lower/preempt::{pure_asm}
 import compiler/lower/globals::{ClassVarState, cvar_global_name, cvar_key, cvar_suffix}
 import compiler/lower/const::{const_scope, literal_node_value, literal_of_type, run_once}
 import compiler/lower/fun::{block_ended?}
-import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
+import compiler/lower/cast::{assign, nilable_reference_type?, object_type_id, to_lhs, type_id_value}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
 import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType, symbol_enum_target}
 import compiler/lower/const::{symbol_enum_member_value}
-import compiler/types/types::{GenericInstanceType, MixedUnionType, NilableProcType}
+import compiler/types/types::{GenericInstanceType, MixedUnionType, NilableProcType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/semantic/type_nodes::{type_node_metaclass}
 
 # The scope a class variable name is looked up in: the type of the function being lowered, or else the class
 # whose body is being lowered (a declaration is visited in its class body, where the context is the program),
 # or else the program. The analysis looks the name up in the scope it typed it in (main_visitor.iyi `visit(ClassVar)`).
 pub def class_var_scope(low : Lowerer) : ModuleType
   ct = low.current_context.type
+  # A def several subclasses share has the class above them, virtual, as self: the variable is named there, and which class's
+  # copy it is shows only at run time (virtual_class_var_pointer).
+  if ct.is_a?(VirtualType)
+    ct = ct.as(VirtualType).base_type
+  elsif ct.is_a?(VirtualMetaclassType)
+    ct = ct.as(VirtualMetaclassType).instance_type.base_type
+  end
   # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
   if ct.is_a?(GenericInstanceType) && ct.as(GenericInstanceType).generic_type.is_a?(ModuleType)
     return ct.as(GenericInstanceType).generic_type.as(ModuleType)
@@ -231,16 +240,14 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
   if nilable_reference_type?(cvar.type)
     return low.module.types.ptr
   end
-  if cvar.type.is_a?(NilableProcType)
+  # A proc is a scalar: the function and its closure's data.
+  if cvar.type.is_a?(NilableProcType) || cvar.type.is_a?(ProcInstanceType)
     return low.typer.llvm_type(cvar.type)
   end
   if zero_aggregate_cvar?(cvar)
     return low.typer.llvm_type(cvar.type)
   end
   if passed_by_value?(cvar.type)
-    if low.typer.passed_indirectly?(cvar.type)
-      refuse_port("lower: class variable #{cvar.name} has an indirectly passed aggregate initializer: hosted copy_value is not ported yet")
-    end
     return low.typer.llvm_type(cvar.type)
   end
   ir = low.typer.llvm_type(cvar.type)
@@ -453,7 +460,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   if (ir.int? || ir.float?) && val.is_a?(Inst) && (val.as(Inst).op == Op::ConstInt || val.as(Inst).op == Op::ConstFloat)
     global.initializer = val
   else
-    if passed_by_value?(cvar.type)
+    if passed_by_value?(cvar.type) || cvar.type.is_a?(ProcInstanceType)
       global.initializer = low.builder.const_zero(ir)
       value_type = low.analysed.type_of?(node).as(Type)
       assign(low, global, cvar.type, value_type, val)
@@ -569,6 +576,9 @@ end
 # The pointer a read loads from and an assignment stores to: the global itself, or for a thread-local variable the address
 # the accessor gives on this thread (hosted `read_class_var_ptr` returns what `get_global` gives).
 pub def class_var_pointer(low : Lowerer, cvar : MetaTypeVar) : Value
+  if owner = low.current_context.type
+    return virtual_class_var_pointer(low, cvar, owner) if owner.is_a?(VirtualType) || owner.is_a?(VirtualMetaclassType)
+  end
   owner = cvar_owner(low, cvar.name)
   name = cvar_global_name(owner, cvar.name)
   st = low.globals.class_var_state(cvar_key(owner, cvar.name))
@@ -585,6 +595,56 @@ pub def class_var_pointer(low : Lowerer, cvar : MetaTypeVar) : Value
     return g
   end
   thread_local_address(low, cvar, name, g)
+end
+
+# The hosted `read_virtual_class_var_ptr` and `read_virtual_metaclass_class_var_ptr` (class_var.cr:320-405): each class has
+# its own copy of the variable, so a def whose self is virtual asks `~Owner+::name:read`, made once in the main module, for
+# the copy of the class self's type id names.
+def virtual_class_var_pointer(low : Lowerer, cvar : MetaTypeVar, owner : Type) : Value
+  i32 = low.module.types.int32
+  ptr = low.module.types.ptr(0)
+  self_var = low.current_context.vars["self"]?
+  if self_var.nil?
+    # A proc literal holds no self it does not name; hosted stops there with "BUG: called type_id for Mid+ (VirtualType)".
+    refuse_port("lower: class variable #{cvar.name} is read in a proc whose method #{owner.full_name} subclasses share: the proc holds no self to tell them apart (hosted read_virtual_class_var_ptr, class_var.cr:320)")
+  end
+  metaclass = owner.is_a?(VirtualMetaclassType)
+  self_value = self_var.as(LowerVar).pointer
+  id = metaclass ? self_value : object_type_id(low, self_value)
+  name = "~#{TypeRenderer.render(owner, codegen: true)}#{cvar_suffix(cvar.name)}:read"
+  fun_type = low.module.types.func([i32] of IrType, ptr)
+  fn = low.module.get_function?(name) || virtual_class_var_function(low, cvar, owner, name, fun_type)
+  low.builder.call(fun_type, fn.as(Function), [id] of Value, "")
+end
+
+def virtual_class_var_function(low : Lowerer, cvar : MetaTypeVar, owner : Type, name : String, fun_type : IrType) : Function
+  metaclass = owner.is_a?(VirtualMetaclassType)
+  base = metaclass ? owner.as(VirtualMetaclassType).instance_type.base_type : owner.as(VirtualType).base_type
+  saved = low.enter_main
+  fn = low.begin_main_function(name, fun_type, true)
+  describe_internal_function(low, fn, nil) # hosted class_var.cr:338
+  fn.call_convention = CallConv::Iyi
+  fn.linkage = Linkage::Internal
+  id = fn.param(0)
+  classes = [base] of Type
+  TypeQueries.all_subclasses(base).each { |sub| classes << sub unless sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub) }
+  classes.each do |klass|
+    current = low.new_block("current_type")
+    following = low.new_block("next_type")
+    asked = metaclass ? (type_node_metaclass(klass) || klass) : klass
+    low.builder.cond_br(low.builder.icmp(IntPredicate::EQ, id, type_id_value(low, asked)), current, following)
+    low.builder.position_at_end(current)
+    context = LowerContext.new(fn, fun_type, klass, Hash(String, LowerVar).new)
+    context.inherit_preempt(low.context)
+    context.top_level = true
+    low.context = context
+    low.builder.ret(class_var_pointer(low, cvar))
+    low.builder.position_at_end(following)
+  end
+  low.builder.unreachable
+  low.finish_main_function
+  low.leave_main(saved)
+  fn
 end
 
 # The hosted `get_global` for a thread-local (codegen.cr:1689-1693): under the iyi prelude on Linux the address comes

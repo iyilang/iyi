@@ -4344,9 +4344,10 @@ prove_mutation "an unbound declared return of a class method of the bare generic
 # - the words of a `%w`, a `%W` and a `%i` literal,
 # - a `/` that divides where the port read a regex literal,
 # - instance variables guessed from a hash, a range, a constant, a branch or a class method's body,
-# - a constant whose value is an operator on floats or calls.
+# - a constant whose value is an operator on floats or calls,
+# - a class variable read through a virtual self (each class has its own copy) or that holds a proc or a large value.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for stem in pipeline_percent_words pipeline_regex_slash pipeline_ivar_guess pipeline_const_operator; do
+  for stem in pipeline_percent_words pipeline_regex_slash pipeline_ivar_guess pipeline_const_operator pipeline_class_var_virtual pipeline_class_var_values; do
     if closure_run_check "$WORK/tool$EXE" "$stem"; then
       echo "  $stem runs as hosted's"
     else
@@ -4354,6 +4355,13 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  prove_mutation "a class variable a virtual self reads is the copy of the class above" "$REPO/src/compiler/lower/class_var.iyi" \
+    '    return virtual_class_var_pointer(low, cvar, owner) if owner.is_a?(VirtualType) || owner.is_a?(VirtualMetaclassType)' '    nil' -- \
+    closure_run_mutation_check pipeline_class_var_virtual || status=1
+  prove_mutation "every class a virtual self may be reads the copy of the class above" "$REPO/src/compiler/lower/class_var.iyi" \
+    '    context = LowerContext.new(fn, fun_type, klass, Hash(String, LowerVar).new)' \
+    '    context = LowerContext.new(fn, fun_type, base, Hash(String, LowerVar).new)' -- \
+    closure_run_mutation_check pipeline_class_var_virtual || status=1
   prove_mutation "a slash after a call's name opens a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
     '        # `k.v/2` divides; after a space a `/` may open a regex argument.
         @wants_regex = false
@@ -4381,6 +4389,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       when' -- closure_run_mutation_check pipeline_percent_words || status=1
   prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
     'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
+  prove_mutation "a class variable that holds a proc is refused" "$REPO/src/compiler/lower/class_var.iyi" \
+    '  if cvar.type.is_a?(NilableProcType) || cvar.type.is_a?(ProcInstanceType)
+    return' '  if cvar.type.is_a?(NilableProcType)
+    return' -- closure_run_refusal_check pipeline_class_var_values || status=1
+  prove_mutation "the class of a class value whose class has subclasses is unknown" "$REPO/src/compiler/types/unification.iyi" \
+    '    if type.is_a?(VirtualMetaclassType)
+      return' '    if false && type.is_a?(VirtualMetaclassType)
+      return' -- closure_run_refusal_check pipeline_class_var_values || status=1
   prove_mutation "a constant initialised at run time keeps the zero of its global" "$REPO/src/compiler/lower/const.iyi" \
     '      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))
       assign(low, global, t, t, val)' '      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))' -- \

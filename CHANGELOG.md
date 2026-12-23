@@ -2731,10 +2731,17 @@
 - **The self-hosted compiler builds a constant whose value is an operator
   on floats or calls.** `RATE = 1.0 / 3.0`, `AREA = 4.0 * Math::PI ** 2`
   and `N = size + 1` were refused as possible compile-time values.
+- **The self-hosted compiler reads a class variable from a method several
+  subclasses share.** Each class has its own copy, picked by the class of
+  `self` at run time; the read was refused.
 - **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
   hosted compiler does.** A word ended at every nested bracket, escape and
   interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and
   `%w()` with no word stopped the compiler.
+- **The self-hosted compiler keeps a proc or a large value in a class
+  variable.** `@@step = ->(n : Int32) : Int32 { n + 1 }` and a static array of
+  more than 128 bytes were refused, and so was the `typeof` of a class value
+  whose class has subclasses.
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a

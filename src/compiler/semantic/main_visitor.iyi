@@ -3757,19 +3757,22 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The type a class variable read or written in *scope* is looked up in (hosted class_var_owner, types.cr:2386-2388): a class
+  # method's own class, the class above the subclasses that share a def, and a generic instance's generic type.
+  def class_var_home(scope : Type?) : Type?
+    home = scope
+    home = home.as(MetaclassType).instance_type if home.is_a?(MetaclassType)
+    home = home.as(VirtualMetaclassType).instance_type if home.is_a?(VirtualMetaclassType)
+    home = home.as(VirtualType).base_type if home.is_a?(VirtualType)
+    home = home.as(GenericInstanceType).generic_type if home.is_a?(GenericInstanceType)
+    home
+  end
+
   def visit(node : ClassVar) : Bool
     if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
       return refuse(node, "can't use class variables at the top level")
     end
-    target_scope = @scope || @current_type
-    target_type = if target_scope.is_a?(MetaclassType)
-                    target_scope.as(MetaclassType).instance_type
-                  else
-                    target_scope
-                  end
-    target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
-    # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
-    target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
+    target_type = class_var_home(@scope || @current_type)
     # The class variables of a def written at the top level have no owner (hosted class_var_owner).
     if target_type.is_a?(SemanticProgram)
       return refuse(node, "can't use class variables at the top level")
@@ -4392,14 +4395,7 @@ pub class MainVisitor < TypeNodeHost
       if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
         return refuse(node, "can't use class variables at the top level")
       end
-      target_scope = @scope || @current_type
-      target_type = if target_scope.is_a?(MetaclassType)
-                      target_scope.as(MetaclassType).instance_type
-                    else
-                      target_scope
-                    end
-      target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
-      target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
+      target_type = class_var_home(@scope || @current_type)
       if target_type.is_a?(SemanticProgram)
         return refuse(node, "can't use class variables at the top level")
       end

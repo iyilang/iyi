@@ -1,0 +1,48 @@
+@[Unsafe("a value of more than 128 bytes kept in a class variable")]
+# A class variable that holds a proc, or a value of more than 128 bytes, with an initializer (hosted
+# create_initialize_class_var_function); and a class kept as a value where the class has subclasses, whose `typeof` is Class.
+import std/static_array
+
+class Keeper
+  @@step = ->(n : Int32) : Int32 { n + 1 }
+  @@late : Proc(Int32, Int32)? = nil
+  @@table = StaticArray(Int64, 40).new
+
+  def self.run : Nil
+    puts @@step.call(2), @@late.nil?, @@table[39]
+    base = 10
+    @@step = ->(n : Int32) : Int32 { n + base }
+    @@late = @@step
+    @@table[39] = 7_i64
+    puts @@step.call(2), @@table[39], @@table[0]
+    if late = @@late
+      puts late.call(5)
+    end
+  end
+end
+
+class Animal
+  def name : String
+    "animal"
+  end
+end
+
+class Dog < Animal
+  def name : String
+    "dog"
+  end
+end
+
+class Kind
+  @kind = Animal
+
+  def show : Nil
+    puts @kind.new.name, typeof(@kind), typeof(@kind).to_s
+    @kind = Dog
+    puts @kind.new.name, @kind
+  end
+end
+
+Keeper.run
+Kind.new.show
+[Animal, Dog].each { |kind| puts typeof(kind), kind }

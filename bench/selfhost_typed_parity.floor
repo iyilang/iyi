@@ -44,8 +44,8 @@ src/compiler/command/daemon.iyi 87
 src/compiler/command/driver.iyi 292
 src/compiler/command/execute.iyi 43
 src/compiler/command/test_runner.iyi 32
-# t20-refuse removed the retries probe by probe (five instance variables and their methods, all typed): 142 of the file's 150
-# nodes match, 8 do not; at train 19 it was 138 of 147, 9 not
+# t20-refuse deleted the retries probe by probe: of the 149 matches 14 were in the deleted lines and 3 in lines written anew,
+# which match as written now; 10 are new. The 8 of 150 nodes that do not match are `@x : T` declarations, as the 11 of 160 were
 src/compiler/compiler.iyi 142
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9

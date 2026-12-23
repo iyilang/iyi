@@ -7618,7 +7618,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def undefined_method_text(name : String, rec_type : Type, obj_t : Type?, obj_node : ASTNode? = nil) : String
-    owner = virtual_report_type(rec_type)
+    # A receiver of a lib's typedef is looked up as the type it names, and told about as the typedef.
+    owner = obj_t.is_a?(TypeDefType) ? obj_t.as(Type) : virtual_report_type(rec_type)
     # A typedef named as the type itself is its metaclass when it is the receiver written (`LibNet::BufT.new`).
     owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : owner.full_name
     text = "undefined method '#{name}' for #{owner_name}"

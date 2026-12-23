@@ -39,9 +39,9 @@ case "$HOST_ID" in
   *) echo "FAIL: the native back end has no target for $HOST_ID"; exit 1 ;;
 esac
 
-# port_compile OUT SOURCE: the self-host compiler builds SOURCE into OUT for the host's target.
+# port_compile OUT SOURCE [ARGS...]: the self-host compiler builds SOURCE into OUT for the host's target.
 port_compile() {
-  "$COMPILE" "$2" -o "$1" --target "$PORT_TARGET"
+  "$COMPILE" "$2" -o "$1" --target "$PORT_TARGET" "${@:3}"
 }
 
 # The message of the port's refusal in a build log: the tool's last line names the phase, and a refusal made before
@@ -1623,13 +1623,14 @@ else
 fi
 
 # refusal_parity LABEL FIXTURE [HOSTED ARGS...]: the shipped compiler and the pure compiler both refuse FIXTURE, exit 1,
-# with the same message.
+# with the same message. Without --prelude=empty the shipped compiler reads its prelude, and so does the pure one.
 refusal_parity() {
-  local label="$1" fixture="$2" shipped_rc=0 selfhost_rc=0 shipped_msg selfhost_msg
+  local label="$1" fixture="$2" shipped_rc=0 selfhost_rc=0 shipped_msg selfhost_msg prelude=--prelude
   shift 2
+  [ "${1:-}" = --prelude=empty ] && prelude=""
   rm -f "$WORK/refused$EXE"
   "$IYI" build "$@" -o "$WORK_NATIVE/shipped_refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/shipped_refused.log" 2>&1 || shipped_rc=$?
-  port_compile "$WORK_NATIVE/refused$EXE" "$REPO_NATIVE/$fixture" > "$WORK/selfhost_refused.log" 2>&1 || selfhost_rc=$?
+  port_compile "$WORK_NATIVE/refused$EXE" "$REPO_NATIVE/$fixture" ${prelude:+"$prelude"} > "$WORK/selfhost_refused.log" 2>&1 || selfhost_rc=$?
   shipped_msg=$(hosted_message "$WORK/shipped_refused.log")
   selfhost_msg=$(port_message "$WORK/selfhost_refused.log")
   if [ "$selfhost_rc" -eq 1 ] && [ "$shipped_rc" -eq 1 ] && [ ! -e "$WORK/refused$EXE" ] && \
@@ -1738,6 +1739,7 @@ refusal_parity "a call on the virtual type of a class that can be built" bench/f
 refusal_parity "a call on the virtual type of an abstract class" bench/fixtures/compile_virtual_abstract_refused.iyi --prelude=empty
 refusal_parity "a class method called on the virtual type of an abstract class" bench/fixtures/compile_virtual_meta_refused.iyi --prelude=empty
 refusal_parity "new on a typedef's name" bench/fixtures/compile_typedef_new_refused.iyi --prelude=empty
+refusal_parity "a method no def answers on a value of a typedef" bench/fixtures/compile_typedef_value_refused.iyi --prelude=empty
 refusal_parity "previous_def in a constant's proc literal" bench/fixtures/compile_previous_def_const_refused.iyi --prelude=empty
 refusal_parity "new of a generic class by its bare name" bench/fixtures/compile_generic_new_refused.iyi --prelude=empty
 refusal_parity "an instance variable read of a type that has none" bench/fixtures/compile_ivar_read_refused.iyi --prelude=empty
@@ -2076,7 +2078,7 @@ check_stdout_parity() {
 check_refusal() {
   local fixture="$1" rc=0 alternate="" expected="" site="" message
   rm -f "$WORK/mut_refusal$EXE"
-  port_compile "$WORK_NATIVE/mut_refusal$EXE" "$(native_path "$fixture")" > "$WORK/mut_refusal.log" 2>&1 || rc=$?
+  port_compile "$WORK_NATIVE/mut_refusal$EXE" "$(native_path "$fixture")" "${@:2}" > "$WORK/mut_refusal.log" 2>&1 || rc=$?
   if [ "$rc" -eq 0 ] && [ -x "$WORK/mut_refusal$EXE" ]; then
     set_why "the compiler accepts the fixture"
     return 1
@@ -2214,6 +2216,9 @@ check_refusal() {
     compile_virtual_meta_refused.iyi)
       expected="undefined method 'zzz' for K.class (compile-time type is B+.class)"
       ;;
+    compile_typedef_value_refused.iyi)
+      expected="undefined method 'zork' for LibNet::Handle"
+      ;;
     compile_typedef_new_refused.iyi)
       expected="undefined method 'new' for LibNet::BufT.class"
       ;;
@@ -2287,7 +2292,7 @@ check_refusal_rebuilt() {
     set_why "the mutated compiler did not build"
     return 2
   fi
-  check_refusal "$1"
+  check_refusal "$@"
 }
 
 # A mutation of a compiler source leaves the tool built from the mutated source, so rebuild it from the restored
@@ -3100,14 +3105,14 @@ mutate_compiler_source "a block ending with a call that has an argument that nev
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)' \
   '    if false && block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_block_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_block_refused.iyi" --prelude
 mutate_compiler_source "an interpolation with a part that never returns is NoReturn, and so is the call that holds it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    elsif type_of?(node).is_a?(NoReturnType)
       set_type(node, @program.string_type)' \
   '    elsif false
       set_type(node, @program.string_type)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_interp_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_interp_refused.iyi" --prelude
 mutate_compiler_source "a method called on NoReturn written as a type is a call on a value that never returns" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)' \
@@ -3185,6 +3190,11 @@ mutate_compiler_source "a class method on a virtual type is named by the virtual
   $'      return inner.as(ModuleType).metaclass if inner.is_a?(ModuleType)' \
   $'      return type if inner.is_a?(ModuleType)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_meta_refused.iyi"
+mutate_compiler_source "a method called on a value of a typedef is told about the type it names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'owner = obj_t.is_a?(TypeDefType) ? obj_t.as(Type) : virtual_report_type(rec_type)' \
+  $'owner = virtual_report_type(rec_type)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typedef_value_refused.iyi"
 mutate_compiler_source "new on a typedef's name is told about the typedef, not its metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : owner.full_name' \

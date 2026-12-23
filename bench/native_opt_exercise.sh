@@ -526,8 +526,8 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
-for name in induction_start srem_urem nsw_add repeat_flag repeat_cmp range_arith; do fixture_check prove "$name" changed; done
-for name in induction_start_negative srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith; do fixture_check prove "$name" changed; done
+for name in srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
 case "$HOST_ID" in

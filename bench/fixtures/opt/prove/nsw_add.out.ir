@@ -28,7 +28,7 @@ entry:
   %pair = intrinsic llvm.uadd.with.overflow.i32(i32 %s, i32 1)
   br i1 false, label %bad, label %ok
 ok:
-  %0 = add nuw i32 %s, 1
+  %0 = add nuw nsw i32 %s, 1
   ret i32 %0
 bad:
   ret i32 0

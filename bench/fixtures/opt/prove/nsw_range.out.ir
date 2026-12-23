@@ -33,12 +33,12 @@ done:
 define internal i32 @masked_checked(i32 %x) {
 entry:
   %small = and i32 %x, 255
-  %value = add nsw i32 %small, 1
   %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %small, i32 1)
+  %0 = add nsw i32 %small, 1
   br i1 false, label %overflow, label %ok
 overflow:
   ret i32 -1
 ok:
-  ret i32 %value
+  ret i32 %0
 }
 

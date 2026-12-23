@@ -190,6 +190,7 @@ class Prover
     @unsigned_divs = [] of Inst
     @wraps = [] of Inst
     @no_wrap = [] of Inst
+    @unsigned_nsw = Hash(Inst, Bool).new
     @branch_terms = [] of Inst
     @branch_truths = [] of Bool
     @owner = Hash(Inst, Int32).new
@@ -940,6 +941,7 @@ class Prover
       k = k + 1
     end
     return unless leaf
+    flags = flags | 2_i64 if @unsigned_nsw.has_key?(pair) # the unsigned sum also stays inside the signed range here
     replacement = new_inst(op, leaf.type, [pair.args[0], pair.args[1]] of Value, flags)
     editor.insert_before(leaf, replacement)
     editor.replace_all_uses(leaf, replacement)
@@ -949,9 +951,14 @@ class Prover
   # An add or subtract of 8, 16 or 32 bits whose operands' ranges here keep the signed result inside the type: it
   # carries nsw, and its sign-extended 64-bit result is its value.
   def cannot_wrap?(inst : Inst) : Bool
-    a = canonical_value(inst.args[0])
-    b = canonical_value(inst.args[1])
-    return false unless supported?(a) && a.type == b.type && a.type == inst.type
+    return false unless inst.args[0].type == inst.type
+    sum_fits?(inst.op == Op::Add, inst.args[0], inst.args[1])
+  end
+
+  def sum_fits?(add : Bool, left : Value, right : Value) : Bool
+    a = canonical_value(left)
+    b = canonical_value(right)
+    return false unless supported?(a) && a.type == b.type
     bits = a.type.bits
     return false unless bits == 8 || bits == 16 || bits == 32
     return false if indeterminate?(a) || indeterminate?(b)
@@ -960,7 +967,7 @@ class Prover
     return false if x.lo > x.hi || y.lo > y.hi
     lo = min_int(bits)
     hi = max_int(bits)
-    if inst.op == Op::Add
+    if add
       add_fits?(x.lo, y.lo, lo, hi) && add_fits?(x.hi, y.hi, lo, hi) # prove-no-wrap
     else
       sub_fits?(x.lo, y.hi, lo, hi) && sub_fits?(x.hi, y.lo, lo, hi)
@@ -1033,6 +1040,7 @@ class Prover
         result = 0
       elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && pair_safe?(inst) # mutation R5-nsw: only a pair safe at its own block gets nsw
         @wraps << inst
+        @unsigned_nsw[inst] = true if inst.aux.as(IntrinsicAux).id == IntrinsicId::UAddOverflow && sum_fits?(true, inst.args[0], inst.args[1])
       elsif (inst.op == Op::SDiv || inst.op == Op::SRem) && unsigned_division?(inst)
         @unsigned_divs << inst
       elsif (inst.op == Op::Add || inst.op == Op::Sub) && inst.args.size == 2 && (inst.aux_int & 2_i64) == 0_i64 && cannot_wrap?(inst)

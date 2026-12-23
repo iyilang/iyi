@@ -11,8 +11,8 @@ head:
   %more = icmp slt i32 %i, 10
   br i1 %more, label %body, label %done
 body:
-  %j = add i32 %i, 1
-  %next = add i32 %i, 1
+  %j = add nsw i32 %i, 1
+  %next = add nsw i32 %i, 1
   br i1 false, label %bad, label %head
 bad:
   ret i1 true

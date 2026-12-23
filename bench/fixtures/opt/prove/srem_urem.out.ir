@@ -13,7 +13,7 @@ head:
 body:
   %0 = urem i32 %i, 7
   %sum2 = add i32 %sum, %0
-  %next = add i32 %i, 1
+  %next = add nsw i32 %i, 1
   br label %head
 done:
   ret i32 %sum

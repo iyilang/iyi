@@ -5,6 +5,7 @@ pub class Base
   def initialize(@name : String = "own")
   end
 end
+
 pub alias Tag = Int32
 
 pub abstract class Conn

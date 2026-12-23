@@ -804,7 +804,7 @@ def memory_update(insts : Array(MInst), k : Int32) : MInst?
 end
 
 # `mov $0, r; setb r; add r, d` adds the carry flag, which `adc $0, d` does alone, and with `setae` its complement, `sbb $-1, d`.
-# The sum's own flags are the same.
+# The sum's own flags are the same, but for the carry of the second, a borrow.
 def fold_carried_bits(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
   after = [] of UInt64
@@ -822,7 +822,7 @@ def fold_carried_bits(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
           after = live_after_rows(block, succs, rows)
           gone = Array(Bool).new(insts.size, false)
         end
-        if (after[k] & bit_of(r)) == 0_u64 # carried-bit-dead
+        if (after[k] & bit_of(r)) == 0_u64 && (bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead
           m = MInst.new(XOp::CarryImm.value.to_i32)
           m.size = sum.size
           m.cond = bit.cond # carried-bit-sense
@@ -946,6 +946,23 @@ def sse_opcode(op : XOp) : Int32
   else
     -1
   end
+end
+
+# Whether the carry flag instruction k leaves is read.
+def carry_wanted?(insts : Array(MInst), k : Int32) : Bool
+  j = k + 1
+  while j < insts.size
+    op = amd64_op(insts[j].opcode)
+    return true unless insts[j].asm.nil?
+    if reads_flags?(op)
+      cond = insts[j].cond
+      return true if op == XOp::Adc || op == XOp::Sbb || op == XOp::CarryImm || cond == 2 || cond == 3 || cond == 6 || cond == 7 # carry-read
+    elsif writes_flags?(op)
+      return false
+    end
+    j = j + 1
+  end
+  false
 end
 
 # Whether an instruction reads the flags, and whether it may write them.

@@ -289,8 +289,11 @@ mutation 'peephole: a sum for one place in memory is made in another' "$PEEP" \
   '  return nil unless (size == 32 || size == 64) && load.size == size && load.imm == store.imm # memory-update-place' \
   '  return nil unless (size == 32 || size == 64) && load.size == size # memory-update-place' release address_forms
 mutation 'peephole: a carry is added without the register its other reader asks for' "$PEEP" \
-  '        if (after[k] & bit_of(r)) == 0_u64 # carried-bit-dead' \
-  '        if true # carried-bit-dead' release address_forms
+  '        if (after[k] & bit_of(r)) == 0_u64 && (bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead' \
+  '        if true && (bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead' release address_forms
+mutation 'peephole: the borrow of a sum with a complement is read as its carry' "$PEEP" \
+  '(bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead' \
+  'true # carried-bit-dead' release address_forms
 mutation 'peephole: the complement of a carry is added as the carry' "$PEEP" \
   '          m.cond = bit.cond # carried-bit-sense' \
   '          m.cond = 2 # carried-bit-sense' release address_forms

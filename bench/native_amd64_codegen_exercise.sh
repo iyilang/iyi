@@ -1757,11 +1757,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 128 ] || fail "the mutation inventory is not 128"
+[ "$mutation_total" -eq 131 ] || fail "the mutation inventory is not 131"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 128 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 131 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 128 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 131 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

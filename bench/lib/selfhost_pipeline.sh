@@ -1772,7 +1772,7 @@ closure_run_check() {
 # fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
 # refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
 closure_run_refusal_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  closure_run_build || return 2
   local rc=0
   closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
@@ -2034,11 +2034,23 @@ prove_mutation "a declared local a later proc literal writes is read at its decl
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
+# closure_run_build: the tool of a closure run check. A `{{ }}` in a top-level expression is expanded where the declarations
+# pass reads it, before anything after it is declared. Sites the body typer expands (LATE_SITES=1, for the proofs of the rules
+# that leave out what stands after a site) are expanded with the whole program declared, and only there the rules show.
+closure_run_build() {
+  if [ "${LATE_SITES:-0}" = 1 ]; then
+    mutation_with_line "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '    @program.nested_site_expansions[node.object_id]?' '    nil' \
+      build_tool "$TOOL_SRC" "$WORK/closure_run_tool"
+  else
+    build_tool "$TOOL_SRC" "$WORK/closure_run_tool"
+  fi
+}
 # closure_run_mutation_check FIXTURE: as closure_run_check with a tool built from the mutated tree. The unmutated tree
 # builds FIXTURE and runs it as hosted's (checked above), so a mutant the typed pipeline refuses to build as not ported
 # (a type the mutant gives that the lowering has no path for) is a divergence too, not an invalid proof.
 closure_run_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  closure_run_build || return 2
   local rc=0
   closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
@@ -2472,9 +2484,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
     'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
+  LATE_SITES=1
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
+  LATE_SITES=0
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    class_chain(owner).reverse_each do |step|' '    class_chain(owner).each do |step|' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
@@ -2537,12 +2551,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_macro_sameline_before does not run as hosted's"
     status=1
   fi
+  LATE_SITES=1
   prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return false' -- \
     closure_run_mutation_check pipeline_macro_methods_sameline || status=1
   prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return true' -- \
     closure_run_mutation_check pipeline_macro_sameline_before || status=1
+  LATE_SITES=0
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     rm -f "$REPO/bench/fixtures/$sl.iyi"
   done
@@ -2839,6 +2855,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  LATE_SITES=1
   prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
     '          seen_methods = visible_defs(lookup.call(!@@site.nil?), "TypeNode#methods on #{tn.name}")' \
     '          seen_methods = lookup.call(!@@site.nil?)' -- \
@@ -2856,6 +2873,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "no file is placed by its require" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      @program.load_order.loaded(file, here.as(String), at, nth)' '      nil' -- \
     closure_run_refusal_check pipeline_macro_std_later || status=1
+  LATE_SITES=0
 else
   host_limited "selfhost_pipeline: the site order run checks need a host that runs the programs they build"
 fi
@@ -2875,9 +2893,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)\n      end\n    end\n    run_module_hooks(node.name, type, "included", node)' \
     $'      end\n    end\n    run_module_hooks(node.name, type, "included", node)' -- \
     closure_run_mutation_check pipeline_macro_includers_generic || status=1
+  LATE_SITES=1
   prove_mutation "an include written after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        case MacroMethods.site_order(written.location)' '        case 0' -- \
     closure_run_mutation_check pipeline_macro_includers_order || status=1
+  LATE_SITES=0
 else
   host_limited "selfhost_pipeline: the generic includers run checks need a host that runs the programs they build"
 fi
@@ -3053,6 +3073,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  LATE_SITES=1
   prove_mutation "TypeNode#abstract? answers false" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    facts.abstract = type.abstract?' \
     '    facts.abstract = false' -- \
@@ -3189,6 +3210,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    owner.macro_methods(false).each { |method| methods << method }' \
     '    owner.defs.each_value { |overloads| overloads.each { |method| methods << method } }' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
+  LATE_SITES=0
   prove_mutation "a class variable assignment in an if is read as the body's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)' \
     '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier) || node.is_a?(If)' -- \

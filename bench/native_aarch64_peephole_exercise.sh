@@ -33,7 +33,6 @@ mutation 'flag branch condition' 'condition branch' "$file" 'following.cond = fo
 mutation 'bit branch index' 'bit branch' "$file" 'branch.imm = inst.imm' 'branch.imm = 0_i64' || exit 1
 mutation 'symbol field offset' 'address offset' "$file" 'inst.imm = inst.imm + offset' 'inst.imm = 0_i64' || exit 1
 mutation 'symbol offset sign' 'address offset subtract' "$file" 'offset = following.opcode == MOp::SubImm.value.to_i32 ? -following.imm : following.imm' 'offset = following.imm' || exit 1
-mutation 'constant reuse' 'constant reuse' "$file" 'constants[inst.imm]?' 'constants[0_i64]?' || exit 1
 mutation 'multiply identity' 'multiply identity' "$file" 'left == 1_i64 || right == 1_i64' 'left == 2_i64 || right == 2_i64' || exit 1
 mutation 'low word store' 'low-word store' "$file" 'following.size <= 32' 'following.size < 32' || exit 1
 encoder=src/compiler/native/aarch64/encode.iyi
@@ -55,10 +54,8 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   }
   build_runtime_driver || exit 2
   run_runtime || { echo 'runtime parity failed'; exit 1; }
-  "$WORK/native-cg" mir "$runtime" constants >"$WORK/constants.mir" || exit 2
   "$WORK/native-cg" mir "$runtime" multiply >"$WORK/multiply.mir" || exit 2
   "$WORK/native-cg" mir "$runtime" addr_return >"$WORK/address.mir" || exit 2
-  [ "$(grep -c 'MovImm/64.*#imm=8193' "$WORK/constants.mir")" -eq 1 ] || { echo 'constant reuse did not fire'; exit 1; }
   if grep -q 'Mul/64' "$WORK/multiply.mir"; then echo 'multiply identity did not fire'; exit 1; fi
   grep -q 'AddrSym/64.*#imm=16' "$WORK/address.mir" || { echo 'symbol offset did not fire'; exit 1; }
   check_runtime_mutant() {
@@ -68,9 +65,6 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
     [ "$rc" -eq 1 ] && return 1
     return 2
   }
-  prove_mutation 'constant reuse changes runtime result' "$file" \
-    'inst.uses << Operand.new(OperandKind::Virtual, previous)' \
-    'inst.uses << Operand.new(OperandKind::Virtual, 0_i32)' -- check_runtime_mutant || exit 1
   prove_mutation 'multiply identity changes runtime result' "$file" \
     'other = left == 1_i64 ? inst.uses[1] : inst.uses[0]' \
     'other = left == 1_i64 ? inst.uses[0] : inst.uses[1]' -- check_runtime_mutant || exit 1

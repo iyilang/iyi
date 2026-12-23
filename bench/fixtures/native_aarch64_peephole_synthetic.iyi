@@ -52,26 +52,7 @@ def arm(fn : MFunction) : MBlock
   first
 end
 
-def check_literal_boundaries : Nil
-  [MOp::Bl, MOp::Blr, MOp::InlineAsm].each do |boundary|
-    fn = MFunction.new("literal_boundary")
-    block = MBlock.new(0, "entry")
-    fn.blocks << block
-    first = ins(MOp::MovImm)
-    first.defs << v(1)
-    second = ins(MOp::MovImm)
-    second.defs << v(2)
-    third = ins(MOp::MovImm)
-    third.defs << v(3)
-    block.insts = [first, ins(boundary), second, third]
-    fold_peepholes(fn)
-    raise "literal reused across call or assembly" unless second.opcode == MOp::MovImm.value.to_i32
-    raise "literal not reused within block" unless third.opcode == MOp::Mov.value.to_i32
-  end
-end
-
 def main : Nil
-  check_literal_boundaries
   STDOUT.puts ".text"
   bit = MFunction.new("test_bit")
   b = arm(bit)

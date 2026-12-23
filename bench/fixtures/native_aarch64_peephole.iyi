@@ -43,7 +43,6 @@ def main : Nil
   raise "condition branch" unless block.insts[0].opcode == MOp::Bcond.value.to_i32 && block.insts[0].cond == 2
   raise "bit branch" unless block.insts[1].opcode == MOp::Tbnz.value.to_i32 && block.insts[1].imm == 17_i64 && block.insts[1].uses[0].reg == 0
   raise "address offset" unless block.insts[2].opcode == MOp::AddrSym.value.to_i32 && block.insts[2].imm == 24_i64 && block.insts[2].defs[0].reg == 5
-  raise "constant reuse" unless block.insts[4].opcode == MOp::Mov.value.to_i32 && block.insts[4].uses[0].reg == 6
   raise "multiply identity" unless block.insts[5].opcode == MOp::Mov.value.to_i32 && block.insts[5].uses[0].reg == 0
   raise "low-word store" unless block.insts[6].opcode == MOp::StrOutgoing.value.to_i32 && block.insts[6].uses[0].reg == 0
   shared = MFunction.new("shared")

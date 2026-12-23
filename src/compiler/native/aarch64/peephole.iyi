@@ -1,6 +1,6 @@
 module compiler/native/aarch64/peephole
 
-import compiler/native/mir::{MFunction, MInst, MOp, Operand, OperandKind}
+import compiler/native/mir::{MFunction, MInst, MOp, OperandKind}
 
 # Fold adjacent virtual-register instructions before allocation. Only remove a
 # definition when its value has exactly one use across the entire function.
@@ -46,15 +46,11 @@ pub def fold_peepholes(fn : MFunction) : Nil
     block.insts = compact
   end
   fn.blocks.each do |block|
-    constants = Hash(Int64, Int32).new
     values = Hash(Int32, Int64).new
     result = [] of MInst
     index = 0
     while index < block.insts.size
       inst = block.insts[index]
-      if inst.opcode == MOp::Bl.value.to_i32 || inst.opcode == MOp::Blr.value.to_i32 || inst.opcode == MOp::InlineAsm.value.to_i32
-        constants.clear
-      end
       if index + 2 < block.insts.size && inst.opcode == MOp::Cset.value.to_i32 && inst.cond < 14 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual
         mask = block.insts[index + 1]
         branch = block.insts[index + 2]
@@ -146,12 +142,6 @@ pub def fold_peepholes(fn : MFunction) : Nil
         dest = inst.defs[0].reg
         if (defs[dest]? || 0) == 1
           values[dest] = inst.imm
-          if previous = constants[inst.imm]?
-            inst.opcode = MOp::Mov.value.to_i32
-            inst.uses << Operand.new(OperandKind::Virtual, previous)
-          else
-            constants[inst.imm] = dest
-          end
         end
       end
       result << inst

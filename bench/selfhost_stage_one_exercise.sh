@@ -1341,6 +1341,12 @@ check_parallel_links_regresses() {
   check_parallel_links
 }
 
+check_named_as_link_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || return 2
+  check_build_named_as_link
+}
+
 check_taken_name_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || return 2
@@ -1430,6 +1436,14 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if prove_mutation "the link gives its name up before it writes" "$REPO/src/compiler/lower/program.iyi" \
     $'  defer begin\n    File.delete(temp) if !renamed && File.exists?(temp)\n  end' '  File.delete(temp)' \
     -- check_parallel_links_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
+    '  renamed = true' '  renamed = false' \
+    -- check_named_as_link_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1

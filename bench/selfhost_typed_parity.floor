@@ -69,11 +69,11 @@ src/compiler/ir/opt/escape.iyi 133
 src/compiler/ir/opt/fold.iyi 22
 # file shrank: the file holds 44 nodes and every one matches; this row was 45 while the file held more
 src/compiler/ir/opt/inline.iyi 47
-src/compiler/ir/opt/layout.iyi 30
+src/compiler/ir/opt/layout.iyi 33
 src/compiler/ir/opt/licm.iyi 28
 src/compiler/ir/opt/mem2reg.iyi 46
 src/compiler/ir/opt/pipeline.iyi 58
-src/compiler/ir/opt/prove.iyi 75
+src/compiler/ir/opt/prove.iyi 86
 src/compiler/ir/opt/simplify.iyi 54
 src/compiler/ir/opt/sroa.iyi 64
 src/compiler/ir/parser.iyi 138

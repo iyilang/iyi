@@ -60,6 +60,21 @@
   program or the `.dwarf` file beside it changed. A build that depends on a
   fetched package is never skipped.
 
+- **The self-hosted compiler's release optimizer makes faster programs**
+  (#398, #400, #416 and #422, Jason Waldrip). The range prover reads
+  arithmetic, the start of an induction and the branches above a use, and
+  marks what cannot overflow (#398). A loop whose test is its one exit has
+  it last, so an iteration takes one branch instead of two; a search that
+  returns from its body keeps its test first (#400). An object that does
+  not escape lives on the stack in a function that a callback may enter
+  again, up to 128 bytes for each entry (#416). A checked step of one under
+  a bit test is a select instead of a branch, and still overflows only
+  where the program took the step (#422).
+
+- **`--release` builds in the self-hosted compiler look assembly symbols up
+  once (#420, Jason Waldrip)** instead of searching every template for
+  every function: compiling `hello` runs 9% fewer instructions.
+
 - **CI keeps the fixed-point compiler as a seed artifact (#402, Jason
   Waldrip).** When the fixed-point gate builds the compiler by itself, the
   shard that built it uploads the binary per host (`iyi-seed-<host>`, 30

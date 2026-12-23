@@ -814,6 +814,9 @@ share_metaclass_port() {
 macro_hash_assign_port() {
   prelude_port macro_hash_assign "$REPO/bench/fixtures/compile_macro_hash_assign" main.iyi
 }
+macro_resolve_type_port() {
+  prelude_port macro_resolve_type "$REPO/bench/fixtures/compile_macro_resolve_type" main.iyi
+}
 generic_metaclass_restriction_port() {
   prelude_port generic_metaclass_restriction "$REPO/bench/fixtures/compile_generic_metaclass_restriction" main.iyi
 }
@@ -1310,6 +1313,15 @@ if prelude_shipped generic_metaclass_restriction "$REPO/bench/fixtures/compile_g
   echo "  compile_generic_metaclass_restriction: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_metaclass_restriction.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a restriction written as the metaclass of a generic instance diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_resolve_type "$REPO/bench/fixtures/compile_macro_resolve_type" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_resolve_type.txt")" = "$(printf 'Int32 1 false 1 false\nFloat64 1 true 1 false\n::Union 2 true 1 true\nArray 1 false 1 true\nHash 2 false 1 true\n\"Call\"\n\"Union\" 2 true\n\"Union\" 3 false\nfalse\ntrue\ntrue false\n[false, true, false]')" ] \
+   && macro_resolve_type_port; then
+  echo "  compile_macro_resolve_type: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_resolve_type.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro that reads the types written in its argument (resolve, type_vars, types) diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3896,6 +3908,59 @@ mutate_compiler_source "a local read whose value was a leaf call stays leaf whil
   '        still = false
 ' \
   -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a macro resolves a written path to its type" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+' \
+  '      if false && (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+' \
+  -- check_port_fn macro_resolve_type_port
+mutate_compiler_source "a macro's resolve? of a name that is no type is nil" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        return NilLiteral.new unless known
+' \
+  '' \
+  -- check_port_fn macro_resolve_type_port
+mutate_compiler_source "a macro reads the type arguments of a written generic" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '      when "type_vars"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+' \
+  '      when "type_vars_"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+' \
+  -- check_port_fn macro_resolve_type_port
+mutate_compiler_source "a macro reads the members of a written union" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    if rec.is_a?(Union)
+      case method
+' \
+  '    if false && rec.is_a?(Union)
+      case method
+' \
+  -- check_port_fn macro_resolve_type_port
+mutate_compiler_source "a macro reads the name of a written generic" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '      when "name"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+' \
+  '      when "name_"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+' \
+  -- check_port_fn macro_resolve_type_port
+mutate_compiler_source "a macro reads whether a written path is global" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '      when "global?"
+        return nil unless plain_args?("Path"' \
+  '      when "global_?"
+        return nil unless plain_args?("Path"' \
+  -- check_port_fn macro_resolve_type_port
+mutate_compiler_source "an operator after &. is the method's name" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    @token.value = @token.type.to_s if @token.value.empty?
+' \
+  '' \
+  -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro variable is followed by its expressions" \
   "$REPO/src/compiler/syntax/parser.iyi" \
   '        if advance_to_lcurly?

@@ -894,6 +894,28 @@ else
   cat "$WORK/caller_saved_cross.pristine.log"
 fi
 
+# Values that never live together share a spill slot, none that do, and none in a function with unwind edges. For either
+# instruction set whatever the host: the fixture allocates two waves of values and runs the result.
+check_spill_share() {
+  local ignored=$1 exe="$WORK/spill-share-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_share.iyi")" >"$WORK/spill-share.log" 2>&1; then
+    cat "$WORK/spill-share.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 shared 0 own amd64 0 shared 0 own" ]; then
+    echo "a spill slot is shared by values that live together, or not by values that do not: $line"
+    return 1
+  fi
+  echo "spill slots: a value takes the slot of one that ended before it, on aarch64 and amd64"
+}
+if ! check_spill_share "$DRV" >"$WORK/spill_share.pristine.log" 2>&1; then
+  cat "$WORK/spill_share.pristine.log"
+  fail "spill slot sharing fixture"
+else
+  cat "$WORK/spill_share.pristine.log"
+fi
+
 # A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
 check_spill_copy_slots() {
   local ignored=$1 exe="$WORK/spill-copy-slots-$RANDOM$EXE" line
@@ -1951,6 +1973,18 @@ prove_mutation "spill stores: the store of a value that has a register is droppe
           if pending[slot] >= 0' \
   '        if slot >= 0 && slot <= top
           if pending[slot] >= 0'
+prove_mutation "spill slots: a value takes the slot of one that still lives" \
+  src/compiler/native/regalloc_linear.iyi check_spill_share \
+  '      while !alone && @ends[ending[done]] < @starts[iv] # spill-share-disjoint' \
+  '      while !alone && @starts[ending[done]] < @starts[iv] # spill-share-disjoint'
+prove_mutation "spill slots: no value takes a slot given back" \
+  src/compiler/native/regalloc_linear.iyi check_spill_share \
+  '      while !alone && @ends[ending[done]] < @starts[iv] # spill-share-disjoint' \
+  '      while false # spill-share-disjoint'
+prove_mutation "spill slots: values share across unwind edges" \
+  src/compiler/native/regalloc_linear.iyi check_spill_share \
+  '    alone = !@fn.eh.nil? || @fn.blocks.any? { |block| !block.eh_succs.empty? } # spill-share-unwind' \
+  '    alone = false # spill-share-unwind'
 prove_mutation "spill copies: a copy between two spilled values of different slots is dropped" \
   src/compiler/native/regalloc_linear.iyi check_spill_copy_slots \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' \

@@ -1017,6 +1017,8 @@ class GuessVisitor < Visitor
   def guess_lookup(to : ASTNode) : Type?
     found = @program.lookup_type_node?(to, @og.owner)
     return nil if found.nil?
+    # A guess holds what an alias names, as hosted does: a module's own `alias` is met before its imports.
+    found = @program.remove_alias(found.as(Type))
     # Hosted check_can_be_stored: a generic class or module guesses nothing and is no error (`Box.new(1)` names the
     # generic, so the variable is one no guess reads).
     return nil if found.is_a?(GenericClassType) || found.is_a?(GenericModuleType)

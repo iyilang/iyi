@@ -1,7 +1,7 @@
 module compiler/ir/opt/ifconv
 
-import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux}
+import compiler/ir/values::{Value, Param}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
@@ -37,6 +37,7 @@ pub def run_ifconv(mod : Module, fn : Function) : Bool
       branch = head.terminator
       next unless branch.op == Op::CondBr && branch.loop_mark == 0 && branch.args.size == 1
       cond = branch.args[0]
+      next unless profitable_condition?(cond)
       if cond.is_a?(Inst)
         hint = cond.as(Inst)
         next if hint.op == Op::Intrinsic && hint.aux.is_a?(IntrinsicAux) && hint.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
@@ -61,6 +62,26 @@ pub def run_ifconv(mod : Module, fn : Function) : Bool
   changed
 end
 
+# Unit steps under an opaque predicate or a bit test can avoid an unpredictable
+# branch. Ordered comparisons and larger steps made predictable allocator and
+# hash-table paths slower in the workload measurements.
+def profitable_condition?(cond : Value) : Bool
+  return true if cond.is_a?(Param)
+  return false unless cond.is_a?(Inst)
+  test = cond.as(Inst)
+  return true if test.op == Op::Call
+  return false unless test.op == Op::ICmp && test.args.size == 2
+  return false unless test.aux_int == IntPredicate::EQ.value.to_i64 || test.aux_int == IntPredicate::NE.value.to_i64
+  left = test.args[0]
+  right = test.args[1]
+  if left.is_a?(Inst) && left.as(Inst).op == Op::ConstInt && left.as(Inst).aux_int == 0_i64
+    left = test.args[1]
+    right = test.args[0]
+  end
+  right.is_a?(Inst) && right.as(Inst).op == Op::ConstInt && right.as(Inst).aux_int == 0_i64 &&
+    left.is_a?(Inst) && left.as(Inst).op == Op::And
+end
+
 def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Inst, cond : Value, arm : Block, bypass : Block, taken_on_true : Bool) : Bool
   return false if arm == head || bypass == head || arm == bypass || arm == fn.blocks[0] || bypass == fn.blocks[0]
   return false if arm.loop_id != 0 || bypass.loop_id != 0 || arm.no_vectorize || bypass.no_vectorize
@@ -79,7 +100,7 @@ def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Ins
   return false unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::UAddOverflow || id == IntrinsicId::SSubOverflow || id == IntrinsicId::USubOverflow
   x = calc.args[0]
   k = calc.args[1]
-  return false unless x.type.int? && k.is_a?(Inst) && k.as(Inst).op == Op::ConstInt && k.type == x.type
+  return false unless x.type.int? && k.is_a?(Inst) && k.as(Inst).op == Op::ConstInt && k.as(Inst).aux_int == 1_i64 && k.type == x.type
   return false unless result.op == Op::ExtractValue && result.aux_int == 0_i64 && result.args.size == 1 && result.args[0] == calc
   return false unless overflow.op == Op::ExtractValue && overflow.aux_int == 1_i64 && overflow.args.size == 1 && overflow.args[0] == calc
   return false unless hint.op == Op::Intrinsic && hint.aux.is_a?(IntrinsicAux) && hint.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1 && hint.args.size == 2 && hint.args[0] == overflow

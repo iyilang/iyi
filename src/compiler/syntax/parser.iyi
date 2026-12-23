@@ -746,11 +746,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_LT, TokenKind::OP_LT_EQ, TokenKind::OP_GT, TokenKind::OP_GT_EQ, TokenKind::OP_LT_EQ_GT
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_cmp
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -765,11 +768,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_EQ_EQ, TokenKind::OP_BANG_EQ, TokenKind::OP_EQ_TILDE, TokenKind::OP_BANG_TILDE, TokenKind::OP_EQ_EQ_EQ
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_logical_or
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -784,11 +790,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_BAR, TokenKind::OP_CARET
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_logical_and
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -803,11 +812,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_AMP
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_shift
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -822,11 +834,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_LT_LT, TokenKind::OP_GT_GT
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_add_or_sub
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -841,20 +856,26 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_PLUS, TokenKind::OP_MINUS, TokenKind::OP_AMP_PLUS, TokenKind::OP_AMP_MINUS
+        op_loc = @token.location
         method = @token.type.to_s
         next_token_skip_space_or_newline
         right = parse_mul_or_div
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       when TokenKind::NUMBER
         # hosted parser.cr 1027-1039: a number whose text starts with a sign after an operand is that sign and the
         # number, so `x -1` is a subtraction. The number is read again from the character after the sign.
         sign = @token.value[0, 1]
         if sign == "+" || sign == "-"
+          op_loc = @token.location
           method = sign
           self.current_pos = @token.start + 1
           next_token
           right = parse_mul_or_div
-          left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+          call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+          call.name_location = op_loc
+          left = call
         else
           return left
         end
@@ -872,11 +893,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_STAR, TokenKind::OP_SLASH, TokenKind::OP_SLASH_SLASH, TokenKind::OP_PERCENT, TokenKind::OP_AMP_STAR
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_pow
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -891,11 +915,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_STAR_STAR, TokenKind::OP_AMP_STAR_STAR
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_pow
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end

@@ -817,6 +817,10 @@ generic_metaclass_restriction_port() {
 union_class_macro_port() {
   prelude_port union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi
 }
+# A class variable written `[] of Alias` or `{} of K => Alias` is typed by the aliases' types.
+classvar_alias_literal_port() {
+  prelude_port classvar_alias_literal "$REPO/bench/fixtures/compile_classvar_alias_literal" main.iyi
+}
 # A name only the file that wrote an inherited initialize imports reaches past a type of the class's own unit that file never imported.
 inherited_new_shadow_port() {
   prelude_port inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi
@@ -1295,6 +1299,15 @@ if prelude_shipped union_class_macro "$REPO/bench/fixtures/compile_union_class_m
   echo "  compile_union_class_macro: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_class_macro.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a macro's `T.class` of a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped classvar_alias_literal "$REPO/bench/fixtures/compile_classvar_alias_literal" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_classvar_alias_literal.txt")" = "$(printf '4\n2\nArray(Foo | Int32 | String | Nil)')" ] \
+   && classvar_alias_literal_port; then
+  echo "  compile_classvar_alias_literal: identical stdout ($(tr -d '\r' < "$WORK/out_cr_classvar_alias_literal.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a class variable written with an alias in a literal diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3733,6 +3746,16 @@ mutate_compiler_source "T.class of a T bound to a union" \
   '      elsif false && bound_type.is_a?(UnionType)
 ' \
   -- check_port_fn union_metaclass_port
+mutate_compiler_source "an array literal class variable guess drops its alias" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '[hook.virtual_of(@program.remove_alias_if_simple(element))] of Type)' \
+  '[hook.virtual_of(element)] of Type)' \
+  -- check_port_fn classvar_alias_literal_port
+mutate_compiler_source "a hash literal class variable guess drops its aliases" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '[hook.virtual_of(@program.remove_alias_if_simple(key.as(Type))), hook.virtual_of(@program.remove_alias_if_simple(value.as(Type)))] of Type)' \
+  '[hook.virtual_of(key.as(Type)), hook.virtual_of(value.as(Type))] of Type)' \
+  -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "a call with a leaf call argument is untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && (leaf_call?(arg) || leaf_call_below?(arg)) }

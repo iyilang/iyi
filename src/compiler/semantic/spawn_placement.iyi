@@ -1106,7 +1106,7 @@ pub class SpawnProofs
     found.each do |item|
       named = item.named
       # A claim on state that is Share changes nothing; one hosted proved (ReachProof) is reached as Share state is.
-      next if named.claim && named.proven
+      next if named.claim && (named.proven || @reach.read_only_claim?(named))
       proof = @share.proof(named.type)
       if named.claim && (proof.reason || proof.uncertain)
         return uncertain("`#{named.label}`'s @[SafeReach] stands only once hosted ReachProof proves it, which is not ported")

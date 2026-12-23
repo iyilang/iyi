@@ -17,6 +17,7 @@ process="$REPO/bench/fixtures/spawnshare_process.iyi"
 names="$REPO/bench/fixtures/spawnshare_names.iyi"
 reach="$REPO/bench/fixtures/spawnshare_reach.iyi"
 argv="$REPO/bench/fixtures/spawnshare_argv.iyi"
+claim_readers="$REPO/bench/fixtures/spawnshare_claim_readers.iyi"
 cleanup="$REPO/bench/fixtures/spawnshare_cleanup.iyi"
 
 run_monitored() {
@@ -202,6 +203,11 @@ if [ ! -f "$WORK/argv.refusals" ]; then
   echo 'FAIL: native probe did not finish its sidecar (argv)'; tail -n 30 "$WORK/argv.native"; exit 1
 fi
 check_native_rows "$argv" "$WORK/argv.refusals" || exit 1
+native_probe "$WORK/compiler$EXE" "$claim_readers" "$WORK/claim_readers" > "$WORK/claim_readers.native" 2>&1
+if [ ! -f "$WORK/claim_readers.refusals" ]; then
+  echo 'FAIL: native probe did not finish its sidecar (claim_readers)'; tail -n 30 "$WORK/claim_readers.native"; exit 1
+fi
+check_native_rows "$claim_readers" "$WORK/claim_readers.refusals" || exit 1
 
 # A broken compiler build or interrupted probe is invalid, not a caught mutant.
 # The check returns nonzero only after the mutant compiled and the exact Assign
@@ -293,12 +299,54 @@ prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/sr
 prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
 prove_mutation 'a user @[SafeReach] is trusted unproven' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim && named.proven' '      next if named.claim' -- check_site_mutation safe_reach pooled m-claim || exit 1
+  '      next if named.claim && (named.proven || @reach.read_only_claim?(named))' \
+  '      next if named.claim' -- check_site_mutation claim_nested pooled m-claim || exit 1
+# What the port proves of a claim itself: an Array or a Hash of plain values every mention of which is the receiver of a read
+# that runs the prelude's code alone.
+prove_mutation 'no claim is proven by its reads' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      next if named.claim && (named.proven || @reach.read_only_claim?(named))' \
+  '      next if named.claim && named.proven' -- check_site_mutation safe_reach unproven:ReachProof m-ro-none || exit 1
+prove_mutation 'a claim on an array of arrays is proven' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    return false unless instance.type_args.all? { |arg| PLAIN_VALUES.includes?(arg.full_name) }
+' \
+  '' -- check_site_mutation claim_nested pooled m-ro-plain || exit 1
+prove_mutation 'a claim on a set is proven' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    return false unless instance.full_name.starts_with?("Array(") || instance.full_name.starts_with?("Hash(")
+' \
+  '' -- check_site_mutation claim_set pooled m-ro-kind || exit 1
+prove_mutation 'a claim on a hash is not proven' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  'starts_with?("Array(") || instance.full_name.starts_with?("Hash(")' \
+  'starts_with?("Array(")' -- check_site_mutation claim_table unproven:ReachProof m-ro-hash || exit 1
+prove_mutation 'the claimed array held in a local is only read' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    return false if @escaped.includes?(named.key)
+' \
+  '' -- check_site_mutation claim_local pooled m-ro-escaped || exit 1
+prove_mutation 'a mention of the claimed array is never an escape' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      @escapes.add(constant.object_id) unless @approved.includes?(node.node_id)
+' \
+  '' -- check_site_mutation claim_local pooled m-ro-mention || exit 1
+prove_mutation 'a call that answers the claimed array is a read' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '"none?", "count"' \
+  '"none?", "each", "count"' -- check_site_mutation claim_each pooled m-ro-each || exit 1
+prove_mutation 'a primitive the compiler made is taken for one the program wrote' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      next if a_def.location.nil? && a_def.body.is_a?(Primitive)
+' \
+  '' -- check_site_mutation claim_table unproven:ReachProof m-ro-primitive || exit 1
+prove_mutation 'a read the program wrote is taken by its name' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      return false unless prelude_at?(a_def)
+' \
+  '' -- check_site_mutation reopened_reader pooled m-ro-prelude "$claim_readers" || exit 1
+prove_mutation 'a hash read that runs its default block is a read' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      return false unless facts.procs.empty?
+' \
+  '' -- check_site_mutation default_block pooled m-ro-procs "$claim_readers" || exit 1
 prove_mutation 'a std @[SafeReach] is refused' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim && named.proven' '      next if false && named.claim' -- check_site_mutation std_claim unproven m-std-claim || exit 1
+  '      next if named.claim && (named.proven || @reach.read_only_claim?(named))' '      next if false && named.claim' -- check_site_mutation std_claim unproven m-std-claim || exit 1
+# A claim that reaches an array of plain numbers it was not written on would stand by its reads: the spawn hosted keeps would
+# run in parallel.
 prove_mutation 'a claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
-  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation stale_claim unproven m-stale || exit 1
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation stale_claim pooled m-stale || exit 1
 # The declaration pass reads a class variable's value too (`@@a = [0]`'s elements), and a nested node drops a claim
 # as any statement does, so the mutant keeps the claim past the declaration and the nodes inside it.
 prove_mutation 'a class variable claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -306,7 +354,7 @@ prove_mutation 'a class variable claim outlives the declaration it precedes' "$R
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign) || @exp_nest > 0' -- check_site_mutation class_var_claim unproven m-stale-cvar || exit 1
 prove_mutation 'a claim outlives a statement that is not a declaration' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' \
-  '    return if node.is_a?(Call) || @exp_nest > 0' -- check_site_mutation claim_dropped unproven m-claim-call || exit 1
+  '    return if node.is_a?(Call) || @exp_nest > 0' -- check_site_mutation claim_dropped pooled m-claim-call || exit 1
 prove_mutation 'a claim is dropped by a call a macro expanded' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' '    nil' -- check_site_mutation claim_macro_call as-written m-claim-expanded || exit 1
 prove_mutation 'a claim is dropped by macro code' "$REPO/src/compiler/semantic/top_level.iyi" \

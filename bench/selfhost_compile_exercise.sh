@@ -688,6 +688,10 @@ inherited_new_scope_port() {
 inherited_new_program_port() {
   prelude_port inherited_new_program "$REPO/bench/fixtures/compile_inherited_new_scope" open.iyi
 }
+# A free variable only a nil argument's union restriction writes stays unbound, and no lookup of it is made.
+free_nil_default_port() {
+  prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
+}
 
 # compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
 # the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
@@ -946,6 +950,15 @@ if prelude_shipped inherited_new_program "$REPO/bench/fixtures/compile_inherited
   echo "  compile_inherited_new_program: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_program.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a new generated from an inherited initialize read a name of the program's imports otherwise: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2')" ] \
+   && free_nil_default_port; then
+  echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3054,6 +3067,17 @@ mutate_compiler_source "a path reads no name the program's files imported that i
   '      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?' \
   '      curr = nil if curr.nil?' \
   -- check_port_fn inherited_new_program_port
+# A free variable only union restrictions write, which the argument met by another alternative, is not looked up.
+mutate_compiler_source "a union restriction's free variable the argument did not bind is looked up" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
+  '          deferred = true if false' \
+  -- check_port_fn free_nil_default_port
+mutate_compiler_source "a named argument's free variable restriction is looked up bound" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  -- check_port_fn free_nil_default_port
 mutate_compiler_source "a global path is not looked up in the program's ancestors" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if found = lookup_path_item_in_parents(self, name)' \

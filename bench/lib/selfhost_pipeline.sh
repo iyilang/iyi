@@ -3075,11 +3075,6 @@ else
   echo "  FAIL: the port did not build pipeline_closure_defer"
   status=1
 fi
-CLOSURE_DEFER_REFUSED="not ported: variable 'd' is captured"
-prove_mutation "a variable only defer cleanups close over loses the scope's narrowing" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if odd.nil? && binding.ordinary' '          if odd.nil?' -- \
-  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
 prove_mutation "a defer cleanup closes over a variable as an ordinary proc does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   'binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)' \

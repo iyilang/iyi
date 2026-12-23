@@ -110,8 +110,8 @@ setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
 [ "$HOST_OS" = windows ] || [ -n "${TIME[0]}" ] || setup_fail "Python is required to measure the stages' peak RSS and wall time"
 
 # The proof's patch: the source line it replaces and the line it writes (SELF_SIZE: the running compiler's size).
-PROOF_OLD='  File.write(temp, String.new(image.executable))'
-PROOF_NEW="  File.write(temp, String.new(image.executable) + $SELF_SIZE.to_s)"
+PROOF_OLD='  File.write(temp, executable)'
+PROOF_NEW="  File.write(temp, executable + $SELF_SIZE.to_s)"
 
 # A backup left by a run that was killed before it could restore the source. It is untracked, so it survives a
 # checkout or reset: restore it only while the source still carries the proof's patch, else it is stale.

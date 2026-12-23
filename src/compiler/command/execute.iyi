@@ -182,7 +182,14 @@ pub class CommandExecutor
     return compile(opts, output, config_path) unless cache_root
     Dir.mkdir_p(cache_root)
     inputs = BuildInputs.new(output, cache_root)
-    lock = File.open?(inputs.lock_path, "a")
+    created = File.open?(inputs.lock_path, "a")
+    if created.is_a?(Std::File::IOError)
+      return fail("cannot create build record lock: #{created.message}")
+    end
+    created.as(Std::File::FileIO).close
+    # Windows append-only handles lack the write access required by an
+    # exclusive byte-range lock. Reopen without truncating the lock file.
+    lock = File.open?(inputs.lock_path, "r+")
     if lock.is_a?(Std::File::IOError)
       return fail("cannot lock build record: #{lock.message}")
     end

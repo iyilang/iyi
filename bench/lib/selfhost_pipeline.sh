@@ -8727,8 +8727,10 @@ if single_check; then
   echo "    unmutated: pass"
   prove_mutation "a single-file root keeps its . and .." "$LOADER_SRC" \
     '    cleaned_root = Loader.collapse(Loader.clean_path(root_file))
+    BuildInputs.observe(cleaned_root)
     source = File.read(cleaned_root)' \
     '    cleaned_root = Loader.clean_path(root_file)
+    BuildInputs.observe(cleaned_root)
     source = File.read(cleaned_root)' -- single_check || status=1
 else
   echo "    unmutated: FAIL (the single-file root cannot prove anything)"

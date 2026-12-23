@@ -19,6 +19,7 @@ import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/entry::{run_entry}
 import compiler/ir/opt/layout::{run_layout}
+import compiler/ir/opt/thread::{run_thread}
 import compiler/ir/opt/stack_share::{run_stack_share}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
 import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
@@ -45,6 +46,7 @@ pub enum PassId
   StackShare
   Idiom
   Entry
+  Thread
 end
 
 pub enum OptTier
@@ -86,6 +88,7 @@ pub def pass_name(id : PassId) : String
   when PassId::StackShare   then "stack-share"
   when PassId::Idiom        then "idiom"
   when PassId::Entry        then "entry"
+  when PassId::Thread       then "thread"
   else
     raise "BUG: unknown IR pass"
   end
@@ -112,6 +115,7 @@ pub def pass_named(name : String) : PassId?
   when "stack-share"   then PassId::StackShare
   when "idiom"         then PassId::Idiom
   when "entry"         then PassId::Entry
+  when "thread"        then PassId::Thread
   else
     nil
   end
@@ -127,7 +131,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
-            PassId::Barrier, PassId::Entry, PassId::Layout, PassId::StackShare, PassId::DeadFn]
+            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Entry, PassId::Layout, PassId::StackShare, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -157,6 +161,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::StackShare   then run_stack_share(mod, fn)
   when PassId::Idiom        then run_idiom(mod, fn)
   when PassId::Entry        then run_entry(mod, fn)
+  when PassId::Thread       then run_thread(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end
@@ -185,7 +190,7 @@ end
 # the body it left alone, it leaves it alone again. 0 for any other.
 def settled_bit(id : PassId) : UInt32
   case id
-  when PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::Cse, PassId::Prove, PassId::IfConv, PassId::Licm
+  when PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::Cse, PassId::Prove, PassId::IfConv, PassId::Thread, PassId::Licm
     1_u32 << id.value
   else
     0_u32

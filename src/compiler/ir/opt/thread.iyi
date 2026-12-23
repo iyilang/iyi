@@ -1,0 +1,166 @@
+module compiler/ir/opt/thread
+
+import std/indexable
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
+
+# A test whose answer the way to it already gave: `if c; a; else; b; end; x; if c; ...`. The block that holds the second test
+# goes once behind each way in, and each copy goes on to the side its way knows. What the block does besides is little, or the
+# copies would cost more than the test.
+THREAD_INSTS = 5
+THREAD_WAYS  = 4
+
+pub def run_thread(mod : Module, fn : Function) : Bool
+  tests = repeated_tests(fn)
+  return false if tests.empty?
+  Threading.new(fn, tests).run
+end
+
+# The blocks that branch on a value more than one block branches on, by that value.
+def repeated_tests(fn : Function) : Hash(Value, Array(Block))
+  tests = Hash(Value, Array(Block)).new
+  fn.blocks.each do |block|
+    cond = tested(block)
+    next if cond.nil?
+    if known = tests[cond]?
+      known << block
+    else
+      tests[cond] = [block]
+    end
+  end
+  repeated = Hash(Value, Array(Block)).new
+  tests.each { |cond, blocks| repeated[cond] = blocks if blocks.size > 1 }
+  repeated
+end
+
+# The value a block's branch asks of, when it is no constant.
+def tested(block : Block) : Value?
+  return nil unless block.terminated? && block.terminator.op == Op::CondBr
+  branch = block.terminator
+  cond = branch.args[0]
+  return nil if branch.loop_mark != 0 || branch.targets[0] == branch.targets[1] || (cond.is_a?(Inst) && cond.as(Inst).op == Op::ConstInt)
+  cond
+end
+
+class Threading
+  def initialize(@fn : Function, @tests : Hash(Value, Array(Block)))
+    @fn.relink
+    @cfg = Cfg.new(@fn)
+    @dom = DomTree.new(@cfg)
+    @du = DefUse.new(@fn)
+    @gone = Hash(Block, Bool).new
+    @behind = Hash(Block, Int32).new
+  end
+
+  # Where a block is in the graph as it was: a copy stands behind the block it is entered from.
+  def place(block : Block) : Int32
+    @behind[block]? || @cfg.index(block)
+  end
+
+  # A block taken out of the function leaves what dominates what among the others as it was: its copies stand where it stood.
+  def run : Bool
+    @tests.each do |cond, blocks|
+      blocks.each { |block| thread(cond, block, blocks) }
+    end
+    return false if @gone.empty?
+    kept = @fn.blocks.reject { |block| @gone.has_key?(block) }
+    @fn.blocks[0, @fn.blocks.size] = kept
+    @fn.relink
+    true
+  end
+
+  def thread(cond : Value, block : Block, blocks : Array(Block)) : Nil
+    return if block.preds.size < 2 || block.preds.size > THREAD_WAYS || block.loop_id != 0 || block == @fn.blocks[0]
+    return unless copied?(block)
+    branch = block.terminator
+    at = place(block)
+    # Neither the head of a loop nor a turn's end: the copies would give the loop a second way in or round. A block that goes to a
+    # copy already stays as well: the copy reads what it makes.
+    return if block.preds.any? { |p| @dom.dominates?(at, place(p)) } || branch.targets.any? { |t| t.loop_id != 0 || @dom.dominates?(place(t), at) } # thread-loop
+    ways = [] of Bool
+    block.preds.each do |pred|
+      way = answer(cond, block, pred, blocks)
+      return if way.nil?
+      ways << way
+    end
+    block.preds.dup.each_with_index { |pred, k| copy_onto(block, pred, branch.targets[ways[k] ? 0 : 1]) }
+    branch.targets.each do |to|
+      to.insts.each do |phi|
+        break unless phi.op == Op::Phi
+        k = phi.targets.index(block).as(Int32)
+        phi.targets.delete_at(k)
+        phi.args.delete_at(k)
+      end
+      to.preds.delete(block)
+    end
+    @gone[block] = true
+  end
+
+  # Whether the block is small enough to copy, holds nothing that may not run in two places of the code, and makes nothing any
+  # other block reads.
+  def copied?(block : Block) : Bool
+    count = 0
+    block.insts.each do |inst|
+      next if inst == block.terminator
+      if inst.op != Op::Phi
+        count = count + 1
+        return false if count > THREAD_INSTS || inst.op == Op::Alloca || inst.op == Op::Call || inst.op == Op::VaArg || inst.op == Op::LandingPad # thread-copied
+      end
+      @du.uses(inst).each do |use|
+        user = use.user
+        next if block.insts.any? { |own| own == user }
+        return false unless user.op == Op::Phi && user.targets[use.index] == block # thread-local-values
+      end
+    end
+    true
+  end
+
+  # What the way through `pred` says of the condition: the way itself is a side of a test of it, or lies behind one.
+  def answer(cond : Value, block : Block, pred : Block, blocks : Array(Block)) : Bool?
+    return nil if @gone.has_key?(pred) || !pred.terminated? || pred.terminator.targets.count { |t| t == block } != 1
+    return nil unless pred.terminator.op == Op::Br || pred.terminator.op == Op::CondBr
+    return pred.terminator.targets[0] == block if tested(pred) == cond # thread-direct
+    from = place(pred)
+    blocks.each do |test|
+      next if test == block
+      2.times do |side|
+        entry = test.terminator.targets[side]
+        next unless entry.preds.size == 1                       # thread-one-way
+        return side == 0 if @dom.dominates?(place(entry), from) # thread-side
+      end
+    end
+    nil
+  end
+
+  def copy_onto(block : Block, pred : Block, to : Block) : Nil
+    copy = @fn.append_basic_block("thread")
+    @behind[copy] = place(pred)
+    values = Hash(Value, Value).new
+    block.insts.each do |inst|
+      break if inst == block.terminator
+      if inst.op == Op::Phi
+        values[inst] = inst.args[inst.targets.index(pred).as(Int32)]
+        next
+      end
+      same = Inst.new(inst.op, inst.type, inst.args.map { |arg| values[arg]? || arg }, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")
+      same.loc = inst.loc
+      values[inst] = same
+      copy.insts << same
+    end
+    copy.insts << Inst.new(Op::Br, block.terminator.type, [] of Value, 0_i64, nil, [to] of Block, [] of Int64, "")
+    to.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      from = phi.targets.index(block)
+      next if from.nil?
+      value = phi.args[from]
+      phi.args << (values[value]? || value)
+      phi.targets << copy
+    end
+    to.preds << copy
+    copy.preds << pred
+    pred.terminator.targets.each_with_index { |t, k| pred.terminator.targets[k] = copy if t == block }
+  end
+end

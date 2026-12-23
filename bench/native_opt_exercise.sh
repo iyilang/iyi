@@ -710,6 +710,8 @@ fixture_check release nested_objects changed
 # A struct built on the stack with its write barriers left in the front end's shape is scalar-replaced once the stack barrier
 # pass has taken them away, in a function the escape pass did not rewrite.
 fixture_check release barrier_sroa changed
+fixture_check thread known changed
+fixture_check thread known_keep keep
 # A bounds check in a loop falls to the test before the loop once its read of the size has left the loop.
 fixture_check release late_prove changed
 if ! "$DRV" print "$(native_path "$FIXTURES/layout/invariant_arith_release.out.ir")" >"$WORK/licm-release-expected.ir" 2>"$WORK/licm-release.err" || \
@@ -722,7 +724,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1415,6 +1417,42 @@ prove_mutation 'NR2: the predicates of the two compares are not looked at' src/c
   'return nil unless low.aux_int >= 0_i64' \
   -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
 mutation_result NR2
+prove_mutation 'TH1: the head of a loop goes twice' src/compiler/ir/opt/thread.iyi \
+  '    return if block.preds.any? { |p| @dom.dominates?(at, place(p)) } || branch.targets.any? { |t| t.loop_id != 0 || @dom.dominates?(place(t), at) } # thread-loop' \
+  '    nil # thread-loop' \
+  -- mutation_check TH1 thread known_keep || fail 'TH1 was not caught'
+mutation_result TH1
+
+prove_mutation 'TH2: a block that calls goes twice' src/compiler/ir/opt/thread.iyi \
+  '        return false if count > THREAD_INSTS || inst.op == Op::Alloca || inst.op == Op::Call || inst.op == Op::VaArg || inst.op == Op::LandingPad # thread-copied' \
+  '        return false if count > THREAD_INSTS || inst.op == Op::Alloca || inst.op == Op::VaArg || inst.op == Op::LandingPad # thread-copied' \
+  -- mutation_check TH2 thread known_keep || fail 'TH2 was not caught'
+mutation_result TH2
+
+prove_mutation 'TH3: a value another block reads is made in the copies alone' src/compiler/ir/opt/thread.iyi \
+  '        return false unless user.op == Op::Phi && user.targets[use.index] == block # thread-local-values' \
+  '        next unless user.op == Op::Phi && user.targets[use.index] == block # thread-local-values' \
+  -- mutation_check TH3 thread known_keep || fail 'TH3 was not caught'
+mutation_result TH3
+
+prove_mutation 'TH4: a side entered from elsewhere too says the answer' src/compiler/ir/opt/thread.iyi \
+  '        next unless entry.preds.size == 1                       # thread-one-way' \
+  '        nil # thread-one-way' \
+  -- mutation_check TH4 thread known_keep || fail 'TH4 was not caught'
+mutation_result TH4
+
+prove_mutation 'TH5: the way straight from a test is taken for the other side' src/compiler/ir/opt/thread.iyi \
+  '    return pred.terminator.targets[0] == block if tested(pred) == cond # thread-direct' \
+  '    return pred.terminator.targets[1] == block if tested(pred) == cond # thread-direct' \
+  -- mutation_check TH5 thread known || fail 'TH5 was not caught'
+mutation_result TH5
+
+prove_mutation 'TH6: the two sides of the earlier test are exchanged' src/compiler/ir/opt/thread.iyi \
+  '        return side == 0 if @dom.dominates?(place(entry), from) # thread-side' \
+  '        return side == 1 if @dom.dominates?(place(entry), from) # thread-side' \
+  -- mutation_check TH6 thread known || fail 'TH6 was not caught'
+mutation_result TH6
+
 prove_mutation 'RG1: work between the two compares is dropped' src/compiler/ir/opt/ifconv.iyi \
   '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test' \
   '      next if second.nil? || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test' \

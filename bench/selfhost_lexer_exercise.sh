@@ -350,7 +350,7 @@ check_places() {
     return 1
   fi
   for mode in code macro; do
-    fixture="lexmode_byte_runs.iyi"
+    fixture="lexmode_byte_runs.fixture"
     [ "$mode" = macro ] && fixture="lexmode_byte_runs_macro.fixture"
     "$WORK/places_hosted$EXE" "$mode" "$(native_path "$REPO/bench/fixtures/$fixture")" > "$WORK/places_hosted.txt" || return 2
     "$WORK/places_port$EXE" "$mode" "$(native_path "$REPO/bench/fixtures/$fixture")" > "$WORK/places_port.txt" 2>&1

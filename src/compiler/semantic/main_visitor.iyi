@@ -2294,12 +2294,32 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ArrayLiteral) : Bool
+    expand_generic_literal(node, node.name)
     expanded = expand_literal(node)
     refuse_noreturn_entry(node, "an array literal element")
     expanded
   end
 
+  # `Set{1, 2}` and `Map{1 => 2}` name a generic class: hosted (visit(ArrayLiteral), visit(HashLiteral)) builds the instance of
+  # what the entries are, `Set(typeof(1, 2)).new`, where the name of any other type is called as it is written.
+  def expand_generic_literal(node : ASTNode, name : ASTNode?) : Nil
+    return if name.nil? || @expansions[node]?
+    named = @program.lookup_type_node?(name, @current_type.as(ModuleType))
+    return unless named.is_a?(GenericClassType)
+    if node.is_a?(ArrayLiteral)
+      return if node.elements.empty?
+      tree = @literal_expander.expand_named_array(node, name, name)
+    else
+      return if node.as(HashLiteral).entries.empty?
+      tree = @literal_expander.expand_hash(node.as(HashLiteral), name, true)
+    end
+    carry_late_macro_calls(node, tree)
+    @expansions[node] = tree
+    nil
+  end
+
   def visit(node : HashLiteral) : Bool
+    expand_generic_literal(node, node.name)
     expanded = expand_literal(node)
     refuse_noreturn_entry(node, "a hash literal entry")
     expanded
@@ -14592,6 +14612,17 @@ pub class MainVisitor < TypeNodeHost
     i = 0
     while i < node.elements.size
       e = node.elements[i]
+      # Hosted TupleLiteral#update (bindings.cr): a splat's tuple gives its members.
+      if e.is_a?(Splat)
+        e.exp.accept(self)
+        spread = child_type(e.exp)
+        return false if spread.nil?
+        return refuse(e, "argument to splat must be a tuple, not #{spread.full_name}") unless spread.is_a?(TupleInstanceType)
+        set_type(e, spread)
+        types.concat(spread.tuple_types)
+        i = i + 1
+        next
+      end
       e.accept(self)
       if et = child_type(e)
         types << et

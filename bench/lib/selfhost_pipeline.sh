@@ -4345,9 +4345,10 @@ prove_mutation "an unbound declared return of a class method of the bare generic
 # - a `/` that divides where the port read a regex literal,
 # - instance variables guessed from a hash, a range, a constant, a branch or a class method's body,
 # - a constant whose value is an operator on floats or calls,
-# - a class variable read through a virtual self (each class has its own copy) or that holds a proc or a large value.
+# - a class variable read through a virtual self (each class has its own copy) or that holds a proc or a large value,
+# - a literal that names a generic class or splats a tuple into a tuple.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for stem in pipeline_percent_words pipeline_regex_slash pipeline_ivar_guess pipeline_const_operator pipeline_class_var_virtual pipeline_class_var_values; do
+  for stem in pipeline_percent_words pipeline_regex_slash pipeline_ivar_guess pipeline_const_operator pipeline_class_var_virtual pipeline_class_var_values pipeline_generic_literals; do
     if closure_run_check "$WORK/tool$EXE" "$stem"; then
       echo "  $stem runs as hosted's"
     else
@@ -4383,12 +4384,20 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      type = guess_type(const.value)' '      type = nil.as(Type?)' -- closure_run_refusal_check pipeline_ivar_guess || status=1
   prove_mutation "a branch's nil is left out of an instance variable's type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
     '        merged = merge_guesses(merged, guess_type(otherwise))' '        nil' -- closure_run_refusal_check pipeline_ivar_guess || status=1
+  prove_mutation "a literal that names a generic class calls it with no arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      tree = @literal_expander.expand_named_array(node, name, name)' '      return nil' -- closure_run_refusal_check pipeline_generic_literals || status=1
+  prove_mutation "a map literal that names a generic class calls it with no arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      tree = @literal_expander.expand_hash(node.as(HashLiteral), name, true)' '      return nil' -- \
+    closure_run_refusal_check pipeline_generic_literals || status=1
   prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
     '        pieces << StringLiteral.new(@token.value)
       when' '        elements << StringLiteral.new(@token.value)
       when' -- closure_run_mutation_check pipeline_percent_words || status=1
   prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
     'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
+  prove_mutation "a splatted tuple gives a tuple literal its first member's value again" "$REPO/src/compiler/lower/lower.iyi" \
+    '        values << to_lhs(low, aggregate_field(low, spread, from, i), member)' \
+    '        values << to_lhs(low, aggregate_field(low, spread, from, 0), member)' -- closure_run_mutation_check pipeline_generic_literals || status=1
   prove_mutation "a class variable that holds a proc is refused" "$REPO/src/compiler/lower/class_var.iyi" \
     '  if cvar.type.is_a?(NilableProcType) || cvar.type.is_a?(ProcInstanceType)
     return' '  if cvar.type.is_a?(NilableProcType)

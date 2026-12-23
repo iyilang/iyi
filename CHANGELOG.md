@@ -2738,6 +2738,10 @@
   hosted compiler does.** A word ended at every nested bracket, escape and
   interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and
   `%w()` with no word stopped the compiler.
+- **The self-hosted compiler builds a literal of a generic class, and a tuple
+  that splats another.** `Set{1, 2}` and `Hash{"a" => 1}` have the types of
+  their entries, and `{*pair, 3}` has the members of `pair`; the compiler
+  refused both.
 - **The self-hosted compiler keeps a proc or a large value in a class
   variable.** `@@step = ->(n : Int32) : Int32 { n + 1 }` and a static array of
   more than 128 bytes were refused, and so was the `typeof` of a class value

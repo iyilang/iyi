@@ -1,6 +1,6 @@
-# `show` is typed before any Tile exists, so what it reads is typed again with Tile(Int32) made first; `twice` takes the
-# instance of it and is refused only by the first typing. The program's own error is the one hosted reports, and the two
-# typings are all it takes (bench/selfhost_compile_exercise.sh).
+# `side` is typed before any Tile exists, by `peek`, which types; `twice` takes the instance of it and is refused only by the
+# first typing, and types with Tile(Int32) made first. The program's own error is the one hosted reports, and the two typings
+# are all it takes (bench/selfhost_compile_exercise.sh).
 abstract class Shape
   abstract def area : Int32
 end
@@ -21,14 +21,14 @@ def side(s : Shape)
   1
 end
 
-def show(s : Shape) : Int32
-  side(s) + 1
+def peek(s : Shape) : Nil
+  side(s)
 end
 
 def twice(s : Shape) : Int32
   side(s) * 2
 end
 
-puts show(Tile.new(3))
+peek(Tile.new(3))
 puts twice(Tile.new(4))
 puts 1.zork

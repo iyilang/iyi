@@ -2040,6 +2040,8 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
   obj_t = low.analysed.type_of?(node.obj)
   if obj_t.nil?
     codegen_node(low, node.obj)
+    # A call with no type traps (lower_untyped_expression): nothing tests its value.
+    return if block_ended?(low)
     pending_visit_node("IsA of an object with no analysed type (hosted codegen.cr: codegen_type_filter)")
     return
   end

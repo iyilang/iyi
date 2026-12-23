@@ -1213,7 +1213,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt")" = "ok" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt")" = "$(printf 'ok\nbelow')" ] \
    && leaf_paren_port; then
   echo "  compile_leaf_paren: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt" | tr '\n' ' '))"
 else
@@ -1222,7 +1222,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5\nbranched')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5\nbranched\nasked\nset before')" ] \
    && leaf_assign_port; then
   echo "  compile_leaf_assign: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt" | tr '\n' ' '))"
 else
@@ -3124,16 +3124,6 @@ mutate_compiler_source "the probes are not collected" \
   '    typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering?' \
   '    typed.visitor.probe_collect = nil' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
-mutate_compiler_source "the defs after one whose typing raised are not typed" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      from = collect.number + 1' \
-  '      from = count' \
-  -- check_port_fn probe_raise_port
-mutate_compiler_source "an instance whose typing raised is typed again by the next def that calls it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        collect.fail(key, @refusals[frame.refusal_mark])' \
-  '        @def_instances.delete(key)' \
-  -- check_port_fn probe_raise_port
 CALLED_REFUSED="$REPO/bench/fixtures/compile_probe_errors_called_refused.iyi"
 mutate_compiler_source "a call of a def that did not type and declares no return type is typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -3560,6 +3550,16 @@ mutate_compiler_source "a variable assigned a leaf call before the && ends is no
   '          next if cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   '          next if true || cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   -- check_port_fn leaf_assign_port
+mutate_compiler_source "the defs after one whose typing raised are not typed" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      from = collect.number + 1' \
+  '      from = count' \
+  -- check_port_fn probe_raise_port
+mutate_compiler_source "an instance whose typing raised is typed again by the next def that calls it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        collect.fail(key, @refusals[frame.refusal_mark])' \
+  '        @def_instances.delete(key)' \
+  -- check_port_fn probe_raise_port
 # What a refused program costs (LateInstances): a refusal no call on a generic class can have caused is not put off, and the
 # run that put one off finds the instances itself.
 mutate_compiler_source "every refusal after a call on a generic class is put off" \

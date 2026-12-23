@@ -1,6 +1,5 @@
-# A def and the program's own code that do not type, beside calls through a base with a generic subclass that are typed over
-# every instance: nothing the instances could change is refused, so the program is typed once
-# (bench/selfhost_compile_exercise.sh).
+# A def and the program's own code that do not type. `show` is typed before any Tile exists and types all the same, so no
+# refusal is one a Tile made first could change: the program is typed once (bench/selfhost_compile_exercise.sh).
 abstract class Shape
   abstract def area : Int32
 end
@@ -16,10 +15,6 @@ class Tile(T) < Shape
   end
 end
 
-class Wall
-  getter tile : Tile(Int32) = Tile.new(3)
-end
-
 def show(s : Shape) : Int32
   s.area
 end
@@ -32,5 +27,5 @@ def second(x : Int32) : Int32
   victim(x)
 end
 
-puts show(Wall.new.tile)
+puts show(Tile.new(3))
 puts 1.zork

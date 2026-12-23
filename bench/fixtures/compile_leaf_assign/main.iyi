@@ -67,6 +67,23 @@ class Prog
     text
   end
 
+  # The value is asked what it is.
+  def asked(x : Int32) : String
+    if (hook = @hook) && !(message = hook.refusal(x)).nil? && message.size > 2
+      return message
+    end
+    "asked"
+  end
+
+  # The variable is assigned before the `&&` too.
+  def set_before(x : Int32) : String
+    message = nil
+    if (hook = @hook) && (message = hook.refusal(x))
+      refuse(message)
+    end
+    message || "set before"
+  end
+
   # The declared local is assigned again, in a branch and in a loop.
   def declared_again(x : Int32) : String
     if hook = @hook
@@ -89,3 +106,5 @@ puts Prog.new.declared(3)
 puts Prog.new.declared_again(3)
 puts Prog.new.listed(3)
 puts Prog.new.branched(3)
+puts Prog.new.asked(3)
+puts Prog.new.set_before(3)

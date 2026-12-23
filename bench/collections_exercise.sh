@@ -362,7 +362,7 @@ prove_fails "a set forgets its members" dup_set set.iyi \
 
 # 6. A negative index that does not wrap, so `a[-1]` is not the last.
 prove_fails "a negative index does not wrap" no_wrap array.iyi \
-  "out of range for 3 elements" \
+  "out of range for 1 elements" \
   's/^    at = index < 0 ? @size &+ index : index$/    at = index/'
 
 # 7. `uniq` keeping everything, which the collection checks read.

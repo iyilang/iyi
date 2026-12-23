@@ -1850,6 +1850,8 @@ if [ "$runs_optimized" -eq 1 ]; then
     -- optimized_mutation_check || fail 'E2E was not caught'
   mutation_result E2E
 fi
+echo '== 7b. checked array indexing'
+bash "$REPO/bench/array_index_opt_exercise.sh" || fail 'checked array indexing'
 echo '== 8. verdict'
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE OPT CHECKS PASSED!'

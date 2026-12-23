@@ -946,7 +946,7 @@ check_wide_spill() {
     return 2
   fi
   line="$(IYI_NATIVE_REGALLOC=linear "$exe" 2>&1) | $(IYI_NATIVE_REGALLOC=pin "$exe" 2>&1)"
-  if [ "$line" != "homes 3 slots 0 narrow 0 whole 0; homes 3 slots 0 narrow 0 whole 0 | homes 0 slots 48 narrow 0 whole 4; homes 0 slots 48 narrow 0 whole 6" ]; then
+  if [ "$line" != "homes 3 slots 0 narrow 0 whole 0; homes 3 slots 0 narrow 0 whole 0 | homes 0 slots 48 narrow 0 whole 4; homes 0 slots 48 narrow 0 whole 4" ]; then
     echo "a 16-byte value was spilled for a narrower one, or half of one was: $line"
     return 1
   fi

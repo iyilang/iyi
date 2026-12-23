@@ -4018,6 +4018,9 @@ pub class Def < ASTNode
   property calls_previous_def : Bool = false
   property uses_block_arg : Bool = false
   property macro_yields : Bool = false
+  # The body CallMatch.yields? walked last and what it found there. A clone does not carry them.
+  property yields_walked : ASTNode? = nil
+  property yields_found : Bool = false
   property no_inline : Bool = false
   property always_inline : Bool = false
   # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.

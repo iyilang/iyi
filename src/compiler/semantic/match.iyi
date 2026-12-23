@@ -281,10 +281,17 @@ pub class CallMatch
     node.is_a?(Union) && node.as(Union).types.any? { |member| writes_metaclass?(member) }
   end
 
+  # The body is walked once: every candidate of every call is asked.
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
+    body = definition.body
+    if walked = definition.yields_walked
+      return definition.yields_found if walked.object_id == body.object_id
+    end
     finder = YieldFinder.new
-    definition.body.accept(finder)
+    body.accept(finder)
+    definition.yields_walked = body
+    definition.yields_found = finder.found
     finder.found
   end
 

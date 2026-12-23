@@ -21,5 +21,6 @@ int main(void) {
   printf("%ld\n", first * 100);
   first = 24;
   printf("%ld\n", first * 100 + 1000);
+  printf("%ld\n", second);
   return 0;
 }

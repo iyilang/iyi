@@ -188,6 +188,7 @@ class X64Isel
     @zero_loads = Hash(Value, Bool).new
     @tls_addresses = Hash(Value, {Int32, Int64}).new
     @bit_tests = Hash(Value, {Value, Value}).new
+    @segment_variables = Hash(Value, Int32).new
     @mem_uses = Hash(Value, Int32).new
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
@@ -1440,6 +1441,11 @@ class X64Isel
     end
     if win64?
       fail("a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there")
+      return nil
+    end
+    variable = @segment_variables[i]?
+    unless variable.nil?
+      bind_result(i, [load_leaf_tls(variable, 0_i64, i.type)]) # fs-poll-fold
       return nil
     end
     tp = thread_pointer
@@ -2926,6 +2932,8 @@ class X64Isel
           plan_rotate(i, block)
         elsif i.op == Op::Load && i.args[0].type.address_space == 0
           plan_address(i.args[0], block)
+        elsif i.op == Op::Load && i.args[0].type.address_space == 257
+          plan_segment_load(i, block)
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst
           plan_address(i.args[1], block)
           plan_narrow_store(i, block)
@@ -2950,6 +2958,21 @@ class X64Isel
     src = value.as(Inst).args[0].type
     return unless t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) && src.int? && !i128?(src) && !long_int?(src)
     @deferred[value] = DeferredKind::Narrow
+  end
+
+  # A loop's preemption poll reads the thread's word as %fs:(offset), the offset the asm statement of thread_offset_read?: the load
+  # names %fs:sym@TPOFF, and the statement is not made when the load alone reads it. The thread is the one the load runs on
+  # either way.
+  def plan_segment_load(load : Inst, block : Int32) : Nil
+    pointer = load.args[0]
+    return unless !win64? && @desc.tls == TlsForm::LocalExec && pointer.is_a?(Inst) && pointer.as(Inst).op == Op::IntToPtr
+    return unless (load.type.int? || load.type.pointer?) && mem_bits(load.type) == 64
+    offset = pointer.as(Inst).args[0]
+    return unless thread_offset_read?(offset)
+    @segment_variables[load] = symbol_index(offset.as(Inst).args[1].as(Global).name)
+    return unless single_local_use?(pointer, block)
+    @deferred[pointer] = DeferredKind::TlsAddress
+    @deferred[offset] = DeferredKind::TlsAddress if single_local_use?(offset, block)
   end
 
   # `icmp eq/ne (and x, (shl 1, n)), 0` reads one bit of x: `bt x, n`, when the mask and the shift have no other reader. The

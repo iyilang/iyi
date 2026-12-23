@@ -1605,6 +1605,10 @@ prove_mutation "hosted thread-locals: a load through %fs reads at the pointer, w
   '    vop(tied(XOp::Add, tp, first_leaf(pointer))) # fs-relative-load-base' \
   '    vop(first_leaf(pointer)) # fs-relative-load-base' \
   check_tls_hosted
+prove_mutation "hosted thread-locals: a load at a variable's offset reads the word after it" "$ISEL" \
+  '      bind_result(i, [load_leaf_tls(variable, 0_i64, i.type)]) # fs-poll-fold' \
+  '      bind_result(i, [load_leaf_tls(variable, 8_i64, i.type)]) # fs-poll-fold' \
+  check_tls_hosted
 prove_mutation "hosted thread-locals: the @TPOFF read is based on the thread pointer, not on zero" "$ISEL" \
   '    m.uses << vop(const_gpr(0_i64))' \
   '    m.uses << vop(thread_pointer)' \
@@ -1757,11 +1761,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 131 ] || fail "the mutation inventory is not 131"
+[ "$mutation_total" -eq 132 ] || fail "the mutation inventory is not 132"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 131 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 132 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 131 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 132 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

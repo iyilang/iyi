@@ -272,7 +272,7 @@ def dispatch_over_four?(target : Block) : Bool
 end
 
 # Whether the function is little more than the call it makes: a straight block of at most a dozen instructions with one call. Its
-# callers pay for two frames where one does.
+# callers pay for two frames where one does. That the callee may lead back to it does not matter: the callee is copied once.
 def only_calls?(fn : Function) : Bool
   return false unless fn.blocks.size == 1 && fn.blocks[0].insts.size <= 12 # wrapper-size
   fn.blocks[0].insts.count { |inst| inst.op == Op::Call } == 1
@@ -291,7 +291,7 @@ def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, 
     k = k + 1
   end
   return false unless budget.callee_allowed(callee)
-  return false if callee == fn || graph.same_component?(fn, callee)
+  return false if callee == fn || (graph.same_component?(fn, callee) && !only_calls?(fn))
   # A recursive callee may be copied once into an outside caller, in round 0 only.
   return false if budget.round > 0 && graph.recursive?(callee)
   always = source_mandated?(callee, call)

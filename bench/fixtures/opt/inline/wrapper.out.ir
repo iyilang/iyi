@@ -1749,3 +1749,33 @@ entry:
   ret i32 %r
 }
 
+define internal i32 @leads_back(i32 %x) {
+entry:
+  %c = icmp slt i32 %x, 100
+  br i1 %c, label %again, label %done
+again:
+  %y = mul i32 %x, 3
+  %r = call i32 (i32) @takes_it(i32 %y)
+  ret i32 %r
+done:
+  ret i32 %x
+}
+
+define external i32 @takes_it(i32 %x) {
+entry:
+  %y = add i32 %x, 1
+  br label %entry1
+entry1:
+  %0 = icmp slt i32 %y, 100
+  br i1 %0, label %again, label %done
+again:
+  %1 = mul i32 %y, 3
+  %2 = call i32 (i32) @takes_it(i32 %1)
+  br label %inline.cont
+done:
+  br label %inline.cont
+inline.cont:
+  %3 = phi i32 [ %2, label %again ], [ %y, label %done ]
+  ret i32 %3
+}
+

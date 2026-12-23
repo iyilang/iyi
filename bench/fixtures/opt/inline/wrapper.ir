@@ -1642,3 +1642,21 @@ entry:
   %r = call i32 (i32) @callee(i32 %t13)
   ret i32 %r
 }
+; The callee may lead back to the function that takes it.
+define internal i32 @leads_back(i32 %x) {
+entry:
+  %c = icmp slt i32 %x, 100
+  br i1 %c, label %again, label %done
+again:
+  %y = mul i32 %x, 3
+  %r = call i32 (i32) @takes_it(i32 %y)
+  ret i32 %r
+done:
+  ret i32 %x
+}
+define external i32 @takes_it(i32 %x) {
+entry:
+  %y = add i32 %x, 1
+  %r = call i32 (i32) @leads_back(i32 %y)
+  ret i32 %r
+}

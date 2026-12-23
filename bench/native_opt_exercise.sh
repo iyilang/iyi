@@ -1825,6 +1825,11 @@ prove_mutation 'IL5: a function that makes two calls takes both callees' src/com
   '  fn.blocks[0].insts.count { |inst| inst.op == Op::Call } >= 1' \
   -- mutation_check IL5 inline wrapper || fail 'IL5 was not caught'
 mutation_result IL5
+prove_mutation 'IL6: a function that makes one call keeps it when the callee leads back' src/compiler/ir/opt/inline.iyi \
+  '(graph.same_component?(fn, callee) && !only_calls?(fn))' \
+  'graph.same_component?(fn, callee)' \
+  -- mutation_check IL6 inline wrapper || fail 'IL6 was not caught'
+mutation_result IL6
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
   '    return 2 # mutation CSE-class: an element is read as any memory' \
   '    return 0 # mutation CSE-class: an element is read as any memory' \
@@ -2062,7 +2067,7 @@ prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/
   -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
 mutation_result R1S
 prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
-  '  return false if callee == fn || graph.same_component?(fn, callee)' \
+  '  return false if callee == fn || (graph.same_component?(fn, callee) && !only_calls?(fn))' \
   '  return false if callee == fn # mutation R1A: members of one group inline each other' \
   -- mutation_check R1A inline recursive_outside || fail 'R1A was not caught'
 mutation_result R1A

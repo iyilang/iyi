@@ -1820,13 +1820,13 @@ prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/op
   -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
 mutation_result SW7
 prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 120 && (in_loop?(fn, block) || only_calls?(fn)))' \
+  '(cost <= 120 && (loops.include?(home) || only_calls?(fn)))' \
   '(cost <= 120)' \
   -- mutation_check IL1 inline straight_site_midsize_keep || fail 'IL1 was not caught'
 mutation_result IL1
 prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 120 && (in_loop?(fn, block) || only_calls?(fn)))' \
-  '(in_loop?(fn, block))' \
+  '(cost <= 120 && (loops.include?(home) || only_calls?(fn)))' \
+  '(loops.include?(home))' \
   -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
 mutation_result IL2
 prove_mutation 'IL3: the copies of larger callees have the whole budget' src/compiler/ir/opt/inline.iyi \

@@ -4373,6 +4373,39 @@ pub class ArmLevels
   end
 end
 
+# The warnings a build reports, as hosted prints them (Warning: ...): the port has no other. A warning is kept once
+# for the place it is written at, whichever attempt of the compile met it; the driver prints them when the build succeeded.
+pub class PortWarnings
+  @@items = [] of String
+  @@seen = Set(String).new
+
+  def self.add(location : Location, size : Int32, message : String) : Nil
+    shown = TopLevelVisitor.imported_file_name(location.filename)
+    key = "#{shown}:#{location.line_number}:#{location.column_number}:#{message}"
+    return if @@seen.includes?(key)
+    @@seen.add(key)
+    source = ""
+    if text = File.read?(location.filename)
+      lines = text.as(String).split('\n')
+      source = lines[location.line_number - 1] if location.line_number >= 1 && location.line_number <= lines.size
+    end
+    number = location.line_number.to_s
+    margin = " #{number} | "
+    pointer = " " * (margin.size + location.column_number - 1) + "^" + "-" * (size > 1 ? size - 1 : 0)
+    @@items << "In #{shown}:#{location.line_number}:#{location.column_number}\n\n#{margin}#{source}\n#{pointer}\nWarning: #{message}\n"
+  end
+
+  def self.items : Array(String)
+    @@items
+  end
+
+  # The report a build ends with, or nil when it met none.
+  def self.report : String?
+    return nil if @@items.empty?
+    @@items.join("\n") + "\nA total of #{@@items.size} warnings were found."
+  end
+end
+
 # iyi: a declaration the top-level pass met that only a module marked `@[Unsafe]` may write
 # (hosted unsafe_check.cr UnsafeSite, SPEC.md III.13): an `@[Extern]` struct, an
 # `@[Primitive]` def, a type's `@[Share]` trust, an `@[UnsafeReach]` claim. *what* opens the
@@ -6734,7 +6767,7 @@ pub class SemanticProgram < NonGenericModuleType
   # header live in its unit module, which a global path does not reach; a path written in such a file (*scope*) that
   # finds a name there is refused unless the file imports it itself (hosted's import wall, R-1,
   # `iyi_check_import_reach`, which a macro's path does not meet: *walled* false).
-  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true) : Type?
+  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true, written : Path? = nil) : Type?
     if found = lookup_type(name)
       return found
     end
@@ -6742,7 +6775,7 @@ pub class SemanticProgram < NonGenericModuleType
       return found
     end
     found = imported_type_in(headerless_imports, name)
-    return nil if found.nil?
+    return moved_package_item(name, written) if found.nil?
     if walled && in_unit_file?(scope)
       own = imported_type_in(@current_imports, name)
       unless own && own.object_id == found.object_id
@@ -6775,6 +6808,39 @@ pub class SemanticProgram < NonGenericModuleType
   # program's file imported.
   def headerless_import_past_wall(name : String) : Type?
     imported_type_in(headerless_imports, name)
+  end
+
+  # The program's own package (hosted Program#iyi_root_package_name), and the root names its own modules had before its build
+  # named them as a consumer's does (`iyi_moved_package_heads`, camel-cased): `Codec` of `codec.iyi` in a package `iyi_web` is
+  # `IyiWeb::Codec` in both builds, and the old spelling still resolves here, and is warned about.
+  property root_package_name : String? = nil
+  getter moved_package_heads : Set(String) = Set(String).new
+
+  # Hosted Program#iyi_moved_package_item: *name* at the root, where a module of the program's own package was before the
+  # package's own build named it as a consumer's does; the warning for the *path* that wrote it, once where it is written.
+  def moved_package_item(name : String, path : Path?) : Type?
+    return nil unless @moved_package_heads.includes?(name)
+    package = @root_package_name
+    return nil if package.nil?
+    holder = @types[MacroMethods.camelcase(package.as(String))]?
+    return nil unless holder.is_a?(ModuleType)
+    found = holder.as(ModuleType).types[name]?
+    warn_moved_package_path(path.as(Path), package.as(String)) if found && path
+    found
+  end
+
+  # Hosted Program#iyi_warn_moved_package_path (iyi/semantic/path_lookup.cr).
+  def warn_moved_package_path(path : Path, package : String) : Nil
+    location = path.location
+    return if location.nil?
+    place = location.as(Location)
+    prefix = MacroMethods.camelcase(package)
+    first = path.names[0]
+    lead = path.global ? "::" : ""
+    written = "#{lead}#{path.names.join("::")}"
+    named = "#{lead}#{prefix}::#{path.names.join("::")}"
+    message = "`#{written}` is `#{named}`: the package's own modules live under its name in its own build, as they do in a consumer's (SPEC.md III.7). The old spelling still resolves here and nowhere else - a build that requires this package has no `#{lead}#{first}` - so write `#{named}`; `iyi fix` makes the edit"
+    PortWarnings.add(place, lead.size + first.size, message)
   end
 
   # Hosted Program#iyi_walled_unit?: whether *found* lives in a unit module the file that wrote *location* does not reach
@@ -6943,7 +7009,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     if path.global
-      first = lookup_global_first(path.names[0], current_type, walled)
+      first = lookup_global_first(path.names[0], current_type, walled, path)
       return first if first.nil? || path.names.size == 1
       return lookup_path_names(path.names[1, path.names.size - 1], first)
     end
@@ -6988,6 +7054,7 @@ pub class SemanticProgram < NonGenericModuleType
       own = false
       scope = scope.namespace
     end
+    t = moved_package_item(first_name, path) if t.nil?
     if t.nil?
       return nil
     end

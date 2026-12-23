@@ -152,7 +152,7 @@ def choice_join(head : Block) : Block?
   second = empty_arm?(branch.targets[1], head) ? branch.targets[1].terminator.targets[0] : branch.targets[1]
   join = first == branch.targets[1] ? first : (second == branch.targets[0] ? second : first)
   return nil unless branch.targets.all? { |arm| arm == join || (empty_arm?(arm, head) && arm.terminator.targets[0] == join) } # choice-meets
-  return nil if join == head || join.loop_id != 0 || join.preds.size != 2 || join.insts.empty?                                # choice-only-ways
+  return nil if join == head || join.loop_id != 0 || join.insts.empty?
   phi = join.insts[0]
   return nil unless phi.op == Op::Phi && phi.args.size == 2 && phi.type.int? && phi.type.bits <= 64
   return nil if join.insts.size > 1 && join.insts[1].op == Op::Phi # choice-one-phi

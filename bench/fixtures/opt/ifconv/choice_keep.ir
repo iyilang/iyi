@@ -41,6 +41,18 @@ join:
   ret i64 %a
 }
 
+define external i64 @third_way_unknown(i1 %c, i1 %d, i64 %x) {
+entry:
+  br i1 %d, label %head, label %join
+head:
+  br i1 %c, label %yes, label %join
+yes:
+  br label %join
+join:
+  %a = phi i64 [ 1, label %yes ], [ 2, label %head ], [ %x, label %entry ]
+  ret i64 %a
+}
+
 define external i64 @works(i1 %c, ptr %p) {
 entry:
   br i1 %c, label %yes, label %no

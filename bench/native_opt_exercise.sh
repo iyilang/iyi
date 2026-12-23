@@ -454,6 +454,7 @@ source_filename = "cache-cleanup"
 '''+layout+'''declare external void @sink()
 define external i64 @early(i1 %c, i64 %x) {
 entry:
+  call void () @sink()
   %chosen = select i1 %c, ptr @callee, ptr @callee
   %r = call i64 (i64) %chosen(i64 %x)
   ret i64 %r
@@ -489,6 +490,7 @@ source_filename = "cache-cleanup"
 '''+layout+'''declare external void @sink()
 define external i64 @early(i1 %c, i64 %x) {
 entry:
+  call void () @sink()
   %r = call i64 (i64) @callee(i64 %x)
   ret i64 %r
 }
@@ -1896,7 +1898,7 @@ prove_mutation 'LC3: a check that names the turn in what it raises leaves the lo
 mutation_result LC3
 prove_mutation 'LC4: a check leaves a loop that may not turn' src/compiler/ir/opt/licm.iyi \
   '      following = @cfg.block(b).terminator.op == Op::Br ? @cfg.succs(b)[0] : (way.size == 1 ? first_turn(loop_id) : -1)' \
-  '      following = @cfg.succs(b)[0]' \
+  '      following = @cfg.block(b).terminator.op == Op::Br ? @cfg.succs(b)[0] : (way.size == 1 ? @cfg.succs(b)[0] : -1)' \
   -- mutation_check LC4 licm check_stays || fail 'LC4 was not caught'
 mutation_result LC4
 prove_mutation 'LC5: the two ways of a check are exchanged' src/compiler/ir/opt/licm.iyi \
@@ -1914,7 +1916,7 @@ prove_mutation 'PX1: a zero extension keeps the signed order' src/compiler/ir/op
   '(left.as(Inst).op == Op::SExt || left.as(Inst).op == Op::ZExt) && (right.as(Inst).op == Op::SExt || right.as(Inst).op == Op::ZExt) # prove-extended-pair' \
   -- mutation_check PX1 prove extended_pair_keep || fail 'PX1 was not caught'
 mutation_result PX1
-prove_mutation 'LP1: the proof does not run after loop-invariant code motion' src/compiler/ir/opt/pipeline.iyi \
+prove_mutation 'LP1: the proof runs once' src/compiler/ir/opt/pipeline.iyi \
   'PassId::Licm, PassId::Cse, PassId::Prove,' \
   'PassId::Licm, PassId::Cse,' \
   -- mutation_check LP1 release late_prove || fail 'LP1 was not caught'
@@ -2026,8 +2028,8 @@ prove_mutation 'CH2: the complement of a flag is the flag' src/compiler/ir/opt/i
   -- mutation_check CH2 ifconv choice || fail 'CH2 was not caught'
 mutation_result CH2
 prove_mutation 'CH3: a choice with a third way in is made on two' src/compiler/ir/opt/ifconv.iyi \
-  'join.loop_id != 0 || join.preds.size != 2 || join.insts.empty?' \
-  'join.loop_id != 0 || join.insts.empty?' \
+  '  return nil unless phi.op == Op::Phi && phi.args.size == 2 && phi.type.int?' \
+  '  return nil unless phi.op == Op::Phi && phi.type.int?' \
   -- mutation_check CH3 ifconv choice_keep || fail 'CH3 was not caught'
 mutation_result CH3
 prove_mutation 'CH4: one of two chosen values is lost' src/compiler/ir/opt/ifconv.iyi \
@@ -2141,8 +2143,8 @@ prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/
   -- mutation_check R1C inline cold_edge_scc || fail 'R1C was not caught'
 mutation_result R1C
 prove_mutation 'R1K: no inlining into a raise path' src/compiler/ir/opt/inline.iyi \
-  '        next if owner_index < cold.size && cold[owner_index] && !source_mandated?(callee, site)' \
-  '        next if false # mutation R1K: raise paths take inlined copies' \
+  '      next if !moved && cold[home] && !source_mandated?(callee, site)' \
+  '      next if false # mutation R1K: raise paths take inlined copies' \
   -- mutation_check R1K inline cold_site || fail 'R1K was not caught'
 mutation_result R1K
 prove_mutation 'R1R: a recursive callee is copied in round 0 only' src/compiler/ir/opt/inline.iyi \

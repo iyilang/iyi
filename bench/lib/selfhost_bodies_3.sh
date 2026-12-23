@@ -595,6 +595,7 @@ bodies_cast_class_nilable.iyi	can't cast to Reference yet
 bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32
 bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
 bodies_free_name_cast_ambiguous_exact.iyi	ambiguous call, implicit cast of 1_u8 matches all of Int32, Int64
+bodies_free_name_cast_ambiguous_named.iyi	ambiguous call, implicit cast of 12_i8 matches all of Int32, Int64
 bodies_free_name_cast_ambiguous_closed.iyi	ambiguous call, implicit cast of 300 matches all of Int64, Float64
 bodies_named_tuple_overload_abstract.iyi	can't use Int as a generic type argument yet, use a more specific type
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
@@ -1231,12 +1232,18 @@ body_prove prove_mutation "a def with a free variable is tried with each argumen
 body_prove prove_mutation "a later argument is a cast of the type a bare free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
   '        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
   '        return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a call with named arguments only casts them to the type a free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
+  '    count = 1 if count == 0 && signature.named_args' \
+  '    count = 0 if count == 0 && signature.named_args' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
   '      return partial[0]' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
-  '    return arm_cast_ambiguity(matches, args) if cast' \
-  '    return arm_cast_ambiguity(matches, args) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    return arm_cast_ambiguity(matches, args, named_nodes) if cast' \
+  '    return arm_cast_ambiguity(matches, args, named_nodes) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a named argument's casts are recorded as a positional one's are" "$MAIN_VISITOR" \
+  '    while i < args.size + named_nodes.size' \
+  '    while i < args.size' -- typecheck_at_expected bodies_free_name_cast_ambiguous_named.iyi || status=1
 body_prove prove_mutation "a free variable the literal's own type binds records no cast" "$MAIN_VISITOR" \
   '              next if names_free' \
   '              next if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_exact.iyi || status=1

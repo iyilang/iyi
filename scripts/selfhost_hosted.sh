@@ -37,6 +37,8 @@ esac
 # the artifact, stamped one by one.
 if [ "$exe" = .exe ] && [ -z "${SELFHOST_HOSTED_FILES:-}" ] && [ "${1:-}" = stamp ]; then
   for d in .build/*.dll; do [ -f "$d" ] && binaries="$binaries $d"; done
+  # crystal.exe is made from crystal.res and that from crystal.rc (Makefile.win): without them make builds it again.
+  binaries="$binaries .build/crystal.rc .build/crystal.res"
 fi
 # SELFHOST_HOSTED_FILES names other files than the host's own (to try the checks on a build that has no daemon).
 binaries="${SELFHOST_HOSTED_FILES:-$binaries}"
@@ -101,7 +103,12 @@ case "${1:-}" in
     release_check
     touch $binaries
     # shellcheck disable=SC2086
-    make -q ${SELFHOST_HOSTED_MAKE:-$make_args} release=1 || { echo "selfhost_hosted: make would build again after the artifact was put in place" >&2; exit 1; }
+    make -q ${SELFHOST_HOSTED_MAKE:-$make_args} release=1 || {
+      echo "selfhost_hosted: make would build again after the artifact was put in place:" >&2
+      # shellcheck disable=SC2086
+      make -n ${SELFHOST_HOSTED_MAKE:-$make_args} release=1 2>&1 | head -n 20 >&2
+      exit 1
+    }
     echo "the hosted compiler is the artifact the build job made: $(sed -n '/^version /p' "$stamp")"
     ;;
   *)

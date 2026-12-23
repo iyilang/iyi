@@ -2296,8 +2296,8 @@ mutation_result S9E29
 for pass in escape barrier barrier-stack; do
   label="S9ASM-$pass"
   prove_mutation "$label: assembly partition use disables $pass" src/compiler/ir/opt/escape.iyi \
-    '        return true if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
-    '        nil if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
+    '    template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
+    '    false' \
     -- mutation_check "$label" "$pass" partition_asm_keep release || fail "$label was not caught"
   mutation_result "$label"
 done

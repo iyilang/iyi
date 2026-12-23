@@ -4698,10 +4698,10 @@ mutate_compiler_source "a macro's single beside a double is compared as a single
   '    left.kind == NumberKind::F64 || right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
   '    left.kind == NumberKind::F64 && right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
   -- check_port_fn macro_numbers_port
-mutate_compiler_source "a macro's whole power of a double is the correctly rounded one" \
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a macro's whole power of a double is the correctly rounded one" \
   "$REPO/src/compiler/macros/numbers.iyi" \
-  '    if right.kind == NumberKind::I32' \
-  '    if false' \
+  '    squared = right.kind == NumberKind::I32' \
+  '    squared = false' \
   -- check_port_fn macro_numbers_port
 mutate_compiler_source "a macro's remainder by zero is answered" \
   "$REPO/src/compiler/macros/numbers.iyi" \

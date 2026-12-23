@@ -234,10 +234,15 @@ pub class MacroNumbers
   end
 
   # `**` with a float: an integer receiver gives a double; an `i32` power multiplies by squaring, as the `powi` hosted
-  # calls does, each step rounded in the receiver's kind.
+  # calls does, each step rounded in the receiver's kind. On a Windows host hosted calls the C runtime's `pow` for it, as for
+  # any other power (float.cr).
   def self.power(left : NumberLiteral, right : NumberLiteral) : ASTNode | String
     kind = float?(left.kind) ? left.kind : NumberKind::F64
-    if right.kind == NumberKind::I32
+    squared = right.kind == NumberKind::I32
+    {% if flag?(:win32) %}
+      squared = false
+    {% end %}
+    if squared
       base = float_of(left)
       exponent = value_of(right)
       count = exponent.magnitude

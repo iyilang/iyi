@@ -111,3 +111,20 @@ in:
 out:
   ret i32 0
 }
+
+; One of the two ways out does something on its way.
+define external i32 @work_beyond(i32 %x, ptr %p) {
+entry:
+  %low = icmp sge i32 %x, 1
+  br i1 %low, label %more, label %out
+more:
+  %high = icmp sle i32 %x, 9
+  br i1 %high, label %in, label %beyond
+beyond:
+  store i32 %x, ptr %p, align 4
+  br label %out
+in:
+  ret i32 1
+out:
+  ret i32 0
+}

@@ -1454,13 +1454,13 @@ prove_mutation 'TH6: the two sides of the earlier test are exchanged' src/compil
 mutation_result TH6
 
 prove_mutation 'RG1: work between the two compares is dropped' src/compiler/ir/opt/ifconv.iyi \
-  '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test' \
-  '      next if second.nil? || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test' \
+  '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
+  '      next if second.nil? || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
   -- mutation_check RG1 ifconv range_keep || fail 'RG1 was not caught'
 mutation_result RG1
 
 prove_mutation 'RG2: the way above the range is taken for the way below' src/compiler/ir/opt/ifconv.iyi \
-  '      next unless second.targets[1 - again] == out && second.targets[again] != out # range-one-way-out' \
+  '      next unless way_out(beyond, inside) == away && into != away # range-one-way-out' \
   '      nil # range-one-way-out' \
   -- mutation_check RG2 ifconv range_keep || fail 'RG2 was not caught'
 mutation_result RG2
@@ -1478,13 +1478,13 @@ prove_mutation 'RG4: a signed and an unsigned compare are a range' src/compiler/
 mutation_result RG4
 
 prove_mutation 'RG5: a range of nothing is one' src/compiler/ir/opt/ifconv.iyi \
-  '      next unless from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64                                                                            # range-not-empty' \
+  '      next unless from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64 # range-not-empty' \
   '      nil # range-not-empty' \
   -- mutation_check RG5 ifconv range_keep || fail 'RG5 was not caught'
 mutation_result RG5
 
 prove_mutation 'RG6: the way out loses which compare failed' src/compiler/ir/opt/ifconv.iyi \
-  '      next unless out.insts.all? { |phi| phi.op != Op::Phi || same_value?(phi.args[phi.targets.index(head).as(Int32)], phi.args[phi.targets.index(inside).as(Int32)]) } # range-same-values' \
+  '      next unless away.insts.all? { |phi| phi.op != Op::Phi || same_value?(phi.args[phi.targets.index(near).as(Int32)], phi.args[phi.targets.index(far).as(Int32)]) } # range-same-values' \
   '      nil # range-same-values' \
   -- mutation_check RG6 ifconv range_keep || fail 'RG6 was not caught'
 mutation_result RG6
@@ -1500,6 +1500,11 @@ prove_mutation 'RG8: a compare that failed says what one that held does' src/com
   '  order = 3_i64 - order if sense                                                                # range-sense' \
   -- mutation_check RG8 ifconv range || fail 'RG8 was not caught'
 mutation_result RG8
+prove_mutation 'RG9: work on the way out is passed over' src/compiler/ir/opt/ifconv.iyi \
+  'way.terminated? && empty_arm?(way, from) ?' \
+  'way.terminated? && way.terminator.op == Op::Br ?' \
+  -- mutation_check RG9 ifconv range_keep || fail 'RG9 was not caught'
+mutation_result RG9
 
 prove_mutation 'NO1: nothing less x is x' src/compiler/ir/opt/simplify.iyi \
   'kept = inst.args[1] if a == neutral && op != Op::Sub' \

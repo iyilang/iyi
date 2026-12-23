@@ -40,3 +40,23 @@ out:
   ret i32 0
 }
 
+define external i8 @through_blocks(i8 %c) {
+entry:
+  %low = icmp uge i8 %c, 65
+  %0 = add i8 %c, -65
+  %1 = icmp ule i8 %0, 25
+  br i1 %1, label %in, label %below
+below:
+  br label %other
+other:
+  %n = phi i8 [ 1, label %below ]
+  %d = add i8 %c, %n
+  br label %out
+in:
+  %u = add i8 %c, 32
+  br label %out
+out:
+  %r = phi i8 [ %d, label %other ], [ %u, label %in ]
+  ret i8 %r
+}
+

@@ -177,33 +177,38 @@ def join_range_tests(fn : Function) : Bool
     next if first.nil?
     2.times do |side|
       inside = first.targets[side]
-      out = first.targets[1 - side]
+      below = first.targets[1 - side]
+      away = way_out(below, head)
       second = plain_branch(inside)
-      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test
-      again = second.targets[0] == out ? 1 : 0
-      next unless second.targets[1 - again] == out && second.targets[again] != out # range-one-way-out
+      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test
+      again = way_out(second.targets[0], inside) == away ? 1 : 0
+      beyond = second.targets[1 - again]
+      into = second.targets[again]
+      next unless way_out(beyond, inside) == away && into != away # range-one-way-out
       from = range_bound(first.args[0], side == 0)
       to = range_bound(second.args[0], again == 0)
       next if from.nil? || to.nil? || from[0] != to[0] || from[2] == to[2] || from[3] != to[3] # range-both-ends
       low = from[2] ? from[1] : to[1]
       high = from[2] ? to[1] : from[1]
-      next unless from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64                                                                            # range-not-empty
-      next unless out.insts.all? { |phi| phi.op != Op::Phi || same_value?(phi.args[phi.targets.index(head).as(Int32)], phi.args[phi.targets.index(inside).as(Int32)]) } # range-same-values
+      next unless from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64 # range-not-empty
+      near = below == away ? head : below
+      far = beyond == away ? inside : beyond
+      next unless away.insts.all? { |phi| phi.op != Op::Phi || same_value?(phi.args[phi.targets.index(near).as(Int32)], phi.args[phi.targets.index(far).as(Int32)]) } # range-same-values
       x = from[0]
       above = low == 0_i64 ? x : new_inst(Op::Add, x.type, [x, constant_of(x.type, 0_i64 &- low)])
       test = new_inst(Op::ICmp, first.args[0].type, [above, constant_of(x.type, high &- low)], IntPredicate::ULE.value.to_i64)
       head.insts.insert(head.insts.size - 1, above.as(Inst)) unless above == x
       head.insts.insert(head.insts.size - 1, test)
-      into = second.targets[again]
       into.insts.each do |phi|
         next unless phi.op == Op::Phi
         phi.targets[phi.targets.index(inside).as(Int32)] = head
       end
-      out.insts.each { |phi| drop_incoming(phi, inside) if phi.op == Op::Phi }
+      away.insts.each { |phi| drop_incoming(phi, far) if phi.op == Op::Phi }
       first.args[0] = test
       first.targets[0] = into
-      first.targets[1] = out
+      first.targets[1] = below
       gone[inside] = true
+      gone[beyond] = true if beyond != away
       break
     end
   end
@@ -218,6 +223,11 @@ def same_value?(a : Value, b : Value) : Bool
   return true if a == b
   known = int_value(a)
   !known.nil? && known == int_value(b)
+end
+
+# Where a way out of `from` leads: past the block it goes to, when that one is empty and entered from nowhere else.
+def way_out(way : Block, from : Block) : Block
+  way.terminated? && empty_arm?(way, from) ? way.terminator.targets[0] : way
 end
 
 def constant_of(type : IrType, value : Int64) : Value

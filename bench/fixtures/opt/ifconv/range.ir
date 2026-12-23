@@ -44,3 +44,27 @@ in:
 out:
   ret i32 0
 }
+
+; The ways out pass empty blocks of their own.
+define external i8 @through_blocks(i8 %c) {
+entry:
+  %low = icmp uge i8 %c, 65
+  br i1 %low, label %more, label %below
+below:
+  br label %other
+more:
+  %high = icmp ule i8 %c, 90
+  br i1 %high, label %in, label %beyond
+beyond:
+  br label %other
+other:
+  %n = phi i8 [ 1, label %below ], [ 1, label %beyond ]
+  %d = add i8 %c, %n
+  br label %out
+in:
+  %u = add i8 %c, 32
+  br label %out
+out:
+  %r = phi i8 [ %d, label %other ], [ %u, label %in ]
+  ret i8 %r
+}

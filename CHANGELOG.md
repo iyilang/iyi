@@ -2728,6 +2728,9 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler builds a constant whose value is an operator
+  on floats or calls.** `RATE = 1.0 / 3.0`, `AREA = 4.0 * Math::PI ** 2`
+  and `N = size + 1` were refused as possible compile-time values.
 - **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
   hosted compiler does.** A word ended at every nested bracket, escape and
   interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and

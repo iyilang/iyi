@@ -2857,14 +2857,6 @@ mutate_compiler_source "a generic class looks its new up in its ancestors" \
   '    return false if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 
-# A constant that is a path to a type is no compile-time value (compile_const_type_alias): refusing every path made the
-# fixture refuse; a mutant that refuses again is caught by the refusal.
-mutate_compiler_source "a constant that is a path to a type is refused as a possible compile-time value" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  '  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path))' \
-  '  if value.is_a?(Path)' \
-  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
-
 # A string literal names a parameter from outside (compile_param_string_name): read as a name only when it is an
 # identifier, the fixture does not parse.
 mutate_compiler_source "a string literal is no external parameter name" \
@@ -3738,12 +3730,6 @@ mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts
   '        target.arg_nodes[position] = converted' \
   '        target.arg_nodes[position] = original' \
   -- check_port_fn lib_to_unsafe_port
-# A constant that is a path to a constant of a type other than an integer or enum is no compile-time value (hosted types.cr compile_time_value).
-mutate_compiler_source "a constant that is a path to a string constant is refused as a possible compile-time value" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  '!path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)' \
-  '!path_chain_ends_in_type?(low, value.as(Path))' \
-  -- check_port_fn const_path_value_port
 # A branch typed with no concrete receiver for its call, whose receiver has one at the end, is typed again with the generic instances made first.
 mutate_compiler_source "a branch typed with no concrete receiver is not typed again when a subclass made after has an instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

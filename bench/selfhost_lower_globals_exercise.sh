@@ -488,9 +488,6 @@ prove_mutation "a constant passed indirectly is stored as a variable is, its hol
       # Hosted create_initialize_const_function" -- lowglob_check || status=1
 prove_mutation "the copy into a constant passed indirectly assumes no overlap" "$REPO/src/compiler/lower/const.iyi" \
   "      copy_value(low, global, val, t, false)" "      copy_value(low, global, val, t, true)" -- lowglob_check || status=1
-prove_mutation "an operator constant that calls an ordinary def is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \
-  "          return unless target.as(Def).body.is_a?(Primitive)" \
-  "          return if false" -- lowglob_check lowglob_const_operator_call '^lower: constant SUM is an operator call: ' || status=1
 prove_mutation "a module class variable is refused as non-class" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if o.full_name.includes?(\"(\")" \
   "  if !o.is_a?(ClassType) || o.full_name.includes?(\"(\")" -- lowglob_check lowglob_cvar_module '^lower: class variable @@value is declared in M, which is generic: its hosted llvm_name is not ported yet \(hosted class_var\.cr: class_var_global_name\)$' || status=1

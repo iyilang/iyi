@@ -4343,9 +4343,10 @@ prove_mutation "an unbound declared return of a class method of the bare generic
 # Programs hosted builds that the port refused, each run against hosted's:
 # - the words of a `%w`, a `%W` and a `%i` literal,
 # - a `/` that divides where the port read a regex literal,
-# - instance variables guessed from a hash, a range, a constant, a branch or a class method's body.
+# - instance variables guessed from a hash, a range, a constant, a branch or a class method's body,
+# - a constant whose value is an operator on floats or calls.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for stem in pipeline_percent_words pipeline_regex_slash pipeline_ivar_guess; do
+  for stem in pipeline_percent_words pipeline_regex_slash pipeline_ivar_guess pipeline_const_operator; do
     if closure_run_check "$WORK/tool$EXE" "$stem"; then
       echo "  $stem runs as hosted's"
     else
@@ -4380,6 +4381,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       when' -- closure_run_mutation_check pipeline_percent_words || status=1
   prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
     'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
+  prove_mutation "a constant initialised at run time keeps the zero of its global" "$REPO/src/compiler/lower/const.iyi" \
+    '      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))
+      assign(low, global, t, t, val)' '      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))' -- \
+    closure_run_mutation_check pipeline_const_operator || status=1
 else
   host_limited "selfhost_pipeline: the run checks of the programs hosted builds need a host that runs the programs it builds"
 fi
@@ -8436,7 +8441,7 @@ pipeline_check() {
   gate_run "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
   refusal="$(pipeline_first_refusal "$WORK/mut_b.log")"
   if [ "${_PM_ARMED:-0}" = 0 ]; then
-    case "$refusal" in 'lower: fail: '*'constant FRACTION is an operator call'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a constant that is a float quotient" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
+    case "$refusal" in 'lower: fail: '*'crystal_type_id on (GB | Nil)'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of the type id of a nilable generic class" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
     expected="iyi-compile-native: lower: ${refusal#lower: fail: }"
     if [ "$sb" -ne 1 ] || [ -e "$WORK/mut_b$EXE" ] || ! grep -Fxq "$expected" "$WORK/mut_b.err"; then
       echo "  INVALID: baseline refusal did not match its exact compiler diagnostic" >&2
@@ -8791,7 +8796,7 @@ headline_check() {
   rm -f "$WORK/headline_test$EXE"
   gate_run "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
   actual="$(pipeline_first_refusal "$WORK/headline_test.log")"
-  case "$actual" in 'lower: fail: '*'constant FRACTION is an operator call'*) ;; *) echo "  INVALID: expected refusal of a constant that is a float quotient absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
+  case "$actual" in 'lower: fail: '*'crystal_type_id on (GB | Nil)'*) ;; *) echo "  INVALID: expected refusal of the type id of a nilable generic class absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
   expected="iyi-compile-native: lower: ${actual#lower: fail: }"
   if [ "$rc" -ne 1 ] || [ -e "$WORK/headline_test$EXE" ] || ! grep -Fxq "$expected" "$WORK/headline_test.err"; then
     echo "  INVALID: headline probe did not produce its exact refusal" >&2

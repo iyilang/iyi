@@ -25,7 +25,7 @@ end
 # The two tables. A place is made by the lexer and the macro engine, one task at a time (a phase runs as one task), so
 # the tables take no lock. The lexer makes a place for every token with the same file name object, so the last file asked
 # for is kept, and a lookup of it is three identity tests.
-class LocationTable
+pub class LocationTable
   @@files : Array(LocationFile) = [LocationFile.new("", "", false)]
   @@named : Hash(String, Array(Int32)) = Hash(String, Array(Int32)).new
   # The strings themselves, not their addresses: a freed string's address can be a different string's later.
@@ -113,7 +113,17 @@ pub struct Location
     @file = LocationTable.file_index(filename, macro_origin, pragma_file)
     @line_number = line_number
     @column_number = column_number
-    @extra = macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0 ? LocationTable.extra_index(macro_expansion, site_line, origin_line, site_column) : 0
+    @extra = Location.extra_of(macro_expansion, site_line, origin_line, site_column)
+  end
+
+  # A place whose file and extra are known by their index in the tables (Token#location).
+  def initialize(@file : Int32, @line_number : Int32, @column_number : Int32, @extra : Int32)
+  end
+
+  # The index of a place's extra: 0 for a place no macro wrote.
+  def self.extra_of(macro_expansion : Bool, site_line : Int32, origin_line : Int32, site_column : Int32) : Int32
+    return 0 unless macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0
+    LocationTable.extra_index(macro_expansion, site_line, origin_line, site_column)
   end
 
   def filename : String

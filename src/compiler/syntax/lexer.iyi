@@ -89,7 +89,16 @@ pub class Lexer
   getter token : Token
   property line_number : Int32
   property column_number : Int32
-  property filename : String
+  getter filename : String
+
+  def filename=(value : String) : String
+    @place_told = false
+    @filename = value
+  end
+
+  # Whether the token holds the lexer's file and what it reads there (sync_token_place): they change at a pragma, a
+  # macro's mark and where the parser sets them, not from token to token, and each token has its own line alone.
+  @place_told : Bool = false
   # Set by the formatter when this text is in a macro body: the file line the text starts on. A syntax
   # error then names the file's line.
   property macro_body_line : Int32 = 0
@@ -108,21 +117,33 @@ pub class Lexer
 
   # The text's file name is one a `#<loc:...>` pragma wrote (an expansion parsed in the file name of a site a pragma named).
   def pragma_named=(value : Bool) : Bool
+    @place_told = false
     @pragma_file = value
     @token.pragma_file = value
     value
   end
 
   def macro_expansion=(value : Bool) : Bool
+    @place_told = false
     @macro_expansion = value
     @reads_expansion = true if value
     value
   end
 
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
-  property macro_site_line : Int32 = 0
+  getter macro_site_line : Int32 = 0
+
+  def macro_site_line=(value : Int32) : Int32
+    @place_told = false
+    @macro_site_line = value
+  end
   # The column of that site: it holds for the whole expansion, so no push, pop or pragma saves or clears it.
-  property macro_site_column : Int32 = 0
+  getter macro_site_column : Int32 = 0
+
+  def macro_site_column=(value : Int32) : Int32
+    @place_told = false
+    @macro_site_column = value
+  end
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
   property line_origins : Hash(Int32, Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
@@ -499,12 +520,14 @@ pub class Lexer
     @token.origin_line = origin_line_here
     @token.pragma_file = @pragma_file
     @token.macro_origin = @origin
+    @place_told = true
   end
 
   # Fires the location pragmas at or before *start*, the byte the next token starts at (hosted next_token: one that
   # starts after a pragma's byte, as `@{{x}}` does, still takes it).
   def run_location_marks(start : Int32) : Nil
     marks = @location_marks.as(Array(LocMark))
+    first = @mark_index
     while @mark_index < marks.size && marks[@mark_index].pos <= start
       mark = marks[@mark_index]
       @mark_index = @mark_index + 1
@@ -543,15 +566,14 @@ pub class Lexer
         @origin = @stacked_origin
       end
     end
-    @token.pragma_file = @pragma_file
-    @token.macro_origin = @origin
-    @token.line_number = @line_number
-    @token.column_number = @column_number
-    @token.filename = @filename
-    @token.macro_expansion = @macro_expansion
-    @token.macro_site_line = @macro_site_line
-    @token.macro_site_column = @macro_site_column
-    @token.origin_line = origin_line_here
+    # With no mark fired the token stands where reset_token put it; past a comment, on a later line.
+    if first == @mark_index
+      @token.line_number = @line_number
+      @token.column_number = @column_number
+      @token.origin_line = origin_line_here
+    else
+      sync_token_place
+    end
   end
 
   # The line the current one was written on, when it is a line of an inline macro's text (0 for a place in a file).
@@ -591,6 +613,7 @@ pub class Lexer
 
   def location_place=(place : LexPlace?) : LexPlace?
     if p = place
+      @place_told = false
       @filename = p.filename
       @macro_expansion = p.macro_expansion
       @macro_site_line = p.site_line
@@ -637,15 +660,13 @@ pub class Lexer
   def reset_token
     @token.value = ""
     @token.keyword = nil
-    @token.line_number = @line_number
-    @token.column_number = @column_number
-    @token.filename = @filename
-    @token.macro_expansion = @macro_expansion
-    @token.macro_site_line = @macro_site_line
-    @token.macro_site_column = @macro_site_column
-    @token.origin_line = origin_line_here
-    @token.pragma_file = @pragma_file
-    @token.macro_origin = @origin
+    if @place_told
+      @token.line_number = @line_number
+      @token.column_number = @column_number
+      @token.origin_line = origin_line_here
+    else
+      sync_token_place
+    end
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
     @token.doc = nil

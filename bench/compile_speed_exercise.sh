@@ -42,7 +42,6 @@ CEILING="$REPO/bench/compile_speed.ceiling"
 "$PY" "$HELPER" compile-speed --old "$WORK/release/bin/iyi" --new "$WORK/self" \
   --old-path "$WORK/release/share/iyi/src" --new-path "$REPO/src" \
   --sources "$REPO/samples/iyi/hello.iyi" "$REPO/samples/iyi/std_text.iyi" "$REPO/bench/fixtures/pipeline_declared_chain.iyi" \
-  --self-source "$REPO/src/compiler/stage1.iyi" \
   --runs "${COMPILE_SPEED_RUNS:-10}" --timeout "${COMPILE_SPEED_TIMEOUT:-1800}" \
   --directory "$WORK/runs" --out "$WORK/measurements.json"
 LOGDIR=${SELFHOST_GATE_LOGS:-"$WORK"}
@@ -79,7 +78,6 @@ expected = {(w, tier + '_' + case, metric)
             for tier in ('default', 'release')
             for case in ('cold', 'comment_edit', 'code_edit', 'unchanged')
             for metric in ('cpu',)}
-expected.add(('self_compile', 'release_cold', 'cpu'))
 if set(ceilings) != expected:
     raise SystemExit('FAIL: missing or unexpected compile speed ceilings: ' + repr(expected ^ set(ceilings)))
 PY

@@ -33,9 +33,23 @@ def tried(c : Int32 | String | Bool) : Nil
   puts "tried #{typeof(c)}"
 end
 
+def left(c : Int32 | String | Bool) : Nil
+  unless c.is_a?(String)
+    k = 0
+    while (k += 1) < 4
+      if k == 2
+        c = 1
+        break
+      end
+    end
+  end
+  puts "left #{typeof(c)}"
+end
+
 counted("a")
 broken("a")
 tried("a")
 counted("a".as(Int32 | String | Bool))
 broken(true)
 tried(4)
+left("a")

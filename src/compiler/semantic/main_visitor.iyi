@@ -2930,7 +2930,10 @@ pub class MainVisitor < TypeNodeHost
       node.target = block
       @block_next_states << @vars.dup
       if ctx = @jump_block_context
-        merge_block_exit(ctx, @vars, block)
+        writer_untyped = if owner = @block_owners[block]?
+                           owner.untyped_locals
+                         end
+        merge_block_exit(ctx, @vars, block, writer_untyped || Hash(String, String).new)
       end
     elsif (proc_def = @jump_proc) && proc_def.captured_block
       node.target = proc_def
@@ -3431,6 +3434,10 @@ pub class MainVisitor < TypeNodeHost
       if reason == narrowed_out_reason(node.name)
         @node_types.delete(node)
         @untyped_reasons[node] = reason
+        # Hosted filters by a variable of no type like any other: `(a = nil) && a` is false for a nil *a*.
+        if needs_type_filters?
+          @type_filters = TypeFilters.truthy(node.name)
+        end
         return false
       end
       if reason == LEAF_CALL_REASON
@@ -6463,8 +6470,6 @@ pub class MainVisitor < TypeNodeHost
           after_while[name] = bcv == wv ? bcv : @program.type_merge(bcv, wv)
         elsif bcv
           after_while[name] = bcv
-        elsif wv && before_untyped.has_key?(name)
-          after_while[name] = wv
         elsif wv
           merged_new = @program.type_merge(wv, @program.nil_type)
           after_while[name] = merged_new
@@ -7401,6 +7406,16 @@ pub class MainVisitor < TypeNodeHost
         if new_v = @vars[k]?
           note_settle_entry(ctx, k)
           ctx[k] = @program.type_merge(ctx[k], new_v)
+        end
+      end
+      # A variable of the writer with no type (its branch narrowed it out) gets the type the block gives it.
+      if (owner = @block_owners[blk]?) && (writer_untyped = owner.untyped_locals)
+        writer_untyped.each do |k, reason|
+          next if ctx.has_key?(k) || reason != narrowed_out_reason(k) || blk.args.any? { |arg| arg.name == k }
+          if new_v = @vars[k]?
+            note_settle_entry(ctx, k)
+            ctx[k] = new_v
+          end
         end
       end
     end
@@ -9415,6 +9430,8 @@ pub class MainVisitor < TypeNodeHost
     flow.delta.each do |name, written|
       if now = @vars[name]?
         @vars[name] = @program.type_merge(now, written) if now != written
+      elsif @untyped_locals[name]? == narrowed_out_reason(name)
+        @vars[name] = written
       end
     end
     flow.writes.each do |name, written|
@@ -9458,7 +9475,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run.
-  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type), outer_block : Block?, outer_context : Hash(String, Type)?, reads : Array(Tuple(ClosuredMeta, Int32))) : BlockFlow
+  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type), outer_block : Block?, outer_context : Hash(String, Type)?, reads : Array(Tuple(ClosuredMeta, Int32)), untyped : Hash(String, String)) : BlockFlow
     walk = BlockNames.new(self)
     blk.body.accept(walk)
     entry = Hash(String, Type).new
@@ -9471,6 +9488,8 @@ pub class MainVisitor < TypeNodeHost
     ctx.each do |name, left|
       if before = caller_vars[name]?
         delta[name] = left if before != left
+      elsif untyped[name]? == narrowed_out_reason(name)
+        delta[name] = left
       end
     end
     scan = BlockWrites.new(self)
@@ -9530,7 +9549,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Only captured names leave a yielded block; its arguments own their slots.
-  def merge_block_exit(flow : Hash(String, Type), state : Hash(String, Type), blk : Block) : Nil
+  # *untyped* are the caller's variables with no type: one its branch narrowed out has the type the block leaves it.
+  def merge_block_exit(flow : Hash(String, Type), state : Hash(String, Type), blk : Block, untyped : Hash(String, String)) : Nil
     flow.each do |name, before|
       shadowed = false
       blk.args.each { |arg| shadowed = true if arg.name == name }
@@ -9540,6 +9560,13 @@ pub class MainVisitor < TypeNodeHost
           note_settle_entry(flow, name)
           flow[name] = @program.type_merge(before, left)
         end
+      end
+    end
+    untyped.each do |name, reason|
+      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.args.any? { |arg| arg.name == name }
+      if left = state[name]?
+        note_settle_entry(flow, name)
+        flow[name] = left
       end
     end
     nil
@@ -11119,10 +11146,10 @@ pub class MainVisitor < TypeNodeHost
       if blk = block
         # Break changes the after-call flow, never a later yield's entry.
         if exit_owner = @block_owners[blk]?
-          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk) }
+          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk, old_untyped_locals) }
         end
         if cache_key && !target_def.uses_block_arg?
-          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark))
+          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
         end
       end
       scan = BlockWrites.new(self)
@@ -11140,6 +11167,8 @@ pub class MainVisitor < TypeNodeHost
             old_vars[k] = @program.type_merge(old_v, new_v)
           end
           handler_block_write(old_handler_vars, old_handler_writes, k, written, old_v, old_handler_inside_ensure, all)
+        elsif old_untyped_locals[k]? == narrowed_out_reason(k)
+          old_vars[k] = new_v
         end
       end
     end

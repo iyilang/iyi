@@ -765,6 +765,10 @@ cast_no_narrow_port() {
 loop_narrowed_out_port() {
   prelude_port loop_narrowed_out "$REPO/bench/fixtures/compile_loop_narrowed_out" main.iyi
 }
+# A block in a branch that narrowed a variable out gives the variable the type it assigns.
+block_narrowed_out_port() {
+  prelude_port block_narrowed_out "$REPO/bench/fixtures/compile_block_narrowed_out" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1341,11 +1345,20 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped loop_narrowed_out "$REPO/bench/fixtures/compile_loop_narrowed_out" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_narrowed_out.txt")" = "$(printf 'counted (Int32 | String)\nbroken (Bool | String)\ntried (Bool | Int32 | String)\ncounted (Bool | Int32 | String)\nbroken Bool\ntried (Bool | Int32)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_narrowed_out.txt")" = "$(printf 'counted (Int32 | String)\nbroken (Bool | String)\ntried (Bool | Int32 | String)\ncounted (Bool | Int32 | String)\nbroken Bool\ntried (Bool | Int32)\nleft (Int32 | String)')" ] \
    && loop_narrowed_out_port; then
   echo "  compile_loop_narrowed_out: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_narrowed_out.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_loop_narrowed_out diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_narrowed_out "$REPO/bench/fixtures/compile_block_narrowed_out" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_narrowed_out.txt")" = "$(printf 'given (Float64 | String)\ngiven (Bool | Float64)\ngiven (Bool | Float64 | String)\nstopped (Float64 | String)\nstopped (Bool | Float64 | String)\nstopped (Float64 | String)\nnested (Float64 | Int32)\nnested (Bool | Int32)\nasked Nil')" ] \
+   && block_narrowed_out_port; then
+  echo "  compile_block_narrowed_out: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_narrowed_out.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_narrowed_out diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3863,9 +3876,22 @@ mutate_compiler_source "a tuple's element is read from a loaded copy of the tupl
 # A variable narrowed out before a loop is one the loop did not make.
 mutate_compiler_source "a variable narrowed out before a loop that assigns it can be nil after it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        elsif wv && before_untyped.has_key?(name)\n          after_while[name] = wv\n' \
+  $'          next_vars[name] = end_t\n          changed = true\n' \
   '' \
   -- check_port_fn loop_narrowed_out_port
+# The call's end takes the block's writes to a variable that had no type.
+mutate_compiler_source "what a block assigns to a variable its branch narrowed out is lost after the call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        elsif old_untyped_locals[k]? == narrowed_out_reason(k)\n          old_vars[k] = new_v\n' \
+  '' \
+  -- check_port_fn block_narrowed_out_port
+# `(a = nil) && a` is false for a nil a.
+mutate_compiler_source "a condition that reads a narrowed-out variable says nothing about it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "        # Hosted filters by a variable of no type like any other: \`(a = nil) && a\` is false for a nil *a*.
+        if needs_type_filters?" \
+  "        if false" \
+  -- check_port_fn block_narrowed_out_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

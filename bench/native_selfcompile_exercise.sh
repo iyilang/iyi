@@ -95,7 +95,9 @@ probe_one() {
 }
 
 echo "== 1. build iyi-compile-native from its source with ./bin/iyi"
-if ! "$IYI" build -o "$WORK_NATIVE/bin/iyi-compile-native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1; then
+# Optimised: the probes compile most of the compiler about 130 times, and unoptimised they took over 11,666 s on Windows (CI
+# run 51271773673) once more files reached the verifier.
+if ! "$IYI" build -O2 -o "$WORK_NATIVE/bin/iyi-compile-native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1; then
   echo "FAIL: ./bin/iyi could not build $TOOL_SRC"
   cat "$WORK/build.log"
   exit 1

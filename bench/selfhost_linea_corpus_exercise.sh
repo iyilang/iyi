@@ -53,13 +53,18 @@ RESULTS="$WORK/results.tsv"
 #
 # One table serves every host; a host whose corpus agrees on fewer files has its own row below (HOST_ID: darwin-arm64,
 # windows-x86_64, linux-x86_64), chosen before the common table. The declarations floors were measured on Linux. On
-# darwin the oracle does not refuse four std files that Linux does not compare (debug.iyi, system.iyi, term.iyi,
-# user.iyi: `lib LibC` is dumped as a module by the oracle and as a lib by the port, as LibIyiRounding of float.iyi is
-# on every host) and one file of the compiler's own source (macros/target_flags.iyi), so std agrees on 4 fewer and self on 1.
+# darwin and Windows a file with a `lib` the platform arm adds (a `lib LibC` / `LibKernel32` / `LibAdvapi32`) is dumped as
+# a module by the oracle and as a lib by the port, as LibIyiRounding of float.iyi is on every host, where Linux refuses
+# the file on both sides first: std/debug.iyi, system.iyi, term.iyi and user.iyi on both hosts (std agrees on 4 fewer),
+# macros/target_flags.iyi on darwin (self 1 fewer) and src/iyi/file.iyi on Windows (prelude 1 fewer). std/debug.iyi on
+# darwin is the oracle accepting `alias DlInfo = ::LibC::DlInfo` in a reopened lib that the port refuses (the same on
+# the base of this train).
 floor_of() {
   case "$HOST_ID:$1:$2" in
-    darwin-arm64:declarations:std)  echo 91; return ;;
-    darwin-arm64:declarations:self) echo 156; return ;;
+    darwin-arm64:declarations:std)      echo 91; return ;;
+    darwin-arm64:declarations:self)     echo 156; return ;;
+    windows-x86_64:declarations:prelude) echo 15; return ;;
+    windows-x86_64:declarations:std)    echo 91; return ;;
   esac
   case "$1:$2" in
     lexer:samples)         echo 28 ;;

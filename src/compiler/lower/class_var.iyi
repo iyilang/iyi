@@ -194,15 +194,20 @@ end
 # module's own variable read from the module is the module's (types.cr:1255-1256): from the module's class methods
 # (the scope is its metaclass, or the module itself: a module instance method is typed for each includer, whose own
 # scope it then has) and from its body. A type that includes the module reads its own copy instead
-# (types.cr:1258-1280), which is not ported, so any other read of a variable of a module some type includes still
-# refuses by name, as generic owners do.
+# (types.cr:1258-1280): it is the includer that owns it, as a class that inherits one has. Any other read of a
+# variable of a module some type includes still refuses by name, as generic owners do.
 pub def cvar_owner(low : Lowerer, name : String) : ModuleType
   scope = class_var_scope(low)
   if class_var_declarer(scope, name).nil?
-    # A variable an included module declares: hosted gives the includer its own copy (types.cr:1267-1280), which is not
-    # ported.
-    if mod = included_class_var_module(class_var_start(scope), name, [] of UInt64)
-      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
+    # A variable an included module declares: hosted gives the includer its own copy (types.cr:1267-1280), made from
+    # the module's (its type and initializer), so the includer is the owner, as a class that inherits one has. A module
+    # that includes the module (itself an includer for each type that includes it) is not ported.
+    start = class_var_start(scope)
+    if mod = included_class_var_module(start, name, [] of UInt64)
+      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        return start
+      end
+      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is included by #{start.full_name}, not a plain class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
     end
     raise "BUG: no class declares class variable #{name} from this scope (hosted class_var.cr: class_var_global_name)"
   end

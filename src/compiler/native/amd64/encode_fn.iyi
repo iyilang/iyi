@@ -18,7 +18,7 @@ import compiler/native/obj/object::{Reloc, RelocKind}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
+import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -121,8 +121,13 @@ pub class FnEncoder
   end
 
   # rm <- rm op reg, for the tied operations: defs[0] is the destination and uses[1] the other source.
+  # An integer operation is 64-bit unless the selector asks for the 32-bit form with size 32.
+  def width(inst : MInst) : Int32
+    inst.size == 32 ? 32 : 64
+  end
+
   def tied_alu(digit : Int32, inst : MInst) : Nil
-    put(alu(digit, 64, reg(inst.uses[1]), reg(inst.defs[0])))
+    put(alu(digit, width(inst), reg(inst.uses[1]), reg(inst.defs[0])))
   end
 
   def tied_alu_imm(digit : Int32, inst : MInst) : Nil
@@ -170,6 +175,18 @@ pub class FnEncoder
       put(with_mem(lea(reg(inst.defs[0]), 0), mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation
     elsif op == XOp::Store
       store(inst, reg(inst.uses[0]), mem_base(reg(inst.uses[1]), inst.imm))
+    elsif op == XOp::LoadIdx
+      load(inst, reg(inst.defs[0]), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, inst.imm))
+    elsif op == XOp::StoreIdx
+      store(inst, reg(inst.uses[0]), mem_index(reg(inst.uses[1]), reg(inst.uses[2]), inst.size // 8, inst.imm))
+    elsif op == XOp::LeaIdx
+      put(with_mem(lea(reg(inst.defs[0]), 0), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, inst.imm)))
+    elsif op == XOp::ImulImm
+      unless simm32?(inst.imm)
+        refuse("a multiplier of #{inst.imm} does not fit a signed 32-bit field")
+        return
+      end
+      put(imul_imm(64, reg(inst.defs[0]), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::LoadFrame
       load(inst, reg(inst.defs[0]), slot_mem(inst.uses[0]))
     elsif op == XOp::StoreFrame
@@ -218,7 +235,7 @@ pub class FnEncoder
     elsif op == XOp::Sbb
       tied_alu(3, inst)
     elsif op == XOp::Imul
-      put(imul_rm(64, reg(inst.defs[0]), reg(inst.uses[1])))
+      put(imul_rm(width(inst), reg(inst.defs[0]), reg(inst.uses[1])))
     elsif op == XOp::AddImm
       tied_alu_imm(0, inst)
     elsif op == XOp::SubImm
@@ -274,13 +291,13 @@ pub class FnEncoder
         refuse("a zero extension from #{inst.imm} bits is not one instruction")
       end
     elsif op == XOp::Cmp
-      put(alu(7, 64, reg(inst.uses[1]), reg(inst.uses[0])))
+      put(alu(7, width(inst), reg(inst.uses[1]), reg(inst.uses[0])))
     elsif op == XOp::CmpImm
       unless simm32?(inst.imm)
         refuse("a compare immediate of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
-      put(alu_imm(7, 64, reg(inst.uses[0]), inst.imm))
+      put(alu_imm(7, width(inst), reg(inst.uses[0]), inst.imm))
     elsif op == XOp::Test
       put(test_rr(64, reg(inst.uses[1]), reg(inst.uses[0])))
     elsif op == XOp::Setcc

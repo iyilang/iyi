@@ -193,7 +193,7 @@ pub class Parser < Lexer
   end
 
   def token_end_location : Location
-    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file)
+    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file, @macro_site_column)
   end
 
   def set_slash_is_regex(val : Bool) : Nil
@@ -313,21 +313,21 @@ pub class Parser < Lexer
     case @token.type
     when TokenKind::OP_COMMA
       if !last_is_target
-        unexpected_token("site_1") if lhs_splat_index >= 0
+        unexpected_token if lhs_splat_index >= 0
         if last.is_a?(Path)
           syntax_error("Multiple assignment is not allowed for constants", last.location)
         end
-        unexpected_token("site_2")
+        unexpected_token
       end
     when TokenKind::NEWLINE, TokenKind::OP_SEMICOLON
-      unexpected_token("site_3") if lhs_splat_index >= 0 && !multi_assign_middle?(last)
+      unexpected_token if lhs_splat_index >= 0 && !multi_assign_middle?(last)
       return last if lhs_splat_index < 0
     else
       if end_token?
-        unexpected_token("site_4") if lhs_splat_index >= 0 && !multi_assign_middle?(last)
+        unexpected_token if lhs_splat_index >= 0 && !multi_assign_middle?(last)
         return last if lhs_splat_index < 0
       else
-        unexpected_token("site_5")
+        unexpected_token
       end
     end
 
@@ -350,14 +350,14 @@ pub class Parser < Lexer
           lhs_splat_index = i
           lhs_splat_location = @token.location
         else
-          unexpected_token("site_6")
+          unexpected_token
         end
         next_token_skip_space
       end
 
       last = parse_op_assign(allow_ops: false)
       if assign_index == -1 && !multi_assign_target?(last) && !multi_assign_middle?(last)
-        unexpected_token("site_7")
+        unexpected_token
       end
 
       exps << last
@@ -369,7 +369,7 @@ pub class Parser < Lexer
     end
 
     if assign_index == -1
-      unexpected_token("site_8")
+      unexpected_token
     end
 
     targets = [] of ASTNode
@@ -499,7 +499,7 @@ pub class Parser < Lexer
         if end_token?
           break
         else
-          unexpected_token("site_9")
+          unexpected_token
         end
       end
     end
@@ -528,7 +528,7 @@ pub class Parser < Lexer
         next_token
       when TokenKind::IDENT
         if !allow_suffix
-          unexpected_token("site_10")
+          unexpected_token
         end
         break
       when TokenKind::OP_EQ
@@ -567,7 +567,7 @@ pub class Parser < Lexer
             else
               # Hosted parser.cr 777: a bare name ending in ? or ! is refused as the target of `=`.
               if atomic.name.ends_with?('?') || atomic.name.ends_with?('!')
-                unexpected_token("site_11")
+                unexpected_token
               end
               iyi_refuse_global_local(atomic)
               atomic = Var.new(atomic.name).at(atomic)
@@ -1463,7 +1463,7 @@ pub class Parser < Lexer
         end
       end
     else
-      unexpected_token("site_12")
+      unexpected_token
     end
   end
 
@@ -2874,7 +2874,7 @@ pub class Parser < Lexer
       next_token_skip_space_or_newline
       return parse_hash_literal(first_key, location)
     else
-      unexpected_token("site_14")
+      unexpected_token
     end
   end
 
@@ -3243,6 +3243,7 @@ pub class Parser < Lexer
     t.macro_origin = tok.macro_origin
     t.macro_expansion = tok.macro_expansion
     t.macro_site_line = tok.macro_site_line
+    t.macro_site_column = tok.macro_site_column
     t.origin_line = tok.origin_line
     t.delimiter_state = tok.delimiter_state
     t.macro_state = tok.macro_state
@@ -5147,6 +5148,18 @@ pub class Parser < Lexer
       end_location = token_end_location
       next_token
       skip_space
+    else
+      # Hosted parser.cr 5322-5333: a parameter written where the parentheses should open.
+      case @token.type
+      when TokenKind::IDENT, TokenKind::INSTANCE_VAR, TokenKind::CLASS_VAR, TokenKind::OP_STAR, TokenKind::OP_STAR_STAR
+        if @token.keyword == Keyword::END
+          unexpected_token("expected \";\" or newline")
+        else
+          unexpected_token("parentheses are mandatory for def parameters")
+        end
+      when TokenKind::OP_AMP
+        unexpected_token("parentheses are mandatory for def parameters")
+      end
     end
 
     return_type : ASTNode? = nil

@@ -16,7 +16,7 @@ module compiler/native/amd64/opcodes
 # selector moves values into and out of those registers around the operation, and the operation names them as
 # physical operands, which the allocator reserves from the move in to the move out.
 #
-# Flags. Mov, MovF, MovToF, MovFromF, MovImm, Lea and its forms, every load and store, Movsx, Movzx, Setcc and Cmov
+# Flags. Mov, MovF, MovToF, MovFromF, MovImm, Lea and its forms (LeaIdx too), every load and store (LoadIdx and StoreIdx too), Movsx, Movzx, Setcc and Cmov
 # leave the flags alone; the encoder never writes a zero as `xor`. So a compare may be separated from the Setcc,
 # Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
 
@@ -195,6 +195,14 @@ pub enum XOp
   # rax <- the address of block `target`: `lea rax, [rip + target]`, before a catch funclet's epilogue, so that
   # the epilogue is the form the unwinder recognises, ending in `ret` (amd64/win64.iyi)
   LeaCont
+  # dst <- [uses[0] + uses[1] * (size / 8) + imm]; size bits, as for Load, which also says how it extends and whether it is fp
+  LoadIdx
+  # [uses[1] + uses[2] * (size / 8) + imm] <- uses[0]; size bits
+  StoreIdx
+  # gpr <- uses[0] + uses[1] * (size / 8) + imm, where size is 8, 16, 32 or 64: the index scaled by 1, 2, 4 or 8
+  LeaIdx
+  # tied: dst <- dst * imm (imm a signed 32-bit value)
+  ImulImm
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -287,6 +295,10 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::CatchRet if v == XOp::CatchRet.value.to_i32
   return XOp::CleanupRet if v == XOp::CleanupRet.value.to_i32
   return XOp::LeaCont if v == XOp::LeaCont.value.to_i32
+  return XOp::LoadIdx if v == XOp::LoadIdx.value.to_i32
+  return XOp::StoreIdx if v == XOp::StoreIdx.value.to_i32
+  return XOp::LeaIdx if v == XOp::LeaIdx.value.to_i32
+  return XOp::ImulImm if v == XOp::ImulImm.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 
@@ -346,7 +358,7 @@ end
 # The instructions that produce a typed floating value in an xmm register, which is never a pointer's bits.
 pub def amd64_typed_fpr_value?(inst : MInst) : Bool
   op = amd64_op(inst.opcode)
-  return true if op == XOp::Load || op == XOp::LoadFrame
+  return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx
   op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F
 end
 

@@ -1318,8 +1318,8 @@ prove_mutation "a cloned call forgets that its allocate names the generic class"
 # the subclasses too) is looked up as its base type. The metaclass's own macros hold neither `mine` (User's macro, on
 # User's metaclass) nor `tag`, so the first mutant stops at `mine`, the call Admin.more makes first.
 prove_mutation "a class method's receiverless macro is looked up in the metaclass's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)' \
-  '    found = lookup_call_macro_in_scope?(call)' -- fixture_mutant_check lowconst_scope_macro \
+  '    instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)' \
+  '    lookup_call_macro_in_scope?(call)' -- fixture_mutant_check lowconst_scope_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for Admin\\.class\$" || status=1
 prove_mutation "a virtual scope's receiverless macro is not looked up in its base type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)' '      nil' -- fixture_mutant_check lowconst_scope_macro \

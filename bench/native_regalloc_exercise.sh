@@ -799,19 +799,54 @@ check_copy_hint() {
     echo "copy hint fixture could not run"
     return 2
   fi
-  "$PY" - "$line" <<'PY'
-import sys
-try:
-    source, dest, count = map(int, sys.argv[1].split())
-except ValueError:
-    print("invalid copy hint fixture output")
-    sys.exit(2)
-if source < 0 or source != dest or count != 4:
-    print("copy preference did not coalesce the source and destination")
-    sys.exit(1)
-print("copy preference: source and destination share a register")
-PY
+  if [ "$line" != 4 ]; then
+    echo "copy preference did not coalesce the links the rounds of coalescing leave: $line instructions remain, 4 expected"
+    return 1
+  fi
+  echo "copy preference: the links left after the rounds of coalescing share their source's register"
 }
+
+check_copy_class() {
+  local ignored=$1 exe="$WORK/copy-class-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_class.iyi")" >"$WORK/copy-class.log" 2>&1; then
+    cat "$WORK/copy-class.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "general float 3" ]; then
+    echo "a move between a general and a floating-point value was coalesced or lost: $line"
+    return 1
+  fi
+  echo "copy class: a general and a floating-point value keep registers of their own files"
+}
+if ! check_copy_class "$DRV" >"$WORK/copy_class.pristine.log" 2>&1; then
+  cat "$WORK/copy_class.pristine.log"
+  fail "copy class fixture"
+else
+  cat "$WORK/copy_class.pristine.log"
+fi
+
+# A copy whose source dies at it and whose destination is redefined while the source's next value lives must not merge,
+# for either instruction set whatever the host: the fixture builds the MIR for both and counts the merges.
+check_copy_redefined() {
+  local ignored=$1 exe="$WORK/copy-redefined-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_redefined.iyi")" >"$WORK/copy-redefined.log" 2>&1; then
+    cat "$WORK/copy-redefined.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "merged aarch64 1 amd64 1" ]; then
+    echo "a copy whose destination is redefined while its source lives was merged, or the other copy was not: $line"
+    return 1
+  fi
+  echo "copy redefined: a destination redefined while its source lives keeps its own register, on aarch64 and amd64"
+}
+if ! check_copy_redefined "$DRV" >"$WORK/copy_redefined.pristine.log" 2>&1; then
+  cat "$WORK/copy_redefined.pristine.log"
+  fail "copy redefined fixture"
+else
+  cat "$WORK/copy_redefined.pristine.log"
+fi
 
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
@@ -1671,14 +1706,12 @@ prove_mutation "reload reuse: retain scratch cache across blocks" \
   '  gprs = first_of(scratch_gprs, fn.spill_count)'
 prove_mutation "floating-point frame: remove one matched d9 save and restore" \
   src/compiler/native/frame.iyi check_fpr_frame \
-  '    acc << m
+  '    acc << save_inst(fn, i) if wrap[i] == 0
     i = i + 1' \
-  '    acc << m unless m.fp && f.callee_saved[i] == 41
+  '    acc << save_inst(fn, i) if wrap[i] == 0 && f.callee_saved[i] != 41
     i = i + 1' \
-  '        acc << m
-        i = i + 1' \
-  '        acc << m unless m.fp && f.callee_saved[i] == 41
-        i = i + 1'
+  '        if wrap[i] == 0 || dominates?(idom, wrap[i], index)' \
+  '        if (wrap[i] == 0 || dominates?(idom, wrap[i], index)) && f.callee_saved[i] != 41'
 prove_mutation "floating-point frame: restore FPRs from the wrong offsets" \
   src/compiler/native/frame.iyi check_fpr_frame \
   '        m.imm = f.saves_offset + 8_i64 * i.to_i64' \
@@ -1690,9 +1723,9 @@ prove_mutation "floating-point frame: omit alignment for an odd save" \
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "asm: do not save the caller's x19 before a callee clobbers it" \
     src/compiler/native/frame.iyi check_asm_callee_saved \
-    '    acc << m
+    '    acc << save_inst(fn, i) if wrap[i] == 0
     i = i + 1' \
-    '    acc << m unless fn.name == "clobbered" && f.callee_saved[i] == 19
+    '    acc << save_inst(fn, i) if wrap[i] == 0 && !(fn.name == "clobbered" && f.callee_saved[i] == 19)
     i = i + 1'
 else
   host_limited "runtime mutation: asm callee-saved registers (macOS arm64)"
@@ -1751,20 +1784,32 @@ prove_mutation "intervals: the row walk numbers a later word's registers wrongly
   '      v = w << 5'
 prove_mutation "floating-point frame: omit callee-saved FPR stores" \
   src/compiler/native/frame.iyi check_fpr_frame \
-  '    acc << m
+  '    acc << save_inst(fn, i) if wrap[i] == 0
     i = i + 1' \
-  '    acc << m unless m.fp
+  '    acc << save_inst(fn, i) if wrap[i] == 0 && !fpr_id?(f.callee_saved[i])
     i = i + 1'
 prove_mutation "floating-point frame: omit the FPR restore on the early return" \
   src/compiler/native/frame.iyi check_fpr_frame \
-  '        acc << m
+  '          acc << m
+        end
         i = i + 1' \
-  '        acc << m unless m.fp && block.name == "negative"
+  '          acc << m unless m.fp && block.name == "negative"
+        end
         i = i + 1'
 prove_mutation "coalescing: ignore virtual-register copy hints" \
   src/compiler/native/regalloc_linear.iyi check_copy_hint \
   '    preferred = @homes[other] if other >= 0 && @homes[other] >= 0' \
   '    preferred = -1 if other >= 0 && @homes[other] >= 0'
+prove_mutation "coalescing: merge a general value with a floating-point one" \
+  src/compiler/native/regalloc_linear.iyi check_copy_class \
+  '      next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too' \
+  '      nil'
+prove_mutation "coalescing: a destination redefined while its source lives is merged with it" \
+  src/compiler/native/regalloc_linear.iyi check_copy_redefined \
+  '        d_k = dst_cand[op.reg]
+        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
+  '        d_k = dst_cand[op.reg]
+        conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -1843,8 +1888,12 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
   prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      live = @live_out[b].dup' \
-    '      live = bit_row(@vcount)'
+    '      live = @live_out[b].dup
+      insts = @fn.blocks[b].insts
+      unwind = unwind_live(b)' \
+    '      live = bit_row(@vcount)
+      insts = @fn.blocks[b].insts
+      unwind = unwind_live(b)'
   prove_mutation "intervals: a value live out of a block ends before the block does" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        extend_row(@live_out[b], @block_last[b])' \
@@ -1878,8 +1927,8 @@ prove_mutation "spill scratch: one register fewer than the largest instruction n
   '  largest - 1 # spill-scratch-count'
 prove_mutation "crossing: a value live into a block with a boundary counts as crossing it" \
   src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
-  '      live = @live_out[b].dup' \
-  '      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }'
+  $'      live = @live_out[b].dup\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
+  $'      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
   '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \

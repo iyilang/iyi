@@ -83,7 +83,7 @@ import compiler/semantic/type_nodes::{type_node_metaclass}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/filtering::{TypeFiltering}
 import compiler/types/types::{TypeQueries}
-import compiler/types/types::{GenericModuleInstanceType}
+import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 
 # A body that is a literal or nothing (`Nop`, an empty def), which the hosted call inlines (`try_inline_call`:
 # `when Nop, NilLiteral, BoolLiteral, CharLiteral, StringLiteral, NumberLiteral, SymbolLiteral`). A folded `sizeof`
@@ -114,7 +114,7 @@ pub def folded_layout_of?(low : Lowerer, exp : ASTNode) : Bool
   type = measured.as(Type)
   # Hosted `module?` is true for module types only (types.cr: NonGenericModuleType, GenericModuleType,
   # GenericModuleInstanceType); the port's ModuleType answers true for classes too.
-  hosted_module = type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(GenericModuleInstanceType)
+  hosted_module = type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(TraitType) || type.is_a?(GenericTraitInstanceType)
   !(exp.is_a?(TypeOf) || hosted_module || (type.abstract? && type.struct?))
 end
 
@@ -610,6 +610,7 @@ end
 # Call#on_new_subclass). A target set that still misses an implementer or a concrete subclass, a driver
 # that skipped that pass, is refused here by name rather than lowered as a call to another owner.
 def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, dispatch : Array(DispatchTarget)?) : Nil
+  return if low.analysed.missed_notice_calls.includes?(node.object_id)
   receiver_type : Type? = nil
   if obj = node.obj
     receiver_type = low.analysed.type_of?(obj.as(ASTNode))
@@ -1231,7 +1232,7 @@ def checked_metaclass_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call
   # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall
   # variables are the call's, so a generic trait's (one with associated types) is not
   # instantiated for it. Nil's metaclass is a plain one too (`puts typeof(nil)`, `Nil.to_s`).
-  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)
+  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(AliasType)
     pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
   end
   if owner.defs[node.name]?.nil?

@@ -19,6 +19,12 @@ module compiler/native/regalloc_linear
 # resumes the function, even one the rest of the block redefines: a phi's copies after an invoke's call.
 # Pointer-carrying FPR intervals must spill even when a callee-saved floating register is available.
 #
+# Caller-saved registers across a call. A value live across a call that finds no callee-saved register is not always
+# spilled: when saving it before each call it crosses and reloading it after costs less than spilling it (the calls are
+# in less deeply nested loops than its uses are), it takes a caller-saved register and the allocator writes the save
+# and the reload (insert_call_saves). Values live across inline asm, pointer-carrying floating-point values and
+# functions with unwind edges are left to the rules above.
+#
 # Spills. A spilled interval has one 8-byte frame slot for the whole function. Each instruction reloads the
 # spilled operands it reads into scratch registers and stores the spilled value it writes from one.
 #
@@ -327,7 +333,9 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
     blocked = fixed[index] # protect-staged-physical
     index = index + 1
     used = 0_u64
+    defined = 0_u64
     dropped = false
+    distinct = distinct_inputs_and_defs?(fn.isa, inst)
     inst.uses.each do |op|
       if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
         blocked = blocked | (1_u64 << op.reg)
@@ -337,6 +345,18 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
       if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
         blocked = blocked | (1_u64 << op.reg)
         cache[op.reg] = -1 # physical-def-invalidates-reload
+      end
+    end
+    # A copy of a value onto itself, or between two spilled values that share one slot, moves nothing.
+    if is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1
+      d = inst.defs[0]
+      s = inst.uses[0]
+      if d.kind == OperandKind::Virtual && s.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == fn.vreg_classes[s.reg]
+        same_home = fn.vreg_home[d.reg] >= 0 && fn.vreg_home[d.reg] == fn.vreg_home[s.reg]
+        same_slot = fn.vreg_home[d.reg] < 0 && fn.vreg_home[s.reg] < 0 && !fn.vreg_rematerializable[d.reg] && !fn.vreg_rematerializable[s.reg] && fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot
+        if d.reg == s.reg || same_home || same_slot
+          next
+        end
       end
     end
     # A fixed register and a spilled GPR can transfer directly. Reserved registers retain the ordinary path:
@@ -383,12 +403,15 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
       else
         fp = fn.vreg_classes[v] == RegClass::Fpr
         pool = fp ? fprs : gprs
-        reg = cached_scratch(pool, cache, blocked, used, v)
+        # An instruction reads its inputs before it writes its outputs, so a spilled output may take a scratch
+        # register that holds a spilled input: an indexed load names two inputs and one output.
+        reg = cached_scratch(pool, cache, blocked, distinct ? used : defined, v) # output-shares-input-scratch
         pool.each do |r|
           cache[r] = -1 if r != reg && cache[r] == v
         end
         cache[reg] = v
         used = used | (1_u64 << reg)
+        defined = defined | (1_u64 << reg)
         stores << slot_access(fn.isa, false, reg, fn.vreg_slot[v], fp)
         inst.defs[k] = Operand.new(OperandKind::Physical, reg)
       end
@@ -734,6 +757,10 @@ class LinearScan
   property crossing : Array(Bool)
   property pointer : Array(Bool)
   property weights : Array(Int64)
+  property block_factor : Array(Int64)
+  property cross_cost : Array(Int64)
+  property asm_cross : Array(Bool)
+  property saver : Array(Bool)
   property res_start : Array(Array(Int32))
   property res_end : Array(Array(Int32))
   property homes : Array(Int32)
@@ -763,6 +790,10 @@ class LinearScan
     @crossing = [] of Bool
     @pointer = [] of Bool
     @weights = [] of Int64
+    @block_factor = [] of Int64
+    @cross_cost = [] of Int64
+    @asm_cross = [] of Bool
+    @saver = [] of Bool
     @res_start = [] of Array(Int32)
     @res_end = [] of Array(Int32)
     # Every register shares one empty list until it gets a reservation (reserve).
@@ -833,6 +864,7 @@ class LinearScan
         factor = factor * 8_i64
         d = d - 1
       end
+      @block_factor << factor
       @fn.blocks[b].insts.each do |inst|
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
@@ -1094,6 +1126,7 @@ class LinearScan
       has = @starts[v] <= @ends[v]
       @has_interval << has
       @crossing << (has && across[v])
+      @saver << false
       @pointer << (pointers[v] || @fn.vreg_pointer[v])
       v = v + 1
     end
@@ -1104,6 +1137,14 @@ class LinearScan
   def measure_crossing : Array(Bool)
     words = (@vcount + 63) >> 6
     across = bit_row(@vcount)
+    @cross_cost = [] of Int64
+    @asm_cross = [] of Bool
+    v = 0
+    while v < @vcount
+      @cross_cost << 0_i64
+      @asm_cross << false
+      v = v + 1
+    end
     b = 0
     while b < @fn.blocks.size
       live = @live_out[b].dup
@@ -1120,6 +1161,23 @@ class LinearScan
           w = 0
           while w < words
             across[w] = across[w] | live[w]
+            if live[w] != 0_u64
+              word = live[w]
+              bit = 0
+              while word != 0_u64
+                if (word & 1_u64) != 0_u64
+                  crossed = w * 64 + bit
+                  if inst.asm.nil?
+                    old_cost = @cross_cost[crossed]
+                    @cross_cost[crossed] = old_cost > spill_weight_limit - @block_factor[b] ? spill_weight_limit : old_cost + @block_factor[b]
+                  else
+                    @asm_cross[crossed] = true
+                  end
+                end
+                word = word.unsafe_shr(1_u64)
+                bit = bit + 1
+              end
+            end
             w = w + 1
           end
         end
@@ -1538,9 +1596,25 @@ class LinearScan
           @active << iv
         else
           @homes[iv] = -1
+          try_caller_save(iv)
         end
       end
     end
+  end
+
+  # A value that crosses calls and found no callee-saved register may take a caller-saved one, saved before each call
+  # it crosses and reloaded after, when that costs under half of what spilling it everywhere does.
+  def try_caller_save(iv : Int32) : Nil
+    return unless @crossing[iv] && @fn.eh.nil? && !@asm_cross[iv] && !@fn.vreg_rematerializable[iv]
+    return if @fn.vreg_classes[iv] == RegClass::Fpr && @pointer[iv]
+    return unless @cross_cost[iv] > 0_i64 && 2_i64 * @cross_cost[iv] < @weights[iv] # caller-save-cost
+    pool = @fn.vreg_classes[iv] == RegClass::Fpr ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool
+    reg = find_free(iv, pool)
+    return if reg < 0
+    @homes[iv] = reg
+    @saver[iv] = true
+    @active << iv
+    nil
   end
 
   # The collector's constraint and the register classes, checked on the final homes.
@@ -1562,12 +1636,67 @@ class LinearScan
     end
   end
 
+  # Writes the saves and reloads of the values that live in caller-saved registers across calls: each is stored to its
+  # slot just before the call and loaded back just after it. The walk is backward from the live-out rows, as
+  # measure_crossing's: what a call crosses is what is live after it, less what it defines itself.
+  def insert_call_saves : Nil
+    savers = [] of Int32
+    v = 0
+    while v < @vcount
+      savers << v if @saver[v] && @homes[v] >= 0
+      v = v + 1
+    end
+    return if savers.empty?
+    b = 0
+    while b < @fn.blocks.size
+      block = @fn.blocks[b]
+      live = @live_out[b].dup
+      insts = block.insts
+      before = Array(Array(MInst)).new(insts.size) { [] of MInst }
+      after = Array(Array(MInst)).new(insts.size) { [] of MInst }
+      any = false
+      i = insts.size - 1
+      while i >= 0
+        inst = insts[i]
+        inst.defs.each do |op|
+          bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
+        end
+        if inst.call
+          savers.each do |s|
+            next unless bit?(live, s)
+            fp = @fn.vreg_classes[s] == RegClass::Fpr
+            before[i] << slot_access(@fn.isa, false, @homes[s], @fn.vreg_slot[s], fp)
+            after[i] << slot_access(@fn.isa, true, @homes[s], @fn.vreg_slot[s], fp)
+            any = true
+          end
+        end
+        inst.uses.each do |op|
+          bit_set(live, op.reg) if op.kind == OperandKind::Virtual
+        end
+        i = i - 1
+      end
+      if any
+        rebuilt = Array(MInst).new(insts.size)
+        k = 0
+        while k < insts.size
+          before[k].each { |m| rebuilt << m }
+          rebuilt << insts[k]
+          after[k].each { |m| rebuilt << m }
+          k = k + 1
+        end
+        block.insts = rebuilt
+      end
+      b = b + 1
+    end
+    nil
+  end
+
   # Publishes the homes, one spill slot per spilled vreg with an interval, and the callee-saved registers used.
   def finish_frame : Nil
     slots = [] of Int32
     v = 0
     while v < @vcount
-      if @homes[v] == -1 && @has_interval[v] && !@fn.vreg_rematerializable[v]
+      if (@homes[v] == -1 && @has_interval[v] && !@fn.vreg_rematerializable[v]) || (@saver[v] && @homes[v] >= 0)
         slots << @fn.frame.add_slot(8_i64, 8)
       else
         slots << -1
@@ -1612,23 +1741,23 @@ def coalesce_set_conflicts(v : Int32, live : Array(UInt64), dst_cand : Array(Int
   nil
 end
 
-# Merge non-interfering GPR copies before the scan. Each register participates in at most one merge. With carry,
+# Merge non-interfering copies, of either register file, before the scan. Each register participates in at most one merge. With carry,
 # the scan that solved the rows comes back with them repaired to the rewritten function, for allocate_linear to adopt
 # instead of solving again. It is nil when nothing was solved or when the rewrite changed a block's fall-through.
-def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearScan?)
+def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearScan? = nil) : Tuple(Int32, LinearScan?)
   n = fn.vreg_count
   cand_dst = [] of Int32
   cand_src = [] of Int32
   first = int_row(n, -1)
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      next unless is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.asm.nil?
+      next unless is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && inst.asm.nil?
       next unless inst.defs.size == 1 && inst.uses.size == 1
       next unless inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
       d = inst.defs[0].reg
       s = inst.uses[0].reg
       next if d == s
-      next unless fn.vreg_classes[d] == RegClass::Gpr && fn.vreg_classes[s] == RegClass::Gpr
+      next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too
       next unless fn.vreg_pointer[d] == fn.vreg_pointer[s]
       next if fn.vreg_rematerializable[d] || fn.vreg_rematerializable[s]
       next unless first[d] < 0 || first[d] == s
@@ -1640,10 +1769,14 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearSc
     end
   end
   kn = cand_dst.size
-  return {0, nil} if kn == 0
-  scan = LinearScan.new(fn)
-  scan.build_successors
-  scan.solve_liveness
+  return {0, solved_before} if kn == 0
+  # A round after another carries the rows the one before repaired to the rewritten function, as the scan does.
+  scan = solved_before
+  if scan.nil?
+    scan = LinearScan.new(fn)
+    scan.build_successors
+    scan.solve_liveness
+  end
   words = (n + 63) >> 6
   conflict = bool_row(kn)
   # A candidate conflicts when its two registers are live together at some point of a block, or when a definition of
@@ -1793,10 +1926,26 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearSc
 end
 
 # Allocates one function by linear scan, then writes the spill code.
+# How many times copy coalescing runs before the scan: a register is in one merge per round, so a chain of copies halves
+# in a round, and what is left of a longer chain is for the scan's copy preference.
+pub def coalesce_rounds : Int32
+  4
+end
+
 pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
-  solved = coalesce_copies_solved(fn, carry_liveness)[1]
+  round = coalesce_copies_solved(fn, carry_liveness)
+  solved = round[1]
+  # A register is in one merge per round, so a chain of copies is merged a link at a time. The rows travel from one
+  # round to the next (carry), so what the scan adopts is what every round's repair left.
+  rounds = 1
+  while round[0] > 0 && rounds < coalesce_rounds
+    round = coalesce_copies_solved(fn, carry_liveness, carry_liveness ? solved : nil)
+    solved = round[1]
+    rounds = rounds + 1
+  end
   scan = LinearScan.new(fn)
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
   scan.run
+  scan.insert_call_saves
   rewrite_spills(fn)
 end

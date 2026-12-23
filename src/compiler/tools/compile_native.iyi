@@ -24,7 +24,6 @@
 # IYI_GC_GROWTH=<percent> in the environment sets the collector's growth for this run of the compiler
 # (compiler/collector_growth); what the tool writes does not depend on it.
 
-@[Unsafe("declares the C library exit to set the process status; the tool handles no raw memory")]
 module compiler/tools/compile_native
 
 import compiler/ir/parser::{parse, IrParseError}
@@ -44,10 +43,6 @@ import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
 import std/file
 
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
-
 module CompileNative
   TARGET       = "aarch64-apple-darwin"
   LINUX_TARGET = "x86_64-unknown-linux-gnu"
@@ -59,7 +54,7 @@ module CompileNative
 
   def self.fail(message : String) : Nil
     STDERR.puts "iyi-compile-native: #{message}"
-    LibC.exit(1)
+    exit(1)
   end
 
   # Parses an IR text and verifies it. Every rule it breaks is printed, naming its function.
@@ -186,7 +181,7 @@ module CompileNative
     fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if !tier_flag.empty? && !input.ends_with?(".iyi")
     if asked_llvm
       STDERR.puts(Backend.no_backend_message(target))
-      LibC.exit(1)
+      exit(1)
     end
     if print_backend
       print "#{Backend.backend_for(target)}\n"

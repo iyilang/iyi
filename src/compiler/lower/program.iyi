@@ -16,15 +16,14 @@ module compiler/lower/program
 # No LLVM and no host tool takes part. Each phase returns a refusal by name rather than raising, except
 # where a lowering or a typer raises it (the pipeline catches a raise in a spawned task and names the phase).
 #
-# With --prelude empty, selected hosted primitives are declared before source units:
-# same-type integer arithmetic (src/primitives.cr:496-546), all numeric comparisons
-# (459-476), and Bool and Char comparisons. This is not the bench's broader stand-in.
-# Cross-width integer arithmetic, float arithmetic, conversions, unsafe_chr, and the
-# Symbol, Pointer, Object and Proc primitives are not declared here. A real prelude
-# owns its declarations instead.
+# With --prelude empty, the hosted empty prelude's primitives (src/primitives.cr, which src/empty.cr requires) are
+# declared before source units: the numbers' conversions, comparisons and arithmetic (every pair of integer
+# widths, integers with floats, floats with every number), `unsafe_chr`, Char, Bool and Symbol, Object, Reference
+# and Class, and Pointer. A real prelude owns its declarations instead. `Slice.literal`, `Proc#call` and
+# `pre_initialize` are not declared here.
 
-import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
-import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, MetaclassType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
+import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Self, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
+import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
 import compiler/types/types::{TypeQueries}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal, TypedInstance, node_class_name}
 import compiler/semantic/match::{YieldFinder}
@@ -92,6 +91,7 @@ pub def declare_unit(prog : SemanticProgram, file : String, node : ASTNode) : Ni
   key = normalize_path(file)
   return if prog.loaded_files.includes?(key)
   prog.loaded_files.add(key)
+  prog.load_order.root(key)
   inner = TopLevelVisitor.new(prog, key)
   saved = prog.current_imports
   saved_defs = prog.current_import_defs
@@ -115,6 +115,7 @@ end
 pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : Array(Def), funs : Array(FunDef), top_level : Array(ASTNode), stand_in : Bool, prog : SemanticProgram, units : Array(ModuleInfo)) : TypedProgram
   # Every unit's tree is registered before any unit is declared: a require that reaches a unit early reads this tree.
   units.each do |mod_info|
+    prog.load_order.name(mod_info.filename, normalize_path(mod_info.filename))
     prog.unit_trees[normalize_path(mod_info.filename)] = mod_info.ast
     required = Hash(String, Array(String)).new
     mod_info.requires.each do |text, files|
@@ -321,26 +322,56 @@ private def collect_link_annotations(types : Hash(String, Type), records : Array
   end
 end
 
-# The selected hosted primitive declarations used without a prelude. Type and operator
+# The hosted empty prelude's primitive declarations used without a prelude (src/primitives.cr). Type and operator
 # lists are built once per program, not once per owner or numeric comparison pair.
 pub def program_stand_in_primitives(prog : SemanticProgram) : Nil
-  int_names = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
-  arithmetic_ops = ["&+", "&-", "&*", "+", "-", "*", "|", "&", "^", "unsafe_shl", "unsafe_shr", "unsafe_div", "unsafe_mod"]
+  int_names = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128"]
+  float_names = ["Float32", "Float64"]
+  numeric_names = int_names + float_names
   comparisons = ["==", "!=", "<", "<=", ">", ">="]
-  int_names.each do |tn|
-    owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
-    arithmetic_ops.each do |op|
-      owner.add_def(builtin_binary_def(op, tn, tn))
-    end
-  end
-  numeric_names = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128", "Float32", "Float64"]
+  checked_ops = ["+", "-", "*"]
+  # primitives.cr:437-441: the name a conversion has and the type it gives.
+  conversions = [{"to_i", "Int32"}, {"to_u", "UInt32"}, {"to_f", "Float64"}, {"to_i8", "Int8"}, {"to_i16", "Int16"}, {"to_i32", "Int32"}, {"to_i64", "Int64"}, {"to_i128", "Int128"}, {"to_u8", "UInt8"}, {"to_u16", "UInt16"}, {"to_u32", "UInt32"}, {"to_u64", "UInt64"}, {"to_u128", "UInt128"}, {"to_f32", "Float32"}, {"to_f64", "Float64"}]
   numeric_names.each do |tn|
     owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
+    conversions.each do |conversion|
+      # `to_i32` raises on overflow; `to_i32!` wraps or saturates. The bang is a name an .iyi file cannot spell.
+      owner.add_def(builtin_def(conversion[0], [] of Arg, "convert", Path.new(conversion[1]), true))
+      owner.add_def(builtin_def(conversion[0] + "!", [] of Arg, "unchecked_convert", Path.new(conversion[1])))
+    end
     numeric_names.each do |other|
       comparisons.each do |op|
         owner.add_def(builtin_binary_def(op, other, "Bool"))
       end
     end
+  end
+  int_names.each do |tn|
+    owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
+    owner.add_def(builtin_def("unsafe_chr", [] of Arg, "unchecked_convert", Path.new("Char")))
+    int_names.each do |other|
+      checked_ops.each do |op|
+        owner.add_def(builtin_binary_def(op, other, tn, true))
+        owner.add_def(builtin_binary_def("&" + op, other, tn))
+      end
+      ["|", "&", "^", "unsafe_shl", "unsafe_shr", "unsafe_div", "unsafe_mod"].each do |op|
+        owner.add_def(builtin_binary_def(op, other, tn))
+      end
+    end
+    float_names.each do |float|
+      checked_ops.each do |op|
+        owner.add_def(builtin_binary_def(op, float, float))
+      end
+    end
+  end
+  float_names.each do |tn|
+    owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
+    numeric_names.each do |other|
+      checked_ops.each do |op|
+        owner.add_def(builtin_binary_def(op, other, tn))
+      end
+      owner.add_def(builtin_binary_def("fdiv", other, tn))
+    end
+    owner.add_def(builtin_binary_def("/", tn, tn))
   end
   bool = prog.lookup_type_node(Path.new("Bool"), prog).as(NonGenericClassType)
   ["==", "!="].each do |op|
@@ -350,11 +381,44 @@ pub def program_stand_in_primitives(prog : SemanticProgram) : Nil
   comparisons.each do |op|
     char.add_def(builtin_binary_def(op, "Char", "Bool"))
   end
+  char.add_def(builtin_def("ord", [] of Arg, "convert", Path.new("Int32")))
+  symbol = prog.lookup_type_node(Path.new("Symbol"), prog).as(NonGenericClassType)
+  ["==", "!="].each do |op|
+    symbol.add_def(builtin_binary_def(op, "Symbol", "Bool"))
+  end
+  symbol.add_def(builtin_def("to_i", [] of Arg, "convert", Path.new("Int32")))
+  symbol.add_def(builtin_def("to_s", [] of Arg, "symbol_to_s", Path.new("String")))
+  # primitives.cr:9-34 and 154-159.
+  object = prog.lookup_type_node(Path.new("Object"), prog).as(ModuleType)
+  object.add_def(builtin_def("class", [] of Arg, "class", nil))
+  object.add_def(builtin_def("crystal_type_id", [] of Arg, "object_crystal_type_id", Path.new("Int32")))
+  reference = prog.lookup_type_node(Path.new("Reference"), prog).as(ModuleType)
+  reference.add_def(builtin_def("object_id", [] of Arg, "object_id", Path.new("UInt64")))
+  klass = prog.lookup_type_node(Path.new("Class"), prog).as(ModuleType)
+  klass.add_def(builtin_def("crystal_instance_type_id", [] of Arg, "class_crystal_instance_type_id", Path.new("Int32")))
+  # primitives.cr:235-379.
+  pointer = prog.types["Pointer"].as(ModuleType)
+  pointer.metaclass.add_def(builtin_def("malloc", [Arg.new("size", nil, Path.new("UInt64"))] of Arg, "pointer_malloc", nil, false, true))
+  pointer.metaclass.add_def(builtin_def("new", [Arg.new("address", nil, Path.new("UInt64"))] of Arg, "pointer_new", nil, false, true))
+  pointer.add_def(builtin_def("value", [] of Arg, "pointer_get", Path.new("T")))
+  pointer.add_def(builtin_def("value=", [Arg.new("value", nil, Path.new("T"))] of Arg, "pointer_set", nil))
+  pointer.add_def(builtin_def("address", [] of Arg, "pointer_address", Path.new("UInt64")))
+  pointer.add_def(builtin_def("realloc", [Arg.new("size", nil, Path.new("UInt64"))] of Arg, "pointer_realloc", Self.new))
+  pointer.add_def(builtin_def("+", [Arg.new("offset", nil, Path.new("Int64"))] of Arg, "pointer_add", Self.new))
+  pointer.add_def(builtin_def("-", [Arg.new("other", nil, Self.new)] of Arg, "pointer_diff", Path.new("Int64")))
+end
+
+# A def whose body is the compiler's own primitive, as the declarations pass makes one of `@[Primitive(:name)]`. A
+# class method has `self` for its receiver; a checked conversion or operation carries `@[Raises]`.
+pub def builtin_def(name : String, args : Array(Arg), primitive : String, result : ASTNode?, raises : Bool = false, class_method : Bool = false) : Def
+  d = Def.new(name, args, Primitive.new(primitive), class_method ? Var.new("self") : nil, nil, result)
+  d.raises = raises
+  d
 end
 
 # The same Primitive body the declarations pass gives a @[Primitive(:binary)] def.
-pub def builtin_binary_def(op : String, operand : String, result : String) : Def
-  Def.new(op, [Arg.new("other", nil, Path.new(operand))] of Arg, Primitive.new("binary"), nil, nil, Path.new(result))
+pub def builtin_binary_def(op : String, operand : String, result : String, raises : Bool = false) : Def
+  builtin_def(op, [Arg.new("other", nil, Path.new(operand))] of Arg, "binary", Path.new(result), raises)
 end
 
 # The slice that owns a refusal, from the words it carries: the table's owner column (PIPELINE.md). A reason no

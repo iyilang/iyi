@@ -18,13 +18,13 @@ module compiler/semantic/type_nodes
 # Not ported here: the `raises` mark a cast leaves on its method, which the port
 # does not track yet.
 
-import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NamedArgument, NilableCast, NumberLiteral, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
+import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/top_level::{bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
-import compiler/types/lookup::{LookupError, TypeLookup}
+import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 
 # The program's type system. The type system owns the generic instance cache,
 # so a `Pointer(Int32)` written in a body is the object the rest of the program
@@ -208,7 +208,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       refuse_untyped_type_arg(visitor, lookup, node, elem_node)
       return nil
     end
-    counted : Int64 | LookupError = 0_i64
+    counted : StaticSize | LookupError = StaticSize.new(0_i64, NumberLiteral.new("0"))
     size_node = node.type_vars[1]
     free_size : Int64? = nil
     if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
@@ -218,7 +218,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       counted = lookup.static_array_size(visitor.current_type, size_node)
     else
       # A free variable the match bound to a number (hosted binds the NumberLiteral): N must not be negative.
-      counted = free_size.as(Int64)
+      counted = StaticSize.new(free_size.as(Int64), NumberLiteral.new(free_size.as(Int64).to_s))
     end
     if counted.is_a?(LookupError)
       visitor.refuse(node, counted.as(LookupError).message)
@@ -229,7 +229,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       visitor.refuse(node, "can't use #{lookup.shown(elem_type)} as generic type argument yet, use a more specific type")
       return nil
     end
-    return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(Int64))
+    return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(StaticSize).value, counted.as(StaticSize).literal)
   end
 
   args = [] of Type
@@ -698,6 +698,47 @@ end
 
 pub def visit_align_of(visitor : TypeNodeHost, node : AlignOf) : Bool
   visit_size_of_node(visitor, node, node.exp, "alignment")
+end
+
+# `offsetof(T, @x)` and `offsetof(Tuple, 1)` (hosted visit(OffsetOf), main_visitor.cr:3316-3365): the type is read as a type
+# argument, the second operand is an instance variable of a class or struct, or an index of a tuple, and the node is an Int32.
+# Hosted folds it to the layout's offset where it types the node, and the lowering folds it here (codegen_offset_of). The
+# second operand is not an expression: it is never visited, so an instance variable there is no read of one.
+pub def visit_offset_of(visitor : TypeNodeHost, node : OffsetOf) : Bool
+  visitor.bracket_type_args(1)
+  node.offsetof_type.accept(visitor)
+  visitor.bracket_type_args(-1)
+  t = visitor.child_type(node.offsetof_type)
+  return false if t.nil?
+  type = t.as(Type)
+  return visitor.refuse(node.offsetof_type, "can't use typeof inside offsetof expression") if node.offsetof_type.is_a?(TypeOf)
+  offset = node.offset
+  if type.is_a?(TupleInstanceType)
+    unless offset.is_a?(NumberLiteral)
+      return visitor.refuse(offset, "can't take offset of a tuple element using an instance variable, use an index")
+    end
+    index = offset.as(NumberLiteral).value.to_i64?
+    return visitor.refuse(offset, "can't take offset element of a tuple at #{offset.as(NumberLiteral).value}") if index.nil?
+    return visitor.refuse(offset, "can't take a negative offset of a tuple") if index.as(Int64) < 0
+    size = type.as(TupleInstanceType).tuple_types.size
+    if index.as(Int64) >= size
+      return visitor.refuse(offset, "can't take offset element at index #{index} from a tuple with #{size} elements")
+    end
+  elsif type.is_a?(NonGenericClassType) || type.is_a?(GenericClassInstanceType)
+    unless offset.is_a?(InstanceVar)
+      return visitor.refuse(offset, "can't take offset element of #{type.full_name} using an index, use an instance variable")
+    end
+    ivars = type.is_a?(NonGenericClassType) ? type.as(NonGenericClassType).all_instance_vars : type.as(GenericClassInstanceType).all_instance_vars
+    unless ivars.has_key?(offset.as(InstanceVar).name)
+      return visitor.refuse(offset, "type #{type.full_name} doesn't have an instance variable called #{offset.as(InstanceVar).name}")
+    end
+  elsif type.is_a?(GenericClassType)
+    return visitor.refuse(node.offsetof_type, "can't take offsetof element of uninstantiated generic type #{type.full_name}")
+  else
+    return visitor.refuse(node.offsetof_type, "type #{type.full_name} can't have instance variables neither is a Tuple")
+  end
+  visitor.set_type(node, visitor.program.int32_type)
+  false
 end
 
 pub def visit_instance_size_of(visitor : TypeNodeHost, node : InstanceSizeOf) : Bool

@@ -10,25 +10,11 @@ import compiler/platform/flags::{PlatformFlags}
 import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
-import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroInstanceVarFact, MacroTypeFacts}
 import std/file::{File}
 import std/text
 import std/file::{File}
 import std/unicode::{Unicode}
-
-# Whether a node holds a string interpolation with a part that is not a literal (a heredoc, or `"a#{"b"}"`, is a
-# StringInterpolation of literals only, which hosted holds as a string). The interpreter evaluates the elements of a
-# tuple, array, hash, named tuple or range it is handed, and evaluating an interpolation folds it (x1 where hosted keeps
-# `x#{1}`), so a collection taken from an annotation, a variable's default or a def's argument default that holds one is
-# refused by name. An interpolation alone is printed as written, never evaluated.
-class InterpolationProbe < Visitor
-  getter found : Bool = false
-
-  def visit(node : StringInterpolation) : Bool
-    node.expressions.each { |part| @found = true unless part.is_a?(StringLiteral) }
-    false
-  end
-end
 
 # Whether a def's body holds a `yield` of its own (a nested def's is its own).
 class DefYieldFinder < Visitor
@@ -50,7 +36,7 @@ pub class MacroMethods
   @@method_error : String? = nil
   # Where the macro site being expanded is written, set only for a site in top-level code (not a def body), whose
   # `{{ }}` hosted expands in source order: a type's defs or annotations written after it are not yet there for
-  # hosted (see declared_after_site?). Nil for every other expansion.
+  # hosted (see site_order). Nil for every other expansion.
   @@site : Location? = nil
 
   def self.site=(value : Location?) : Location?
@@ -89,11 +75,18 @@ pub class MacroMethods
     @@defaulted_public
   end
 
+  # The order the program's files are read in (hosted loads a file where its require or import is written), set by the
+  # program the macros read the types of.
+  @@load_order : LoadOrder? = nil
+
+  def self.load_order=(value : LoadOrder?) : LoadOrder?
+    @@load_order = value
+  end
+
   # Where a declaration at *at* stands against the site: 0 when hosted, which reads a top-level site where it stands,
-  # has read it; 1 when it is written after the site in the site's own file, which hosted has not read; 2 when that
-  # cannot be told (no place; another file, whose load order against the site is the loader's and the port does not
-  # have it here; a node an expansion wrote, which has only its site's line). A prelude file is loaded before every
-  # site.
+  # has read it; 1 when it is written after the site, which hosted has not read; 2 when that cannot be told (no place; a
+  # file no require or import placed; a node an expansion wrote, which has only its site's line). Another file is
+  # placed by the require or import that loaded it (LoadOrder); the prelude is loaded before every site.
   def self.site_order(at : Location?) : Int32
     site = @@site
     return 0 if site.nil? || @@all_declared
@@ -104,19 +97,40 @@ pub class MacroMethods
       return 2 if at.macro_expansion
       return at.column_number > site.column_number ? 1 : 0
     end
+    if order = @@load_order
+      placed = order.compare(at, site)
+      return placed unless placed == 2
+    end
     library_file?(at.filename) ? 0 : 2
   end
 
-  # Whether hosted has not read a declaration at *at* (or the port cannot tell), so a macro that would read it is refused.
-  def self.declared_after_site?(at : Location?) : Bool
-    site_order(at) != 0
+  # Where a def stands against the site (site_order). A def the compiler made with the type (a class's `allocate`, a
+  # primitive with no place) is as old as the type, so it is never after a site.
+  def self.def_order(item : Def) : Int32
+    return 0 if item.location.nil? && item.body.is_a?(Primitive)
+    site_order(item.location)
   end
 
-  # As declared_after_site? for a def. A def the compiler made with the type (a class's `allocate`, a primitive with no
-  # place) is as old as the type, so it is never after a site.
-  def self.def_after_site?(item : Def) : Bool
-    return false if item.location.nil? && item.body.is_a?(Primitive)
-    declared_after_site?(item.location)
+  # The defs of *items* hosted has read at the site, in their places: one written after the site is not there, and where
+  # it took the place of a def of the same signature (Def#previous) that def is, as hosted's table held it. Nil, with the
+  # refusal set, when a def's order against the site is not known.
+  def self.visible_defs(items : Array(Def), what : String) : Array(Def)?
+    seen = [] of Def
+    items.each do |item|
+      held : Def? = item
+      while held
+        case def_order(held.as(Def))
+        when 0
+          break
+        when 2
+          refuse("#{what}: a def's place against this top-level site is not known (it is in a file no require or import placed, or an expansion wrote it), and hosted expands the site before the defs written after it")
+          return nil
+        end
+        held = held.as(Def).previous
+      end
+      seen << held.as(Def) if held
+    end
+    seen
   end
 
   def self.library_file?(filename : String) : Bool
@@ -276,6 +290,24 @@ pub class MacroMethods
       Unicode.downcase(previous) { |part| result << part }
     end
     result.to_s
+  end
+
+  # Hosted `arg.to_number.to_i` (Annotation#[], methods.cr:3203-3205): the literal as the number its kind names, then an
+  # Int32, a float truncated toward zero. Nil where hosted raises its overflow: a float outside Int32 (before it is
+  # truncated, as Crystal checks it) or an integer Int32 cannot hold.
+  def self.macro_index(number : NumberLiteral) : Int32?
+    text = number.value
+    if float_kind?(number.kind)
+      value = text.to_f?
+      return nil if value.nil?
+      found = value.as(Float64)
+      found = found.to_f32.to_f64 if number.kind == NumberKind::F32
+      return nil unless found >= -2147483648.0 && found <= 2147483647.0
+      return found.to_i32
+    end
+    whole = text.to_i64?
+    return nil if whole.nil? || whole.as(Int64) < -2147483648_i64 || whole.as(Int64) > 2147483647_i64
+    whole.as(Int64).to_i32
   end
 
   def self.eval_int(node : ASTNode) : Int64
@@ -526,23 +558,6 @@ pub class MacroMethods
     true
   end
 
-  def self.interpolated?(node : ASTNode) : Bool
-    probe = InterpolationProbe.new
-    node.accept(probe)
-    probe.found
-  end
-
-  # Whether a node handed back to the macro is a collection the interpreter evaluates again, with an interpolation in
-  # it (see InterpolationProbe).
-  def self.folds_interpolation?(node : ASTNode) : Bool
-    return false unless node.is_a?(TupleLiteral) || node.is_a?(NamedTupleLiteral) || node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral)
-    interpolated?(node)
-  end
-
-  def self.refuse_interpolation(what : String) : ASTNode?
-    refuse("#{what} holds a string interpolation, which the port would fold into its text: not ported")
-  end
-
   # Hosted fetch_annotation (methods.cr:3907-3921) over the annotations a def or an instance variable was
   # written with (each resolved to its type's key, Annotation#type_key): the last one of the argument's
   # annotation type, nil when there is none. An argument that is not an annotation type the caller keyed is
@@ -675,12 +690,9 @@ pub class MacroMethods
       if answer_allmethods = facts.all_methods_of
         if found_allmethods = answer_allmethods.call(!@@site.nil?)
           items_allmethods = [] of ASTNode
-          found_allmethods.each do |item|
-            if def_after_site?(item)
-              return refuse("TypeNode#all_methods on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
-            end
-            items_allmethods << item
-          end
+          seen_allmethods = visible_defs(found_allmethods, "TypeNode#all_methods on #{tn.name}")
+          return nil if seen_allmethods.nil?
+          seen_allmethods.each { |item| items_allmethods << item }
           return ArrayLiteral.new(items_allmethods)
         end
       end
@@ -689,12 +701,9 @@ pub class MacroMethods
       return nil unless args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId)
       if answer_has_method = facts.has_method_of
         found_has_method = answer_has_method.call(to_macro_id(args[0]), !@@site.nil?)
-        found_has_method.each do |item|
-          if def_after_site?(item)
-            return refuse("TypeNode#has_method? on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
-          end
-        end
-        return BoolLiteral.new(!found_has_method.empty?)
+        seen_has_method = visible_defs(found_has_method, "TypeNode#has_method? on #{tn.name}")
+        return nil if seen_has_method.nil?
+        return BoolLiteral.new(!seen_has_method.empty?)
       end
     when "class"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
@@ -804,9 +813,6 @@ pub class MacroMethods
       return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
       initial = rec.as(MetaMacroVar).default_value
       return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
-      if (held = initial) && folds_interpolation?(held)
-        return refuse_interpolation("MetaMacroVar#default_value of #{rec.as(MetaMacroVar).name}")
-      end
       return initial.as(ASTNode) unless initial.nil?
       return NilLiteral.new
     end
@@ -872,12 +878,16 @@ pub class MacroMethods
         if (known = tn.facts) && (query = known.annotation_of) && args[0].is_a?(TypeNode)
           if (wanted_type = args[0].as(TypeNode).facts) && wanted_type.type_key != 0_u64
             if carried = query.call(wanted_type.type_key)
+              seen_annotation : Annotation? = nil
               carried.each do |written|
-                if declared_after_site?(written.location)
-                  return refuse("TypeNode#annotation on #{tn.name}: an annotation is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
+                case site_order(written.location)
+                when 0
+                  seen_annotation = written
+                when 2
+                  return refuse("TypeNode#annotation on #{tn.name}: an annotation's place against this top-level site is not known (it is in a file no require or import placed, or an expansion wrote it), and hosted expands the site before the annotations written after it")
                 end
               end
-              return carried.last? || NilLiteral.new
+              return seen_annotation || NilLiteral.new
             end
           end
         end
@@ -925,12 +935,9 @@ pub class MacroMethods
         end
         if (lookup = facts.methods_lookup) && method == "methods" && args.empty?
           methods = [] of ASTNode
-          lookup.call(!@@site.nil?).each do |item|
-            if def_after_site?(item)
-              return refuse("TypeNode#methods on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
-            end
-            methods << item
-          end
+          seen_methods = visible_defs(lookup.call(!@@site.nil?), "TypeNode#methods on #{tn.name}")
+          return nil if seen_methods.nil?
+          seen_methods.each { |item| methods << item }
           return ArrayLiteral.new(methods)
         end
         if facts.constants_known && method == "constants" && args.empty?
@@ -1409,7 +1416,12 @@ pub class MacroMethods
         return ArrayLiteral.new(vals_arr)
       when "[]"
         if args.size == 1
-          k = to_macro_id(args[0])
+          # Hosted NamedTupleLiteral#[] (methods.cr:1511-1520): the key is a symbol, an identifier or a string.
+          key_node = args[0]
+          unless key_node.is_a?(SymbolLiteral) || key_node.is_a?(MacroId) || key_node.is_a?(StringLiteral)
+            return refuse("argument to [] must be a symbol or string, not #{node_class_name(key_node)}:\n\n#{node_stringify(key_node)}")
+          end
+          k = to_macro_id(key_node)
           i = 0
           while i < nt.entries.size
             if nt.entries[i].key == k
@@ -1537,7 +1549,6 @@ pub class MacroMethods
         return MacroId.new(arg_node.name)
       when "default_value"
         if dv = arg_node.default_value
-          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)
           return dv
         else
           return Nop.new
@@ -1582,13 +1593,6 @@ pub class MacroMethods
     # `[]` reading one of them.
     if rec.is_a?(Annotation)
       written = rec.as(Annotation)
-      if method == "args" || method == "named_args"
-        held = written.args.any? { |item| interpolated?(item) }
-        if named_written = written.named_args
-          named_written.each { |item| held = true if interpolated?(item.value) }
-        end
-        return refuse_interpolation("Annotation##{method} on #{written.path}") if held
-      end
       case method
       when "name"
         return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
@@ -1610,14 +1614,14 @@ pub class MacroMethods
         written_arg = args[0]
         if written_arg.is_a?(NumberLiteral)
           number = written_arg.as(NumberLiteral)
-          if float_kind?(number.kind) || number.value.size > 9
-            return refuse("Annotation#[] with the index #{number.value}: only a small integer index is ported (hosted truncates a float and fails on a huge one differently)")
+          taken = macro_index(number)
+          if taken.nil?
+            return refuse("Annotation#[] with the index #{number.value}: Arithmetic overflow")
           end
-          written_index = eval_int(written_arg).to_i32
+          written_index = taken.as(Int32)
           written_index = written.args.size + written_index if written_index < 0
           if written_index >= 0 && written_index < written.args.size
             item = written.args[written_index]
-            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)
             return item
           end
           return NilLiteral.new
@@ -1629,7 +1633,6 @@ pub class MacroMethods
         if written_named = written.named_args
           written_named.each do |arg|
             next unless arg.name == wanted_key
-            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(arg.value)
             return arg.value
           end
         end

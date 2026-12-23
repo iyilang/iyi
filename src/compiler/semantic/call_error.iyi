@@ -337,37 +337,36 @@ pub class CallError
     nil
   end
 
+  # What one def fails with where the call's names are concerned (compute_call_error_reason, call_error.cr:850-880): 0 for
+  # parameters the call leaves out, 1 for names it gives twice, 2 for names the def has no parameter for, with those names;
+  # -1 when the names are no reason.
+  def self.named_reason(d : Def, given : Int32, named : Array(NamedArgumentType)?, written : Array(NamedArgumentType)?, objects : Int32) : Tuple(Int32, Array(String))
+    names = missing_names(d, objects, written)
+    return {0, names} unless names.empty?
+    already = [] of String
+    extra = [] of String
+    (named || [] of NamedArgumentType).each do |entry|
+      found = -1
+      d.args.each_with_index { |arg, index| found = index if found < 0 && arg.external_name == entry.name }
+      if found >= 0
+        already << entry.name if found < given
+      elsif d.double_splat.nil?
+        extra << entry.name
+      end
+    end
+    return {1, already} unless already.empty?
+    return {2, extra} unless extra.empty?
+    {-1, names}
+  end
+
   def self.named_reason_message(defs : Array(Def), given : Int32, named : Array(NamedArgumentType)?, written : Array(NamedArgumentType)?, objects : Int32) : String?
     return nil if defs.empty?
     kind = -1
     lists = [] of Array(String)
     defs.each do |d|
-      this_kind = -1
       # Without named arguments a def of another arity fails on that first (compute_call_error_reason, call_error.cr:843-846).
       return nil if named.nil? && arity_mismatch(d, given)
-      names = missing_names(d, objects, written)
-      if !names.empty?
-        this_kind = 0
-      else
-        already = [] of String
-        extra = [] of String
-        (named || [] of NamedArgumentType).each do |entry|
-          found = -1
-          d.args.each_with_index { |arg, index| found = index if found < 0 && arg.external_name == entry.name }
-          if found >= 0
-            already << entry.name if found < given
-          elsif d.double_splat.nil?
-            extra << entry.name
-          end
-        end
-        if !already.empty?
-          this_kind = 1
-          names = already
-        elsif !extra.empty?
-          this_kind = 2
-          names = extra
-        end
-      end
+      this_kind, names = named_reason(d, given, named, written, objects)
       return nil if this_kind < 0
       kind = this_kind if kind < 0
       return nil if kind != this_kind

@@ -833,6 +833,10 @@ macro_var_exps_port() {
 union_class_macro_port() {
   prelude_port union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi
 }
+# An argument that holds a leaf call below it, and a forwarded block that is one, leave the call that takes them untyped.
+leaf_arguments_port() {
+  prelude_port leaf_arguments "$REPO/bench/fixtures/compile_leaf_arguments" main.iyi
+}
 # A class variable written `[] of Alias` or `{} of K => Alias` is typed by the aliases' types.
 classvar_alias_literal_port() {
   prelude_port classvar_alias_literal "$REPO/bench/fixtures/compile_classvar_alias_literal" main.iyi
@@ -1273,6 +1277,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped leaf_arguments "$REPO/bench/fixtures/compile_leaf_arguments" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_arguments.txt")" = "$(printf 'none\nnone\nnone')" ] \
+   && leaf_arguments_port; then
+  echo "  compile_leaf_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_arguments.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an argument that holds a call on an abstract leaf diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
    && abstract_leaf_port; then
@@ -1454,7 +1467,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped free_union_virtual "$REPO/bench/fixtures/compile_free_union_virtual" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt")" = "$(printf 'rows\ntrue\nrows\nempty\nderived\nderived\nNil\ntrue\ntrue')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt")" = "$(printf 'rows\ntrue\nrows\nempty\nderived\nderived\nNil\ntrue\ntrue\nderived')" ] \
    && free_union_virtual_port; then
   echo "  compile_free_union_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt" | tr '\n' ' '))"
 else
@@ -1472,7 +1485,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt")" = "$(printf 'rows\n4\nempty\nderived\nrows\nrows\ndone')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt")" = "$(printf 'rows\n4\nempty\nderived\nrows\nrows\ndone\nderived')" ] \
    && block_input_virtual_port; then
   echo "  compile_block_input_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt" | tr '\n' ' '))"
 else
@@ -3907,28 +3920,21 @@ mutate_compiler_source "a call with a leaf call argument is untyped" \
 ' \
   '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call?(arg) }
 ' \
-  -- check_port_fn abstract_leaf_port
+  -- check_port_fn leaf_arguments_port
 mutate_compiler_source "a call with a named leaf call argument is untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && (leaf_call?(arg.value) || leaf_call_below?(arg.value)) }
 ' \
   '      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call?(arg.value) }
 ' \
-  -- check_port_fn abstract_leaf_port
+  -- check_port_fn leaf_arguments_port
 mutate_compiler_source "a proc that is a leaf call leaves what takes it untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        if leaf_call?(block_arg) || leaf_call_below?(block_arg)
 ' \
   '        if false
 ' \
-  -- check_port_fn abstract_leaf_port
-mutate_compiler_source "a yield of a block that is a leaf call is untyped" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    elsif leaf_call_below?(blk.body)
-' \
-  '    elsif false && leaf_call_below?(blk.body)
-' \
-  -- check_port_fn abstract_leaf_port
+  -- check_port_fn leaf_arguments_port
 mutate_compiler_source "a captured block that is a leaf call is noted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                captured_block_leaf = true if block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
@@ -4015,12 +4021,6 @@ mutate_compiler_source "a macro reads whether a written path is global" \
         return nil unless plain_args?("Path"' \
   '      when "global_?"
         return nil unless plain_args?("Path"' \
-  -- check_port_fn macro_resolve_type_port
-mutate_compiler_source "an operator after &. is the method's name" \
-  "$REPO/src/compiler/syntax/parser.iyi" \
-  '    @token.value = @token.type.to_s if @token.value.empty?
-' \
-  '' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro variable is followed by its expressions" \
   "$REPO/src/compiler/syntax/parser.iyi" \

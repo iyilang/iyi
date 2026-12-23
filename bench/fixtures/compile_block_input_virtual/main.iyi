@@ -72,3 +72,21 @@ def run(store : Store) : String | Failure
 end
 
 puts run(Store.new)
+
+# A captured block's input written as an alias of a class is that class's virtual type.
+alias Named = Base
+
+class Kept
+  def initialize(@block : Proc(Named, String))
+  end
+
+  def run : String
+    @block.call(Derived.new)
+  end
+end
+
+def keep(&block : Named -> String) : String
+  Kept.new(block).run
+end
+
+puts keep { |item| item.name }

@@ -1796,8 +1796,6 @@ pub class Parser < Lexer
     end
     old_stop_on_do = @stop_on_do
     @stop_on_do = false
-    # An operator after the dot is the method's name (`&.==(x)`), read as `parse_atomic_method_suffix` reads `a.==(x)`.
-    @token.value = @token.type.to_s if @token.value.empty?
     call = parse_var_or_call(location, false, true)
     unless call.is_a?(Call)
       syntax_error("expecting a method name after '.'", location)

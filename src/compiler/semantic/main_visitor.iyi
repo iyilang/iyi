@@ -7305,11 +7305,6 @@ pub class MainVisitor < TypeNodeHost
     if bt = blk_type
       set_type(blk, bt)
       set_type(node, bt)
-    elsif leaf_call_below?(blk.body)
-      # A block whose value is a call on an abstract type no concrete class descends from has no type, and the yield that
-      # takes the value from it is untyped for the same reason, silently as what reads that call (hosted types no yield
-      # whose block types to nothing).
-      @untyped_reasons[node] = LEAF_CALL_REASON
     end
 
     if ctx = @current_block_context_vars

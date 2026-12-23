@@ -1,0 +1,7 @@
+module codec
+
+pub class Codec
+  def self.name : String
+    "codec"
+  end
+end

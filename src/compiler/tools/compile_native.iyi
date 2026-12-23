@@ -41,6 +41,7 @@ import compiler/collector_growth::{set_collector_growth}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/loader::{Loader}
+import compiler/semantic/top_level::{PortWarnings}
 import compiler/backend/backend::{Backend}
 import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
@@ -248,6 +249,9 @@ module CompileNative
           exit(1)
         end
         fail(refusal.as(String))
+      end
+      if report = PortWarnings.report
+        STDERR.puts report
       end
       print "BUILT #{output}\n" unless probe || emit_ir
       return nil

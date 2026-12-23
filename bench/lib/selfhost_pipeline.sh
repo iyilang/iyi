@@ -56,7 +56,7 @@ fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 . "$REPO/bench/floor_base.sh" || exit 1
-IYI="$REPO/bin/iyi"
+IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
 . "$REPO/bench/lib/mutation.sh"
 # The six parts' deal of the proofs (bench/lib/mutation.sh MUTATION_DEAL): the checksums modulo 50, which part holds each.
 # By checksum modulo 5 alone, as five parts, the parts took in run 50611946162 3,489 to 6,799 s on Linux (part 4 the
@@ -165,6 +165,31 @@ build_tool() {
     cat "$2.build.log" >&2
     return 2
   fi
+}
+
+# site_build OUT: the tool, for a check of a macro's place. A `{{ }}` in a top-level expression is expanded where the
+# declarations pass reads it, before anything after it is declared. Sites the body typer expands (LATE_SITES=1, for the proofs
+# of the rules that hide what stands after a site) are expanded with the whole program declared, and only there the rules show.
+site_build() {
+  if [ "${LATE_SITES:-0}" = 1 ]; then
+    mutation_with_line "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '    @program.nested_site_expansions[node.object_id]?' '    nil' \
+      build_tool "$TOOL_SRC" "$1"
+  else
+    build_tool "$TOOL_SRC" "$1"
+  fi
+}
+
+# cast_members_check <check...>: runs a check with the lowering's rule that takes any value but a tuple under a union member
+# it implements switched back to references alone. That rule also takes what the rules proved with this check take.
+cast_members_check() {
+  mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+    '  if !member && TypeQueries.reference_like?(value_type)' \
+    mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+    '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+    "$@"
 }
 
 # A shell status alone cannot distinguish exit 145 from signal 17 or a
@@ -1465,7 +1490,7 @@ port_builds_fixture() {
   return 2
 }
 builds_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/builds_tool" || return 2
+  site_build "$WORK/builds_tool" || return 2
   port_builds_fixture "$WORK/builds_tool$EXE" "$@"
 }
 # A class variable's initializer that assigns it to itself builds on both (pipeline_self_assign_type_body reads the
@@ -1772,9 +1797,9 @@ closure_run_check() {
 # fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
 # refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
 closure_run_refusal_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  site_build "$WORK/closure_run_tool" || return 2
   local rc=0
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
      ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
     echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
@@ -2038,7 +2063,7 @@ prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/sem
 # builds FIXTURE and runs it as hosted's (checked above), so a mutant the typed pipeline refuses to build as not ported
 # (a type the mutant gives that the lowering has no path for) is a divergence too, not an invalid proof.
 closure_run_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  site_build "$WORK/closure_run_tool" || return 2
   local rc=0
   closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
@@ -2472,9 +2497,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
     'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
+  LATE_SITES=1
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
+  LATE_SITES=0
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    class_chain(owner).reverse_each do |step|' '    class_chain(owner).each do |step|' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
@@ -2537,12 +2564,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_macro_sameline_before does not run as hosted's"
     status=1
   fi
+  LATE_SITES=1
   prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return false' -- \
     closure_run_mutation_check pipeline_macro_methods_sameline || status=1
   prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return true' -- \
     closure_run_mutation_check pipeline_macro_sameline_before || status=1
+  LATE_SITES=0
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     rm -f "$REPO/bench/fixtures/$sl.iyi"
   done
@@ -2620,7 +2649,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a condition that ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
     '  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)' '  nil' -- \
-    closure_run_verifier_mutation_check pipeline_noreturn_operands panic || status=1
+    closure_run_bug_mutation_check pipeline_noreturn_operands panic || status=1
   # The loop, tuple and interpolation forms of the same rule (T20Batch): each fixture is built and run as hosted's, and the
   # statements that no other path covers are proved one by one.
   for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp; do
@@ -2684,6 +2713,14 @@ prove_mutation "a hash literal entry that is a call with a NoReturn argument is 
   '    refuse_noreturn_entry(node, "a hash literal entry")' '    nil' -- \
   refuses_with_mutation_check pipeline_noreturn_literal_hash "$NORETURN_LITERAL_REFUSAL" || status=1
 
+# An interpolation is String whatever its parts, so an element that is one is no such call (pipeline_noreturn_interp, above).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prove_mutation "an interpolation with a part that never returns is a literal's untyped element" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?' '        nil' -- \
+    closure_run_refusal_check pipeline_noreturn_interp panic || status=1
+fi
+
 # A range's `to_a` is the array its `map` walks (T19PrvMacro; hosted macros/methods.cr:1667-1670): pipeline_macro_range_to_a, the
 # loop of defs iyi-web's router writes per method and mask. The port refused it by name.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -2715,9 +2752,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
-  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/macros/methods.iyi" \
-    '        combined = method == "&" ? (left & right) : (method == "|" ? (left | right) : (left ^ right))' \
-    '        combined = method == "&" ? (left | right) : (method == "|" ? (left | right) : (left ^ right))' -- \
+  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+    '      wrap(left.bits & right.bits, kind)' \
+    '      wrap(left.bits | right.bits, kind)' -- \
     closure_run_mutation_check pipeline_macro_int_bitops || status=1
   prove_mutation "a primitive has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    return true if type.is_a?(NonGenericClassType)' \
@@ -2726,7 +2763,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
     '    elsif false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
-    closure_run_mutation_check pipeline_macro_primitive_ivars || status=1
+    closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
 else
   host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
 fi
@@ -2746,9 +2783,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return order.as(Int32) unless order.nil?' \
     '    return 0 unless order.nil?' -- \
     closure_run_mutation_check pipeline_macro_array_sort || status=1
-  prove_mutation "a negated number keeps its sign" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return NumberLiteral.new((0_i64 - value).to_s, num.kind)' \
-    '        return NumberLiteral.new(value.to_s, num.kind)' -- \
+  prove_mutation "a negated number keeps its sign" "$REPO/src/compiler/macros/numbers.iyi" \
+    '      return literal(MathInterpreter.classify(number.kind, MathInterpreter.negate(MathInterpreter.exact_of(value_of(number)))))' \
+    '      return literal(MathInterpreter.classify(number.kind, MathInterpreter.exact_of(value_of(number))))' -- \
     closure_run_mutation_check pipeline_macro_array_sort || status=1
 else
   host_limited "selfhost_pipeline: the array sort run checks need a host that runs the programs they build"
@@ -2839,6 +2876,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  LATE_SITES=1
   prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
     '          seen_methods = visible_defs(lookup.call(!@@site.nil?), "TypeNode#methods on #{tn.name}")' \
     '          seen_methods = lookup.call(!@@site.nil?)' -- \
@@ -2856,6 +2894,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "no file is placed by its require" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      @program.load_order.loaded(file, here.as(String), at, nth)' '      nil' -- \
     closure_run_refusal_check pipeline_macro_std_later || status=1
+  LATE_SITES=0
 else
   host_limited "selfhost_pipeline: the site order run checks need a host that runs the programs they build"
 fi
@@ -2875,9 +2914,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)\n      end\n    end\n    run_module_hooks(node.name, type, "included", node)' \
     $'      end\n    end\n    run_module_hooks(node.name, type, "included", node)' -- \
     closure_run_mutation_check pipeline_macro_includers_generic || status=1
+  LATE_SITES=1
   prove_mutation "an include written after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        case MacroMethods.site_order(written.location)' '        case 0' -- \
     closure_run_mutation_check pipeline_macro_includers_order || status=1
+  LATE_SITES=0
 else
   host_limited "selfhost_pipeline: the generic includers run checks need a host that runs the programs they build"
 fi
@@ -3053,6 +3094,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  LATE_SITES=1
   prove_mutation "TypeNode#abstract? answers false" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    facts.abstract = type.abstract?' \
     '    facts.abstract = false' -- \
@@ -3189,6 +3231,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    owner.macro_methods(false).each { |method| methods << method }' \
     '    owner.defs.each_value { |overloads| overloads.each { |method| methods << method } }' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
+  LATE_SITES=0
   prove_mutation "a class variable assignment in an if is read as the body's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)' \
     '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier) || node.is_a?(If)' -- \
@@ -5022,10 +5065,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/top_level.iyi" \
     '    found = @program.remove_alias(found) if found.is_a?(AliasType)' '    nil' -- \
     builds_mutation_check pipeline_std_tail "Experimental is not an annotation" || status=1
+  LATE_SITES=1
   prove_mutation "a top-level macro expansion is read in its site's file" \
     "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '    parse_file = at.filename if parse_file.empty? || at.pragma_file' '    parse_file = "" if parse_file.empty? || at.pragma_file' -- \
     builds_mutation_check pipeline_macro_site_file "undefined constant Signal::TERM" || status=1
+  LATE_SITES=0
 else
   host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
 fi
@@ -6518,7 +6563,7 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
     '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \
     '  false' \
-    -- decl_mutation pipeline_metaclass_virtual_union 147 || status=1
+    -- cast_members_check decl_mutation pipeline_metaclass_virtual_union 147 || status=1
   # A restriction naming an alias of a generic instance (`alias NI = Named(Int32)`) compares as that instance, more
   # specific than the bare generic (restrictions.cr, Path against Path through lookup_path); taking it as the bare
   # generic, as the alias reads before the type system is installed, lets the later def replace the earlier.
@@ -6609,8 +6654,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_recursive_alias || status=1
   prove_mutation "two different recursive aliases are unrelated restrictions" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    return true if a.kind == cycle && b.kind == cycle\n' '' -- \
-    closure_run_refusal_check pipeline_alias_recursive_overload || status=1
+    '      return false unless pair = cycle_expanded(a, b)' '      return true unless pair = cycle_expanded(a, b)' -- \
+    closure_run_mutation_check pipeline_alias_recursive_overload || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_recursive_alias and pipeline_alias_recursive_overload need a host that runs the programs they build"
 fi
@@ -7484,10 +7529,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # reading a field at the type id word, the port refuses or prints what hosted does not.
   prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
     '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' \
-    -- prelude_mutation pipeline_virtual_struct_union || status=1
+    -- cast_members_check prelude_mutation pipeline_virtual_struct_union || status=1
   prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
     '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' \
-    -- prelude_mutation pipeline_virtual_struct_union || status=1
+    -- cast_members_check prelude_mutation pipeline_virtual_struct_union || status=1
   prove_mutation "a virtual struct's method takes its self by value" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)' '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)' \
     -- prelude_mutation pipeline_virtual_struct_union || status=1

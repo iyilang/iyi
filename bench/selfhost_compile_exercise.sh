@@ -2658,7 +2658,7 @@ mutate_compiler_source "a generic class looks its new up in its ancestors" \
 # fixture refuse; a mutant that refuses again is caught by the refusal.
 mutate_compiler_source "a constant that is a path to a type is refused as a possible compile-time value" \
   "$REPO/src/compiler/lower/const.iyi" \
-  '  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path))' \
+  '  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)' \
   '  if value.is_a?(Path)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
 

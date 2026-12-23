@@ -298,7 +298,7 @@ echo '== 2. individual pass fixtures, determinism and idempotence'
 for name in unreachable_block merge_chain forward_empty condbr_same_targets forwarded_arms; do fixture_check cfg-simplify "$name" changed; done
 fixture_check cfg-simplify forward_blocked_by_phi_conflict keep
 fixture_check cfg-simplify forwarded_arms_phi_keep keep
-for name in thread_or thread_and thread_const thread_inverted; do fixture_check cfg-simplify "$name" changed; done
+for name in thread_or thread_and thread_const thread_inverted thread_or_chain; do fixture_check cfg-simplify "$name" changed; done
 for name in thread_shared_succ thread_two_phis thread_side_effect thread_phi_used_elsewhere thread_into_bool_phi thread_switch_edges thread_back_edge; do fixture_check cfg-simplify "$name" keep; done
 # Review fixtures for the threading rules no fixture pinned: the branch's and the value's inversions, the successor's
 # phi taking the test's own incoming, a predecessor with a second predecessor, a wrapper used outside the test, and
@@ -1435,6 +1435,16 @@ prove_mutation 'R3M13: a loop header is a test (licm after cfg-simplify)' src/co
   '    nil # mutation R3-header: a loop header is no test' \
   -- mutation_check R3M13 cfg-simplify,licm thread_loop_header_licm cfg-simplify || fail 'R3M13 was not caught'
 mutation_result R3M13
+prove_mutation 'R3M14: a value the branch before the edge decided is written as its opposite' src/compiler/ir/opt/cfg_simplify.iyi \
+  'new_inst(Op::ConstInt, phi.type, [] of Value, bit.to_i64) # known-incoming-constant' \
+  'new_inst(Op::ConstInt, phi.type, [] of Value, (1 - bit).to_i64) # known-incoming-constant' \
+  -- mutation_check R3M14 cfg-simplify thread_or_chain || fail 'R3M14 was not caught'
+mutation_result R3M14
+prove_mutation 'R3M15: a test handed on to the next test is never a constant' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    named = name_known_values' \
+  '    named = false' \
+  -- mutation_check R3M15 cfg-simplify thread_or_chain || fail 'R3M15 was not caught'
+mutation_result R3M15
 prove_mutation 'M12: stores invalidate earlier loads' src/compiler/ir/opt/cse.iyi \
   '        advance_versions(inst, versions) # mutation CSE-store: invalidate loads at each store' \
   '        nil # mutation CSE-store: invalidate loads at each store' \

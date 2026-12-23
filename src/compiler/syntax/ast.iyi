@@ -5341,7 +5341,13 @@ pub class Metaclass < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @name.to_s(sb)
+    name = @name
+    # Hosted visit(Metaclass): `Int32?.class` is a union without parentheses, and written bare it reads back as
+    # `Int32 | Nil.class`.
+    needs_parens = name.is_a?(Union) && !name.as(Union).parens?
+    sb << "(" if needs_parens
+    name.to_s(sb)
+    sb << ")" if needs_parens
     sb << ".class"
   end
 end
@@ -5560,8 +5566,25 @@ end
 
 pub class Union < ASTNode
   property types : Array(ASTNode)
+  # Written in parentheses: `(A | B)`, `(T, U -> V)`. Hosted keeps the parentheses a type was written in on the
+  # union (Union.parens), and prints them back.
+  property parens : Bool
 
-  def initialize(@types : Array(ASTNode) = [] of ASTNode)
+  def initialize(@types : Array(ASTNode) = [] of ASTNode, @parens : Bool = false)
+  end
+
+  def parens? : Bool
+    @parens
+  end
+
+  # Hosted Union.parens: a union written without parentheses takes them, any other node is wrapped in a union that has them.
+  def self.parens(type : ASTNode) : Union
+    if type.is_a?(Union) && !type.as(Union).parens?
+      union = type.as(Union)
+      union.parens = true
+      return union
+    end
+    Union.new([type] of ASTNode, true)
   end
 
   def singleton? : Bool
@@ -5569,7 +5592,7 @@ pub class Union < ASTNode
   end
 
   def clone_without_location : self
-    Union.new(clone_nodes(@types))
+    Union.new(clone_nodes(@types), @parens)
   end
 
   def accept_children(visitor) : Nil
@@ -5577,7 +5600,7 @@ pub class Union < ASTNode
   end
 
   def ==(other : self) : Bool
-    (@types == other.types)
+    (@types == other.types) && (@parens == other.parens?)
   end
 
   def ==(other : ASTNode) : Bool
@@ -5591,20 +5614,23 @@ pub class Union < ASTNode
   def hash : Int32
     h = 17
     h = 31 &* h &+ hash_val(@types)
+    h = 31 &* h &+ hash_val(@parens)
     h
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    sb << "(" if @parens
     if @types.size == 1
       print_dropping_proc_parens(@types[0], sb)
-      return
+    else
+      i = 0
+      while i < @types.size
+        sb << " | " if i > 0
+        @types[i].to_s(sb)
+        i = i + 1
+      end
     end
-    i = 0
-    while i < @types.size
-      sb << " | " if i > 0
-      @types[i].to_s(sb)
-      i = i + 1
-    end
+    sb << ")" if @parens
   end
 end
 

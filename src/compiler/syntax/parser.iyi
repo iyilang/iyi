@@ -3636,7 +3636,7 @@ pub class Parser < Lexer
         elsif type.is_a?(Splat)
           syntax_error("invalid type splat", type.location)
         else
-          type = Union.new([type] of ASTNode).at(location).at_end(end_location)
+          type = Union.parens(type).at(location).at_end(end_location)
         end
       else
         input_types = [type] of ASTNode
@@ -3650,7 +3650,7 @@ pub class Parser < Lexer
           check(TokenKind::OP_RPAREN)
           next_token_skip_space
           unless @token.type == TokenKind::OP_MINUS_GT
-            type = Union.new([type] of ASTNode).at(type)
+            type = Union.parens(type).at(type)
           end
         else
           check(TokenKind::OP_RPAREN)

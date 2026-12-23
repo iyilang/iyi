@@ -510,6 +510,26 @@ echo '== 2b1. checked conditional arithmetic'
 fixture_check ifconv checked changed
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
+if ./bin/iyi build -o "$(native_path "$WORK/ifconv-compiler$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/ifconv-build.log" 2>&1 &&
+   "$WORK/ifconv-compiler$EXE" "$(native_path "$FIXTURES/ifconv/overflow.iyi")" --release -o "$(native_path "$WORK/ifconv-overflow$EXE")" >>"$WORK/ifconv-build.log" 2>&1; then
+  if ! "$WORK/ifconv-overflow$EXE" >"$WORK/ifconv-output" 2>"$WORK/ifconv-error" ||
+     [ "$(tr -d '\r' <"$WORK/ifconv-output")" != "$(printf '9223372036854775807\n-9223372036854775808')" ]; then
+    fail 'ifconv: untaken overflow changed the result'
+  fi
+  "$WORK/ifconv-overflow$EXE" taken >"$WORK/ifconv-output" 2>&1
+  rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'iyi: panic: arithmetic overflow' "$WORK/ifconv-output"; then
+    fail 'ifconv: taken increment did not report overflow'
+  fi
+  "$WORK/ifconv-overflow$EXE" taken decrement >"$WORK/ifconv-output" 2>&1
+  rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'iyi: panic: arithmetic overflow' "$WORK/ifconv-output"; then
+    fail 'ifconv: taken decrement did not report overflow'
+  fi
+else
+  cat "$WORK/ifconv-build.log" >&2
+  fail 'ifconv overflow fixture did not build'
+fi
 
 echo '== 2c. loop-invariant code motion'
 for file in "$FIXTURES/licm/"*.ir; do

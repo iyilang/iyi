@@ -2,7 +2,7 @@
 source_filename = "thread_or_chain"
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-define internal i32 @thread_or_chain(i8 %c) {
+define internal i1 @thread_or_chain(i8 %c) {
 entry:
   %a = icmp eq i8 %c, 42
   br i1 %a, label %a_true, label %a_false
@@ -17,14 +17,13 @@ ab_false:
   %d = icmp eq i8 %c, 45
   br i1 %d, label %abd_true, label %abd_false
 abd_true:
-  br label %yes
+  br label %join_c
 abd_false:
   %e = icmp eq i8 %c, 46
-  br i1 %e, label %yes, label %no
-yes:
-  ret i32 1
-no:
-  ret i32 0
+  br label %join_c
+join_c:
+  %all = phi i1 [ true, label %abd_true ], [ %e, label %abd_false ]
+  ret i1 %all
 }
 
 define internal i32 @thread_and_chain(i32 %c) {

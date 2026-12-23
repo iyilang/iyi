@@ -3,9 +3,10 @@ module compiler/semantic/spawn_placement
 import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
-import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type}
+import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/closures::{ClosureBinding, ClosureFacts, ClosureFrame}
+import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/share::{ShareFacts, ShareProof}
 import compiler/semantic/share_boundary::{ShareBoundary, parallel_boundary, shared_block_boundary, spawn_boundary, thread_boundary, unit_boundary}
 import compiler/semantic/share_reach::{ShareReach}
@@ -429,6 +430,25 @@ pub class SpawnAnalysis
   end
 end
 
+# The variables of the enclosing code a proc literal's body reads, each time it does (hosted ClosuredVarsCollector).
+class ClosuredNames < Visitor
+  getter found : Array(String) = [] of String
+
+  def initialize(@frame : ClosureFrame)
+  end
+
+  def visit(node : Var) : Bool
+    name = node.name
+    @found << name if name != "self" && @frame.local?(name).nil? && !@frame.resolve?(name).nil?
+    false
+  end
+
+  def visit(node : InstanceVar) : Bool
+    @found << node.name
+    false
+  end
+end
+
 # Collect sites from typed bodies, not just the bodies reachable from the
 # entry point. The reach walk below decides which verdicts affect lowering.
 class SpawnSiteCollector < Visitor
@@ -470,6 +490,7 @@ class SpawnSiteCollector < Visitor
   end
 
   def visit(node : Call) : Bool
+    check_closures_to_c(node)
     @inner_refusals << nil
     unless @analysis.verdicts.has_key?(node)
       if spawn_call?(@visitor, node)
@@ -912,6 +933,45 @@ class SpawnSiteCollector < Visitor
       alone = "use `#{name.rchop("_parallel")}`, which stays on one thread"
     end
     shared_block_boundary(called, alone)
+  end
+
+  # Hosted check_args_are_not_closure (cleanup_transformer.cr 2306-2360): C takes a function's address alone, so a proc
+  # that needs a context is no argument of a lib fun and no value of a C struct's field.
+  private def check_closures_to_c(call : Call) : Nil
+    message = "can't send closure to C function"
+    unless @visitor.lib_call_target?(call)
+      return nil unless call.name.ends_with?('=') && (receiver = call.obj)
+      holder = @visitor.type_of?(receiver)
+      return nil unless holder.is_a?(NonGenericClassType) && holder.as(NonGenericClassType).extern
+      message = "can't set closure as C #{holder.type_desc} member"
+    end
+    call.args.each { |arg| check_closure(arg, message) }
+    nil
+  end
+
+  private def check_closure(arg : ASTNode, message : String) : Nil
+    if arg.is_a?(Expressions)
+      arg.as(Expressions).expressions.each { |exp| check_closure(exp, message) }
+    elsif arg.is_a?(Call)
+      # A call that answers its captured block as it is.
+      block = arg.as(Call).block
+      return nil if block.nil?
+      literal = block.fun_literal
+      return nil if literal.nil?
+      target = @visitor.target_def?(arg.as(Call))
+      return nil if target.nil? || (captured = target.block_arg).nil?
+      body = target.body
+      body = body.as(Expressions).expressions[0] if body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1
+      check_closure(literal, message) if body.is_a?(Var) && body.as(Var).name == captured.name
+    elsif arg.is_a?(ProcLiteral)
+      frame = closure_facts.frame?(arg.as(ProcLiteral).def)
+      return nil if frame.nil? || !frame.closure
+      names = ClosuredNames.new(frame)
+      arg.as(ProcLiteral).def.body.accept(names)
+      shown = names.found.empty? ? "self" : names.found.join(", ")
+      raise_at(arg, "#{message} (closured vars: #{shown})")
+    end
+    nil
   end
 
   # Hosted check_share_boundary (cleanup_transformer.cr:873) for a call that is no spawn: what its block, and the

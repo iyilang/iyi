@@ -2217,7 +2217,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     block_entry_run_mutation_check pipeline_closure_widen_unbound || status=1
   # A closured variable's reads are recorded with their types (capture): the hints a later typing takes come from them.
   prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
-    '      if binding = capture(node.name, false, read_type)' '      if binding = capture(node.name, false)' -- \
+    '      if binding = capture(node.name, false, own ? nil : read_type)' '      if binding = capture(node.name, false)' -- \
     closure_run_mutation_check pipeline_closure_reassigned || status=1
   # A yielded block that reads a variable it widens later, and one that assigns it from a variable it widens later: hosted
   # binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)), so the port types the block
@@ -3828,7 +3828,7 @@ PY
     "$REPO/src/compiler/semantic/main_visitor.iyi" '      set_type(node, meta.devirtualize)' '      set_type(node, meta)' -- \
     builds_mutation_check pipeline_type_names "called type_id for TnA+.class" || status=1
   prove_mutation "a named tuple key is printed unquoted" \
-    "$REPO/src/compiler/types/types.iyi" '  needs_quotes_for_named_argument?(name) ? name.inspect : name' '  name' -- \
+    "$REPO/src/compiler/foundation/named_key.iyi" '  needs_quotes_for_named_argument?(name) ? name.inspect : name' '  name' -- \
     closure_run_mutation_check pipeline_type_names || status=1
 else
   host_limited "selfhost_pipeline: pipeline_type_names's run check needs a host that runs the program it builds"
@@ -4295,30 +4295,57 @@ bare_variable_refusals() {
   return $rc
 }
 prove_mutation "an instance variable assigned only a call no guess reads is declared by the assignment" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
-      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
-      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
+  '      add_ivar_guess(name, type, target.location)
+    else
+      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+' \
+  '      add_ivar_guess(name, type, target.location)
+    else
+      add_ivar_guess(name, @program.nil_type, target.location)
+' -- \
   bare_variable_refusals || status=1
 prove_mutation "a name that is no argument of the scanned def is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' '      return true if @args_plain.includes?(name)' -- \
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return nil
+' \
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return @args.has_key?(name) ? nil : @program.nil_type
+' -- \
   bare_variable_refusals || status=1
 prove_mutation "an array literal of unguessed elements is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }' '    false' -- \
+  '    element = guess_elements(literal.elements)
+    element ? instance_of(@program.types["Array"], [element] of Type) : nil
+' \
+  '    element = guess_elements(literal.elements)
+    element ? instance_of(@program.types["Array"], [element] of Type) : @program.nil_type
+' -- \
   bare_variable_refusals || status=1
 prove_mutation "a new without receiver in a class method of the bare generic is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '          return current.is_a?(GenericClassType)' '          return false' -- \
+  '        made = current if current.is_a?(NonGenericClassType) || current.is_a?(GenericClassInstanceType)' \
+  '        made = current' -- \
   bare_variable_refusals || status=1
 prove_mutation "a new on the bare generic's name is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '        return news.none? { |d| !d.return_type.nil? }' '        return false' -- \
+  '    return nil if found.is_a?(GenericClassType) || found.is_a?(GenericModuleType)
+' \
+  '    nil
+' -- \
   bare_variable_refusals || status=1
 prove_mutation "an unbound declared return of a class method of the bare generic is a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
+  '      return nil if guessed && !obj.is_a?(Generic) && TypeQueries.unbound?(guessed)
+' \
+  '      nil
+' -- \
   bare_variable_refusals || status=1
 # Programs hosted builds that the port refused, each run against hosted's:
 # - the words of a `%w`, a `%W` and a `%i` literal,
-# - a `/` that divides where the port read a regex literal.
+# - a `/` that divides where the port read a regex literal,
+# - instance variables guessed from a hash, a range, a constant, a branch or a class method's body.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for stem in pipeline_percent_words pipeline_regex_slash; do
+  for stem in pipeline_percent_words pipeline_regex_slash pipeline_ivar_guess; do
     if closure_run_check "$WORK/tool$EXE" "$stem"; then
       echo "  $stem runs as hosted's"
     else
@@ -4339,6 +4366,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
         next_token
 
         args = call_args' -- closure_run_refusal_check pipeline_regex_slash || status=1
+  prove_mutation "a hash literal gives an instance variable no type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+    '      return guess_hash(node.as(HashLiteral))' '      return nil' -- closure_run_refusal_check pipeline_ivar_guess || status=1
+  prove_mutation "one value for several instance variables gives them no type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+    '      types = guessed.tuple_types if guessed.is_a?(TupleInstanceType)' '      nil' -- closure_run_refusal_check pipeline_ivar_guess || status=1
+  prove_mutation "a constant gives an instance variable no type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+    '      type = guess_type(const.value)' '      type = nil.as(Type?)' -- closure_run_refusal_check pipeline_ivar_guess || status=1
+  prove_mutation "a branch's nil is left out of an instance variable's type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+    '        merged = merge_guesses(merged, guess_type(otherwise))' '        nil' -- closure_run_refusal_check pipeline_ivar_guess || status=1
   prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
     '        pieces << StringLiteral.new(@token.value)
       when' '        elements << StringLiteral.new(@token.value)
@@ -4394,12 +4429,22 @@ ivar_first_refusals() {
   mutation_with_line "$file" "$rule" "    nil" ivar_guess_refusals "$@"
 }
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
-  '      return true if !@args.has_key?(name)' -- \
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return nil
+' \
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return @args.has_key?(name) ? @program.nil_type : nil
+' -- \
   ivar_guess_refusals "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "a call on an expression that takes a block is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \
-  '      nil' -- \
+  '    return nil if node.block || node.block_arg
+' \
+  '    nil
+' -- \
   ivar_guess_refusals "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "an instance variable written only in a branch of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)' \
@@ -4418,8 +4463,11 @@ prove_mutation "an instance variable written only in the right operand of && tak
   '    return false' -- \
   ivar_first_refusals "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an unrestricted double splat assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    if (double = node.double_splat) && !double.restriction.nil?' \
-  '    if (double = node.double_splat)' -- \
+  '    if (double = node.double_splat) && (written = double.restriction)
+' \
+  '    if double = node.double_splat
+      written = double.restriction || Path.new("Nil")
+' -- \
   ivar_guess_refusals "pipeline_ivar_double_splat_refused:can't infer the type of instance variable '@opts' of K" || status=1
 prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return !ivar_scan_found?(visitor, cond, name) && !cond.is_a?(BoolLiteral)' \

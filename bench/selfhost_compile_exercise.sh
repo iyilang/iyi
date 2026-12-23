@@ -1348,7 +1348,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\ns\nn')" ] \
    && abstract_leaf_port; then
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
@@ -4047,14 +4047,12 @@ mutate_compiler_source "T.class of a T bound to a union" \
   -- check_port_fn union_metaclass_port
 mutate_compiler_source "an array literal class variable guess drops its alias" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '[hook.virtual_of(@program.remove_alias_if_simple(element))] of Type)' \
-  '[hook.virtual_of(element)] of Type)' \
-  -- check_port_fn classvar_alias_literal_port
+  '[virtual_guess(@program.remove_alias_if_simple(element))] of Type)' \
+  '[virtual_guess(element)] of Type)' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "a hash literal class variable guess drops its aliases" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '[hook.virtual_of(@program.remove_alias_if_simple(key.as(Type))), hook.virtual_of(@program.remove_alias_if_simple(value.as(Type)))] of Type)' \
-  '[hook.virtual_of(key.as(Type)), hook.virtual_of(value.as(Type))] of Type)' \
-  -- check_port_fn classvar_alias_literal_port
+  '[virtual_guess(@program.remove_alias_if_simple(key)), virtual_guess(@program.remove_alias_if_simple(value))] of Type)' \
+  '[virtual_guess(key), virtual_guess(value)] of Type)' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "an old package spelling resolves in a path walk" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    t = moved_package_item(first_name, path) if t.nil?
@@ -4392,14 +4390,22 @@ mutate_compiler_source "a class variable assigned in a block of a type body is i
 IVAR_SRC="$REPO/src/compiler/semantic/instance_vars.iyi"
 mutate_compiler_source "a parameter with no type and no default is guessed from" \
   "$IVAR_SRC" \
-  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
-  '      return true if !@args.has_key?(name)' \
-  -- check_ivar_guesses
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return nil
+' \
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return @args.has_key?(name) ? @program.nil_type : nil
+' -- check_ivar_guesses
 mutate_compiler_source "a parameter's default value with no guess gives the parameter one" \
   "$IVAR_SRC" \
-  '        return hosted_guess_nil?(default, checking)' \
-  '        return false' \
-  -- check_ivar_guesses
+  '        return guess_type(default)
+' \
+  '        return guess_type(default) || @program.nil_type
+' -- check_ivar_guesses
 mutate_compiler_source "a block in an assignment's value is read for assignments" \
   "$IVAR_SRC" \
   '    return true if @value_depth == 0' \
@@ -4407,29 +4413,28 @@ mutate_compiler_source "a block in an assignment's value is read for assignments
   -- check_ivar_guesses
 mutate_compiler_source "a tuple with an element that has no guess is guessed from" \
   "$IVAR_SRC" \
-  '    literal.elements.any? { |element| hosted_guess_nil?(element, checking) }' \
-  '    false' \
-  -- check_ivar_guesses
+  '        found = guess_type(element)
+        return nil if found.nil?
+        types << found.as(Type)' \
+  '        found = guess_type(element)
+        next if found.nil?
+        types << found.as(Type)' -- check_ivar_guesses
 mutate_compiler_source "a proc literal with no return type is guessed from" \
   "$IVAR_SRC" \
-  '      return literal.return_type.nil? || literal.args.any? { |arg| arg.restriction.nil? }' \
-  '      return false' \
-  -- check_ivar_guesses
+  '    return nil if output.nil?
+' \
+  '    return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"]) if output.nil?
+' -- check_ivar_guesses
 mutate_compiler_source "one value for two variables is guessed from" \
   "$IVAR_SRC" \
-  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
-    end
-    nil
-  end
-
-  def visit(node : Assign) : Bool' \
-  '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
-    end
-    nil
-  end
-
-  def visit(node : Assign) : Bool' \
-  -- check_ivar_guesses
+  '          add_ivar_guess(name, types[index], target.location)
+        else
+          @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+' \
+  '          add_ivar_guess(name, types[index], target.location)
+        else
+          add_ivar_guess(name, @program.nil_type, target.location)
+' -- check_ivar_guesses
 
 # The guess pass reads a def written at the top level, and refuses what hosted's refuses there, called or not.
 mutate_compiler_source "a top-level def is not read by the guess pass" \
@@ -4495,24 +4500,27 @@ mutate_compiler_source "a trait with associated types written with its arguments
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "an array of Object is a guess" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '            if element = guess_lookup(element_node)' \
-  '            if element = @program.lookup_type_node?(element_node, @og.owner)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
+  '      element = guess_lookup(written)
+' \
+  '      element = written_type?(written)
+' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
 mutate_compiler_source "a call on a guessed receiver with no declared return type is unsure" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '          return guess_from_method_nil?(receiver.as(Type), call)' \
-  '          return false' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
+  '    return nil if returned.empty?
+' \
+  '    return @program.nil_type if returned.empty?
+' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
 mutate_compiler_source "a call on a constant is unsure" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return true if obj_type.is_a?(Const)' \
-  '      nil' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
+  '      return nil if obj_type.nil? || obj_type.is_a?(Const)
+' \
+  '      return nil if obj_type.nil?
+      return guess_type(obj_type.as(Const).value) if obj_type.is_a?(Const)
+' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
 mutate_compiler_source "an assignment's value is unsure whatever it assigns" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return hosted_guess_nil?(assign.value, checking)' \
-  '      return false' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var)' \
+  '      return @program.int32_type if assigned.is_a?(Var)' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
 mutate_compiler_source "a typed class variable's value is read for its assignments" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   $'    if var.is_a?(ClassVar) && @outside_def && (value = node.value)\n      note_hidden_assigns(value, true)\n    end' \

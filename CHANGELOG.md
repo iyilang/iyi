@@ -2724,6 +2724,10 @@
 - **The self-hosted compiler divides where hosted divides.** `k.v/2`,
   `list[0]/3`, `(a + b)/2` and `nil/x` read the `/` as the start of a
   regex literal.
+- **The self-hosted compiler guesses an instance variable's type from the
+  values hosted reads.** A hash, named tuple, range or proc literal, a
+  constant, a `case` or `||`, a class method's body and `@a, @b = pair`
+  give a variable with no written type its type; each was refused.
 - **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
   hosted compiler does.** A word ended at every nested bracket, escape and
   interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and

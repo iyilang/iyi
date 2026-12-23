@@ -385,9 +385,8 @@ prove_mutation "a narrow integer constant prints unsigned, not as LLVM's signed 
 # An untyped class variable whose value calls a class method takes the method's declared return type
 # (lowglob_cvar_guess_class_method); without that guess a def with a declared return type cannot read it.
 prove_mutation "a class-method call's declared return type is not a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "        guessed = guess_from_class_method(obj_type, node)" \
-  "        guessed = obj_type.is_a?(LibType) ? guess_from_class_method(obj_type, node) : nil" \
-  -- lowglob_check lowglob_cvar_guess_class_method "^can't infer the type of class variable '@@(x|y)' of (A|B)$" src/compiler/semantic/main_visitor.iyi || status=1
+  '      guessed = guess_from_class_method(obj_type.as(Type), node)' \
+  '      guessed = nil.as(Type?)' -- lowglob_check lowglob_cvar_guess_class_method "^can't infer the type of class variable '@@(x|y)' of (A|B)$" src/compiler/semantic/main_visitor.iyi || status=1
 # A mixed-signedness comparison with a literal tests the literal against zero; the hosted builder folds that to an i1
 # constant (lowglob_cvar_unsigned_compare).
 prove_mutation "a comparison of two integer constants is an instruction, not hosted's folded constant" "$REPO/src/compiler/ir/builder.iyi" \
@@ -401,9 +400,8 @@ prove_mutation "a declared class variable's unsuffixed literal keeps Int32" "$RE
 # A class method with no declared return type is guessed from its body in hosted (C's `@@z = Cnt.five`): the class
 # variable is declared, not refused as one no guess reads.
 prove_mutation "a class variable whose value hosted guesses from a method body is refused" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }" \
-  "      answer = true" \
-  -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
+  '    type = guess_method_body(defs[0].body)' \
+  '    type = nil.as(Type?)' -- lowglob_check lowglob_cvar_unsigned_compare "^can't infer the type of class variable '@@z' of C$" src/compiler/semantic/main_visitor.iyi || status=1
 # A class-body value that is a macro call is guessed from its expansion in hosted (lowglob_cvar_macro_value): the
 # declaration pass reads an assignment's value as hosted's top-level pass does (the pipeline gate proves that read for
 # a top-level call), so the variable is declared from its expansion before any typed reader (T.t) is typed.
@@ -461,8 +459,8 @@ prove_mutation "a class variable guessed only in a def is not nilable" "$REPO/sr
   "      var.var_type = program.type_merge(var.type, program.nil_type) if false" \
   -- lowglob_check lowglob_cvar_subclass_copy "^class variable '@@x' of Late is not nilable \(it's Int32\) so it must have an initializer$" src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a generic aggregate class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
-  '  if passed_by_value?(cvar.type)'$'\n''    if low.typer.passed_indirectly?(cvar.type)' \
-  '  if cvar.type.is_a?(ClassType) && cvar.type.struct?'$'\n''    if low.typer.passed_indirectly?(cvar.type)' -- lowglob_check lowglob_cvar_generic_struct '^lower: class variable @@zero has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1
+  '  if passed_by_value?(cvar.type)'$'\n''    return' \
+  '  if cvar.type.is_a?(ClassType) && cvar.type.struct?'$'\n''    return' -- lowglob_check lowglob_cvar_generic_struct '^lower: class variable @@zero has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1
 prove_mutation "an aggregate class variable starts undefined instead of zero" "$REPO/src/compiler/lower/class_var.iyi" \
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)' \
   '      global.initializer = low.builder.const_undef(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)' -- lowglob_check || status=1

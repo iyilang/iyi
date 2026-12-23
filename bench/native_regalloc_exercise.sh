@@ -1416,6 +1416,22 @@ print("spill weights: hot and inner-loop values stay in registers")
 PY
 }
 
+check_reload_carried() {
+  local ignored=$1 exe="$WORK/reload-carried-$RANDOM$EXE" values
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_carried.iyi")" >"$WORK/reload-carried.log" 2>&1; then
+    cat "$WORK/reload-carried.log"
+    return 2
+  fi
+  if ! values=$("$exe"); then
+    echo "carried reload fixture could not run"
+    return 2
+  fi
+  if [ "$values" != '0 1 1' ]; then
+    echo "carried reloads: got $values, expected 0 1 1"
+    return 1
+  fi
+}
+
 check_reload_reuse() {
   local ignored=$1 exe="$WORK/reload-reuse-$RANDOM$EXE" values
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_reuse.iyi")" >"$WORK/reload-reuse.log" 2>&1; then
@@ -1433,7 +1449,7 @@ try:
 except ValueError:
     print("invalid reload reuse fixture output")
     sys.exit(2)
-if (gpr_loads, fpr_loads, copies_loads, reset_loads, asm_loads) != (3, 3, 2, 1, 4) or defined != used:
+if (gpr_loads, fpr_loads, copies_loads, reset_loads, asm_loads) != (2, 2, 2, 1, 4) or defined != used:
     print("reload reuse or invalidation is incorrect")
     sys.exit(1)
 print("reload reuse: GPR and FPR caches respect redefinitions and clobbers")
@@ -1897,6 +1913,22 @@ prove_mutation "floating load: flag typed memory values as possible pointers" \
   src/compiler/native/target.iyi check_typed_float_load \
   '    return true if op == MOp::Ldr || op == MOp::LdrFrame # typed-fpr-load' \
   '    return false if op == MOp::Ldr || op == MOp::LdrFrame # typed-fpr-load'
+prove_mutation "reload carried: no block takes what the one before it holds" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  'from[b] >= 0 && from[b] < b ? held[from[b]].dup : int_row(64, -1)) # reload-carried' \
+  'int_row(64, -1)) # reload-carried'
+prove_mutation "reload carried: a value read behind the first branch is held on that branch's way too" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  '    cache.each_with_index { |v, r| cache[r] = -1 if out[r] != v } # reload-every-way' \
+  '    cache.each_with_index { |v, r| cache[r] = v if out[r] != v } # reload-every-way'
+prove_mutation "reload carried: a register is kept for a value the reader takes from the frame" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  'if reader && reads_frame?(fn.isa, reader, v) # reload-frame-operand' \
+  'if reader && false # reload-frame-operand'
+prove_mutation "reload carried: a block entered from two takes what the last of them holds" \
+  src/compiler/native/regalloc_linear.iyi check_reload_reuse \
+  'entered[s] == 1 ? b : -1 # reload-sole-way' \
+  'b # reload-sole-way'
 prove_mutation "reload reuse: retain GPR scratch across inline asm" \
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   '      gprs.each { |r| cache[r] = -1 } # asm-clears-scratch-cache' \
@@ -1917,18 +1949,6 @@ prove_mutation "spill: a definition that nothing reads keeps its spill store" \
   src/compiler/native/regalloc_linear.iyi check_dead_spills \
   '  drop_dead_spill_stores(fn)' \
   '  nil'
-prove_mutation "reload reuse: retain scratch cache across blocks" \
-  src/compiler/native/regalloc_linear.iyi check_reload_reuse \
-  '  fn.blocks.each do |block|
-    rewrite_block(fn, block)' \
-  '  cache = int_row(64, -1)
-  fn.blocks.each do |block|
-    rewrite_block(fn, block, cache)' \
-  'def rewrite_block(fn : MFunction, block : MBlock) : Nil' \
-  'def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32)) : Nil' \
-  '  cache = int_row(64, -1)
-  gprs = first_of(scratch_gprs, fn.spill_count)' \
-  '  gprs = first_of(scratch_gprs, fn.spill_count)'
 prove_mutation "floating-point frame: remove one matched d9 save and restore" \
   src/compiler/native/frame.iyi check_fpr_frame \
   '  offset = round_up(f.outgoing_bytes, 8_i64)' \

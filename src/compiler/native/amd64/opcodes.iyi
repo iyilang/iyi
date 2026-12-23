@@ -20,7 +20,7 @@ module compiler/native/amd64/opcodes
 # leave the flags alone; the encoder never writes a zero as `xor`. So a compare may be separated from the Setcc,
 # Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
 
-import compiler/native/mir::{MInst, Role}
+import compiler/native/mir::{MInst, OperandKind, Role}
 import compiler/native/amd64/regs::{cc_invert}
 
 pub enum XOp
@@ -486,4 +486,15 @@ pub def frame_alu_digit(op : XOp) : Int32
   else
     -1
   end
+end
+
+# Whether the instruction can take the value from the frame itself, so that a register that already holds it saves nothing:
+# the second operand of an operation or a compare, and the one operand of either with an immediate.
+pub def amd64_reads_frame?(inst : MInst, v : Int32) : Bool
+  return false if inst.fp || inst.size < 32 || inst.uses.empty? || !inst.asm.nil?
+  op = amd64_op(inst.opcode)
+  last = inst.uses[-1]
+  return false unless last.kind == OperandKind::Virtual && last.reg == v
+  return inst.uses.size == 2 && !(inst.uses[0].kind == OperandKind::Virtual && inst.uses[0].reg == v) if register_alu_digit(op) >= 0
+  inst.uses.size == 1 && (op == XOp::CmpImm || frame_alu_digit(op) >= 0)
 end

@@ -45,7 +45,7 @@ module compiler/native/regalloc_linear
 # No hash table decides anything.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
-import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
+import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, reads_frame?, regs_of, register_name}
 
 def member?(list : Array(Int32), x : Int32) : Bool
   list.each do |y|
@@ -289,11 +289,30 @@ def fixed_live_before(block : MBlock, regs : RegFile) : Array(UInt64)
   before
 end
 
-# Rewrite virtual operands, retaining spilled values in scratch registers within a block.
+# The one block each block is entered from, or -1 for the entry and for a block entered from several, or twice from one.
+def sole_predecessors(fn : MFunction) : Array(Int32)
+  from = int_row(fn.blocks.size, -1)
+  entered = int_row(fn.blocks.size, 0)
+  entered[0] = 2
+  b = 0
+  while b < fn.blocks.size
+    block_successors(fn, b).each do |s|
+      entered[s] = entered[s] + 1
+      from[s] = entered[s] == 1 ? b : -1 # reload-sole-way
+    end
+    b = b + 1
+  end
+  from
+end
+
+# Rewrite virtual operands, retaining spilled values in scratch registers within a block, and into a block that is entered
+# from one block before it alone.
 pub def rewrite_spills(fn : MFunction) : Nil
   fn.spill_count = spill_scratch_count(fn) if fn.spill_count < 0
-  fn.blocks.each do |block|
-    rewrite_block(fn, block)
+  from = fn.eh.nil? && fn.vreg_slot.any? { |slot| slot >= 0 } ? sole_predecessors(fn) : int_row(fn.blocks.size, -1)
+  held = [] of Array(Int32)
+  fn.blocks.each_with_index do |block, b|
+    held << rewrite_block(fn, block, from[b] >= 0 && from[b] < b ? held[from[b]].dup : int_row(64, -1)) # reload-carried
   end
   drop_dead_spill_stores(fn)
   drop_overwritten_spill_stores(fn)
@@ -494,11 +513,24 @@ def spilled_gpr?(fn : MFunction, v : Int32) : Bool
   fn.vreg_home[v] < 0 && fn.vreg_classes[v] == RegClass::Gpr
 end
 
-def rewrite_block(fn : MFunction, block : MBlock) : Nil
+# A value whose first reader in the block can take it from the frame is not worth the load that brought it: that one was read
+# from the frame as well, if it could be.
+def forget_frame_operands(fn : MFunction, block : MBlock, cache : Array(Int32)) : Nil
+  cache.each_with_index do |v, r|
+    next if v < 0
+    reader = block.insts.find { |inst| inst.uses.any? { |op| op.kind == OperandKind::Virtual && op.reg == v } }
+    cache[r] = -1 if reader && reads_frame?(fn.isa, reader, v) # reload-frame-operand
+  end
+end
+
+# `cache` is the value each scratch register holds where the block starts, or -1. The answer is what each holds on every way
+# out of it: what it did at the first branch and still does at the last.
+def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32)) : Array(Int32)
   acc = Array(MInst).new(block.insts.size)
   regs = regs_of(fn)
   scratch_gprs = regs.scratch_gprs.to_a
-  cache = int_row(64, -1)
+  leaving = nil.as(Array(Int32)?)
+  forget_frame_operands(fn, block, cache)
   gprs = first_of(scratch_gprs, fn.spill_count)
   fprs = regs.scratch_fprs.to_a
   fixed = fixed_live_before(block, regs)
@@ -633,8 +665,13 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
     while stores.size > 0
       stores.pop
     end
+    leaving = cache.dup if leaving.nil? && terminator?(fn.isa, inst)
   end
   block.insts = acc
+  if out = leaving
+    cache.each_with_index { |v, r| cache[r] = -1 if out[r] != v } # reload-every-way
+  end
+  cache
 end
 
 # A path-compressed representative of a collapsed inner loop.

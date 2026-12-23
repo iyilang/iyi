@@ -1371,7 +1371,7 @@
   5 GiB. On Linux x86_64 the compiler's own source peaks at 5.6 GB, from 9.0,
   in 112 s of CPU time, from 131. Two iyi-web programs peak at 1.0 and 1.2 GB,
   from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
-  in 11% and 13% fewer instructions. What the compiler writes is the same.
+  in 13% and 11% fewer instructions. What the compiler writes is the same.
 
 - **A program the self-hosted compiler refuses is typed once or twice, not up
   to 64 times.** Every def that does not type is found in one pass; a second

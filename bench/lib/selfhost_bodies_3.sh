@@ -393,6 +393,12 @@ visibility_build() {
       echo "decisive: the port refuses $fixture, which hosted builds: ${first#iyi-compile-native: bodies: }"
       return 1
     fi
+    # A refusal with a place prints hosted's `Error: <message>` over its `source:` line.
+    first="$(grep -m 1 '^Error: ' "$WORK/visibility.allowed.log")"
+    if [ -n "$first" ]; then
+      echo "decisive: the port refuses $fixture, which hosted builds: ${first#Error: }"
+      return 1
+    fi
     echo "INVALID PROOF: $fixture failed without a refusal" >&9
     cat "$WORK/visibility.allowed.log" >&9
     return 2

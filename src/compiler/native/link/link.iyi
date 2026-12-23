@@ -21,7 +21,7 @@ import compiler/native/link/host_exports::{libsystem_exports?}
 import compiler/native/link/macho_exe::{MachOExe, Executable, ExeSection, ExeSymbol, ExeBind, ExeExport, ExeDataInCode, align_to}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/elf_exe::{link_elf}
-import compiler/native/link/pe_exe::{link_pe}
+import compiler/native/link/pe_exe::{link_pe, link_pe_image, PeImage}
 import compiler/native/emit::{SectionWriter}
 import compiler/native/obj/dwarf::{build_line_table, macho_dwarf_file}
 
@@ -1113,6 +1113,12 @@ class Linker
   end
 end
 
+# The name a Windows executable records for its program database: its own, with `.pdb` for its extension.
+def pdb_name_of(identifier : String) : String
+  return identifier[0, identifier.bytesize - 4] + ".pdb" if identifier.ends_with?(".exe")
+  identifier + ".pdb"
+end
+
 # Links the objects into an arm64 Mach-O executable. Deterministic: the same
 # objects and options give the same bytes.
 pub def link(objects : Array(ObjectFile), options : LinkOptions) : LinkedImage | LinkError
@@ -1124,11 +1130,15 @@ pub def link(objects : Array(ObjectFile), options : LinkOptions) : LinkedImage |
     return LinkedImage.new(linked.as(Bytes), Hash(String, Bytes).new)
   end
   if objects.size > 0 && objects[0].format == ObjFormat::Coff
-    image = link_pe(objects, options.entry)
+    image = link_pe_image(objects, options.entry, pdb_name_of(options.identifier))
     if image.is_a?(String)
       return LinkError.new(image.as(String))
     end
-    return LinkedImage.new(image.as(Bytes), Hash(String, Bytes).new)
+    companions = Hash(String, Bytes).new
+    if pdb = image.as(PeImage).pdb
+      companions["~.pdb"] = pdb
+    end
+    return LinkedImage.new(image.as(PeImage).bytes, companions)
   end
   Linker.new(objects, options).run
 end

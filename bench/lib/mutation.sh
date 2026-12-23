@@ -148,6 +148,15 @@ mutation_copy() {
   return 1
 }
 
+# mutation_tree_digest <dir>...: one line, the digest of the names and bytes of every file under the directories. A gate
+# that keeps the executable it built from clean sources aside takes it when the sources are made, and again when a proof
+# has put them back: the executable is the clean build's only when the two lines are the same.
+mutation_tree_digest() {
+  local sum
+  if command -v sha1sum > /dev/null 2>&1; then sum="sha1sum"; elif command -v shasum > /dev/null 2>&1; then sum="shasum -a 1"; else sum="cksum"; fi
+  find "$@" -type f -print0 | xargs -0 $sum | LC_ALL=C sort | $sum | awk '{ print $1 }'
+}
+
 # mutation_with_line <file> <old> <new> <command...>: runs <command> with <file> as it is but for its lines that are
 # exactly <old>, which read <new>; <file> is put back as it was found, and the status is the command's (2 when the
 # edit or the putting back could not be made, or no line is <old>). For a check that switches one rule off in the

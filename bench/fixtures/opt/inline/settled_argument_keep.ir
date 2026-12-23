@@ -1,0 +1,256 @@
+; iyi-ir 1
+source_filename = "inline-settled_argument_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The same callee with nothing known, and with a constant it branches on nothing by.
+define internal i32 @choosing(i32 %x, i1 %plain, i32 %step, ptr %p) {
+entry:
+  %a0 = mul i32 %x, 3
+  %a1 = xor i32 %a0, 5
+  %a2 = add i32 %a1, 7
+  %a3 = xor i32 %a2, 9
+  %a4 = mul i32 %a3, 11
+  %a5 = add i32 %a4, 13
+  %a6 = xor i32 %a5, 15
+  %a7 = mul i32 %a6, 17
+  %a8 = xor i32 %a7, 19
+  %a9 = add i32 %a8, 21
+  %a10 = xor i32 %a9, 23
+  %a11 = mul i32 %a10, 25
+  %a12 = add i32 %a11, 27
+  %a13 = xor i32 %a12, 29
+  %a14 = mul i32 %a13, 31
+  %a15 = xor i32 %a14, 33
+  %a16 = add i32 %a15, 35
+  %a17 = xor i32 %a16, 37
+  %a18 = mul i32 %a17, 39
+  %a19 = add i32 %a18, 41
+  %a20 = xor i32 %a19, 43
+  %a21 = mul i32 %a20, 45
+  %a22 = xor i32 %a21, 47
+  %a23 = add i32 %a22, 49
+  %a24 = xor i32 %a23, 51
+  %a25 = mul i32 %a24, 53
+  %a26 = add i32 %a25, 55
+  %a27 = xor i32 %a26, 57
+  %a28 = mul i32 %a27, 59
+  %a29 = xor i32 %a28, 61
+  %a30 = add i32 %a29, 63
+  %a31 = xor i32 %a30, 65
+  %a32 = mul i32 %a31, 67
+  %a33 = add i32 %a32, 69
+  %a34 = xor i32 %a33, 71
+  %a35 = mul i32 %a34, 73
+  %a36 = xor i32 %a35, 75
+  store i32 %a36, ptr %p, align 4
+  br i1 %plain, label %out, label %more
+more:
+  %s = add i32 %a36, %step
+  store i32 %s, ptr %p, align 4
+  br label %out
+out:
+  %r = phi i32 [ %a36, label %entry ], [ %s, label %more ]
+  ret i32 %r
+}
+
+define external i32 @unknown(i32 %x, i1 %c, i32 %n, ptr %p) {
+entry:
+  %a = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 %n, ptr %p)
+  %b = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 %n, ptr %p)
+  %r = add i32 %a, %b
+  ret i32 %r
+}
+
+define external i32 @summed(i32 %x, i1 %c, ptr %p) {
+entry:
+  %a = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 4, ptr %p)
+  %b = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 4, ptr %p)
+  %r = add i32 %a, %b
+  ret i32 %r
+}
+
+; The module's size sets how much may be copied.
+define external i32 @ballast(i32 %x) {
+entry:
+  %b0 = xor i32 %x, 1
+  %b1 = xor i32 %b0, 2
+  %b2 = xor i32 %b1, 3
+  %b3 = xor i32 %b2, 4
+  %b4 = xor i32 %b3, 5
+  %b5 = xor i32 %b4, 6
+  %b6 = xor i32 %b5, 7
+  %b7 = xor i32 %b6, 8
+  %b8 = xor i32 %b7, 9
+  %b9 = xor i32 %b8, 10
+  %b10 = xor i32 %b9, 11
+  %b11 = xor i32 %b10, 12
+  %b12 = xor i32 %b11, 13
+  %b13 = xor i32 %b12, 14
+  %b14 = xor i32 %b13, 15
+  %b15 = xor i32 %b14, 16
+  %b16 = xor i32 %b15, 17
+  %b17 = xor i32 %b16, 18
+  %b18 = xor i32 %b17, 19
+  %b19 = xor i32 %b18, 20
+  %b20 = xor i32 %b19, 21
+  %b21 = xor i32 %b20, 22
+  %b22 = xor i32 %b21, 23
+  %b23 = xor i32 %b22, 24
+  %b24 = xor i32 %b23, 25
+  %b25 = xor i32 %b24, 26
+  %b26 = xor i32 %b25, 27
+  %b27 = xor i32 %b26, 28
+  %b28 = xor i32 %b27, 29
+  %b29 = xor i32 %b28, 30
+  %b30 = xor i32 %b29, 31
+  %b31 = xor i32 %b30, 32
+  %b32 = xor i32 %b31, 33
+  %b33 = xor i32 %b32, 34
+  %b34 = xor i32 %b33, 35
+  %b35 = xor i32 %b34, 36
+  %b36 = xor i32 %b35, 37
+  %b37 = xor i32 %b36, 38
+  %b38 = xor i32 %b37, 39
+  %b39 = xor i32 %b38, 40
+  %b40 = xor i32 %b39, 41
+  %b41 = xor i32 %b40, 42
+  %b42 = xor i32 %b41, 43
+  %b43 = xor i32 %b42, 44
+  %b44 = xor i32 %b43, 45
+  %b45 = xor i32 %b44, 46
+  %b46 = xor i32 %b45, 47
+  %b47 = xor i32 %b46, 48
+  %b48 = xor i32 %b47, 49
+  %b49 = xor i32 %b48, 50
+  %b50 = xor i32 %b49, 51
+  %b51 = xor i32 %b50, 52
+  %b52 = xor i32 %b51, 53
+  %b53 = xor i32 %b52, 54
+  %b54 = xor i32 %b53, 55
+  %b55 = xor i32 %b54, 56
+  %b56 = xor i32 %b55, 57
+  %b57 = xor i32 %b56, 58
+  %b58 = xor i32 %b57, 59
+  %b59 = xor i32 %b58, 60
+  %b60 = xor i32 %b59, 61
+  %b61 = xor i32 %b60, 62
+  %b62 = xor i32 %b61, 63
+  %b63 = xor i32 %b62, 64
+  %b64 = xor i32 %b63, 65
+  %b65 = xor i32 %b64, 66
+  %b66 = xor i32 %b65, 67
+  %b67 = xor i32 %b66, 68
+  %b68 = xor i32 %b67, 69
+  %b69 = xor i32 %b68, 70
+  %b70 = xor i32 %b69, 71
+  %b71 = xor i32 %b70, 72
+  %b72 = xor i32 %b71, 73
+  %b73 = xor i32 %b72, 74
+  %b74 = xor i32 %b73, 75
+  %b75 = xor i32 %b74, 76
+  %b76 = xor i32 %b75, 77
+  %b77 = xor i32 %b76, 78
+  %b78 = xor i32 %b77, 79
+  %b79 = xor i32 %b78, 80
+  %b80 = xor i32 %b79, 81
+  %b81 = xor i32 %b80, 82
+  %b82 = xor i32 %b81, 83
+  %b83 = xor i32 %b82, 84
+  %b84 = xor i32 %b83, 85
+  %b85 = xor i32 %b84, 86
+  %b86 = xor i32 %b85, 87
+  %b87 = xor i32 %b86, 88
+  %b88 = xor i32 %b87, 89
+  %b89 = xor i32 %b88, 90
+  %b90 = xor i32 %b89, 91
+  %b91 = xor i32 %b90, 92
+  %b92 = xor i32 %b91, 93
+  %b93 = xor i32 %b92, 94
+  %b94 = xor i32 %b93, 95
+  %b95 = xor i32 %b94, 96
+  %b96 = xor i32 %b95, 97
+  %b97 = xor i32 %b96, 98
+  %b98 = xor i32 %b97, 99
+  %b99 = xor i32 %b98, 100
+  %b100 = xor i32 %b99, 101
+  %b101 = xor i32 %b100, 102
+  %b102 = xor i32 %b101, 103
+  %b103 = xor i32 %b102, 104
+  %b104 = xor i32 %b103, 105
+  %b105 = xor i32 %b104, 106
+  %b106 = xor i32 %b105, 107
+  %b107 = xor i32 %b106, 108
+  %b108 = xor i32 %b107, 109
+  %b109 = xor i32 %b108, 110
+  %b110 = xor i32 %b109, 111
+  %b111 = xor i32 %b110, 112
+  %b112 = xor i32 %b111, 113
+  %b113 = xor i32 %b112, 114
+  %b114 = xor i32 %b113, 115
+  %b115 = xor i32 %b114, 116
+  %b116 = xor i32 %b115, 117
+  %b117 = xor i32 %b116, 118
+  %b118 = xor i32 %b117, 119
+  %b119 = xor i32 %b118, 120
+  %b120 = xor i32 %b119, 121
+  %b121 = xor i32 %b120, 122
+  %b122 = xor i32 %b121, 123
+  %b123 = xor i32 %b122, 124
+  %b124 = xor i32 %b123, 125
+  %b125 = xor i32 %b124, 126
+  %b126 = xor i32 %b125, 127
+  %b127 = xor i32 %b126, 128
+  %b128 = xor i32 %b127, 129
+  %b129 = xor i32 %b128, 130
+  %b130 = xor i32 %b129, 131
+  %b131 = xor i32 %b130, 132
+  %b132 = xor i32 %b131, 133
+  %b133 = xor i32 %b132, 134
+  %b134 = xor i32 %b133, 135
+  %b135 = xor i32 %b134, 136
+  %b136 = xor i32 %b135, 137
+  %b137 = xor i32 %b136, 138
+  %b138 = xor i32 %b137, 139
+  %b139 = xor i32 %b138, 140
+  %b140 = xor i32 %b139, 141
+  %b141 = xor i32 %b140, 142
+  %b142 = xor i32 %b141, 143
+  %b143 = xor i32 %b142, 144
+  %b144 = xor i32 %b143, 145
+  %b145 = xor i32 %b144, 146
+  %b146 = xor i32 %b145, 147
+  %b147 = xor i32 %b146, 148
+  %b148 = xor i32 %b147, 149
+  %b149 = xor i32 %b148, 150
+  %b150 = xor i32 %b149, 151
+  %b151 = xor i32 %b150, 152
+  %b152 = xor i32 %b151, 153
+  %b153 = xor i32 %b152, 154
+  %b154 = xor i32 %b153, 155
+  %b155 = xor i32 %b154, 156
+  %b156 = xor i32 %b155, 157
+  %b157 = xor i32 %b156, 158
+  %b158 = xor i32 %b157, 159
+  %b159 = xor i32 %b158, 160
+  %b160 = xor i32 %b159, 161
+  %b161 = xor i32 %b160, 162
+  %b162 = xor i32 %b161, 163
+  %b163 = xor i32 %b162, 164
+  %b164 = xor i32 %b163, 165
+  %b165 = xor i32 %b164, 166
+  %b166 = xor i32 %b165, 167
+  %b167 = xor i32 %b166, 168
+  %b168 = xor i32 %b167, 169
+  %b169 = xor i32 %b168, 170
+  %b170 = xor i32 %b169, 171
+  %b171 = xor i32 %b170, 172
+  %b172 = xor i32 %b171, 173
+  %b173 = xor i32 %b172, 174
+  %b174 = xor i32 %b173, 175
+  %b175 = xor i32 %b174, 176
+  %b176 = xor i32 %b175, 177
+  %b177 = xor i32 %b176, 178
+  %b178 = xor i32 %b177, 179
+  %b179 = xor i32 %b178, 180
+  ret i32 %b179
+}

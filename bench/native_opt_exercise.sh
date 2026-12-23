@@ -362,6 +362,8 @@ for name in leaf_two returns bottom_up top_level runtime_marking; do fixture_che
 for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; done
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
+fixture_check inline settled_argument changed
+fixture_check inline settled_argument_keep keep
 fixture_check inline cold_site changed
 for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
 # A recursive callee is copied once per run, so a second run may copy it again: these check the golden and
@@ -1472,6 +1474,18 @@ prove_mutation 'NO2: a product with nothing is the other factor' src/compiler/ir
   'neutral = 0_i64' \
   -- mutation_check NO2 simplify overflow_neutral || fail 'NO2 was not caught'
 mutation_result NO2
+
+prove_mutation 'IN1: a constant that settles a branch takes nothing off' src/compiler/ir/opt/inline.iyi \
+  '      settled = settled + 4 if decides && call.args[k + 1].is_a?(Inst) && call.args[k + 1].as(Inst).op == Op::ConstInt # inline-settled-argument' \
+  '      settled = settled + 0 if decides && call.args[k + 1].is_a?(Inst) && call.args[k + 1].as(Inst).op == Op::ConstInt # inline-settled-argument' \
+  -- mutation_check IN1 inline settled_argument || fail 'IN1 was not caught'
+mutation_result IN1
+
+prove_mutation 'IN2: a constant nothing is decided by takes its share off' src/compiler/ir/opt/inline.iyi \
+  '      settled = settled + 4 if decides && call.args[k + 1].is_a?(Inst) && call.args[k + 1].as(Inst).op == Op::ConstInt # inline-settled-argument' \
+  '      settled = settled + 4 if call.args[k + 1].is_a?(Inst) && call.args[k + 1].as(Inst).op == Op::ConstInt # inline-settled-argument' \
+  -- mutation_check IN2 inline settled_argument_keep || fail 'IN2 was not caught'
+mutation_result IN2
 
 prove_mutation 'ID1: a copy whose ranges meet is made by the call' src/compiler/ir/opt/idiom.iyi \
   '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \

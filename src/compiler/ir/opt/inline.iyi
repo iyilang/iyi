@@ -1,6 +1,6 @@
 module compiler/ir/opt/inline
 
-import compiler/ir/values::{Value}
+import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, Attribute, CallAux, AsmAux, IntrinsicAux}
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/module::{Module}
@@ -30,6 +30,7 @@ pub class InlineBudget
     @round = 0
     @eligible = Hash(Function, Int32).new
     @costs = Hash(Function, Int32).new
+    @decided = Hash(Function, Array(Bool)).new
   end
 
   # Functions can still change while their own pipeline is running. The
@@ -52,9 +53,25 @@ pub class InlineBudget
     cost
   end
 
+  # What the constants among the call's arguments take off the callee's cost: a parameter the callee decides something by
+  # settles that in the copy.
+  def settled_by(callee : Function, call : Inst) : Int32
+    row = @decided[callee]?
+    if row.nil?
+      row = deciding_params(callee)
+      @decided[callee] = row
+    end
+    settled = 0
+    row.each_with_index do |decides, k|
+      settled = settled + 4 if decides && call.args[k + 1].is_a?(Inst) && call.args[k + 1].as(Inst).op == Op::ConstInt # inline-settled-argument
+    end
+    settled
+  end
+
   def invalidate(fn : Function) : Nil
     @eligible.delete(fn)
     @costs.delete(fn)
+    @decided.delete(fn)
     nil
   end
 
@@ -64,6 +81,22 @@ pub class InlineBudget
     @used = start_used + (instruction_count(fn) - start_size)
     nil
   end
+end
+
+# The parameters a function branches on, compares or chooses by.
+def deciding_params(fn : Function) : Array(Bool)
+  row = Array(Bool).new(fn.params.size, false)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless inst.op == Op::ICmp || inst.op == Op::CondBr || inst.op == Op::Switch || inst.op == Op::Select || inst.op == Op::Phi || (inst.type.int? && inst.type.bits == 1)
+      inst.args.each do |arg|
+        next unless arg.is_a?(Param)
+        k = fn.params.index(arg.as(Param))
+        row[k] = true if k
+      end
+    end
+  end
+  row
 end
 
 def has_attr?(attrs : Array(Attribute), name : String) : Bool
@@ -314,7 +347,7 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   # Source-mandated inlining is exempt from the cost-model size limits.
   # inline_one still charges its growth, so later ordinary calls see it.
   return true if always
-  cost = budget.callee_cost(callee)
+  cost = budget.callee_cost(callee) - budget.settled_by(callee, call)
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
   only_site = callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1

@@ -316,6 +316,24 @@ else
   [ "$failures" -ne "$growth_before" ] ||
     echo '  IYI_GC_GROWTH: unset and empty leave 200, a whole percentage from 1 to 100000 is set, 7 other values are refused'
 fi
+# Without the variable the compiler's growth follows its live set (CollectorGrowth.growth_for): 800 for a small one, 200
+# up to where the heap that growth allows would pass the ceiling (5 GiB), then less, never under 50.
+cat >"$WORK/growth/ceiling.iyi" <<'IYI'
+import compiler/collector_growth::{CollectorGrowth}
+
+[1_u64, 33554431_u64, 33554432_u64, 268435456_u64, 1073741824_u64, 1610612736_u64, 2147483648_u64, 5368709120_u64, 17179869184_u64].each do |live|
+  puts "#{live} #{CollectorGrowth.growth_for(live)}"
+end
+IYI
+if ! "$IYI" build -o "$WORK/growth/ceiling" "$WORK/growth/ceiling.iyi" >"$WORK/growth/ceiling.build.log" 2>&1; then
+  cat "$WORK/growth/ceiling.build.log"
+  fail 'the hosted compiler did not build the program that reads the growth the live set is given'
+else
+  printed="$("$WORK/growth/ceiling" 2>&1 | tr '\n' ' ')"
+  expected='1 800 33554431 800 33554432 200 268435456 200 1073741824 133 1610612736 77 2147483648 50 5368709120 50 17179869184 50 '
+  [ "$printed" = "$expected" ] || fail "the growth for live sets of 1 B to 16 GiB read '$printed'; expected '$expected'"
+  [ "$printed" != "$expected" ] || echo '  the collector growth by live set: 800 under 32 MiB, 200 to 256 MiB and past it less, 133 at 1 GiB, 77 at 1.5 GiB, 50 from 2 GiB'
+fi
 rm -f "$WORK/growth/tier.ir"
 if ! IYI_GC_GROWTH=800 "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/tier.ir" --pipeline typed --probe-phase --emit ir >"$WORK/growth/tier.trace" 2>&1; then
   cat "$WORK/growth/tier.trace"

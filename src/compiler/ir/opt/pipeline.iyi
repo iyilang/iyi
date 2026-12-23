@@ -21,6 +21,7 @@ import compiler/ir/opt/stack_share::{run_stack_share}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
 import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
 import std/time::{Time}
+import compiler/collector_growth::{pace_collector}
 
 pub enum PassId
   CfgSimplify
@@ -252,6 +253,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     f = 0
     while f < functions.size
       fn = functions[f]
+      pace_collector
       unless fn.declaration?
         k = begin_at
         gate_changed = false

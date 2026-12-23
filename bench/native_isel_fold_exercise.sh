@@ -326,6 +326,7 @@ for clean in (0, 1):
     expect("n1_pow2", "mul4", [op("LslImm"), op("AsrImm"), op("Cmp")], [op("Mul"), op("Smulh")], clean)
     expect("n1_pow2", "umul4", [op("LslImm"), op("LsrImm"), op("Cset")], [op("Mul"), op("Umulh")], clean)
     expect("n1_pow2", "mul3", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
+    expect("n1_pow2", "mulmin", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
     for fn in ("slt_zero", "sge_zero", "sgt_negative_one", "sle_negative_one", "slt_narrow"):
         expect("n1_sign_branch", fn, [r"^  Tb(n)?z/64 .*#imm=63"], [op("Cset"), op("Cmp"), op("CmpImm"), op("CmnImm")], clean)
     expect("n1_sign_branch", "shared_sign", [op("Cset")], [op("Tbz"), op("Tbnz")], clean)
@@ -586,6 +587,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "n1 checked immediate: exchange unsigned direction" src/compiler/native/aarch64/isel.iyi '    subtract = sub != (signed && value < 0_i64) # n1-unsigned-direction' '    subtract = (sub != (signed && value < 0_i64)) != !signed # n1-unsigned-direction' n1_imm_checked
   prove_fold_mutation "n1 immediate nsw: accept wrapping arithmetic" src/compiler/native/aarch64/isel.iyi ' && i.aux_int & 2_i64 != 0_i64 && i.type.int?' ' && i.type.int?' n1_nsw_imm
   prove_fold_mutation "n1 ldpsw: lose sign extension" src/compiler/native/aarch64/encode.iyi '      base = if load && inst.size == 32 && inst.signed' '      base = if false' n1_ldpsw
+  prove_fold_mutation "n1 signed multiply: the least integer is taken for a positive power of two" src/compiler/native/aarch64/isel.iyi '    return -1 if signed && raw <= 0_i64' '    return -1 if signed && raw == 0_i64' n1_pow2
   prove_fold_mutation "n1 signed division: drop bias" src/compiler/native/aarch64/isel.iyi '        adjusted = binop(MOp::Add, dividend, bias) # n1-div-bias' '        adjusted = dividend # n1-div-bias' n1_pow2
   prove_fold_mutation "n1 sign branch: test bit 31" src/compiler/native/aarch64/isel.iyi '            bc.imm = 63_i64 # n1-sign-bit' '            bc.imm = 31_i64 # n1-sign-bit' n1_sign_branch
   prove_fold_mutation "n1 sign branch: accept i1" src/compiler/native/aarch64/isel.iyi 'cmp.args[0].type.bits > 1 # n1-sign-width' 'cmp.args[0].type.bits > 0 # n1-sign-width' n1_sign_branch_i1

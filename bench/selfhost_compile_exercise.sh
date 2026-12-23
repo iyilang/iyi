@@ -755,6 +755,10 @@ proc_offsetof_port() {
 generic_self_ref_port() {
   prelude_port generic_self_ref "$REPO/bench/fixtures/compile_generic_self_ref" main.iyi
 }
+# A block that ends in nil and is left by a `next` with an object yields the null reference.
+block_nil_value_port() {
+  prelude_port block_nil_value "$REPO/bench/fixtures/compile_block_nil_value" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1263,6 +1267,15 @@ if prelude_shipped generic_self_ref "$REPO/bench/fixtures/compile_generic_self_r
   echo "  compile_generic_self_ref: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_self_ref.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_generic_self_ref diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_nil_value "$REPO/bench/fixtures/compile_block_nil_value" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_nil_value.txt")" = "$(printf '%s' "70|cell 9|nil|3|nil|cell 8" | tr '|' '\n')" ] \
+   && block_nil_value_port; then
+  echo "  compile_block_nil_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_nil_value.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_nil_value diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3608,6 +3621,12 @@ mutate_compiler_source "a virtual type keeps the type parameters of its base whe
   '      return replaced.object_id == base.object_id ? type : virtual_type(replaced)' \
   '      return type' \
   -- check_port_fn generic_self_ref_port
+# A block that ends in nil and is left by a `next` with an object yields the null reference.
+mutate_compiler_source "the nil a block ends in is not made the reference its next gives" \
+  "$REPO/src/compiler/lower/block.iyi" \
+  '      elsif body_type && !join_t.is_a?(NilType) && !join_t.is_a?(VoidType)' \
+  '      elsif body_type && join_t.is_a?(NilType)' \
+  -- check_port_fn block_nil_value_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      from = collect.number + 1' \

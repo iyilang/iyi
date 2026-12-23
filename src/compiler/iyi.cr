@@ -40,6 +40,7 @@ module Iyi
         run                      build and run a program (default)
         mod                      inspect a .iyimod module artifact; `mod tidy` fixes iyi.mod
         doc                      print a module's exported surface, or a prelude type's
+        guide                    print the language guide, a page at a time
         test                     run every *_test.iyi: exit 0 passes, anything else fails
         vet                      report unreachable code; findings are the exit code
         check                    type-check only; errors are the exit code, `-f json` makes them data
@@ -76,7 +77,7 @@ module Iyi
   # artifacts it writes and the file it arrived in cannot disagree.
   VERSION = Iyi::Config.iyi_version
 
-  DELEGATED = %w(init get build run mod env clear_cache tool daemon test doc lsp vet check fix bind migrate mcp)
+  DELEGATED = %w(init get build run mod env clear_cache tool daemon test doc guide lsp vet check fix bind migrate mcp)
 
   # The ones that belong to Crystal and are still in the binary underneath.
   # Named rather than swallowed, because "unknown command" would be a lie.

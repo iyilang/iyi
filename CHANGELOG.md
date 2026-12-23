@@ -15,6 +15,13 @@
 
 ### Added
 
+- **`iyi guide`, the language guide in the binary.** Pages on getting started,
+  syntax, types, errors, modules, tests, concurrency, unsafe code, the standard
+  library, coming from Ruby or Crystal, and the tools, printed with no network
+  and no source tree, plus `iyi guide skill`, a skill file for coding agents.
+  The self-hosted compiler prints the same bytes, `iyi mcp` serves the pages as
+  a `guide` tool, and `bench/guide.py` compiles and runs every example in them.
+
 - **The self-hosted compiler's own collector takes its growth from `IYI_GC_GROWTH`.**
   Growth is what the compiler may allocate before its next collection, in
   hundredths of what survived the last one: 200 when the variable is unset,

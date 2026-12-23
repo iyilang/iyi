@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,405 lines, of which 4,829 are the library held to the 4,829 ceiling (7,738 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 158,081 lines of Crystal |
+| hosted compiler | 158,155 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1174,7 +1174,7 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 158,081 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 158,155 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,405-line own prelude + 154,182 in std |
 | Specs | 21,146 lines | 18,727 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
@@ -8878,6 +8878,18 @@ not the subcommand's own usage. It prints `Usage: iyi tool` now.
 
 `test` and a package manager are both larger than any of these and neither is
 blocked by them.
+
+#### The guide in the binary: **BUILT — `iyi guide`, held by `bench/guide.py`**
+
+`iyi doc` answers what can be called; it does not teach the language, and a
+model's prior is Ruby's and Crystal's. `iyi guide [TOPIC]` prints a page of
+the language guide from the binary, with no network and no source tree, and
+`iyi guide skill` prints a skill file for coding agents. The pages are
+src/compiler/command/guide/*.md, embedded in both compilers and served by
+`iyi mcp` as `guide`. `bench/guide.py` compiles and runs every example in
+them, checks each claimed value and error, and checks that every verb, topic
+and std module they name exists. Whether the skill file saves an agent rounds
+is measured in AI_FIRST.md §5; nothing here claims it until that says so.
 
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 

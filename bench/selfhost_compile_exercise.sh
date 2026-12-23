@@ -2336,6 +2336,9 @@ check_refusal() {
     compile_noreturn_class_refused.iyi)
       expected="undefined method 'zork' for NoReturn.class"
       ;;
+    compile_macro_number_zero_refused.iyi)
+      expected="Division by 0"
+      ;;
     compile_ivar_union_refused.iyi)
       expected="instance variable '@a' of K must be (Int32 | Nil), not (Int32 | String | Nil)"
       ;;
@@ -3899,11 +3902,15 @@ mutate_compiler_source "a default's restriction binds no free variable for the b
   '      bound.each { |name, type| recorded[name] = type if false }' \
   -- check_port_fn free_metaclass_named_port
 # A free variable under `.class` binds from a named argument.
+# The matcher restricts a named argument by the written type, which reads the binding itself: the check switches that rule off.
 mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
   '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
-  -- check_port_fn free_metaclass_named_port
+  -- mutation_with_line "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  check_port_fn free_metaclass_named_port
 # The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
 # own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
 # replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it
@@ -4652,7 +4659,7 @@ mutate_compiler_source "a macro's remainder by zero is answered" \
   "$REPO/src/compiler/macros/numbers.iyi" \
   '    return result.as(MathError).message if result.is_a?(MathError)' \
   '    return NumberLiteral.new("0", NumberKind::I32) if result.is_a?(MathError)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi" --prelude
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -857,6 +857,9 @@ macro_type_class_port() {
 macro_numbers_port() {
   prelude_port macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi
 }
+settled_returns_port() {
+  prelude_port settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi
+}
 # A block's parameter types are the virtual types of the classes the proc type written for it names.
 block_input_virtual_port() {
   prelude_port block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi
@@ -1356,6 +1359,16 @@ if prelude_shipped macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iy
 else
   echo "  FAIL: the numbers of macro code diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_macro_numbers.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_settled_returns.txt")" = "$(printf '1\nfound\nmissing\nno names')" ] \
+   && settled_returns_port; then
+  echo "  compile_settled_returns: identical stdout ($(tr -d '\r' < "$WORK/out_cr_settled_returns.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the values a block returns while its writer settles diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_settled_returns.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -4152,6 +4165,12 @@ mutate_compiler_source "a macro's remainder by zero is answered" \
   '    return result.as(MathError).message if result.is_a?(MathError)' \
   '    return NumberLiteral.new("0", NumberKind::I32) if result.is_a?(MathError)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi"
+# The values a block returns while the def it is written in is typed again go to that def's list.
+mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if held = @speculation.block_returns[definition]?' \
+  '    if (held = @speculation.block_returns[definition]?) && false' \
+  -- check_port_fn settled_returns_port
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

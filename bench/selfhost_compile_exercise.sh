@@ -767,6 +767,10 @@ class_var_base_port() {
 class_var_virtual_port() {
   prelude_port class_var_virtual "$REPO/bench/fixtures/compile_class_var_virtual" main.iyi
 }
+# A struct in a tuple that is an instance variable or a getter's answer is changed inside the tuple.
+tuple_element_receiver_port() {
+  prelude_port tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1302,6 +1306,15 @@ if prelude_shipped class_var_virtual "$REPO/bench/fixtures/compile_class_var_vir
   echo "  compile_class_var_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_var_virtual.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_class_var_virtual diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt")" = "$(printf '%s' "12 bumped 10|1005 bumped 5 7|3 set 1|101|1025|1028 1025|7|1" | tr '|' '\n')" ] \
+   && tuple_element_receiver_port; then
+  echo "  compile_tuple_element_receiver: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_tuple_element_receiver diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3629,6 +3642,12 @@ mutate_compiler_source "a variable assigned a leaf call before the && ends is no
   '          next if cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   '          next if true || cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   -- check_port_fn leaf_assign_port
+# A struct in a tuple that is an instance variable or a getter's answer is changed inside the tuple.
+mutate_compiler_source "a tuple's element is read from a loaded copy of the tuple" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    visit_node_address(low, receiver)' \
+  '    visit_node(low, receiver)' \
+  -- check_port_fn tuple_element_receiver_port
 # A field of a C struct held by another C struct is set where the outer one lives.
 mutate_compiler_source "a field of a nested C struct is set in a loaded value, not where the struct lives" \
   "$REPO/src/compiler/lower/primitives.iyi" \

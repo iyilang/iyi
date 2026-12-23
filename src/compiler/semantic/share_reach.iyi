@@ -123,6 +123,7 @@ pub class ShareReach
   @defer_types : Array(Type)
   @parent : Hash(UInt64, Def?)
   @std_dirs : Hash(String, Bool)
+  @std_files : Hash(String, Bool)
   @indexed : Bool = false
 
   def initialize(@visitor : MainVisitor, @root : ASTNode)
@@ -137,6 +138,7 @@ pub class ShareReach
     @defer_types = [] of Type
     @parent = Hash(UInt64, Def?).new
     @std_dirs = Hash(String, Bool).new
+    @std_files = Hash(String, Bool).new
   end
 
   def visitor : MainVisitor
@@ -398,7 +400,9 @@ pub class ShareReach
 
   # Hosted ShareReach#std_at?: a file in a directory, or under one, that holds `iyi/prelude.iyi`.
   def std_file?(file : String) : Bool
-    std_dir?(File.dirname(File.expand_path(file)))
+    known = @std_files[file]?
+    return known unless known.nil?
+    @std_files[file] = std_dir?(File.dirname(File.expand_path(file)))
   end
 
   def std_dir?(dir : String) : Bool

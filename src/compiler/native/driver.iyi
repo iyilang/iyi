@@ -4,6 +4,7 @@ module compiler/native/driver
 # into .text, and lay the globals acc into their sections. Every failure is returned as its reason.
 
 import compiler/ir/types::{IrType}
+import compiler/collector_growth::{pace_collector}
 import compiler/ir/inst::{Op, Inst}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
@@ -247,6 +248,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   text_align = desc.code_align
   mod.functions.each do |fn|
     next if fn.declaration?
+    pace_collector
     mf = function_mir(mod, fn, syms, darwin, desc)
     return mf if mf.is_a?(String)
     declare_jump_tables(obj, mf.as(MFunction))

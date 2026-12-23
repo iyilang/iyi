@@ -2716,6 +2716,11 @@
   was typed as `find`'s last value alone: a value stored elsewhere in the
   same block read as nil, and most such programs were refused with
   "downcast Nil to (Int32 | Nil)".
+- **The self-hosted compiler types a variable a `defer` or a proc closes
+  over once per instance of its method.** A generic method called with
+  two argument lists was refused when a closure read a variable assigned
+  again, and so was a `defer` that narrows one
+  (`conn = nil; conn = open; defer conn.close if conn`).
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a

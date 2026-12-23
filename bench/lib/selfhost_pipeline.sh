@@ -2009,7 +2009,7 @@ prove_mutation "a declared local's closured type is its declared type, not the u
 # program is compiled again for them, the walk follows hosted's yielded-block rule (assign_to_meta_var: a block's write
 # to a variable from outside it makes it mutably closured), and the union settles over every write, later ones too.
 prove_mutation "a recorded closured read keeps its flow type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return hints.read_type(key, flow, @program)' '      return nil' -- \
+  '      return hints.read_type(key, flow, @program, typing_def, param_type?(node.name))' '      return nil' -- \
   builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 prove_mutation "a program with recorded closured reads is not compiled again" "$REPO/src/compiler/compiler.iyi" \
   '  CLOSURED_RUNS = 8' '  CLOSURED_RUNS = 1' -- \
@@ -3353,19 +3353,18 @@ prove_mutation "a defer cleanup proc's reads are hinted by the key of the scope'
   closure_run_mutation_check pipeline_closure_defer_union || status=1
 prove_mutation "a read in a defer cleanup's proc is typed with the key of the scope's inline copy" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if (literal = @literal_def) && literal.iyi_defer?' '      if (literal = @literal_def) && false' -- \
+  '      key = ClosuredHints.cleanup_key(key) if cleanup' '      nil' -- \
   builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
 prove_mutation "a cleanup's reads of a variable it narrows are all bound to the union" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
-  '      binding.first_cleanup_read?(reader) if false' -- \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      note_cleanup_entry(name) if cleanup' '      nil' -- \
   builds_mutation_check pipeline_closure_defer_union "undefined method 'size' for Int32 (compile-time type is (Int32 | String))" || status=1
 # The proof runs the executable the mutant's pipeline builds, so it needs a host that runs what the tool builds without
 # a target (a Windows host builds an ELF there).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a cleanup's reads after its own write are union reads" \
-    "$REPO/src/compiler/semantic/closures.iyi" \
-    '      writer.cleanup_written << binding.variable.name unless writer.cleanup_written.includes?(binding.variable.name)' '      nil' -- \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        note_cleanup_entry(v.name)' '        nil' -- \
     closure_panic_mutation_check pipeline_closure_defer_union_panic || status=1
 fi
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -3430,24 +3429,44 @@ prove_mutation "a block a cleanup runs writes a type the flow after the handler 
       @misread_vars[name] = "variable '"'"'#{name}'"'"' is read after a `defer` whose cleanup runs a block' -- \
   builds_mutation_check pipeline_closure_defer_later_write 'is read after a `defer` whose cleanup runs a block that wrote it as' || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
-# assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at
-# the `defer`, so it refuses by name.
-CLOSURE_NARROW="is narrowed in a defer cleanup, which hosted narrows from every type assigned to it"
-if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_refused.iyi" > "$WORK/closure_defer_narrow.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_defer_narrow_refused"
-  cat "$WORK/closure_defer_narrow.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_narrow_refused "$CLOSURE_NARROW"; then
-  echo "  pipeline_closure_defer_narrow_refused built by hosted, refused by native: $CLOSURE_NARROW"
+# assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow prints as the panic runs the cleanup's proc), and the
+# port, which narrowed what the flow holds at the `defer`, types the program again with the union.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_narrow panic; then
+    echo "  pipeline_closure_defer_narrow runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_narrow.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer_narrow does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a defer cleanup's narrowing of a variable is typed from the flow at the defer" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        existing = cleanup_narrowed_from(name, existing)' '        nil' -- \
+    closure_run_mutation_check pipeline_closure_defer_narrow panic || status=1
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_branch_write panic; then
+    echo "  pipeline_closure_defer_branch_write runs as hosted's"
+  else
+    echo "  FAIL: pipeline_closure_defer_branch_write does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a variable a cleanup writes in a branch stays the cleanup's own entry" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    entries.reject { |name| renewed.includes?(name) }' '    entries' -- \
+    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
+  prove_mutation "a loop or a block in a cleanup leaves the cleanup's own entries" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    @cleanup_entries = [] of String
+    @cleanup_renewed << ""' '    nil' -- \
+    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
+  prove_mutation "a pass that types a cleanup again starts with the entries the last one left" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          @cleanup_entries = pass.cleanup_entries
+' '' -- closure_run_refusal_check pipeline_closure_defer_narrow || status=1
+  prove_mutation "a typeof in a cleanup closes over the variable it names" "$REPO/src/compiler/semantic/closures.iyi" \
+    '        return binding if @in_typeof' '        nil' -- \
+    closure_run_refusal_check pipeline_closure_defer_branch_write || status=1
 else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_refused"
-  status=1
+  host_limited "selfhost_pipeline: pipeline_closure_defer_narrow's run checks need a host that runs the programs it builds"
 fi
-prove_mutation "a defer cleanup's narrowing of a variable is typed from the flow at the defer" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if off = binding.narrowing_cleanup_off(whole)' '          if (off = binding.narrowing_cleanup_off(whole)) && false' -- \
-  refuses_with_mutation_check pipeline_closure_defer_narrow_refused "$CLOSURE_NARROW" || status=1
 
 # A cleanup narrows a variable an ordinary proc literal writes after the `defer`: hosted refuses it (undefined method 'size'
 # for Float64, from the type of every value assigned), the port narrowed its flow's type to nothing and built it, so it
@@ -3469,41 +3488,25 @@ prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is t
   '          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?' '          if false' -- \
   refuses_with_mutation_check pipeline_closure_defer_narrow_proc_refused "$CLOSURE_NARROW_PROC" || status=1
 
-# A def typed for two argument lists shares one hinted union per variable position, where hosted's is per instance: a
-# hinted variable of such a def is refused by name (pipeline_closure_defer_shared_refused printed the first instance's Nil
-# in the second).
-CLOSURE_SHARED="in a def typed for more than one argument list"
-if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_shared_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_shared_refused.iyi" > "$WORK/closure_defer_shared.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_defer_shared_refused"
-  cat "$WORK/closure_defer_shared.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_shared_refused "$CLOSURE_SHARED"; then
-  echo "  pipeline_closure_defer_shared_refused built by hosted, refused by native: $CLOSURE_SHARED"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_shared_refused"
-  status=1
-fi
-prove_mutation "a hinted variable of a def typed for several argument lists takes the shared union" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if @refusal.nil? && @shared && !binding.hinted.empty? && shared_union_differs?(binding, program)' '      if false' -- \
-  refuses_with_mutation_check pipeline_closure_defer_shared_refused "$CLOSURE_SHARED" || status=1
-# Instances that assign the variable the same types share one union that is each one's: the program builds and runs as
-# hosted's (the instances of std_websocket_exercise's `upgrade` are such).
+# A def typed for two argument lists has one hinted union per instance, as hosted has a MetaVar per instance: in
+# pipeline_closure_defer_shared the instances assign a variable different types, in pipeline_closure_defer_shared_same the same
+# ones (the instances of std_websocket_exercise's `upgrade` are such). One union for all of them gives the second the first's Nil.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_shared_same; then
-    echo "  pipeline_closure_defer_shared_same runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_shared_same.runcheck.typed.out")"
-  else
-    echo "  FAIL: pipeline_closure_defer_shared_same does not run as hosted's"
-    status=1
-  fi
+  for stem in pipeline_closure_defer_shared pipeline_closure_defer_shared_same; do
+    if closure_run_check "$WORK/tool$EXE" "$stem"; then
+      echo "  $stem runs as hosted's: $(tr '\n' ' ' < "$WORK/$stem.runcheck.typed.out")"
+    else
+      echo "  FAIL: $stem does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a hinted variable of a def typed for several argument lists takes one union for all of them" \
+    "$REPO/src/compiler/semantic/closured_hints.iyi" \
+    '    name = instance ? "#{group}|#{instance.object_id}" : group' '    name = group' -- \
+    closure_run_refusal_check pipeline_closure_defer_shared || status=1
 else
-  host_limited "selfhost_pipeline: pipeline_closure_defer_shared_same's run check needs a host that runs the programs it builds"
+  host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_shared need a host that runs the programs it builds"
 fi
-prove_mutation "instances that assign a hinted variable the same types are refused as different ones" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      return known != mine' '      return true' -- \
-  builds_mutation_check pipeline_closure_defer_shared_same "$CLOSURE_SHARED" || status=1
 
 # A `defer` cleanup writes a variable of the scope after an `if`, a `while` or a `typeof` (the expansion of an array or hash
 # literal with elements and no `of`) of the same cleanup: hosted carries the cleanup's writes into the flow after the `defer`

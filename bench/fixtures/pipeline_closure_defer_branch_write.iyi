@@ -1,0 +1,54 @@
+# A `defer` cleanup writes a variable of its scope in a branch, a loop or a block, and reads it after: hosted gives the variable
+# after such a construct a new entry, which no longer is the cleanup's own, so the read has the type of every value assigned.
+# The port kept it as the cleanup's entry and typed the read from the last writes: `Array(String)` for the first one below.
+def branch(v : Int32 | String)
+  defer begin
+    if v.is_a?(Int32)
+      v = "x"
+    end
+    puts [v].class
+  end
+  puts "branch"
+end
+
+def run
+  v = 1
+  v = "s"
+  defer begin
+    v = 2.5
+    puts [v].class
+    [1].each { v = 'c' }
+    puts [v].class
+    v = 2.5
+    if v
+      puts [v].class
+    end
+    puts [v].class
+    v = 2.5
+    i = 0
+    while i < 1
+      v = nil
+      i += 1
+    end
+    puts [v].class
+  end
+  defer puts typeof(v)
+  raise "boom"
+end
+
+# The first read after a block's write is the condition; the branch reads what the condition narrowed.
+def narrowed
+  v = nil
+  v = "abc"
+  defer begin
+    [1, 2].each { v = 5 }
+    if v
+      puts [v].class
+    end
+    puts typeof(v)
+  end
+  run
+end
+
+branch(1)
+narrowed

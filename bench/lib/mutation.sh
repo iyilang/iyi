@@ -231,6 +231,10 @@ _prove_mutation_run() {
     echo "    $MUTATION_LEFT_BY leaves: $label"
     return 0
   fi
+  if [ -n "${MUTATION_ONLY:-}" ] && ! [[ "$label" =~ $MUTATION_ONLY ]]; then
+    echo "    only leaves: $label"
+    return 0
+  fi
 
   # MUTATION_SKIP=1 is for a quick look at a gate's fixtures while working: no mutation is applied, and each proof
   # answers as NOT caught, so the gate ends red by its own count and a quick run can never be read as a pass.

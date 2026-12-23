@@ -248,6 +248,21 @@ pub class CallMatch
     end
   end
 
+  # Hosted restricts an argument against a union restriction alternative by alternative: one that is not a path to a free
+  # variable and does not take the argument never looks the variables it writes up (`Array(A)` against nil or an Int32 of
+  # `Array(A) | Int32 | Nil`), so a variable only such unions write stays unbound without the "undefined constant" a
+  # restriction that needed it raises.
+  def self.written_by_unions_only?(definition : Def, name : String) : Bool
+    met = false
+    definition.args.each do |arg|
+      written = arg.restriction
+      next if written.nil? || !FreeBindings.mentions?(written.as(ASTNode), [name])
+      return false unless written.is_a?(Union)
+      met = true
+    end
+    met
+  end
+
   # Hosted Type#restrict(Union) and UnionType#restrict(Union) raise when a union restriction writes more than one bare
   # free name that is unbound when its argument is restricted (`x : T | U`).
   def self.two_free_names_in_union?(node : ASTNode, free : Array(String), opened : Array(String)) : Bool
@@ -286,8 +301,10 @@ pub class CallMatch
     # matches is the match. The first argument restricted binds a bare free name to its own type; each later argument
     # for that name must equal it or be cast to it (`Math.gcd(4, wide)` takes T from `wide`, `Math.max(2, 2.5)` from
     # 2.5). A cast argument is given the bound type, which is what the def is then matched with.
+    # The written order casts the named arguments too, so a call with no positional one has that order to try.
     rotation = 0
     count = signature.arg_types.size
+    count = 1 if count == 0 && signature.named_args
     while rotation < count
       cast = CallMatch.cast_to_free_names(ts, defining, owner, self_type, signature, definition, free.as(Array(String)), nodes.as(Array(ASTNode)), rotation)
       unless cast.nil?
@@ -794,6 +811,21 @@ pub class CallMatch
           named_i += 1
           next
         end
+        # A restriction that writes a free variable is matched as a positional one is (hosted restricts the argument by the
+        # written type either way): the variable it writes may stay unbound - `args : Array(A)? = nil` given nil - and is
+        # then no lookup.
+        written_param = definition.args[index].restriction
+        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)
+          answer = ArgRestriction.restrict_argument(ts, defining, written_param.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
+          if answer.error
+            return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written_param, named_arg.type)
+          end
+          return MatchAttempt.none if answer.type.nil?
+          exact = false if answer.type.as(Type) != named_arg.type
+          named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
+          named_i += 1
+          next
+        end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error
           return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
@@ -920,6 +952,7 @@ pub class CallMatch
             deferred = true unless named
           end
           deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])
+          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])
           return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred
         end
         j += 1

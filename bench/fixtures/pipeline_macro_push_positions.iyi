@@ -1,0 +1,43 @@
+# A `{{ }}` written inside a top-level expression is expanded where the top-level pass reads it, in source order, so a `<<` or
+# `push` a later `{% %}` makes on a constant's array is not seen by it (hosted top_level_visitor.cr visits the expression's parts
+# for their macros). The port expanded it where the body typer reached it, after every later top-level site. Each place a
+# top-level expression holds one: an argument, an assignment's value, a condition, a block's body, a proc's body, an
+# interpolation, a ternary, an array element, a hash value, a receiver and an argument of a nested call.
+A = [1, 2]
+B = {1, 2}
+C = [[1], [2]]
+
+def twice(&)
+  yield
+  yield
+end
+
+puts({{ A.size }})
+v = {{ A.size }}
+puts v
+puts 1 if {{ A.size == 2 }}
+twice do
+  puts {{ A.size }}
+end
+pr = -> { {{ A.size }} }
+puts pr.call
+puts "#{{{ A.size }}}"
+puts(true ? {{ A.size }} : 0)
+puts [{{ A.size }}, {{ B.size }}].size
+puts({1 => {{ A.size }}}.size)
+puts({{ A.size }}.to_s.size)
+puts((1 + {{ A.size }}).to_s)
+{% A << 3 %}
+puts({{ A.size }})
+{% A.push(4) %}
+{% B << 3 %}
+{% C << [3] %}
+v = {{ A.size }}
+puts v
+puts({{ B.size }})
+puts({{ C.size }})
+twice do
+  puts {{ A.size }}
+end
+puts "#{{{ A.size }}}"
+puts [{{ A.size }}, {{ B.size }}].size

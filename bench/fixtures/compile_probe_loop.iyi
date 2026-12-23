@@ -1,0 +1,127 @@
+# A def that does not type, called by thirty others: hosted types each def once and keeps what the first said, so the program is
+# typed once however many call it (bench/selfhost_compile_exercise.sh).
+def bad(a : Int64, b : Int32) : Int64
+  a + b
+end
+
+def caller0(x : Int64) : Int64
+  bad(x, 0)
+end
+
+def caller1(x : Int64) : Int64
+  bad(x, 1)
+end
+
+def caller2(x : Int64) : Int64
+  bad(x, 2)
+end
+
+def caller3(x : Int64) : Int64
+  bad(x, 3)
+end
+
+def caller4(x : Int64) : Int64
+  bad(x, 4)
+end
+
+def caller5(x : Int64) : Int64
+  bad(x, 5)
+end
+
+def caller6(x : Int64) : Int64
+  bad(x, 6)
+end
+
+def caller7(x : Int64) : Int64
+  bad(x, 7)
+end
+
+def caller8(x : Int64) : Int64
+  bad(x, 8)
+end
+
+def caller9(x : Int64) : Int64
+  bad(x, 9)
+end
+
+def caller10(x : Int64) : Int64
+  bad(x, 10)
+end
+
+def caller11(x : Int64) : Int64
+  bad(x, 11)
+end
+
+def caller12(x : Int64) : Int64
+  bad(x, 12)
+end
+
+def caller13(x : Int64) : Int64
+  bad(x, 13)
+end
+
+def caller14(x : Int64) : Int64
+  bad(x, 14)
+end
+
+def caller15(x : Int64) : Int64
+  bad(x, 15)
+end
+
+def caller16(x : Int64) : Int64
+  bad(x, 16)
+end
+
+def caller17(x : Int64) : Int64
+  bad(x, 17)
+end
+
+def caller18(x : Int64) : Int64
+  bad(x, 18)
+end
+
+def caller19(x : Int64) : Int64
+  bad(x, 19)
+end
+
+def caller20(x : Int64) : Int64
+  bad(x, 20)
+end
+
+def caller21(x : Int64) : Int64
+  bad(x, 21)
+end
+
+def caller22(x : Int64) : Int64
+  bad(x, 22)
+end
+
+def caller23(x : Int64) : Int64
+  bad(x, 23)
+end
+
+def caller24(x : Int64) : Int64
+  bad(x, 24)
+end
+
+def caller25(x : Int64) : Int64
+  bad(x, 25)
+end
+
+def caller26(x : Int64) : Int64
+  bad(x, 26)
+end
+
+def caller27(x : Int64) : Int64
+  bad(x, 27)
+end
+
+def caller28(x : Int64) : Int64
+  bad(x, 28)
+end
+
+def caller29(x : Int64) : Int64
+  bad(x, 29)
+end
+
+puts caller0(1_i64)

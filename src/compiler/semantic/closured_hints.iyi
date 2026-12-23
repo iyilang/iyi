@@ -223,6 +223,25 @@ pub class ClosuredHints
     false
   end
 
+  def reads_since(mark : Int32) : Array(Tuple(ClosuredMeta, Int32))
+    reads = [] of Tuple(ClosuredMeta, Int32)
+    i = mark
+    while i < @read_log.size
+      reads << @read_log[i]
+      i += 1
+    end
+    reads
+  end
+
+  def reads_current?(reads : Array(Tuple(ClosuredMeta, Int32))) : Bool
+    reads.each { |entry| return false if entry[1] < entry[0].version }
+    true
+  end
+
+  def log_reads(reads : Array(Tuple(ClosuredMeta, Int32))) : Nil
+    reads.each { |entry| @read_log << entry }
+  end
+
   def truncate_log(mark : Int32) : Nil
     @read_log.truncate(0, mark) if mark < @read_log.size
   end

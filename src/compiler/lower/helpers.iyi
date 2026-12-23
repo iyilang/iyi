@@ -9,11 +9,12 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
-import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst}
+import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, DebugLoc}
+import compiler/foundation/location::{Location}
 import compiler/ir/values::{Value, u64_as_i64}
 import compiler/semantic/match::{NumericAutocast}
 import compiler/semantic/math_interpreter::{MathInterpreter, MathValue}
-import compiler/ir/function::{Function, Global, Linkage}
+import compiler/ir/function::{Function, Global, Linkage, DebugSubprogram}
 import compiler/lower/pending::{refuse_port}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
@@ -73,6 +74,59 @@ pub def host_location_text(filename : String, line : Int32, column : Int32, wind
   return "#{line}:#{column}" if filename.empty? && !pragma_file
   named = pragma_file ? filename : (HostNames.recorded(filename) || host_filename(filename, windows))
   "#{named}:#{line}:#{column}"
+end
+
+# A place as the debug tables spell it: the file as hosted names it (see host_location_text), the line and column of
+# the hosted `expanded_location` - a node a macro's expansion wrote is at the outermost site that expanded it.
+pub def debug_loc_of(low : Lowerer, loc : Location) : DebugLoc
+  files = loc.pragma_file ? low.debug_pragma_files : low.debug_files
+  index = files[loc.filename]?
+  if index.nil?
+    named = loc.pragma_file ? loc.filename : (HostNames.recorded(loc.filename) || host_filename(loc.filename, windows_host?))
+    index = low.module.file_index(named)
+    files[loc.filename] = index.as(Int32)
+  end
+  DebugLoc.new(index.as(Int32), loc.expanded_line, loc.expanded_column)
+end
+
+# The hosted `set_current_debug_location(node)`: what is emitted from here on carries `node`'s place in the debug
+# tables, until another is set; a node with no place clears it. Only a build that wants backtraces keeps places.
+pub def set_debug_location(low : Lowerer, node : ASTNode) : Nil
+  return unless low.module.debug_lines
+  loc = node.location
+  low.builder.set_debug_loc(loc.nil? ? nil : debug_loc_of(low, loc.as(Location)))
+end
+
+# The hosted `emit_fun_debug_metadata`: the function is named `display` in the debug tables, at `place` (the file and
+# line it begins at); a function with no place is not named there at all, which is the hosted `emit_def_debug_metadata`.
+pub def describe_function(low : Lowerer, fn : Function, display : String, place : Location?) : Nil
+  return unless low.module.debug_lines
+  if loc = place
+    here = debug_loc_of(low, loc)
+    fn.subprogram = DebugSubprogram.new(display, fn.name, here.file, here.line)
+  end
+end
+
+# The hosted `set_internal_fun_debug_location`: a function the compiler makes (the program's own code, a constant's
+# initializer, a dispatch) is named after itself, at `place` or else at the place hosted gives one with none, the file
+# `??` at line 0; its code carries that place until a node sets another.
+pub def describe_internal_function(low : Lowerer, fn : Function, place : Location?) : Nil
+  return unless low.module.debug_lines
+  if loc = place
+    describe_function(low, fn, fn.name, loc)
+    set_debug_place(low, loc)
+  else
+    unknown = low.module.file_index("??")
+    fn.subprogram = DebugSubprogram.new(fn.name, fn.name, unknown, 0)
+    low.builder.set_debug_loc(DebugLoc.new(unknown, 0, 0))
+  end
+end
+
+# The same for a place that is not a node's (a constant's first location).
+pub def set_debug_place(low : Lowerer, loc : Location?) : Nil
+  return unless low.module.debug_lines
+  return if loc.nil? # hosted set_current_debug_location(location) keeps what is set when it has none
+  low.builder.set_debug_loc(debug_loc_of(low, loc.as(Location)))
 end
 
 # The hosted `windows_personality_fun` (exception.cr:402): `declare i32 @__CxxFrameHandler3(...)`, declared where
@@ -550,6 +604,7 @@ pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : F
   ptr = low.module.types.ptr
   fun_type = low.module.types.func([ptr] of IrType, low.module.types.void)
   fn = low.begin_main_function(fun_name, fun_type, false)
+  describe_internal_function(low, fn, nil) # hosted codegen.cr:1832
   fn.linkage = Linkage::Internal
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil)
   store_aligned(low, global, fn.param(0))

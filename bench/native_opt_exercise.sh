@@ -1768,12 +1768,12 @@ mutation_result R7a
 prove_mutation 'R7b: a loop with two inside successors is not rotated' src/compiler/ir/opt/layout.iyi \
   '    inside == 1' \
   '    inside >= 1 # mutation R7-inside: a header with two inside successors is rotated' \
-  -- mutation_check R7b layout two_inside || fail 'R7b was not caught'
+  -- mutation_check R7b layout two_inside_cold || fail 'R7b was not caught'
 mutation_result R7b
 prove_mutation 'R7c: an unconditional header is not rotated' src/compiler/ir/opt/layout.iyi \
   '    return false unless term.op == Op::CondBr && term.targets[0] != term.targets[1]' \
   '    return false unless (term.op == Op::CondBr && term.targets[0] != term.targets[1]) || term.op == Op::Br # mutation R7-condbr: an unconditional header is rotated' \
-  -- mutation_check R7c layout uncond_header || fail 'R7c was not caught'
+  -- mutation_check R7c layout uncond_header_cold || fail 'R7c was not caught'
 mutation_result R7c
 prove_mutation 'R7d: a search that returns from its body is rotated' src/compiler/ir/opt/layout.iyi \
   ' || early[loop_id] || ' \

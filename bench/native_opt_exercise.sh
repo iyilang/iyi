@@ -388,6 +388,8 @@ unroll_fixture_check inline guards inline
 unroll_fixture_check inline budget_settled_across_callers inline
 # A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
 unroll_fixture_check inline loop_site_midsize inline
+# The same with the call two blocks away from the back-edge.
+unroll_fixture_check inline loop_site_deep inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function called only from a raise path is still called.
@@ -1322,6 +1324,21 @@ prove_mutation 'M2: stores have side effects' src/compiler/ir/opt/effects.iyi \
   '  return false if i.op == Op::Store # mutation M2: stores have side effects' \
   -- mutation_check M2 dce keep_store || fail 'M2 was not caught'
 mutation_result M2
+prove_mutation 'LH1: a loop holds only the blocks that end in its back-edge' src/compiler/ir/opt/inline.iyi \
+  '      if to != header && !seen[to] # mutation LH1: every block that reaches the back-edge is in the loop' \
+  '      if false # mutation LH1: every block that reaches the back-edge is in the loop' \
+  -- mutation_check LH1 inline loop_site_deep || fail 'LH1 was not caught'
+mutation_result LH1
+prove_mutation 'SP1: a change leaves the passes before it settled' src/compiler/ir/opt/pipeline.iyi \
+  '  fn.settled = 0_u64 if changed # mutation SP1: a change unsettles every pass' \
+  '  fn.settled = 0_u64 if false # mutation SP1: a change unsettles every pass' \
+  -- mutation_check SP1 release full release || fail 'SP1 was not caught'
+mutation_result SP1
+prove_mutation 'KT1: two keys with the same first slot are one key' src/compiler/ir/opt/cse.iyi \
+  '      return slot if @hashes[id] == hash && same_words?(id, from) # mutation KT1: a slot is taken by its key alone' \
+  '      return slot # mutation KT1: a slot is taken by its key alone' \
+  -- mutation_check KT1 release nested_objects release || fail 'KT1 was not caught'
+mutation_result KT1
 prove_mutation 'M3: replace phi uses' src/compiler/ir/opt/edit.iyi \
   '      set_operand(use.user, use.index, value) # mutation M3: phi uses too' \
   '      set_operand(use.user, use.index, value) unless use.user.op == Op::Phi # mutation M3: phi uses too' \

@@ -96,13 +96,13 @@ def chain_at(head : Block, uses : ValueInts) : Array(CompareLink)?
     break unless next_link.value == first.as(CompareLink).value
     break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)
     break if next_link.equal == next_link.other || next_link.equal == head || next_link.equal == candidate
-    break unless uses[next_link.compare] == 1 # a chain test read elsewhere stays
+    break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays
     links << next_link
     seen_values << next_link.constant
     seen_targets << next_link.equal
     current = next_link
   end
-  return nil unless links.size >= 3 && uses[first.as(CompareLink).compare] == 1
+  return nil unless links.size >= 3 && (uses[first.as(CompareLink).compare]? || 0) == 1
   last = links[links.size - 1]
   return nil if seen_targets.includes?(last.other) || last.other == head # the unequal end is a block of its own
   links

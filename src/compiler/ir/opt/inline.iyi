@@ -219,7 +219,7 @@ def loop_holds?(cfg : Cfg, dom : DomTree, header : Int32, id : Int32) : Bool
     from = work.pop
     cfg.succs(from).each do |to|
       return true if to == header && dom.dominates?(header, from)
-      if to != header && !seen[to]
+      if to != header && !seen[to] # mutation LH1: every block that reaches the back-edge is in the loop
         seen[to] = true
         work << to
       end

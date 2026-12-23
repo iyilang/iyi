@@ -471,7 +471,7 @@ class KeyTable
     slot = (hash & 1073741823_u64).to_i32 & mask
     while @slots[slot] >= 0
       id = @slots[slot]
-      return slot if @hashes[id] == hash && same_words?(id, from)
+      return slot if @hashes[id] == hash && same_words?(id, from) # mutation KT1: a slot is taken by its key alone
       slot = (slot + 1) & mask
     end
     slot

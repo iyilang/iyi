@@ -16,6 +16,9 @@ import compiler/ir/function::{Function}
 # leaves the tables of the first as they are. What it would lose is a value the newer range numbered again, so the
 # function of a table in use is not started again. The compiler's own source takes some 10^8 numbers with --release, of
 # the 2 * 10^9 there are.
+#
+# One thread at a time: the counters are the process's, and a constant, a global or a function is an operand of several
+# functions, so two functions worked on in parallel would number it over each other.
 pub class Numbering
   @@value_base : Int32 = 1
   @@value_next : Int32 = 1

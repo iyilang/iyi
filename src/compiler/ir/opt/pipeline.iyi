@@ -202,8 +202,8 @@ def run_unsettled_pass(mod : Module, fn : Function, id : PassId, graph : CallGra
   local = local_pass?(id, contained)
   return false if local && fn.settled & own != 0_u64
   changed = run_scheduled_pass(mod, fn, id, graph, budget, escape, partitioned, contained)
-  fn.settled = 0_u64 if changed
-  fn.settled = fn.settled | own if local && (!changed || finishes?(id)) # mutation settled-after-change
+  fn.settled = 0_u64 if changed # mutation SP1: a change unsettles every pass
+  fn.settled = fn.settled | own if local && (!changed || finishes?(id))
   changed
 end
 

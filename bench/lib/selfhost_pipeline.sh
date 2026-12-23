@@ -2725,7 +2725,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a class's offsets start after a type id" "$REPO/src/compiler/lower/lower.iyi" \
     '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))' \
     '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + 1)' -- \
-    closure_run_mutation_check pipeline_offsetof || status=1
+    closure_run_refusal_check pipeline_offsetof || status=1
 else
   host_limited "selfhost_pipeline: the offsetof run checks need a host that runs the programs they build"
 fi
@@ -4646,7 +4646,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' \
     $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' -- \
-    builds_mutation_check pipeline_double_splat_restricted '`Box.new` can'"'"'t infer `T` from its arguments: write it, `Box(Int32).new`' || status=1
+    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \

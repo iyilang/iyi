@@ -2532,29 +2532,25 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"
 fi
 
-# What the port cannot match to hosted is refused by name, never run differently (hosted builds each of these fixtures): `<<`
-# on a constant's array, which hosted runs where its top-level site is reached, in source order, and the port expands a
-# top-level expression's `{{ }}` after the later top-level sites. A case the port runs as hosted does is checked below.
+# A `{{ }}` written inside a top-level expression is expanded where the declarations pass reads it, in source order, so a `<<` on a
+# constant's array that a later site makes is not seen by it (T19Macro2; hosted top_level_visitor.cr): pipeline_macro_push_const
+# (a call's argument) and pipeline_macro_push_positions (each place a top-level expression holds one). The port expanded it where the
+# body typer reached it, after the later top-level sites, and refused a `<<` on a constant's array by name.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  RW_ROWS=(
-    "pipeline_macro_push_const|on the value of a constant"
-  )
-  rw_ok=1
-  for row in "${RW_ROWS[@]}"; do
-    if refused_with "$WORK/tool$EXE" "${row%%|*}" "${row#*|}"; then
-      echo "  ${row%%|*} is refused by name"
+  for push_fixture in pipeline_macro_push_const pipeline_macro_push_positions; do
+    if closure_run_check "$WORK/tool$EXE" "$push_fixture"; then
+      echo "  $push_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$push_fixture.runcheck.typed.out" | cut -c1-160)"
     else
-      echo "  FAIL: ${row%%|*} is not refused by name"
-      rw_ok=0; status=1
+      echo "  FAIL: $push_fixture does not run as hosted's"
+      status=1
     fi
   done
-  if [ "$rw_ok" -eq 1 ]; then
-    prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '          mark_shared(constant)' '          nil' -- \
-      refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
-  fi
+  prove_mutation "a site inside a top-level expression is expanded again where it is typed anywhere" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @program.nested_site_expansions[node.object_id] = pieces.empty? ? Nop.new : (pieces.size == 1 ? pieces[0] : Expressions.new(pieces))' \
+    '    nil' -- \
+    closure_run_mutation_check pipeline_macro_push_const || status=1
 else
-  host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the macro push run checks need a host that runs the programs they build"
 fi
 
 # `@type` at the top level is the program, `main` as a name (T19Macro2; hosted interpreter.cr:736-738, Type#to_s):

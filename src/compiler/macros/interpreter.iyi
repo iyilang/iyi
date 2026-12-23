@@ -129,7 +129,6 @@ pub class MacroInterpreter
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
     @unread_ends = Set(UInt64).new
-    @shared = Set(UInt64).new
   end
 
   def host_flags_now : Array(String)
@@ -193,33 +192,6 @@ pub class MacroInterpreter
   # number with a number, a string or identifier with either; anything else "can't compare"). The order is
   # Crystal's stable Slice.merge_sort! (sort_merge below), comparison for comparison, so a pair that cannot
   # be compared is the one hosted names.
-  # A constant's array or tuple literal (and the ones inside it): hosted runs a `<<` on it where the site is reached,
-  # in source order, and the port expands a top-level expression's `{{ }}` after the later top-level sites.
-  def mark_shared(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral)
-      return nil if @shared.includes?(node.object_id)
-      @shared.add(node.object_id)
-      node.as(ArrayLiteral).elements.each { |element| mark_shared(element) }
-    elsif node.is_a?(TupleLiteral)
-      return nil if @shared.includes?(node.object_id)
-      @shared.add(node.object_id)
-      node.as(TupleLiteral).elements.each { |element| mark_shared(element) }
-    end
-    nil
-  end
-
-  # Whether `<<` or `push` on *receiver* is one the port cannot match to hosted; the refusal is recorded at *call*.
-  def refuse_push(receiver : ASTNode, call : Call) : Bool
-    return false unless call.name == "<<" || call.name == "push"
-    return false unless receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral)
-    class_name = MacroMethods.node_class_name(receiver)
-    if @shared.includes?(receiver.object_id)
-      fail_at(call, "macro method '#{class_name}##{call.name}' on the value of a constant is not ported: hosted runs it where the site is reached, in source order")
-      return true
-    end
-    false
-  end
-
   def sort_by_call(receiver : ASTNode, call : Call) : ASTNode
     class_name = MacroMethods.node_class_name(receiver)
     # Hosted evaluates the arguments before it checks them (interpreter.cr visit(Call)).
@@ -1133,7 +1105,6 @@ pub class MacroInterpreter
       end
       if lookup = @path_lookup
         if constant = lookup.call(path)
-          mark_shared(constant)
           return constant
         end
       end
@@ -1274,7 +1245,6 @@ pub class MacroInterpreter
       if cl.name == "sort_by" && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
         return sort_by_call(receiver, cl)
       end
-      return Nop.new if refuse_push(receiver, cl)
       eval_args = cl.args.map { |a| evaluate(a) }
       eval_named : Hash(String, ASTNode)? = nil
       if named = cl.named_args

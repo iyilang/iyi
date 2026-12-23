@@ -57,7 +57,9 @@ port_message() {
   line=$(grep '^iyi-compile-native: ' "$1" | tail -n 1)
   if [ -n "$line" ]; then
     line="${line#iyi-compile-native: }"
-    printf '%s\n' "${line#*: }"
+    line="${line#*: }"
+    # The port says where it read the macro code; what follows is hosted's sentence.
+    printf '%s\n' "${line#macro control expansion: }"
     return
   fi
   line=$(grep -m1 '^Error: ' "$1" || true)
@@ -852,6 +854,12 @@ lib_alias_port() {
 macro_type_class_port() {
   prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
 }
+macro_numbers_port() {
+  prelude_port macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi
+}
+settled_returns_port() {
+  prelude_port settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi
+}
 # A block's parameter types are the virtual types of the classes the proc type written for it names.
 block_input_virtual_port() {
   prelude_port block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi
@@ -1344,6 +1352,26 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | head -6 | tr '\n' ' ')" = "3.5 Float64 3.5 4.5 1.0 3.75 " ] \
+   && macro_numbers_port; then
+  echo "  compile_macro_numbers: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the numbers of macro code diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_macro_numbers.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_settled_returns.txt")" = "$(printf '1\nfound\nmissing\nno names')" ] \
+   && settled_returns_port; then
+  echo "  compile_settled_returns: identical stdout ($(tr -d '\r' < "$WORK/out_cr_settled_returns.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the values a block returns while its writer settles diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_settled_returns.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
 if mod_pair_shipped mod_packages main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_mod_packages.txt")" = "$(printf "hello from liba v1.1.0, util says liba's util\ngreen\nhello from liba v1.1.0, util says liba's util / green\next of libc, libc's util\nliba's util\nthe program's util")" ] \
    && mod_packages_port; then
@@ -1684,6 +1712,9 @@ refusal_parity "an instance variable assigned only by a generic class's macro" b
 refusal_parity "a class variable assigned only by a macro call in a def" bench/fixtures/compile_macro_cvar_call_refused.iyi --prelude=empty
 refusal_parity "a class variable assigned only by a macro site in a def" bench/fixtures/compile_macro_cvar_site_refused.iyi --prelude=empty
 refusal_parity "a class variable assigned only by a generic class's macro" bench/fixtures/compile_macro_cvar_generic_refused.iyi --prelude=empty
+# A macro's number that has no value is refused where hosted refuses it, not answered.
+refusal_parity "a macro's remainder by zero" bench/fixtures/compile_macro_number_zero_refused.iyi --prelude=empty
+refusal_parity "a macro's integer past its kind" bench/fixtures/compile_macro_number_overflow_refused.iyi --prelude=empty
 
 # 9. A file first required below the first code of a module header is read inside that module (hosted declares its types,
 # methods and constants as the module's, `Mm::D`, and runs its code where the require is written): both compilers build
@@ -4102,6 +4133,44 @@ mutate_compiler_source "an enum base type is an integer type by its name" \
   '      return true if known && known.object_id == type.object_id' \
   '      return true if type.name == name' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
+
+# The numbers of macro code (macros/numbers.iyi), each rule by the line of compile_macro_numbers it changes.
+mutate_compiler_source "a macro's / of two integers is an integer" \
+  "$REPO/src/compiler/macros/numbers.iyi" \
+  '    return quotient_of(number, right) if method == "/"' \
+  '    return integer(number, right, "//") if method == "/"' \
+  -- check_port_fn macro_numbers_port
+mutate_compiler_source "a macro's float beside an integer is computed as an integer" \
+  "$REPO/src/compiler/macros/numbers.iyi" \
+  '    if float?(number.kind) || float?(right.kind)' \
+  '    if float?(right.kind)' \
+  -- check_port_fn macro_numbers_port
+mutate_compiler_source "a macro's number literals of two kinds are equal by their text" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '      a.as(NumberLiteral) == b.as(NumberLiteral)' \
+  '      a.as(NumberLiteral).value == b.as(NumberLiteral).value' \
+  -- check_port_fn macro_numbers_port
+mutate_compiler_source "a macro's single beside a double is compared as a single" \
+  "$REPO/src/compiler/macros/numbers.iyi" \
+  '    left.kind == NumberKind::F64 || right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
+  '    left.kind == NumberKind::F64 && right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
+  -- check_port_fn macro_numbers_port
+mutate_compiler_source "a macro's whole power of a double is the correctly rounded one" \
+  "$REPO/src/compiler/macros/numbers.iyi" \
+  '    if right.kind == NumberKind::I32' \
+  '    if false' \
+  -- check_port_fn macro_numbers_port
+mutate_compiler_source "a macro's remainder by zero is answered" \
+  "$REPO/src/compiler/macros/numbers.iyi" \
+  '    return result.as(MathError).message if result.is_a?(MathError)' \
+  '    return NumberLiteral.new("0", NumberKind::I32) if result.is_a?(MathError)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi"
+# The values a block returns while the def it is written in is typed again go to that def's list.
+mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if held = @speculation.block_returns[definition]?' \
+  '    if (held = @speculation.block_returns[definition]?) && false' \
+  -- check_port_fn settled_returns_port
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

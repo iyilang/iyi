@@ -557,6 +557,9 @@ pub class SpeculationLedger
   # with a block, which a call typing that clone again keeps (MainVisitor#reusable_clone).
   getter variants : Hash(String, Array(DefInstance)) = Hash(String, Array(DefInstance)).new
   getter block_records : NodeMap(TypedInstance) = NodeMap(TypedInstance).new
+  # The list each such clone's returned values are kept in: a clone typed again keeps it, as it keeps its storage, since the
+  # instances the blocks in it were typed for make their `return`s again there (DefInstance#redo).
+  getter block_returns : NodeMap(Array(Type?)) = NodeMap(Array(Type?)).new
   getter captured : NodeMap(CapturedTyping) = NodeMap(CapturedTyping).new
   # The keys of calls to a def without a block parameter given a block, which are keyed only while visit(Expressions)
   # settles (MainVisitor#def_instance_key): their instances are forgotten when the settle ends.
@@ -5659,6 +5662,7 @@ pub class MainVisitor < TypeNodeHost
           @settle_undo.truncate(0, 0)
           @speculation.variants.clear
           @speculation.block_records.clear
+          @speculation.block_returns.clear
           # The calls keyed only while settling (def_instance_key) are typed again from here, as hosted types each.
           @speculation.settle_keys.each_key do |settled_key|
             @def_instances.delete(settled_key)
@@ -9283,6 +9287,18 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The empty list the values *definition* returns are kept in (SpeculationLedger#block_returns).
+  def fresh_returns(definition : Def, block : Block?) : Array(Type?)
+    return [] of Type? if block.nil? || @settle_depth == 0
+    if held = @speculation.block_returns[definition]?
+      held.truncate(0, 0)
+      return held
+    end
+    made = [] of Type?
+    @speculation.block_returns[definition] = made
+    made
+  end
+
   # What a recursive call reads from a declared def whose body is still being typed. Hosted binds the
   # call to the def, and the def to each `return` value as its body reaches it, so the call reads the
   # values returned so far, or the declared type (`type?` is `@type || freeze_type`) before any.
@@ -10603,7 +10619,7 @@ pub class MainVisitor < TypeNodeHost
     @while_next_vars = [] of Array(Hash(String, Type))
     @break_types = nil
     @next_types = nil
-    @return_types = [] of Type?
+    @return_types = fresh_returns(target_def, block)
     old_init_found_self = @init_found_self
     old_init_used_ivars = @init_used_ivars
     old_init_block_depth = @init_block_depth
@@ -10979,7 +10995,7 @@ pub class MainVisitor < TypeNodeHost
         @var_declared = Hash(String, DeclaredLocal).new
         @var_owners = Hash(String, LocalStorage).new
         @untyped_locals = Hash(String, String).new
-        @return_types = [] of Type?
+        @return_types = fresh_returns(target_def, block)
         recursive_frame.returns = @return_types
         @type_filters = nil
         @needs_type_filters = 0

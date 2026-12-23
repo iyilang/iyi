@@ -1260,8 +1260,8 @@ prove_mutation "System V: an eightbyte holding a float and an int is classed SSE
   '    if classes[idx] == class_none' \
   check_abi
 prove_mutation "call result: a narrow result is not canonicalised" "$ISEL" \
-  '      regs << canon(taken[k], locs[k].leaf_type) # canon-call-result' \
-  '      regs << taken[k] # canon-call-result' \
+  '    settled = iyi && callee.is_a?(Function) && !callee.as(Function).declaration?' \
+  '    settled = true' \
   check_narrow_call
 prove_mutation "internal result in memory: every leaf is written at the buffer's first word" "$ISEL" \
   '        store_leaf(vals[k], vop(@iyi_result_vreg), flat[k][0], flat[k][1])' \
@@ -1509,9 +1509,9 @@ prove_mutation "i128 extension: a zero extension of a narrow value keeps its sig
   check_wide_ops
 prove_mutation "i128 truncation: a narrow result is the low word as it is, not normalised" "$ISEL" \
   '    if op == Op::Trunc
-      bind_result(i, [canon(src, t)])' \
+      bind_result(i, [not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
   '    if op == Op::Trunc
-      bind_result(i, [i128?(src_type) ? src : canon(src, t)])' \
+      bind_result(i, [i128?(src_type) || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
   check_wide_ops
 prove_mutation "i128 division: udiv calls the signed helper" "$ISEL" \
   '      name = "__iyi_native_udivti3"' \

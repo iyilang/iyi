@@ -36,6 +36,7 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
+import compiler/ir/opt/fold::{not_negative?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
@@ -189,6 +190,7 @@ class X64Isel
     @tls_addresses = Hash(Value, {Int32, Int64}).new
     @bit_tests = Hash(Value, {Value, Value}).new
     @segment_variables = Hash(Value, Int32).new
+    @whole_reads = Hash(Value, Bool).new
     @mem_uses = Hash(Value, Int32).new
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
@@ -463,6 +465,11 @@ class X64Isel
     return tied_imm(XOp::AndImm, v, 1_i64) if w == 1
     return widen(XOp::Movsx, v, w) if w == 8 || w == 16 || w == 32 # canon-sign-extend
     tied_imm(XOp::SarImm, tied_imm(XOp::ShlImm, v, (64 - w).to_i64), (64 - w).to_i64)
+  end
+
+  # `v` in its canonical form, which it already has when `fits`.
+  def settle(v : Int32, t : IrType, fits : Bool) : Int32
+    fits ? v : canon(v, t)
   end
 
   # Signed uses of i1 interpret the canonical value 1 as -1.
@@ -1983,7 +1990,10 @@ class X64Isel
     divisor = (~divisor) &+ 1_u64 if signed && raw < 0_i64
     return false if divisor == 0_u64
     dividend = first_leaf(i.args[0])
-    dividend = zext(dividend, t) unless signed
+    dividend = zext(dividend, t) unless signed || not_negative?(i.args[0])
+    # A quotient by 2 or more is at most half the largest dividend and a remainder is below its divisor, so both are
+    # canonical as computed; the signed remainder has the dividend's sign and is no larger.
+    fits = signed ? (remainder || divisor >= 2_u64) : (remainder ? divisor <= 1_u64.unsafe_shl(bits - 1) : divisor >= 2_u64) # division-canonical
     power = (divisor & (divisor &- 1_u64)) == 0_u64
     shift = 0
     while power && (1_u64.unsafe_shl(shift.to_i64)) < divisor
@@ -1992,9 +2002,9 @@ class X64Isel
     if power && !signed
       if remainder
         mask = (divisor &- 1_u64).to_i64
-        bind_result(i, [canon(alu_const(XOp::And, XOp::AndImm, dividend, mask), t)])
+        bind_result(i, [settle(alu_const(XOp::And, XOp::AndImm, dividend, mask), t, fits)])
       else
-        bind_result(i, [canon(shifted(XOp::ShrImm, dividend, shift), t)])
+        bind_result(i, [settle(shifted(XOp::ShrImm, dividend, shift), t, fits)])
       end
       return true
     end
@@ -2008,11 +2018,11 @@ class X64Isel
       biased = tied(XOp::Add, dividend, bias)
       if remainder
         mask = 0_i64 &- 1_i64.unsafe_shl(shift.to_i64)
-        bind_result(i, [canon(tied(XOp::Sub, dividend, alu_const(XOp::And, XOp::AndImm, biased, mask)), t)])
+        bind_result(i, [settle(tied(XOp::Sub, dividend, alu_const(XOp::And, XOp::AndImm, biased, mask)), t, fits)])
       else
         quotient = tied_imm(XOp::SarImm, biased, shift.to_i64)
         quotient = tied_imm(XOp::Neg, quotient, 0_i64) if raw < 0_i64
-        bind_result(i, [canon(quotient, t)])
+        bind_result(i, [settle(quotient, t, fits)])
       end
       return true
     end
@@ -2037,7 +2047,7 @@ class X64Isel
       product = fits_simm32?(raw) ? tied_imm(XOp::ImulImm, quotient, raw) : tied(XOp::Imul, quotient, const_gpr(raw))
       quotient = tied(XOp::Sub, dividend, product)
     end
-    bind_result(i, [canon(quotient, t)])
+    bind_result(i, [settle(quotient, t, fits)])
     true
   end
 
@@ -2096,7 +2106,7 @@ class X64Isel
     a = first_leaf(i.args[0])
     constant = int_const(i.args[1])
     if op == Op::Shl || op == Op::LShr || op == Op::AShr
-      a = zext(a, t) if op == Op::LShr
+      a = zext(a, t) if op == Op::LShr && !not_negative?(i.args[0])
       kind = op == Op::Shl ? XOp::Shl : (op == Op::LShr ? XOp::Shr : XOp::Sar)
       if !constant.nil? && constant.as(Int64) >= 0_i64 && constant.as(Int64) < t.bits.to_i64
         imm_kind = op == Op::Shl ? XOp::ShlImm : (op == Op::LShr ? XOp::ShrImm : XOp::SarImm)
@@ -2104,11 +2114,11 @@ class X64Isel
         # An arithmetic shift of a canonical value is canonical, and so is a logical shift of its zero extension
         # by one or more.
         keeps = op == Op::AShr || (op == Op::LShr && constant.as(Int64) >= 1_i64)
-        bind_result(i, [keeps ? shifted_value : canon(shifted_value, t)])
+        bind_result(i, [keeps ? shifted_value : canon_result(i, shifted_value, t)])
         return
       end
       shifted_value = shift(kind, a, first_leaf(i.args[1]))
-      bind_result(i, [op == Op::AShr ? shifted_value : canon(shifted_value, t)])
+      bind_result(i, [op == Op::AShr ? shifted_value : canon_result(i, shifted_value, t)])
       return
     end
     if op == Op::SDiv || op == Op::UDiv || op == Op::SRem || op == Op::URem
@@ -2134,10 +2144,10 @@ class X64Isel
       # A bitwise operation on canonical (sign-extended) values is canonical: the extension commutes with it.
       if op == Op::Add
         sum = alu_const(XOp::Add, XOp::AddImm, a, value)
-        bind_result(i, [no_wrap ? sum : canon(sum, t)])
+        bind_result(i, [no_wrap || not_negative?(i) ? sum : canon_result(i, sum, t)])
       elsif op == Op::Sub
         difference = alu_const(XOp::Sub, XOp::SubImm, a, value)
-        bind_result(i, [no_wrap ? difference : canon(difference, t)])
+        bind_result(i, [no_wrap ? difference : canon_result(i, difference, t)])
       elsif op == Op::And
         bind_result(i, [alu_const(XOp::And, XOp::AndImm, a, value)])
       elsif op == Op::Or
@@ -2165,7 +2175,7 @@ class X64Isel
       return
     end
     wide = tied(kind, a, b)
-    bind_result(i, [no_wrap ? wide : canon(wide, t)])
+    bind_result(i, [no_wrap ? wide : canon_result(i, wide, t)])
   end
 
   # ---- i128: two registers, low then high --------------------------------------------------------
@@ -2665,6 +2675,14 @@ class X64Isel
     bind_result(i, regs)
   end
 
+  # Whether `v` is an i1 this selector makes with setcc.
+  def flag_value?(v : Value) : Bool
+    return false unless v.is_a?(Inst) && v.type.int? && v.type.bits == 1
+    inst = v.as(Inst)
+    return true if inst.op == Op::ICmp || inst.op == Op::FCmp
+    inst.op == Op::ExtractValue && inst.aux_int == 1_i64 && inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::Intrinsic
+  end
+
   def lower_cast(i : Inst) : Nil
     op = i.op
     src_type = i.args[0].type
@@ -2682,9 +2700,13 @@ class X64Isel
       return
     end
     if op == Op::Trunc
-      bind_result(i, [canon(src, t)])
+      bind_result(i, [not_negative?(i) ? src : canon(src, t)]) # trunc-in-range
     elsif op == Op::ZExt && @zero_loads.has_key?(i.args[0])
       bind_result(i, [src]) # the load zero-extended it
+    elsif op == Op::ZExt && flag_value?(i.args[0])
+      bind_result(i, [src]) # a compare's or an overflow's flag is 0 or 1 in the whole register
+    elsif op == Op::ZExt && src_type.bits > 1 && not_negative?(i.args[0])
+      bind_result(i, [src]) # zext-in-range: the canonical form of a value with its sign clear is its zero extension
     elsif op == Op::ZExt
       # The zero extension of an operand narrower than the result is a positive value of the result's width: canonical.
       bind_result(i, [zext(src, src_type)]) # zext-canonical
@@ -2911,6 +2933,7 @@ class X64Isel
         end
         i.args.each do |arg|
           @uses[arg] = (@uses[arg]? || 0) + 1
+          @whole_reads[arg] = true if arg.is_a?(Inst) && arg.type.int? && arg.type.bits == 32 && !reads_low_half?(i, arg)
           if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp)
             users = @users[arg]?
             unless users
@@ -2947,6 +2970,34 @@ class X64Isel
       end
       block = block + 1
     end
+  end
+
+  # Whether `user` reads only the low half of the register its i32 operand `arg` is in, whatever the high half holds: a mask
+  # by a constant that is not negative, a truncation, a 32-bit store, a 32-bit compare, a 32-bit checked operation.
+  def reads_low_half?(user : Inst, arg : Value) : Bool
+    case user.op
+    when Op::And
+      c = int_const(user.args[1])
+      !c.nil? && c.as(Int64) >= 0_i64 && user.args[0] == arg # low-half-mask
+    when Op::Trunc
+      true
+    when Op::Store
+      user.args[0] == arg && user.args[1] != arg && user.aux.as(MemAux).ordering == Ordering::NotAtomic
+    when Op::ICmp
+      zero = const_int_value(user.args[0]) == 0_i64 || const_int_value(user.args[1]) == 0_i64
+      !zero # low-half-compare: a compare with zero is a test of the whole register
+    when Op::Intrinsic
+      return false unless user.aux.is_a?(IntrinsicAux)
+      form = overflow_form(user.aux.as(IntrinsicAux).id)
+      form.family && (form.signed || !form.mul)
+    else
+      false
+    end
+  end
+
+  # `v`, the low half of an i32 result, in its canonical form when something reads more than the low half.
+  def canon_result(i : Inst, v : Int32, t : IrType) : Int32
+    t.bits == 32 && !@whole_reads.has_key?(i) ? v : canon(v, t) # low-half-result
   end
 
   # A store of `trunc x to iN` (N of 8, 16 or 32) that nothing else reads writes the low N bits of x's register: the
@@ -4205,9 +4256,11 @@ class X64Isel
       taken << d
     end
     regs = [] of Int32
+    # A function of this module that keeps the internal convention returns its values in their canonical form.
+    settled = iyi && callee.is_a?(Function) && !callee.as(Function).declaration?
     k = 0
     while k < locs.size
-      regs << canon(taken[k], locs[k].leaf_type) # canon-call-result
+      regs << (settled ? taken[k] : canon(taken[k], locs[k].leaf_type)) # canon-call-result
       k = k + 1
     end
     bind_result(i, regs)
@@ -4548,6 +4601,18 @@ class X64Isel
     bind_result(i, [canon(v, t)])
   end
 
+  # Whether the value of an overflow pair is read whole: through an extraction whose reader needs it, or by anything but an
+  # extraction.
+  def value_leaf_whole?(pair : Inst) : Bool
+    users = @users[pair]?
+    return true if users.nil? || users.size != (@uses[pair]? || 0)
+    users.each do |user|
+      return true unless user.op == Op::ExtractValue
+      return true if user.aux_int == 0_i64 && @whole_reads.has_key?(user) # low-half-checked
+    end
+    false
+  end
+
   # The overflow family: the value and a flag. A width under 64 bits computes in 64 bits and compares the result
   # with its own width. At 64 bits the flags of the operation say it: OF for the signed forms (two-operand imul
   # sets it too), CF for an unsigned add or subtract, and for an unsigned multiply the one-operand mul, which sets
@@ -4593,7 +4658,7 @@ class X64Isel
       # The 32-bit operation sets the flags of the 32-bit result, so the flag is the processor's own: the operands
       # are canonical, and their low halves are all the operation reads.
       raw = immediate.nil? ? tied(kind, a, b, 32) : tied_imm(imm_kind, a, immediate.as(Int64), 32)
-      value = canon(raw, t)
+      value = value_leaf_whole?(i) ? canon(raw, t) : raw
       cc = form.signed ? cc_o : cc_b
       if fused
         @overflow_cc[i] = cc

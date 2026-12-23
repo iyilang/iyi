@@ -209,6 +209,27 @@ mutation 'encoder: a bit test takes the bit from the count' "$ENCODE" \
 mutation 'isel: a select takes the other value' "$ISEL" \
   '      chosen = cmov_cc(yes[k], no[k], cc)' \
   '      chosen = cmov_cc(no[k], yes[k], cc)' release operand_forms
+mutation 'isel: a truncation is taken as in range' "$ISEL" \
+  '      bind_result(i, [not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
+  '      bind_result(i, [src]) # trunc-in-range' release operand_forms
+mutation 'isel: a zero extension of a value that may be negative keeps its sign' "$ISEL" \
+  '    elsif op == Op::ZExt && src_type.bits > 1 && not_negative?(i.args[0])' \
+  '    elsif op == Op::ZExt && src_type.bits > 1' release operand_forms
+mutation 'isel: a remainder by a divisor over half the range is taken as canonical' "$ISEL" \
+  '(remainder ? divisor <= 1_u64.unsafe_shl(bits - 1) : divisor >= 2_u64) # division-canonical' \
+  '(remainder ? true : divisor >= 2_u64) # division-canonical' release operand_forms
+mutation 'isel: a mask with its sign set is taken to read the low half only' "$ISEL" \
+  '      !c.nil? && c.as(Int64) >= 0_i64 && user.args[0] == arg # low-half-mask' \
+  '      !c.nil? && user.args[0] == arg # low-half-mask' release operand_forms
+mutation 'isel: a test against zero is taken to read the low half only' "$ISEL" \
+  '      !zero # low-half-compare: a compare with zero is a test of the whole register' \
+  '      true # low-half-compare: a compare with zero is a test of the whole register' release operand_forms
+mutation 'isel: the value of a checked i32 operation is never extended' "$ISEL" \
+  '      return true if user.aux_int == 0_i64 && @whole_reads.has_key?(user) # low-half-checked' \
+  '      nil # low-half-checked' release operand_forms
+mutation 'isel: an i32 result is never extended' "$ISEL" \
+  '    t.bits == 32 && !@whole_reads.has_key?(i) ? v : canon(v, t) # low-half-result' \
+  '    t.bits == 32 ? v : canon(v, t) # low-half-result' release operand_forms
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias

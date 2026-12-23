@@ -1,0 +1,19 @@
+module bt
+
+import std/debug
+
+struct Box(T)
+  def initialize(@v : T)
+  end
+
+  def get : T
+    check(@v)
+    @v
+  end
+
+  def check(v : T) : Nil
+    raise "box" if v == v
+  end
+end
+
+puts Box(Int32).new(1).get

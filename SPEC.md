@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,416 lines, of which 4,829 are the library held to the 4,829 ceiling (7,743 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 158,101 lines of Crystal |
+| hosted compiler | 158,344 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1174,7 +1174,7 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 158,101 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 158,344 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,416-line own prelude + 154,607 in std |
 | Specs | 21,146 lines | 18,727 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
@@ -8891,6 +8891,20 @@ panic is delivered and not printed; the smallest failing case is printed with
 property's name unless `--seed` or `IYI_TEST_SEED` gives one, so a run repeats
 and its pass can be served from a receipt. A target with no tasks prints the
 first failing value unshrunk.
+
+#### Which tests reach a definition: **BUILT — `iyi test --list --reaching`, hosted**
+
+`iyi test --list` prints the tests a run would run and runs none.
+`--reaching NAME` keeps only those whose program reaches NAME, written
+`Type#method`, `Type.method` or `module/path::name`; a bare method name
+serves when one definition has it, and a name several have lists them. Tests
+whose import closure cannot hold NAME are left out unread; each other one is
+type-checked and the calls its program reaches walked (the receipt runner's
+walk), with nothing compiled. A call counts whether the back end inlines it
+or not, and a def counts for the type it ran on and the one that wrote it.
+Code after a call that never returns is counted too, so a listed test may not
+run NAME; one that runs it is not left out. A test that does not type-check
+is listed, and `--json` says so. The MCP `test` tool takes `reaching`.
 
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 

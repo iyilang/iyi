@@ -323,6 +323,10 @@ fixture_check simplify fold_overflow_var_keep keep
 # A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
 fixture_check simplify narrow_range changed
 fixture_check simplify narrow_range_keep keep
+# An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
+# extension) against a constant that settles it is that constant.
+fixture_check simplify fold_bounded changed
+fixture_check simplify fold_bounded_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
@@ -1293,6 +1297,23 @@ prove_mutation 'NR2: the predicates of the two compares are not looked at' src/c
   'return nil unless low.aux_int >= 0_i64' \
   -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
 mutation_result NR2
+prove_mutation 'BD1: the bound of a mask is one past the mask' src/compiler/ir/opt/simplify.iyi \
+  '      c.as(Int64).unsafe_to_u64 & all' \
+  '      (c.as(Int64).unsafe_to_u64 & all) + 1_u64' \
+  -- mutation_check BD1 simplify fold_bounded || fail 'BD1 was not caught'
+mutation_result BD1
+prove_mutation 'BD2: a compare at the bound itself is settled' src/compiler/ir/opt/simplify.iyi \
+  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)' \
+  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k + 1_u64 >= limit.as(UInt64)' \
+  -- mutation_check BD2 simplify fold_bounded_keep || fail 'BD2 was not caught'
+mutation_result BD2
+prove_mutation 'BD3: a signed compare is settled by the unsigned bound' src/compiler/ir/opt/simplify.iyi \
+  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)
+               false' \
+  '    result = if (inst.aux_int == IntPredicate::UGT.value.to_i64 || inst.aux_int == IntPredicate::SGT.value.to_i64) && k >= limit.as(UInt64)
+               false' \
+  -- mutation_check BD3 simplify fold_bounded_keep || fail 'BD3 was not caught'
+mutation_result BD3
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \

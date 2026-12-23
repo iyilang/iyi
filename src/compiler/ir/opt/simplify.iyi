@@ -399,6 +399,55 @@ class Simplifier
     nil
   end
 
+  # The greatest value `v` can have as an unsigned integer, when its instruction says so: a logical shift right by a
+  # constant, an and with a constant, a zero extension, a remainder by a constant. nil when nothing is known.
+  def unsigned_bound(v : Value) : UInt64?
+    return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits <= 64
+    inst = v.as(Inst)
+    bits = v.type.bits
+    all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_u64)
+    case inst.op
+    when Op::LShr
+      k = int_value(inst.args[1])
+      return nil if k.nil? || k.as(Int64) <= 0_i64 || k.as(Int64) >= bits.to_i64
+      all.unsafe_shr(k.as(Int64).to_u64) # lshr-bound
+    when Op::And
+      c = int_value(inst.args[1])
+      c = int_value(inst.args[0]) if c.nil?
+      return nil if c.nil?
+      c.as(Int64).unsafe_to_u64 & all
+    when Op::ZExt
+      from = inst.args[0].type
+      return nil unless from.int? && from.bits < bits
+      0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - from.bits).to_u64)
+    else
+      nil
+    end
+  end
+
+  # An unsigned compare of a value with a known bound against a constant that settles it: `x >> 3 > 2^63 - 1`.
+  def fold_bounded_icmp(inst : Inst) : Value?
+    return nil unless inst.args[0].type.int? && inst.args[0].type.bits <= 64
+    limit = unsigned_bound(inst.args[0])
+    c = int_value(inst.args[1])
+    return nil if limit.nil? || c.nil?
+    bits = inst.args[0].type.bits
+    all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_u64)
+    k = c.as(Int64).unsafe_to_u64 & all
+    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)
+               false
+             elsif inst.aux_int == IntPredicate::ULE.value.to_i64 && k >= limit.as(UInt64)
+               true
+             elsif inst.aux_int == IntPredicate::ULT.value.to_i64 && k > limit.as(UInt64)
+               true
+             elsif inst.aux_int == IntPredicate::UGE.value.to_i64 && k > limit.as(UInt64)
+               false
+             else
+               return nil
+             end
+    @builder.const_int(@mod.types.int1, result ? 1_i64 : 0_i64)
+  end
+
   # `x < -2^(n-1) | x > 2^(n-1) - 1`, the failed range check of a checked narrowing, is `x != sext(trunc x to iN)`: the
   # truncation and the sign extension are one instruction each, where the two compares and the or are three.
   def outside_narrow_range(inst : Inst) : Value?
@@ -457,6 +506,7 @@ class Simplifier
     when Op::ICmp
       value = fold_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1])
       value = fold_range_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1]) unless value
+      value = fold_bounded_icmp(inst) unless value
       if !value && inst.args[0].type.int? && !wide_constant_pair?(inst.args[0], inst.args[1]) && same_value?(inst.args[0], inst.args[1]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
         value = reflexive_icmp(@builder, inst.aux_int)
       end

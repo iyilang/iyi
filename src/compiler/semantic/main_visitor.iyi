@@ -982,6 +982,7 @@ pub class MainVisitor < TypeNodeHost
   # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
   property leaf_calls : Array(Call) = [] of Call
   property in_type_args : Int32 = 0
+  @inside_is_a : Bool = false
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
   # type, and never reports that: an untyped node there is no error.
@@ -2819,7 +2820,9 @@ pub class MainVisitor < TypeNodeHost
     @in_type_args = @in_type_args + 1
     saved_ntf = @needs_type_filters
     @needs_type_filters = 0
+    @inside_is_a = true
     node.const.accept(self)
+    @inside_is_a = false
     @needs_type_filters = saved_ntf
     @in_type_args = @in_type_args - 1
     set_type(node, @program.bool_type)
@@ -15201,6 +15204,11 @@ pub class MainVisitor < TypeNodeHost
     result = visit_nilable_cast(self, node)
     @needs_type_filters = saved
     result
+  end
+
+  # Whether the node being visited is the type of an `is_a?`.
+  def inside_is_a? : Bool
+    @inside_is_a
   end
 
   # Whether the node being visited is inside a type argument.

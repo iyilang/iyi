@@ -21,6 +21,8 @@ module compiler/semantic/type_nodes
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/top_level::{bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
+import compiler/types/intersect::{TypeIntersect}
+import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
@@ -274,6 +276,11 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     i = i + 1
   end
 
+  # Hosted Generic#update: `x.is_a?(Union(B, C))` is `x.is_a?(B | C)`.
+  if visitor.inside_is_a? && !args.empty? && base_type.full_name == "Union"
+    return TypeIntersect.union_or_nil(visitor.program, args.map { |arg| TypeMerge.devirtualize(arg) })
+  end
+
   type_vars = lookup.generic_type_vars(base_type)
   given = args.size
   if lookup.splat_index?(base_type)
@@ -356,6 +363,12 @@ pub def visit_union(visitor : TypeNodeHost, node : Union) : Bool
     end
     types << TypeQueries.virtual_type(stored)
     i = i + 1
+  end
+  # Hosted Union#update: the members a test names stay apart (`x.is_a?(B | C)`, B and C both below A, is not
+  # `x.is_a?(A)`); anywhere else the union is what its members merge into.
+  if visitor.inside_is_a? && !types.empty?
+    visitor.set_type(node, TypeIntersect.union_or_nil(visitor.program, types).as(Type))
+    return false
   end
   visitor.set_type(node, visitor.program.type_merge(types))
   false
@@ -526,6 +539,11 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
   end
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)
+  # Hosted: a type no variable is held as (Int, Struct, a generic without arguments) that the object is never of leaves nil.
+  if filtered.nil? && !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type)
+    visitor.set_type(node, visitor.program.nil_type)
+    return false
+  end
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
   node.upcast = upcast
   result = to_type

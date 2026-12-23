@@ -773,6 +773,10 @@ block_narrowed_out_port() {
 pointer_of_union_port() {
   prelude_port pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi
 }
+# A test for one of two classes is not a test for the class both come from.
+is_a_union_port() {
+  prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1372,6 +1376,15 @@ if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_uni
   echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_pointer_of_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_is_a_union.txt")" = "$(printf 'closed (Circle | Square)\nclosed\nfalse\nfalse\nclosed (Circle | Square)\nclosed\ntrue\ntrue\nopen Shape\nopen 3\ntrue\nfalse\nclosed (Circle | Square)\nclosed\nfalse\nfalse\nnumber\nnothing\ntrue\n3\n7\nfalse\n2\nNil\n')" ] \
+   && is_a_union_port; then
+  echo "  compile_is_a_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_is_a_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_is_a_union diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3917,6 +3930,24 @@ mutate_compiler_source "a pointer to a local assigned another type later is not 
   '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
   '        @@found.pointers[key] = true if false' \
   -- check_port_fn pointer_of_union_port
+# The members of the union a test names are not merged.
+mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if visitor.inside_is_a? && !types.empty?' \
+  '  if false' \
+  -- check_port_fn is_a_union_port
+# The same written as a generic.
+mutate_compiler_source "is_a? of a Union(B, C) tests for the class they share" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if visitor.inside_is_a? && !args.empty? && base_type.full_name == "Union"' \
+  '  if false' \
+  -- check_port_fn is_a_union_port
+# Hosted NilableCast#update types it Nil.
+mutate_compiler_source "x.as?(Int) of a value that is never an Int is an Int or nil" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if filtered.nil? && !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type)' \
+  '  if false' \
+  -- check_port_fn is_a_union_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

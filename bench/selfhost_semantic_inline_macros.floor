@@ -75,7 +75,7 @@ src/compiler/ir/opt/layout.iyi 18
 src/compiler/ir/opt/licm.iyi 16
 src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pipeline.iyi 37
-src/compiler/ir/opt/prove.iyi 55
+src/compiler/ir/opt/prove.iyi 66
 src/compiler/ir/opt/simplify.iyi 30
 src/compiler/ir/opt/sroa.iyi 48
 src/compiler/ir/parser.iyi 140

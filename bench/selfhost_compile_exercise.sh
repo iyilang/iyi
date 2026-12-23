@@ -1237,6 +1237,10 @@ refusal_parity "a return type that is a union holding Object" bench/fixtures/com
 # 8g. Sentences that name the cause as hosted does: `next` in a proc literal, an initializer's joined types, a require that finds
 # no file, an ambiguous implicit cast of a value that is no literal.
 refusal_parity "next in a proc literal" bench/fixtures/compile_next_proc_refused.iyi --prelude=empty
+# A call with an argument that never returns is untyped for hosted, a string interpolation holding such a part is a String (T20Batch).
+refusal_parity "a block ending with a call that has an argument that never returns" bench/fixtures/compile_noreturn_block_refused.iyi
+refusal_parity "a call holding an interpolation with a part that never returns is typed" bench/fixtures/compile_noreturn_interp_refused.iyi
+refusal_parity "a method of NoReturn.class" bench/fixtures/compile_noreturn_class_refused.iyi
 refusal_parity "an initializer of another type, joined to the declared nilable" bench/fixtures/compile_ivar_union_refused.iyi --prelude=empty
 refusal_parity "a require that finds no file" bench/fixtures/compile_require_missing_refused.iyi --prelude=empty
 refusal_parity "an implicit cast of a value that is no literal matches several overloads" bench/fixtures/compile_ambiguous_value_refused.iyi --prelude=empty
@@ -1692,6 +1696,15 @@ check_refusal() {
       ;;
     compile_next_proc_refused.iyi)
       expected="invalid next"
+      ;;
+    compile_noreturn_block_refused.iyi)
+      expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
+      ;;
+    compile_noreturn_interp_refused.iyi)
+      expected="expected argument #1 to 'Int32#+' to be Float64, Int32, Int64, UInt64 or UInt8, not Bool"
+      ;;
+    compile_noreturn_class_refused.iyi)
+      expected="undefined method 'zork' for NoReturn.class"
       ;;
     compile_ivar_union_refused.iyi)
       expected="instance variable '@a' of K must be (Int32 | Nil), not (Int32 | String | Nil)"
@@ -2601,6 +2614,23 @@ mutate_compiler_source "an initializer's refusal names the declared type joined 
   '          seen = target_type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(decl_type, val_type).full_name' \
   '          seen = "(#{decl_type.full_name} | #{val_type.full_name})"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_union_refused.iyi"
+mutate_compiler_source "a block ending with a call that has an argument that never returns binds its free output" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)' \
+  '    if false && block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_block_refused.iyi"
+mutate_compiler_source "an interpolation with a part that never returns is NoReturn, and so is the call that holds it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif type_of?(node).is_a?(NoReturnType)
+      set_type(node, @program.string_type)' \
+  '    elsif false
+      set_type(node, @program.string_type)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_interp_refused.iyi"
+mutate_compiler_source "a method called on NoReturn written as a type is a call on a value that never returns" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)' \
+  '    if false && (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_class_refused.iyi"
 mutate_compiler_source "a require that finds no file says module" \
   "$LOADER_SRC" \
   '        if entry.is_import

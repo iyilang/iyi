@@ -2157,7 +2157,10 @@ pub class MainVisitor < TypeNodeHost
     expanded = expand_literal(node)
     # Hosted visit(StringInterpolation) (main_visitor.cr:3760-3766) types the node String whatever its parts: a part
     # left untyped (what reads a block parameter that takes no value) does not leave the string untyped.
+    # An interpolation with a part that never returns is the expansion's NoReturn at first (it is `"a" + (raise)`), and String here.
     if type_of?(node).nil? && (@dead_depth > 0 || ((tree = @expansions[node]?) && leaf_call?(tree)))
+      set_type(node, @program.string_type)
+    elsif type_of?(node).is_a?(NoReturnType)
       set_type(node, @program.string_type)
     end
     expanded
@@ -10826,6 +10829,12 @@ pub class MainVisitor < TypeNodeHost
     elsif c = call_node
       anchor = c
     end
+    # Hosted types the call a block ends with, when an operand of it never returns, as nothing (call.cr:113-114), so the free
+    # output has nothing to bind: this port types that call NoReturn at once.
+    if block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)
+      refuse(anchor, "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says")
+      return false
+    end
     if block_type.nil?
       # Hosted call.cr 1472-1481: a block a narrowed-out branch left without a type gives its free output nothing
       # to bind (`[1, 2].map { |i| t.v + i }`), and hosted refuses the call. Elsewhere the body's own refusal stands.
@@ -11540,6 +11549,16 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether hosted leaves the value of *node* untyped until its cleanup: a call with an operand that never returns (see
+  # no_return_operand?), alone or as the last expression of a sequence.
+  def untyped_in_hosted?(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      expressions = node.as(Expressions).expressions
+      return !expressions.empty? && untyped_in_hosted?(expressions.last)
+    end
+    node.is_a?(Call) && no_return_operand?(node.as(Call))
+  end
+
   # A call-site splat (`f(*tuple)`) or double splat (`f(**named_tuple)`): the hosted Splat takes its expression's
   # type (main_visitor.cr:2177 `end_visit(Splat)`) and a tuple's element types are the call's
   # argument types (call.cr:175-204 `lookup_matches_with_splat`). The call is resolved
@@ -12242,6 +12261,11 @@ pub class MainVisitor < TypeNodeHost
       @needs_type_filters = saved_call_ntf
       @type_filters = nil
       return untyped_call_raise(node, operand)
+    end
+    # `NoReturn.zero`: the type named as a receiver is NoReturn.class (hosted looks the method up there, and finds none),
+    # not a value that never returns.
+    if (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)
+      return refuse(node, "undefined method '#{node.name}' for NoReturn.class")
     end
     if receives_no_return?(node, rec_type)
       @needs_type_filters = saved_call_ntf

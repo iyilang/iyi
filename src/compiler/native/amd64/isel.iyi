@@ -102,6 +102,8 @@ enum DeferredKind
   # a piece of a thread-local's address (the thread pointer, the variable's offset, their sum, the pointer made of it) that
   # the loads and stores through the pointer fold into %fs:sym@TPOFF
   TlsAddress
+  # the mask and the shifted one of `x & (1 << n) != 0`, which the compare tests as one bit of x
+  BitTest
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
@@ -185,6 +187,7 @@ class X64Isel
     @rotates = Hash(Value, Inst).new
     @zero_loads = Hash(Value, Bool).new
     @tls_addresses = Hash(Value, {Int32, Int64}).new
+    @bit_tests = Hash(Value, {Value, Value}).new
     @mem_uses = Hash(Value, Int32).new
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
@@ -2486,6 +2489,15 @@ class X64Isel
   # operand is an immediate (and on the left, the operands change places and the condition with them).
   def icmp_flags(i : Inst) : Int32
     ordinal = i.aux_int
+    bit = @bit_tests[i]?
+    unless bit.nil?
+      m = xop(XOp::Bt)
+      m.size = bit[0].type.bits
+      m.uses << vop(first_leaf(bit[0]))
+      m.uses << vop(first_leaf(bit[1]))
+      emit(m)
+      return ordinal == 0_i64 ? cc_ae : cc_b # bit-test-carry
+    end
     lhs = i.args[0]
     rhs = i.args[1]
     t = lhs.type
@@ -2909,6 +2921,8 @@ class X64Isel
           plan_narrow_store(i, block)
         elsif i.op == Op::ZExt
           plan_zero_load(i, block)
+        elsif i.op == Op::ICmp
+          plan_bit_test(i, block)
         end
       end
       block = block + 1
@@ -2924,6 +2938,37 @@ class X64Isel
     src = value.as(Inst).args[0].type
     return unless t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) && src.int? && !i128?(src) && !long_int?(src)
     @deferred[value] = DeferredKind::Narrow
+  end
+
+  # `icmp eq/ne (and x, (shl 1, n)), 0` reads one bit of x: `bt x, n`, when the mask and the shift have no other reader. The
+  # instruction takes n modulo the width, so a mask of n by the width less one, under an extension or not, goes too.
+  def plan_bit_test(c : Inst, block : Int32) : Nil
+    return unless (c.aux_int == 0_i64 || c.aux_int == 1_i64) && const_int_value(c.args[1]) == 0_i64
+    masked = c.args[0]
+    return unless masked.is_a?(Inst) && masked.as(Inst).op == Op::And && single_local_use?(masked, block)
+    t = masked.type
+    return unless t.int? && (t.bits == 64 || t.bits == 32)
+    k = 0
+    while k < 2
+      one = masked.as(Inst).args[k]
+      if one.is_a?(Inst) && one.as(Inst).op == Op::Shl && int_const(one.as(Inst).args[0]) == 1_i64 && single_local_use?(one, block)
+        count = one.as(Inst).args[1]
+        inner = count
+        inner = inner.as(Inst).args[0] if inner.is_a?(Inst) && (inner.as(Inst).op == Op::SExt || inner.as(Inst).op == Op::ZExt)
+        if inner.is_a?(Inst) && inner.as(Inst).op == Op::And && int_const(inner.as(Inst).args[1]) == t.bits.to_i64 - 1_i64 && inner.type.bits >= 32 # bit-test-count
+          # The extension and the mask are not made when the shift alone read them.
+          alone = single_local_use?(count, block)
+          @deferred[count] = DeferredKind::BitTest if alone
+          @deferred[inner] = DeferredKind::BitTest if alone && inner != count && single_local_use?(inner, block)
+          count = inner.as(Inst).args[0]
+        end
+        @deferred[masked] = DeferredKind::BitTest
+        @deferred[one] = DeferredKind::BitTest
+        @bit_tests[c] = {masked.as(Inst).args[1 - k], count}
+        return
+      end
+      k = k + 1
+    end
   end
 
   # A `zext` of a load of 8, 16 or 32 bits that nothing else reads: the load zero-extends as it reads (movzx), where the

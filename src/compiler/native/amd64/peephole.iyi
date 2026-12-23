@@ -25,7 +25,7 @@ def free_use_mask(op : XOp) : Int32
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::Load, XOp::CmpImm,
        XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::StoreFrame, XOp::StoreOutgoing, XOp::StoreImm, XOp::StoreSym, XOp::StoreTpOff
     1
-  when XOp::LeaIdx, XOp::LoadIdx, XOp::Store, XOp::Cmp, XOp::Test, XOp::Ucomi
+  when XOp::LeaIdx, XOp::LoadIdx, XOp::Store, XOp::Cmp, XOp::Test, XOp::Bt, XOp::Ucomi
     3
   when XOp::StoreIdx
     7

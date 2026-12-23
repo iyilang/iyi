@@ -219,6 +219,8 @@ pub enum XOp
   # [frame slot uses[0]] <- [frame slot] op imm, with a 64-bit read-modify-write or compare: cond is the operation's digit
   # (add 0, or 1, and 4, sub 5, xor 6, cmp 7), imm a signed 32-bit value
   FrameAluImm
+  # carry flag <- bit uses[1] (modulo size, 32 or 64) of uses[0]; the zero flag is left as it was
+  Bt
   # dst <- dst op [frame slot] (cond is the ALU digit; defs[0] the register, uses[0] it again, uses[1] the FrameSlot), or
   # flags <- uses[0] - [frame slot] for the compare (digit 7, no defs); size 32 or 64
   FrameAlu
@@ -286,6 +288,7 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::Cmp if v == XOp::Cmp.value.to_i32
   return XOp::CmpImm if v == XOp::CmpImm.value.to_i32
   return XOp::Test if v == XOp::Test.value.to_i32
+  return XOp::Bt if v == XOp::Bt.value.to_i32
   return XOp::Setcc if v == XOp::Setcc.value.to_i32
   return XOp::Cmov if v == XOp::Cmov.value.to_i32
   return XOp::Jmp if v == XOp::Jmp.value.to_i32

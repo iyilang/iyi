@@ -226,6 +226,11 @@ pub def test_rr(size : Int32, reg : Int32, rm : Int32) : XForm
   op_rr(size == 8 ? 0x84 : 0x85, size, reg, rm)
 end
 
+# bt r/m, r: the bit of rm that reg names, modulo the size, goes to the carry flag.
+pub def bt_rr(size : Int32, reg : Int32, rm : Int32) : XForm
+  two_byte(op_rr(0xA3, size, reg, rm))
+end
+
 pub def test_imm(size : Int32, rm : Int32, imm : Int64) : XForm
   if rm == 0
     return with_imm(xf(size == 8 ? 0xA8 : 0xA9, size), imm, imm_width(size))

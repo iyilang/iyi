@@ -197,6 +197,15 @@ mutation 'isel: a compare with a constant reads the low byte of an i32' "$ISEL" 
 mutation 'isel: two values extended from different types compare at the width of the first' "$ISEL" \
   '    return 64 unless t == rhs.as(Inst).args[0].type # compare-extended-width' \
   '    nil # compare-extended-width' release operand_forms
+mutation 'isel: a bit test asks for the other value of the bit' "$ISEL" \
+  '      return ordinal == 0_i64 ? cc_ae : cc_b # bit-test-carry' \
+  '      return ordinal == 0_i64 ? cc_b : cc_ae # bit-test-carry' release operand_forms
+mutation 'isel: a bit test drops any mask of its count' "$ISEL" \
+  'int_const(inner.as(Inst).args[1]) == t.bits.to_i64 - 1_i64 && inner.type.bits >= 32 # bit-test-count' \
+  '!int_const(inner.as(Inst).args[1]).nil? && inner.type.bits >= 32 # bit-test-count' release operand_forms
+mutation 'encoder: a bit test takes the bit from the count' "$ENCODE" \
+  '      put(bt_rr(width(inst), reg(inst.uses[1]), reg(inst.uses[0]))) # bit-test-operands' \
+  '      put(bt_rr(width(inst), reg(inst.uses[0]), reg(inst.uses[1]))) # bit-test-operands' release operand_forms
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias

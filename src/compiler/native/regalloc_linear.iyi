@@ -316,10 +316,14 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
   fn.vreg_home.each_with_index do |home, v|
     spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
   end
+  # The registers each slot is known to equal, a bit each; the slots that may have one, and the registers that may be one.
+  holders = bit_row((top + 1) << 6)
+  held = [] of Int32
   fn.blocks.each do |block|
     insts = block.insts
-    # The slots each register is known to equal.
-    equal = Array(Array(Int32)).new(64) { [] of Int32 }
+    held.each { |s| holders[s] = 0_u64 }
+    held.clear
+    known = 0_u64
     gone = nil.as(Array(Bool)?)
     k = 0
     while k < insts.size
@@ -327,7 +331,7 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
       if is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot && inst.uses[1].reg >= 0 && inst.uses[1].reg <= top && spill[inst.uses[1].reg]
         r = register_of(fn, inst.uses[0])
         slot = inst.uses[1].reg
-        if r >= 0 && r < 64 && member?(equal[r], slot) # redundant-spill-store
+        if r >= 0 && r < 64 && (holders[slot] & (1_u64 << r)) != 0_u64 # redundant-spill-store
           rows = gone
           if rows.nil?
             rows = Array(Bool).new(insts.size, false)
@@ -335,26 +339,41 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
           end
           rows[k] = true
         else
-          forget_slot(equal, slot)
-          equal[r] << slot if r >= 0 && r < 64
+          if r >= 0 && r < 64
+            held << slot if holders[slot] == 0_u64
+            holders[slot] = 1_u64 << r
+            known = known | (1_u64 << r)
+          else
+            holders[slot] = 0_u64
+          end
         end
       elsif is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot && inst.uses[0].reg >= 0 && inst.uses[0].reg <= top && spill[inst.uses[0].reg] && inst.defs.size == 1
         r = register_of(fn, inst.defs[0])
         if r >= 0 && r < 64
-          equal[r].clear
-          equal[r] << inst.uses[0].reg
+          bit = 1_u64 << r
+          forget_registers(holders, held, bit) if (known & bit) != 0_u64
+          slot = inst.uses[0].reg
+          held << slot if holders[slot] == 0_u64
+          holders[slot] = holders[slot] | bit
+          known = known | bit
         end
-      else
+      elsif known != 0_u64
+        written = 0_u64
         inst.defs.each do |op|
           r = register_of(fn, op)
-          equal[r].clear if r >= 0 && r < 64
+          written = written | (1_u64 << r) if r >= 0 && r < 64
         end
-        inst.clobbers.each { |r| equal[r].clear if r >= 0 && r < 64 }
+        inst.clobbers.each { |r| written = written | (1_u64 << r) if r >= 0 && r < 64 }
         if inst.call || !inst.asm.nil?
-          equal.each { |slots| slots.clear }
+          held.each { |s| holders[s] = 0_u64 }
+          held.clear
+          known = 0_u64
+        elsif (known & written) != 0_u64
+          forget_registers(holders, held, written)
+          known = known & (written ^ 18446744073709551615_u64)
         end
         inst.uses.each do |op|
-          forget_slot(equal, op.reg) if op.kind == OperandKind::FrameSlot
+          holders[op.reg] = 0_u64 if op.kind == OperandKind::FrameSlot && op.reg >= 0 && op.reg <= top
         end
       end
       k = k + 1
@@ -373,14 +392,19 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
   nil
 end
 
-# No register is known to equal the slot any more.
-def forget_slot(equal : Array(Array(Int32)), slot : Int32) : Nil
-  equal.each do |slots|
-    next unless member?(slots, slot)
-    kept = [] of Int32
-    slots.each { |s| kept << s if s != slot }
-    slots.clear
-    kept.each { |s| slots << s }
+# The registers of *mask* are known to equal none of the slots in *held* any more; a slot no register equals leaves it.
+def forget_registers(holders : Array(UInt64), held : Array(Int32), mask : UInt64) : Nil
+  kept = mask ^ 18446744073709551615_u64
+  left = 0
+  held.each do |s|
+    holders[s] = holders[s] & kept
+    if holders[s] != 0_u64
+      held[left] = s
+      left = left + 1
+    end
+  end
+  while held.size > left
+    held.pop
   end
   nil
 end

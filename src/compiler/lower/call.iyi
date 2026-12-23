@@ -247,7 +247,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   ret_type = low.analysed.type_of?(node)
   if ret_type.nil?
     refuse_untyped_call_probe(low, node)
-    if reads_untyped_local?(low, node)
+    if reads_untyped_local?(low, node) || low.analysed.leaf_call?(node)
       lower_untyped_expression(low)
       return
     end

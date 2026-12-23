@@ -669,6 +669,18 @@ enum_import_port() {
 proc_alias_port() {
   prelude_port proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi
 }
+# A block's output binds a free variable written beside a nil (`R?`) from a union the block answers.
+free_block_output_port() {
+  prelude_port free_block_output "$REPO/bench/fixtures/compile_free_block_output" main.iyi
+}
+# An alias is read with the imports of the file that wrote it, and a block parameter written with one is the type it names.
+alias_imports_port() {
+  prelude_port alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi
+}
+# A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
+abstract_leaf_port() {
+  prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
+}
 # A global path (`::Base`) reads the names the files without a module header import; a file with a header reaches one of them
 # only by importing it itself, and a macro's path meets no such wall.
 global_path_port() {
@@ -728,6 +740,33 @@ if prelude_shipped proc_alias "$REPO/bench/fixtures/compile_proc_alias" main.iyi
   echo "  compile_proc_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_alias.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: an alias in a proc literal's types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_block_output "$REPO/bench/fixtures/compile_free_block_output" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_block_output.txt")" = "$(printf 'Int32\nBool\nNil\nInt32\nBool\nArray(Int32)\nInt32\nInt32\nBool\nInt32\nBool\nInt32\nBool\nNil')" ] \
+   && free_block_output_port; then
+  echo "  compile_free_block_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_block_output.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a block output binding a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n7\nStd::Time::Time')" ] \
+   && alias_imports_port; then
+  echo "  compile_alias_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_imports.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an imported alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
+   && abstract_leaf_port; then
+  echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a call on an abstract leaf diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2722,6 +2761,34 @@ mutate_compiler_source "a proc literal's return type is the alias written" \
   '      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))' \
   '      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))' \
   -- check_port_fn proc_alias_port
+# A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
+mutate_compiler_source "a captured block's output binds without the type system" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))' \
+  '                      if FreeBindings.bind(output, bt, free_names, bound)' \
+  -- check_port_fn free_block_output_port
+# An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
+mutate_compiler_source "a captured block's input keeps the alias written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  '                inputs.each { |input| input_types << lookup_def_return(input, rec_type, target_def) }' \
+  -- check_port_fn alias_imports_port
+# A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
+mutate_compiler_source "a call on an abstract leaf is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless TypeQueries.abstract_leaf?(rec_type)' \
+  '    return false' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "an untyped call on an abstract leaf is a node with no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return nil if reason == LEAF_CALL_REASON' \
+  '        raise(reason) if reason == LEAF_CALL_REASON' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a generic class nothing instantiates is no leaf" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return instances.all? { |instance| abstract_leaf?(instance) }' \
+  '      return false' \
+  -- check_port_fn abstract_leaf_port
 mutate_compiler_source "a global path is not looked up in the program's ancestors" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if found = lookup_path_item_in_parents(self, name)' \

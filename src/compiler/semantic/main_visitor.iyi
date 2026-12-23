@@ -247,6 +247,27 @@ pub class LateCallCollector < Visitor
   end
 end
 
+# Whether a tree holds a call left untyped for want of a concrete class (MainVisitor#leaf_call_untyped?), in its own nodes
+# or in what a literal of it expands to.
+pub class LeafCallFinder < Visitor
+  getter found : Bool = false
+
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @found
+    if @visitor.leaf_call?(node)
+      @found = true
+      return false
+    end
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+    end
+    true
+  end
+end
+
 # Types and call bindings from a speculative body must not survive a re-visit.
 pub class RecursiveClear < Visitor
   def initialize(@visitor : MainVisitor)
@@ -1345,15 +1366,25 @@ pub class MainVisitor < TypeNodeHost
     end
     unless @total || @speculation.depth > 0 || @dead_depth > 0
       if reason = @untyped_reasons[node]?
+        return nil if reason == LEAF_CALL_REASON
         if LateInstances.defer?
           @deferred_refusal = reason if @deferred_refusal.nil?
           return nil
         end
         raise(reason)
       end
+      return nil if leaf_call_below?(node)
       raise("BUG: node has no type: #{node.to_s}")
     end
     nil
+  end
+
+  # Whether a node without a type is so for a call below it that has none (leaf_call_untyped?): hosted leaves what
+  # reads an untyped expression untyped, and reports nothing.
+  def leaf_call_below?(node : ASTNode) : Bool
+    finder = LeafCallFinder.new(self)
+    node.accept(finder)
+    finder.found
   end
 
   # Whether the branch being typed is one the type filters left unreachable.
@@ -2101,7 +2132,9 @@ pub class MainVisitor < TypeNodeHost
     expanded = expand_literal(node)
     # Hosted visit(StringInterpolation) (main_visitor.cr:3760-3766) types the node String whatever its parts: a part
     # left untyped (what reads a block parameter that takes no value) does not leave the string untyped.
-    set_type(node, @program.string_type) if @dead_depth > 0 && type_of?(node).nil?
+    if type_of?(node).nil? && (@dead_depth > 0 || ((tree = @expansions[node]?) && leaf_call?(tree)))
+      set_type(node, @program.string_type)
+    end
     expanded
   end
 
@@ -3170,6 +3203,11 @@ pub class MainVisitor < TypeNodeHost
         @untyped_reasons[node] = reason
         return false
       end
+      if reason == LEAF_CALL_REASON
+        @node_types.delete(node)
+        @untyped_reasons[node] = reason
+        return false
+      end
       return untyped(node, reason)
     end
 
@@ -3959,7 +3997,7 @@ pub class MainVisitor < TypeNodeHost
       if node.target.is_a?(Var)
         name = node.target.as(Var).name
         @vars.delete(name)
-        @untyped_locals[name] = "the value of '#{name}' cannot be typed"
+        @untyped_locals[name] = leaf_call_below?(node.value) ? LEAF_CALL_REASON : "the value of '#{name}' cannot be typed"
         # Still a new binding (hosted: a MetaVar of its own), so no enclosing branch keeps the variable it had.
         note_rebind(name)
       elsif node.target.is_a?(InstanceVar) && initialize_scope?
@@ -6246,6 +6284,13 @@ pub class MainVisitor < TypeNodeHost
     if exp = node.exp
       exp.accept(self)
       value_t = child_type(exp)
+      if value_t.nil? && leaf_call?(exp)
+        # Hosted end_visit(Return) types the return NoReturn whatever its value, and an untyped value binds nothing to
+        # the def: the def keeps the type its other returns and its declared type give.
+        @unreachable = true
+        set_type(node, @program.no_return_type)
+        return false
+      end
       if value_t.nil?
         # An untyped value makes the def's type untyped (see type_method_body), except in a
         # narrowed-out branch: there hosted binds nothing, so the def keeps its other returns' type.
@@ -6930,7 +6975,7 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound)
+                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program))
                         return refuse(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.full_name}")
                       end
                       @def_free_types[cd] = bound
@@ -8063,6 +8108,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def refuse_uncovered(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode)) : Nil
+    return nil if leaf_call_untyped?(call_node, rec_type)
     # What hosted says of a call on a virtual type is about the first subtype that cannot take it (virtual_report_type).
     rec_type = virtual_report_type(rec_type)
     candidates = [] of Def
@@ -9533,7 +9579,7 @@ pub class MainVisitor < TypeNodeHost
               notation = restriction.as(ProcNotation)
               input_types = [] of Type
               if inputs = notation.inputs
-                inputs.each { |input| input_types << lookup_def_return(input, rec_type, target_def) }
+                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }
               end
               if existing = blk.fun_literal
                 captured_block_type = child_type(existing)
@@ -9543,7 +9589,7 @@ pub class MainVisitor < TypeNodeHost
                   if output = notation.output
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound)
+                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program))
                         refuse(blk, "expected block to return #{block_output_name(output, bound)}, not #{captured_block_type.as(ProcInstanceType).return_type.full_name}")
                         return nil
                       end
@@ -9755,7 +9801,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      if FreeBindings.bind(output, bt, free_names, bound)
+                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))
                         @def_free_types[target_def] = bound unless bound.empty?
                       elsif unbound_output
                         refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
@@ -10628,7 +10674,7 @@ pub class MainVisitor < TypeNodeHost
     input_types = [] of Type
     i = 0
     while i < inputs.size
-      input_type = lookup_def_return(inputs[i], rec_type, target_def)
+      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))
       return true if input_type.is_a?(UnresolvedType)
       input_types << input_type
       i += 1
@@ -10649,7 +10695,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return true
     end
-    unless FreeBindings.bind(output, block_type, free, output_bound)
+    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program))
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.full_name}")
       return false
     end
@@ -11262,7 +11308,7 @@ pub class MainVisitor < TypeNodeHost
               end
               block_type = type_block_before_body(blk, inputs, @current_type)
               return nil if block_type.nil?
-              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)))
+              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program))
               set_type(blk, block_type.as(Type))
             end
           end
@@ -11998,6 +12044,7 @@ pub class MainVisitor < TypeNodeHost
             end
           end
         end
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
         @needs_type_filters = saved_call_ntf
         @type_filters = nil
         return false
@@ -12039,6 +12086,18 @@ pub class MainVisitor < TypeNodeHost
       @call_dispatch_targets.delete(node)
       set_type(node, @program.no_return_type)
       @unreachable = true
+      @type_filters = nil
+      return false
+    end
+    # What reads a call left untyped for want of a concrete class (leaf_call_untyped?) is untyped too.
+    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call?(arg) }
+    if !leaf_arg && (named = node.named_args)
+      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call?(arg.value) }
+    end
+    if leaf_arg
+      @node_types.delete(node)
+      @untyped_reasons[node] = LEAF_CALL_REASON
+      @needs_type_filters = saved_call_ntf
       @type_filters = nil
       return false
     end
@@ -12249,6 +12308,9 @@ pub class MainVisitor < TypeNodeHost
         return false
       end
     end
+    if matches.empty? && leaf_call_untyped?(node, rec_type)
+      return false
+    end
     if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))
       # A trait receiver is kept above, over the trait whose implementers it reads.
       if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)
@@ -12288,6 +12350,25 @@ pub class MainVisitor < TypeNodeHost
     result = instantiate_call_target(node, rec_type, instance_owner, original_def, trait_receiver)
     @matched_call_args.delete(node)
     result
+  end
+
+  # The reason a call left untyped because its receiver is an abstract type no concrete class descends from. Hosted
+  # call.cr:861-881 raises nothing for a call that finds no def there (the owner answers abstract_leaf?, the name is not
+  # `new` and the owner is no metaclass): "small code comments without giving compile errors". The call keeps no type,
+  # what reads it stays untyped, and the code never runs, since no instance of the type exists; lowering traps there
+  # as it does for any call with an untyped operand (cleanup_transformer.cr untyped_expression).
+  LEAF_CALL_REASON = "the receiver is an abstract type no concrete class descends from, so the call has no type"
+
+  def leaf_call_untyped?(node : Call, rec_type : Type) : Bool
+    return false if node.name == "new" || rec_type.is_a?(UnionType) || TypeQueries.metaclass?(rec_type)
+    return false unless TypeQueries.abstract_leaf?(rec_type)
+    @node_types.delete(node)
+    @untyped_reasons[node] = LEAF_CALL_REASON
+    true
+  end
+
+  def leaf_call?(node : ASTNode) : Bool
+    @untyped_reasons[node]? == LEAF_CALL_REASON
   end
 
   # Hosted Call#lookup_matches_with_scope_in (call.cr:285-301): a receiverless call in a with ... yield's block looks in

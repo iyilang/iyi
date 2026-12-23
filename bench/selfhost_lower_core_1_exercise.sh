@@ -366,12 +366,12 @@ else
   status=1
 fi
 # pointerof of a call is hosted's error, and the port's typing says the same sentence (a lowering driver does not read it,
-# so the compile tool is the one asked): hosted refuses lower_pointerof_lib_fun_refused, and so does compile_native.
+# so the compile tool is the one asked): hosted refuses pointerof_call_refused, and so does compile_native.
 pointer_call_want="can't take address of LibC.getpid because it's a Call. \`pointerof\` expects a variable or constant."
 pointer_call_hs=0
-"$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/pointer-call-host$EXE" "$REPO_NATIVE/bench/fixtures/lower_pointerof_lib_fun_refused.iyi" > "$WORK/pointer-call-host.log" 2>&1 || pointer_call_hs=$?
+"$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/pointer-call-host$EXE" "$REPO_NATIVE/bench/fixtures/pointerof_call_refused.iyi" > "$WORK/pointer-call-host.log" 2>&1 || pointer_call_hs=$?
 if [ "$pointer_call_hs" -eq 1 ] && grep -qxF "Error: $pointer_call_want" "$WORK/pointer-call-host.log" &&
-   ! "$WORK/compile_native$EXE" "$REPO_NATIVE/bench/fixtures/lower_pointerof_lib_fun_refused.iyi" -o "$WORK_NATIVE/pointer-call.ir" --emit ir > "$WORK/pointer-call.out" 2>&1 &&
+   ! "$WORK/compile_native$EXE" "$REPO_NATIVE/bench/fixtures/pointerof_call_refused.iyi" -o "$WORK_NATIVE/pointer-call.ir" --emit ir > "$WORK/pointer-call.out" 2>&1 &&
    grep -qxF "iyi-compile-native: bodies: $pointer_call_want" "$WORK/pointer-call.out"; then
   echo "  pointerof of a library function call: refused by hosted and by the port with the same sentence"
 else

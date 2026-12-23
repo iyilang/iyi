@@ -39,22 +39,22 @@ end
 
 # amounts that do not add up to the width: not a rotate
 def not_rot_sum(x : UInt64) : UInt64
-  (x << 13_u64) | (x >> 50_u64)
+  (x << 9_u64) | (x >> 54_u64)
 end
 
 def not_rot_sum32(x : UInt32) : UInt32
-  (x << 5_u32) | (x >> 26_u32)
+  (x << 3_u32) | (x >> 28_u32)
 end
 
 # two different values: not a rotate
 def not_rot_values(x : UInt64, y : UInt64) : UInt64
-  (x << 13_u64) | (y >> 51_u64)
+  (x << 11_u64) | (y >> 53_u64)
 end
 
 # a shift read twice: the rotate may not take it away from its other reader
 def shared_shift(x : UInt64) : UInt64
-  left = x << 13_u64
-  ((left | (x >> 51_u64)) ^ left)
+  left = x << 17_u64
+  ((left | (x >> 47_u64)) ^ left)
 end
 
 values64 = [0_u64, 1_u64, 0x8000000000000000_u64, 0xFFFFFFFFFFFFFFFF_u64, 0x0123456789ABCDEF_u64, 0xFEDCBA9876543210_u64]

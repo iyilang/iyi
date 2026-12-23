@@ -285,10 +285,11 @@ class X64Isel
   end
 
   # A two-address operation with an immediate: AddImm and its kin, the shifts by a constant, Neg and Not.
-  def tied_imm(op : XOp, a : Int32, imm : Int64) : Int32
+  def tied_imm(op : XOp, a : Int32, imm : Int64, bits : Int32 = 64) : Int32
     d = gpr
     move(vop(d), vop(a), false)
     m = xop(op)
+    m.size = bits
     m.imm = imm
     m.defs << vop(d)
     m.uses << vop(d)
@@ -3998,24 +3999,37 @@ class X64Isel
       return
     end
     t = i.args[0].type
-    a = first_leaf(i.args[0])
-    b = first_leaf(i.args[1])
+    # A constant operand of a 32 or 64-bit add, subtract or signed multiply is the instruction's immediate (the
+    # constant of a commutative one may be on the left): it is not made in a register first.
+    immediate = nil.as(Int64?)
+    source = i.args[0]
+    if (t.bits == 32 || t.bits == 64) && !(form.mul && !form.signed)
+      constant = int_const(i.args[1])
+      if constant.nil? && !form.sub
+        constant = int_const(i.args[0])
+        source = i.args[1] unless constant.nil?
+      end
+      immediate = constant if !constant.nil? && fits_simm32?(constant.as(Int64)) # overflow-immediate
+    end
+    a = first_leaf(source)
+    b = immediate.nil? ? first_leaf(i.args[1]) : 0
     # A 32-bit add, subtract or signed multiply reads only the low halves: no extension is needed first.
     narrow_ok = t.bits == 32 && !(form.mul && !form.signed)
     unless form.signed || narrow_ok
       a = zext(a, t)
-      b = zext(b, t)
+      b = zext(b, t) if immediate.nil?
     end
     if t.bits == 1 && form.signed && form.mul
       fail("intrinsic #{intrinsic_stem(id)} on i1 is not lowered for x86_64")
       return
     end
     kind = form.mul ? XOp::Imul : (form.sub ? XOp::Sub : XOp::Add)
+    imm_kind = form.mul ? XOp::ImulImm : (form.sub ? XOp::SubImm : XOp::AddImm)
     fused = @fused_overflow.has_key?(i)
     if narrow_ok
       # The 32-bit operation sets the flags of the 32-bit result, so the flag is the processor's own: the operands
       # are canonical, and their low halves are all the operation reads.
-      raw = tied(kind, a, b, 32)
+      raw = immediate.nil? ? tied(kind, a, b, 32) : tied_imm(imm_kind, a, immediate.as(Int64), 32)
       value = canon(raw, t)
       cc = form.signed ? cc_o : cc_b
       if fused
@@ -4059,7 +4073,7 @@ class X64Isel
       bind_result(i, [lo, flag])
       return
     end
-    value = tied(kind, a, b)
+    value = immediate.nil? ? tied(kind, a, b) : tied_imm(imm_kind, a, immediate.as(Int64))
     cc = form.signed ? cc_o : cc_b
     if fused
       @overflow_cc[i] = cc

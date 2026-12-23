@@ -135,7 +135,7 @@ pub class FnEncoder
       refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
       return
     end
-    put(alu_imm(digit, 64, reg(inst.defs[0]), inst.imm))
+    put(alu_imm(digit, width(inst), reg(inst.defs[0]), inst.imm))
   end
 
   def branch_fixup(target : Int32) : Nil
@@ -186,7 +186,7 @@ pub class FnEncoder
         refuse("a multiplier of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
-      put(imul_imm(64, reg(inst.defs[0]), reg(inst.defs[0]), inst.imm))
+      put(imul_imm(width(inst), reg(inst.defs[0]), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::LoadFrame
       load(inst, reg(inst.defs[0]), slot_mem(inst.uses[0]))
     elsif op == XOp::StoreFrame

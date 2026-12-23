@@ -2458,6 +2458,30 @@ pub class RestrictionResolver
     raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
   end
 
+  # A recursive alias (a Cycle) met where one restriction is asked to implement another. Two different ones are two types
+  # and neither is a restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Against
+  # anything else the answer is hosted's walk of the alias's target (`Type#implements?` takes the alias off first,
+  # `remove_alias`), whose own recursive mentions stay the alias: the target, a union of its members, in its place.
+  # nil when neither side is a Cycle, and for a Cycle that has no target here.
+  def cycle_expanded(a : ResolvedRestriction, b : ResolvedRestriction) : Array(ResolvedRestriction)?
+    cycle = ResolvedRestriction::Kind::Cycle
+    return nil unless a.kind == cycle || b.kind == cycle
+    return nil if a.kind == cycle && b.kind == cycle
+    if a.kind == cycle
+      target = alias_target(a.base.as(AliasType))
+      return nil if target.nil?
+      return [target.as(ResolvedRestriction), b]
+    end
+    target = alias_target(b.base.as(AliasType))
+    return nil if target.nil?
+    [a, target.as(ResolvedRestriction)]
+  end
+
+  def cycle_pair?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    cycle = ResolvedRestriction::Kind::Cycle
+    a.kind == cycle || b.kind == cycle
+  end
+
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
@@ -2527,7 +2551,10 @@ pub class RestrictionResolver
   # Hosted Type#implements?, *a* implements *b*.
   def implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    return false if cycle_unrelated?(a, b)
+    if cycle_pair?(a, b)
+      return false unless pair = cycle_expanded(a, b)
+      return implements?(pair[0], pair[1])
+    end
     if b.members?
       return b.args.any? { |member| implements?(a, member) }
     end

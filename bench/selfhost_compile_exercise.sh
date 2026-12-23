@@ -810,6 +810,10 @@ free_nil_default_port() {
 inherited_new_shadow_port() {
   prelude_port inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi
 }
+# A recursive alias beside an overload of another type is compared through its target.
+recursive_alias_overload_port() {
+  prelude_port recursive_alias_overload "$REPO/bench/fixtures/compile_recursive_alias_overload" main.iyi
+}
 # A receiverless call on a virtual self that one subclass answers is that subclass's def with it as self.
 virtual_self_single_port() {
   prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
@@ -1258,6 +1262,15 @@ if prelude_shipped inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_
   echo "  compile_inherited_new_shadow: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_shadow.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a new generated from an inherited initialize read a name of a unit its file never imported: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped recursive_alias_overload "$REPO/bench/fixtures/compile_recursive_alias_overload" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_alias_overload.txt")" = "$(printf 'rec\nbytes\nrec\narr\nrec\nunion\nstr\nrec\nint array')" ] \
+   && recursive_alias_overload_port; then
+  echo "  compile_recursive_alias_overload: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_alias_overload.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: overloads next to a recursive alias diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3637,6 +3650,18 @@ mutate_compiler_source "a type walk past a walled type ends at the program's imp
   '    walled
 ' \
   -- check_port_fn inherited_new_shadow_port
+mutate_compiler_source "a recursive alias implements what its target does" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if cycle_pair?(a, b)
+      return false unless pair = cycle_expanded(a, b)
+      return implements?(pair[0], pair[1])
+    end
+' \
+  '    if cycle_pair?(a, b)
+      return false
+    end
+' \
+  -- check_port_fn recursive_alias_overload_port
 mutate_compiler_source "a call with a leaf call argument is untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && (leaf_call?(arg) || leaf_call_below?(arg)) }

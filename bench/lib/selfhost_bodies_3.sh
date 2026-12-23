@@ -1156,8 +1156,8 @@ body_prove prove_mutation "a parameter is written without its external name when
   '    if @external_name != @name' \
   '    if true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "an interpolation holds a do block as hosted reads it" "$REPO/src/compiler/syntax/parser.iyi" \
-  '        interp_exp = preserve_stop_on_do { parse_expression }' \
-  '        interp_exp = parse_expression' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+  $'    exp = preserve_stop_on_do { parse_expression }\n    skip_space_or_newline\n    raise_syntax_error("Unterminated string interpolation")' \
+  $'    exp = parse_expression\n    skip_space_or_newline\n    raise_syntax_error("Unterminated string interpolation")' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "a string literal ends where its closing quote does, so a block holding it is one line" "$REPO/src/compiler/syntax/parser.iyi" \
   '      interpolation = StringInterpolation.new(nodes).at(location).at_end(@delimiter_end_location)' \
   '      interpolation = StringInterpolation.new(nodes).at(location)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1

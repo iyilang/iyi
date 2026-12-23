@@ -1106,15 +1106,15 @@ prove_mutation "subclass declarations are processed before superclass guesses" "
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable is recorded ahead of the class body's" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true)" \
-  "@pending_ivars.unshift(PendingIvar.new(@current_type, ivar_name, r, nil, true))" \
+  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
+  "@pending_ivars.unshift(PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location))" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Pending and guessed declarations cover for each other, so dropping either
 # is unobservable. Mutate the pending declaration's type instead.
 prove_mutation "a typed argument's instance variable takes its restriction type" "$MUT_IVARS" \
-  "mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)" \
-  "mv = MetaTypeVar.new(pi.name, program.nil_type, pi.initializer)" \
+  "mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer, pi.location)" \
+  "mv = MetaTypeVar.new(pi.name, program.nil_type, pi.initializer, pi.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation_all "a declared instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
@@ -1123,8 +1123,8 @@ prove_mutation_all "a declared instance variable keeps its bare type: the virtua
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true)" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, false)" \
+  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
+  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, false, location: arg.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "pointer malloc and null calls do not infer instance variable types" "$MUT_IVARS" \
@@ -1200,7 +1200,7 @@ prove_mutation "a declared instance variable is not re-resolved once the type sy
   -- check_reresolve_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an explicit instance variable is not recorded for re-resolution" "$MUT_IVARS" \
-  "program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports)" \
+  "program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports, pi.location)" \
   "nil" \
   -- check_reresolve_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

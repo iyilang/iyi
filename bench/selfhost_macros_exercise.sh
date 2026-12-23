@@ -1593,8 +1593,8 @@ prove_mutation "skip_file does not stop the expansion" "$INTERP" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "raise message altered" "$INTERP" \
-  "fail_at(node, raise_message(node.args))" \
-  "fail_at(node, raise_message(node.args) + \"!\")" \
+  "fail_at(node, raise_message(node.args), noted: false)" \
+  "fail_at(node, raise_message(node.args) + \"!\", noted: false)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

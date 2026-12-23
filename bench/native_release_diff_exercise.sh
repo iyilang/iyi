@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -135,6 +135,7 @@ mutation() {
 echo '== 3. mutation proofs'
 ISEL=src/compiler/native/amd64/isel.iyi
 PEEP=src/compiler/native/amd64/peephole.iyi
+ENCODE=src/compiler/native/amd64/encode_fn.iyi
 RA=src/compiler/native/regalloc_linear.iyi
 mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
   '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
@@ -218,6 +219,38 @@ mutation 'isel: the operands of a commutative checked operation are exchanged wh
   'source = i.args[1] if swapped && fits # overflow-swap' \
   'source = i.args[1] if swapped # overflow-swap' default,release imm_add64
 # imm-end
+
+# addr-begin
+# An address of integer arithmetic or a field of an object is named by its base, scaled index and displacement in the access
+# itself: the scale is the shift's, the displacement is the constant's, and a value that is more than the address of
+# accesses is a value of its own.
+mutation 'isel: the index of an integer address is scaled by two whatever the shift' "$ISEL" \
+  'return {v.as(Inst).args[0], 1 << k.as(Int64).to_i32} # int-scale' \
+  'return {v.as(Inst).args[0], 2} # int-scale' default,release addr_fold
+mutation 'isel: the constant added to an integer address is not part of it' "$ISEL" \
+  'return IntAddress.new(other, nil, 1, c) # int-disp' \
+  'return IntAddress.new(other, nil, 1, 0_i64) # int-disp' default,release addr_fold
+mutation 'isel: every value is taken to be only the address of accesses' "$ISEL" \
+  '(@uses[v]? || 0) == (@mem_uses[v]? || 0) # access-only' \
+  'true # access-only' default,release addr_fold
+# addr-end
+
+# store-begin
+# A store of a constant is the instruction's own immediate, at its own width; a float stored at an index is stored from its
+# xmm register.
+mutation 'isel: the displacement and the value of a store immediate are exchanged' "$ISEL" \
+  'store_imm_operand(disp, immediate.as(Int64)) # store-imm-pack' \
+  'store_imm_operand(immediate.as(Int64), disp) # store-imm-pack' default,release store_imm
+mutation 'isel: a null pointer is stored as one' "$ISEL" \
+  'return 0_i64 if value.is_a?(Inst) && value.as(Inst).op == Op::ConstNull' \
+  'return 1_i64 if value.is_a?(Inst) && value.as(Inst).op == Op::ConstNull' default,release store_imm
+mutation 'encode: a store immediate is always 64 bits wide' "$ENCODE" \
+  'mov_imm(inst.size, 0, store_imm_value' \
+  'mov_imm(64, 0, store_imm_value' default,release store_imm
+mutation 'isel: an indexed float store is written as an integer store' "$ISEL" \
+  'm.fp = true # store-idx-fp' \
+  'm.fp = false # store-idx-fp' default,release addr_fold
+# store-end
 
 # spill-begin
 # The values of a function that has more of them than registers are copied between slots and registers; a copy of a value that

@@ -41,7 +41,7 @@ import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, Reg
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
-import compiler/native/amd64/opcodes::{XOp, amd64_reg_name}
+import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, store_imm_operand}
 import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
 import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, win64_assign_call, win64_assign_return, win64_shadow_bytes, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory, loc_win64_ref, loc_win64_xmm128}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
@@ -88,6 +88,18 @@ enum DeferredKind
   Address        # a getelementptr with constant indices that the one load or store through it takes as its displacement
   IndexedAddress # a getelementptr with one index scaled by 1, 2, 4 or 8: the access names base, index and scale
   Rotate         # a shl or lshr of one value by constants that add up to its width, whose one use is the or that joins them
+  IntAddress     # an inttoptr of integer arithmetic (add, shl by 0..3) that the loads and stores through it take as base, index and displacement
+end
+
+# What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
+class IntAddress
+  getter base : Value
+  getter index : Value?
+  getter scale : Int32
+  getter disp : Int64
+
+  def initialize(@base : Value, @index : Value?, @scale : Int32, @disp : Int64)
+  end
 end
 
 # Where a load or a store goes once the getelementptr that makes its address is folded into it: base (a register, or a
@@ -157,6 +169,8 @@ class X64Isel
     @inst_blocks = Hash(Value, Int32).new
     @deferred = Hash(Value, DeferredKind).new
     @rotates = Hash(Value, Inst).new
+    @mem_uses = Hash(Value, Int32).new
+    @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
     @places = Hash(Value, Int32).new
@@ -1404,7 +1418,6 @@ class X64Isel
       lower_seq_cst_store(i)
       return
     end
-    vals = materialize(i.args[0])
     folded = folded_address(i.args[1])
     base = folded.nil? ? memory_base(i.args[1]) : folded.as(FoldedAddress).base
     disp = 0_i64
@@ -1412,10 +1425,32 @@ class X64Isel
       a = folded.as(FoldedAddress)
       if a.index < 0
         disp = a.disp
+      elsif i.args[0].type.float? && !i128?(i.args[0].type) && a.scale * 8 == mem_bits(i.args[0].type)
+        # A float is no general register: the address and the value need only two of them. Scale and width agree.
+        m = xop(XOp::StoreIdx)
+        m.size = mem_bits(i.args[0].type)
+        m.fp = true # store-idx-fp
+        m.imm = a.disp
+        m.uses << vop(first_leaf(i.args[0]))
+        m.uses << a.base
+        m.uses << vop(a.index)
+        emit(m)
+        return
       else
         base = vop(address_register(a)) # an indexed store of a general register needs three scratch registers if all are spilled
       end
     end
+    # A constant that is one word of the store, and an address with no frame slot in it, is the instruction's own immediate.
+    immediate = store_immediate(i.args[0])
+    if !immediate.nil? && base.kind != OperandKind::FrameSlot && fits_simm32?(disp)
+      m = xop(XOp::StoreImm)
+      m.size = mem_bits(i.args[0].type)
+      m.imm = store_imm_operand(disp, immediate.as(Int64)) # store-imm-pack
+      m.uses << base
+      emit(m)
+      return
+    end
+    vals = materialize(i.args[0])
     flat = flatten_leaves(@layout, i.args[0].type)
     k = 0
     while k < flat.size
@@ -1427,6 +1462,18 @@ class X64Isel
       store_leaf(vals[k], base, disp + flat[k][0], lt)
       k = k + 1
     end
+  end
+
+  # The value a store writes when it is a constant of 8, 16, 32 or 64 bits, an integer or a null pointer, that a signed
+  # 32-bit immediate holds; nil for any other value.
+  def store_immediate(value : Value) : Int64?
+    return 0_i64 if value.is_a?(Inst) && value.as(Inst).op == Op::ConstNull && value.type.pointer? # store-null
+    return nil unless value.type.int? && !i128?(value.type) && !long_int?(value.type)
+    bits = mem_bits(value.type)
+    return nil unless bits == 8 || bits == 16 || bits == 32 || bits == 64
+    c = int_const(value)
+    return nil if c.nil? || !fits_simm32?(c.as(Int64))
+    c
   end
 
   # getelementptr: the first index scales the source type; each later one walks into the type it indexes.
@@ -2661,6 +2708,11 @@ class X64Isel
         @inst_blocks[i] = block
         @places[i] = place
         place = place + 1
+        if i.op == Op::Load && i.args[0].type.address_space == 0
+          @mem_uses[i.args[0]] = (@mem_uses[i.args[0]]? || 0) + 1
+        elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst && i.args[0] != i.args[1]
+          @mem_uses[i.args[1]] = (@mem_uses[i.args[1]]? || 0) + 1
+        end
         i.args.each do |arg|
           @uses[arg] = (@uses[arg]? || 0) + 1
           if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp)
@@ -2734,12 +2786,25 @@ class X64Isel
     bind_result(o, [t.bits == 32 ? canon(d, t) : d])
   end
 
+  # Whether every use of `v` is the address of a load or a store: such a value that is base plus a constant is no
+  # worth a register, each access names the base and the displacement itself.
+  def only_accessed?(v : Value) : Bool
+    (@uses[v]? || 0) == (@mem_uses[v]? || 0) # access-only
+  end
+
   # A getelementptr read once, by the load or store that ends up using it, folds into that access when its indices
-  # are constants or one dynamic index is scaled by what an address can scale by.
+  # are constants or one dynamic index is scaled by what an address can scale by. One that only loads and stores read,
+  # and whose indices are all constants, folds into each of them, in whichever block they are.
   def plan_address(v : Value, block : Int32) : Nil
-    return unless v.is_a?(Inst) && single_local_use?(v, block)
+    return unless v.is_a?(Inst)
+    if v.as(Inst).op == Op::IntToPtr
+      plan_int_address(v.as(Inst), block)
+      return
+    end
     gep = v.as(Inst)
     return unless gep.op == Op::Gep && gep.type.address_space == 0 && gep.aux.is_a?(GepAux)
+    single = single_local_use?(v, block)
+    return unless single || only_accessed?(v)
     plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
     return if plan.is_a?(String)
     shape = plan.as(GepPlan)
@@ -2748,7 +2813,7 @@ class X64Isel
       @deferred[gep] = DeferredKind::Address
       return
     end
-    return unless shape.terms.size == 1
+    return unless single && shape.terms.size == 1
     stride = shape.terms[0][1]
     return unless stride == 1_i64 || stride == 2_i64 || stride == 4_i64 || stride == 8_i64
     base = gep.args[0]
@@ -2758,12 +2823,96 @@ class X64Isel
     @deferred[gep] = DeferredKind::IndexedAddress
   end
 
+  # An integer in `y` that is the base, the index (a shl by 0 to 3, or the value itself) and the constant of an address:
+  # adds are taken apart while each is read once, in the access's block. nil when `y` is no add. The adds and shifts
+  # that are taken apart are put in `consumed`, only when the match succeeds.
+  def match_int_address(y : Value, block : Int32, consumed : Array(Inst)) : IntAddress?
+    return nil unless y.is_a?(Inst) && y.as(Inst).op == Op::Add && y.type.int? && y.type.bits == 64 && single_local_use?(y, block)
+    add = y.as(Inst)
+    left = add.args[0]
+    right = add.args[1]
+    constant = int_const(right)
+    other = left
+    if constant.nil?
+      constant = int_const(left)
+      other = right unless constant.nil?
+    end
+    unless constant.nil?
+      c = constant.as(Int64)
+      return nil unless c >= -1073741824_i64 && c <= 1073741824_i64
+      mark = consumed.size
+      inner = match_int_address(other, block, consumed)
+      if inner
+        total = inner.disp + c
+        if total >= -1073741824_i64 && total <= 1073741824_i64
+          consumed << add
+          return IntAddress.new(inner.base, inner.index, inner.scale, total)
+        end
+        # The sum is no displacement: the inner add stays a value of its own, the base.
+        while consumed.size > mark
+          consumed.pop
+        end
+      end
+      consumed << add
+      return IntAddress.new(other, nil, 1, c) # int-disp
+    end
+    scaled = scaled_index(right, block)
+    if scaled
+      consumed << add
+      consumed << right.as(Inst) if scaled[1] > 1
+      return IntAddress.new(left, scaled[0], scaled[1], 0_i64)
+    end
+    scaled = scaled_index(left, block)
+    if scaled
+      consumed << add
+      consumed << left.as(Inst) if scaled[1] > 1
+      return IntAddress.new(right, scaled[0], scaled[1], 0_i64)
+    end
+    consumed << add
+    IntAddress.new(left, right, 1, 0_i64)
+  end
+
+  # `v` as an index and the scale an address gives it: a shl by 1, 2 or 3 that is read once, or v itself at scale 1.
+  def scaled_index(v : Value, block : Int32) : {Value, Int32}?
+    if v.is_a?(Inst) && v.as(Inst).op == Op::Shl && v.type.int? && v.type.bits == 64 && single_local_use?(v, block)
+      k = int_const(v.as(Inst).args[1])
+      if !k.nil? && k.as(Int64) >= 1_i64 && k.as(Int64) <= 3_i64
+        return {v.as(Inst).args[0], 1 << k.as(Int64).to_i32} # int-scale
+      end
+    end
+    nil
+  end
+
+  # `inttoptr y`, read by loads and stores only, where y is integer arithmetic an address can take: base plus a
+  # constant for any number of accesses; one with an index only for a single access in the block.
+  def plan_int_address(p : Inst, block : Int32) : Nil
+    return unless p.type.address_space == 0 && p.args[0].type.int? && p.args[0].type.bits == 64
+    single = single_local_use?(p, block)
+    return unless single || only_accessed?(p)
+    return if @deferred.has_key?(p)
+    consumed = [] of Inst
+    found = match_int_address(p.args[0], block, consumed)
+    return if found.nil?
+    address = found.as(IntAddress)
+    return unless single || address.index.nil?
+    @deferred[p] = DeferredKind::IntAddress
+    consumed.each { |c| @deferred[c] = DeferredKind::IntAddress }
+    @int_addresses[p] = address
+  end
+
   # The address of a load or store through `pointer`, when the getelementptr that makes it was folded into the access.
   def folded_address(pointer : Value) : FoldedAddress?
     return nil unless pointer.is_a?(Inst)
     gep = pointer.as(Inst)
     kind = @deferred[gep]?
     return nil if kind.nil?
+    if kind == DeferredKind::IntAddress
+      address = @int_addresses[gep]?
+      return nil if address.nil?
+      found = address.as(IntAddress)
+      index = found.index
+      return FoldedAddress.new(vop(first_leaf(found.base)), index.nil? ? -1 : first_leaf(index.as(Value)), found.scale, found.disp)
+    end
     return nil unless kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress
     shape = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan)
     base_value = gep.args[0]

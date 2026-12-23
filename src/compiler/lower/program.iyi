@@ -52,10 +52,6 @@ import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/libc_link::{shell_words}
 import compiler/backend/native::{NativeBackend}
 import std/file
-import std/dir::{Dir}
-import std/path
-
-alias OutputPath = ::Std::Path::Path
 
 # The declared program: its one root expression, the semantic pass that declared its types and the body visitor.
 pub class TypedProgram
@@ -217,6 +213,27 @@ pub def native_objects(mod : Module, triple : String) : Array(ObjectFile) | Stri
   native_program_objects(mod, runtime.as(Module))
 end
 
+# A new, empty file in *dir* and its path, for the link phase to write and rename into place.
+# Made by the exclusive create `File.tempfile` makes its own file with, under a name made here: `File.tempfile` makes
+# its file under the temporary directory, and no relative path leads from there to a directory on another Windows
+# drive. The create refuses a name that anything is at, so the name needs only to be new: the first of a hundred
+# that nothing is at.
+def fresh_link_file(dir : String) : String
+  attempt = 0
+  while attempt < 100
+    path = File.join(dir, ".iyi-link_#{attempt}")
+    made = File.open_new?(path)
+    unless made.is_a?(Std::File::IOError)
+      made.as(Std::File::FileIO).close
+      return path
+    end
+    refused = made.as(Std::File::IOError)
+    raise "Cannot create #{path}: #{refused.reason}" unless refused.exists?
+    attempt = attempt + 1
+  end
+  raise "Cannot create a file for the link in #{dir}: a hundred names were all taken"
+end
+
 # The link phase: the native linker links the objects, with the entry `main` on darwin and the start code's on
 # Linux, and writes the executable, signed on darwin. `annotations` are the used libs' `@[Link]` annotations
 # (link_annotations). They are read last first, as hosted's link line has them (link.cr `lib_flags_posix`), each
@@ -277,10 +294,7 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode
   # cannot be rewritten safely on Darwin, and rename must stay on this volume.
-  temp_base = File.real_path(Dir.tempdir)
-  output_dir = File.real_path(File.dirname(File.expand_path(output)))
-  relative_dir = OutputPath.new(output_dir).relative_to(temp_base).to_s
-  temp = File.tempfile(File.join(relative_dir, ".iyi-link"))
+  temp = fresh_link_file(File.dirname(File.expand_path(output)))
   defer File.delete(temp) if File.exists?(temp)
   File.write(temp, String.new(image.executable))
   File.chmod(temp, 493)

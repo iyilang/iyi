@@ -2746,6 +2746,9 @@
   variable.** `@@step = ->(n : Int32) : Int32 { n + 1 }` and a static array of
   more than 128 bytes were refused, and so was the `typeof` of a class value
   whose class has subclasses.
+- **The self-hosted compiler accepts a block that ends in a call on an
+  abstract class nothing implements.** A captured block, or a yield whose
+  method's value is the block's, was refused though nothing can reach it.
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a

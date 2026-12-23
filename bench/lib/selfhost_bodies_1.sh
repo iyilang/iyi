@@ -848,7 +848,7 @@ body_prove prove_mutation "a block a narrowed-out branch writes may leave its yi
   "    body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0" \
   "    body_type = child_type(blk.body) unless body_type" -- dead_block_at_expected || status=1
 body_prove prove_mutation "a captured block a narrowed-out branch writes keeps its declared output" "$MAIN_VISITOR" \
-  "                if block_type.nil? && @dead_depth > 0" \
+  "                if block_type.nil? && (@dead_depth > 0 || captured_leaf)" \
   "                if false" -- dead_block_at_expected || status=1
 body_prove prove_mutation "what a narrowed-out block or the flow after it refuses is still refused" "$MAIN_VISITOR" \
   "    nodes.each_with_index { |refused, index| refuse_live(refused, messages[index]) }" \

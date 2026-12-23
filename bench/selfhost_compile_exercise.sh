@@ -4068,7 +4068,14 @@ mutate_compiler_source "a proc that is a leaf call leaves what takes it untyped"
   -- check_port_fn leaf_arguments_port
 mutate_compiler_source "a captured block that is a leaf call is noted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                captured_block_leaf = true if block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+  '                captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+' \
+  '                captured_leaf = false
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a captured block that nothing reaches, with no output written, is untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  block_type = @program.nil_type if notation.output.nil?
 ' \
   '' \
   -- check_port_fn abstract_leaf_port

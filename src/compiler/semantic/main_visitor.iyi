@@ -10466,7 +10466,11 @@ pub class MainVisitor < TypeNodeHost
                 @program.current_import_defs = saved_import_defs
                 # A body left untyped by its writer's narrowed-out branch still has the declared output:
                 # hosted's literal takes the restriction's type (`& : Int32 -> Int32` is a Proc(Int32, Int32)).
-                if block_type.nil? && @dead_depth > 0
+                # So does one that ends in a call on an abstract type no concrete class descends from, whose literal has no
+                # type either (match_block_arg: the block is the output written, or returns nothing).
+                captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+                if block_type.nil? && (@dead_depth > 0 || captured_leaf)
+                  block_type = @program.nil_type if notation.output.nil?
                   if (output = notation.output) && !output.is_a?(Underscore)
                     free_names = target_def.free_vars
                     unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
@@ -10495,7 +10499,7 @@ pub class MainVisitor < TypeNodeHost
                 end
                 # Its writer's narrowed-out branch does not excuse what the block refused (hosted types it).
                 surface_dead_refusals(captured_refusal_mark) if @dead_depth > 0
-                captured_block_leaf = true if block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+                captured_block_leaf = true if block_type.nil? && captured_leaf
                 if bt = block_type
                   resolved_output : Type? = nil
                   if (output = notation.output) && !output.is_a?(Underscore)

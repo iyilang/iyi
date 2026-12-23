@@ -677,6 +677,30 @@ free_block_output_port() {
 alias_imports_port() {
   prelude_port alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi
 }
+# A receiverless call the receiver's own defs do not take (another count of arguments) asks the imports next.
+scope_fallthrough_port() {
+  prelude_port scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthrough" main.iyi
+}
+# A tuple assigned to a union that holds only a compatible tuple is converted to it first.
+tuple_union_cast_port() {
+  prelude_port tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi
+}
+# A macro another module exports is called by the file that imports it.
+import_macro_port() {
+  prelude_port import_macro "$REPO/bench/fixtures/compile_import_macro" main.iyi
+}
+# A struct assigned where the trait it implements is the union's member keeps its tag and payload.
+struct_trait_union_port() {
+  prelude_port struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi
+}
+# A lib argument converted by its type's `to_unsafe` is that call's value.
+lib_to_unsafe_port() {
+  prelude_port lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi
+}
+# A free variable under `.class` is bound by a named argument.
+free_metaclass_named_port() {
+  prelude_port free_metaclass_named "$REPO/bench/fixtures/compile_free_metaclass_named" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
@@ -912,6 +936,60 @@ if prelude_shipped alias_imports "$REPO/bench/fixtures/compile_alias_imports" ma
   echo "  compile_alias_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_imports.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: an imported alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthrough" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_scope_fallthrough.txt")" = "$(printf '6\nab...\n8\ntrue\n3\nown3\nquiet line 2\nLOUD LINE 2')" ] \
+   && scope_fallthrough_port; then
+  echo "  compile_scope_fallthrough: identical stdout ($(tr -d '\r' < "$WORK/out_cr_scope_fallthrough.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a receiverless call fell through to the imports differently: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt")" = "$(printf '"--a" nil\nnil "--b"\n"x" "y"\nnone\nNamedTuple(b: String, a: Int32)\nnil\n{1, 2}\n{nil, 3}\n"text"')" ] \
+   && tuple_union_cast_port; then
+  echo "  compile_tuple_union_cast: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a tuple assigned into a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_metaclass_named "$REPO/bench/fixtures/compile_free_metaclass_named" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_metaclass_named.txt")" = "$(printf '/a Nil 200\n/b Int32 200\n/c String 404\n/d Nil 201\n/e Array(Int32) 201\nFloat64\n/f nil Bool 2\n/g 2 Nil v1\nNil/p\nInt32/q\nString/r\nNil/s7\nBool/t7')" ] \
+   && free_metaclass_named_port; then
+  echo "  compile_free_metaclass_named: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_metaclass_named.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a free metaclass named argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_macro "$REPO/bench/fixtures/compile_import_macro" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_macro.txt")" = "$(printf '<top>\n<page>\n<a><b>\nouter(inner)\n[<both>]')" ] \
+   && import_macro_port; then
+  echo "  compile_import_macro: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_macro.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an imported macro diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_struct_trait_union.txt")" = "$(printf 'error: cancelled\nerror: closed 3\nerror: closed 9\nerror: closed 1\ntext: five')" ] \
+   && struct_trait_union_port; then
+  echo "  compile_struct_trait_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_struct_trait_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a struct assigned into a union of its trait diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt")" = "$(printf '5\n0\n4096\n6\n12')" ] \
+   && lib_to_unsafe_port; then
+  echo "  compile_lib_to_unsafe: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a lib argument converted by to_unsafe diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2945,6 +3023,76 @@ mutate_compiler_source "a captured block's input keeps the alias written" \
   '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
   '                inputs.each { |input| input_types << lookup_def_return(input, rec_type, target_def) }' \
   -- check_port_fn alias_imports_port
+# An alias is read with the imports of the file that wrote it.
+mutate_compiler_source "an alias is read with the imports of the file that asks for it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      @program.current_imports = imports unless imports.nil?' \
+  '      @program.current_imports = saved' \
+  -- check_port_fn alias_imports_port
+# A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
+mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  '      if false && call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  -- check_port_fn scope_fallthrough_port
+mutate_compiler_source "an imported function called in a method of a virtual receiver is found once for each subtype" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }' \
+  'false) }' \
+  -- check_port_fn scope_fallthrough_port
+mutate_compiler_source "an imported function called in a method of a virtual receiver is a dispatch over its subtypes" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless node.obj.nil? && matches.size == 1' \
+  '    return false' \
+  -- check_port_fn scope_fallthrough_port
+# A tuple that is not a member of a union but implements one is converted to it.
+mutate_compiler_source "a tuple assigned into a union is not converted to its compatible member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '    unless compatible.nil?
+      converted = upcast(low, value, value_type, compatible)' \
+  '    unless true
+      converted = upcast(low, value, value_type, compatible)' \
+  -- check_port_fn tuple_union_cast_port
+mutate_compiler_source "a tuple member of a union assigned into a union is not converted" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  casts = value_type.union_types.select { |vt| needs_value_cast_inside_union?(vt, target) }' \
+  '  casts = [] of Type' \
+  -- check_port_fn tuple_union_cast_port
+# A macro another module exports and the file imported is found by its calls.
+mutate_compiler_source "an imported macro is not found by a call" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @program.lookup_imported_macro?(call)' \
+  '    nil' \
+  -- check_port_fn import_macro_port
+# A struct under a trait member of a union is copied as it is, from a union and as one value.
+mutate_compiler_source "a union's struct member under a trait member is not a member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+  '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+  -- check_port_fn struct_trait_union_port
+mutate_compiler_source "a struct value under a trait member is not a member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+  '  if !member && TypeQueries.reference_like?(value_type)' \
+  -- check_port_fn struct_trait_union_port
+# A lib argument a `to_unsafe` converts is that call's value.
+mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        target.arg_nodes[position] = converted' \
+  '        target.arg_nodes[position] = original' \
+  -- check_port_fn lib_to_unsafe_port
+# A default's restriction binds the free variables it names for the body (`response : M.class = Nil`).
+mutate_compiler_source "a default's restriction binds no free variable for the body" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      bound.each { |name, type| recorded[name] = type unless recorded.has_key?(name) }' \
+  '      bound.each { |name, type| recorded[name] = type if false }' \
+  -- check_port_fn free_metaclass_named_port
+# A free variable under `.class` binds from a named argument.
+mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
+  '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
+  -- check_port_fn free_metaclass_named_port
 # The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
 # own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
 # replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it

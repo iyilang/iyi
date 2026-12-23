@@ -435,10 +435,10 @@ free_types_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a callee's free types are unavailable to body and return lookup" "$MAIN_VISITOR" \
-  "    if cd = @current_def
+  "    if cd = (@current_def || @literal_enclosing)
       free = @def_free_types[cd]?
     end" \
-  "    if cd = @current_def
+  "    if cd = (@current_def || @literal_enclosing)
       free = nil
     end" -- free_types_at_floor || status=1
 block_free_output_at_floor() {

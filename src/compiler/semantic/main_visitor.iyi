@@ -1775,7 +1775,7 @@ pub class MainVisitor < TypeNodeHost
     # that defines the method. One signature can need both: `(& : Elem -> U) : Tuple(Elem, U)
     # forall U` in a trait reads Elem from the impl's answer and U from the call.
     free : Hash(String, Type)? = nil
-    if cd = @current_def
+    if cd = (@current_def || @literal_enclosing)
       free = @def_free_types[cd]?
     end
     if instance = current_trait_instance(owner)
@@ -4278,7 +4278,14 @@ pub class MainVisitor < TypeNodeHost
     names = definition.free_vars || [] of String
     answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
     return val_type if answer.error
-    return val_type unless answer.type.nil?
+    unless answer.type.nil?
+      # Hosted binds the def's free variables the default's restriction names (AssignWithRestriction#restrict, main_visitor.cr
+      # 968-972): `response : M.class = Nil` makes M Nil in the body, as a call's own argument would.
+      recorded = @def_free_types[definition]? || Hash(String, Type).new
+      bound.each { |name, type| recorded[name] = type unless recorded.has_key?(name) }
+      @def_free_types[definition] = recorded unless recorded.empty?
+      return val_type
+    end
     allowed = lookup_default_restriction?(restriction)
     if allowed
       allowed_type = @program.remove_alias(allowed.as(Type))
@@ -4924,7 +4931,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def free_number(name : String) : Int64?
-    if cd = @current_def
+    if cd = (@current_def || @literal_enclosing)
       if free = @def_free_types[cd]?
         if bound = free[name]?
           return bound.as(NumberValueType).value if bound.is_a?(NumberValueType)
@@ -4951,7 +4958,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if !node.global
-      if cd = @current_def
+      if cd = (@current_def || @literal_enclosing)
         if free = @def_free_types[cd]?
           if bound = free[node.names.first]?
             # A free variable bound to a StaticArray's size is the number, read as the instance's own N is below
@@ -5220,7 +5227,7 @@ pub class MainVisitor < TypeNodeHost
   # a block's body sees its writer's, not the yielding def's.
   def def_inline_bindings : Array(MacroFreeBinding)
     free = Hash(String, Type).new
-    if cd = @current_def
+    if cd = (@current_def || @literal_enclosing)
       if bound = @def_free_types[cd]?
         free = bound
       end
@@ -7743,6 +7750,16 @@ pub class MainVisitor < TypeNodeHost
     if program_asked
       found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
       return found if found.error || !found.empty?
+      # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
+      # called with three arguments), so a receiverless call asks the lexical scopes and imports next.
+      if call_node.obj.nil? && scope_fallback && !levels.empty?
+        scoped = [] of Def
+        collect_scope_defs(lookup_in, name, scoped, Set(String).new)
+        if !scoped.empty? && (scope_owner = @program.def_owner(scoped[0]))
+          found = lookup_arm_levels([scope_owner] of Type, scope_owner, name, args, call_node, walk, signature)
+          return found if found.error || !found.empty?
+        end
+      end
     end
     named_nodes = [] of ASTNode
     named_arg_types = [] of Type
@@ -8052,6 +8069,17 @@ pub class MainVisitor < TypeNodeHost
         if scope_owner = (candidates.empty? ? nil : @program.def_owner(candidates.first))
           match_receiver = scope_owner
         end
+      elsif call_node.obj.nil? && !candidates.empty? && candidates.none? { |d| takes_call_shape?(d, call_node, args.size) }
+        # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the
+        # class, called with three arguments), so the lexical scopes and imports are asked next.
+        in_scope = [] of Def
+        collect_scope_defs(rec_type, name, in_scope, Set(String).new)
+        unless in_scope.empty?
+          candidates = in_scope
+          if scope_owner = @program.def_owner(candidates.first)
+            match_receiver = scope_owner
+          end
+        end
       end
     end
     # Hosted method_lookup.cr:253-256: a call with a block matches only a def
@@ -8197,6 +8225,13 @@ pub class MainVisitor < TypeNodeHost
     # 4. Error reporting for no matching overload
     return refuse_uncovered(call_node, rec_type, name, args) if rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)
     refuse_uncovered_with_defs(call_node, rec_type, name, args, count_matches, candidates)
+  end
+
+  # Whether *definition* can take a call written with *count* positional arguments, a block or not, by number alone.
+  def takes_call_shape?(definition : Def, call_node : Call, count : Int32) : Bool
+    return false unless CallMatch.yields?(definition) == !call_node.block.nil?
+    return true unless call_node.named_args.nil? && definition.splat_index.nil?
+    count >= min_args_count(definition) && count <= definition.args.size
   end
 
   def refuse_uncovered(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode)) : Nil
@@ -11064,6 +11099,18 @@ pub class MainVisitor < TypeNodeHost
       return refuse(node, "can't deduce argument type") unless @dead_depth > 0
     else
       @lib_call_targets[node] = target
+      # Hosted lib.cr (check_fun_arg_type_matches): an argument a `to_unsafe` method converts is replaced by a typed call
+      # of it, made on a clone of the argument, and that call is what the C function gets.
+      u = 0
+      while u < target.to_unsafe_index.size
+        position = target.to_unsafe_index[u]
+        original = target.arg_nodes[position]
+        converted = Call.new(original.clone, "to_unsafe").at(original)
+        converted.accept(self)
+        return false if child_type(converted).nil?
+        target.arg_nodes[position] = converted
+        u += 1
+      end
       i = 0
       while i < target.out_index.size
         out_node = target.arg_nodes[target.out_index[i]].as(Out)
@@ -12428,7 +12475,7 @@ pub class MainVisitor < TypeNodeHost
     if matches.empty? && leaf_call_untyped?(node, rec_type)
       return false
     end
-    if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))
+    if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)) && !scope_function_call?(node, matches))
       # A trait receiver is kept above, over the trait whose implementers it reads.
       if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type, nil), caller_scope)
@@ -12467,6 +12514,15 @@ pub class MainVisitor < TypeNodeHost
     result = instantiate_call_target(node, rec_type, instance_owner, original_def, trait_receiver)
     @matched_call_args.delete(node)
     result
+  end
+
+  # A receiverless call that took the def of an enclosing module or an import (`request_log_line` in a method of an abstract
+  # class): hosted's lookup falls back to the scopes, and the def found is not one of the receiver's, so it is no
+  # dispatch over the receiver's subtypes.
+  def scope_function_call?(node : Call, matches : Array(Match)) : Bool
+    return false unless node.obj.nil? && matches.size == 1
+    owner = matches[0].owner
+    owner.is_a?(ModuleType) && (owner.as(ModuleType).iyi_unit || owner.is_a?(SemanticProgram))
   end
 
   # The reason a call left untyped because its receiver is an abstract type no concrete class descends from. Hosted
@@ -12717,7 +12773,9 @@ pub class MainVisitor < TypeNodeHost
     # receiver. Subtype methods cannot override its lexical global binding.
     if node.obj.nil? && base_matches.cover_all?
       global_only = !base_matches.matches.empty?
-      base_matches.matches.each { |match| global_only = false unless match.owner.is_a?(SemanticProgram) }
+      # The program's own defs, and the defs of the module unit the call's scope walk found (an imported function, one of the
+      # enclosing module).
+      base_matches.matches.each { |match| global_only = false unless match.owner.is_a?(SemanticProgram) || (match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }
       return base_matches.matches if global_only
     end
     result = [] of Match

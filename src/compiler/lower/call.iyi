@@ -1874,7 +1874,7 @@ end
 # declared with the C calling convention and imported from the library its lib's `@[Link]` names,
 # unless its C name starts with `llvm.`: that fun emits a typed intrinsic. A NoReturn fun ends the block
 # with `unreachable`, and its value is nil. An argument that never returns ends the block, and the call is not made. Refused by
-# name: an argument converted by its to_unsafe method, nil to a proc or a variadic argument, an `out`
+# name: nil to a proc or a variadic argument, an `out`
 # argument that is not a variable, and a number argument that is not a literal.
 # External variables use the same evaluated arguments but load or store their C global.
 pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type) : Nil
@@ -1884,10 +1884,6 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   fun_opt = target.lib_fun
   raise "BUG: the lib call record of #{node.name} has no fun (hosted call.cr: codegen_extern_call)" if fun_opt.nil?
   lib_fun = fun_opt.as(LibFun)
-  if target.to_unsafe_index.size > 0
-    pending_visit_node("a lib argument converted by its to_unsafe method (hosted lib.cr, to_unsafe rewrite)")
-  end
-
   params = [] of IrType
   values = [] of Value
   wants = low.needs_value

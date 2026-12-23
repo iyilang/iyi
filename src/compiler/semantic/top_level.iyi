@@ -1183,7 +1183,8 @@ pub abstract class ModuleType < NamedType
       found = file.lookup_call_macro_in_scope?(call)
       return found.as(Macro) if found.is_a?(Macro)
     end
-    nil
+    # Hosted Call#lookup_macro: then a macro a module exported and this file imported (lookup_using_macro).
+    @program.lookup_imported_macro?(call)
   end
 
   def macro_matches_call?(a_macro : Macro, call : Call) : Bool
@@ -3494,7 +3495,21 @@ pub class AliasType < NamedType
     "alias"
   end
 
+  # Hosted reads a path with the imports of the file that wrote it (AliasType#process_value looks the value up in the alias's
+  # own scope, which is its file's): the alias's value is read with that file's table, not the table of whichever file asks
+  # for the alias first.
   def process_value : Type
+    return process_value_here if @aliased_type
+    saved = @program.current_imports
+    if location = @value.location
+      imports = @program.file_imports[location.import_file]? || @program.file_imports[normalize_path(location.import_file)]?
+      @program.current_imports = imports unless imports.nil?
+    end
+    defer @program.current_imports = saved
+    process_value_here
+  end
+
+  def process_value_here : Type
     if @resolving_value
       refuse_port("infinite recursive definition of alias #{@name}")
     end
@@ -4767,6 +4782,31 @@ pub class SemanticProgram < NonGenericModuleType
   # The body typing reads them: a def's body is typed long after its file was declared, and the
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
+  # The macros each file imported (hosted using_modules with UsingModule#exports?): name to the modules that export one.
+  getter file_import_macros : Hash(String, Hash(String, Array(ModuleType))) = Hash(String, Hash(String, Array(ModuleType))).new
+
+  # Hosted Call#lookup_using_macro (call.cr:1635-1663): the macro another module exported and the file of *call* imported;
+  # two modules may not both supply it.
+  def lookup_imported_macro?(call : Call) : Macro?
+    location = call.location
+    return nil if location.nil?
+    table = @file_import_macros[location.import_file]? || @file_import_macros[normalize_path(location.import_file)]?
+    return nil if table.nil?
+    units = table.as(Hash(String, Array(ModuleType)))[call.name]?
+    return nil if units.nil?
+    chosen : Macro? = nil
+    chosen_in : ModuleType? = nil
+    units.as(Array(ModuleType)).each do |unit|
+      result = unit.lookup_call_macro_in_scope?(call)
+      next unless result.is_a?(Macro)
+      if chosen_in
+        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+      end
+      chosen = result.as(Macro)
+      chosen_in = unit
+    end
+    chosen
+  end
   getter file_import_defs : Hash(String, Hash(String, Array(Def))) = Hash(String, Hash(String, Array(Def))).new
   # The impl each def written directly in an impl body came from, and the trait each impl
   # names (hosted TopLevelVisitor @iyi_impl_defs, @iyi_impl_traits), by object id.
@@ -7347,6 +7387,7 @@ pub class TopLevelVisitor < Visitor
     if file = @file
       @program.file_imports[file] = @program.current_imports
       @program.file_import_defs[file] = @program.current_import_defs
+      @program.file_import_macros[file] = @import_macros
     end
   end
 
@@ -7583,6 +7624,7 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       @program.file_imports[loc.filename] = @program.current_imports
       @program.file_import_defs[loc.filename] = @program.current_import_defs
+      @program.file_import_macros[loc.filename] = @import_macros
     end
     resolution = import_resolution(written, @file)
     file = import_file(written, @file)

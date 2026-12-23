@@ -3662,9 +3662,9 @@ mutate_compiler_source "an entry file's class variable has the written class, no
 # A def of a base class run on any of its subclasses reads the class variable copy of the class it runs on.
 mutate_compiler_source "a class variable read on a subclass is the base class's own copy" \
   "$REPO/src/compiler/lower/class_var.iyi" \
-  '      copy = owner.as(ModuleType).lookup_class_var?(cvar.name)' \
-  '      owner = base
-      copy = owner.as(ModuleType).lookup_class_var?(cvar.name)' \
+  '    copy = owner.as(ModuleType).lookup_class_var?(cvar.name)' \
+  '    owner = base
+    copy = owner.as(ModuleType).lookup_class_var?(cvar.name)' \
   -- check_port_fn class_var_virtual_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

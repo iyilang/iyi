@@ -122,9 +122,9 @@ forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded block uses fresh node identity" "$MAIN_VISITOR" \
   '    if callee.uses_block_arg?' '    if false && callee.uses_block_arg?' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded stack key uses node identity" "$MAIN_VISITOR" \
-  '      key = key + block_key(target_def, blk, call_node)' '      key = key + "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
+  '      key << block_key(target_def, blk, call_node)' '      key << "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded cache key uses node identity" "$MAIN_VISITOR" \
-  '      key = key + block_key(origin, blk, call_node)' '      key = key + "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
+  '      key << block_key(origin, blk, call_node)' '      key << "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "yielding callees share forwarded block identity" "$MAIN_VISITOR" \
   '    if callee.uses_block_arg?' '    if true' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "written captured blocks share identity" "$MAIN_VISITOR" \
@@ -156,11 +156,11 @@ body_prove prove_mutation "forwarded proc argument type is devirtualized" "$MAIN
 body_prove prove_mutation "forwarded proc return type is devirtualized" "$MAIN_VISITOR" \
   '                  text = proc_type.as(ProcInstanceType).return_type.full_name' '                  text = proc_type.as(ProcInstanceType).return_type.devirtualize.full_name' -- forward_components_at_expected || status=1
 body_prove prove_mutation "a call with named arguments is not cached" "$MAIN_VISITOR" \
-  '      key = key + "|named(" + entries.join(",") + ")"' \
+  '      key << "|named("' \
   '      return nil' -- named_keys_at_expected || status=1
 body_prove prove_mutation "a named argument key drops its name" "$MAIN_VISITOR" \
-  '        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"' \
-  '        entries << "#{text.bytesize}:#{text}"' -- named_keys_at_expected || status=1
+  '        sized_text(key, named[j].name)' \
+  '        nil' -- named_keys_at_expected || status=1
 # A class-variable initializer is typed in number_initializer_symbols' pre-pass (pretype_initializer, hosted
 # visit_class_vars_initializers), so type_class_var_initializer's own metaclass scope only meets values that pass
 # untyped (nil) or are already typed. The pre-pass sets the scope for instance-variable initializers too; the class

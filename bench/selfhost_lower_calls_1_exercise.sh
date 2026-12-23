@@ -1192,7 +1192,8 @@ else
   prove_mutation "super uses dynamic scope instead of lexical owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      super_ancestors(owner, parents)' '      super_ancestors(self_base, parents)' -- super_check || status=1
   prove_mutation "super recursion key loses defining owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      key = key + "^#{owner.full_name}"' '      key = "#{rec_type.full_name}##{target_def.name}(#{parts.join(",")})"' -- super_check || status=1
+    '      key << "^" << owner.full_name' '      key = String::Builder.new(64)
+      key << rec_type.full_name << "#" << target_def.name' -- super_check || status=1
   prove_mutation "super symbol loses recorded owner" "$REPO/src/compiler/lower/fun.iyi" \
     '    found = recorded if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' '    found = start if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' -- super_check || status=1
   prove_mutation "bare super stops forwarding arguments" "$REPO/src/compiler/semantic/normalizer.iyi" \

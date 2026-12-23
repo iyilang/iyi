@@ -9056,41 +9056,42 @@ pub class MainVisitor < TypeNodeHost
   # Written blocks and blocks run by yielding defs keep their node identity.
   # A captured forwarded proc is identified by its component types instead.
   def instance_key(rec_type : Type, target_def : Def, args : Array(ASTNode), block : Block?, call_node : Call?) : String
-    parts = [] of String
+    key = String::Builder.new(256)
+    key << rec_type.full_name << "#" << target_def.name << "("
     args.each_with_index do |a, index|
+      key << "," if index > 0
       if at = child_type(a)
-        parts << keyed_arg_name(at, call_node, index)
+        key << keyed_arg_name(at, call_node, index)
       else
-        parts << "?"
+        key << "?"
       end
     end
-    key = "#{rec_type.full_name}##{target_def.name}(#{parts.join(",")})"
-    restrictions = [] of String
-    target_def.args.each do |param|
+    key << ")|signature("
+    target_def.args.each_with_index do |param, index|
+      key << "," if index > 0
       if restriction = param.restriction
-        text = restriction.as(ASTNode).to_s
-        restrictions << "#{text.bytesize}:#{text}"
+        sized_text(key, restriction.as(ASTNode).to_s)
       else
-        restrictions << "0:"
+        key << "0:"
       end
     end
-    key = key + "|signature(" + restrictions.join(",") + ")"
+    key << ")"
     if index = target_def.splat_index
-      key = key + "|splat=#{index}"
+      key << "|splat=" << index
     end
-    key = key + "|double-splat" unless target_def.double_splat.nil?
-    key = key + "|block-arg" unless target_def.block_arg.nil?
+    key << "|double-splat" unless target_def.double_splat.nil?
+    key << "|block-arg" unless target_def.block_arg.nil?
     if owner = @program.def_owner(target_def)
-      key = key + "^#{owner.full_name}"
+      key << "^" << owner.full_name
     end
     # A private top-level def's file instance and the program's one an expansion forwards to are two typed defs
     # (SemanticProgram#forget_private_def_scope): a recursive call in the program's reaches the file's. The file is
     # named, as hosted keys each file's def by the def itself: two files' private defs of one signature are two defs,
     # and so are their program instances.
     if file_scope = @program.private_def_scope(target_def)
-      key = key + "|file=#{file_scope.name}"
+      key << "|file=" << file_scope.name
     elsif (written = target_def.origin) && (program_scope = @program.private_def_scope(written))
-      key = key + "|program=#{program_scope.name}"
+      key << "|program=" << program_scope.name
     end
     # Hosted keys a typed def by the def itself (call.cr DefInstanceKey's def_object_id). A def `previous_def` reaches
     # has the signature of the def that redefined it, so the number of defs it redefined tells the two apart. An
@@ -9101,11 +9102,17 @@ pub class MainVisitor < TypeNodeHost
       redefined += 1
       earlier = e.previous
     end
-    key = key + "|redefines=#{redefined}" if redefined > 0
+    key << "|redefines=" << redefined if redefined > 0
     if blk = block
-      key = key + block_key(target_def, blk, call_node)
+      key << block_key(target_def, blk, call_node)
     end
-    key
+    key.to_s
+  end
+
+  # A text in a key, its length before it, so that no text runs into what follows.
+  def sized_text(key : String::Builder, text : String) : Nil
+    key << text.bytesize << ":" << text
+    nil
   end
 
   # Hosted DefInstanceKey includes named argument names and types in written
@@ -9123,40 +9130,44 @@ pub class MainVisitor < TypeNodeHost
       return nil if @settle_depth == 0
       settle_only = true
     end
-    parts = [] of String
-    i = 0
-    while i < call_node.args.size
-      at = child_type(call_node.args[i])
-      return nil if at.nil?
-      parts << keyed_arg_name(at.as(Type), call_node, i)
-      i = i + 1
-    end
     key_owner = rec_type
     if owner = @program.def_owner(origin)
       key_owner = owner if owner.iyi_unit
     end
-    key = "#{origin.node_id}|#{key_owner.full_name}(#{parts.join(",")})"
+    key = String::Builder.new(128)
+    key << origin.node_id << "|" << key_owner.full_name << "("
+    i = 0
+    while i < call_node.args.size
+      at = child_type(call_node.args[i])
+      return nil if at.nil?
+      key << "," if i > 0
+      key << keyed_arg_name(at.as(Type), call_node, i)
+      i = i + 1
+    end
+    key << ")"
     if named = call_node.named_args
-      entries = [] of String
+      key << "|named("
       j = 0
       while j < named.size
         named_type = child_type(named[j].value)
         return nil if named_type.nil?
-        arg_name = named[j].name
-        text = named_type.full_name
-        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"
+        key << "," if j > 0
+        sized_text(key, named[j].name)
+        key << "="
+        sized_text(key, named_type.full_name)
         j = j + 1
       end
-      key = key + "|named(" + entries.join(",") + ")"
+      key << ")"
     end
     if blk = block
-      key = key + block_key(origin, blk, call_node)
+      key << block_key(origin, blk, call_node)
     end
     # A generated `new` expanded on the bare generic allocates through `Cell(T)` and on an instance through a bare
     # `allocate` (expand_new_default_arguments): hosted's two defs (owners Cell.class and Cell(Int32).class).
-    key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)
-    @speculation.settle_keys[key] = true if settle_only
-    key
+    key << "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)
+    text = key.to_s
+    @speculation.settle_keys[text] = true if settle_only
+    text
   end
 
   # A call wraps &proc in a fresh Block on each visit. A capturing def uses the

@@ -911,7 +911,7 @@ body_prove prove_mutation "previous_def types the def its enclosing def redefine
   '      return visit_previous_def(node)' \
   '      nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
 body_prove prove_mutation "a def previous_def reaches is not a recursive call of the def that redefined it" "$MAIN_VISITOR" \
-  '    key = key + "|redefines=#{redefined}" if redefined > 0' \
+  '    key << "|redefines=" << redefined if redefined > 0' \
   '    nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
 # The two places a def instance is made record the written def it came from; previous_def asks that def. Both sit in
 # the `else` of a reusable clone (local-decl), one level deeper than on train6. An instance cloned from the written

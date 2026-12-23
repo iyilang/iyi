@@ -6248,7 +6248,7 @@ esac
 case " $private_expand_ok " in *" pipeline_private_default_file "*)
   prove_mutation "two files' private defs of one parameter list share one typing key" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      key = key + "|file=#{file_scope.name}"' '      key = key + "|file"' -- \
+    '      key << "|file=" << file_scope.name' '      key << "|file"' -- \
     private_expand_mutation pipeline_private_default_file || status=1
   ;;
 esac

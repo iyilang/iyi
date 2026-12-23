@@ -2604,8 +2604,10 @@ mutate_compiler_source "an initializer's refusal names the declared type joined 
 mutate_compiler_source "a require that finds no file says module" \
   "$LOADER_SRC" \
   '        if entry.is_import
+          shown = target ? target.expanded : mod_path
           STDERR.puts' \
   '        if true
+          shown = target ? target.expanded : mod_path
           STDERR.puts' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
 mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \

@@ -4567,6 +4567,17 @@ pub class SemanticProgram < NonGenericModuleType
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
+  # Whether a definition probe is being typed with its refusals kept (ProbeCollect), and the first name it wrote that
+  # does not resolve since that was last asked.
+  property probing : Bool = false
+  @probe_missing : String? = nil
+
+  def take_probe_missing : String?
+    missing = @probe_missing
+    @probe_missing = nil
+    missing
+  end
+
   # Hosted `Type#lookup_type?` answers nil for a path that reaches a private or unexported item
   # (TypeLookup raises only when asked to): set while a lookup asks that question.
   property private_paths_unresolved : Bool = false
@@ -7120,7 +7131,9 @@ pub class SemanticProgram < NonGenericModuleType
           message = "#{message}\n  source: #{loc.filename}:#{loc.line_number}:#{loc.column_number}"
         end
       end
-      refuse_port(message)
+      refuse_port(message) unless @probing
+      # The probe ends here for hosted, which types the next one (visit_definition_probe); this run goes on through it.
+      @probe_missing = message if @probe_missing.nil?
     end
     UnresolvedType.new(self, path.to_s)
   end

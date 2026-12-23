@@ -23,7 +23,7 @@ import compiler/native/regalloc_linear::{block_successors}
 def free_use_mask(op : XOp) : Int32
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::Load, XOp::CmpImm,
-       XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::StoreFrame, XOp::StoreOutgoing, XOp::StoreImm
+       XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::StoreFrame, XOp::StoreOutgoing, XOp::StoreImm, XOp::StoreSym, XOp::StoreTpOff
     1
   when XOp::LeaIdx, XOp::LoadIdx, XOp::Store, XOp::Cmp, XOp::Test, XOp::Ucomi
     3
@@ -275,7 +275,7 @@ end
 def renamable_output?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical
   case op
-  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt
+  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadTpOff, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt
     true
   else
     false
@@ -327,6 +327,20 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
     block.insts = kept
   end
   removed
+end
+
+# The ALU digit of a two-register operation that can read its second operand from memory, or -1.
+def register_alu_digit(op : XOp) : Int32
+  case op
+  when XOp::Add then 0
+  when XOp::Or  then 1
+  when XOp::And then 4
+  when XOp::Sub then 5
+  when XOp::Xor then 6
+  when XOp::Cmp then 7
+  else
+    -1
+  end
 end
 
 # The digit of the ALU form that does the same as an immediate operation on a register, or -1.
@@ -384,6 +398,19 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
           k = k + 3
           next
         end
+      elsif second.asm.nil? && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0 && (second.size == 64 || second.size == 32) && !second.fp && second.uses.size == 2 && second.uses[1].kind == OperandKind::Physical && second.uses[1].reg == r && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg != r && (sop == XOp::Cmp ? second.defs.empty? : (second.defs.size == 1 && second.defs[0].kind == OperandKind::Physical && second.defs[0].reg == second.uses[0].reg))
+        # The register is the second operand of an ALU operation or a compare: the operation reads the slot itself.
+        m = MInst.new(XOp::FrameAlu.value.to_i32)
+        m.size = second.size
+        m.cond = register_alu_digit(sop)
+        second.defs.each { |d| m.defs << d }
+        m.uses << second.uses[0]
+        m.uses << slot
+        insts[k + 1] = m
+        gone[k] = true
+        removed = removed + 1
+        k = k + 2
+        next
       elsif second.asm.nil? && (live_after[k + 1] & bit_of(r)) == 0_u64
         compare = nil.as(Int64?)
         if sop == XOp::CmpImm && second.size == 64 && second.uses.size == 1 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r && second.defs.empty?

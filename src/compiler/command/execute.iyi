@@ -183,7 +183,8 @@ pub class CommandExecutor
     return compile(opts, output, config_path) unless cache_root
     Dir.mkdir_p(cache_root)
     inputs = BuildInputs.new(output, cache_root)
-    lock = File.open?(inputs.lock_path, "a")
+    # "a+", not "a": Windows locks no handle that can neither read nor write the file's data.
+    lock = File.open?(inputs.lock_path, "a+")
     if lock.is_a?(Std::File::IOError)
       return fail("cannot lock build record: #{lock.message}")
     end

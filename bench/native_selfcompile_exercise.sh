@@ -70,8 +70,26 @@ probe_one() {
   local target="$1" name="$2" log="$WORK/probe/$2.log" rc fail_line
   local args=()
   if [ "$HOST_ID" != darwin-arm64 ]; then args=(--emit ir); fi
-  (cd "$WORK" && "$tool" "$(native_path "$target")" -o "$WORK_NATIVE/exe/$name$EXE" --probe-phase --prelude ${args[@]+"${args[@]}"} >"$log.out" 2>"$log.err")
+  local pid again=0
+  # Emptied here: the check below may read them before the new probe has opened them, and a proof probes one name twice.
+  : >"$log.out"
+  : >"$log.err"
+  (cd "$WORK" && exec "$tool" "$(native_path "$target")" -o "$WORK_NATIVE/exe/$name$EXE" --probe-phase --prelude ${args[@]+"${args[@]}"} </dev/null >"$log.out" 2>"$log.err") &
+  pid=$!
+  # A refusal prints `reached: <phase>`; the port may then type the program again from its start, once for each def that
+  # does not type (up to 64 times, 9 GB: run 51339331279 ended this gate at 11,652 s for it). The verdict stands with the
+  # first refusal, so a probe that starts over is ended there, as the refusal (exit 1) it is.
+  while kill -0 "$pid" 2>/dev/null; do
+    if awk '/^reached: / { refused = 1 } refused && /^\[phase\] parse: start/ { again = 1; exit } END { exit !again }' "$log.out"; then
+      again=1
+      _gl_kill_tree "$pid"
+      break
+    fi
+    sleep 0.5
+  done
+  wait "$pid" 2>/dev/null
   rc=$?
+  [ "$again" -eq 0 ] || rc=1
   cat "$log.out" "$log.err" >"$log"
   PROBE_RC=$rc
   # The furthest phase, not the last one printed: a refusal can type the program again from its start, and a probe that is
@@ -146,6 +164,11 @@ for rel in src/compiler/tools/compile_native.iyi src/compiler/stage1.iyi; do
   fi
   printf '%s\t%s\n' "$rel" "$outcome" >>"$WORK/whole.tsv"
   echo "   $rel: $outcome"
+  if [ "$outcome" = "refused: " ]; then
+    echo "FAIL: $rel ended without a refusal line: it was killed or crashed"
+    tail -n 5 "$WORK/whole_$base.log"
+    status=1
+  fi
 done
 
 # report: the per-directory table, the whole programs and the ten most frequent first refusals, as markdown.

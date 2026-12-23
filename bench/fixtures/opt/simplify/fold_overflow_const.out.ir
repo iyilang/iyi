@@ -94,3 +94,11 @@ define external i64 @smul64_zero() {
 entry:
   ret i64 0
 }
+define external i64 @umul32_top() {
+entry:
+  ret i64 4294967297
+}
+define external i64 @umul32_half() {
+entry:
+  ret i64 4294967296
+}

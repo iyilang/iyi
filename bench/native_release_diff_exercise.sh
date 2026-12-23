@@ -71,7 +71,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -172,6 +172,10 @@ mutation 'peephole: a test after an add is dropped, though an add leaves the ove
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Add || pop == XOp::And ||' release isel_edges
 mutation 'peephole: a test after a subtract is dropped' "$PEEP" \
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Sub || pop == XOp::And ||' release isel_edges
+mutation 'peephole: a test is dropped behind a sum though other flags were set since' "$PEEP" \
+  'insts[from].asm.nil? && !writes_flags?(amd64_op(insts[from].opcode)) &&' 'insts[from].asm.nil? && amd64_op(insts[from].opcode) != XOp::Test && (writes_of(insts[from]) & bit_of(test.uses[0].reg)) == 0_u64 &&' release flag_tests
+mutation 'peephole: a sum answers whether it is less or greater' "$PEEP" \
+  'producer.size == test.size && zero_flag_only?(insts, k) # sum-sets-zero' 'producer.size == test.size # sum-sets-zero' release flag_tests isel_edges
 SYSV_REACH=1 mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
   '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
 mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \

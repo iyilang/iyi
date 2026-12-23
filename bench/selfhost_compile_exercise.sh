@@ -806,6 +806,10 @@ alias_overload_trait_parent_port() {
 free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
 }
+# A receiverless call on a virtual self that one subclass answers is that subclass's def with it as self.
+virtual_self_single_port() {
+  prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
+}
 
 # compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
 # the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
@@ -1237,6 +1241,15 @@ if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_defau
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_virtual_self_single.txt")" = "$(printf '5\n5\n2\n1\n2\n1')" ] \
+   && virtual_self_single_port; then
+  echo "  compile_virtual_self_single: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_self_single.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a receiverless call on a virtual self one subclass answers diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3562,6 +3575,21 @@ mutate_compiler_source "a generic class nothing instantiates is no leaf" \
   '      return instances.all? { |instance| abstract_leaf?(instance) }' \
   '      return false' \
   -- check_port_fn abstract_leaf_port
+# The causes the scan of the database libraries found: each fixture's outcome rests on its own lines.
+mutate_compiler_source "a receiverless call on a virtual self one subclass answers has that subclass as self" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '      if single_dispatch && owner.is_a?(VirtualType)
+' \
+  '      if false && single_dispatch && owner.is_a?(VirtualType)
+' \
+  -- check_port_fn virtual_self_single_port
+mutate_compiler_source "a def several subclasses share has their class, virtual, as self" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '        if arm_receiver.is_a?(VirtualType)
+          # The def several' \
+  '        if false && arm_receiver.is_a?(VirtualType)
+          # The def several' \
+  -- check_port_fn virtual_self_single_port
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \

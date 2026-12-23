@@ -747,6 +747,10 @@ leaf_assign_port() {
 c_struct_nested_port() {
   prelude_port c_struct_nested "$REPO/bench/fixtures/compile_c_struct_nested" main.iyi
 }
+# `offsetof(T, @x)` and `typeof(@x)` in a proc literal read no self.
+proc_offsetof_port() {
+  prelude_port proc_offsetof "$REPO/bench/fixtures/compile_proc_offsetof" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1237,6 +1241,15 @@ if prelude_shipped c_struct_nested "$REPO/bench/fixtures/compile_c_struct_nested
   echo "  compile_c_struct_nested: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_nested.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_c_struct_nested diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped proc_offsetof "$REPO/bench/fixtures/compile_proc_offsetof" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_offsetof.txt")" = "$(printf '%s' "4|0 4" | tr '|' '\n')" ] \
+   && proc_offsetof_port; then
+  echo "  compile_proc_offsetof: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_offsetof.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_proc_offsetof diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3570,6 +3583,12 @@ mutate_compiler_source "a field of a nested C struct is set in a loaded value, n
   '  elsif name == "struct_or_union_set"' \
   '  elsif name == "struct_or_union_set" && false' \
   -- check_port_fn c_struct_nested_port
+# `offsetof(T, @x)` and `typeof(@x)` in a proc literal read no self.
+mutate_compiler_source "offsetof in a proc literal reads the instance variable it names" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '    return false if node.is_a?(OffsetOf) || node.is_a?(TypeOf)' \
+  '    return false if node.is_a?(TypeOf)' \
+  -- check_port_fn proc_offsetof_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      from = collect.number + 1' \

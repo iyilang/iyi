@@ -1,9 +1,9 @@
 ; iyi-ir 1
-source_filename = "copy_unsigned_keep"
+source_filename = "copy_unsigned"
 target triple = "aarch64-apple-darwin"
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
 
-; an unsigned bound is not the loop
+; an unsigned bound is copied by the call where it is in the signed range, and by the loop past it
 declare void @touch()
 define internal i32 @f(ptr %dst, ptr %src, i32 %count) {
 entry:

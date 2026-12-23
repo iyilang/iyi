@@ -338,8 +338,8 @@ fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
-for name in copy_bytes copy_words copy_exit_phi copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
-for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_unsigned_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
+for name in copy_bytes copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
+for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
 fixture_check release entry_after_escape changed
@@ -716,7 +716,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1480,11 +1480,17 @@ prove_mutation 'ID12: a loop with a call in its body is a copy' src/compiler/ir/
     return if increment.nil? || store.nil? || element.nil?' \
   -- mutation_check ID12 idiom copy_call_keep || fail 'ID12 was not caught'
 mutation_result ID12
-prove_mutation 'ID13: an unsigned loop bound is a signed one' src/compiler/ir/opt/idiom.iyi \
-  'cmp.aux_int == IntPredicate::SLT.value.to_i64 && cmp.args[0] == phi' \
-  'cmp.aux_int >= 0_i64 && cmp.args[0] == phi' \
-  -- mutation_check ID13 idiom copy_unsigned_keep || fail 'ID13 was not caught'
+prove_mutation 'ID13: a bound past the signed range is copied by the call' src/compiler/ir/opt/idiom.iyi \
+  '    long = @builder.icmp(IntPredicate::SGE, bound, @builder.const_int(phi.type, elements)) # idiom-long-run' \
+  '    long = @builder.icmp(IntPredicate::UGE, bound, @builder.const_int(phi.type, elements)) # idiom-long-run' \
+  -- mutation_check ID13 idiom copy_unsigned || fail 'ID13 was not caught'
 mutation_result ID13
+
+prove_mutation 'ID18: a check that fails inside the copy is left out of it' src/compiler/ir/opt/idiom.iyi \
+  '    return nil unless int_value(test.args[1]) == 9223372036854775807_i64.unsafe_shr(64 - phi.type.bits) # idiom-check-range' \
+  '    nil # idiom-check-range' \
+  -- mutation_check ID18 idiom copy_checked_keep || fail 'ID18 was not caught'
+mutation_result ID18
 prove_mutation 'ID14: a fill writes the byte one higher' src/compiler/ir/opt/idiom.iyi \
   '@builder.const_int(types.int8, fill)' \
   '@builder.const_int(types.int8, fill + 1_i64)' \

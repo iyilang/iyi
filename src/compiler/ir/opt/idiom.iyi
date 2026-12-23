@@ -92,11 +92,18 @@ class Idiom
     cmp = header.insts[1]
     branch = header.insts[2]
     return unless phi.op == Op::Phi && cmp.op == Op::ICmp && branch.op == Op::CondBr && branch.args[0] == cmp
-    return unless branch.targets.size == 2 && cmp.aux_int == IntPredicate::SLT.value.to_i64 && cmp.args[0] == phi
+    return unless branch.targets.size == 2 && (cmp.aux_int == IntPredicate::SLT.value.to_i64 || cmp.aux_int == IntPredicate::ULT.value.to_i64) && cmp.args[0] == phi
     body = branch.targets[0]
     leave = branch.targets[1]
+    # The index of an unsigned loop is checked against the signed range before it moves an address. The call is made for a bound
+    # in that range alone, and below it the check never fails.
+    check = nil.as(Block?)
+    if body.preds.size == 1 && (inner = past_check(body, phi))
+      check = body
+      body = inner
+    end
     return if body == header || leave == header || body == leave
-    return unless body.preds.size == 1 && body.preds[0] == header && body.terminated? && body.terminator.op == Op::Br && body.terminator.targets[0] == header
+    return unless body.preds.size == 1 && body.preds[0] == (check || header) && body.terminated? && body.terminator.op == Op::Br && body.terminator.targets[0] == header
     pre = header.preds[0] == body ? header.preds[1] : header.preds[0]
     return if pre == body || pre == header
     return unless pre.terminated? && pre.terminator.op == Op::Br && pre.terminator.targets[0] == header
@@ -108,6 +115,7 @@ class Idiom
     loop_insts = Hash(Inst, Bool).new
     header.insts.each { |i| loop_insts[i] = true }
     body.insts.each { |i| loop_insts[i] = true }
+    check.insts.each { |i| loop_insts[i] = true } if check
     return unless invariant?(bound, loop_insts) && bound.type == phi.type
     # The body: the increment, the index as a 64-bit value, the two addresses, the load and the store.
     index = nil.as(Value?)
@@ -174,14 +182,30 @@ class Idiom
         return if fill < 0_i64
       end
     end
-    return unless outside_uses_ok?(header, body, leave, phi, loop_insts)
+    return unless outside_uses_ok?(header, body, check, leave, phi, loop_insts)
     rewrite(pre, header, leave, phi, bound, dest.as(Value), source, size, copy, fill_value, fill)
   end
 
+  # The block a check of the index that no value in the signed range fails goes on to, or nil.
+  def past_check(block : Block, phi : Inst) : Block?
+    return nil unless block.terminated? && block.terminator.op == Op::CondBr && (block.insts.size == 2 || block.insts.size == 3)
+    test = block.insts[0]
+    return nil unless test.op == Op::ICmp && test.args[0] == phi && test.aux_int == IntPredicate::UGT.value.to_i64
+    return nil unless int_value(test.args[1]) == 9223372036854775807_i64.unsafe_shr(64 - phi.type.bits) # idiom-check-range
+    asked = block.terminator.args[0]
+    if block.insts.size == 3
+      hint = block.insts[1]
+      return nil unless hint == asked && hint.op == Op::Intrinsic && hint.aux.is_a?(IntrinsicAux) && hint.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1 && hint.args[0] == test
+    else
+      return nil unless asked == test
+    end
+    block.terminator.targets[1]
+  end
+
   # Nothing outside the loop reads a value the loop defines, but the index through a phi of the exit block.
-  def outside_uses_ok?(header : Block, body : Block, leave : Block, phi : Inst, loop_insts : Hash(Inst, Bool)) : Bool
+  def outside_uses_ok?(header : Block, body : Block, check : Block?, leave : Block, phi : Inst, loop_insts : Hash(Inst, Bool)) : Bool
     @fn.blocks.each do |block|
-      next if block == header || block == body
+      next if block == header || block == body || block == check
       block.insts.each do |inst|
         k = 0
         while k < inst.args.size

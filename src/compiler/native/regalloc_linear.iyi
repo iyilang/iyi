@@ -1009,6 +1009,8 @@ class LinearScan
   property hint_is_reg : Array(Bool)
   property nest : LoopNest?
   property loop_loads : Array(LoopLoad)
+  # The values stored ahead of a loop and loaded again after it, while another has their register (LoopReloads).
+  property lent : Array(Bool)
 
   # `optimistic`: no register is kept back for spill reloads, so the scratch registers are allocatable like any other. The
   # caller keeps the result only if nothing was spilled (spilled?), where no reload needs one.
@@ -1050,6 +1052,7 @@ class LinearScan
     @hint_is_reg = [] of Bool
     @nest = nil
     @loop_loads = [] of LoopLoad
+    @lent = [] of Bool
     @callee_fpr_pool = regs.callee_fprs.to_a
   end
 
@@ -1331,6 +1334,7 @@ class LinearScan
     pointers = pointer_fprs
     @crossing = measure_crossing
     @homes = int_row(@vcount, -1)
+    @lent = bool_row(@vcount)
     v = 0
     while v < @vcount
       @saver << false
@@ -1798,6 +1802,16 @@ class LinearScan
     nil
   end
 
+  def free_span(reg : Int32, s : Int32, e : Int32) : Nil
+    row = @busy[reg]
+    p = s
+    while p <= e
+      bit_clear(row, p)
+      p = p + 1
+    end
+    nil
+  end
+
   def settle_in(v : Int32, reg : Int32) : Nil
     @homes[v] = reg
     k = @seg_head[v]
@@ -2000,7 +2014,7 @@ class LinearScan
     slots = [] of Int32
     v = 0
     while v < @vcount
-      if (@homes[v] == -1 && live?(v) && !@fn.vreg_rematerializable[v]) || (@saver[v] && @homes[v] >= 0)
+      if (@homes[v] == -1 && live?(v) && !@fn.vreg_rematerializable[v]) || ((@saver[v] || @lent[v]) && @homes[v] >= 0)
         slots << @fn.frame.add_slot(8_i64, 8)
       else
         slots << -1
@@ -2043,7 +2057,11 @@ class LinearScan
       while i <= block.insts.size
         ahead[i].each do |j|
           load = @loop_loads[j]
-          rebuilt << slot_access(@fn.isa, true, load.reg, @fn.vreg_slot[load.value], @fn.vreg_classes[load.value] == RegClass::Fpr)
+          rebuilt << loop_access(load) if load.store
+        end
+        ahead[i].each do |j|
+          load = @loop_loads[j]
+          rebuilt << loop_access(load) unless load.store
         end
         rebuilt << block.insts[i] if i < block.insts.size
         i = i + 1
@@ -2052,16 +2070,21 @@ class LinearScan
     end
     nil
   end
+
+  def loop_access(load : LoopLoad) : MInst
+    slot_access(@fn.isa, !load.store, load.reg, @fn.vreg_slot[load.value], @fn.vreg_classes[load.value] == RegClass::Fpr)
+  end
 end
 
-# A load of a value's slot ahead of instruction `index` of a block.
+# A load of a value's slot ahead of instruction `index` of a block, or a store to it: the stores of one place come first.
 struct LoopLoad
   getter value : Int32
   getter reg : Int32
   getter block : Int32
   getter index : Int32
+  getter store : Bool
 
-  def initialize(@value : Int32, @reg : Int32, @block : Int32, @index : Int32)
+  def initialize(@value : Int32, @reg : Int32, @block : Int32, @index : Int32, @store : Bool = false)
   end
 end
 
@@ -2076,6 +2099,12 @@ class LoopReloads
   # The block positions are in, by instruction.
   @block_at : Array(Int32)
   @preheaders : Array(Int32)
+  # For a loop, by its header: the value each register holds where it is entered, the values its instructions name, the blocks
+  # it leaves to. And the blocks that lead to each block.
+  @owners : Hash(Int32, Array(Int32))
+  @named : Hash(Int32, Array(UInt64))
+  @exits : Hash(Int32, Array(Int32))
+  @preds : Array(Array(Int32))
 
   def initialize(@scan : LinearScan, @nest : LoopNest, spilled : Array(Int32))
     fn = @scan.fn
@@ -2090,6 +2119,11 @@ class LoopReloads
     end
     @block_at = Array(Int32).new(@scan.npos // 2)
     @preheaders = int_row(fn.blocks.size, -2)
+    @owners = Hash(Int32, Array(Int32)).new
+    @named = Hash(Int32, Array(UInt64)).new
+    @exits = Hash(Int32, Array(Int32)).new
+    @preds = Array(Array(Int32)).new(fn.blocks.size) { [] of Int32 }
+    @scan.succs.each_with_index { |list, b| list.each { |s| @preds[s] << b } }
     fn.blocks.each_with_index do |block, b|
       block.insts.each do |inst|
         @block_at << b
@@ -2110,16 +2144,13 @@ class LoopReloads
     known = @preheaders[h]
     return known if known != -2
     found = -1
-    b = 0
-    while b < @scan.succs.size
-      if !inside?(b, h) && @scan.succs[b].includes?(h)
-        if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone
-          found = -1
-          break
-        end
-        found = b
+    @preds[h].each do |b|
+      next if inside?(b, h)
+      if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone
+        found = -1
+        break
       end
-      b = b + 1
+      found = b
     end
     @preheaders[h] = found
     found
@@ -2197,9 +2228,99 @@ class LoopReloads
       best = r
       best_cost = cost
     end
+    lender = -1
+    pool.each do |r|
+      w = owners(h)[r]
+      next if w < 0
+      cost = lending_cost(w, h, entry)
+      next if cost < 0_i64 || cost >= best_cost
+      held = spans_in(w, h)
+      each_span(held) { |lo, hi| @scan.free_span(r, lo, hi) }
+      cost = cost + upkeep(v, r, spans, clobberers, best_cost - cost)
+      each_span(held) { |lo, hi| @scan.take_span(r, lo, hi) }
+      next unless cost < best_cost
+      best = r
+      best_cost = cost
+      lender = w
+    end
     return false if best < 0
+    lend(lender, best, h, entry) if lender >= 0
     commit(v, h, entry, best, spans, clobberers)
     true
+  end
+
+  def each_span(spans : Array(Int32), &) : Nil
+    k = 0
+    while k < spans.size
+      yield spans[k], spans[k + 1]
+      k = k + 2
+    end
+    nil
+  end
+
+  # The value each register holds at the header of the loop, or -1.
+  def owners(h : Int32) : Array(Int32)
+    if known = @owners[h]?
+      return known
+    end
+    row = int_row(64, -1)
+    @scan.each_bit(@scan.live_in[h]) { |w| row[@scan.homes[w]] = w if @scan.homes[w] >= 0 }
+    @owners[h] = row
+    row
+  end
+
+  # The values the instructions of the loop read or write.
+  def named(h : Int32) : Array(UInt64)
+    if known = @named[h]?
+      return known
+    end
+    row = bit_row(@scan.vcount)
+    @scan.fn.blocks.each_with_index do |block, b|
+      next unless inside?(b, h)
+      block.insts.each do |inst|
+        inst.uses.each { |op| bit_set(row, op.reg) if op.kind == OperandKind::Virtual }
+        inst.defs.each { |op| bit_set(row, op.reg) if op.kind == OperandKind::Virtual }
+      end
+    end
+    @named[h] = row
+    row
+  end
+
+  # The blocks outside the loop that its blocks lead to.
+  def exits(h : Int32) : Array(Int32)
+    if known = @exits[h]?
+      return known
+    end
+    found = [] of Int32
+    @scan.succs.each_with_index do |list, b|
+      next unless inside?(b, h)
+      list.each { |s| found << s unless inside?(s, h) || found.includes?(s) }
+    end
+    @exits[h] = found
+    found
+  end
+
+  # What it costs to have the register of `w` for the length of a loop that only passes it through: a store ahead of the loop
+  # and a load in each block after it that still wants the value. -1 when it cannot be had.
+  def lending_cost(w : Int32, h : Int32, entry : Int32) : Int64
+    return -1_i64 if @scan.lent[w] || @scan.saver[w] || @scan.fn.vreg_rematerializable[w] || bit?(named(h), w) # lend-idle-value
+    cost = @scan.block_factor[entry]
+    exits(h).each do |t|
+      next unless bit?(@scan.live_in[t], w)
+      return -1_i64 unless @preds[t].all? { |p| inside?(p, h) } # lend-exit-alone
+      cost = cost + @scan.block_factor[t]
+    end
+    cost
+  end
+
+  def lend(w : Int32, r : Int32, h : Int32, entry : Int32) : Nil
+    @scan.lent[w] = true
+    each_span(spans_in(w, h)) { |lo, hi| @scan.free_span(r, lo, hi) }
+    @scan.loop_loads << LoopLoad.new(w, r, entry, entry_index(entry), true)
+    exits(h).each do |t|
+      @scan.loop_loads << LoopLoad.new(w, r, t, 0) if bit?(@scan.live_in[t], w) # lend-load-after
+    end
+    nil
   end
 
   # The spans of the loop the value is live in, one for each block. It is live at the start of each: the loop never writes it.

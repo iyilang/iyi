@@ -543,8 +543,10 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     member = false
     target.union_types.each do |ut|
       member = true if ut.full_name == vt.full_name
-      # Non-tuple reference subtypes retain their concrete tag and payload.
-      if TypeQueries.reference_like?(vt) && vt.implements?(ut)
+      # Hosted assign_distinct_union_types copies the value as it is: a member that is not a tuple or a named tuple keeps its
+      # concrete tag and payload under a member it implements (a class under its base, a struct under a trait it
+      # implements).
+      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)
         member = true
       end
       member = true if metaclass_under?(vt, ut)
@@ -561,8 +563,6 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: different alignment (hosted store_union_in_union, memcpy)")
     return
   end
-  # Hosted assign_distinct_union_types: `store_value from_pointer, from_type, ...`, a memory copy for a union passed
-  # indirectly.
   exit_block : Block? = nil
   unless casts.empty?
     source = aggregate_pointer(low, value_type, value)
@@ -582,6 +582,8 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
       low.builder.position_at_end(doesnt_match)
     end
   end
+  # Hosted assign_distinct_union_types: `store_value from_pointer, from_type, ...`, a memory copy for a union passed
+  # indirectly.
   if low.typer.passed_indirectly?(value_type)
     store_indirect_value(low, value, value_type, pointer, false)
   else
@@ -593,8 +595,6 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     clear_value_holes(low, pointer, value_type)
   end
   clear_union_holes(low, to_ir, pointer, low.typer.size_of(mixed_union_value_area(from_ir)))
-end
-
   if exit = exit_block
     low.builder.br(exit)
     low.builder.position_at_end(exit)
@@ -607,11 +607,11 @@ def needs_value_cast_inside_union?(value_type : Type, union_type : MixedUnionTyp
   return false unless value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType)
   return false if union_type.union_types.any? { |ut| ut.full_name == value_type.full_name }
   union_type.union_types.any? { |ut| value_type.implements?(ut) || ut.implements?(value_type) }
+end
+
 # The hosted `assign_distinct(MixedUnionType, Type)` for a value that is one of the union's
 # member types. A value that is not a member is refused by name.
 pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionType, value_type : Type, value : Value) : Nil
-  member = false
-  target.union_types.each do |ut|
   # Hosted assign_distinct(MixedUnionType, Type) (cast.cr:197-206): a tuple or named tuple that is not a member but implements
   # one is first converted to the first such member, and that is assigned.
   if (value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType)) && !target.union_types.any? { |ut| ut.full_name == value_type.full_name }
@@ -622,11 +622,13 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
       return
     end
   end
+  member = false
+  target.union_types.each do |ut|
     member = true if ut.full_name == value_type.full_name
   end
   # Hosted cast.cr:197-209 stores ordinary values directly, retaining their
   # concrete runtime type id even when a union member is a virtual base.
-  if !member && TypeQueries.reference_like?(value_type)
+  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))
     target.union_types.each do |ut|
       member = true if value_type.implements?(ut)
     end

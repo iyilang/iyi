@@ -679,6 +679,10 @@ scope_fallthrough_port() {
 tuple_union_cast_port() {
   prelude_port tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi
 }
+# A struct assigned where the trait it implements is the union's member keeps its tag and payload.
+struct_trait_union_port() {
+  prelude_port struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
@@ -787,6 +791,15 @@ if prelude_shipped tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_ca
   echo "  compile_tuple_union_cast: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a tuple assigned into a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_struct_trait_union.txt")" = "$(printf 'error: cancelled\nerror: closed 3\nerror: closed 9\nerror: closed 1\ntext: five')" ] \
+   && struct_trait_union_port; then
+  echo "  compile_struct_trait_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_struct_trait_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a struct assigned into a union of its trait diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2592,6 +2605,17 @@ mutate_compiler_source "a tuple member of a union assigned into a union is not c
   '  casts = value_type.union_types.select { |vt| needs_value_cast_inside_union?(vt, target) }' \
   '  casts = [] of Type' \
   -- check_port_fn tuple_union_cast_port
+# A struct under a trait member of a union is copied as it is, from a union and as one value.
+mutate_compiler_source "a union's struct member under a trait member is not a member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+  '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+  -- check_port_fn struct_trait_union_port
+mutate_compiler_source "a struct value under a trait member is not a member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+  '  if !member && TypeQueries.reference_like?(value_type)' \
+  -- check_port_fn struct_trait_union_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -759,6 +759,14 @@ generic_self_ref_port() {
 block_nil_value_port() {
   prelude_port block_nil_value "$REPO/bench/fixtures/compile_block_nil_value" main.iyi
 }
+# A class variable of an entry file written with a class that has subclasses holds any of them.
+class_var_base_port() {
+  prelude_port class_var_base "$REPO/bench/fixtures/compile_class_var_base" main.iyi
+}
+# A def of a base class run on any of its subclasses reads the class variable copy of the class it runs on.
+class_var_virtual_port() {
+  prelude_port class_var_virtual "$REPO/bench/fixtures/compile_class_var_virtual" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1276,6 +1284,24 @@ if prelude_shipped block_nil_value "$REPO/bench/fixtures/compile_block_nil_value
   echo "  compile_block_nil_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_nil_value.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_nil_value diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_var_base "$REPO/bench/fixtures/compile_class_var_base" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_var_base.txt")" = "$(printf '%s' "kid Kid kid Base|kid|base Base base Base|base|kid" | tr '|' '\n')" ] \
+   && class_var_base_port; then
+  echo "  compile_class_var_base: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_var_base.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_var_base diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_var_virtual "$REPO/bench/fixtures/compile_class_var_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_var_virtual.txt")" = "$(printf '%s' "8 2 11|8 2 11|8 2 11|9 3 21|9|8|8|100|100|100|100" | tr '|' '\n')" ] \
+   && class_var_virtual_port; then
+  echo "  compile_class_var_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_var_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_var_virtual diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3627,6 +3653,19 @@ mutate_compiler_source "the nil a block ends in is not made the reference its ne
   '      elsif body_type && !join_t.is_a?(NilType) && !join_t.is_a?(VoidType)' \
   '      elsif body_type && join_t.is_a?(NilType)' \
   -- check_port_fn block_nil_value_port
+# A class variable of an entry file written with a class that has subclasses holds any of them.
+mutate_compiler_source "an entry file's class variable has the written class, not its virtual type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      resolved = declared_ivar_type(dc.restriction, dc.owner, true)' \
+  '      resolved = declared_ivar_type(dc.restriction, dc.owner, false)' \
+  -- check_port_fn class_var_base_port
+# A def of a base class run on any of its subclasses reads the class variable copy of the class it runs on.
+mutate_compiler_source "a class variable read on a subclass is the base class's own copy" \
+  "$REPO/src/compiler/lower/class_var.iyi" \
+  '      copy = owner.as(ModuleType).lookup_class_var?(cvar.name)' \
+  '      owner = base
+      copy = owner.as(ModuleType).lookup_class_var?(cvar.name)' \
+  -- check_port_fn class_var_virtual_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      from = collect.number + 1' \

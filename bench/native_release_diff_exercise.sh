@@ -121,6 +121,13 @@ mutation() {
       fi
       ;;
   esac
+  # A register-allocation rule that only a register file small enough to spill or to run out of callee-saved registers
+  # reaches: the programs of this gate do that on x86_64's sixteen registers and not on arm64's thirty-one, where the
+  # mutant builds the same code. The rule has its own fixtures in native_regalloc_exercise.sh.
+  if [ "${X86_PRESSURE:-0}" = 1 ] && [ "$HOST_ARCH" != x86_64 ]; then
+    host_limited "mutation $label: these programs only put x86_64's register file under that pressure"
+    return 0
+  fi
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
   prove_mutation "$label" "$REPO/$file" "$old" "$new" -- mutant_differs "$tiers" "$@" || fail "$label was not caught"
 }
@@ -149,11 +156,11 @@ mutation 'peephole: a register a copy was made of is not forgotten when it is wr
   '  return involved if (involved & (1_u64 << reg)) != 0_u64 # forget-uninvolved' release caller_save isel_edges
 mutation 'peephole: a result move is folded into its producer while the producer'"'"'s register is read later' "$PEEP" \
   ' && (live_after[k + 1] & bit_of(a)) == 0_u64' '' release caller_save isel_edges
-mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
+X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
   '  scan.insert_call_saves
 ' '  nil
 ' release caller_save gc_loop
-mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
+X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release caller_save isel_edges
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \

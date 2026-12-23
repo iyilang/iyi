@@ -19,9 +19,11 @@ import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/entry::{run_entry}
 import compiler/ir/opt/layout::{run_layout}
+import compiler/ir/opt/stack_share::{run_stack_share}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
 import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
 import std/time::{Time}
+import compiler/collector_growth::{pace_collector}
 
 pub enum PassId
   CfgSimplify
@@ -40,6 +42,7 @@ pub enum PassId
   Barrier
   BarrierStack
   Switch
+  StackShare
   Idiom
   Entry
 end
@@ -80,6 +83,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Barrier      then "barrier"
   when PassId::BarrierStack then "barrier-stack"
   when PassId::Switch       then "switch"
+  when PassId::StackShare   then "stack-share"
   when PassId::Idiom        then "idiom"
   when PassId::Entry        then "entry"
   else
@@ -105,6 +109,7 @@ pub def pass_named(name : String) : PassId?
   when "barrier"       then PassId::Barrier
   when "barrier-stack" then PassId::BarrierStack
   when "switch"        then PassId::Switch
+  when "stack-share"   then PassId::StackShare
   when "idiom"         then PassId::Idiom
   when "entry"         then PassId::Entry
   else
@@ -122,7 +127,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
-            PassId::Barrier, PassId::Entry, PassId::Layout, PassId::DeadFn]
+            PassId::Barrier, PassId::Entry, PassId::Layout, PassId::StackShare, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -149,6 +154,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Barrier      then run_barrier(mod, fn)
   when PassId::BarrierStack then run_stack_barrier(mod, fn)
   when PassId::Switch       then run_switch(mod, fn)
+  when PassId::StackShare   then run_stack_share(mod, fn)
   when PassId::Idiom        then run_idiom(mod, fn)
   when PassId::Entry        then run_entry(mod, fn)
   else
@@ -270,6 +276,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     f = 0
     while f < functions.size
       fn = functions[f]
+      pace_collector
       unless fn.declaration?
         k = begin_at
         gate_changed = false

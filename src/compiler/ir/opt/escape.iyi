@@ -50,7 +50,7 @@ pub def partitioned_heap?(mod : Module) : Bool
   false
 end
 
-class TypeSize
+pub class TypeSize
   getter store : Int64
   getter alloc : Int64
   getter align : Int64
@@ -63,7 +63,7 @@ end
 # DataLayout's rules, with overflow, opaque and recursive types refused before
 # asking for their size. Cache each type, including its field offsets, so a
 # wide struct or a repeated GEP is not repeatedly walked.
-class SizeTable
+pub class SizeTable
   def initialize(@mod : Module)
     @sizes = Hash(IrType, TypeSize).new
     @bad = Hash(IrType, Bool).new
@@ -212,7 +212,7 @@ class SlotShapes
 end
 
 # GEP indices are signed, including i1 true, which fold represents as 1.
-def gep_index(value : Value) : Int64?
+pub def gep_index(value : Value) : Int64?
   index = int_value(value)
   return nil unless index
   return -1_i64 if value.type.bits == 1 && index == 1_i64
@@ -234,7 +234,7 @@ def sizeof_type(value : Value) : IrType?
   gep.aux.as(GepAux).source_type
 end
 
-def size_value(sizes : SizeTable, value : Value) : Int64?
+pub def size_value(sizes : SizeTable, value : Value) : Int64?
   if n = int_value(value)
     return n
   end

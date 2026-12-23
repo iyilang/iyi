@@ -695,7 +695,8 @@ pub class SumDBCache
     fresh = incoming.as(Checkpoint)
     directory = File.dirname(@path)
     Dir.mkdir_p(directory)
-    opened = File.open?("#{@path}.lock", "a")
+    # "a+", not "a": Windows locks no handle that can neither read nor write the file's data.
+    opened = File.open?("#{@path}.lock", "a+")
     return SumDBError.new(opened.message) if opened.is_a?(Std::File::IOError)
     lock = opened.as(Std::File::FileIO)
     lock.flock_exclusive

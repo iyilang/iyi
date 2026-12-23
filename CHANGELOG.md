@@ -73,7 +73,7 @@
 
 - **`--release` builds in the self-hosted compiler look assembly symbols up
   once (#420, Jason Waldrip)** instead of searching every template for
-  every function: compiling `hello` runs 9% fewer instructions.
+  every function: compiling `hello` runs 8% fewer instructions.
 
 - **CI keeps the fixed-point compiler as a seed artifact (#402, Jason
   Waldrip).** When the fixed-point gate builds the compiler by itself, the
@@ -94,7 +94,14 @@
   marks narrow adds that cannot wrap `nsw`, hoists loads of array fields out
   of loops that cannot write them, keeps array fields and elements apart in
   common subexpression elimination, and inlines a callee of cost up to 64
-  inside a loop. `bench/native_release_diff_exercise.sh` builds programs
+  inside a loop. On x86_64, loads and stores of the program's own globals
+  and thread-locals name them in the instruction, a zero extension of a load
+  is part of the load, a spilled operand is read from its slot, a function
+  that spills nothing has two more registers, a `case` no table takes is a
+  binary search over its keys, a checked narrowing's range check is one
+  compare, and a loop that copies or fills one element at a time is a
+  `memmove` or `memset` behind a test that the ranges are apart.
+  `bench/native_release_diff_exercise.sh` builds programs
   with hosted and with the port at the default tier, `-O0` and `--release`
   and compares stdout, the first stderr line and the status, with its
   broken copies.
@@ -1282,6 +1289,16 @@
 
 ### Changed
 
+- **A program the self-hosted compiler builds uses less stack.** Values that
+  are never needed at the same time share a place in the frame: spilled
+  registers in every build, and the temporaries of unions and structs with
+  `--release`. A task keeps every page its deepest call touched, so a server
+  held them for each task's stack: an iyi-web server under 32 connections for
+  15 minutes held 15.3 KB a stack and 501 MB in all, and holds 7.8 KB and
+  325 MB (hosted's: 7.0 KB and 329 MB). A chain of `||` or `&&` tests whose
+  value is kept is also compiled as compares and branches rather than one
+  boolean per test.
+
 - **The self-hosted compiler refuses and builds more programs as hosted does**
   (train 19: gaps, types, rest, realworld). A recursive alias stays a type
   (`typeof` of its value, proc calls, overloads of two recursive aliases and
@@ -1345,6 +1362,21 @@
   comment over its ASCII bytes, the instance-variable table of an owner is
   built once per lowering, `Operand` and `XMem` are structs, and
   `merge_if_vars` reads its variable tables by position.
+
+- **A large program takes the self-hosted compiler half the memory with
+  `--release`.** The typed program and the syntax trees are dropped before the
+  optimizer, not after it; an IR instruction is 112 bytes, from 144, and a
+  source location 16, from 48; and from 768 MB of live data on the collector
+  runs often enough to keep the heap near 5 GiB. The compiler's own source
+  peaks at 4.8 GB, from 11.8, with `--release` and at 3.5 GB, from 5.0,
+  without (Linux x86_64). Such a compile spends more time collecting: 33% and
+  10% more CPU time in those two builds. What the compiler writes is the same.
+
+- **A program the self-hosted compiler refuses is typed once or twice, not up
+  to 64 times.** Every def that does not type is found in one pass; a second
+  one runs only when a generic instance made late may have caused the refusal,
+  and the memory of the first is collected before it starts. A def that calls
+  one that did not type is refused for what it says itself, as hosted does.
 
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**

@@ -252,6 +252,20 @@ mutation 'isel: an indexed float store is written as an integer store' "$ISEL" \
   'm.fp = false # store-idx-fp' default,release addr_fold
 # store-end
 
+# frame-begin
+# A value spilled to a slot is updated and compared in the slot itself, by the operation's own digit, and only when nothing reads
+# the register it passed through.
+X86_PRESSURE=1 mutation 'peephole: a slot updated in place by an add is updated by a subtract' "$PEEP" \
+  'when XOp::AddImm then 0 # frame-add-digit' \
+  'when XOp::AddImm then 5 # frame-add-digit' default,release coalesce_spill addr_fold
+X86_PRESSURE=1 mutation 'peephole: a slot compared with a constant is subtracted from' "$PEEP" \
+  'm.cond = 7 # frame-cmp-digit' \
+  'm.cond = 5 # frame-cmp-digit' default,release coalesce_spill addr_fold
+X86_PRESSURE=1 mutation 'peephole: a slot is updated in place though its register is read after' "$PEEP" \
+  ' && (live_after[k + 2] & bit_of(r)) == 0_u64 # frame-rmw-dead' \
+  ' # frame-rmw-dead' default,release coalesce_spill addr_fold
+# frame-end
+
 # spill-begin
 # The values of a function that has more of them than registers are copied between slots and registers; a copy of a value that
 # lives on beside its source, or one changed while the other lives, keeps its own register.

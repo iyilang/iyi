@@ -179,6 +179,12 @@ pub class FnEncoder
       load(inst, reg(inst.defs[0]), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, inst.imm))
     elsif op == XOp::StoreImm
       put(with_mem(mov_imm(inst.size, 0, store_imm_value(inst.imm)), mem_base(reg(inst.uses[0]), store_imm_disp(inst.imm)))) # store-imm-width
+    elsif op == XOp::FrameAluImm
+      unless simm32?(inst.imm)
+        refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
+        return
+      end
+      put(alu_imm_mem(inst.cond, 64, slot_mem(inst.uses[0]), inst.imm))
     elsif op == XOp::StoreIdx
       store(inst, reg(inst.uses[0]), mem_index(reg(inst.uses[1]), reg(inst.uses[2]), inst.size // 8, inst.imm))
     elsif op == XOp::LeaIdx

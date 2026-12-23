@@ -208,6 +208,9 @@ pub enum XOp
   # [uses[0] + disp] <- value; size bits (8, 16, 32 or 64: a sign-extended 32-bit value). imm holds the displacement in
   # its upper half and the value in its lower half, each a signed 32-bit number (see store_imm_operand)
   StoreImm
+  # [frame slot uses[0]] <- [frame slot] op imm, with a 64-bit read-modify-write or compare: cond is the operation's digit
+  # (add 0, or 1, and 4, sub 5, xor 6, cmp 7), imm a signed 32-bit value
+  FrameAluImm
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -306,6 +309,7 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::ImulImm if v == XOp::ImulImm.value.to_i32
   return XOp::RolImm if v == XOp::RolImm.value.to_i32
   return XOp::StoreImm if v == XOp::StoreImm.value.to_i32
+  return XOp::FrameAluImm if v == XOp::FrameAluImm.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 

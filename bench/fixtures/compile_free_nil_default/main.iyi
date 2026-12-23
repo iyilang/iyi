@@ -1,6 +1,7 @@
 # A parameter written `Array(A)? = nil` of a def with `forall A`, given nil, positionally or by name: the Nil alternative of
 # the union takes the argument and the generic one never looks `A` up, so `A` stays unbound and the body, which does not name
-# it, is typed. A value binds it.
+# it, is typed. A value binds it. Omitted, the parameter is assigned its default with its restriction, which binds `A` to Nil
+# for a body that names it.
 class Statement
   def exec(args : Array(A)? = nil) forall A
     args.nil? ? "nil" : args.class.to_s
@@ -22,6 +23,16 @@ class Statement
     args.nil? ? "nil" : [] of A
     args.nil? ? "nil" : args.size.to_s
   end
+
+  def names(x : A? = nil) forall A
+    y = [] of A
+    x.nil? ? "nil#{y.size}" : x.class.to_s
+  end
+
+  def names_scalar(*rest : *T, x : A? = nil) forall T, A
+    y = [] of A
+    x.nil? ? "nil#{y.size} #{rest.size}" : "#{x.class} #{rest.size}"
+  end
 end
 
 s = Statement.new
@@ -42,3 +53,7 @@ puts s.sized(nil) { |n| n + 1 }
 puts s.sized(args: nil) { |n| n + 1 }
 puts s.sized([1, 2, 3]) { |n| n + 1 }
 puts s.sized_with([1, 2])
+puts s.names
+puts s.names(1)
+puts s.names_scalar(1, 5)
+puts s.names_scalar

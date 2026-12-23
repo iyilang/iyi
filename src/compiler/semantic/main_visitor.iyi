@@ -7095,6 +7095,11 @@ pub class MainVisitor < TypeNodeHost
     if bt = blk_type
       set_type(blk, bt)
       set_type(node, bt)
+    elsif leaf_call_below?(blk.body)
+      # A block whose value is a call on an abstract type no concrete class descends from has no type, and the yield that
+      # takes the value from it is untyped for the same reason, silently as what reads that call (hosted types no yield
+      # whose block types to nothing).
+      @untyped_reasons[node] = LEAF_CALL_REASON
     end
 
     if ctx = @current_block_context_vars
@@ -9797,6 +9802,9 @@ pub class MainVisitor < TypeNodeHost
     # binds the match context used by the callee's body and return annotation
     # (hosted call.cr 1259-1293, 1336-1432).
     captured_block_type : Type? = nil
+    # The captured block's body is a call on an abstract type no concrete class descends from: the block has no type, and the
+    # parameter that holds it is untyped for the callee's body, silently, as what reads such a call is.
+    captured_block_leaf = false
     if target_def.uses_block_arg?
       if blk = block
         if ba = target_def.block_arg
@@ -10008,6 +10016,7 @@ pub class MainVisitor < TypeNodeHost
                 end
                 # Its writer's narrowed-out branch does not excuse what the block refused (hosted types it).
                 surface_dead_refusals(captured_refusal_mark) if @dead_depth > 0
+                captured_block_leaf = true if block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
                 if bt = block_type
                   resolved_output : Type? = nil
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -10460,6 +10469,10 @@ pub class MainVisitor < TypeNodeHost
       if ba = target_def.block_arg
         new_vars[ba.name] = bt
         set_type(ba, bt)
+      end
+    elsif captured_block_leaf
+      if ba = target_def.block_arg
+        @untyped_locals[ba.name] = LEAF_CALL_REASON
       end
     end
     @vars = new_vars
@@ -11347,8 +11360,20 @@ pub class MainVisitor < TypeNodeHost
   def retained_return(body : Type, contract : Type) : Type
     resolved = @program.remove_alias(body)
     return body if resolved == contract
-    return contract if contract.nil_type? || error_contract?(contract) || proc_contract?(resolved, contract)
+    return contract if contract.nil_type? || proc_contract?(resolved, contract)
+    # Hosted Def#map_type (bindings.cr 375-381): a def declared to answer an error type has that type, virtual, whatever its body
+    # answers, so that a source build and an artifact build type, check and mangle a call alike.
+    return virtual_contract(contract) if error_contract?(contract)
     body
+  end
+
+  def virtual_contract(contract : Type) : Type
+    if contract.is_a?(UnionType)
+      members = [] of Type
+      contract.as(UnionType).union_types.each { |member| members << TypeQueries.virtual_type(member) }
+      return @program.type_merge(members)
+    end
+    TypeQueries.virtual_type(contract)
   end
 
   # The type of a body, block or call with the values its jumps carry merged in (hosted: `return`
@@ -12365,9 +12390,9 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     # What reads a call left untyped for want of a concrete class (leaf_call_untyped?) is untyped too.
-    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call?(arg) }
+    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && (leaf_call?(arg) || leaf_call_below?(arg)) }
     if !leaf_arg && (named = node.named_args)
-      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call?(arg.value) }
+      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && (leaf_call?(arg.value) || leaf_call_below?(arg.value)) }
     end
     if leaf_arg
       @node_types.delete(node)
@@ -12417,6 +12442,14 @@ pub class MainVisitor < TypeNodeHost
       block_type = child_type(block_arg)
       if block_type.nil?
         @needs_type_filters = saved_call_ntf
+        if leaf_call?(block_arg) || leaf_call_below?(block_arg)
+          # A proc that is a call on an abstract type no concrete class descends from has no type, and what takes it is untyped
+          # too, silently (hosted leaves a call with an untyped argument untyped).
+          @node_types.delete(node)
+          @untyped_reasons[node] = LEAF_CALL_REASON
+          @type_filters = nil
+          return false
+        end
         return untyped(node, "an argument was not typed: #{block_arg}")
       end
       unless block_type.is_a?(ProcInstanceType)

@@ -783,6 +783,56 @@ alias_overload_trait_parent_port() {
 free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
 }
+# A block handed to a lock that writes a class type (`Driver.class`) is walked as hosted's cleanup walks it: its Share boundary is settled.
+share_metaclass_port() {
+  prelude_port share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi
+}
+# A macro writes an entry of a hash or named tuple literal it holds, `[]=`.
+macro_hash_assign_port() {
+  prelude_port macro_hash_assign "$REPO/bench/fixtures/compile_macro_hash_assign" main.iyi
+}
+# `T.class` of a union a macro reads is the union's metaclass.
+union_class_macro_port() {
+  prelude_port union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi
+}
+# A class variable written `[] of Alias` or `{} of K => Alias` is typed by the aliases' types.
+classvar_alias_literal_port() {
+  prelude_port classvar_alias_literal "$REPO/bench/fixtures/compile_classvar_alias_literal" main.iyi
+}
+# A name only the file that wrote an inherited initialize imports reaches past a type of the class's own unit that file never imported.
+inherited_new_shadow_port() {
+  prelude_port inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi
+}
+# A recursive alias beside an overload of another type is compared through its target.
+recursive_alias_overload_port() {
+  prelude_port recursive_alias_overload "$REPO/bench/fixtures/compile_recursive_alias_overload" main.iyi
+}
+# A receiverless call on a virtual self that one subclass answers is that subclass's def with it as self.
+virtual_self_single_port() {
+  prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
+}
+# `T[name]` of a named tuple type a macro reads is that entry's type.
+macro_named_tuple_index_port() {
+  prelude_port macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi
+}
+# The metaclass of a union, written in a restriction or looked up through a bound free variable.
+union_metaclass_port() {
+  prelude_port union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi
+}
+# A def declared to answer an error type has it as a virtual type.
+error_contract_virtual_port() {
+  prelude_port error_contract_virtual "$REPO/bench/fixtures/compile_error_contract_virtual" main.iyi
+}
+# A module of the program's own package by the name it had before its package's build named it still resolves, with hosted's warning.
+moved_package_port() {
+  prelude_port moved_package "$REPO/bench/fixtures/compile_moved_package" main.iyi || return 1
+  local shipped port
+  shipped=$(grep -E '^(In |Warning: )' "$WORK/cr_moved_package.log")
+  port=$(grep -E '^(In |Warning: )' "$WORK/iyi_moved_package.log")
+  [ -n "$shipped" ] && [ "$shipped" = "$port" ] && return 0
+  printf '%s\n' "moved_package warned $port, the shipped build $shipped" > "$WORK/why"
+  return 1
+}
 
 # compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
 # the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
@@ -1155,7 +1205,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
    && abstract_leaf_port; then
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
@@ -1182,11 +1232,110 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2\nnil0\nInt32\nnil0 2\nnil0 0')" ] \
    && free_nil_default_port; then
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_share_metaclass.txt")" = "$(printf 'fast\nslow\nnone')" ] \
+   && share_metaclass_port; then
+  echo "  compile_share_metaclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_share_metaclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a lock's block that writes a metaclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_hash_assign "$REPO/bench/fixtures/compile_macro_hash_assign" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_hash_assign.txt")" = "$(printf 'alpha 100 1\nbe 3 0\ngamma_long 11 1')" ] \
+   && macro_hash_assign_port; then
+  echo "  compile_macro_hash_assign: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_hash_assign.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's `[]=` on a hash or named tuple literal diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_class_macro.txt")" = "$(printf 'plain\nplain\nfrom_row\nplain\ntuple\nplain')" ] \
+   && union_class_macro_port; then
+  echo "  compile_union_class_macro: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_class_macro.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's `T.class` of a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped classvar_alias_literal "$REPO/bench/fixtures/compile_classvar_alias_literal" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_classvar_alias_literal.txt")" = "$(printf '4\n2\nArray(Foo | Int32 | String | Nil)')" ] \
+   && classvar_alias_literal_port; then
+  echo "  compile_classvar_alias_literal: identical stdout ($(tr -d '\r' < "$WORK/out_cr_classvar_alias_literal.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a class variable written with an alias in a literal diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_shadow.txt")" = "$(printf 'Lib::Core::Child\nLib::Errors::Base')" ] \
+   && inherited_new_shadow_port; then
+  echo "  compile_inherited_new_shadow: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_shadow.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize read a name of a unit its file never imported: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped recursive_alias_overload "$REPO/bench/fixtures/compile_recursive_alias_overload" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_alias_overload.txt")" = "$(printf 'rec\nbytes\nrec\narr\nrec\nunion\nstr\nrec\nint array')" ] \
+   && recursive_alias_overload_port; then
+  echo "  compile_recursive_alias_overload: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_alias_overload.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: overloads next to a recursive alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_virtual_self_single.txt")" = "$(printf '5\n5\n2')" ] \
+   && virtual_self_single_port; then
+  echo "  compile_virtual_self_single: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_self_single.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a receiverless call on a virtual self one subclass answers diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain')" ] \
+   && macro_named_tuple_index_port; then
+  echo "  compile_macro_named_tuple_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's `T[name]` of a named tuple diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_metaclass.txt")" = "$(printf 'string\nstring?\nint32?\nstring?\n(Int32 | Nil)\ntrue')" ] \
+   && union_metaclass_port; then
+  echo "  compile_union_metaclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_metaclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the metaclass of a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped error_contract_virtual "$REPO/bench/fixtures/compile_error_contract_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_error_contract_virtual.txt")" = "$(printf 'Sub\nUnable')" ] \
+   && error_contract_virtual_port; then
+  echo "  compile_error_contract_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_error_contract_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a def declared to answer an error type diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped moved_package "$REPO/bench/fixtures/compile_moved_package" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_moved_package.txt")" = "$(printf 'codec\ncodec')" ] \
+   && moved_package_port; then
+  echo "  compile_moved_package: identical stdout and warnings ($(tr -d '\r' < "$WORK/out_cr_moved_package.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a module of the program's own package by its old name diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"

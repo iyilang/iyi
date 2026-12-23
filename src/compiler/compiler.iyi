@@ -25,6 +25,7 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
+import compiler/mod/modfile::{ModFile}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
@@ -796,6 +797,19 @@ pub class Compiler
     prog.entry_dir = dir_of(entry.filename)
     prog.import_resolutions = loader.resolutions
     loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }
+    # The program's own package, and the root names its modules had before the package's build named them as a consumer's does
+    # (hosted `iyi_record_module_package`): `Codec` of `codec.iyi` in a package `app` is `App::Codec`, and `Codec` still resolves.
+    if root = loader.root_package
+      if package = ModFile.package_name(root[0])
+        prog.root_package_name = package
+        loader.module_packages.each do |module_path, named|
+          next unless named == package
+          slash = module_path.index('/')
+          head = slash ? module_path[0, slash] : module_path
+          prog.moved_package_heads.add(MacroMethods.camelcase(head)) if head != package
+        end
+      end
+    end
     resolved.each do |info|
       edges = [] of String
       info.user_imports.each { |file| edges << normalize_path(file) }

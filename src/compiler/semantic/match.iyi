@@ -911,6 +911,17 @@ pub class CallMatch
           free_names.each { |name| defaulted_unbound << name if bound[name]?.nil? && FreeBindings.mentions?(default_restriction, [name]) }
           unless defaulted_unbound.empty?
             FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound) if default_node.is_a?(NilLiteral)
+            # The default is assigned with its restriction in the expansion's body (hosted default_arguments.cr
+            # AssignWithRestriction), which restricts nil by the union's alternatives in written order: a bare free
+            # name takes it (`x : A? = nil` omitted binds A to Nil), where an argument that is passed meets `Nil` first.
+            if default_node.is_a?(NilLiteral) && default_restriction.is_a?(Union)
+              default_restriction.as(Union).types.each do |alternative|
+                free_name = FreeBindings.bare_free_name(alternative, defaulted_unbound)
+                next if free_name.nil?
+                bound[free_name.as(String)] = ts.program.nil_type if bound[free_name.as(String)]?.nil?
+                break
+              end
+            end
             defaulted_unbound.each { |name| defaulted_free << name }
           end
         end

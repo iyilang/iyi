@@ -239,15 +239,29 @@ end
 pub class TypeTable
   getter named : Array(IrType)
 
+  @void_type : IrType?
+  @ptr_type : IrType?
+  @float_type : IrType?
+  @double_type : IrType?
+
   def initialize
     @interned = Hash(String, IrType).new
     @integers = Hash(Int32, IrType).new
     @by_name = Hash(String, IrType).new
     @named = [] of IrType
+    @void_type = nil
+    @ptr_type = nil
+    @float_type = nil
+    @double_type = nil
   end
 
   def void : IrType
-    canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if existing = @void_type
+      return existing
+    end
+    type = canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    @void_type = type
+    type
   end
 
   def int(bits : Int32) : IrType
@@ -285,10 +299,23 @@ pub class TypeTable
   end
 
   def float(bits : Int32) : IrType
-    unless bits == 32 || bits == 64
+    if bits == 32
+      if existing = @float_type
+        return existing
+      end
+      type = canonical("f32", TypeKind::Float, 32, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+      @float_type = type
+      type
+    elsif bits == 64
+      if existing = @double_type
+        return existing
+      end
+      type = canonical("f64", TypeKind::Float, 64, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+      @double_type = type
+      type
+    else
       raise "no floating-point type of #{bits} bits in the IR"
     end
-    canonical("f#{bits}", TypeKind::Float, bits, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
   end
 
   def float : IrType
@@ -300,6 +327,14 @@ pub class TypeTable
   end
 
   def pointer(address_space : Int32 = 0) : IrType
+    if address_space == 0
+      if existing = @ptr_type
+        return existing
+      end
+      type = canonical("p0", TypeKind::Ptr, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+      @ptr_type = type
+      return type
+    end
     canonical("p#{address_space}", TypeKind::Ptr, 0, address_space, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
   end
 

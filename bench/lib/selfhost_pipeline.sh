@@ -3357,7 +3357,7 @@ prove_mutation "a read in a defer cleanup's proc is typed with the key of the sc
   builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
 prove_mutation "a cleanup's reads of a variable it narrows are all bound to the union" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
+  '      return nil if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
   '      binding.first_cleanup_read?(reader) if false' -- \
   builds_mutation_check pipeline_closure_defer_union "undefined method 'size' for Int32 (compile-time type is (Int32 | String))" || status=1
 # The proof runs the executable the mutant's pipeline builds, so it needs a host that runs what the tool builds without

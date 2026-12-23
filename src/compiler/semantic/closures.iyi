@@ -697,20 +697,21 @@ pub class ClosureWalk < Visitor
   # of the cleanup's own (iyi_defer_entries): the variable the cleanup wrote, and what it narrowed, which hosted types
   # from the variable as it stands. The walk does not follow a narrowing, so only the first read of a variable the
   # cleanup narrows is bound; the later ones take the type that read leaves in the flow, the narrowed entries' and
-  # (where the branches meet) the union. False for a read that is such an entry: it is not one the union must type.
-  def hosted_read(binding : ClosureBinding, node : Var) : Bool
+  # (where the branches meet) the union. Answers the read's key, or nil for a read that is such an entry: it is not one
+  # the union must type.
+  def hosted_read(binding : ClosureBinding, node : Var) : String?
     key = read_key(node, binding)
     if key.nil?
       binding.unsure = true
-      return false
+      return nil
     end
     hosted_check_closured(binding, false)
     cleanup_read = cleanup_read?(binding)
     if cleanup_read
       reader = closure_context(@frame)
       name = binding.variable.name
-      return false if reader.cleanup_written.includes?(name)
-      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)
+      return nil if reader.cleanup_written.includes?(name)
+      return nil if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)
     end
     entry = "R|#{key}"
     if ClosuredHints.active.reads.has_key?(key.as(String))
@@ -718,7 +719,7 @@ pub class ClosureWalk < Visitor
       @facts.hinted = true
     end
     hosted_entry(binding, entry, cleanup_read)
-    true
+    key
   end
 
   # The read is inside a `defer` cleanup's proc, of a variable from outside it (hosted iyi_defer_read?).
@@ -805,14 +806,10 @@ pub class ClosureWalk < Visitor
         end
       end
       if binding = capture(node.name, false, read_type)
-        counted = hosted_read(binding, node)
-        if counted && (type = read_type)
+        key = hosted_read(binding, node)
+        if key && (type = read_type)
           reader = closure_context(@frame)
-          unless bound_cleanup_read?(reader, node.name)
-            if key = read_key(node, binding)
-              binding.reads_seen << {key, type, cleanup_read?(binding)}
-            end
-          end
+          binding.reads_seen << {key, type, cleanup_read?(binding)} unless bound_cleanup_read?(reader, node.name)
         end
       end
     end

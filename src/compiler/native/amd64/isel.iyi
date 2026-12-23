@@ -2483,8 +2483,7 @@ class X64Isel
   end
 
   # Emits the compare an icmp asks for and answers the condition that holds when its predicate does. A constant
-  # operand is an immediate (and on the left, the operands change places and the condition with them); an i32
-  # compared unsigned is a 32-bit compare, which reads the low half and so needs no zero-extension.
+  # operand is an immediate (and on the left, the operands change places and the condition with them).
   def icmp_flags(i : Inst) : Int32
     ordinal = i.aux_int
     lhs = i.args[0]
@@ -2505,19 +2504,17 @@ class X64Isel
     end
     a = first_leaf(lhs)
     signed_bit = !unsigned && ordinal >= 6_i64 && w == 1
+    # The registers hold the values sign-extended, so a compare of the low 8, 16 or 32 bits answers every predicate as
+    # it is; an immediate of 16 bits would only slow the decoder, so that one is zero-extended for an unsigned compare.
     if !rc.nil? && !signed_bit
       c = rc.as(Int64)
-      bits = 64
-      if unsigned
-        if w == 32
-          bits = 32
-        elsif w < 32
-          a = zext(a, t)
-          c = c & ((1_i64 << w) - 1_i64)
-        end
+      bits = w == 8 || w == 32 ? w : 64 # narrow-compare-width
+      if unsigned && bits == 64 && w < 32
+        a = zext(a, t)
+        c = c & ((1_i64 << w) - 1_i64)
       end
       # A test clears the carry flag, which is what `a < 0`, `a >= 0`, `a <= 0` and `a > 0` of an unsigned value read.
-      if c == 0_i64 && bits == 64
+      if c == 0_i64
         compare_zero(a)
       else
         compare_const(a, c, bits)
@@ -2525,19 +2522,28 @@ class X64Isel
       return cc
     end
     b = first_leaf(rhs)
+    if w == 8 || w == 16 || w == 32
+      compare(a, b, w)
+      return cc
+    end
     if unsigned
-      if w == 32
-        compare(a, b, 32)
-        return cc
-      end
       a = zext(a, t)
       b = zext(b, t)
     elsif ordinal >= 6_i64
       a = signed_value(a, t)
       b = signed_value(b, t)
     end
-    compare(a, b)
+    # Two values extended from one narrower type compare as they did there, in the same registers.
+    compare(a, b, extended_from(lhs, rhs))
     cc
+  end
+
+  # The width both operands of a 64-bit compare were sign-extended from, 8, 16 or 32, or 64.
+  def extended_from(lhs : Value, rhs : Value) : Int32
+    return 64 unless lhs.is_a?(Inst) && rhs.is_a?(Inst) && lhs.as(Inst).op == Op::SExt && rhs.as(Inst).op == Op::SExt
+    t = lhs.as(Inst).args[0].type
+    return 64 unless t == rhs.as(Inst).args[0].type # compare-extended-width
+    t.bits == 8 || t.bits == 16 || t.bits == 32 ? t.bits : 64
   end
 
   def ucomi(a : Int32, b : Int32, bits : Int32) : Nil

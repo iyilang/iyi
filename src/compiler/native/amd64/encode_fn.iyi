@@ -311,13 +311,13 @@ pub class FnEncoder
         refuse("a zero extension from #{inst.imm} bits is not one instruction")
       end
     elsif op == XOp::Cmp
-      put(alu(7, width(inst), reg(inst.uses[1]), reg(inst.uses[0])))
+      put(alu(7, inst.size, reg(inst.uses[1]), reg(inst.uses[0]))) # compare-width
     elsif op == XOp::CmpImm
       unless simm32?(inst.imm)
         refuse("a compare immediate of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
-      put(alu_imm(7, width(inst), reg(inst.uses[0]), inst.imm))
+      put(alu_imm(7, inst.size, reg(inst.uses[0]), inst.imm))
     elsif op == XOp::Test
       put(test_rr(64, reg(inst.uses[1]), reg(inst.uses[0])))
     elsif op == XOp::Setcc

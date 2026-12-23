@@ -158,7 +158,7 @@ RA=src/compiler/native/regalloc_linear.iyi
 mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
   '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
 mutation 'isel: an unsigned narrow compare keeps its constant wider than the type' "$ISEL" \
-  '          c = c & ((1_i64 << w) - 1_i64)' '          c = c & 4294967295_i64' default isel_edges
+  '        c = c & ((1_i64 << w) - 1_i64)' '        c = c & 4294967295_i64' default isel_edges
 mutation 'isel: a multiply by 3 is an lea of the wrong scale' "$ISEL" \
   '      m.size = c == 3_i64 ? 16 : (c == 5_i64 ? 32 : 64)' '      m.size = c == 3_i64 ? 32 : (c == 5_i64 ? 32 : 64)' default isel_edges
 mutation 'isel: every narrow add, subtract and multiply is taken as one that cannot wrap' "$ISEL" \
@@ -191,6 +191,12 @@ mutation 'isel: a call does not name the registers of its arguments' "$ISEL" \
 mutation 'isel: a return does not name the registers of its values' "$ISEL" \
   '    returned.each { |reg| r.uses << phys(reg) } # return-reads' \
   '    nil # return-reads' release operand_forms
+mutation 'isel: a compare with a constant reads the low byte of an i32' "$ISEL" \
+  '      bits = w == 8 || w == 32 ? w : 64 # narrow-compare-width' \
+  '      bits = w == 8 || w == 32 ? 8 : 64 # narrow-compare-width' release operand_forms
+mutation 'isel: two values extended from different types compare at the width of the first' "$ISEL" \
+  '    return 64 unless t == rhs.as(Inst).args[0].type # compare-extended-width' \
+  '    nil # compare-extended-width' release operand_forms
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias

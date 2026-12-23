@@ -16,10 +16,6 @@ import compiler/macros/engine::{MacroEngine}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, HostNames}
 import std/dir::{Dir}
 
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
-
 # Resolves module import paths against search paths and relative directories.
 pub class IyiPath
   {% if flag?(:win32) %}
@@ -557,7 +553,7 @@ pub class Loader
       found_prelude = @iyi_path.find("iyi/prelude", Loader.dirname(cleaned_root), nil)
       unless prelude_fn = found_prelude
         STDERR.puts "Error: can't find the prelude 'iyi/prelude.iyi' on IYI_PATH"
-        LibC.exit(1)
+        exit(1)
       end
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     end
@@ -768,12 +764,12 @@ pub class Loader
       chain << module_display_name(clean_fn)
 
       STDERR.puts "Error: import cycle\n\n    #{chain.join(" -> ")}\n\n`import` forms a DAG (R-1). A cycle has no initialisation order — a module initialises after every module it imports (SPEC.md III.5 rule 1), and here each would have to go after the other — and it is what makes at most one module able to define any given impl (SPEC.md IV.4). Move what the modules in the cycle share into a module they both import."
-      LibC.exit(1)
+      exit(1)
     end
 
     unless File.exists?(clean_fn)
       STDERR.puts "Error: input file does not exist: #{clean_fn}"
-      LibC.exit(1)
+      exit(1)
     end
 
     source = File.read(clean_fn)
@@ -864,7 +860,7 @@ pub class Loader
           # A require that finds no file (hosted require_file): the text as written and the file that writes it.
           STDERR.puts "Error: can't find file '#{mod_path}' relative to '#{HostNames.of(clean_fn)}'"
         end
-        LibC.exit(1)
+        exit(1)
       end
       widths << found.size
       named = [] of String
@@ -932,7 +928,7 @@ pub class Loader
         found = @iyi_path.find_all(entry.path, entry.base_dir || Loader.dirname(hook_file), @header_root)
         unless found
           STDERR.puts "Error: can't find file '#{entry.path}' relative to '#{Loader.dirname(hook_file)}', required by a `macro finished` hook in #{hook_file}"
-          LibC.exit(1)
+          exit(1)
         end
         named = [] of String
         first_loaded = [] of String

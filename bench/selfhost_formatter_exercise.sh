@@ -58,6 +58,7 @@ CORPUS=(
   "bench/fixtures/formatter_when_values.fixture"
   "bench/fixtures/formatter_lib_macro.fixture"
   "bench/fixtures/formatter_literal_lines.fixture"
+  "bench/fixtures/formatter_inline_alignment.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -310,6 +311,7 @@ sources.append("bench/fixtures/formatter_string_continuation.fixture")
 sources.append("bench/fixtures/formatter_when_values.fixture")
 sources.append("bench/fixtures/formatter_lib_macro.fixture")
 sources.append("bench/fixtures/formatter_trailing_comments.fixture")
+sources.append("bench/fixtures/formatter_inline_alignment.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 

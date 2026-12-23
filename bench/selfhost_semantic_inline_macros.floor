@@ -45,7 +45,7 @@ src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/daemon.iyi@windows 96
 src/compiler/command/driver.iyi 266
 src/compiler/command/execute.iyi 15
-src/compiler/command/test_runner.iyi 24
+src/compiler/command/test_runner.iyi 25
 src/compiler/compiler.iyi 83
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
@@ -344,6 +344,7 @@ src/std/benchmark.iyi 63
 src/std/big.iyi 323
 src/std/bit_array.iyi 48
 src/std/bool.iyi 10
+src/std/budget.iyi 10
 src/std/box.iyi 8
 src/std/bzip2.iyi 86
 src/std/capsule.iyi 83

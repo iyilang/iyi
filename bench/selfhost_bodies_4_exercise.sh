@@ -262,18 +262,19 @@ body_prove prove_mutation "early exit in then branch narrows the rest of the bod
         merged = else_var" \
   "      elsif false
         merged = else_var" -- bodies_at_floor || status=1
-# An `if` with no else lends its else branch the locals from before it, unless the condition's filters write them.
-body_prove prove_mutation "the filters of an else branch that is not there write the locals from before the if" "$MAIN_VISITOR" \
-  "    @vars = node.else.is_a?(Nop) && !filters_local?(else_filters, cond_vars) ? cond_vars : cond_vars.dup" \
-  "    @vars = node.else.is_a?(Nop) ? cond_vars : cond_vars.dup" -- bodies_at_floor || status=1
-body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
-  "          merged_vars.delete(name)" \
-  "          nil" -- bodies_at_floor || status=1
 # A variable no branch of an `if` rebinds keeps its type from before the `if` (hosted merge_if_var): the union
 # `(GMeta | Ty+ | Nil)` a negated `&&` makes reaches ucol_sink_keep and ucol_sink_and whole, where merging the
 # branches' types folds it into `(Ty+ | Nil)`. An assignment, a loop, a call with a block and an inner `if` that
 # cannot reach one branch each rebind it, so ucol_sink_assign/loop/block/early get the merged `(Ty+ | Nil)`.
 union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
+# An `if` with no else lends its else branch the locals from before it, unless the condition's filters write them.
+body_prove prove_mutation "the filters of an else branch that is not there write the locals from before the if" "$MAIN_VISITOR" \
+  "    @vars = node.else.is_a?(Nop) && !filters_local?(else_filters, cond_vars) ? cond_vars : cond_vars.dup" \
+  "    @vars = node.else.is_a?(Nop) ? cond_vars : cond_vars.dup" -- typed_fixture_at_floor "$union_fixture" || status=1
+# ucol_left: a local the then branch made before it left is gone after the `if`.
+body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
+  "          merged_vars.delete(name)" \
+  "          nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
   "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
   "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1

@@ -146,6 +146,10 @@ class Isel
     @iyi_result_vreg = -1
     @desc = desc || aarch64_target(@darwin)
     @mf.regs = @desc.regs
+    # Hosted's `__iyi_main` is made by the entry code and not by `codegen_fun`, which is what gives a function on darwin its
+    # frame-pointer attribute: LLVM spills x29 and x30 in it and never points x29 at them. The chain libc's `backtrace` walks
+    # therefore goes from the first frame below it to `__iyi_enter`'s, and `__iyi_program`, which called it, is no frame.
+    @mf.omit_frame_pointer = @darwin && @fn.name == "__iyi_main"
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------

@@ -422,6 +422,7 @@ pub class MFunction
   property vreg_slot : Array(Int32)   # regalloc: spill slot index when vreg_home is -1
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
   property naked : Bool               # a naked body: no prologue, epilogue, probe or callee-saved save
+  property omit_frame_pointer : Bool  # the prologue saves the frame record and leaves the frame pointer as it was
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
   property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
   property eh : EhInfo?               # Windows exception funclets and their tables, or nil
@@ -442,6 +443,7 @@ pub class MFunction
     @vreg_slot = [] of Int32
     @vreg_pointer = [] of Bool
     @naked = false
+    @omit_frame_pointer = false
     @isa = 0
     @regs = nil
     @vreg_remat = [] of Int64

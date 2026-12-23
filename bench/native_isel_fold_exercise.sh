@@ -284,6 +284,8 @@ expect("leaf", "stack_arg", [op("StpFpLr"), r"Ldr/64 .*x29", op("LdpFpLr")])
 expect("leaf", "asm_leaf", [op("StpFpLr"), op("InlineAsm"), op("LdpFpLr")])
 expect("leaf", "saved_leaf", [op("StpFpLr"), op("SpStore"), op("SpLoad"), op("LdpFpLr")])
 expect("leaf", "nonleaf", [op("StpFpLr"), op("Bl"), op("LdpFpLr")])
+# Darwin's `__iyi_main` keeps hosted's frame: the record is saved and x29 is not pointed at it (std/debug's backtrace has no `__iyi_program`).
+expect("leaf", "__iyi_main", [op("StpFpLr"), op("Bl"), op("LdpFpLr")], [op("MovFp")])
 # R6, narrow selection: a signed i32 checked add or subtract uses the 32-bit flag-setting form and branches on vs;
 # nsw and unsigned constant division skip the canonicalising extension. The entry canonicalisation of the parameters
 # comes before each operation, so each forbidden shape looks after the operation.
@@ -527,6 +529,8 @@ prove_shape_mutation "pair: two acquire loads become one Ldp" \
 prove_shape_mutation "pair: an integer load and a floating load share one Ldp" ' && ta.float? == tb.float?' ''
 prove_shape_mutation "narrow overflow: an unsigned i32 add tests the signed V flag" \
   'elsif t.bits == 32 && form.signed && !form.mul' 'elsif t.bits == 32 && !form.mul'
+prove_shape_mutation "entry: darwin's __iyi_main points the frame pointer at its record" \
+  '    @mf.omit_frame_pointer = @darwin && @fn.name == "__iyi_main"' '    @mf.omit_frame_pointer = false'
 prove_shape_mutation "division: a negative divisor leaves the quotient's sign unflipped" \
   'sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64' 'sign = binop(MOp::Eor, sign, const_gpr(0_i64)) if raw < 0_i64'
 

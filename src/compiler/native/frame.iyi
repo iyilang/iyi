@@ -296,7 +296,7 @@ def prologue_insts(fn : MFunction, wrap : Array(Int32)) : Array(MInst)
   f = fn.frame
   acc = [] of MInst
   acc << new_inst(fn.isa, Role::PushRecord)
-  acc << new_inst(fn.isa, Role::SetFramePointer)
+  acc << new_inst(fn.isa, Role::SetFramePointer) unless fn.omit_frame_pointer
   remaining = f.frame_size
   while remaining >= 4096_i64
     sp_adjust(fn.isa, acc, -4096_i64)

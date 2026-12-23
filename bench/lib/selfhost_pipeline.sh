@@ -159,7 +159,7 @@ probe_phase() {
 # Builds the host executable at $2$EXE. A failed hosted build is never a
 # caught mutation; keep the actual compiler diagnostics.
 build_tool() {
-  if ! "$IYI" build -o "$(native_path "$2$EXE")" "$(native_path "$1")" > "$2.build.log" 2>&1; then
+  if ! gate_run "$IYI" build -o "$(native_path "$2$EXE")" "$(native_path "$1")" > "$2.build.log" 2>&1; then
     echo "  INVALID: hosted build failed for $1" >&2
     cat "$2.build.log" >&2
     return 2
@@ -293,7 +293,7 @@ for fixture in $fixtures; do
   rel="bench/fixtures/$name.iyi"
   total=$((total + 1))
   out="$WORK/$name$EXE"
-  "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name$EXE" --pipeline typed --probe-phase > "$WORK/$name.probe" 2> "$WORK/$name.err"
+  gate_run "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name$EXE" --pipeline typed --probe-phase > "$WORK/$name.probe" 2> "$WORK/$name.err"
   ts=$?
   reached="$(probe_phase "$WORK/$name.probe")"
   if [ "$ts" -eq 0 ] && [ "$reached" = "link" ] && [ -f "$out" ]; then
@@ -312,7 +312,7 @@ for fixture in $fixtures; do
       [ "$HOST_OS" = windows ] && path_sep=';'
       hosted_path="$REPO_NATIVE/bench/fixtures/lowglob_abi$path_sep$hosted_path"
     fi
-    if ! IYI_PATH="$hosted_path" "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1; then
+    if ! IYI_PATH="$hosted_path" gate_run "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1; then
       echo "  $name: FAILED, the hosted compiler does not build the fixture"
       cat "$WORK/$name.hosted.log"
       failed=$((failed + 1)); record_phase "$rel" link; continue
@@ -362,12 +362,12 @@ echo "== 2b. A float to a 128-bit integer: the hosted build's answers are compil
 # (codegen/primitives.cr, iyi_fixint_fun), so on Windows this is what holds that copy to compiler-rt.
 fixint_check() {
   local fixint_status
-  if ! IYI_PATH="$REPO_NATIVE/src" "$IYI" build --prelude empty -o "$WORK_NATIVE/fixint128$EXE" "$(native_path "$REPO/bench/fixtures/fixint128/values.iyi")" > "$WORK/fixint128.log" 2>&1; then
+  if ! IYI_PATH="$REPO_NATIVE/src" gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/fixint128$EXE" "$(native_path "$REPO/bench/fixtures/fixint128/values.iyi")" > "$WORK/fixint128.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build bench/fixtures/fixint128/values.iyi"
     cat "$WORK/fixint128.log"
     return 2
   fi
-  "$WORK/fixint128$EXE" > /dev/null 2>&1
+  gate_run "$WORK/fixint128$EXE" > /dev/null 2>&1
   fixint_status=$?
   if [ "$fixint_status" -ne 0 ]; then
     echo "  conversion $fixint_status of bench/fixtures/fixint128/values.iyi is not compiler-rt's answer"
@@ -393,14 +393,14 @@ for root in $ROOTS; do
   fi
   rel="$root"
   name="$(basename "$root" .iyi)"
-  "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$WORK_NATIVE/$name.root$EXE" --pipeline typed --prelude --probe-phase > "$WORK/$name.root.probe" 2> "$WORK/$name.root.err"
+  gate_run "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$WORK_NATIVE/$name.root$EXE" --pipeline typed --prelude --probe-phase > "$WORK/$name.root.probe" 2> "$WORK/$name.root.err"
   root_status=$?
   rphase="$(probe_phase "$WORK/$name.root.probe")"
   refusal="$(pipeline_first_refusal "$WORK/$name.root.probe")"
   [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.root.err")"
   echo "  $name strict: reached ${rphase:-none}: ${refusal:-no refusal}"
   if [ "$root_status" -eq 0 ] && [ "$rphase" = "link" ] && [ -e "$WORK/$name.root$EXE" ]; then
-    if ! "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
+    if ! gate_run "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
       echo "  $root: FAILED, the hosted compiler does not build the root"
       cat "$WORK/$name.root.hosted.log"
       failed=$((failed + 1))
@@ -443,7 +443,7 @@ hosted_fixture() {
     prelude=iyi/prelude
     hosted_path="$REPO_NATIVE/bench/fixtures/lowglob_abi:$hosted_path"
   fi
-  IYI_PATH="$hosted_path" "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1
+  IYI_PATH="$hosted_path" gate_run "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1
 }
 # elf_static FILE: an x86_64 ELF executable with no interpreter and no dynamic section, so it loads nothing.
 elf_static() {
@@ -499,7 +499,7 @@ else
     rel="bench/fixtures/$name.iyi$OWN_ROWS"
     own_total=$((own_total + 1))
     out="$WORK/$name.own$EXE"
-    "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$(native_path "$out")" --pipeline typed --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.probe" 2> "$WORK/$name.own.err"
+    gate_run "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$(native_path "$out")" --pipeline typed --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.probe" 2> "$WORK/$name.own.err"
     ts=$?
     reached="$(probe_phase "$WORK/$name.own.probe")"
     if [ "$ts" -eq 0 ] && [ "$reached" = "link" ] && [ -f "$out" ]; then
@@ -540,14 +540,14 @@ else
   for root in samples/iyi/hello.iyi src/compiler/tools/parse.iyi; do
     name="$(basename "$root" .iyi)"
     out="$WORK/$name.own.root$EXE"
-    "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$(native_path "$out")" --pipeline typed --prelude --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.root.probe" 2> "$WORK/$name.own.root.err"
+    gate_run "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$(native_path "$out")" --pipeline typed --prelude --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.root.probe" 2> "$WORK/$name.own.root.err"
     root_status=$?
     rphase="$(probe_phase "$WORK/$name.own.root.probe")"
     refusal="$(pipeline_first_refusal "$WORK/$name.own.root.probe")"
     [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.own.root.err")"
     echo "  $name for $OWN_TARGET: reached ${rphase:-none}: ${refusal:-no refusal}"
     if [ "$root_status" -eq 0 ] && [ "$rphase" = "link" ] && [ -e "$out" ]; then
-      if [ ! -x "$WORK/$name.root.hosted$EXE" ] && ! "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
+      if [ ! -x "$WORK/$name.root.hosted$EXE" ] && ! gate_run "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
         echo "  $root: FAILED, the hosted compiler does not build the root"
         cat "$WORK/$name.root.hosted.log"
         own_failed=$((own_failed + 1))
@@ -748,7 +748,7 @@ echo "== 4b. Imported unit class-variable array"
 target_fixture_check() {
   local tool="$1" fixture="$2" stem="$3" expected_site="${4:-}" expected_refusal_message="${5:-}" rc=0
   rm -f "$WORK/$stem$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase >"$WORK/$stem.log" 2>"$WORK/$stem.build.err" || rc=$?
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase >"$WORK/$stem.log" 2>"$WORK/$stem.build.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "${_PM_ARMED:-0}" = 1 ] && [ -n "$expected_site" ] && [ -n "$expected_refusal_message" ] && [ ! -e "$WORK/$stem$EXE" ] &&
        expected_refusal "$rc" "$WORK/$stem.build.err" "$expected_site" "$expected_refusal_message"; then
@@ -842,7 +842,7 @@ twice_met_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/twice_met_tool" || return 2
   local rc=0
   rm -f "$WORK/twice_met$EXE"
-  "$WORK/twice_met_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/twice_met$EXE" --pipeline typed --prelude --probe-phase --keep-going \
+  gate_run "$WORK/twice_met_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/twice_met$EXE" --pipeline typed --prelude --probe-phase --keep-going \
     > "$WORK/twice_met.log" 2>&1 || rc=$?
   if [ "$rc" -eq 1 ] && grep -Fq -- "$2" "$WORK/twice_met.log"; then
     echo "decisive: the twice-met class is refused as dispatch on an argument in keep-going mode"
@@ -957,7 +957,7 @@ else
   status=1
 fi
 
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_ivar.iyi" > "$WORK/virtual_ivar.hosted" 2>&1 && virtual_ivar_check "$WORK/tool$EXE"; then
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_ivar.iyi" > "$WORK/virtual_ivar.hosted" 2>&1 && virtual_ivar_check "$WORK/tool$EXE"; then
   virtual_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  virtual instance-variable declarations run on hosted and native"; else echo "  hosted virtual instance variables run; native target emitted"; fi
 else
@@ -967,7 +967,7 @@ else
 fi
 
 echo "== 4c. Imported digest's atomic class variable"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_digest.iyi" > "$WORK/digest.hosted" 2>&1 &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_digest.iyi" > "$WORK/digest.hosted" 2>&1 &&
    target_fixture_check "$WORK/tool$EXE" pipeline_import_digest digest; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  imported digest initializer runs on hosted and native"; else echo "  hosted digest runs; native target emitted"; fi
 else
@@ -977,7 +977,7 @@ else
 fi
 
 echo "== 4d. Nested imports preserve dependency initialization"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_nested.iyi" > "$WORK/nested_import.hosted" 2>&1 && nested_import_check "$WORK/tool$EXE"; then
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_nested.iyi" > "$WORK/nested_import.hosted" 2>&1 && nested_import_check "$WORK/tool$EXE"; then
   nested_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  nested class and module imports initialize their shared dependency"; else echo "  hosted nested imports run; native target emitted"; fi
 else
@@ -987,7 +987,7 @@ else
 fi
 
 echo "== 4e. Calls in a branch a type filter emptied"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_emptied_branch_call.iyi" > "$WORK/emptied_branch.hosted" 2>&1 && emptied_branch_check "$WORK/tool$EXE"; then
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_emptied_branch_call.iyi" > "$WORK/emptied_branch.hosted" 2>&1 && emptied_branch_check "$WORK/tool$EXE"; then
   emptied_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  calls that cannot run are lowered, and the program runs on hosted and native"; else echo "  hosted runs the program; native target emitted"; fi
 else
@@ -999,7 +999,7 @@ fi
 echo "== 4f. Calls through a trait value or on a virtual receiver reach implementers and subclasses made after the call was typed"
 # Run-equal on macOS arm64: the native stdout must equal the hosted run's stdout (the hosted link
 # writes its warnings to stderr).
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_trait_late_implementer.iyi" > "$WORK/trait_late.hosted" 2> "$WORK/trait_late.hosted.err" && trait_late_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_trait_late_implementer.iyi" > "$WORK/trait_late.hosted" 2> "$WORK/trait_late.hosted.err" && trait_late_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/trait_late.hosted" "$WORK/trait_late.run.out"; }; then
   trait_late_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call dispatches over every implementer, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1009,7 +1009,7 @@ else
   [ -f "$WORK/trait_late.run.out" ] && { echo "  native:"; cat "$WORK/trait_late.run.out"; }
   status=1
 fi
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_subclass.iyi" > "$WORK/virtual_late.hosted" 2> "$WORK/virtual_late.hosted.err" && virtual_late_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_subclass.iyi" > "$WORK/virtual_late.hosted" 2> "$WORK/virtual_late.hosted.err" && virtual_late_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_late.hosted" "$WORK/virtual_late.run.out"; }; then
   virtual_late_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each virtual call dispatches over every subclass, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1022,7 +1022,7 @@ fi
 # A late subclass's new lookup meets BoxKid (a subclass of Box(Int32) and of the generic Box) twice with the same def:
 # one class met twice, which hosted's dispatch also tests twice. Counted as two defs it is refused as dispatch on an
 # argument.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$WORK/virtual_twice.hosted" 2> "$WORK/virtual_twice.hosted.err" && virtual_twice_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$WORK/virtual_twice.hosted" 2> "$WORK/virtual_twice.hosted.err" && virtual_twice_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a class met twice dispatches once, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a class met twice with the same def is dispatch on an argument" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1035,7 +1035,7 @@ else
   status=1
 fi
 echo "== 4f3. A call through a module-typed value dispatches over its includers"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_dispatch.iyi" > "$WORK/module_dispatch.hosted" 2> "$WORK/module_dispatch.hosted.err" && module_dispatch_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_dispatch.iyi" > "$WORK/module_dispatch.hosted" 2> "$WORK/module_dispatch.hosted.err" && module_dispatch_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_dispatch.hosted" "$WORK/module_dispatch.run.out"; }; then
   module_dispatch_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call through a module-typed value dispatches over its includers, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1050,7 +1050,7 @@ else
   status=1
 fi
 echo "== 4f4. A diamond of modules over an abstract def builds in the sizes of the types, not the paths"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK/module_diamond.hosted" 2> "$WORK/module_diamond.hosted.err" && module_diamond_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK/module_diamond.hosted" 2> "$WORK/module_diamond.hosted.err" && module_diamond_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_diamond.hosted" "$WORK/module_diamond.run.out"; }; then
   module_diamond_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each leaf answers through the diamond, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1076,7 +1076,7 @@ fi
 echo "== 4f2. Folded branch values keep their joined type"
 for name in folded_branch_value folded_branch_store folded_branch_paths; do
   fixture="pipeline_$name"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$name" &&
      { [ "$CAN_RUN_MACHO" -ne 1 ] || cmp -s "$WORK/$name.hosted" "$WORK/$name.run.out"; }; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  $name: hosted and native outputs match"; else echo "  $name: hosted runs; native target emitted"; fi
@@ -1088,7 +1088,7 @@ for name in folded_branch_value folded_branch_store folded_branch_paths; do
 done
 for bad in pipeline_import_cycle pipeline_import_missing; do
   rm -f "$WORK/$bad$EXE"
-  "$IYI" run "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
   # Bounded, as every fixture run is: a loader that misses the cycle re-parses the import chain without end.
   if ! RUN_FIXTURE_TIMEOUT=300 run_fixture "$WORK/tool$EXE" "$bad.native-run" "$REPO_NATIVE/bench/fixtures/$bad.iyi" \
        -o "$WORK_NATIVE/$bad$EXE" --pipeline typed --prelude --probe-phase; then
@@ -1113,7 +1113,7 @@ done
 
 echo "== 4g. Equally strict overloads: the one written last runs"
 # As in 4f, the hosted run's stdout is compared; its link writes warnings to stderr on macOS.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2> "$WORK/overload_equivalent.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2> "$WORK/overload_equivalent.hosted.err" &&
    target_fixture_check "$WORK/tool$EXE" pipeline_overload_equivalent overload_equivalent; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     if cmp -s "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.run.out"; then
@@ -1138,7 +1138,7 @@ echo "== 4h. Names a file imports, read in a \`&.\` block and in an implementati
 for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:import_return; do
   fixture="${pair%%:*}"
   stem="${pair##*:}"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
@@ -1166,7 +1166,7 @@ extern_union_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/extern_union_tool" || return 2
   extern_union_check "$WORK/extern_union_tool$EXE" "${1:-}" "${2:-}"
 }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_extern_union.iyi" > "$WORK/extern_union.hosted" 2> "$WORK/extern_union.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_extern_union.iyi" > "$WORK/extern_union.hosted" 2> "$WORK/extern_union.hosted.err" &&
    extern_union_check "$WORK/tool$EXE"; then
   if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/extern_union.hosted" "$WORK/extern_union.run.out"; then
     echo "  FAIL: pipeline_extern_union prints differently"
@@ -1196,7 +1196,7 @@ class_order_check() {
   local tool="$1" name="$2" out="$WORK/$2.order$EXE" rc=0 target=()
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   rm -f "$out"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$(native_path "$out")" --pipeline typed ${target[@]+"${target[@]}"} > "$WORK/$name.order.log" 2> "$WORK/$name.order.err" || rc=$?
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$(native_path "$out")" --pipeline typed ${target[@]+"${target[@]}"} > "$WORK/$name.order.log" 2> "$WORK/$name.order.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "  INVALID: the typed pipeline did not build $name (exit $rc)" >&2
     cat "$WORK/$name.order.log" "$WORK/$name.order.err" >&2
@@ -1272,7 +1272,7 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
   rest="${triple#*:}"
   stem="${rest%%:*}"
   expected="${rest#*:}"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
@@ -1292,7 +1292,7 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
   fi
   bad="${fixture}_broken"
   rm -f "$WORK/$bad$EXE"
-  "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
   if ! run_fixture "$WORK/tool$EXE" "$bad.native-run" "$REPO_NATIVE/bench/fixtures/$bad.iyi" \
        -o "$WORK_NATIVE/$bad$EXE" --pipeline typed --prelude --probe-phase; then
     echo "  FAIL: $bad: the native tool could not be run"
@@ -1336,7 +1336,7 @@ after_typing_mutation_check() {
   port_refuses_fixture "$WORK/after_typing_tool$EXE" "$@"
 }
 plain_abstract="can't instantiate abstract class Plain"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_abstract_new_plain_broken.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_abstract_new_plain_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_abstract_new_plain_broken.iyi" > "$WORK/pipeline_abstract_new_plain_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$plain_abstract" "$WORK/pipeline_abstract_new_plain_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_abstract_new_plain_broken with '$plain_abstract'"
@@ -1374,7 +1374,7 @@ dynamic_decl_rows_refused() {
 for row in $DYNAMIC_DECL_ROWS; do
   fixture="pipeline_dynamic_decl_${row%%:*}_broken"
   text="can't declare ${row#*:} dynamically"
-  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
      ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
     echo "  FAIL: hosted did not refuse $fixture with '$text'"
     status=1
@@ -1411,7 +1411,7 @@ for fixture in pipeline_cast_impossible_broken pipeline_cast_unread_block_broken
     pipeline_cast_impossible_broken) text="can't cast Int32 to Float64" ;;
     *) text="can't cast Int32 to String" ;;
   esac
-  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
      ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
     echo "  FAIL: hosted did not refuse $fixture with '$text'"
     status=1
@@ -1437,7 +1437,7 @@ prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler
 # variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.
 for shape in param ivar cvar or_assign block_arg dead_then_live; do
   bad="pipeline_self_assign_${shape}_broken"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "expression has no effect" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with 'expression has no effect'"
     status=1
@@ -1469,7 +1469,7 @@ builds_mutation_check() {
 }
 # A class variable's initializer that assigns it to itself builds on both (pipeline_self_assign_type_body reads the
 # variable while initializing it, so neither runs it).
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_self_assign_type_body.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_self_assign_type_body.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_self_assign_type_body.iyi" > "$WORK/pipeline_self_assign_type_body.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_self_assign_type_body"
   cat "$WORK/pipeline_self_assign_type_body.hosted"
@@ -1496,7 +1496,7 @@ echo "== 4i-b2. Checks hosted makes of code nothing uses, and an instance variab
 # The port refuses each with the same sentence. Each mutation below accepts one again.
 while IFS='|' read -r bad text; do
   [ -n "$bad" ] || continue
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$text" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$text'"
     head -8 "$WORK/$bad.hosted"
@@ -1549,7 +1549,7 @@ prove_mutation "\`!\` and \`.or\` on a value with no error member are typed as a
   after_typing_mutation_check pipeline_check_bang_no_error '`!` has no error to propagate' || status=1
 # A type its unit writes `pub` once and reopens without `pub` stays exported (hosted's add-only exported names,
 # types.cr 1121-1136): the selective import of pipeline_import_reopened_pub builds on both.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_import_reopened_pub.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_import_reopened_pub.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_import_reopened_pub.iyi" > "$WORK/pipeline_import_reopened_pub.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_import_reopened_pub"
   cat "$WORK/pipeline_import_reopened_pub.hosted"
@@ -1569,7 +1569,7 @@ prove_mutation "a \`pub\` reopening makes a private type public again" "$REPO/sr
 # Instance and class variables declared with a Pointer type and never read or written hold no value the unsafe check
 # refuses (hosted types the declaration Nil and leaves its `@p` or `@@p` untyped, main_visitor.cr 474-492): both
 # build pipeline_unsafe_ivar_decl. Each mutation reads one of the two declarations as a value again.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_unsafe_ivar_decl.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_unsafe_ivar_decl.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_unsafe_ivar_decl.iyi" > "$WORK/pipeline_unsafe_ivar_decl.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_unsafe_ivar_decl"
   cat "$WORK/pipeline_unsafe_ivar_decl.hosted"
@@ -1617,7 +1617,7 @@ for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "block_forward_new:expected block to return Int32, not String"; do
   bad="pipeline_${pair%%:*}_broken"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     status=1
@@ -1698,7 +1698,7 @@ generic_missed_mutation_check() {
 generic_missed_ok=1
 for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
   fixture=${pair%%|*} hosted_out=${pair#*|}
-  "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
+  gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
   # Hosted's dispatch has no arm for the missed value (GD(Int32)): on Linux it falls through and prints the
   # remaining values; on darwin the unreachable arm traps, so stdout is the expected output up to the missed
   # value and the run dies by trap. Either proves the miss (printing `gd` there would fail both forms).
@@ -1770,7 +1770,7 @@ generic_two_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/generic_two_tool" || return 2
   generic_two_check "$WORK/generic_two_tool$EXE" "${1:-}" "${2:-}"
 }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_two_instances.iyi" > "$WORK/generic_two.hosted" 2> "$WORK/generic_two.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_two_instances.iyi" > "$WORK/generic_two.hosted" 2> "$WORK/generic_two.hosted.err" &&
    [ "$(cat "$WORK/generic_two.hosted")" = "$(printf 'no\nk\ngd\ngd')" ] && generic_two_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_two.hosted" "$WORK/generic_two.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call that hosted looks up again runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1792,7 +1792,7 @@ generic_concrete_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/generic_concrete_tool" || return 2
   generic_concrete_check "$WORK/generic_concrete_tool$EXE" "${1:-}" "${2:-}"
 }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_concrete_calls.iyi" > "$WORK/generic_concrete.hosted" 2> "$WORK/generic_concrete.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_concrete_calls.iyi" > "$WORK/generic_concrete.hosted" 2> "$WORK/generic_concrete.hosted.err" &&
    [ "$(cat "$WORK/generic_concrete.hosted")" = "$(printf 'no\nk\ngd')" ] && generic_concrete_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_concrete.hosted" "$WORK/generic_concrete.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call typed only in a definition probe runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1811,7 +1811,7 @@ fi
 # Base, hosted dispatches it right (`gd`, `sub`) and the port runs it equal. The mutation counts SubGB, met twice
 # with one def, as dispatch on an argument (train7's refusal of the shape).
 generic_plain_check() { target_fixture_check "$1" pipeline_virtual_late_generic_plain generic_plain "${2:-}" "${3:-}"; }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
    [ "$(cat "$WORK/generic_plain.hosted")" = "$(printf 'gd\nsub')" ] && generic_plain_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_plain.hosted" "$WORK/generic_plain.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a plain late dispatch next to a generic sibling runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1835,7 +1835,7 @@ generic_widen_mutation_check() {
 }
 # The last line is Class.crystal_type_id: its value differs by host (312 on Linux, 294 on darwin), so only the
 # lines above it are pinned; the run-equal comparison below holds the native run to this host's own value.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_widen.iyi" > "$WORK/generic_widen.hosted" 2> "$WORK/generic_widen.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_widen.iyi" > "$WORK/generic_widen.hosted" 2> "$WORK/generic_widen.hosted.err" &&
    [ "$(sed '$d' "$WORK/generic_widen.hosted")" = "$(printf 'no\nno\ngb\nGB(Int32)\nno\ngb\nGB(Int32)\ngd\nGD(String)\nno\ngb\nGB(Int32)\ngd\nGD(String)\ngb\nGB(Float64)')" ] &&
    case "$(sed -n '$p' "$WORK/generic_widen.hosted")" in ''|*[!0-9]*) false ;; *) true ;; esac && generic_widen_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_widen.hosted" "$WORK/generic_widen.run.out"; }; then
@@ -1929,7 +1929,7 @@ echo "== 4i-d. Variables a proc literal or captured block captures and assigns a
 # compared an unmerged `((Int32 | Nil) | Int32)` with its reads), declared locals a proc writes (the proc wrote a
 # local of its own, and the program printed the first value), and `+=` in a proc literal (its body was never
 # normalized). The run check builds it for a target this host runs and compares its output with hosted's.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" > "$WORK/closure_widen.hosted" 2> "$WORK/closure_widen.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" > "$WORK/closure_widen.hosted" 2> "$WORK/closure_widen.hosted.err" &&
    target_fixture_check "$WORK/tool$EXE" pipeline_closure_widen closure_widen; then
   if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/closure_widen.hosted" "$WORK/closure_widen.run.out"; then
     echo "  FAIL: pipeline_closure_widen prints differently"
@@ -2004,7 +2004,7 @@ closure_run_check() {
     return 2
   fi
   if [ ! -x "$WORK/$2.runcheck.hosted$EXE" ] &&
-     ! "$IYI" build -o "$WORK_NATIVE/$2.runcheck.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$2.iyi" \
+     ! gate_run "$IYI" build -o "$WORK_NATIVE/$2.runcheck.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$2.iyi" \
        > "$WORK/$2.runcheck.hosted.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build $2" >&2
     cat "$WORK/$2.runcheck.hosted.log" >&2
@@ -2070,11 +2070,11 @@ refused_with() {
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   rm -f "$out"
   if [ ! -x "$WORK/$fixture.rw.hosted$EXE" ] &&
-     ! "$IYI" build -o "$WORK_NATIVE/$fixture.rw.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.rw.hosted.log" 2>&1; then
+     ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.rw.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.rw.hosted.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build $fixture" >&2
     return 2
   fi
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
     ${target[@]+"${target[@]}"} > "$WORK/$fixture.rw.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ] && [ ! -f "$out" ] && ! grep -q 'BUG:' "$WORK/$fixture.rw.log" && grep -Fq -- "$words" "$WORK/$fixture.rw.log"; then
     return 0
@@ -2094,7 +2094,7 @@ refusal_words_mutation() {
   local target=()
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   build_tool "$TOOL_SRC" "$WORK/words_tool" || return 2
-  "$WORK/words_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/$1.words$EXE" --pipeline typed --prelude \
+  gate_run "$WORK/words_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/$1.words$EXE" --pipeline typed --prelude \
     ${target[@]+"${target[@]}"} > "$WORK/$1.words.log" 2>&1
   grep -Fq -- "$2" "$WORK/$1.words.log" && return 0
   return 1
@@ -2127,7 +2127,7 @@ closure_panic_check() {
     return 2
   fi
   rm -f "$WORK/closure_panic.hosted$EXE"
-  if ! "$IYI" build -o "$WORK_NATIVE/closure_panic.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/closure_panic.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
        > "$WORK/closure_panic.hosted.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build $stem" >&2
     cat "$WORK/closure_panic.hosted.log" >&2
@@ -2361,7 +2361,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_union_derive_order || status=1
   for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass; do
     if [ ! -x "$WORK/$order_fixture.hosted$EXE" ] &&
-       ! "$IYI" build -o "$WORK_NATIVE/$order_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$order_fixture.iyi" > "$WORK/$order_fixture.hosted.log" 2>&1; then
+       ! gate_run "$IYI" build -o "$WORK_NATIVE/$order_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$order_fixture.iyi" > "$WORK/$order_fixture.hosted.log" 2>&1; then
       echo "  FAIL: hosted did not build $order_fixture"
       cat "$WORK/$order_fixture.hosted.log"
       status=1
@@ -3058,7 +3058,7 @@ for pair in "closure_defer:undefined method 'size' for Int32 (compile-time type 
             "proc_redeclare:variable 'x' already declared"; do
   bad="pipeline_${pair%%:*}_broken"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     status=1
@@ -3232,7 +3232,7 @@ prove_mutation "a block a cleanup runs writes a type the flow after the handler 
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at
 # the `defer`, so it refuses by name.
 CLOSURE_NARROW="is narrowed in a defer cleanup, which hosted narrows from every type assigned to it"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_refused.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_refused.iyi" > "$WORK/closure_defer_narrow.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_defer_narrow_refused"
   cat "$WORK/closure_defer_narrow.hosted"
@@ -3252,7 +3252,7 @@ prove_mutation "a defer cleanup's narrowing of a variable is typed from the flow
 # for Float64, from the type of every value assigned), the port narrowed its flow's type to nothing and built it, so it
 # refuses by name.
 CLOSURE_NARROW_PROC="is narrowed in a defer cleanup and captured by a proc literal"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_proc_refused.iyi" > "$WORK/closure_defer_narrow_proc.hosted" 2>&1 ||
    ! grep -Fq -- "undefined method 'size' for Float64" "$WORK/closure_defer_narrow_proc.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_closure_defer_narrow_proc_refused with undefined method 'size'"
@@ -3272,7 +3272,7 @@ prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is t
 # hinted variable of such a def is refused by name (pipeline_closure_defer_shared_refused printed the first instance's Nil
 # in the second).
 CLOSURE_SHARED="in a def typed for more than one argument list"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_shared_refused.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_shared_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_shared_refused.iyi" > "$WORK/closure_defer_shared.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_defer_shared_refused"
   cat "$WORK/closure_defer_shared.hosted"
@@ -3317,7 +3317,7 @@ CLOSURE_SWAP_TWICE='is written in a defer cleanup before and after an `if`, `whi
 for pair in "pipeline_closure_defer_swap_refused:$CLOSURE_SWAP" "pipeline_closure_defer_swap_twice_refused:$CLOSURE_SWAP_TWICE"; do
   swap_fixture="${pair%%:*}"
   swap_words="${pair#*:}"
-  if ! "$IYI" build -o "$WORK_NATIVE/$swap_fixture.hosted$EXE" \
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$swap_fixture.hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/$swap_fixture.iyi" > "$WORK/$swap_fixture.hosted" 2>&1; then
     echo "  FAIL: hosted did not build $swap_fixture"
     cat "$WORK/$swap_fixture.hosted"
@@ -3355,7 +3355,7 @@ prove_mutation "a cleanup nothing follows in its def is refused too" \
 # as hosted does. A read of the value there reads the slot as the flow's type (pipeline_closure_defer_block_misread_refused),
 # which the port refuses by name; pipeline_closure_defer_later_write's block_in_cleanup, whose write the flow holds, is built.
 CLOSURE_CLEANUP_BLOCK='is read after a `defer` whose cleanup runs a block that wrote it as'
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_block_misread_refused.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_block_misread_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_block_misread_refused.iyi" > "$WORK/closure_defer_block_misread.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_defer_block_misread_refused"
   cat "$WORK/closure_defer_block_misread.hosted"
@@ -3432,7 +3432,7 @@ fi
 # pipeline_yield_cond runs as hosted's; its broken copy is refused by both; the mutation keeps the filter.
 YIELD_COND_SIZE="undefined method 'size' for Nil"
 YIELD_COND_FILTER=$'Var left behind must not reach an enclosing if/unless/while).\n    @type_filters = nil'
-if "$IYI" build -o "$WORK_NATIVE/pipeline_yield_cond_broken.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_yield_cond_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_yield_cond_broken.iyi" > "$WORK/pipeline_yield_cond_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$YIELD_COND_SIZE" "$WORK/pipeline_yield_cond_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_yield_cond_broken with '$YIELD_COND_SIZE'"
@@ -3519,7 +3519,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     metaclass_arm_run "$WORK/metaclass_arm_tool$EXE"
   }
   mkdir -p "$WORK/metaclass_arm_h"
-  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/metaclass_arm_h/hosted$EXE" \
+  if gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/metaclass_arm_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/pipeline_metaclass_proc_union.iyi" > "$WORK/metaclass_arm.hosted.log" 2>&1 &&
      metaclass_arm_defs "$WORK/metaclass_arm_h/hosted.ll" > "$WORK/metaclass_arm.hosted.defs" &&
      [ "$(wc -l < "$WORK/metaclass_arm.hosted.defs")" -eq 2 ]; then
@@ -3584,7 +3584,7 @@ PY
     type_names_ir_run "$WORK/type_names_tool$EXE"
   }
   mkdir -p "$WORK/type_names_h"
-  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/type_names_h/hosted$EXE" \
+  if gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/type_names_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/pipeline_type_names.iyi" > "$WORK/type_names.hosted.log" 2>&1 &&
      type_names_symbols "$WORK/type_names_h/hosted.ll" > "$WORK/type_names.hosted.names" &&
      grep -Fq 'TnA+^Object::==' "$WORK/type_names.hosted.names" && grep -Fq 'TnMod:Module' "$WORK/type_names.hosted.names"; then
@@ -3867,7 +3867,7 @@ done
 for broken in pipeline_typeof_union_new_broken:"can't create instance of a union type" \
               pipeline_nil_new_broken:"undefined method 'new' for Nil.class"; do
   stem=${broken%%:*} text=${broken#*:}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
      ! grep -Fq -- "$text" "$WORK/$stem.hosted"; then
     echo "  FAIL: hosted did not refuse $stem with '$text'"
     status=1
@@ -3982,7 +3982,7 @@ for pair in "union_metaclass_virtual_store:expected argument #2 to 'Pointer((Foo
             "generic_metaclass_virtual_single:expected argument #2 to 'Pointer(GB(Int32).class)#[]=' to be GB(Int32).class, not GB(Int32).class"; do
   bad="pipeline_${pair%%:*}_broken"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     status=1
@@ -4051,7 +4051,7 @@ prove_mutation "new on Nil is refused" \
 # refuses a declared `self` return and an `allocate`, which the instance the call infers would otherwise satisfy).
 for stem in pipeline_bare_class_method_self_refused pipeline_bare_class_method_self_class_refused \
             pipeline_bare_class_method_allocate_refused pipeline_bare_class_method_self_allocate_refused; do
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1; then
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1; then
     echo "  FAIL: hosted builds $stem"
     status=1
   fi
@@ -4068,7 +4068,7 @@ bare_class_method_refusals() {
 # A variable assigned only a call through the uninstantiated generic's name has no guess in hosted, which refuses it.
 for stem in pipeline_ivar_bare_call_refused pipeline_ivar_bare_call_annotated_refused pipeline_ivar_bare_new_refused \
             pipeline_cvar_bare_call_refused pipeline_ivar_bare_array_refused pipeline_ivar_bare_var_refused; do
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
      ! grep -Fq -- "can't infer the type of" "$WORK/$stem.hosted"; then
     echo "  FAIL: hosted did not refuse $stem with \"can't infer the type of\""
     status=1
@@ -4121,7 +4121,7 @@ IVAR_GUESS_ROWS=(
 )
 for row in "${IVAR_GUESS_ROWS[@]}"; do
   stem=${row%%:*} text=${row#*:}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
      ! grep -Fq -- "Error: $text" "$WORK/$stem.hosted"; then
     echo "  FAIL: hosted did not refuse $stem with \"$text\""
     status=1
@@ -4183,7 +4183,7 @@ prove_mutation "an instance variable written only in a loop of its initialize ta
   '    return false' -- \
   ivar_first_refusals "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil" || status=1
 # What every path of an initialize assigns takes no Nil: hosted builds it, and so does the port.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_flow_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_flow_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_flow_accepted.iyi" > "$WORK/pipeline_ivar_flow_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_flow_accepted"
   cat "$WORK/pipeline_ivar_flow_accepted.hosted"
@@ -4195,7 +4195,7 @@ else
   status=1
 fi
 # A variable assigned a proc literal that holds `self` is nilable to hosted, and takes no refusal.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_self_met_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_self_met_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_self_met_accepted.iyi" > "$WORK/pipeline_ivar_self_met_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_self_met_accepted"
   cat "$WORK/pipeline_ivar_self_met_accepted.hosted"
@@ -4207,7 +4207,7 @@ else
   status=1
 fi
 # A block parameter stored in an instance variable has a guess in hosted, a written or an unrestricted one.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_block_arg_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_block_arg_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_block_arg_accepted.iyi" > "$WORK/pipeline_ivar_block_arg_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_block_arg_accepted"
   cat "$WORK/pipeline_ivar_block_arg_accepted.hosted"
@@ -4223,7 +4223,7 @@ prove_mutation "a block parameter assigned to an instance variable is no argumen
   '      nil' -- \
   builds_mutation_check pipeline_ivar_block_arg_accepted "can't infer the type of instance variable" || status=1
 # A class-body initializer keeps a variable from being bound Nil.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_initializer_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_initializer_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_initializer_accepted.iyi" > "$WORK/pipeline_ivar_initializer_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_initializer_accepted"
   cat "$WORK/pipeline_ivar_initializer_accepted.hosted"
@@ -4243,7 +4243,7 @@ prove_mutation "a generic's instance takes no initializer of the variable it cop
   'mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars))' -- \
   builds_mutation_check pipeline_ivar_initializer_accepted "must be Int32, not Nil" || status=1
 # A previous_def in an initialize assigns the instance variables.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_previous_def_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_previous_def_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_previous_def_accepted.iyi" > "$WORK/pipeline_ivar_previous_def_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_previous_def_accepted"
   cat "$WORK/pipeline_ivar_previous_def_accepted.hosted"
@@ -4340,7 +4340,7 @@ if [ "$CAN_RUN_ELF" -eq 1 ]; then
       cat "$WORK/$2.maincall.log" >&2
       return 2
     fi
-    if [ ! -x "$hosted" ] && ! "$IYI" build -o "$(native_path "$hosted")" "$REPO_NATIVE/bench/fixtures/$2.iyi" > "$WORK/$2.maincall.hosted.log" 2>&1; then
+    if [ ! -x "$hosted" ] && ! gate_run "$IYI" build -o "$(native_path "$hosted")" "$REPO_NATIVE/bench/fixtures/$2.iyi" > "$WORK/$2.maincall.hosted.log" 2>&1; then
       echo "  INVALID: the hosted compiler does not build $2" >&2
       cat "$WORK/$2.maincall.hosted.log" >&2
       return 2
@@ -4405,7 +4405,7 @@ if [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
   # Hosted links with mold or lld when one is on PATH (compiler.cr modern_linker_flag), and lld names the symbol its own way
   # (`undefined symbol: iyi_no_such_c_function`), where GNU ld says `undefined reference to`: either is the linker refusing it.
-  if "$IYI" build -o "$WORK_NATIVE/pipeline_link_undefined.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_link_undefined.iyi" \
+  if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_link_undefined.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_link_undefined.iyi" \
        > "$WORK/pipeline_link_undefined.hosted.log" 2>&1 ||
      ! grep -Fq -e "$LINK_UNDEFINED" -e "undefined symbol: iyi_no_such_c_function" "$WORK/pipeline_link_undefined.hosted.log"; then
     echo "  FAIL: hosted does not fail pipeline_link_undefined at its link with: $LINK_UNDEFINED"
@@ -4490,7 +4490,7 @@ fi
 PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
 for stem in pipeline_private_restriction_refused pipeline_private_default_refused pipeline_private_splat_refused \
   pipeline_private_generic_parent_refused; do
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
     cat "$WORK/$stem.hosted.log"
@@ -4507,7 +4507,7 @@ done
 # `Hash(String, Int32)`), and an instance reached only through a plain module is skipped (pipeline_private_generic_
 # nongeneric_module: `Gm(Shelf::Inn)` against a `Gm(Int32)` a plain module includes). Both build and print `U`.
 for stem in pipeline_private_generic_prefix_mismatch pipeline_private_generic_nongeneric_module; do
-  if ! "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
     echo "  FAIL: hosted did not build $stem"
     cat "$WORK/$stem.hosted.log"
     status=1
@@ -4558,7 +4558,7 @@ BLOCK_CONFLICT_REFUSAL="expected block to return Tuple(R, R) | ::Nil, not Tuple(
 for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$refusal" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $refusal"
     cat "$WORK/$stem.hosted.log"
@@ -4714,7 +4714,7 @@ for pair in \
   "pipeline_named_tail_missing|missing argument: k"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$refusal" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $refusal"
     cat "$WORK/$stem.hosted.log"
@@ -4827,7 +4827,7 @@ fi
 # id, no dispatch arm matches it and its dispatch ends in `unreachable` (hosted's output is whatever the -O0 block layout
 # falls into); the port's dispatch matched no arm either (rc=132). Refused by name at the primitive.
 NARROW_TYPE_ID_REFUSAL="whose not-nil type is a generic class or union (hosted defect, undefined behaviour there: codegen/type_id.cr NilableType answers the static id of the generic class, which no dispatch arm matches, and the dispatch ends in unreachable; 2274-co-v2d)"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_type_id.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_type_id.iyi" > "$WORK/pipeline_generic_narrow_type_id.hosted.log" 2>&1; then
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_type_id.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_type_id.iyi" > "$WORK/pipeline_generic_narrow_type_id.hosted.log" 2>&1; then
   echo "  FAIL: hosted does not build pipeline_generic_narrow_type_id"
   cat "$WORK/pipeline_generic_narrow_type_id.hosted.log"
   status=1
@@ -4982,7 +4982,7 @@ else
   host_limited "selfhost_pipeline: pipeline_free_bound_union's run checks need a host that runs the programs it builds"
 fi
 SPLAT_COVER_REFUSAL="no overload matches 'ints' with types Int32, (Int32 | String)"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_bound_splat_broken.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_free_bound_splat_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_free_bound_splat_broken.iyi" > "$WORK/pipeline_free_bound_splat_broken.hosted" 2>&1 &&
    grep -Fq -- "$SPLAT_COVER_REFUSAL" "$WORK/pipeline_free_bound_splat_broken.hosted"; then
   if port_refuses_with "$WORK/tool$EXE" pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL"; then
@@ -5004,7 +5004,7 @@ prove_mutation "an element a splat restriction narrows is an exact match, so the
   '            exact = false if restricted.as(Type) != element' '            exact = true if false' -- \
   refuses_with_mutation_check pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL" || status=1
 TWO_FREE_REFUSAL="can't specify more than one free var in union restriction"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_union_two_broken.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_free_union_two_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_free_union_two_broken.iyi" > "$WORK/pipeline_free_union_two_broken.hosted" 2>&1 &&
    grep -Fq -- "$TWO_FREE_REFUSAL" "$WORK/pipeline_free_union_two_broken.hosted"; then
   if port_refuses_with "$WORK/tool$EXE" pipeline_free_union_two_broken "$TWO_FREE_REFUSAL"; then
@@ -5022,7 +5022,7 @@ prove_mutation "a union restriction that writes two unbound free variables is ta
   '        if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)' '        if false' -- \
   refuses_with_mutation_check pipeline_free_union_two_broken "$TWO_FREE_REFUSAL" || status=1
 DEFAULT_RESTRICT_REFUSAL="can't restrict Nil to T"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_default_restricted_broken.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_default_restricted_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_default_restricted_broken.iyi" > "$WORK/pipeline_default_restricted_broken.hosted" 2>&1 &&
    grep -Fq -- "$DEFAULT_RESTRICT_REFUSAL" "$WORK/pipeline_default_restricted_broken.hosted"; then
   if port_refuses_with "$WORK/tool$EXE" pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL"; then
@@ -5101,7 +5101,7 @@ unsafe_native_refusal() {
 while IFS='|' read -r fixture what tail; do
   [ -n "$fixture" ] || continue
   [ "$tail" = std ] && tail="$UNSAFE_TAIL"
-  "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
   if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || ! grep -Fq -- "$what" "$WORK/$fixture.hosted" ||
      { [ -n "$tail" ] && ! grep -Fq -- "$tail" "$WORK/$fixture.hosted"; }; then
     echo "  FAIL: hosted did not refuse $fixture with: $what"
@@ -5139,7 +5139,7 @@ UNSAFE_REFUSALS
 for pair in pipeline_unsafe_marked:unsafe_marked pipeline_unsafe_borrowed:unsafe_borrowed; do
   fixture="${pair%%:*}"
   stem="${pair##*:}"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
@@ -5189,7 +5189,7 @@ pipeline_link_fun_raises|loads|"
 link_case_check() {
   local tool="$1" fixture="$2" kind="$3" detail="$4" exe="$WORK/$2$EXE" rc=0 first fw
   rm -f "$exe"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase \
     >"$WORK/$fixture.log" 2>"$WORK/$fixture.build.err" || rc=$?
   first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.build.err")"
   if [ "$kind" = bothrefuse ]; then
@@ -5274,18 +5274,18 @@ link_baseline=1
 while IFS='|' read -r fixture kind detail; do
   case "$CAN_RUN_MACHO:$kind" in
     1:loads)
-      if ! "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err"; then
+      if ! gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err"; then
         echo "  FAIL: hosted does not run $fixture"
         cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
         link_baseline=0
       fi ;;
     1:unlinked)
-      if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; then
+      if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; then
         echo "  FAIL: hosted links $fixture, whose framework its link line does not name"
         link_baseline=0
       fi ;;
     *:bothrefuse)
-      if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+      if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
          ! grep -Fq -- "$detail" "$WORK/$fixture.hosted"; then
         echo "  FAIL: hosted does not refuse $fixture with '$detail'"
         cat "$WORK/$fixture.hosted"
@@ -5346,7 +5346,7 @@ msvc_link_cases_check() {
   while IFS='|' read -r fixture kind detail; do
     r=0 rc=0 exe="$WORK/$fixture.msvc.exe"
     rm -f "$exe"
-    "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.msvc.exe" --pipeline typed --prelude --probe-phase \
+    gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.msvc.exe" --pipeline typed --prelude --probe-phase \
       --target x86_64-pc-windows-msvc >"$WORK/$fixture.msvc.log" 2>"$WORK/$fixture.msvc.err" || rc=$?
     first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.msvc.err")"
     case "$rc:$first" in
@@ -5414,7 +5414,7 @@ DECL_TARGET=()
 decl_run() {
   local tool="$1" fixture="$2" want="$3" rc=0
   rm -f "$WORK/$fixture.decl$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.decl$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.decl$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --probe-phase > "$WORK/$fixture.decl.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     # A refusal by name: the driver's `iyi-compile-native:` line, or a type error the port reports as hosted does
@@ -5442,7 +5442,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $DECL_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.decl.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.decl.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.decl.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.decl.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.decl.hosted$EXE" "$fixture.decl.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
       cat "$WORK/$fixture.decl.hosted.log"
@@ -5469,7 +5469,7 @@ fi
 prelude_ids_run() {
   local tool="$1" rc=0
   rm -f "$WORK/prelude_ids$EXE"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_ids$EXE" \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_ids$EXE" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/prelude_ids.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/prelude_ids$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/prelude_ids.log"; then
@@ -5498,7 +5498,7 @@ prelude_class_loads() { grep -o 'load i32, ptr @"[^"]*Tuple[^"]*\.class:type_id"
 prelude_class_run() {
   local tool="$1"
   rm -f "$WORK/prelude_class.ll"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_class.ll" \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_class.ll" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir) > "$WORK/prelude_class.log" 2>&1 || return 2
   prelude_class_loads "$WORK/prelude_class.ll" > "$WORK/prelude_class.port.loads"
   cmp -s "$WORK/prelude_class.port.loads" "$WORK/prelude_class.hosted.loads" && return 0
@@ -5511,7 +5511,7 @@ prelude_class_mutation() {
 }
 prelude_ids_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/prelude_ids.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") \
+  if (cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/prelude_ids.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") \
        > "$WORK/prelude_ids.hosted.log" 2>&1 && run_fixture "$WORK/prelude_ids.hosted$EXE" prelude_ids.hosted &&
      [ "$RUN_KIND" = exit ] && [ "$RUN_STATUS" = 0 ]; then
     rc=0; prelude_ids_run "$WORK/tool$EXE" || rc=$?
@@ -5532,7 +5532,7 @@ fi
 prelude_class_baseline=0
 if [ "$prelude_ids_baseline" -eq 1 ]; then
   mkdir -p "$WORK/prelude_class_h"
-  if (cd "$REPO" && "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/prelude_class_h/hosted$EXE" \
+  if (cd "$REPO" && gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/prelude_class_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") > "$WORK/prelude_class.hosted.log" 2>&1 &&
      prelude_class_loads "$WORK/prelude_class_h/hosted.ll" > "$WORK/prelude_class.hosted.loads" &&
      grep -Fq '@"NamedTuple(a: Int32, b: Char).class:type_id"' "$WORK/prelude_class.hosted.loads"; then
@@ -5601,7 +5601,7 @@ prelude_run() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.prelude$EXE"
   rm -f "$WORK/$fixture.counter"
-  (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
+  (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.prelude.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.prelude$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.prelude.log"; then
@@ -5655,7 +5655,7 @@ EXPECTED_RUNS="pipeline_reference_storage_holder"
 expected_run() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.expected$EXE"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.expected$EXE" \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.expected$EXE" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.expected.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.expected$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.expected.log"; then
@@ -5687,7 +5687,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prelude_runs_baseline=1
   for fixture in $PRELUDE_RUNS; do
     rm -f "$WORK/$fixture.counter"
-    if ! (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+    if ! (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
          > "$WORK/$fixture.prelude.hosted.log" 2>&1 || ! run_fixture "$WORK/$fixture.prelude.hosted$EXE" "$fixture.prelude.hosted" ||
        [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != 0 ]; then
       echo "  FAIL: the hosted build of $fixture does not run ($RUN_KIND $RUN_STATUS)"
@@ -5737,7 +5737,7 @@ MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_r
 macro_run_refusal() {
   local tool="$1" fixture="$2" rc=0 stem="${2//\//_}"
   rm -f "$WORK/$stem.mrr$EXE"
-  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem.mrr$EXE" \
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem.mrr$EXE" \
      --pipeline typed --prelude --probe-phase) > "$WORK/$stem.mrr.log" 2>&1 || rc=$?
   if [ -e "$WORK/$stem.mrr$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -5762,7 +5762,7 @@ macro_run_baseline=1
 for fixture in $MACRO_RUN_REFUSALS; do
   stem="${fixture//\//_}"
   hs=0
-  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$IYI" build -o "$WORK_NATIVE/$stem.mrr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" gate_run "$IYI" build -o "$WORK_NATIVE/$stem.mrr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
     > "$WORK/$stem.mrr.hosted.log" 2>&1 || hs=$?
   if [ "$hs" -ne 1 ]; then
     echo "  FAIL: hosted does not refuse $fixture"
@@ -5810,12 +5810,12 @@ macro_run_cache() {
       fi
       rm -f "$WORK/mrc_$kind$EXE"
       if [ "$kind" = hosted ]; then
-        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
       else
-        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$tool" "$dn/app/m.iyi" -o "$exe" \
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$tool" "$dn/app/m.iyi" -o "$exe" \
            ${own_target[@]+"${own_target[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || return 2
       fi
-      answers="$answers$("$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
+      answers="$answers$(gate_run "$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
     done
     if [ "$kind" = hosted ]; then want="$answers"; else got="$answers"; fi
     rm -rf "$d/A/sel.iyi"
@@ -5852,7 +5852,7 @@ R3_REFUSALS="pipeline_r3_method pipeline_r3_macro pipeline_r3_prelude pipeline_r
 r3_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.r3$EXE"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.r3$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.r3$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/$fixture.r3.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.r3$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -5868,7 +5868,7 @@ r3_refusal() {
 # r3_own TOOL: 0 when TOOL declares pipeline_r3_own, 1 when it refuses it in its declarations, 2 otherwise.
 r3_own() {
   local tool="$1"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" -o "$WORK_NATIVE/pipeline_r3_own.r3$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" -o "$WORK_NATIVE/pipeline_r3_own.r3$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/pipeline_r3_own.r3.log" 2>&1
   grep -q '^\[phase\] declarations: pass$' "$WORK/pipeline_r3_own.r3.log" && return 0
   if grep -q '^declarations: fail: ' "$WORK/pipeline_r3_own.r3.log"; then
@@ -5884,7 +5884,7 @@ r3_mutation() {
 r3_baseline=1
 for fixture in $R3_REFUSALS; do
   hs=0
-  (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.r3.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") > "$WORK/$fixture.r3.hosted.log" 2>&1 || hs=$?
+  (cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.r3.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") > "$WORK/$fixture.r3.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/$fixture.r3.hosted.log" | head -1 > "$WORK/$fixture.r3.hosted"
   if [ "$hs" -ne 1 ] || ! grep -q '(SPEC.md R-3)$' "$WORK/$fixture.r3.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture by R-3"
@@ -5901,7 +5901,7 @@ for fixture in $R3_REFUSALS; do
     status=1; r3_baseline=0
   fi
 done
-if "$IYI" build -o "$WORK_NATIVE/pipeline_r3_own.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" > "$WORK/pipeline_r3_own.hosted.log" 2>&1 &&
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_r3_own.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" > "$WORK/pipeline_r3_own.hosted.log" 2>&1 &&
    r3_own "$WORK/tool$EXE"; then
   echo "  pipeline_r3_own declared by hosted and native: a file replaces its own definitions, and private ones replace none"
 else
@@ -5913,11 +5913,11 @@ fi
 # A private top-level def is its file's: pipeline_private_other calls the one its required file wrote, which hosted
 # refuses as undefined, and the port refuses in its bodies with hosted's sentence and writes nothing.
 private_hs=0
-(cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/pipeline_private_other.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi") \
+(cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_private_other.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi") \
   > "$WORK/pipeline_private_other.hosted.log" 2>&1 || private_hs=$?
 grep '^Error: ' "$WORK/pipeline_private_other.hosted.log" | head -1 > "$WORK/pipeline_private_other.hosted"
 rm -f "$WORK/pipeline_private_other.pv$EXE"
-(cd "$REPO" && "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi" -o "$WORK_NATIVE/pipeline_private_other.pv$EXE" \
+(cd "$REPO" && gate_run "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi" -o "$WORK_NATIVE/pipeline_private_other.pv$EXE" \
   --pipeline typed --prelude --probe-phase) > "$WORK/pipeline_private_other.pv.log" 2>&1
 sed -n 's/^iyi-compile-native: bodies: /Error: /p' "$WORK/pipeline_private_other.pv.log" | head -1 > "$WORK/pipeline_private_other.native"
 if [ "$private_hs" -eq 1 ] && grep -qx "Error: undefined local variable or method 'hidden' for top-level" "$WORK/pipeline_private_other.hosted" &&
@@ -5947,7 +5947,7 @@ pointer_mutation() {
   private_pointer "$WORK/pointer_tool$EXE"
 }
 pointer_baseline=0
-if "$IYI" build -o "$WORK_NATIVE/pipeline_private_proc_pointer.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_private_proc_pointer.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" \
      > "$WORK/pipeline_private_proc_pointer.hosted.log" 2>&1 && private_pointer "$WORK/tool$EXE"; then
   pointer_baseline=1
   echo "  pipeline_private_proc_pointer built by hosted and typed by native"
@@ -6002,7 +6002,7 @@ private_expand_ok=""
 for fixture in $PRIVATE_EXPANDS; do
   mkdir -p "$WORK/$fixture.expand_h"
   hosted_ok=0
-  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/$fixture.expand_h/hosted$EXE" \
+  if gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/$fixture.expand_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.expand.hosted.log" 2>&1 &&
      private_expand_names "$WORK/$fixture.expand_h/hosted.ll" > "$WORK/$fixture.expand.hosted.names"; then
     private_expand_expected "$fixture" > "$WORK/$fixture.expand.expected"
@@ -6074,7 +6074,7 @@ LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_la
 late_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.late$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.late$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.late$EXE" --pipeline typed --prelude --probe-phase \
     > "$WORK/$fixture.late.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.late$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -6094,7 +6094,7 @@ late_mutation() {
 late_baseline=1
 for fixture in $LATE_MACROS; do
   hs=0
-  "$IYI" build -o "$WORK_NATIVE/$fixture.late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.late.hosted.log" 2>&1 || hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.late.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/$fixture.late.hosted.log" | head -1 > "$WORK/$fixture.late.hosted"
   if [ "$hs" -ne 1 ] || ! grep -qx "Error: macro 'pm' must be defined before this point but is defined later" "$WORK/$fixture.late.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture as a macro defined later"
@@ -6223,7 +6223,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     build_tool "$TOOL_SRC" "$WORK/union_merge_tool" || return 2
     local rc=0
     rm -f "$WORK/union_merge$EXE"
-    "$WORK/union_merge_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_module_late_instance.iyi" -o "$WORK_NATIVE/union_merge$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    gate_run "$WORK/union_merge_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_module_late_instance.iyi" -o "$WORK_NATIVE/union_merge$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
       --pipeline typed --probe-phase --keep-going > "$WORK/union_merge.log" 2>&1 || rc=$?
     if [ "$rc" -eq 1 ] && grep -Fq "undefined method 'nm' for Base" "$WORK/union_merge.log"; then
       echo "decisive: the merged receiver refuses nm in keep-going mode"
@@ -6374,7 +6374,7 @@ fi
 # other, AliasType#restrict). Built and run as hosted's below, each decisive mutant refused or different.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for fixture in pipeline_recursive_alias pipeline_alias_recursive_overload; do
-    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+    if closure_run_check gate_run "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-100)"
     else
       echo "  FAIL: $fixture does not run as hosted's"
@@ -6427,7 +6427,7 @@ for pair in "reference_storage_value_refused:Can't instantiate ReferenceStorage(
             "primitive_parent_refused:BUG: Expected reference_storage_type to inherit from Value"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     cat "$WORK/$bad.hosted"
@@ -6519,7 +6519,7 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_runaway_mixed_refused:type too nested"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     cat "$WORK/$bad.hosted"
@@ -6615,7 +6615,7 @@ for pair in "tuple_size_301_refused:tuple size cannot be greater than 300 (size 
             "named_tuple_size_dsplat_refused:named tuple size cannot be greater than 300 (size is 301)"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     cat "$WORK/$bad.hosted"
@@ -6665,7 +6665,7 @@ for pair in "user:$EFFECT_ONLY" \
             "file_write_op:unknown file_write operation :truncate (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)"; do
   bad="pipeline_effect_${pair%%:*}_refused"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     cat "$WORK/$bad.hosted"
@@ -6726,8 +6726,8 @@ effect_rule_case() {
     rule1_prelude|rule2_std) ip="$(native_path "$EFFECT_DIR/tc")" ;;
     rule2_relative) ip="$(native_path "$EFFECT_DIR/tc")"; cwd="$EFFECT_DIR/tc/std/r2"; entry="entry.iyi" ;;
   esac
-  (cd "$cwd" && IYI_PATH="$ip" "$IYI" build -o "$WORK_NATIVE/effect.$name.hosted$EXE" "$entry") > "$WORK/effect.$name.hosted.log" 2>&1 || hrc=$?
-  (cd "$cwd" && IYI_PATH="$ip" "$tool" "$entry" -o "$WORK_NATIVE/effect.$name.port$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$cwd" && IYI_PATH="$ip" gate_run "$IYI" build -o "$WORK_NATIVE/effect.$name.hosted$EXE" "$entry") > "$WORK/effect.$name.hosted.log" 2>&1 || hrc=$?
+  (cd "$cwd" && IYI_PATH="$ip" gate_run "$tool" "$entry" -o "$WORK_NATIVE/effect.$name.port$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/effect.$name.port.log" 2>&1 || prc=$?
   if [ "$expect" = builds ]; then
     [ "$hrc" -eq 0 ] && [ "$prc" -eq 0 ] && return 0
@@ -6814,7 +6814,7 @@ prove_mutation "the file of a def is read as written, not as expanded" "$EFFECT_
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_block_generic_input_broken.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_block_generic_input_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_block_generic_input_broken.iyi" > "$WORK/block_generic_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$BLOCK_GENERIC_REFUSED" "$WORK/block_generic_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_block_generic_input_broken with: $BLOCK_GENERIC_REFUSED"
@@ -7402,7 +7402,7 @@ fi
 require_body_refusal() {
   local tool="$1" fixture="$2" pattern="$3" rc=0
   rm -f "$WORK/$fixture.req$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.req$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.req$EXE" --pipeline typed --prelude --probe-phase \
     > "$WORK/$fixture.req.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.req$EXE" ]; then
     echo "decisive: $fixture is not refused: the tool writes its executable"
@@ -7424,7 +7424,7 @@ for spec in "pipeline_require_again_impl|can't require inside type declarations|
   "pipeline_require_in_def|can't require inside def|$REQ_DEF_PATTERN"; do
   fixture="${spec%%|*}"; rest="${spec#*|}"; hosted_sentence="${rest%%|*}"; pattern="${rest#*|}"
   hs=0
-  "$IYI" build -o "$WORK_NATIVE/$fixture.req.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.req.hosted.log" 2>&1 || hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.req.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.req.hosted.log" 2>&1 || hs=$?
   if [ "$hs" -ne 1 ] || ! grep -qx "Error: $hosted_sentence" "$WORK/$fixture.req.hosted.log"; then
     echo "  FAIL: hosted does not refuse $fixture: $hosted_sentence"
     head -8 "$WORK/$fixture.req.hosted.log"
@@ -7486,7 +7486,7 @@ refusal_position() {
 macro_local_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.ml$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.ml$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.ml$EXE" --pipeline typed --prelude --probe-phase \
     > "$WORK/$fixture.ml.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.ml$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -7510,7 +7510,7 @@ macro_local_run() {
   local tool="$1" fixture="$2" rc=0 target=""
   [ "$CAN_RUN_OWN" -eq 1 ] && target="$OWN_TARGET"
   rm -f "$WORK/$fixture.mlr$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.mlr$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.mlr$EXE" --pipeline typed --prelude --probe-phase \
     ${target:+--target "$target"} > "$WORK/$fixture.mlr.log" 2>&1 || rc=$?
   if [ ! -e "$WORK/$fixture.mlr$EXE" ]; then
     if [ "$rc" -eq 1 ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.mlr.log"; then
@@ -7536,7 +7536,7 @@ macro_local_run_mutation() {
 macro_local_baseline=1
 for fixture in $MACRO_LOCAL_REFUSED; do
   hs=0
-  "$IYI" build -o "$WORK_NATIVE/$fixture.ml.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.ml.hosted.log" 2>&1 || hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.ml.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.ml.hosted.log" 2>&1 || hs=$?
   { refusal_position "$WORK/$fixture.ml.hosted.log" "In "; grep '^Error: ' "$WORK/$fixture.ml.hosted.log" | head -1; } > "$WORK/$fixture.ml.hosted"
   if [ "$hs" -ne 1 ] || ! grep -q "^Error: \(undefined \(local variable or \)\{0,1\}method '[a-z]*' for \|read before assignment to local variable '[a-z]*'$\)" "$WORK/$fixture.ml.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture as an undefined method"
@@ -7553,7 +7553,7 @@ for fixture in $MACRO_LOCAL_REFUSED; do
   fi
 done
 for fixture in $MACRO_LOCAL_RUNS; do
-  if ! "$IYI" build -o "$WORK_NATIVE/$fixture.mlh$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.mlh.log" 2>&1 ||
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.mlh$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.mlh.log" 2>&1 ||
      ! run_fixture "$WORK/$fixture.mlh$EXE" "$fixture.mlh" || [ "$RUN_KIND $RUN_STATUS" != "exit 0" ]; then
     echo "  FAIL: hosted does not build and run $fixture"
     head -8 "$WORK/$fixture.mlh.log"
@@ -7705,7 +7705,7 @@ USER_MAIN_REFUSALS="pipeline_user_main_signature pipeline_user_main_argv pipelin
 user_main_run() {
   local tool="$1" fixture="$2" want="$3" rc=0
   rm -f "$WORK/$fixture.um$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --prelude --probe-phase > "$WORK/$fixture.um.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.um$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.um.log"; then
@@ -7727,7 +7727,7 @@ user_main_run() {
 user_main_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.um$EXE"
-  (cd "$REPO" && "$tool" "bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$REPO" && gate_run "$tool" "bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/$fixture.um.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.um$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -7751,7 +7751,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $USER_MAIN_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.um.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.um.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.um.hosted$EXE" "$fixture.um.hosted" one two || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ] ||
        [ -s "$WORK/$fixture.um.hosted.out" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want printing nothing ($RUN_KIND $RUN_STATUS)"
@@ -7773,7 +7773,7 @@ fi
 um_refusals=1
 for fixture in $USER_MAIN_REFUSALS; do
   hs=0
-  (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "bench/fixtures/$fixture.iyi") > "$WORK/$fixture.um.hosted.log" 2>&1 || hs=$?
+  (cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "bench/fixtures/$fixture.iyi") > "$WORK/$fixture.um.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/$fixture.um.hosted.log" | head -1 > "$WORK/$fixture.um.hosted"
   if [ "$hs" -ne 1 ] || ! grep -q '^Error: fun redefinition with different signature (was `' "$WORK/$fixture.um.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture as a fun redefined with another signature"
@@ -7857,7 +7857,7 @@ macro_refusal_check() {
 macro_hosted_ok=1
 while IFS='|' read -r fixture hosted words; do
   [ -n "$hosted" ] || continue
-  "$IYI" build --prelude=empty -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build --prelude=empty -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
   if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || ! grep -Fq -- "$hosted" "$WORK/$fixture.hosted"; then
     echo "  FAIL: hosted did not refuse $fixture with: $hosted"
     head -8 "$WORK/$fixture.hosted"
@@ -7893,7 +7893,7 @@ GENERIC_PARENT_REFUSALS="gparent_undefined gparent_undefined_proc"
 generic_parent_run() {
   local tool="$1" fixture="$2" want="$3" rc=0 said
   rm -f "$WORK/$fixture.gp$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gp$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gp$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --probe-phase > "$WORK/$fixture.gp.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     said=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gp.log")
@@ -7918,10 +7918,10 @@ generic_parent_mutation() {
 # builds it or words the refusal otherwise; 2 when hosted builds it.
 generic_parent_refused() {
   local tool="$1" fixture="$2" expected actual
-  expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gpr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+  expected=$(gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gpr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
   [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $fixture"; return 2; }
   rm -f "$WORK/$fixture.gpr$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gpr$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gpr$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --probe-phase > "$WORK/$fixture.gpr.log" 2>&1
   actual=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gpr.log" | sed -E 's/^Error: //; s/^iyi-compile-native: [a-z_]+: //')
   if [ -e "$WORK/$fixture.gpr$EXE" ] || [ "$actual" != "$expected" ]; then
@@ -7940,7 +7940,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $GENERIC_PARENT_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
       cat "$WORK/$fixture.gp.hosted.log"
@@ -8039,7 +8039,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $GENERIC_MERGE_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
       cat "$WORK/$fixture.gp.hosted.log"
@@ -8115,7 +8115,7 @@ pipeline_check() {
   build_tool "$TOOL_SRC" "$WORK/mut_tool" || return 2
   local sa=0 sb=0 run_status=0 refusal expected
   rm -f "$WORK/mut_a$EXE" "$WORK/mut_b$EXE"
-  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/mut_a$EXE" --pipeline typed --probe-phase >"$WORK/mut_a.log" 2>"$WORK/mut_a.err" || sa=$?
+  gate_run "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/mut_a$EXE" --pipeline typed --probe-phase >"$WORK/mut_a.log" 2>"$WORK/mut_a.err" || sa=$?
   if [ "$sa" -ne 0 ]; then
     echo "  INVALID: compiler failed to build lower_exit (exit $sa)" >&2
     cat "$WORK/mut_a.log" "$WORK/mut_a.err" >&2
@@ -8142,7 +8142,7 @@ pipeline_check() {
       return 1
     fi
   fi
-  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
+  gate_run "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
   refusal="$(pipeline_first_refusal "$WORK/mut_b.log")"
   if [ "${_PM_ARMED:-0}" = 0 ]; then
     case "$refusal" in 'lower: fail: '*'next outside a while or a block'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a next outside a loop" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
@@ -8314,9 +8314,9 @@ run_table_probe() {
   local tool="$1" input="$2" stem="$3" with_prelude="$4" rc=0
   rm -f "$WORK/$stem$EXE" "$WORK/$stem$EXE.refusals" "$WORK/$stem$EXE.names"
   if [ "$with_prelude" = yes ]; then
-    "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
+    gate_run "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
   else
-    "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
+    gate_run "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
   fi
   if grep -q 'BUG:' "$WORK/$stem.log" "$WORK/$stem.err"; then
     echo "  INVALID: $stem table probe reported a compiler BUG" >&2
@@ -8440,11 +8440,11 @@ fi
 root_comparison_check() {
   local ts=0 hs=0
   build_tool "$TOOL_SRC" "$WORK/root_tool" || return 2
-  if ! "$WORK/root_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/root_test$EXE" --pipeline typed --probe-phase > "$WORK/root_test.log" 2>&1; then
+  if ! gate_run "$WORK/root_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/root_test$EXE" --pipeline typed --probe-phase > "$WORK/root_test.log" 2>&1; then
     echo "  INVALID: native root did not build" >&2; cat "$WORK/root_test.log" >&2; return 2
   fi
   [ "$(probe_phase "$WORK/root_test.log")" = "link" ] || { echo "  INVALID: native root did not reach link" >&2; return 2; }
-  if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/root_hosted$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" > "$WORK/root_hosted.log" 2>&1; then
+  if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/root_hosted$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" > "$WORK/root_hosted.log" 2>&1; then
     echo "  INVALID: hosted root did not build" >&2; cat "$WORK/root_hosted.log" >&2; return 2
   fi
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
@@ -8498,7 +8498,7 @@ headline_check() {
   local line actual rc=0 expected
   build_tool "$TOOL_SRC" "$WORK/headline_tool" || return 2
   rm -f "$WORK/headline_test$EXE"
-  "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
+  gate_run "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
   actual="$(pipeline_first_refusal "$WORK/headline_test.log")"
   case "$actual" in 'lower: fail: '*'next outside a while or a block'*) ;; *) echo "  INVALID: expected refusal of a next outside a loop absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
   expected="iyi-compile-native: lower: ${actual#lower: fail: }"
@@ -8526,11 +8526,11 @@ prove_mutation "the headline reports a pass instead of a refusal" "$REPO/bench/l
 entry_check() {
   build_tool "$TOOL_SRC" "$WORK/entry_tool" || return 2
   rm -f "$WORK/entry_exit.ll" "$WORK/entry_fm.ll"
-  if ! "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/entry_exit.ll" --pipeline typed --emit ir >"$WORK/entry_exit.log" 2>&1; then
+  if ! gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/entry_exit.ll" --pipeline typed --emit ir >"$WORK/entry_exit.log" 2>&1; then
     echo "  INVALID: entry exit IR did not compile" >&2; cat "$WORK/entry_exit.log" >&2; return 2
   fi
   local rc=0
-  "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_fun_main.iyi" -o "$WORK_NATIVE/entry_fm.ll" --pipeline typed --emit ir >"$WORK/entry_fm.log" 2>"$WORK/entry_fm.err" || rc=$?
+  gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_fun_main.iyi" -o "$WORK_NATIVE/entry_fm.ll" --pipeline typed --emit ir >"$WORK/entry_fm.log" 2>"$WORK/entry_fm.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "${_PM_ARMED:-0}" = 1 ] && [ ! -e "$WORK/entry_fm.ll" ] &&
        expected_refusal "$rc" "$WORK/entry_fm.err" src/compiler/ir/module.iyi '^a function or global named main already exists$'; then
@@ -8596,10 +8596,10 @@ fi
 layout_check() {
   build_tool "$TOOL_SRC" "$WORK/layout_tool" || return 2
   rm -f "$WORK/layout_box.ll" "$WORK/layout_str.ll"
-  if ! "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_class_new.iyi" -o "$WORK_NATIVE/layout_box.ll" --pipeline typed --emit ir >"$WORK/layout_box.log" 2>&1; then
+  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_class_new.iyi" -o "$WORK_NATIVE/layout_box.ll" --pipeline typed --emit ir >"$WORK/layout_box.log" 2>&1; then
     echo "  INVALID: class layout IR did not compile" >&2; cat "$WORK/layout_box.log" >&2; return 2
   fi
-  if ! "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_string_fields.iyi" -o "$WORK_NATIVE/layout_str.ll" --pipeline typed --emit ir >"$WORK/layout_str.log" 2>&1; then
+  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_string_fields.iyi" -o "$WORK_NATIVE/layout_str.ll" --pipeline typed --emit ir >"$WORK/layout_str.log" 2>&1; then
     echo "  INVALID: string layout IR did not compile" >&2; cat "$WORK/layout_str.log" >&2; return 2
   fi
   [ -f "$WORK/layout_box.ll" ] && [ -f "$WORK/layout_str.ll" ] || { echo "  INVALID: layout IR was not written" >&2; return 2; }
@@ -8624,7 +8624,7 @@ fi
 loader_if_check() {
   local rc=0
   build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/loader_if_drv" || return 2
-  "$WORK/loader_if_drv$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" > "$WORK/loader_if.out" 2> "$WORK/loader_if.err" || rc=$?
+  gate_run "$WORK/loader_if_drv$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" > "$WORK/loader_if.out" 2> "$WORK/loader_if.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "  INVALID: loader driver exited $rc" >&2
     cat "$WORK/loader_if.out" "$WORK/loader_if.err" >&2
@@ -8704,7 +8704,7 @@ fi
 init_edge_hosted() {
   local seed out
   for seed in 0 1 2 3 4 5 6 7; do
-    if ! IYI_INIT_SEED=$seed "$IYI" build -o "$WORK_NATIVE/init_edge_hosted$EXE" "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge_hosted.log" 2>&1; then
+    if ! IYI_INIT_SEED=$seed gate_run "$IYI" build -o "$WORK_NATIVE/init_edge_hosted$EXE" "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge_hosted.log" 2>&1; then
       cat "$WORK/init_edge_hosted.log"
       return 1
     fi
@@ -8793,7 +8793,7 @@ fi
 cwd_run() {
   local tool="$1" dir="$2" pwd="$3" entry="$4"
   rm -f "$WORK/cwd.hosted$EXE" "$WORK/cwd.native$EXE"
-  if ! (cd "$dir" && PWD="$pwd" IYI_PATH="$entry:$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/cwd.hosted$EXE" loader_cwd_link.iyi) \
+  if ! (cd "$dir" && PWD="$pwd" IYI_PATH="$entry:$REPO_NATIVE/src" gate_run "$IYI" build -o "$WORK_NATIVE/cwd.hosted$EXE" loader_cwd_link.iyi) \
     > "$WORK/cwd.hosted.log" 2>&1 || ! run_fixture "$WORK/cwd.hosted$EXE" cwd.hosted || [ "$RUN_KIND" != exit ]; then
     echo "  INVALID: hosted's loader_cwd_link in $dir (PWD $pwd) did not build and run" >&2
     cat "$WORK/cwd.hosted.log" >&2
@@ -8857,9 +8857,9 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   ln -s "$REPO/bench/fixtures" "$WORK/fxlink"
   ln -s "$REPO" "$WORK/repolink"
   hs=0; hs2=0
-  (cd "$WORK/repolink" && "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_link.hosted.log" 2>&1 || hs=$?
+  (cd "$WORK/repolink" && gate_run "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_link.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/r3_link.hosted.log" | head -1 > "$WORK/r3_link.link.hosted"
-  (cd "$WORK/repolink" && PWD="$WORK/repolink/" "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_slash.hosted.log" 2>&1 || hs2=$?
+  (cd "$WORK/repolink" && PWD="$WORK/repolink/" gate_run "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_slash.hosted.log" 2>&1 || hs2=$?
   grep '^Error: ' "$WORK/r3_slash.hosted.log" | head -1 > "$WORK/r3_link.slash.hosted"
   rc=0; cwd_check "$WORK/tool$EXE" || rc=$?
   rc3=0; r3_link_check "$WORK/tool$EXE" || rc3=$?
@@ -8925,7 +8925,7 @@ late_mutation() {
 }
 echo "  a file required below code, and the module it imports, run where hosted runs them:"
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if ! "$IYI" build -o "$WORK_NATIVE/late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" > "$WORK/late.hosted.log" 2>&1 ||
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" > "$WORK/late.hosted.log" 2>&1 ||
      ! run_fixture "$WORK/late.hosted$EXE" late.hosted || [ "$RUN_KIND" != exit ] ||
      [ "$(tr '\n' ' ' < "$WORK/late.hosted.out")" != "A X 1 L Z " ]; then
     echo "    FAIL: hosted's loader_late_import does not print A X 1 L Z"
@@ -8981,7 +8981,7 @@ pipeline_loader_if_check() {
   local rc=0
   build_tool "$TOOL_SRC" "$WORK/loader_pipeline_tool" || return 2
   rm -f "$WORK/loader_entry$EXE"
-  if ! "$WORK/loader_pipeline_tool$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" -o "$WORK_NATIVE/loader_entry$EXE" --pipeline typed > "$WORK/loader_entry.build" 2>&1; then
+  if ! gate_run "$WORK/loader_pipeline_tool$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" -o "$WORK_NATIVE/loader_entry$EXE" --pipeline typed > "$WORK/loader_entry.build" 2>&1; then
     echo "  INVALID: loader entry did not compile" >&2
     cat "$WORK/loader_entry.build" >&2
     return 2
@@ -9021,7 +9021,7 @@ macro_statement_mutation_check() {
   local stem="$1" sentence="${2:-undefined macro variable 'foo'}" rc=0
   build_tool "$TOOL_SRC" "$WORK/macro_statement_tool" || return 2
   rm -f "$WORK/macro_statement_mut$EXE"
-  "$WORK/macro_statement_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+  gate_run "$WORK/macro_statement_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
     -o "$WORK_NATIVE/macro_statement_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/macro_statement_mut.log" 2>&1 || rc=$?
   if [ -e "$WORK/macro_statement_mut$EXE" ]; then
     echo "decisive: $stem is built"
@@ -9061,7 +9061,7 @@ type_path_mutation_check() {
   local rc=0
   build_tool "$TOOL_SRC" "$WORK/type_path_tool" || return 2
   rm -f "$WORK/type_path_mut$EXE"
-  "$WORK/type_path_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_type_path.iyi" \
+  gate_run "$WORK/type_path_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_type_path.iyi" \
     -o "$WORK_NATIVE/type_path_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/type_path_mut.log" 2>&1 || rc=$?
   [ -e "$WORK/type_path_mut$EXE" ] && return 0
   if [ "$rc" -eq 1 ] && grep -Eq "panic: |^iyi-compile-native: " "$WORK/type_path_mut.log"; then
@@ -9100,7 +9100,7 @@ lone_site_mutation_check() {
   for stem in pipeline_macro_lone_if_broken pipeline_macro_lone_for_broken; do
     rc=0
     rm -f "$WORK/lone_site_mut$EXE"
-    "$WORK/lone_site_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+    gate_run "$WORK/lone_site_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
       -o "$WORK_NATIVE/lone_site_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/lone_site_mut.log" 2>&1 || rc=$?
     if [ -e "$WORK/lone_site_mut$EXE" ]; then
       echo "decisive: $stem is built"
@@ -9184,7 +9184,7 @@ loop_port_refuses() {
 }
 for bad in pipeline_loop_refusal_until_broken pipeline_loop_refusal_block_broken \
            pipeline_loop_refusal_nested_broken pipeline_loop_refusal_inner_broken; do
-  "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
   if [ "$hs" -eq 1 ] && grep -Fq -- "$LOOP_REFUSAL" "$WORK/$bad.hosted" &&
      loop_port_refuses "$WORK/tool$EXE" "$bad" > "$WORK/$bad.port" 2>&1; then
     echo "  $bad refused by hosted and native: $LOOP_REFUSAL"
@@ -9456,7 +9456,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
 fi
 bare_generic="generic type arguments must be specified when inheriting Box(T)"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_bare_generic_superclass_broken.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_bare_generic_superclass_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_bare_generic_superclass_broken.iyi" > "$WORK/pipeline_bare_generic_superclass_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$bare_generic" "$WORK/pipeline_bare_generic_superclass_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_bare_generic_superclass_broken with '$bare_generic'"
@@ -9473,7 +9473,7 @@ prove_mutation "a generic class with no type arguments is a superclass" "$REPO/s
   after_typing_mutation_check pipeline_bare_generic_superclass_broken "$bare_generic" || status=1
 bare_module="generic type arguments must be specified when including Tagged(T)"
 for bare_fixture in pipeline_bare_generic_include_broken pipeline_bare_generic_extend_broken; do
-  if "$IYI" build -o "$WORK_NATIVE/$bare_fixture.hosted$EXE" \
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bare_fixture.hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/$bare_fixture.iyi" > "$WORK/$bare_fixture.hosted" 2>&1 ||
      ! grep -Fq -- "$bare_module" "$WORK/$bare_fixture.hosted"; then
     echo "  FAIL: hosted did not refuse $bare_fixture with '$bare_module'"
@@ -9505,7 +9505,7 @@ echo "== 4o. R-3: a declaration under a prefix naming a type declared elsewhere"
 mkdir -p "$WORK/pipeline_reopen_unit"
 while IFS='|' read -r reopen_bad reopen_text; do
   [ -n "$reopen_bad" ] || continue
-  if "$IYI" build -o "$WORK_NATIVE/$reopen_bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$reopen_bad.iyi" > "$WORK/$reopen_bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$reopen_bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$reopen_bad.iyi" > "$WORK/$reopen_bad.hosted" 2>&1 ||
      ! grep -Fq -- "$reopen_text" "$WORK/$reopen_bad.hosted"; then
     echo "  FAIL: hosted did not refuse $reopen_bad with '$reopen_text'"
     head -8 "$WORK/$reopen_bad.hosted"
@@ -9620,7 +9620,7 @@ echo "== 4p. A call's argument unions are covered by a search over sets of arms,
 # unrestricted one and a module's includers, are covered (hosted Cover) and run as hosted's; pipeline_cover_union_args_broken
 # has a combination of an Int32 and a String no overload takes, which hosted refuses.
 cover_refusal="expected argument #1 to 'pick' to be Int32, not (Int32 | String)"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_cover_union_args_broken.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_cover_union_args_broken.iyi" > "$WORK/pipeline_cover_union_args_broken.hosted" 2>&1 ||
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_cover_union_args_broken.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_cover_union_args_broken.iyi" > "$WORK/pipeline_cover_union_args_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$cover_refusal" "$WORK/pipeline_cover_union_args_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_cover_union_args_broken with '$cover_refusal'"
   head -8 "$WORK/pipeline_cover_union_args_broken.hosted"

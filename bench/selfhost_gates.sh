@@ -56,6 +56,7 @@ WEIGHTS="$REPO/bench/selfhost_gates.weights"
 MEMORY="$REPO/bench/selfhost_gates.memory"
 DEFAULT_SHARDS=12
 DEFAULT_WEIGHT=300
+RUNNER_STARTED=$SECONDS
 
 mode=all
 shard=0
@@ -255,6 +256,7 @@ LOGDIR="${SELFHOST_GATE_LOGS:-$(mktemp -d)}"
 mkdir -p "$LOGDIR"
 cd "$REPO"
 . "$REPO/bench/lib/host.sh" || exit 1
+. "$REPO/bench/lib/limits.sh" || exit 1
 require_test_host || exit 1
 head="$(git rev-parse HEAD)" || exit 1
 identity="$LOGDIR/run-${head}-${HOST_ID}-${GITHUB_RUN_ATTEMPT:-local}.txt"
@@ -354,11 +356,39 @@ open(sys.argv[1], "a").write("%s %d\n" % (sys.argv[2], peak))
 sys.exit(rc)' "$STATE/peaks" "$name" "$@"
 }
 
+# gate_limit <name>: the seconds a gate may take. SELFHOST_GATE_LIMIT says it when it is set (see below). Otherwise twice
+# the gate's weight (bench/selfhost_gates.weights: the largest share of any host's limit, in Linux seconds, so a gate takes
+# less than its weight on every host), at least 3600, and no more than what is left of the job when SELFHOST_JOB_SECONDS
+# (the seconds the job has when this runner starts) is set, less five minutes to kill the gate and print its log: a job that
+# ends at its own limit loses every log, so a gate must end, by its own limit or this one, before the job does.
+gate_limit() {
+  local weight limit left
+  # A number is every gate's limit; `name=seconds,name=seconds` is those gates', the others keeping their own.
+  case "${SELFHOST_GATE_LIMIT:-}" in
+    "") ;;
+    *=*)
+      limit="$(printf '%s' "$SELFHOST_GATE_LIMIT" | tr ',' '\n' | awk -F= -v n="$1" '$1 == n && $2 ~ /^[0-9]+$/ { print $2; exit }')"
+      if [ -n "$limit" ]; then printf '%s\n' "$limit"; return; fi ;;
+    *)
+      printf '%s\n' "$SELFHOST_GATE_LIMIT"
+      return ;;
+  esac
+  weight="$(awk -v n="$1" '$1 == n && $2 ~ /^[0-9]+$/ { print $2; exit }' "$WEIGHTS")"
+  limit=$((2 * ${weight:-$DEFAULT_WEIGHT}))
+  [ "$limit" -ge 3600 ] || limit=3600
+  if [ -n "${SELFHOST_JOB_SECONDS:-}" ]; then
+    left=$((SELFHOST_JOB_SECONDS - (SECONDS - RUNNER_STARTED) - 300))
+    [ "$left" -ge 600 ] || left=600
+    [ "$limit" -le "$left" ] || limit=$left
+  fi
+  printf '%s\n' "$limit"
+}
+
 # run_gate <checkout> <gate>: one gate in the checkout it is given. Its verdict
 # line and its log are printed when it ends, and "<gate> <exit status>" is
 # recorded. With lanes, mkdir is the lock that keeps one gate's lines together.
 run_gate() {
-  local tree="$1" name="$2" script gate log rc started elapsed limited
+  local tree="$1" name="$2" script gate log rc started elapsed limited limit
   # The script, named apart from `bench/` for scripts/ci_plan.py, as the known
   # list's check above. Its path in the checkout is kept in `gate`, the
   # variable the two globs at the top bind: bench/gates_reachable.py takes a
@@ -368,8 +398,17 @@ run_gate() {
   gate="$tree/bench/$script"
   log="$LOGDIR/$name.log"
   started=$SECONDS
-  measured bash "$gate" > "$log" 2>&1
-  rc=$?
+  # The gate runs under a limit (gate_limit, above): past it the gate's whole process tree is killed, the processes it was
+  # running are listed, and the gate fails with status 124 and the log it wrote. Its output is in its log, which is printed
+  # when it ends, so a gate silent for GATE_HEARTBEAT seconds (default 300) says where it is, here, as it runs
+  # (bench/lib/limits.sh).
+  limit="$(gate_limit "$name")"
+  measured bash "$gate" > "$log" 2>&1 < /dev/null &
+  rc=0
+  _gl_wait "$!" "$limit" "$name" "gate" "$log" || rc=$?
+  if [ "$_GL_TIMED_OUT" -eq 1 ]; then
+    printf 'FAIL: gate %s did not end within %s s: killed, with its process tree\n' "$name" "$limit" >> "$log"
+  fi
   elapsed=$((SECONDS - started))
   limited="$(grep -c '^host-limited:' "$log" || true)"
   if [ "$LANES" -gt 1 ]; then

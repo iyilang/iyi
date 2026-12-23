@@ -2263,6 +2263,19 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '          if before != now' '          if before != now && false' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
+  # Two more broken copies of #415 (T20Batch): a captured block that is never typed again when what it captured widened, and one
+  # typed again that keeps the function literal of its first typing. Both print `Array(Nil)` where hosted prints
+  # `Array(String | Nil)` on the same fixture.
+  prove_mutation "a captured block is never refreshed when a variable it captured widened" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    return if @settle_depth == 0\n    if b = block' \
+    $'    return\n    if b = block' -- \
+    closure_run_mutation_check pipeline_closure_capture_indirect || status=1
+  prove_mutation "a captured block typed again keeps its first function literal" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'          made.generation = made.generation + 1\n          b.fun_literal = nil' \
+    $'          made.generation = made.generation + 1' -- \
+    closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
   # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
   # parameter `x` is read as Nil alone.
@@ -9167,9 +9180,9 @@ if single_check; then
   echo "    unmutated: pass"
   prove_mutation "a single-file root keeps its . and .." "$LOADER_SRC" \
     '    cleaned_root = Loader.collapse(Loader.clean_path(root_file))
-    source = File.read(cleaned_root)' \
+    BuildInputs.observe(cleaned_root)' \
     '    cleaned_root = Loader.clean_path(root_file)
-    source = File.read(cleaned_root)' -- single_check || status=1
+    BuildInputs.observe(cleaned_root)' -- single_check || status=1
 else
   echo "    unmutated: FAIL (the single-file root cannot prove anything)"
   status=1

@@ -760,7 +760,7 @@ CGDRV="$WORK/native_cg$EXE"
 optimized_runs_check() {
   "$PY" - "$(native_path "$1")" "$(native_path "$CGDRV")" "$(native_path "$WORK/e2e")" \
     "$(native_path "$REPO/bench/fixtures/native_cg")" "$(native_path "$REPO/bench/native_amd64_gen.py")" <<'PY'
-import glob, os, subprocess, sys
+import glob, os, re, subprocess, sys
 opt, cg, work, fixtures, generator = sys.argv[1:]
 TRIPLE = 'target triple = "x86_64-unknown-linux-gnu"\n'
 LAYOUT = 'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
@@ -808,7 +808,7 @@ try:
         target = os.path.join(work, name + '.ir')
         with open(target, 'w', encoding='utf-8', newline='\n') as f:
             f.writelines(lines)
-        programs.append((name, target, False))
+        programs.append((name, target, name == 'escape_reentry'))
     for seed in SEEDS:
         target = os.path.join(work, 'g%d.ir' % seed)
         if call([sys.executable, generator, str(seed), target, os.path.join(work, 'g%d.expected' % seed)]).returncode != 0:
@@ -824,6 +824,8 @@ try:
                 raise Unavailable('the backend does not compile generated program %s' % name)
             refused += 1
             continue
+        if name == 'escape_reentry' and reference != (b'10\n', 0):
+            differing.append('escape_reentry: expected 10 and exit 0')
         printed = call([opt, 'print', ir])
         for tier in ('default', 'release'):
             runs += 1
@@ -833,6 +835,10 @@ try:
                 continue
             if optimized.stdout != printed.stdout:
                 changed += 1
+            if name == 'escape_reentry' and tier == 'release':
+                callback = re.search(rb'define internal i64 @callback\([^{}]*\{(.*?)\n\}', optimized.stdout, re.S)
+                if not callback or b'alloca ' not in callback.group(1):
+                    differing.append('release escape_reentry: callback allocation was not promoted')
             with open(stem + '.' + tier + '.ir', 'wb') as f:
                 f.write(optimized.stdout)
             got = observed(stem + '.' + tier + '.ir', stem + '.' + tier)
@@ -1038,7 +1044,7 @@ def generate_callbacks(n, path):
         f.write('define internal void @consume(i64 %v) {\nentry:\n  ret void\n}\n')
         for i in range(n):
             f.write('define internal i64 @cb%d(ptr %%next, i64 %%d) [noinline] {\nentry:\n' % i)
-            f.write('  %p = call ptr (i64, i64, i64) @__iyi_new(i64 8, i64 1, i64 2)\n')
+            f.write('  %p = call ptr (i64, i64, i64) @__iyi_new(i64 160, i64 1, i64 2)\n')
             f.write('  %r = call i64 (ptr, i64) %next(ptr %next, i64 %d)\n')
             f.write('  %v = load i64, ptr %p, align 8\n  %sum = add i64 %v, %r\n  ret i64 %sum\n}\n')
             f.write('define internal i64 @leaf%d(i64 %%d) [noinline] {\nentry:\n' % i)
@@ -1830,18 +1836,18 @@ prove_mutation 'S9E11: typed pointer slots remain aligned' src/compiler/ir/opt/e
   -- mutation_check S9E11 escape unaligned_pointer_hint || fail 'S9E11 was not caught'
 mutation_result S9E11
 prove_mutation 'S9E12: indirect calls may recurse' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if indirect' \
-  '      nil if indirect' \
+  '      edges[k] << hub if callbacks && indirect' \
+  '      nil if callbacks && indirect' \
   -- mutation_check S9E12 escape indirect_recursion || fail 'S9E12 was not caught'
 mutation_result S9E12
 prove_mutation 'S9E13: declarations may call back' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if fn.declaration? # mutation S9-declaration: a declaration may call back' \
-  '      nil if fn.declaration? # mutation S9-declaration: a declaration may call back' \
+  '      edges[k] << hub if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back' \
+  '      nil if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back' \
   -- mutation_check S9E13 escape declaration_callback || fail 'S9E13 was not caught'
 mutation_result S9E13
 prove_mutation 'S9E-scale-indirect: indirect callers must not expand the callback product' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if indirect' \
-  '      if indirect
+  '      edges[k] << hub if callbacks && indirect' \
+  '      if callbacks && indirect
         t = 0
         while t < mod.functions.size
           candidate = mod.functions[t]
@@ -1855,8 +1861,8 @@ prove_mutation 'S9E-scale-indirect: indirect callers must not expand the callbac
 mutation_result S9E-scale-indirect
 test ! -f "$WORK/S9E-scale-indirect.ratio" || cat "$WORK/S9E-scale-indirect.ratio"
 prove_mutation 'S9E-scale-declaration: declarations must not expand the callback product' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if fn.declaration? # mutation S9-declaration: a declaration may call back' \
-  '      if fn.declaration?
+  '      edges[k] << hub if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back' \
+  '      if callbacks && fn.declaration?
         t = 0
         while t < mod.functions.size
           candidate = mod.functions[t]
@@ -1870,10 +1876,35 @@ prove_mutation 'S9E-scale-declaration: declarations must not expand the callback
 mutation_result S9E-scale-declaration
 test ! -f "$WORK/S9E-scale-declaration.ratio" || cat "$WORK/S9E-scale-declaration.ratio"
 prove_mutation 'S9E14: every function is a callback target' src/compiler/ir/opt/escape.iyi \
-  '      edges[hub] << k if addresses.has_key?(fn) ||' \
-  '      edges[hub] << k if true ||' \
+  '      edges[hub] << k if callbacks && (addresses.has_key?(fn) ||' \
+  '      edges[hub] << k if callbacks && (true ||' \
   -- mutation_check S9E14 escape indirect_nonrecursive || fail 'S9E14 was not caught'
 mutation_result S9E14
+prove_mutation 'S9E-callback-small: allow a bounded callback-cycle frame' src/compiler/ir/opt/escape.iyi \
+  '    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  '    next if callback_cycles.recursive?(fn) # mutation S9-callback-budget: cap callback cycles' \
+  -- mutation_check S9E-callback-small escape callback_budget || fail 'S9E-callback-small was not caught'
+mutation_result S9E-callback-small
+prove_mutation 'S9E-callback-cap: reject an oversized callback-cycle frame' src/compiler/ir/opt/escape.iyi \
+  '    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  '    nil # mutation S9-callback-budget: cap callback cycles' \
+  -- mutation_check S9E-callback-cap escape declaration_callback || fail 'S9E-callback-cap was not caught'
+mutation_result S9E-callback-cap
+prove_mutation 'S9E-callback-sum: bound all slots together' src/compiler/ir/opt/escape.iyi \
+  '    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  '    next if callback_cycles.recursive?(fn) && bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  -- mutation_check S9E-callback-sum escape callback_rounds || fail 'S9E-callback-sum was not caught'
+mutation_result S9E-callback-sum
+prove_mutation 'S9E-callback-nonentry: count non-entry stack slots' src/compiler/ir/opt/escape.iyi \
+  '  fn.blocks.each do |block| # mutation S9-callback-nonentry: count every block' \
+  '  [fn.blocks[0]].each do |block| # mutation S9-callback-nonentry: count every block' \
+  -- mutation_check S9E-callback-nonentry escape callback_nonentry || fail 'S9E-callback-nonentry was not caught'
+mutation_result S9E-callback-nonentry
+prove_mutation 'S9E-callback-capture: reject a captured callback-cycle object' src/compiler/ir/opt/escape.iyi \
+  '            safe = barrier_use?(inst, index) && bounded_barrier?(inst, candidate, offsets) && argument_attributes_safe?(inst, index, candidate, offsets) # mutation S9-call: change to true' \
+  '            safe = true # mutation S9-call: change to true' \
+  -- mutation_check S9E-callback-capture escape callback_budget || fail 'S9E-callback-capture was not caught'
+mutation_result S9E-callback-capture
 prove_mutation 'S9E15: persist frame-cap rejection' src/compiler/ir/opt/escape.iyi \
   '      mark_capped(insertions, replacements, candidate.call) # mutation S9-cap-mark: preserve a cap rejection' \
   '      nil # mutation S9-cap-mark: preserve a cap rejection' \
@@ -2069,8 +2100,8 @@ prove_mutation 'S9R2: the selective escape group repeats to a fixed point' src/c
   -- mutation_check S9R2 release nested_objects || fail 'S9R2 was not caught'
 mutation_result S9R2
 prove_mutation 'S9R3a: externally visible definitions are callback targets' src/compiler/ir/opt/escape.iyi \
-  ' || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private) # mutation S9-hub' \
-  ' || false # mutation S9-hub' \
+  ' || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private)) # mutation S9-hub' \
+  ' || false) # mutation S9-hub' \
   -- mutation_check S9R3a escape external_callback || fail 'S9R3a was not caught'
 mutation_result S9R3a
 prove_mutation 'S9R3b: assembly-named functions are address taken' src/compiler/ir/opt/escape.iyi \

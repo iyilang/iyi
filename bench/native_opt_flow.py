@@ -56,7 +56,7 @@ def generate(rng, name):
     if rng.random() < .7:
         asked = asked[:2] if rng.random() < .5 else [asked[0]] * 3 + asked[2:3]
     ranged = rng.choice("xyz") if rng.random() < .4 else None
-    made, text = {}, []
+    made, text, joined = {}, [], {}
     for k in order:
         phis = [fresh() for _ in range(rng.choice([0, 1, 1, 2]))] if len(preds[k]) > 1 else []
         own, body = list(phis), []
@@ -77,7 +77,9 @@ def generate(rng, name):
             body.append(f"  br label %b{succs[k][0]}")
         else:
             cond = rng.choice(asked)
-            if rng.random() < (.9 if ranged else .2):
+            if len(preds[k]) > 1 and rng.random() < .3:
+                cond = joined[k] = fresh()
+            if k not in joined and rng.random() < (.9 if ranged else .2):
                 cond = fresh()
                 body.append(f"  {cond} = icmp {rng.choice(ORDERS)} {kind} %{ranged or rng.choice('xyz')}, {rng.randint(-6, 20)}")
             body.append(f"  br i1 {cond}, label %b{succs[k][0]}, label %b{succs[k][1]}")
@@ -88,6 +90,10 @@ def generate(rng, name):
         for v in phis:
             values = [rng.choice([w for d in above[p] for w in made[d]] + ["%x", "%y", "%z", str(rng.randint(-3, 9))]) for p in preds[k]]
             lines.append(f"  {v} = phi {kind} " + ", ".join(f"[ {w}, label %b{p} ]" for w, p in zip(values, preds[k])))
+        if k in joined:
+            # What `a && b` leaves: a truth value known on some of the ways in.
+            values = [rng.choice(["true", "false", "false", "%c", "%d"]) for _ in preds[k]]
+            lines.append(f"  {joined[k]} = phi i1 " + ", ".join(f"[ {w}, label %b{p} ]" for w, p in zip(values, preds[k])))
         lines += (first if k == 0 else []) + body
     return f"define external {kind} @{name}({kind} %x, {kind} %y, {kind} %z, i1 %c, i1 %d, ptr %p) {{\n" + "\n".join(lines) + "\n}\n"
 

@@ -1363,14 +1363,15 @@
   built once per lowering, `Operand` and `XMem` are structs, and
   `merge_if_vars` reads its variable tables by position.
 
-- **A large program takes the self-hosted compiler half the memory with
-  `--release`.** The typed program and the syntax trees are dropped before the
-  optimizer, not after it; an IR instruction is 112 bytes, from 144, and a
-  source location 16, from 48; and from 768 MB of live data on the collector
-  runs often enough to keep the heap near 5 GiB. The compiler's own source
-  peaks at 4.8 GB, from 11.8, with `--release` and at 3.5 GB, from 5.0,
-  without (Linux x86_64). Such a compile spends more time collecting: 33% and
-  10% more CPU time in those two builds. What the compiler writes is the same.
+- **The self-hosted compiler takes a third less memory for a mid-size or
+  large program, and less time.** The typed program and the syntax trees are
+  dropped before the optimizer, not after it; an IR instruction is 112 bytes,
+  from 144, and a source location 16, from 48; and a compile whose heap is
+  2 GB or more when the optimizer starts collects often enough to stay near
+  5 GiB. On Linux x86_64 the compiler's own source peaks at 5.6 GB, from 9.0,
+  in 112 s of CPU time, from 131. Two iyi-web programs peak at 1.0 and 1.2 GB,
+  from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
+  in 11% and 13% fewer instructions. What the compiler writes is the same.
 
 - **A program the self-hosted compiler refuses is typed once or twice, not up
   to 64 times.** Every def that does not type is found in one pass; a second

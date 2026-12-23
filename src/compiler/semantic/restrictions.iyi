@@ -318,7 +318,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)
@@ -475,7 +475,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)

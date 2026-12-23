@@ -304,6 +304,11 @@ pub abstract class Type
     [] of Def
   end
 
+  # The metaclass of an instance of a generic class or module, which a macro reads as `T.class`.
+  def macro_instance_metaclass : Type?
+    nil
+  end
+
   # Whether a macro can read this type's relatives (superclass, subclasses, includers, types table) as hosted's
   # TypeNode methods do. A kind that overrides these below says yes; every other is refused by name.
   def macro_links? : Bool
@@ -2616,9 +2621,35 @@ pub class RestrictionResolver
     return written_parent(pending.first.node, mod, mod, subst, resolved) if pending.size == 1
     return from_type(parent, subst) if parent.generic_base
     if RestrictionResolver.generic_type?(parent)
+      if parent.is_a?(GenericTraitType)
+        return impl_parent(mod, parent.as(GenericTraitType), subst) || ResolvedRestriction.plain(parent)
+      end
       raise "the generic parent #{parent.full_name} of #{mod.full_name}, read for a restriction compared through an alias, is not ported yet"
     end
     ResolvedRestriction.plain(parent)
+  end
+
+  # A trait an impl gave *mod* is the parent at the arguments the impl wrote (hosted includes the trait's instance,
+  # top_level_visitor.cr 931-950): `impl IndexableMutable for Array(T)` with `type Elem = T` makes `IndexableMutable(T)` a
+  # parent of Array, read here at the arguments of the instance compared. A trait that is another trait's supertrait has
+  # no impl of its own: it is the trait itself, which no instance written in a restriction names.
+  def impl_parent(mod : ModuleType, generic : GenericTraitType, subst : Hash(String, ResolvedRestriction)?) : ResolvedRestriction?
+    @program.impls.each do |record|
+      next unless record.trait_type.object_id == generic.object_id && record.target_type.object_id == mod.object_id
+      node = record.declaration
+      next if node.nil?
+      saved = @program.current_imports
+      if imports = record.imports
+        @program.current_imports = imports
+      end
+      answers = @program.impl_trait_arguments(generic, node.as(ImplDef), mod, record.scope || @program)
+      @program.current_imports = saved
+      return nil if answers.nil?
+      args = [] of ResolvedRestriction
+      answers.as(Array(Type)).each { |answer| args << virtualize(from_type(answer, subst)) }
+      return ResolvedRestriction.instance(generic, args)
+    end
+    nil
   end
 
   # A superclass or include written as a generic instance (PendingGenericSuperclass,
@@ -3569,7 +3600,11 @@ end
 # A `type` (typedef) inside a `lib` declaration, such as `type Handle = Int32`.
 # It names its typedef's type; `remove_typedef` gives that type.
 pub class TypeDefType < NamedType
-  getter typedef : Type
+  property typedef : Type
+  # Where the type it names was written, to read it again once the type system is installed (`Void*` is the bare Pointer
+  # until then).
+  property written : ASTNode? = nil
+  property written_imports : Hash(String, Type)? = nil
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @typedef : Type)
     super(program, namespace, name)
@@ -4278,6 +4313,10 @@ pub class MacroTypeLinks
   end
 
   def self.metaclass_node(type : Type, scope : ModuleType?) : ASTNode?
+    # An instance of a generic class or module (`Array(Int32)`, a tuple) has its own metaclass.
+    if instance_metaclass = type.macro_instance_metaclass
+      return node(instance_metaclass, scope)
+    end
     return nil unless type.is_a?(ModuleType)
     # A generic's metaclass holds hosted's `allocate`, which the port does not make for one.
     return nil if type.is_a?(GenericClassType)
@@ -4716,6 +4755,7 @@ pub class SemanticProgram < NonGenericModuleType
   @const_initializers : Array(Const)
   # The records of the funs the pass declared, by the node's id (`lib_fun_of`).
   @lib_funs_by_node : Hash(UInt64, LibFun)
+  getter typedefs : Array(TypeDefType) = [] of TypeDefType
   # Every fun declared, in a lib or at the top level, by its real name: the last one (hosted
   # TypeDeclarationVisitor @externals).
   @externals : Hash(String, LibFun)
@@ -5325,6 +5365,16 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     @current_imports = saved
+    # A typedef names its type as a fun's types are named: the instance of a generic (`Void*`), not its bare generic.
+    @typedefs.each do |typedef|
+      if (spec = typedef.written) && (owner = typedef.namespace) && (imports = typedef.written_imports)
+        @current_imports = imports
+        if found = lookup_type_node?(spec, owner)
+          typedef.typedef = found
+        end
+      end
+    end
+    @current_imports = saved
     @lib_funs_by_node.each_value do |f|
       if owner = f.owner
         if node = f.node
@@ -5356,6 +5406,18 @@ pub class SemanticProgram < NonGenericModuleType
         end
       end
     end
+    # Hosted looks a fun's types up as `lookup_type` does (type_declaration_visitor.cr:127-151): an alias stands for the type it
+    # names, so a lib's `alias Compare = (Void*, Void*) -> Int32` is that proc.
+    @lib_funs_by_node.each_value do |f|
+      i = 0
+      while i < f.arg_types.size
+        f.arg_types[i] = remove_alias_if_simple(f.arg_types[i])
+        i += 1
+      end
+      if declared = f.resolved_return
+        f.resolved_return = remove_alias_if_simple(declared)
+      end
+    end
     # Hosted checks a fun redefined under its real name as it declares the funs' types (TypeDeclarationVisitor).
     check_fun_redefinitions
     @external_var_funs.each do |f|
@@ -5364,6 +5426,7 @@ pub class SemanticProgram < NonGenericModuleType
           @current_imports = imports
           if spec = f.external_type_spec
             if found = lookup_type_node?(spec, owner)
+              found = remove_alias_if_simple(found)
               f.resolved_return = found
               if f.primitive == "external_var_set"
                 f.arg_types.clear
@@ -10721,6 +10784,9 @@ pub class TopLevelVisitor < Visitor
     end
     typed = @program.lookup_type_node(node.type_spec, @current_type)
     typedef = TypeDefType.new(@program, @current_type, node.name, typed)
+    typedef.written = node.type_spec
+    typedef.written_imports = @program.current_imports
+    @program.typedefs << typedef
     if loc = node.location
       typedef.add_location(loc)
     end

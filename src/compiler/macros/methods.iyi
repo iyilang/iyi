@@ -870,6 +870,22 @@ pub class MacroMethods
         end
         return nil
       end
+      # Hosted TypeNode#type_vars (methods.cr:2416, 2602-2632): the type arguments of a generic instance as type nodes,
+      # `[] of ::NoReturn` for a type with none.
+      if method == "type_vars"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if (known = tn.facts) && (members = known.type_var_members)
+          nodes = [] of ASTNode
+          members.each do |member|
+            node = TypeNode.new(member.name, member.type_args, member.sized)
+            node.facts = member.facts
+            node.member_facts = member.member_facts
+            nodes << node
+          end
+          return node_list(nodes)
+        end
+        return nil
+      end
       # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
       # the argument's annotation type the type carries, nil when it carries none. An argument that is not
       # an annotation type the caller keyed is left unanswered, so the site is refused by name.

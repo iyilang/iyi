@@ -13,7 +13,7 @@ import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType, UnresolvedType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType}
 import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
 import compiler/semantic/top_level::{NoReturnType, symbol_enum_target}
 import compiler/semantic/top_level::{LibFun, LibType}
@@ -9595,7 +9595,7 @@ pub class MainVisitor < TypeNodeHost
               notation = restriction.as(ProcNotation)
               input_types = [] of Type
               if inputs = notation.inputs
-                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }
+                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }
               end
               if existing = blk.fun_literal
                 captured_block_type = child_type(existing)
@@ -10690,7 +10690,7 @@ pub class MainVisitor < TypeNodeHost
     input_types = [] of Type
     i = 0
     while i < inputs.size
-      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))
+      input_type = TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def)))
       return true if input_type.is_a?(UnresolvedType)
       input_types << input_type
       i += 1
@@ -12040,6 +12040,8 @@ pub class MainVisitor < TypeNodeHost
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
+        # A lib's `type H = Void*` delegates its defs and parents to the type it names (hosted TypeDefType).
+        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil

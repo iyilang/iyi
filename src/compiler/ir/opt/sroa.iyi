@@ -325,7 +325,7 @@ def load_value(mod : Module, builder : Builder, slot : AggregateSlot, type : IrT
   if scalar?(type)
     field = field_at(slot, offset, type)
     raise "BUG: missing SROA field" unless field
-    result = new_inst(Op::Load, type, [field.slot] of Value, 0_i64, MemAux.new)
+    result = new_inst(Op::Load, type, [field.slot] of Value, 0_i64, MemAux.plain)
     output << result
     return result
   end
@@ -347,7 +347,7 @@ def store_value(mod : Module, slot : AggregateSlot, value : Value, type : IrType
   if scalar?(type)
     field = field_at(slot, offset, type)
     raise "BUG: missing SROA field" unless field
-    output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.new)
+    output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.plain)
     return
   end
   count = type.struct? ? type.fields.size : type.count.to_i32
@@ -489,7 +489,7 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
           if destination.valid && id == IntrinsicId::Memset
             destination.fields.each do |field|
               value = zero_scalar(builder, field.type)
-              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.new)
+              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.plain)
             end
             next
           elsif destination.valid && (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove)
@@ -497,9 +497,9 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
             destination.fields.each do |field|
               from = field_at(source, field.offset, field.type)
               raise "BUG: mismatched SROA transfer" unless from
-              value = new_inst(Op::Load, field.type, [from.slot] of Value, 0_i64, MemAux.new)
+              value = new_inst(Op::Load, field.type, [from.slot] of Value, 0_i64, MemAux.plain)
               output << value
-              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.new)
+              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.plain)
             end
             next
           end

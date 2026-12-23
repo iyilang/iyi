@@ -204,7 +204,9 @@ pub class DebugLoc
   end
 end
 
-pub struct GepAux
+# What some instructions carry beside their operands: a class for each kind, not a struct, since a union of structs takes the
+# room of the largest (48 bytes) in every instruction. Nothing changes one once it is made, so instructions share them.
+pub class GepAux
   getter source_type : IrType # Gep: the indexed type. Alloca: the allocated type.
   getter inbounds : Bool
 
@@ -212,7 +214,7 @@ pub struct GepAux
   end
 end
 
-pub struct MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
+pub class MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
   getter align : Int32
   getter volatile : Bool
   getter ordering : Ordering
@@ -223,9 +225,29 @@ pub struct MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
 
   def initialize(@align : Int32 = 0, @volatile : Bool = false, @ordering : Ordering = Ordering::NotAtomic, @failure_ordering : Ordering = Ordering::NotAtomic, @single_thread : Bool = false, @rmw_op : String = "", @weak : Bool = false)
   end
+
+  @@plain : Array(MemAux) = [] of MemAux
+
+  # The plain access of an alignment, 0 for the type's own: one object for all the loads and stores that are nothing else.
+  def self.plain(align : Int32 = 0) : MemAux
+    return MemAux.new(align) if align < 0 || align > 16
+    while @@plain.size <= 16
+      @@plain << MemAux.new(@@plain.size)
+    end
+    @@plain[align]
+  end
+
+  def plain? : Bool
+    !@volatile && @ordering == Ordering::NotAtomic && @failure_ordering == Ordering::NotAtomic && !@single_thread && @rmw_op.empty? && !@weak
+  end
+
+  def with_align(bytes : Int32) : MemAux
+    return MemAux.plain(bytes) if plain?
+    MemAux.new(bytes, @volatile, @ordering, @failure_ordering, @single_thread, @rmw_op, @weak)
+  end
 end
 
-pub struct CallAux
+pub class CallAux
   getter fn_type : IrType
   getter cc : CallConv
   getter tail : Bool
@@ -237,7 +259,7 @@ pub struct CallAux
   end
 end
 
-pub struct AsmAux # the callee of a Call that is inline asm
+pub class AsmAux # the callee of a Call that is inline asm
   getter template : String
   getter constraints : String
   getter side_effects : Bool
@@ -249,7 +271,7 @@ pub struct AsmAux # the callee of a Call that is inline asm
   end
 end
 
-pub struct IntrinsicAux
+pub class IntrinsicAux
   getter id : IntrinsicId # closed enum in compiler/ir/intrinsics.iyi
   getter overload : Array(IrType)
   getter param_attrs : Array(Array(Attribute)) # operand k's attributes, written as an ordinary call's are
@@ -528,8 +550,7 @@ pub class Inst < Value
       return
     end
     raise "#{@op} has no alignment" unless @aux.is_a?(MemAux)
-    m = @aux.as(MemAux)
-    @aux = MemAux.new(bytes, m.volatile, m.ordering, m.failure_ordering, m.single_thread, m.rmw_op, m.weak)
+    @aux = @aux.as(MemAux).with_align(bytes)
   end
 end
 

@@ -281,11 +281,11 @@ pub class Builder
   end
 
   def load(type : IrType, pointer : Value, name : String = "") : Inst
-    emit(Op::Load, type, [pointer] of Value, 0_i64, MemAux.new, nil, nil, name)
+    emit(Op::Load, type, [pointer] of Value, 0_i64, MemAux.plain, nil, nil, name)
   end
 
   def store(value : Value, pointer : Value) : Inst
-    emit(Op::Store, types.void, [value, pointer] of Value, 0_i64, MemAux.new, nil, nil, "")
+    emit(Op::Store, types.void, [value, pointer] of Value, 0_i64, MemAux.plain, nil, nil, "")
   end
 
   # A load with an atomic ordering (`load atomic seq_cst`), volatile when asked. The alignment is the

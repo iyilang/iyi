@@ -1281,7 +1281,7 @@ def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frame
       shift = builder.const_int(mod.types.int64, 32_i64)
       word = new_inst(Op::Shl, mod.types.int64, [candidate.call.args[2], shift] of Value)
       add_before(insertions, site, word)
-      header_store = new_inst(Op::Store, mod.types.void, [word, header] of Value, 0_i64, MemAux.new(8))
+      header_store = new_inst(Op::Store, mod.types.void, [word, header] of Value, 0_i64, MemAux.plain(8))
       add_before(insertions, site, header_store) # mutation S9-header: remove this line
     end
     replacements[site] = pointer

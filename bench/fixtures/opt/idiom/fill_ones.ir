@@ -1,0 +1,22 @@
+; iyi-ir 1
+source_filename = "fill_ones"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; all ones is the byte 255 eight times
+define internal void @f(ptr %dst, i32 %count, i64 %fill) {
+entry:
+  br label %while
+while:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %c = icmp slt i32 %i, %count
+  br i1 %c, label %body, label %done
+body:
+  %x = sext i32 %i to i64
+  %dp = getelementptr inbounds i64, ptr %dst, i64 %x
+  store i64 -1, ptr %dp, align 8
+  %next = add nsw i32 %i, 1
+  br label %while
+done:
+  ret void
+}

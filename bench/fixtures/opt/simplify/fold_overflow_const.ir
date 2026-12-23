@@ -231,3 +231,25 @@ entry:
   %x = xor i64 %v, %f
   ret i64 %x
 }
+define external i64 @umul32_top() {
+entry:
+  %p = intrinsic llvm.umul.with.overflow.i32(i32 -1, i32 -1)
+  %v = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  %z = zext i32 %v to i64
+  %f = zext i1 %o to i64
+  %s = shl i64 %f, 32
+  %r = or i64 %z, %s
+  ret i64 %r
+}
+define external i64 @umul32_half() {
+entry:
+  %p = intrinsic llvm.umul.with.overflow.i32(i32 -2147483648, i32 2)
+  %v = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  %z = zext i32 %v to i64
+  %f = zext i1 %o to i64
+  %s = shl i64 %f, 32
+  %r = or i64 %z, %s
+  ret i64 %r
+}

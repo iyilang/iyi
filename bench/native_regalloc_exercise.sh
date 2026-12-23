@@ -916,6 +916,72 @@ else
   cat "$WORK/spill_share.pristine.log"
 fi
 
+# On x86_64 the two scratch registers serve spill reloads only: a function that spills nothing allocates them like the others,
+# and one that spills keeps them for its reloads.
+check_scratch_free() {
+  local ignored=$1 exe="$WORK/scratch-free-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/scratch_free.iyi")" >"$WORK/scratch-free.log" 2>&1; then
+    cat "$WORK/scratch-free.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "amd64 kept scratch kept scratch spilled no-scratch spilled no-scratch spilled no-scratch" ]; then
+    echo "a function that spills nothing did not get the scratch registers, or one that spills lost them: $line"
+    return 1
+  fi
+  echo "scratch registers: a function that spills nothing allocates them, one that spills keeps them for its reloads"
+}
+if ! check_scratch_free "$DRV" >"$WORK/scratch_free.pristine.log" 2>&1; then
+  cat "$WORK/scratch_free.pristine.log"
+  fail "scratch-free fixture"
+else
+  cat "$WORK/scratch_free.pristine.log"
+fi
+
+# A store of a register to a spill slot is no store when the register was loaded from the slot or stored to it and neither
+# has changed since.
+check_spill_store_redundant() {
+  local ignored=$1 exe="$WORK/spill-store-redundant-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_store_redundant.iyi")" >"$WORK/spill-store-redundant.log" 2>&1; then
+    cat "$WORK/spill-store-redundant.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 1 1 1 1 2 0 1 1 amd64 0 1 1 1 1 2 0 1 1" ]; then
+    echo "a spill store was dropped that stores something new, or one that stores what the slot holds was kept: $line"
+    return 1
+  fi
+  echo "redundant spill stores: a store of what the slot holds is dropped and no other, on aarch64 and amd64"
+}
+if ! check_spill_store_redundant "$DRV" >"$WORK/spill_store_redundant.pristine.log" 2>&1; then
+  cat "$WORK/spill_store_redundant.pristine.log"
+  fail "redundant spill store fixture"
+else
+  cat "$WORK/spill_store_redundant.pristine.log"
+fi
+
+# A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
+# the function saves no callee-saved register; across a call every run makes, or one in a loop, it takes a callee-saved one.
+check_cold_cross() {
+  local ignored=$1 exe="$WORK/cold-cross-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
+    cat "$WORK/cold-cross.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 saved 1 none 1 none amd64 0 saved 1 none 1 none" ]; then
+    echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
+    return 1
+  fi
+  echo "cold crossing: a value across a call behind a branch is saved around it; across a call every run makes, or in a loop, it takes a callee-saved register, on aarch64 and amd64"
+}
+if ! check_cold_cross "$DRV" >"$WORK/cold_cross.pristine.log" 2>&1; then
+  cat "$WORK/cold_cross.pristine.log"
+  fail "cold crossing fixture"
+else
+  cat "$WORK/cold_cross.pristine.log"
+fi
+
 # A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
 check_spill_copy_slots() {
   local ignored=$1 exe="$WORK/spill-copy-slots-$RANDOM$EXE" line
@@ -1955,6 +2021,46 @@ prove_mutation "caller-saved crossing: the values a call crosses in caller-saved
   '  scan.insert_call_saves
 ' '  nil
 '
+prove_mutation "redundant spill stores: a register written after its load still holds the slot" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  $'          r = register_of(fn, op)\n          equal[r].clear if r >= 0 && r < 64\n' \
+  $'          r = register_of(fn, op)\n          nil\n'
+prove_mutation "redundant spill stores: a call leaves the registers holding their slots" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '        if inst.call || !inst.asm.nil?
+          equal.each { |slots| slots.clear }' \
+  '        if false
+          equal.each { |slots| slots.clear }'
+prove_mutation "redundant spill stores: a store to the slot leaves the other registers holding it" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '          forget_slot(equal, slot)
+          equal[r] << slot if r >= 0 && r < 64' \
+  '          equal[r] << slot if r >= 0 && r < 64'
+prove_mutation "redundant spill stores: a load of another slot keeps the register's first slot" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '          equal[r].clear
+          equal[r] << inst.uses[0].reg' \
+  '          equal[r] << inst.uses[0].reg'
+prove_mutation "scratch registers: a function that spills nothing never gets them" \
+  src/compiler/native/regalloc_linear.iyi check_scratch_free \
+  '  if fn.isa == isa_amd64 && !names_scratch?(fn)' \
+  '  if false && fn.isa == isa_amd64 && !names_scratch?(fn)'
+prove_mutation "scratch registers: a function that names one is given both" \
+  src/compiler/native/regalloc_linear.iyi check_scratch_free \
+  '  if fn.isa == isa_amd64 && !names_scratch?(fn)' \
+  '  if fn.isa == isa_amd64 && true'
+prove_mutation "scratch registers: a function that spills keeps the allocation that gave them away" \
+  src/compiler/native/regalloc_linear.iyi check_scratch_free \
+  '    unless trial.spilled? # scratch-for-spills-only' \
+  '    unless false # scratch-for-spills-only'
+prove_mutation "cold crossing: a block a branch guards runs as often as the block that guards it" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '        cold[s] = cold[b] + step if cold[b] + step < cold[s]' \
+  '        cold[s] = cold[b] if cold[b] < cold[s]'
+prove_mutation "cold crossing: a value takes a caller-saved register across calls that run as often as the function" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '@cross_cost[iv] < entry_frequency # cheap-caller-save' \
+  '@cross_cost[iv] < 64_i64 * entry_frequency # cheap-caller-save'
 prove_mutation "spill stores: a load of the slot between the two stores does not keep the first" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
   '        pending[slot] = -1 if slot >= 0 && slot <= top' \

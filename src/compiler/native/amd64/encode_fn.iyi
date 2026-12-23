@@ -132,6 +132,8 @@ pub class FnEncoder
           mem_base(reg(inst.uses[n - 1]), inst.imm)
         elsif op == XOp::OpMemIdx
           mem_index(reg(inst.uses[n - 2]), reg(inst.uses[n - 1]), inst.size // 8, inst.imm)
+        elsif op == XOp::OpMemTpOff
+          mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)
         else
           mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm)
         end
@@ -208,12 +210,16 @@ pub class FnEncoder
       load(inst, reg(inst.defs[0]), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, inst.imm))
     elsif op == XOp::StoreImm
       put(with_mem(mov_imm(inst.size, 0, store_imm_value(inst.imm)), mem_base(reg(inst.uses[0]), store_imm_disp(inst.imm)))) # store-imm-width
+    elsif op == XOp::StoreImmIdx
+      put(with_mem(mov_imm(inst.size, 0, store_imm_value(inst.imm)), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, store_imm_disp(inst.imm))))
     elsif op == XOp::FrameAluImm
       unless simm32?(inst.imm)
         refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
       put(alu_imm_mem(inst.cond, 64, slot_mem(inst.uses[0]), inst.imm))
+    elsif op == XOp::FrameUpdate
+      put(with_mem(alu(inst.cond, 64, reg(inst.uses[0]), 0), slot_mem(inst.uses[1])))
     elsif op == XOp::FrameAlu
       put(with_mem(alu_load(inst.cond, width(inst), reg(inst.defs.empty? ? inst.uses[0] : inst.defs[0]), 0), slot_mem(inst.uses[inst.uses.size - 1]))) # frame-alu-operand
     elsif op == XOp::StoreIdx
@@ -339,8 +345,14 @@ pub class FnEncoder
         return
       end
       put(alu_imm(7, inst.size, reg(inst.uses[0]), inst.imm))
-    elsif op == XOp::OpMem || op == XOp::OpMemIdx || op == XOp::OpMemSym
+    elsif op == XOp::OpMem || op == XOp::OpMemIdx || op == XOp::OpMemSym || op == XOp::OpMemTpOff
       operand_from_memory(inst, op)
+    elsif op == XOp::MemAluImm
+      put(alu_imm_mem(inst.cond, inst.size, mem_base(reg(inst.uses[0]), store_imm_disp(inst.imm)), store_imm_value(inst.imm)))
+    elsif op == XOp::MemAlu
+      put(with_mem(alu(inst.cond, inst.size, reg(inst.uses[0]), 0), mem_base(reg(inst.uses[1]), inst.imm)))
+    elsif op == XOp::CarryImm
+      tied_alu_imm(inst.cond, inst)
     elsif op == XOp::Bt
       put(bt_rr(width(inst), reg(inst.uses[1]), reg(inst.uses[0]))) # bit-test-operands
     elsif op == XOp::TestImm

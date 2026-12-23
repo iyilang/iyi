@@ -2,7 +2,7 @@ module compiler/native/amd64/peephole
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
 import std/env::{ENV}
-import compiler/native/amd64/opcodes::{XOp, amd64_op}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, register_alu_digit, frame_alu_digit, store_imm_operand, store_imm_disp, store_imm_value}
 import compiler/native/regalloc_linear::{block_successors}
 
 # Copies the allocator left in the code, after it has run: a register that holds a copy of another is read through the
@@ -41,7 +41,7 @@ end
 def pure_write?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && !inst.terminator
   case op
-  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaFrame, XOp::LoadFrame, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
+  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaTpOff, XOp::LeaFrame, XOp::LoadFrame, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
     true
   else
     false
@@ -209,6 +209,8 @@ pub def peephole_function(fn : MFunction) : Int32
     b = b + 1
   end
   rows = live_in_rows(fn, succs)
+  spilled = Array(Bool).new(fn.frame.slots.size, false)
+  fn.vreg_slot.each { |slot| spilled[slot] = true if slot >= 0 }
   b = 0
   while b < fn.blocks.size
     live = 0_u64
@@ -241,7 +243,10 @@ pub def peephole_function(fn : MFunction) : Int32
     removed = removed + fold_result_moves(fn.blocks[b], succs[b], rows)
     removed = removed + drop_flag_tests(fn.blocks[b])
     removed = removed + fold_bit_tests(fn.blocks[b], succs[b], rows)
-    removed = removed + fold_frame_ops(fn.blocks[b], succs[b], rows)
+    removed = removed + fold_frame_ops(fn.blocks[b], succs[b], rows, spilled)
+    removed = removed + fold_addresses(fn.blocks[b], succs[b], rows)
+    removed = removed + fold_memory_updates(fn.blocks[b], succs[b], rows)
+    removed = removed + fold_carried_bits(fn.blocks[b], succs[b], rows)
     removed = removed + fold_memory_operands(fn.blocks[b], succs[b], rows)
     removed = removed + fold_copied_sums(fn.blocks[b])
     b = b + 1
@@ -398,7 +403,29 @@ def renamable_output?(op : XOp, inst : MInst) : Bool
   end
 end
 
-# `op a <- x` then `mov b <- a`, where a is read nowhere after the move: the op writes b.
+# How far apart two instructions that become one may be.
+PAIR_REACH = 8
+
+# The first instruction behind k that reads or writes the register, or -1: none is near, or a call or a statement of the
+# program's own assembly stands before it.
+def next_touch(insts : Array(MInst), k : Int32, reg : Int32) : Int32
+  j = k + 1
+  while j < insts.size && j <= k + PAIR_REACH
+    inst = insts[j]
+    return j if ((reads_of(inst, amd64_op(inst.opcode)) | writes_of(inst)) & bit_of(reg)) != 0_u64
+    return -1 if inst.call || !inst.asm.nil? || inst.terminator
+    j = j + 1
+  end
+  -1
+end
+
+# Whether nothing between k and j reads or writes the register.
+def untouched?(insts : Array(MInst), k : Int32, j : Int32, reg : Int32) : Bool
+  touch = next_touch(insts, k, reg)
+  touch < 0 || touch >= j # result-move-between
+end
+
+# `op a <- x` and then `mov b <- a`, where a is read nowhere else and nothing between them reads or writes b: the op writes b.
 def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
   return 0 if insts.size < 2
@@ -418,17 +445,17 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
   k = 0
   while k + 1 < insts.size
     producer = insts[k]
-    move = insts[k + 1]
-    pop = amd64_op(producer.opcode)
-    if renamable_output?(pop, producer) && (amd64_op(move.opcode) == XOp::Mov || amd64_op(move.opcode) == XOp::MovF) && move.defs.size == 1 && move.uses.size == 1 && move.defs[0].kind == OperandKind::Physical && move.uses[0].kind == OperandKind::Physical
+    if renamable_output?(amd64_op(producer.opcode), producer)
       a = producer.defs[0].reg
-      b = move.defs[0].reg
-      if move.uses[0].reg == a && a != b && b != 4 && b != 5 && a != 4 && a != 5 && (a >= 32) == (b >= 32) && (live_after[k + 1] & bit_of(a)) == 0_u64
-        producer.defs[0] = Operand.new(OperandKind::Physical, b)
-        gone[k + 1] = true
-        removed = removed + 1
-        k = k + 2
-        next
+      j = next_touch(insts, k, a)
+      move = insts[j < 0 ? k + 1 : j]
+      if j > 0 && (amd64_op(move.opcode) == XOp::Mov || amd64_op(move.opcode) == XOp::MovF) && move.defs.size == 1 && move.uses.size == 1 && move.defs[0].kind == OperandKind::Physical && move.uses[0].kind == OperandKind::Physical
+        b = move.defs[0].reg
+        if move.uses[0].reg == a && a != b && b != 4 && b != 5 && a != 4 && a != 5 && (a >= 32) == (b >= 32) && (live_after[j] & bit_of(a)) == 0_u64 && untouched?(insts, k, j, b)
+          producer.defs[0] = Operand.new(OperandKind::Physical, b)
+          gone[j] = true
+          removed = removed + 1
+        end
       end
     end
     k = k + 1
@@ -445,37 +472,50 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
   removed
 end
 
-# The ALU digit of a two-register operation that can read its second operand from memory, or -1.
-def register_alu_digit(op : XOp) : Int32
-  case op
-  when XOp::Add then 0
-  when XOp::Or  then 1
-  when XOp::And then 4
-  when XOp::Sub then 5
-  when XOp::Xor then 6
-  when XOp::Cmp then 7
-  else
-    -1
+# The load of a slot at k, the operation on what it brought and the store of that back as one operation on the slot, in the place of
+# the operation: where that is, where the store is, and the instruction. nil when there is no such three.
+def frame_update(insts : Array(MInst), live_after : Array(UInt64), spilled : Array(Bool), k : Int32) : Tuple(Int32, Int32, MInst)?
+  slot = insts[k].uses[0]
+  r = insts[k].defs[0].reg
+  j = next_touch(insts, k, r)
+  return nil if j < 0
+  sum = insts[j]
+  sop = amd64_op(sum.opcode)
+  n = next_touch(insts, j, r)
+  return nil if n < 0 || (live_after[n] & bit_of(r)) != 0_u64 # frame-rmw-dead
+  store = insts[n]
+  return nil unless amd64_op(store.opcode) == XOp::StoreFrame && store.size == 64 && !store.fp && store.uses[0].kind == OperandKind::Physical && store.uses[0].reg == r && same_slot?(store.uses[1], slot)
+  return nil unless sum.asm.nil? && sum.size == 64 && sum.defs.size == 1 && sum.uses.all? { |u| u.kind == OperandKind::Physical } && sum.defs[0].reg == r && sum.uses[0].reg == r
+  # Nothing else may touch the slot meanwhile. Only a slot no address is taken of is safe from the program's own stores.
+  i = k + 1
+  while i < n
+    return nil if i != j && (insts[i].uses.any? { |u| u.kind == OperandKind::FrameSlot && u.reg == slot.reg } || !(spilled[slot.reg] || memory_free?(amd64_op(insts[i].opcode), insts[i]))) # frame-rmw-between
+    i = i + 1
   end
+  if frame_alu_digit(sop) >= 0
+    m = MInst.new(XOp::FrameAluImm.value.to_i32)
+    m.cond = frame_alu_digit(sop)
+    m.imm = sum.imm
+  elsif register_alu_digit(sop) >= 0 && sum.uses.size == 2 && sum.uses[1].reg != r
+    m = MInst.new(XOp::FrameUpdate.value.to_i32)
+    m.cond = register_alu_digit(sop)
+    m.uses << sum.uses[1]
+  else
+    return nil
+  end
+  m.size = 64
+  m.uses << slot
+  {j, n, m}
 end
 
-# The digit of the ALU form that does the same as an immediate operation on a register, or -1.
-def frame_alu_digit(op : XOp) : Int32
-  case op
-  when XOp::AddImm then 0 # frame-add-digit
-  when XOp::OrImm  then 1
-  when XOp::AndImm then 4
-  when XOp::SubImm then 5
-  when XOp::XorImm then 6
-  else
-    -1
-  end
+def same_slot?(op : Operand, slot : Operand) : Bool
+  op.kind == OperandKind::FrameSlot && op.reg == slot.reg && op.imm == slot.imm
 end
 
 # A value spilled to a frame slot and then updated or compared goes through a scratch register: `mov slot, r; op $imm, r;
 # mov r, slot` is `op $imm, slot`, and `mov slot, r; cmp $imm, r` (or test r, r) is `cmp $imm, slot`, when nothing reads
 # the register afterwards. The flags are the operation's own either way.
-def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64), spilled : Array(Bool)) : Int32
   insts = block.insts
   return 0 if insts.size < 2
   live_after = Array(UInt64).new(insts.size, 0_u64)
@@ -498,22 +538,11 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
       slot = load.uses[0]
       second = insts[k + 1]
       sop = amd64_op(second.opcode)
-      digit = frame_alu_digit(sop)
-      if digit >= 0 && k + 2 < insts.size && second.asm.nil? && second.size == 64 && second.defs.size == 1 && second.uses.size == 1 && second.defs[0].kind == OperandKind::Physical && second.defs[0].reg == r && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r
-        store = insts[k + 2]
-        if amd64_op(store.opcode) == XOp::StoreFrame && store.asm.nil? && store.size == 64 && !store.fp && store.uses.size == 2 && store.uses[0].kind == OperandKind::Physical && store.uses[0].reg == r && store.uses[1].kind == OperandKind::FrameSlot && store.uses[1].reg == slot.reg && store.uses[1].imm == slot.imm && (live_after[k + 2] & bit_of(r)) == 0_u64 # frame-rmw-dead
-          m = MInst.new(XOp::FrameAluImm.value.to_i32)
-          m.size = 64
-          m.cond = digit
-          m.imm = second.imm
-          m.uses << slot
-          insts[k + 2] = m
-          gone[k] = true
-          gone[k + 1] = true
-          removed = removed + 1
-          k = k + 3
-          next
-        end
+      if update = frame_update(insts, live_after, spilled, k)
+        insts[update[0]] = update[2]
+        gone[k] = true
+        gone[update[1]] = true
+        removed = removed + 2
       elsif second.asm.nil? && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0 && (second.size == 64 || second.size == 32) && !second.fp && second.uses.size == 2 && second.uses[1].kind == OperandKind::Physical && second.uses[1].reg == r && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg != r && (sop == XOp::Cmp ? second.defs.empty? : (second.defs.size == 1 && second.defs[0].kind == OperandKind::Physical && second.defs[0].reg == second.uses[0].reg))
         # The register is the second operand of an ALU operation or a compare: the operation reads the slot itself.
         m = MInst.new(XOp::FrameAlu.value.to_i32)
@@ -605,6 +634,213 @@ end
 # How far below a load the operation that takes it may be.
 LOAD_REACH = 4
 
+# How far behind an address its last reader may be.
+ADDRESS_REACH = 48
+
+# `lea (a, b, s), r` whose every reader is a load or a store through r is none at all: each reads or writes through a and b
+# itself, and through `n(a)` for `lea n(a), r`. The registers the address is made of must still hold what they did.
+def fold_addresses(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  return 0 if insts.size < 2
+  after = [] of UInt64
+  gone = [] of Bool
+  removed = 0
+  k = 0
+  while k + 1 < insts.size
+    lea = insts[k]
+    lop = amd64_op(lea.opcode)
+    if (lop == XOp::LeaIdx || (lop == XOp::Lea && lea.sym < 0)) && lea.asm.nil? && lea.defs[0].kind == OperandKind::Physical && lea.uses.all? { |u| u.kind == OperandKind::Physical }
+      if after.empty?
+        after = live_after_rows(block, succs, rows)
+        gone = Array(Bool).new(insts.size, false) if gone.empty?
+      end
+      last = last_through(insts, after, k)
+      if last > k
+        r = lea.defs[0].reg
+        j = k + 1
+        while j <= last
+          insts[j] = through_address(lea, lop, insts[j]).as(MInst) if (reads_of(insts[j], amd64_op(insts[j].opcode)) & bit_of(r)) != 0_u64
+          j = j + 1
+        end
+        gone[k] = true
+        removed = removed + 1
+        after = [] of UInt64 # address-folded-liveness
+      end
+    end
+    k = k + 1
+  end
+  keep_unless(block, gone) if removed > 0
+  removed
+end
+
+# The last reader of the address instruction k makes, when it and every one before it has a form that reads the address' own
+# registers, or -1.
+def last_through(insts : Array(MInst), after : Array(UInt64), k : Int32) : Int32
+  lea = insts[k]
+  lop = amd64_op(lea.opcode)
+  r = bit_of(lea.defs[0].reg)
+  parts = 0_u64
+  lea.uses.each { |u| parts = parts | bit_of(u.reg) }
+  changed = false
+  j = k + 1
+  while j < insts.size && j <= k + ADDRESS_REACH
+    inst = insts[j]
+    if (reads_of(inst, amd64_op(inst.opcode)) & r) != 0_u64
+      return -1 if changed || through_address(lea, lop, inst).nil? # address-parts-kept
+      return j if (after[j] & r) == 0_u64
+    end
+    writes = writes_of(inst)
+    return -1 if (writes & r) != 0_u64
+    changed = true if (writes & parts) != 0_u64
+    j = j + 1
+  end
+  -1
+end
+
+# The load, store or memory operation `user` through the parts of the address `lea` makes, or nil when it has no such form: an
+# index is scaled by the width of what is read or written, and the address itself may not be what is stored.
+def through_address(lea : MInst, lop : XOp, user : MInst) : MInst?
+  return nil unless user.asm.nil? && !user.uses.empty?
+  uop = amd64_op(user.opcode)
+  r = lea.defs[0].reg
+  at = user.uses.size - 1
+  indexed = lop == XOp::LeaIdx
+  form = case uop
+         when XOp::Load     then indexed ? XOp::LoadIdx : XOp::Load
+         when XOp::Store    then indexed ? XOp::StoreIdx : XOp::Store
+         when XOp::OpMem    then indexed ? XOp::OpMemIdx : XOp::OpMem
+         when XOp::StoreImm then indexed ? XOp::StoreImmIdx : XOp::StoreImm
+         when XOp::LoadIdx, XOp::StoreIdx, XOp::OpMemIdx
+           return nil if indexed
+           at = at - 1
+           uop
+         else
+           return nil
+         end
+  return nil if indexed && user.size != lea.size # address-scale
+  packed = uop == XOp::StoreImm
+  imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm
+  return nil unless imm >= -2147483648_i64 && imm <= 2147483647_i64
+  user.uses.each_with_index do |use, n|
+    return nil unless use.kind == OperandKind::Physical && (use.reg == r) == (n == at) # address-stored
+  end
+  m = copy_of_inst(user)
+  m.opcode = form.value.to_i32
+  m.imm = packed ? store_imm_operand(imm, store_imm_value(user.imm)) : imm
+  m.loc = user.loc
+  m.uses = [] of Operand
+  user.uses.each_with_index do |use, n|
+    if n == at
+      lea.uses.each { |part| m.uses << part }
+    else
+      m.uses << use
+    end
+  end
+  m
+end
+
+# `mov [m], r; add n, r; mov r, [m]` where nothing reads r afterwards is `add n, [m]`, and so with `and`, `or`, `xor` and `sub`, for
+# a number or a register. The flags are those of the operation at the width of the memory.
+def fold_memory_updates(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  after = [] of UInt64
+  gone = [] of Bool
+  removed = 0
+  k = 0
+  while k + 2 < insts.size
+    m = memory_update(insts, k)
+    unless m.nil?
+      if after.empty?
+        after = live_after_rows(block, succs, rows)
+        gone = Array(Bool).new(insts.size, false)
+      end
+      if (after[k + 2] & bit_of(insts[k].defs[0].reg)) == 0_u64 # memory-update-dead
+        gone[k] = true
+        gone[k + 1] = true
+        insts[k + 2] = m.as(MInst)
+        removed = removed + 2
+        k = k + 2
+      end
+    end
+    k = k + 1
+  end
+  keep_unless(block, gone) if removed > 0
+  removed
+end
+
+# The one instruction that does what the load at k, the operation behind it and the store behind that do, or nil.
+def memory_update(insts : Array(MInst), k : Int32) : MInst?
+  load = insts[k]
+  store = insts[k + 2]
+  return nil unless amd64_op(load.opcode) == XOp::Load && amd64_op(store.opcode) == XOp::Store && !load.fp && !store.fp
+  sum = insts[k + 1]
+  op = amd64_op(sum.opcode)
+  digit = register_alu_digit(op)
+  digit = frame_alu_digit(op) if digit < 0
+  return nil unless digit >= 0 && digit != 7 && sum.asm.nil?
+  size = store.size
+  return nil unless (size == 32 || size == 64) && load.size == size && load.imm == store.imm # memory-update-place
+  return nil unless [load, sum, store].all? { |i| i.uses.all? { |u| u.kind == OperandKind::Physical } && i.defs.all? { |d| d.kind == OperandKind::Physical } }
+  r = load.defs[0].reg
+  base = load.uses[0].reg
+  return nil unless base != r && store.uses[0].reg == r && store.uses[1].reg == base && sum.defs[0].reg == r && sum.uses[0].reg == r
+  return nil if (sum.size == 32 ? 32 : 64) != size && flags_wanted?(insts, k + 1) # memory-update-flags
+  if sum.uses.size == 2
+    return nil if sum.uses[1].reg == r
+    m = MInst.new(XOp::MemAlu.value.to_i32)
+    m.imm = load.imm
+    m.uses << sum.uses[1]
+  else
+    return nil unless sum.imm >= -2147483648_i64 && sum.imm <= 2147483647_i64
+    m = MInst.new(XOp::MemAluImm.value.to_i32)
+    m.imm = store_imm_operand(load.imm, sum.imm)
+  end
+  m.uses << load.uses[0]
+  m.size = size
+  m.cond = digit
+  m.loc = store.loc
+  m
+end
+
+# `mov $0, r; setb r; add r, d` adds the carry flag, which `adc $0, d` does alone, and with `setae` its complement, `sbb $-1, d`.
+# The sum's own flags are the same.
+def fold_carried_bits(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  after = [] of UInt64
+  gone = [] of Bool
+  removed = 0
+  k = 2
+  while k < insts.size
+    sum = insts[k]
+    bit = insts[k - 1]
+    zero = insts[k - 2]
+    if amd64_op(sum.opcode) == XOp::Add && amd64_op(bit.opcode) == XOp::Setcc && amd64_op(zero.opcode) == XOp::MovImm && (bit.cond == 2 || bit.cond == 3) && zero.imm == 0_i64
+      r = bit.defs[0].reg
+      if zero.defs[0].reg == r && sum.uses[1].reg == r && sum.uses[0].reg != r && sum.defs[0].kind == OperandKind::Physical # carried-bit-operands
+        if after.empty?
+          after = live_after_rows(block, succs, rows)
+          gone = Array(Bool).new(insts.size, false)
+        end
+        if (after[k] & bit_of(r)) == 0_u64 # carried-bit-dead
+          m = MInst.new(XOp::CarryImm.value.to_i32)
+          m.size = sum.size
+          m.cond = bit.cond # carried-bit-sense
+          m.imm = bit.cond == 2 ? 0_i64 : -1_i64
+          m.defs << sum.defs[0]
+          m.uses << sum.uses[0]
+          insts[k] = m
+          gone[k - 1] = true
+          gone[k - 2] = true
+          removed = removed + 2
+        end
+      end
+    end
+    k = k + 1
+  end
+  keep_unless(block, gone) if removed > 0
+  removed
+end
+
 # `mov [m], r; op r, d` where nothing reads r afterwards is `op [m], d`: a compare, an ALU operation or a float one reads its
 # second operand from memory, and a compare its first. A narrow compare reads the memory at its own width, so the load's
 # extension is not asked for.
@@ -618,7 +854,7 @@ def fold_memory_operands(block : MBlock, succs : Array(Int32), rows : Array(UInt
   while k + 1 < insts.size
     load = insts[k]
     lop = amd64_op(load.opcode)
-    if (lop == XOp::Load || lop == XOp::LoadIdx || lop == XOp::LoadSym) && load.asm.nil? && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.all? { |u| u.kind == OperandKind::Physical }
+    if (lop == XOp::Load || lop == XOp::LoadIdx || lop == XOp::LoadSym || lop == XOp::LoadTpOff) && load.asm.nil? && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.all? { |u| u.kind == OperandKind::Physical }
       if after.empty?
         after = live_after_rows(block, succs, rows)
         gone = Array(Bool).new(insts.size, false)
@@ -671,7 +907,7 @@ def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zer
   else
     return nil
   end
-  m = MInst.new((lop == XOp::Load ? XOp::OpMem : (lop == XOp::LoadIdx ? XOp::OpMemIdx : XOp::OpMemSym)).value.to_i32)
+  m = MInst.new((lop == XOp::Load ? XOp::OpMem : (lop == XOp::LoadIdx ? XOp::OpMemIdx : (lop == XOp::LoadSym ? XOp::OpMemSym : XOp::OpMemTpOff))).value.to_i32)
   m.size = load.size
   m.fp = float >= 0
   m.signed = left || zero
@@ -713,14 +949,14 @@ end
 
 # Whether an instruction reads the flags, and whether it may write them.
 def reads_flags?(op : XOp) : Bool
-  op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov || op == XOp::Adc || op == XOp::Sbb
+  op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov || op == XOp::Adc || op == XOp::Sbb || op == XOp::CarryImm
 end
 
 def writes_flags?(op : XOp) : Bool
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaFrame,
        XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadFrame, XOp::LoadTpOff, XOp::Store, XOp::StoreIdx, XOp::StoreSym, XOp::StoreFrame,
-       XOp::StoreTpOff, XOp::StoreImm, XOp::Setcc, XOp::Cmov, XOp::Jcc, XOp::Jmp
+       XOp::StoreTpOff, XOp::StoreImm, XOp::StoreImmIdx, XOp::Setcc, XOp::Cmov, XOp::Jcc, XOp::Jmp
     false
   else
     true

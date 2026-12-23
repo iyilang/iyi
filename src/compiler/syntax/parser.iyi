@@ -968,6 +968,7 @@ pub class Parser < Lexer
   end
 
   def lookahead_period? : Bool
+    return false if @heredocs.empty? && word_ahead?
     old_pos = @pos
     old_line = @line_number
     old_column = @column_number

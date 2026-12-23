@@ -307,6 +307,52 @@ pub class Lexer
     end
   end
 
+  # Moves past the bytes from the current one that satisfy the block, each an ASCII character of its own (the block
+  # answers false for a byte from 0x80 up) and none a line break: one column a byte.
+  private def skip_ascii(&) : Nil
+    size = @source.bytesize
+    ptr = @source.to_unsafe
+    first = @pos
+    pos = first
+    while pos < size && (yield ptr[pos])
+      pos = pos + 1
+    end
+    @pos = pos
+    incr_column_number(pos - first)
+  end
+
+  # Whether *b* is a letter, a digit or `_`: ident_part? of an ASCII character.
+  private def ident_byte?(b : UInt8) : Bool
+    (b >= 97_u8 && b <= 122_u8) || (b >= 65_u8 && b <= 90_u8) || b == 95_u8 || (b >= 48_u8 && b <= 57_u8)
+  end
+
+  # Whether the text from here on, blank lines and comments passed over, starts with a word (a letter, `_`, or `@` and a
+  # letter): the token there is no `.`, reading it cannot fail, and it leaves the lexer's flags as it always does. False
+  # says nothing: the text is something else, or what reads it does more than pass over what stands before it.
+  def word_ahead? : Bool
+    return false if @comments_enabled || @doc_enabled || @heredocs_waiting != 0
+    size = @source.bytesize
+    ptr = @source.to_unsafe
+    pos = @pos
+    while pos < size
+      b = ptr[pos]
+      if b == 32_u8 || b == 9_u8 || b == 10_u8
+        pos = pos + 1
+      elsif b == 35_u8
+        # `#<` may be a location pragma, which moves the place.
+        return false if pos + 1 < size && ptr[pos + 1] == 60_u8
+        while pos < size && ptr[pos] != 10_u8
+          return false if ptr[pos] == 0_u8
+          pos = pos + 1
+        end
+      else
+        b = ptr[pos + 1] if b == 64_u8 && pos + 1 < size
+        return b == 95_u8 || (b >= 97_u8 && b <= 122_u8) || (b >= 65_u8 && b <= 90_u8)
+      end
+    end
+    false
+  end
+
   def incr_line_number(column_number : Int32 = 1)
     @line_number = @line_number + 1
     @column_number = column_number
@@ -698,6 +744,7 @@ pub class Lexer
   end
 
   def scan_ident(start_pos : Int32) : Token
+    skip_ascii { |b| ident_byte?(b) }
     while Lexer.ident_part?(current_char)
       next_char
     end
@@ -1553,7 +1600,9 @@ pub class Lexer
       scan_ident(start_pos)
     else
       if ch.ascii_uppercase?
-        while Lexer.ident_part?(next_char)
+        skip_ascii { |b| ident_byte?(b) }
+        while Lexer.ident_part?(current_char)
+          next_char
         end
         @token.type = TokenKind::CONST
         @token.value = string_range_from_pool(start_pos)
@@ -1575,6 +1624,7 @@ pub class Lexer
   end
 
   private def consume_whitespace
+    skip_ascii { |b| b == 32_u8 || b == 9_u8 }
     while true
       case current_char
       when ' ', '\t'
@@ -3119,6 +3169,9 @@ pub class Lexer
       if current_char == '#'
         char = next_char
       end
+      # What ends the comment, or may, is one of these; the rest of its text is passed over.
+      skip_ascii { |b| b != 10_u8 && b != 123_u8 && b != 92_u8 && b != 0_u8 && b < 128_u8 }
+      char = current_char
       while true
         case char
         when '\n'
@@ -3197,6 +3250,21 @@ pub class Lexer
     until char == '{' || char == '\0' ||
           (char == '\\' && (peek_next_char == '{' || peek_next_char == '%')) ||
           (whitespace && delimiter_state.nil? && char == 'e')
+      # Inside a word, or a run of spaces, the text changes nothing below: a word past its first character is no keyword's
+      # start, and neither is a space.
+      if delimiter_state.nil?
+        if whitespace
+          if char == ' '
+            skip_ascii { |b| b == 32_u8 }
+            char = current_char
+            next
+          end
+        elsif Lexer.ident_part?(char) && !beginning_of_line && char.ord < 128
+          skip_ascii { |b| ident_byte?(b) }
+          char = current_char
+          next
+        end
+      end
       case char
       when '\n'
         incr_line_number(1)

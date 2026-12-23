@@ -106,6 +106,9 @@ PY
     if [ "$label" = M3 ] && grep -Fq 'BUG: erase of a used value' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = FO4 ] && grep -Fq 'arithmetic overflow' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     echo "mutant $label could not be run (status $rc)" >&2
     cat "$WORK/mut-actual.err" >&2
     return 2
@@ -1410,6 +1413,11 @@ prove_mutation 'FO3: a narrow signed result that fits is taken to overflow' src/
   '  fits = signed ? false : unsigned_value(bits, stored).unsafe_to_i64 == exact' \
   -- mutation_check FO3 simplify fold_overflow_const || fail 'FO3 was not caught'
 mutation_result FO3
+prove_mutation 'FO4: the exact product of two unsigned 32-bit constants is made with an overflow check of its own' src/compiler/ir/opt/fold.iyi \
+  'a &* c) # overflow-exact-product' \
+  'a * c) # overflow-exact-product' \
+  -- mutation_check FO4 simplify fold_overflow_const || fail 'FO4 was not caught'
+mutation_result FO4
 prove_mutation 'SZ2: a length short of the slot' src/compiler/ir/opt/sroa.iyi \
   'address.base.nil? && address.offset == expected # mutation SZ-len' \
   'address.base.nil? && address.offset <= expected # mutation SZ-len' \

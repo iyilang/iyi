@@ -1467,6 +1467,13 @@ prove_mutation 'ID14: a fill writes the byte one higher' src/compiler/ir/opt/idi
   '@builder.const_int(types.int8, fill + 1_i64)' \
   -- mutation_check ID14 idiom fill_ones || fail 'ID14 was not caught'
 mutation_result ID14
+prove_mutation 'ID15: a copy of bytes between addresses of no word is a call' src/compiler/ir/opt/idiom.iyi \
+  '      if size < 8_i64
+        either' \
+  '      if false
+        either' \
+  -- mutation_check ID15 idiom copy_bytes || fail 'ID15 was not caught'
+mutation_result ID15
 prove_mutation 'BD1: the bound of a constant is one past the constant' src/compiler/ir/opt/fold.iyi \
   '  when Op::ConstInt
     unsigned_value(bits, inst.aux_int)

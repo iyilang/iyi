@@ -231,6 +231,12 @@ class Idiom
       gap = @builder.sub(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
       room = @builder.sub(@builder.const_int(i64, 0_i64), @builder.shl(bytes, @builder.const_int(i64, 1_i64)))
       apart = @builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart
+      # Between addresses that are not both words' the call moves a byte at a time too, as slowly as the loop does.
+      if size < 8_i64
+        either = @builder.build_or(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
+        aligned = @builder.icmp(IntPredicate::EQ, @builder.build_and(either, @builder.const_int(i64, 7_i64)), @builder.const_int(i64, 0_i64)) # idiom-aligned
+        apart = @builder.build_and(apart, aligned)
+      end
       @builder.cond_br(apart, done, header)
       @builder.position_at_end(done)
       @builder.intrinsic(IntrinsicId::Memcpy, [types.ptr, types.ptr, i64], [dest, source.as(Value), bytes, @builder.const_int(types.int1, 0_i64)] of Value)

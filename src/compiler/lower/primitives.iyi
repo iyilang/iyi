@@ -384,19 +384,29 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   proc_type = receiver_type.as(ProcInstanceType)
   set_debug_place(low, low.call_location) # hosted codegen_primitive_proc_call (primitives.cr:1302)
   raise "BUG: proc_call argument count mismatch" unless arg_types.size == proc_type.arg_types.size
-  if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)
-    pending_visit_node("proc_call on #{proc_type.full_name}, which passes a value above 128 bytes through memory (hosted primitives.cr: codegen_primitive_proc_call)")
-  end
   args = [] of Value
   params = [] of IrType
   arg_types.each_with_index do |arg_type, index|
     expected = proc_type.arg_types[index]
     arg = upcast(low, values[index + 1], arg_type, expected)
-    args << (arg.type.pointer? ? to_rhs(low, arg, expected) : arg)
-    params << low.typer.llvm_type(expected)
+    if low.typer.passed_indirectly?(expected)
+      # Hosted: an indirect argument is passed as the storage holding it.
+      unless arg.type.pointer?
+        pending_visit_node("an indirectly passed #{expected.full_name} proc argument held as a value, not in memory (hosted primitives.cr: codegen_primitive_proc_call)")
+      end
+      args << arg
+      params << low.module.types.ptr(0)
+    else
+      args << (arg.type.pointer? ? to_rhs(low, arg, expected) : arg)
+      params << low.typer.llvm_type(expected)
+    end
   end
   fun_ptr = low.builder.extract_value(values[0], 0)
   ctx = low.builder.extract_value(values[0], 1)
+  if low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result(low, proc_type, fun_ptr, ctx, args, params, wants)
+    return
+  end
   null_block = low.new_block("ctx_is_null")
   context_block = low.new_block("ctx_is_not_null")
   is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
@@ -441,6 +451,39 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
     low.builder.unreachable
     low.last = llvm_nil(low)
   end
+end
+
+# A proc call whose result is passed indirectly (hosted codegen_call_or_invoke): the callee writes it into a slot of this
+# frame, passed last, and returns void. Each branch (a plain function, a closure) calls with a slot of its own, and the value is
+# the one of the branch taken.
+def codegen_proc_call_indirect_result(low : Lowerer, proc_type : ProcInstanceType, fun_ptr : Value, ctx : Value, args : Array(Value), params : Array(IrType), wants : Bool) : Nil
+  result_type = proc_type.return_type
+  slot_ptr = low.module.types.ptr(0)
+  plain_slot = low.alloca(low.typer.llvm_type(result_type), "")
+  closure_slot = low.alloca(low.typer.llvm_type(result_type), "")
+  plain_args = args.dup
+  plain_args << plain_slot
+  plain_params = params.dup
+  plain_params << slot_ptr
+  null_block = low.new_block("ctx_is_null")
+  context_block = low.new_block("ctx_is_not_null")
+  is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
+  low.builder.cond_br(is_null, null_block, context_block)
+  phi = LowerPhi.new(wants, slot_ptr, result_type)
+  low.builder.position_at_end(null_block)
+  plain_type = low.module.types.func(plain_params, low.module.types.void)
+  call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, plain_args, true)
+  phi.add(low, plain_slot, false)
+  low.builder.position_at_end(context_block)
+  closure_params = [low.module.types.ptr] of IrType
+  plain_params.each { |param| closure_params << param }
+  closure_args = [ctx] of Value
+  args.each { |arg| closure_args << arg }
+  closure_args << closure_slot
+  closure_type = low.module.types.func(closure_params, low.module.types.void)
+  call_or_invoke(low, CallAux.new(closure_type, CallConv::Iyi), fun_ptr, closure_args, true)
+  phi.add(low, closure_slot, true)
+  phi.close(low)
 end
 
 # Hosted primitives.cr 1272-1317: a literal tuple index names a field; a

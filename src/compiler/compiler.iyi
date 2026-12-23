@@ -18,6 +18,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger}
 import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/late_instances::{LateInstances}
+import compiler/semantic/main_visitor::{ProbeCollect}
 import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
@@ -123,8 +124,10 @@ pub class Compiler
   # among the probes it had (-1 when it stopped elsewhere), with *probe_said* what it stopped with.
   @probe_errors : Array(String) = [] of String
   @skip_probes : Array(Int32) = [] of Int32
-  @probe_failed : Int32 = -1
-  @probe_said : String = ""
+  @probe_failed : Array(Int32) = [] of Int32
+  @probe_said : Array(String) = [] of String
+  @probe_at : Array(String) = [] of String
+  @probe_error_at : Array(String) = [] of String
 
   PROBE_RUNS = 64
 
@@ -147,18 +150,34 @@ pub class Compiler
   # instance is new or hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
     @probe_errors = [] of String
+    @probe_error_at = [] of String
     @skip_probes = [] of Int32
     result = compile_retrying(root_filename)
     probe_runs = 0
-    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < PROBE_RUNS
+    while !@refusal.nil? && !@config.keep_going && !@probe_failed.empty? && probe_runs < PROBE_RUNS
       probe_runs += 1
-      # A later probe that stops with what only the port says (a construct it does not port) is where hosted's probing stops
-      # too, for it keeps only a code error and stops at any other.
-      break if !@probe_errors.empty? && Compiler.port_refusal?(@probe_said)
-      # A def whose probe stopped is not typed again by the next probes that call it, so what it said is said once: the same
-      # message, or the same `method X must return T`, from another probe is that def typed again here, which hosted does not do.
-      @probe_errors << @probe_said unless Compiler.said_before?(@probe_errors, @probe_said)
-      @skip_probes << Compiler.original_probe(@probe_failed, @skip_probes)
+      # The run typed every probe and kept those that did not type (ProbeCollect), the one it stopped in last. They are left
+      # out of the next run, which finds what they hid.
+      found = [] of Int32
+      stop = false
+      @probe_failed.each_with_index do |number, at|
+        said = @probe_said[at]
+        # A later probe that stops with what only the port says (a construct it does not port) is where hosted's probing stops
+        # too, for it keeps only a code error and stops at any other.
+        if !@probe_errors.empty? && Compiler.port_refusal?(said)
+          stop = true
+          break
+        end
+        # A def whose probe stopped is not typed again by the next probes that call it, so what it said is said once: the same
+        # message, or the same `method X must return T`, from another probe is that def typed again here, which hosted does not do.
+        unless Compiler.said_before?(@probe_errors, @probe_error_at, said, @probe_at[at])
+          @probe_errors << said
+          @probe_error_at << @probe_at[at]
+        end
+        found << Compiler.original_probe(number, @skip_probes)
+      end
+      break if stop
+      found.each { |number| @skip_probes << number }
       @refusal = nil
       @typed_links = [] of LinkAnnotationRecord
       @typed_thread_call = nil
@@ -225,12 +244,17 @@ pub class Compiler
     found
   end
 
-  def self.said_before?(errors : Array(String), message : String) : Bool
-    return true if errors.includes?(message)
+  # A def typed again by the probe of another is said once: the same message from the same place (two defs that say the same
+  # in different places are two errors, as hosted's are).
+  def self.said_before?(errors : Array(String), places : Array(String), message : String, place : String) : Bool
     cut = message.index(" but it is returning ")
-    return false if cut.nil?
-    head = message[0, cut.as(Int32)]
-    errors.any? { |error| error.starts_with?(head + " but it is returning ") }
+    head = cut.nil? ? nil : message[0, cut.as(Int32)] + " but it is returning "
+    errors.each_with_index do |error, index|
+      next unless places[index] == place
+      return true if error == message
+      return true if head && error.starts_with?(head)
+    end
+    false
   end
 
   # Whether *message* is the port saying it does not port something, not an error hosted would report.
@@ -451,7 +475,9 @@ pub class Compiler
   @[NoInline]
   def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
     reached = "parse"
-    @probe_failed = -1
+    @probe_failed = [] of Int32
+    @probe_said = [] of String
+    @probe_at = [] of String
     typed_start("declarations")
 
     declared = group do |g|
@@ -463,6 +489,9 @@ pub class Compiler
       return nil
     end
     typed = declared
+    collect = ProbeCollect.new
+    # IYI_NO_PROBE_COLLECT=1 types the probes one run at a time, as before they were collected (the gate compares the two).
+    typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering? || ENV["IYI_NO_PROBE_COLLECT"]? == "1"
     if @config.keep_going || LateInstances.discovering?
       # The probe's table: the body typer records each refusal on its node and goes on (total mode).
       typed.visitor.total = true
@@ -493,8 +522,16 @@ pub class Compiler
       live.close
     end
     if bodies.is_a?(Panicked)
-      @probe_failed = typed.visitor.probe_index
-      @probe_said = bodies.message
+      collect.numbers.each_with_index do |number, at|
+        @probe_failed << number
+        @probe_said << collect.messages[at]
+        @probe_at << collect.sites[at]
+      end
+      if typed.visitor.probe_index >= 0
+        @probe_failed << typed.visitor.probe_index
+        @probe_said << bodies.message
+        @probe_at << ""
+      end
       typed_refusal_site(typed, bodies.message)
       typed_refuse("bodies", reached, bodies.message)
       return nil

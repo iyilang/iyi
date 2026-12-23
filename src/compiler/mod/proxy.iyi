@@ -36,11 +36,11 @@ end
 pub class ModProxy
   # Per-object caps passed as --max-bytes: Go's 500 MiB for a module zip and 16 MiB for a manifest; a version list,
   # `.info`, a log lookup or tile gets 1 MiB.
-  DEFAULT_LIMIT = 1_048_576_i64
+  DEFAULT_LIMIT =   1_048_576_i64
   ZIP_LIMIT     = 524_288_000_i64
-  MOD_LIMIT     = 16_777_216_i64
+  MOD_LIMIT     =  16_777_216_i64
   # A stall ends a fetch after 30 s. The deadline bounds the whole fetch, redirects and a proxy's CONNECT included.
-  IDLE_TIMEOUT_MS = 30_000
+  IDLE_TIMEOUT_MS =    30_000
   DEADLINE_MS     = 1_800_000
 
   @@helper_path : String? = nil

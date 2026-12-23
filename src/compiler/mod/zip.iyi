@@ -13,8 +13,8 @@ pub class ModZip
   MOD_LIMIT =  16_777_216_i64
   # The format's own entry count, enforced while reading rather than only from the end record, and a depth no checkout
   # plausibly needs.
-  MAX_FILES = 65535
-  MAX_DEPTH =   100
+  MAX_FILES  =          65535
+  MAX_DEPTH  =            100
   LOCAL      = 0x04034b50_u32
   CENTRAL    = 0x02014b50_u32
   END_RECORD = 0x06054b50_u32

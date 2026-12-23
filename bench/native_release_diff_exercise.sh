@@ -230,6 +230,31 @@ mutation 'isel: the value of a checked i32 operation is never extended' "$ISEL" 
 mutation 'isel: an i32 result is never extended' "$ISEL" \
   '    t.bits == 32 && !@whole_reads.has_key?(i) ? v : canon(v, t) # low-half-result' \
   '    t.bits == 32 ? v : canon(v, t) # low-half-result' release operand_forms
+mutation 'peephole: a load folds into its first reader though it has another' "$PEEP" \
+  '          folded = (after[j] & bit_of(r)) == 0_u64 ? memory_form(load, lop, user, uop, r, zero_flag_only?(insts, j)) : nil # memory-operand-dead' \
+  '          folded = memory_form(load, lop, user, uop, r, zero_flag_only?(insts, j)) # memory-operand-dead' release operand_forms
+mutation 'peephole: a load moves down past a store' "$PEEP" \
+  '  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym,
+       XOp::Add,' \
+  '  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym,
+       XOp::Store, XOp::Add,' release operand_forms
+mutation 'peephole: a load moves down past a write of its address' "$PEEP" \
+  '        break unless memory_free?(uop, user) && (writes & (bases | bit_of(r))) == 0_u64 # memory-operand-between' \
+  '        break unless memory_free?(uop, user) # memory-operand-between' release operand_forms
+mutation 'peephole: the sign of a value loaded without one is read from memory' "$PEEP" \
+  ' && (load.signed || load.size == 64 || zero_only) # memory-test-sign' \
+  ' # memory-test-sign' release operand_forms
+mutation 'peephole: a 64-bit compare reads its memory at the width of a narrower load' "$PEEP" \
+  '    return nil unless !load.fp && user.size == load.size && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width' \
+  '    return nil unless !load.fp && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width' release operand_forms
+mutation 'encoder: a compare with memory on the left has it on the right' "$ENCODE" \
+  '    elsif inst.signed
+      put(with_mem(alu(7,' \
+  '    elsif false
+      put(with_mem(alu(7,' release operand_forms
+mutation 'peephole: a sum whose overflow is asked for becomes an address' "$PEEP" \
+  ' && !flags_wanted?(insts, k + 1) # sum-flags-unread' \
+  ' # sum-flags-unread' release operand_forms
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias

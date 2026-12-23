@@ -126,6 +126,27 @@ pub class FnEncoder
     inst.size == 32 ? 32 : 64
   end
 
+  def operand_from_memory(inst : MInst, op : XOp) : Nil
+    n = inst.uses.size
+    m = if op == XOp::OpMem
+          mem_base(reg(inst.uses[n - 1]), inst.imm)
+        elsif op == XOp::OpMemIdx
+          mem_index(reg(inst.uses[n - 2]), reg(inst.uses[n - 1]), inst.size // 8, inst.imm)
+        else
+          mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm)
+        end
+    registers = n - (op == XOp::OpMem ? 1 : (op == XOp::OpMemIdx ? 2 : 0))
+    if inst.fp
+      put(with_mem(sse_arith(inst.size == 64, inst.cond, reg(inst.defs[0]), 0), m))
+    elsif registers == 0
+      put(alu_imm_mem(7, inst.size, m, 0_i64)) # memory-compare-zero
+    elsif inst.signed
+      put(with_mem(alu(7, inst.size, reg(inst.uses[0]), 0), m)) # memory-on-the-left
+    else
+      put(with_mem(alu_load(inst.cond, inst.size, reg(inst.uses[0]), 0), m))
+    end
+  end
+
   def tied_alu(digit : Int32, inst : MInst) : Nil
     put(alu(digit, width(inst), reg(inst.uses[1]), reg(inst.defs[0])))
   end
@@ -318,6 +339,8 @@ pub class FnEncoder
         return
       end
       put(alu_imm(7, inst.size, reg(inst.uses[0]), inst.imm))
+    elsif op == XOp::OpMem || op == XOp::OpMemIdx || op == XOp::OpMemSym
+      operand_from_memory(inst, op)
     elsif op == XOp::Bt
       put(bt_rr(width(inst), reg(inst.uses[1]), reg(inst.uses[0]))) # bit-test-operands
     elsif op == XOp::Test

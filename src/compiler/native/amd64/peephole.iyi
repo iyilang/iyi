@@ -240,6 +240,8 @@ pub def peephole_function(fn : MFunction) : Int32
     removed = removed + fold_result_moves(fn.blocks[b], succs[b], rows)
     removed = removed + drop_flag_tests(fn.blocks[b])
     removed = removed + fold_frame_ops(fn.blocks[b], succs[b], rows)
+    removed = removed + fold_memory_operands(fn.blocks[b], succs[b], rows)
+    removed = removed + fold_copied_sums(fn.blocks[b])
     b = b + 1
   end
   removed
@@ -450,5 +452,230 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
     end
     block.insts = kept
   end
+  removed
+end
+
+# The registers live after each instruction of a block.
+def live_after_rows(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Array(UInt64)
+  insts = block.insts
+  after = Array(UInt64).new(insts.size, 0_u64)
+  live = 0_u64
+  succs.each { |s| live = live | rows[s] }
+  k = insts.size - 1
+  while k >= 0
+    after[k] = live
+    live = (live & ~writes_of(insts[k])) | reads_of(insts[k], amd64_op(insts[k].opcode))
+    k = k - 1
+  end
+  after
+end
+
+# The instructions a block keeps.
+def keep_unless(block : MBlock, gone : Array(Bool)) : Nil
+  kept = [] of MInst
+  k = 0
+  while k < block.insts.size
+    kept << block.insts[k] unless gone[k]
+    k = k + 1
+  end
+  block.insts = kept
+  nil
+end
+
+# Whether an instruction neither reads nor writes memory and is no boundary: a load may move down past it.
+def memory_free?(op : XOp, inst : MInst) : Bool
+  return false unless inst.asm.nil? && !inst.call && !inst.terminator
+  case op
+  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym,
+       XOp::Add, XOp::Sub, XOp::And, XOp::Or, XOp::Xor, XOp::AddImm, XOp::SubImm, XOp::AndImm, XOp::OrImm, XOp::XorImm,
+       XOp::ShlImm, XOp::ShrImm, XOp::SarImm, XOp::Imul, XOp::ImulImm, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv, XOp::FSqrt
+    true
+  else
+    false
+  end
+end
+
+# How far below a load the operation that takes it may be.
+LOAD_REACH = 4
+
+# `mov [m], r; op r, d` where nothing reads r afterwards is `op [m], d`: a compare, an ALU operation or a float one reads its
+# second operand from memory, and a compare its first. A narrow compare reads the memory at its own width, so the load's
+# extension is not asked for.
+def fold_memory_operands(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  return 0 if insts.size < 2
+  after = [] of UInt64
+  gone = [] of Bool
+  removed = 0
+  k = 0
+  while k + 1 < insts.size
+    load = insts[k]
+    lop = amd64_op(load.opcode)
+    if (lop == XOp::Load || lop == XOp::LoadIdx || lop == XOp::LoadSym) && load.asm.nil? && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.all? { |u| u.kind == OperandKind::Physical }
+      if after.empty?
+        after = live_after_rows(block, succs, rows)
+        gone = Array(Bool).new(insts.size, false)
+      end
+      r = load.defs[0].reg
+      bases = 0_u64
+      load.uses.each { |u| bases = bases | bit_of(u.reg) }
+      j = k + 1
+      while j < insts.size && j <= k + LOAD_REACH
+        user = insts[j]
+        uop = amd64_op(user.opcode)
+        if (reads_of(user, uop) & bit_of(r)) != 0_u64
+          folded = (after[j] & bit_of(r)) == 0_u64 ? memory_form(load, lop, user, uop, r, zero_flag_only?(insts, j)) : nil # memory-operand-dead
+          unless folded.nil?
+            insts[j] = folded.as(MInst)
+            gone[k] = true
+            removed = removed + 1
+          end
+          break
+        end
+        writes = writes_of(user)
+        break unless memory_free?(uop, user) && (writes & (bases | bit_of(r))) == 0_u64 # memory-operand-between
+        j = j + 1
+      end
+    end
+    k = k + 1
+  end
+  keep_unless(block, gone) if removed > 0
+  removed
+end
+
+# The operation of `user` with the register `r` read from the memory `load` reads, or nil when there is no such form.
+def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zero_only : Bool) : MInst?
+  return nil unless user.asm.nil? && user.uses.all? { |u| u.kind == OperandKind::Physical }
+  float = sse_opcode(uop)
+  digit = register_alu_digit(uop)
+  left = false
+  zero = false
+  if float >= 0
+    return nil unless load.fp && user.size == load.size && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
+  elsif uop == XOp::Test
+    # The sign of a value loaded without its sign is not the memory's, so only its being zero may be asked.
+    return nil unless !load.fp && user.size >= load.size && user.uses.size == 2 && user.uses[0].reg == r && user.uses[1].reg == r && (load.signed || load.size == 64 || zero_only) # memory-test-sign
+    zero = true
+  elsif digit == 7
+    return nil unless !load.fp && user.size == load.size && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width
+    left = user.uses[0].reg == r
+  elsif digit >= 0
+    return nil unless !load.fp && user.size == 64 && load.size == 64 && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
+  else
+    return nil
+  end
+  m = MInst.new((lop == XOp::Load ? XOp::OpMem : (lop == XOp::LoadIdx ? XOp::OpMemIdx : XOp::OpMemSym)).value.to_i32)
+  m.size = load.size
+  m.fp = float >= 0
+  m.signed = left || zero
+  m.cond = float >= 0 ? float : (zero ? 7 : digit)
+  m.imm = load.imm
+  m.sym = load.sym
+  user.defs.each { |d| m.defs << d }
+  m.uses << user.uses[left ? 1 : 0] unless zero
+  load.uses.each { |u| m.uses << u }
+  m
+end
+
+# Whether every reader of the flags instruction k leaves asks for equal or not equal.
+def zero_flag_only?(insts : Array(MInst), k : Int32) : Bool
+  j = k + 1
+  while j < insts.size
+    op = amd64_op(insts[j].opcode)
+    if reads_flags?(op)
+      return false unless insts[j].cond == 4 || insts[j].cond == 5
+    elsif writes_flags?(op) || !insts[j].asm.nil?
+      return true
+    end
+    j = j + 1
+  end
+  true
+end
+
+# The opcode byte of a scalar float operation that can read its second operand from memory, or -1.
+def sse_opcode(op : XOp) : Int32
+  case op
+  when XOp::FAdd then 0x58
+  when XOp::FMul then 0x59
+  when XOp::FSub then 0x5C
+  when XOp::FDiv then 0x5E
+  else
+    -1
+  end
+end
+
+# Whether an instruction reads the flags, and whether it may write them.
+def reads_flags?(op : XOp) : Bool
+  op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov || op == XOp::Adc || op == XOp::Sbb
+end
+
+def writes_flags?(op : XOp) : Bool
+  case op
+  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaFrame,
+       XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadFrame, XOp::LoadTpOff, XOp::Store, XOp::StoreIdx, XOp::StoreSym, XOp::StoreFrame,
+       XOp::StoreTpOff, XOp::StoreImm, XOp::Setcc, XOp::Cmov, XOp::Jcc, XOp::Jmp
+    false
+  else
+    true
+  end
+end
+
+# Whether the flags instruction k leaves are read: by a later one of the block before another writes them. No block reads
+# the flags another one left.
+def flags_wanted?(insts : Array(MInst), k : Int32) : Bool
+  j = k + 1
+  while j < insts.size
+    op = amd64_op(insts[j].opcode)
+    return true if reads_flags?(op) || !insts[j].asm.nil?
+    return false if writes_flags?(op)
+    j = j + 1
+  end
+  false
+end
+
+# `mov a, d; add $n, d` is `lea n(a), d`, and `mov a, d; add b, d` is `lea (a, b), d`, when nothing reads the sum's flags.
+def fold_copied_sums(block : MBlock) : Int32
+  insts = block.insts
+  return 0 if insts.size < 2
+  gone = [] of Bool
+  removed = 0
+  k = 0
+  while k + 1 < insts.size
+    copy = insts[k]
+    sum = insts[k + 1]
+    op = amd64_op(sum.opcode)
+    if (op == XOp::AddImm || op == XOp::SubImm || op == XOp::Add) && amd64_op(copy.opcode) == XOp::Mov && copy.asm.nil? && sum.asm.nil? && sum.size == 64 && copy.defs.size == 1 && copy.uses.size == 1 && copy.defs[0].kind == OperandKind::Physical && copy.uses[0].kind == OperandKind::Physical
+      d = copy.defs[0].reg
+      a = copy.uses[0].reg
+      tied = sum.defs.size == 1 && sum.defs[0].kind == OperandKind::Physical && sum.defs[0].reg == d && sum.uses[0].kind == OperandKind::Physical && sum.uses[0].reg == d
+      if tied && a != d && a != 4 && a != 5 && !flags_wanted?(insts, k + 1) # sum-flags-unread
+        m = nil.as(MInst?)
+        if op != XOp::Add
+          offset = op == XOp::AddImm ? sum.imm : 0_i64 &- sum.imm
+          if offset >= -2147483648_i64 && offset <= 2147483647_i64
+            m = MInst.new(XOp::Lea.value.to_i32)
+            m.imm = offset
+            m.uses << copy.uses[0]
+          end
+        elsif sum.uses.size == 2 && sum.uses[1].kind == OperandKind::Physical && sum.uses[1].reg != d && sum.uses[1].reg != 4 # copied-sum-other
+          m = MInst.new(XOp::LeaIdx.value.to_i32)
+          m.size = 8
+          m.uses << copy.uses[0]
+          m.uses << sum.uses[1]
+        end
+        unless m.nil?
+          m.as(MInst).defs << sum.defs[0]
+          insts[k + 1] = m.as(MInst)
+          gone = Array(Bool).new(insts.size, false) if gone.empty?
+          gone[k] = true
+          removed = removed + 1
+          k = k + 2
+          next
+        end
+      end
+    end
+    k = k + 1
+  end
+  keep_unless(block, gone) if removed > 0
   removed
 end

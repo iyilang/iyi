@@ -29,12 +29,12 @@ def show32(a : Int32, b : Int32) : Nil
   puts s < 0 ? 1 : 0
   puts d > b ? 1 : 0
   puts m <= a ? 1 : 0
-  puts (s >> 3).to_i64
-  puts (d >> 31).to_i64
+  puts((s >> 3).to_i64)
+  puts((d >> 31).to_i64)
   puts s // 7
   puts d % 11
-  puts (s &+ 1_i32 &- 1_i32).to_i64
-  puts (m &* 3_i32).to_i64
+  puts((s &+ 1_i32 &- 1_i32).to_i64)
+  puts((m &* 3_i32).to_i64)
   puts(s.to_i64 &* 2_i64)
   puts s == id32((-2147483647_i32 &- 1_i32)) ? 1 : 0
 end
@@ -48,8 +48,8 @@ def show16(a : Int16, b : Int16) : Nil
   puts m.to_i64
   puts s < 0_i16 ? 1 : 0
   puts d > b ? 1 : 0
-  puts (s >> 2).to_i64
-  puts (m &+ 1_i16).to_i64
+  puts((s >> 2).to_i64)
+  puts((m &+ 1_i16).to_i64)
   puts s.to_i32 &+ d.to_i32
 end
 
@@ -62,8 +62,8 @@ def show8(a : Int8, b : Int8) : Nil
   puts m.to_i64
   puts s < 0_i8 ? 1 : 0
   puts d > b ? 1 : 0
-  puts (s >> 1).to_i64
-  puts (m &+ 1_i8).to_i64
+  puts((s >> 1).to_i64)
+  puts((m &+ 1_i8).to_i64)
   puts s.to_i32 &+ d.to_i32
 end
 

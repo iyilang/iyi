@@ -115,7 +115,7 @@ pub class StringBuilder
   end
 
   def to_s : String
-    @parts.join("")
+    String.build(@size) { |text| @parts.each { |part| text << part } }
   end
 
   def empty? : Bool

@@ -393,7 +393,7 @@ pub class Compiler
     forget_typed_program
     clear_dead_stack
     collect_garbage
-    pace_from_here
+    pace_from_here(!tier_passes(@config.opt_tier).empty?)
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
     reached = optimized.as(String)

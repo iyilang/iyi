@@ -40,9 +40,10 @@ pub class CollectorGrowth
   CEILING = 5368709120_u64
 
   # What a compile may allocate between two collections once its program is lowered: a percentage of what the last one kept,
-  # and this much at the least, so that a small program is not collected for a heap no larger than its front end's was.
+  # and this much at the least. hello and samples/iyi/collections.iyi built with --release peak at 175 and 193 MB with it,
+  # under what the hosted compiler takes for them, and at 350 and 362 with 256 MiB, for 11% and 5% fewer instructions.
   PACED_GROWTH =       200_u64
-  PACED_LEAST  = 268435456_u64
+  PACED_LEAST  = 100663296_u64
 
   # The heap `note_lowered_heap` found, 0 before.
   @@heap : UInt64 = 0_u64
@@ -122,10 +123,12 @@ pub def note_lowered_heap : Nil
   {% end %}
 end
 
-# Called when the program is lowered and its typed form dropped: from here on `pace_collector` runs the collections of a
-# compile that is not over LARGE_HEAP.
-pub def pace_from_here : Nil
-  CollectorGrowth.paced = !CollectorGrowth.asked && !CollectorGrowth.large?
+# Called when the program is lowered and its typed form dropped, with whether an optimizer runs: from here on
+# `pace_collector` runs the collections of a compile that is not over LARGE_HEAP. The native phase of a small program
+# (CollectorGrowth::SMALL_HEAP) allocates too little to be worth one of its own.
+pub def pace_from_here(optimized : Bool) : Nil
+  heap = CollectorGrowth.heap
+  CollectorGrowth.paced = !CollectorGrowth.asked && !CollectorGrowth.large? && (optimized || heap >= CollectorGrowth::SMALL_HEAP)
 end
 
 # Called where the compile takes up a function to optimize or to encode, a place where nothing it made for the function

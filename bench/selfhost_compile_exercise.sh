@@ -924,6 +924,10 @@ inherited_new_shadow_port() {
 recursive_alias_overload_port() {
   prelude_port recursive_alias_overload "$REPO/bench/fixtures/compile_recursive_alias_overload" main.iyi
 }
+# Overloads placed again once the aliases resolve read each restriction with the imports of the file that wrote it.
+overload_imports_port() {
+  prelude_port overload_imports "$REPO/bench/fixtures/compile_overload_imports" main.iyi
+}
 # A recursive alias holding an alias its file imported (`Bytes`), met as the argument type of `Array#==`, is read with that file's imports.
 alias_file_imports_port() {
   prelude_port alias_file_imports "$REPO/bench/fixtures/compile_alias_file_imports" main.iyi
@@ -1482,6 +1486,15 @@ if prelude_shipped recursive_alias_overload "$REPO/bench/fixtures/compile_recurs
   echo "  compile_recursive_alias_overload: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_alias_overload.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: overloads next to a recursive alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped overload_imports "$REPO/bench/fixtures/compile_overload_imports" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_overload_imports.txt")" = "$(printf 'key\nnilable key\nany\nkey\nkey\nnilable key\nany')" ] \
+   && overload_imports_port; then
+  echo "  compile_overload_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_overload_imports.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: overloads beside an alias of a union were ordered without their file's imports: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4202,6 +4215,14 @@ mutate_compiler_source "a global path reads the old package spelling" \
   '    return nil if found.nil?
 ' \
   -- check_port_fn moved_package_port
+mutate_compiler_source "a restriction compared for the overload order is read with the imports of the file that wrote it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if imports = program.written_imports(path)
+      program.current_imports = imports
+    end
+' \
+  '' \
+  -- check_port_fn overload_imports_port
 mutate_compiler_source "an alias value is read with the imports of the file that wrote it" \
   "$REPO/src/compiler/types/lookup.iyi" \
   '    if imports = program.written_imports(alias_type.value)

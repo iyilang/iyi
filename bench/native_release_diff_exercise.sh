@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold pressure_frame"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold pressure_frame idiom_loops idiom_overlap"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -284,6 +284,17 @@ X86_PRESSURE=1 mutation 'peephole: a slot is read by the operation though its re
   ' && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0' \
   ' && register_alu_digit(sop) >= 0' release pressure_frame
 # framealu-end
+
+# idiom-begin
+# A loop that copies or fills one element at a time is a call of memmove or memset for a run of enough bytes (min_bytes): the
+# size of the call is the count of elements times their size, and a fill's byte is the one the word repeats.
+mutation 'idiom: the size of a copy of words is the count of them, in bytes' src/compiler/ir/opt/idiom.iyi \
+  '    bytes = size == 1_i64 ? count : @builder.mul(count, @builder.const_int(i64, size))' \
+  '    bytes = count' release idiom_loops idiom_overlap
+mutation 'idiom: a copy whose destination lies inside the source is made by the call' src/compiler/ir/opt/idiom.iyi \
+  '      forward = @builder.icmp(IntPredicate::UGE, gap, room)' \
+  '      forward = @builder.icmp(IntPredicate::ULE, gap, room)' release idiom_overlap
+# idiom-end
 
 # imm-begin
 # A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the

@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold pressure_frame idiom_loops idiom_overlap"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -270,6 +270,22 @@ mutation 'isel: a narrow signed global is loaded without its sign' "$ISEL" \
 mutation 'encode: a thread-local load folded into %fs is made through %gs' "$ENCODE" \
   'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
   'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' default,release tls_fold
+# A fiber that parks or is preempted may go on on another thread: the thread pointer is read in the access, not once in the function.
+mutation 'isel: a thread-local is read through the thread pointer the function was entered with' "$ISEL" \
+  '  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+' \
+  '  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    entered = gpr
+    first = xop(XOp::LoadTp)
+    first.defs << vop(entered)
+    @mf.blocks[0].insts.insert(0, first)
+    address = xop(XOp::LeaTpOff)
+    address.sym = sym
+    address.defs << vop(gpr)
+    address.uses << vop(entered)
+    emit(address)
+    return load_leaf(address.defs[0], off, lt, zero) if sym >= 0
+' release tls_migrate
 # tls-end
 
 # framealu-begin

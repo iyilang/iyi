@@ -17,5 +17,9 @@ int main(void) {
   printf("%ld\n", first + 1);
   first = 55;
   printf("%ld\n", first);
+  first = 23; /* on this thread; the other thread's was 0 and is 1000 after */
+  printf("%ld\n", first * 100);
+  first = 24;
+  printf("%ld\n", first * 100 + 1000);
   return 0;
 }

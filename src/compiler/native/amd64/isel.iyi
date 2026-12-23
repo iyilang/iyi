@@ -3060,7 +3060,7 @@ class X64Isel
     found = match_int_address(p.args[0], block, consumed)
     return if found.nil?
     address = found.as(IntAddress)
-    tls = tls_address(address, block)
+    tls = tls_address(p, address, block)
     unless tls.nil?
       @deferred[p] = DeferredKind::TlsAddress
       consumed.each { |c| @deferred[c] = DeferredKind::TlsAddress }
@@ -3090,9 +3090,29 @@ class X64Isel
     aux.template == "movq $$${1:P}@TPOFF, $0" && aux.constraints == "=r,s" && target.is_a?(Global) && target.as(Global).tls == TlsModel::LocalExec
   end
 
+  # Whether every access through `p` follows the read `tp` of the thread pointer in its block with no call between. A fiber
+  # moves to another thread only inside a call or on a loop's back edge, so such an access reads %fs on the thread `tp` was
+  # read on; one past a call would name the variable of the thread the fiber woke on, where `p` names the first thread's.
+  def on_one_thread?(p : Inst, tp : Inst, block : Int32) : Bool
+    left = @uses[p]? || 0
+    insts = @fn.blocks[block].insts
+    k = @places[tp] + 1
+    while k < insts.size
+      i = insts[k]
+      if (i.op == Op::Load && i.args[0] == p) || (i.op == Op::Store && i.args[1] == p)
+        left = left - 1
+        return true if left == 0
+      elsif (i.op == Op::Call || i.op == Op::Invoke) && !thread_offset_read?(i)
+        return false # tls-fold-past-call
+      end
+      k = k + 1
+    end
+    false
+  end
+
   # The symbol of a thread-local when `address` is the thread pointer plus its offset (and a constant): the access names
   # %fs:sym@TPOFF itself. The two reads are deferred with the address, so neither is made.
-  def tls_address(address : IntAddress, block : Int32) : Int32?
+  def tls_address(p : Inst, address : IntAddress, block : Int32) : Int32?
     return nil unless address.scale == 1 && !address.index.nil? && !win64? && @desc.tls == TlsForm::LocalExec
     first = address.base
     second = address.index.as(Value)
@@ -3103,6 +3123,7 @@ class X64Isel
     end
     return nil unless thread_pointer_read?(first) && thread_offset_read?(second)
     return nil unless single_local_use?(first, block) && single_local_use?(second, block)
+    return nil unless on_one_thread?(p, first.as(Inst), block)
     @deferred[first.as(Inst)] = DeferredKind::TlsAddress
     @deferred[second.as(Inst)] = DeferredKind::TlsAddress
     symbol_index(second.as(Inst).args[1].as(Global).name)

@@ -1368,6 +1368,20 @@ prove_mutation "thread-locals: an offset another instruction reads too is folded
   '    return nil unless single_local_use?(first, block) && single_local_use?(second, block)' \
   '    return nil unless single_local_use?(first, block)' \
   check_tls_hosted
+prove_mutation "thread-locals: an address kept across a call that moves the fiber is made again after the call" "$ISEL" \
+  '        return false # tls-fold-past-call' \
+  '        left = left + 0 # tls-fold-past-call' \
+  check_tls_hosted
+prove_mutation "sign extension: an i1 is left as the 0 or 1 its register holds" "$ISEL" \
+  'bind_result(i, [signed_value(src, src_type)]) # sext-canonical' \
+  'bind_result(i, [src]) # sext-canonical' \
+  check_hazards
+prove_mutation "frame operands: a 32-bit checked operation reads its slot in 64 bits, so its overflow is not seen" src/compiler/native/amd64/peephole.iyi \
+  '        m.size = second.size
+        m.cond = register_alu_digit(sop)' \
+  '        m.size = 64
+        m.cond = register_alu_digit(sop)' \
+  check_hazards
 prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
   '    branch_if(cc_l, below.index)' \
   '    branch_if(cc_g, below.index)' \

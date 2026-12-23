@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -188,6 +188,19 @@ mutation 'isel: an inline fill steps eight bytes past a smaller final chunk, so 
 mutation 'isel: an inline zero fill writes ones' "$ISEL" \
   '        pattern = const_gpr(byte &* 72340172838076673_i64)' '        pattern = const_gpr(1_i64)' default,release memory_ops
 # memory-end
+
+# rotate-begin
+# Two shifts of one value by amounts that add up to its width are a rotate; any other pair is not.
+mutation 'isel: shifts whose amounts do not add up to the width are a rotate' "$ISEL" \
+  'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' \
+  'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' release rotates
+mutation 'isel: shifts of two different values are a rotate' "$ISEL" \
+  'left.args[0] == right.args[0]' \
+  'true' release rotates
+mutation 'isel: a 32-bit rotate is done in 64 bits' "$ISEL" \
+  '    m.size = t.bits == 32 ? 32 : 64' \
+  '    m.size = 64' release rotates
+# rotate-end
 
 echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"
 if [ "$failures" -eq 0 ]; then

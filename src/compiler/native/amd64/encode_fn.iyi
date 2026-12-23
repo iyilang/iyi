@@ -262,6 +262,8 @@ pub class FnEncoder
       put(shift_imm(5, 64, reg(inst.defs[0]), inst.imm))
     elsif op == XOp::SarImm
       put(shift_imm(7, 64, reg(inst.defs[0]), inst.imm))
+    elsif op == XOp::RolImm
+      put(shift_imm(0, width(inst), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::Neg
       put(unary(3, 64, reg(inst.defs[0])))
     elsif op == XOp::Not

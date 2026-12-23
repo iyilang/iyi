@@ -9719,7 +9719,13 @@ pub class MainVisitor < TypeNodeHost
   # iyi: the names a node's file imported become the names in scope (SPEC.md R-2b). A node with
   # no location (a generated def) keeps the scope it is typed from.
   # The import tables are keyed by the name the file was loaded under; the normalized name
-  # is computed only when the raw one misses (normalize_path allocates).
+  # is computed only when the raw one misses (normalize_path allocates). The tables of the last file entered are kept:
+  # a call's candidates are in one file as a rule.
+  @scope_file : String = ""
+  @scope_tables_made : Int32 = -1
+  @scope_imports : Hash(String, Type)? = nil
+  @scope_import_defs : Hash(String, Array(Def))? = nil
+
   def enter_file_scope(node : ASTNode, required : Bool = false) : Nil
     if loc = scope_location(node)
       raw = loc.import_file
@@ -9730,9 +9736,19 @@ pub class MainVisitor < TypeNodeHost
         @program.current_import_defs = merged[1]
         return nil
       end
+      if raw.object_id == @scope_file.object_id && @scope_tables_made == @program.import_tables_made
+        @program.current_imports = @scope_imports.as(Hash(String, Type))
+        @program.current_import_defs = @scope_import_defs.as(Hash(String, Array(Def)))
+        return nil
+      end
       imports = @program.file_imports[raw]?
       defs = @program.file_import_defs[raw]?
-      if imports.nil? || defs.nil?
+      if imports && defs
+        @scope_file = raw
+        @scope_tables_made = @program.import_tables_made
+        @scope_imports = imports
+        @scope_import_defs = defs
+      else
         filename = normalize_path(raw)
         imports = imports || @program.file_imports[filename]?
         defs = defs || @program.file_import_defs[filename]?

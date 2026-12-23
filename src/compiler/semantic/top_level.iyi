@@ -3770,6 +3770,11 @@ pub class UnionType < Type
     end
   end
 
+  # What a macro reads as `T.class` of a union (`Int32?`).
+  def macro_instance_metaclass : Type?
+    metaclass
+  end
+
   # Hosted UnionType#metaclass (types.cr 3569): a GenericClassInstanceMetaclassType of the union, made once.
   def metaclass : UnionMetaclassType
     if meta = @union_metaclass
@@ -4099,7 +4104,11 @@ pub class MacroTypeLinks
   end
 
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
-    return facts unless type.macro_links?
+    unless type.macro_links?
+      # A union has no relatives a macro reads, but a metaclass: `T.class.has_method?(:from_db_row)` for `T = Int32?`.
+      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass
+      return facts
+    end
     facts.abstract = type.abstract?
     facts.superclass_of = -> : ASTNode? { superclass_node(type, scope) }
     facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { subclass_nodes(type, all, scope) }

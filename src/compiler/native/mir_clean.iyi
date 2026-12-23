@@ -147,11 +147,24 @@ def branch_targets(fn : MFunction) : Array(Bool)
   named
 end
 
+# A branch to a block that holds one jump goes where that jump goes. One to the next block falls into it.
+def thread_jumps(fn : MFunction) : Nil
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless block_branch?(fn.isa, inst) && inst.target >= 0 && inst.target != block.index + 1
+      over = fn.blocks[inst.target]
+      next unless over.insts.size == 1 && is_role?(fn.isa, over.insts[0], Role::Branch) && over.funclet == block.funclet && over.eh_succs.empty? && over.insts[0].target != block.index
+      inst.target = over.insts[0].target # thread-jump
+    end
+  end
+end
+
 # The next block is already adjacent after frame layout, so its unconditional branch is redundant. A conditional
 # branch over a block that holds one jump, to the block after it, goes to that jump's destination under the opposite
 # condition: the jump block is then empty and the code falls through it.
 pub def elide_fallthrough(fn : MFunction) : Int32
   return 0 unless mir_clean_enabled?
+  thread_jumps(fn) if fn.eh.nil?
   removed = 0
   b = 0
   while b + 1 < fn.blocks.size

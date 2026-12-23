@@ -19,25 +19,21 @@ body:
   %next = add nsw i32 %i, 1
   br label %while
 fail:
-  %done = phi i32 [ %i, label %while ], [ %13, label %idiom ]
+  %done = phi i32 [ %i, label %while ], [ %count, label %idiom ]
   ret i32 %done
 idiom.check:
   %1 = sext i32 %count to i64
-  %2 = icmp sgt i64 %1, 0
-  %3 = select i1 %2, i64 %1, i64 0
-  %4 = mul i64 %3, 4
-  %5 = icmp uge i64 %4, 16
-  %6 = ptrtoint ptr %dst to i64
-  %7 = ptrtoint ptr %src to i64
-  %8 = sub i64 %6, %7
-  %9 = sub i64 %8, 1
-  %10 = sub i64 %4, 1
-  %11 = icmp uge i64 %9, %10
-  %12 = and i1 %5, %11
-  br i1 %12, label %idiom, label %while
+  %2 = mul i64 %1, 4
+  %3 = ptrtoint ptr %dst to i64
+  %4 = ptrtoint ptr %src to i64
+  %5 = sub i64 %3, %4
+  %6 = shl i64 %2, 1
+  %7 = sub i64 0, %6
+  %8 = sub i64 %5, %2
+  %9 = icmp ule i64 %8, %7
+  br i1 %9, label %idiom, label %while
 idiom:
-  intrinsic llvm.memmove.p0.p0.i64(ptr %dst, ptr %src, i64 %4, i1 false)
-  %13 = trunc i64 %3 to i32
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %2, i1 false)
   br label %fail
 }
 

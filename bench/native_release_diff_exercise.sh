@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -302,14 +302,19 @@ X86_PRESSURE=1 mutation 'peephole: a slot is read by the operation though its re
 # framealu-end
 
 # idiom-begin
-# A loop that copies or fills one element at a time is a call of memmove or memset for a run of enough bytes (min_bytes): the
+# A loop that copies or fills one element at a time is a call of memcpy or memset for a run of enough bytes (min_bytes): the
 # size of the call is the count of elements times their size, and a fill's byte is the one the word repeats.
 mutation 'idiom: the size of a copy of words is the count of them, in bytes' src/compiler/ir/opt/idiom.iyi \
   '    bytes = size == 1_i64 ? count : @builder.mul(count, @builder.const_int(i64, size))' \
   '    bytes = count' release idiom_loops idiom_overlap
 mutation 'idiom: a copy whose destination lies inside the source is made by the call' src/compiler/ir/opt/idiom.iyi \
-  '      forward = @builder.icmp(IntPredicate::UGE, gap, room)' \
-  '      forward = @builder.icmp(IntPredicate::ULE, gap, room)' release idiom_overlap
+  '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
+  '@builder.icmp(IntPredicate::NE, gap, @builder.const_int(i64, 0_i64)) # idiom-apart' release idiom_overlap
+# References are copied with the collector's barrier, which keeps their loop a loop: a round of gc_idiom that lost the barrier
+# loses the payload it moved under a mark.
+mutation 'barrier: every barrier is taken for one of a stack address, so a copied reference is not shaded' src/compiler/ir/opt/barrier.iyi \
+  '    return stack if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
+  '    return true if stack_only # mutation S9B2: early pass must not remove a heap barrier' release gc_idiom
 # idiom-end
 
 # imm-begin

@@ -24,20 +24,16 @@ fail:
   ret i32 0
 idiom.check:
   %1 = sext i32 %count to i64
-  %2 = icmp sgt i64 %1, 0
-  %3 = select i1 %2, i64 %1, i64 0
-  %4 = icmp uge i64 %3, 8
-  %5 = ptrtoint ptr %dst to i64
-  %6 = ptrtoint ptr %src to i64
-  %7 = sub i64 %5, %6
-  %8 = sub i64 %7, 1
-  %9 = sub i64 %3, 1
-  %10 = icmp uge i64 %8, %9
-  %11 = and i1 %4, %10
-  br i1 %11, label %idiom, label %while
+  %2 = ptrtoint ptr %dst to i64
+  %3 = ptrtoint ptr %src to i64
+  %4 = sub i64 %2, %3
+  %5 = shl i64 %1, 1
+  %6 = sub i64 0, %5
+  %7 = sub i64 %4, %1
+  %8 = icmp ule i64 %7, %6
+  br i1 %8, label %idiom, label %while
 idiom:
-  intrinsic llvm.memmove.p0.p0.i64(ptr %dst, ptr %src, i64 %3, i1 false)
-  %12 = trunc i64 %3 to i32
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %1, i1 false)
   br label %fail
 }
 

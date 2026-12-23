@@ -333,7 +333,7 @@ fixture_check simplify fold_bounded_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
-# Loops that copy or fill one element at a time are a memmove or a memset behind a test of the size and the overlap.
+# Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
 for name in copy_bytes copy_words copy_exit_phi copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones; do fixture_check idiom "$name" changed; done
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_unsigned_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep; do fixture_check idiom "$name" keep; done
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
@@ -1303,9 +1303,9 @@ prove_mutation 'NR2: the predicates of the two compares are not looked at' src/c
   'return nil unless low.aux_int >= 0_i64' \
   -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
 mutation_result NR2
-prove_mutation 'ID1: a copy whose destination lies inside the source is taken for a copy forward' src/compiler/ir/opt/idiom.iyi \
-  '      forward = @builder.icmp(IntPredicate::UGE, gap, room)' \
-  '      forward = @builder.icmp(IntPredicate::ULE, gap, room)' \
+prove_mutation 'ID1: a copy whose ranges meet is made by the call' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
+  '@builder.icmp(IntPredicate::UGE, @builder.sub(gap, bytes), room) # idiom-apart' \
   -- mutation_check ID1 idiom copy_bytes || fail 'ID1 was not caught'
 mutation_result ID1
 prove_mutation 'ID2: a volatile load is a copy' src/compiler/ir/opt/idiom.iyi \
@@ -1338,11 +1338,9 @@ prove_mutation 'ID7: an index that steps by two is a copy' src/compiler/ir/opt/i
   '        return unless increment.nil? && inst == from_body && inst.args[0] == phi' \
   -- mutation_check ID7 idiom copy_step_keep || fail 'ID7 was not caught'
 mutation_result ID7
-prove_mutation 'ID8: a run too short for the call is made by it' src/compiler/ir/opt/idiom.iyi \
-  '    ok = @builder.icmp(IntPredicate::UGE, bytes, @builder.const_int(i64, min_bytes(size)))
-    if copy' \
-  '    ok = @builder.icmp(IntPredicate::UGE, bytes, @builder.const_int(i64, 0_i64))
-    if copy' \
+prove_mutation 'ID8: a run of one element is made by the call' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::SGE, bound, @builder.const_int(phi.type, elements)) # idiom-long-run' \
+  '@builder.icmp(IntPredicate::SGE, bound, @builder.const_int(phi.type, 1_i64)) # idiom-long-run' \
   -- mutation_check ID8 idiom fill_zero_words || fail 'ID8 was not caught'
 mutation_result ID8
 prove_mutation 'ID9: every run goes to the test of the call' src/compiler/ir/opt/idiom.iyi \

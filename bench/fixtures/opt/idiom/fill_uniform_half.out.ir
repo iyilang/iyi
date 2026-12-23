@@ -5,9 +5,9 @@ target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:
 define internal void @f(ptr %dst, i64 %count, i16 %fill) {
 entry:
   %0 = icmp sge i64 %count, 4
-  br i1 %0, label %idiom.check, label %while
+  br i1 %0, label %idiom, label %while
 while:
-  %i = phi i64 [ 0, label %entry ], [ %next, label %body ], [ 0, label %idiom.check ]
+  %i = phi i64 [ 0, label %entry ], [ %next, label %body ]
   %c = icmp slt i64 %i, %count
   br i1 %c, label %body, label %done
 body:
@@ -17,14 +17,9 @@ body:
   br label %while
 done:
   ret void
-idiom.check:
-  %1 = icmp sgt i64 %count, 0
-  %2 = select i1 %1, i64 %count, i64 0
-  %3 = mul i64 %2, 2
-  %4 = icmp uge i64 %3, 8
-  br i1 %4, label %idiom, label %while
 idiom:
-  intrinsic llvm.memset.p0.i64(ptr %dst, i8 1, i64 %3, i1 false)
+  %1 = mul i64 %count, 2
+  intrinsic llvm.memset.p0.i64(ptr %dst, i8 1, i64 %1, i1 false)
   br label %done
 }
 

@@ -472,7 +472,8 @@ pub class ArgRestriction
         generic_node.type_vars.each do |arg_node|
           arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
           return arg if arg.is_a?(LookupError)
-          args << arg.as(Type)
+          # A generic's argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.
+          args << TypeQueries.virtual_type(arg.as(Type))
         end
         generic = base_type.as(GenericClassType)
         if generic.reference_storage && !generic.reference_storage_argument?(args[0])

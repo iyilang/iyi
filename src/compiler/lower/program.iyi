@@ -175,6 +175,7 @@ pub def type_bodies(typed : TypedProgram) : Nil
   typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?
   typed.root.accept(typed.visitor)
   typed.visitor.recalculate_subclass_calls
+  typed.visitor.check_leaf_branches
   if LateInstances.discovering?
     LateInstances.harvest(typed.prog, typed.visitor.refusals.map { |refusal| refusal.reason })
   end

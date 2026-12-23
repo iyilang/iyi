@@ -72,7 +72,7 @@ import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, Gene
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
-import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
+import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
@@ -1928,9 +1928,15 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
             pt = lib_fun.arg_types[i]
           end
           check_lib_aggregate(pt, "argument")
-          # Extra arguments stay variadic at the call site, outside the declared signature.
-          params << low.typer.llvm_type(pt) if fixed
-          values << v.as(Value)
+          if arg_t.is_a?(ProcInstanceType)
+            # Hosted prepare_call_args_external: a proc goes to C as its function pointer (check_proc_is_not_closure).
+            params << low.module.types.ptr(0) if fixed
+            values << proc_function_for_c(low, v.as(Value))
+          else
+            # Extra arguments stay variadic at the call site, outside the declared signature.
+            params << low.typer.llvm_type(pt) if fixed
+            values << v.as(Value)
+          end
         end
       end
     end

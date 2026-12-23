@@ -17,7 +17,7 @@ import compiler/lower/pending::{refuse_port}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, GenericClassType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{GenericClassInstanceMetaclassType, ProcInstanceType}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
@@ -193,7 +193,7 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
 
   class_owner : Type? = nil
   frame = low.current_context.type
-  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
+  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
     class_owner = frame
   end
   # A generic class's method runs on its instance's metaclass, which is passed as self: the literal has no self of its

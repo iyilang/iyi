@@ -247,19 +247,45 @@ pub class LateCallCollector < Visitor
   end
 end
 
+# An `if` typed by its one branch because the call in the other had no concrete receiver, and that branch.
+pub class LeafBranch
+  getter node : If
+  getter branch : ASTNode
+
+  def initialize(@node : If, @branch : ASTNode)
+  end
+end
+
+# Marks every path of a tree the compiler wrote, which the export wall of a path does not judge (hosted checks the paths a
+# program wrote: path_lookup.cr private_path).
+pub class SyntheticPaths < Visitor
+  def visit(node : Path) : Bool
+    node.iyi_synthetic = true
+    true
+  end
+end
+
 # Whether a tree holds a call left untyped for want of a concrete class (MainVisitor#leaf_call_untyped?), in its own nodes
 # or in what a literal of it expands to.
 pub class LeafCallFinder < Visitor
   getter found : Bool = false
 
-  def initialize(@visitor : MainVisitor)
+  def initialize(@visitor : MainVisitor, @live : Bool = false)
   end
 
   def visit_any(node : ASTNode) : Bool
     return false if @found
     if @visitor.leaf_call?(node)
-      @found = true
-      return false
+      # A live check asks the receiver again: a call whose receiver has a concrete class now is no leaf.
+      still = !@live
+      if @live && node.is_a?(Call) && (receiver = node.as(Call).obj)
+        owner = @visitor.type_of?(receiver)
+        still = !owner.nil? && TypeQueries.abstract_leaf?(owner.as(Type))
+      end
+      if still
+        @found = true
+        return false
+      end
     end
     if expanded = @visitor.expansions[node]?
       expanded.accept(self)
@@ -838,6 +864,7 @@ pub class MainVisitor < TypeNodeHost
   # the compilation may be retried with the instances made first, and a raised refusal would print its panic line
   # before the retry knows. The bodies pass then refuses with it after the pass (compiler.iyi typed_module).
   getter deferred_refusal : String? = nil
+  @leaf_branches : Array(LeafBranch) = [] of LeafBranch
   property in_type_args : Int32 = 0
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
@@ -1351,7 +1378,7 @@ pub class MainVisitor < TypeNodeHost
     if t = @node_types[node]?
       t
     else
-      raise("BUG: node has no type: #{node.to_s}")
+      raise("BUG: node has no type: #{node.to_s}\n  written at #{node.location}")
     end
   end
 
@@ -1374,7 +1401,7 @@ pub class MainVisitor < TypeNodeHost
         raise(reason)
       end
       return nil if leaf_call_below?(node)
-      raise("BUG: node has no type: #{node.to_s}")
+      raise("BUG: node has no type: #{node.to_s}\n  written at #{node.location}")
     end
     nil
   end
@@ -1383,6 +1410,15 @@ pub class MainVisitor < TypeNodeHost
   # reads an untyped expression untyped, and reports nothing.
   def leaf_call_below?(node : ASTNode) : Bool
     finder = LeafCallFinder.new(self)
+    node.accept(finder)
+    finder.found
+  end
+
+  # Whether the tree still holds a leaf call at the end of the typing: its receiver, an abstract type no concrete class
+  # descended from when the call was typed, may have got one since (a generic subclass made after it), which a call typed
+  # again would see and this one was not.
+  def leaf_call_below_live?(node : ASTNode) : Bool
+    finder = LeafCallFinder.new(self, true)
     node.accept(finder)
     finder.found
   end
@@ -5958,8 +5994,34 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, then_type)
     elsif else_type && (then_unreachable || then_dead || speculative || @dead_depth > 0)
       set_type(node, else_type)
+    elsif then_type && else_type.nil? && leaf_call_below?(node.else)
+      # A branch whose call has no concrete receiver (an abstract class nothing instantiates, or a generic one with no
+      # instance yet) has no type, and hosted binds the `if` to the branch that has one. A concrete class made later
+      # would give the call one (check_leaf_branches).
+      set_type(node, then_type)
+      @leaf_branches << LeafBranch.new(node, node.else)
+    elsif else_type && then_type.nil? && leaf_call_below?(node.then)
+      set_type(node, else_type)
+      @leaf_branches << LeafBranch.new(node, node.then)
     end
     false
+  end
+
+  # The end of the typing: a branch left without a type for want of a concrete receiver, whose receiver has got one since
+  # (a generic subclass made after the call was typed), changes type from nothing to the instance's, and hosted re-types
+  # what it flows into (Call#on_new_subclass). The program is typed again with the generic instances made first, as for
+  # any call typed before them (LateInstances).
+  def check_leaf_branches : Nil
+    @leaf_branches.each do |site|
+      next if leaf_call_below_live?(site.branch)
+      reason = "not ported: a branch of an `if` was typed with no concrete receiver for its call, and one was made after (hosted semantic/call.cr Call#on_new_subclass re-types what the call flows into)"
+      if LateInstances.defer?
+        @deferred_refusal = reason if @deferred_refusal.nil?
+      else
+        refuse(site.node, reason)
+      end
+    end
+    nil
   end
 
   def endless_while_cond?(cond : ASTNode) : Bool
@@ -7610,7 +7672,7 @@ pub class MainVisitor < TypeNodeHost
     arg_types = [] of Type
     args.each do |arg|
       found = child_type(arg)
-      return Matches.new([] of Match, false, "argument has no analysed type") if found.nil?
+      return Matches.new([] of Match, false, "argument has no analysed type (`#{arg}` of the call `#{name}` at #{call_node.location})") if found.nil?
       arg_types << found.as(Type)
     end
     indexer = CallRecalculation.check_tuple_indexer(lookup_in, name, args, type_node_system(@program), @current_type)
@@ -9180,6 +9242,13 @@ pub class MainVisitor < TypeNodeHost
   def enter_file_scope(node : ASTNode, required : Bool = false) : Nil
     if loc = node.location
       raw = loc.import_file
+      if loc.pragma_file && !loc.macro_origin.empty?
+        # Code a `run` program printed under a pragma of its own: typed in the scope of its caller, as hosted types it.
+        merged = @program.expansion_tables(raw)
+        @program.current_imports = merged[0]
+        @program.current_import_defs = merged[1]
+        return nil
+      end
       imports = @program.file_imports[raw]?
       defs = @program.file_import_defs[raw]?
       if imports.nil? || defs.nil?
@@ -9614,7 +9683,7 @@ pub class MainVisitor < TypeNodeHost
               notation = restriction.as(ProcNotation)
               input_types = [] of Type
               if inputs = notation.inputs
-                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }
+                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }
               end
               if existing = blk.fun_literal
                 captured_block_type = child_type(existing)
@@ -13106,15 +13175,19 @@ pub class MainVisitor < TypeNodeHost
     names.each do |text|
       plain = true
       text.each_char do |ch|
-        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' '
+        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|'
       end
       next unless plain
-      parsed = Parser.new(text, "<late instance>").parse
+      # Written as the type of a declaration, which reads a union and a named tuple's keys as types.
+      parsed = Parser.new("__late : " + text, "<late instance>").parse
       node = parsed
       if parsed.is_a?(Expressions)
         next unless parsed.as(Expressions).expressions.size == 1
         node = parsed.as(Expressions).expressions[0]
       end
+      next unless node.is_a?(TypeDeclaration)
+      node = node.as(TypeDeclaration).declared_type
+      node.accept(SyntheticPaths.new)
       @program.lookup_type_node?(node, @program)
     end
     nil

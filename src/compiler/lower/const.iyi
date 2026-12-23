@@ -281,6 +281,12 @@ def path_chain_ends_in_type?(low : Lowerer, path : Path) : Bool
   true
 end
 
+# Whether *value*, a path to a constant, has an integer or enum type: the only constant values hosted interprets.
+def path_const_integer_or_enum?(low : Lowerer, value : ASTNode) : Bool
+  type = low.analysed.type_of?(value)
+  type.nil? || integer_or_enum?(type.as(Type))
+end
+
 # Refuses a value the hosted code may turn into a compile-time value. An integer or enum operator constant the fold
 # above did not settle is initialised at run time, as hosted `compile_time_value` (const.cr:220) leaves it, unless the
 # port's fold refused a form it has not ported. A primitive operator on constants is folded by LLVM's builder into the
@@ -290,7 +296,9 @@ pub def check_not_compile_time(low : Lowerer, const : Compiler::Semantic::TopLev
   value = const.value
   # A path to a type (`K = N::K`) is no compile-time value (the MathInterpreter reads a constant's literal): the constant is
   # the type's id, initialised as any other.
-  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path))
+  # Hosted interprets only a value of an integer or enum type (compile_time_value, types.cr:221-237): a path to a constant
+  # of any other type (`SESSION_KEY = OTHER_KEY` of strings) is initialised at run time.
+  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)
     refuse_port("lower: constant #{const.full_name} is a path to another constant: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
   end
   if value.is_a?(Call)

@@ -2564,9 +2564,10 @@ else
 fi
 
 # `&`, `|` and `^` of two integer literals (T19Apps; hosted macros/methods.cr:773-778): iyi-web's router keeps a route's arguments by
-# a bit mask. The port refused each by name.
+# a bit mask. The port refused each by name. A primitive's `instance_vars` is empty (pipeline_macro_primitive_ivars): the typed routes
+# of iyi-web (`path: Int32`) list it.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for reads_fixture in pipeline_macro_int_bitops; do
+  for reads_fixture in pipeline_macro_int_bitops pipeline_macro_primitive_ivars; do
     if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
       echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
     else
@@ -2578,6 +2579,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        combined = method == "&" ? (left & right) : (method == "|" ? (left | right) : (left ^ right))' \
     '        combined = method == "&" ? (left | right) : (method == "|" ? (left | right) : (left ^ right))' -- \
     closure_run_mutation_check pipeline_macro_int_bitops || status=1
+  prove_mutation "a primitive has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return true if type.is_a?(NonGenericClassType)' \
+    '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
+    closure_run_mutation_check pipeline_macro_primitive_ivars || status=1
+  prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
+    '    elsif false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
+    closure_run_mutation_check pipeline_macro_primitive_ivars || status=1
 else
   host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
 fi

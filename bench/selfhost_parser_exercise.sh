@@ -2198,8 +2198,8 @@ run_proof_in "mutation 20: a keyword name followed by a colon is refused in call
 # T19Apps: a package path's host-shaped segment is read before the lexer moves past it (github.com/acme/lib), and a
 # parenthesized type is a union that keeps its parentheses (`(String -> Nil)?`, which printed back as `String -> Nil | Nil`).
 run_proof_in "mutation 20a: a dotted import segment is not joined" "$PARSER" \
-  "while (current_char == '.' || current_char == '-') && peek_next_char.ascii_lowercase?" \
-  "while false && (current_char == '.' || current_char == '-') && peek_next_char.ascii_lowercase?"
+  "while current_char == '.' || current_char == '-'" \
+  "while false && (current_char == '.' || current_char == '-')"
 run_proof_in "mutation 20b: a parenthesized type keeps no parentheses" "$PARSER" \
   "          type = Union.parens(type).at(location).at_end(end_location)" \
   "          type = Union.new([type] of ASTNode).at(location).at_end(end_location)"

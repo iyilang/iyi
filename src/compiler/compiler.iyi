@@ -360,6 +360,12 @@ pub class Compiler
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
+    # A compile that was refused returned before the reset below, so what the last run kept of its typed program by name
+    # (the macro type keys, the cover's answers, the owners' tables) stayed until the process ended: every run of a probe
+    # loop added a typed program, and a program with a few dozen defs that do not type held gigabytes.
+    MacroTypeKeys.reset
+    CallCover.reset
+    OwnerTables.reset
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
     @loader.macro_engine = MacroEngine.new(flags)

@@ -2649,6 +2649,13 @@
 
 ### Fixed
 
+- **A class variable after a struct is no longer cleared by a write of the
+  struct.** The self-hosted compiler placed a global right after the last
+  field of the struct before it, inside the struct's trailing padding, and a
+  copy of the whole struct overwrote it: `@@b : UInt8 = 200_u8` after a
+  struct ending in an `Int16` read 0. Thread-local class variables had the
+  same fault.
+
 - **The self-hosted compiler builds, as hosted does, more of the programs
   real projects write** (sdogruyol). A refused
   compile keeps no typed program for the next one (kriterm's compile

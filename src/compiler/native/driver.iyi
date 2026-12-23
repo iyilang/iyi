@@ -23,7 +23,7 @@ import compiler/native/regalloc::{allocate}
 import compiler/native/amd64/peephole::{peephole_function}
 import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
-import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
+import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
@@ -294,12 +294,12 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
       bss_size = ((bss_size + align - 1_i64) // align) * align
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
-      bss_size = bss_size + layout.store_size(g.value_type)
+      bss_size = bss_size + layout.alloc_size(g.value_type)
       next
     end
-    w = SectionWriter.new
-    message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64, desc.object_format == ObjFormat::Coff)
-    return "#{g.name}: #{message}" if message
+    written = global_bytes(layout, syms, g, desc.object_format == ObjFormat::Coff)
+    return written if written.is_a?(String)
+    w = written.as(SectionWriter)
     # A constant that holds an address (a table of names, a vtable) needs the loader to slide each entry, and no
     # format lets it write into read-only text or .rodata. It goes with the writable data. LLVM gives such a
     # constant its own section (__DATA,__const, .data.rel.ro) that is protected after loading; this places it in
@@ -315,7 +315,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     base = target_writer.append(w.bytes, w.relocs)
     obj.symbols[index].section = read_only ? 1 : 2
     obj.symbols[index].value = base
-    obj.symbols[index].size = layout.store_size(g.value_type)
+    obj.symbols[index].size = layout.alloc_size(g.value_type)
   end
   obj.sections << Section.new(".text", SectionKind::Text, text_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
   obj.sections << Section.new(".rodata", SectionKind::ReadOnly, rodata_align.to_i32, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)

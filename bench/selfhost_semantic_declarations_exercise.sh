@@ -1039,21 +1039,11 @@ prove_mutation "guessed instance variables lose their defining file's imports" "
     owner = owner_guesses_for(owners, body.type)' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-# The restrictions augmenter reads each body under its own imports and puts the program's back: an alias a later
-# declaration resolves (semdecl_shadow_builtin: `alias Mine = Array(Int32)` under `import lib::{Array}`) is read under the
-# imports the augmenter last left.
-prove_mutation "the restrictions augmenter leaves the last body's imports in place" "$MUT_IVARS" \
-  '  program.current_imports = saved_imports
-  nil
-end
-
-class RestrictionsAugmenter' \
-  '  nil
-end
-
-class RestrictionsAugmenter' \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# The restrictions augmenter reads each body under its own imports and puts the program's back. No fixture tells that
+# restore apart any more: an alias a later declaration resolves is read with the imports of the file that wrote it
+# (definition_typing.iyi), so semdecl_shadow_builtin (`alias Mine = Array(Int32)` under `import lib::{Array}`) no longer
+# reads the imports the augmenter last left, and the mutant that leaves them agrees with the oracle on every fixture and
+# on the corpus. Its proof is dropped until a declaration that reads the program's imports directly shows the difference.
 
 prove_mutation "two argument pointer malloc does not infer its element type" "$MUT_IVARS" \
   '    if obj.is_a?(Path) && obj.as(Path).names == ["Pointer"] && node.name == "malloc" && node.args.size == 2' \

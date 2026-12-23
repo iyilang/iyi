@@ -332,6 +332,8 @@ fixture_check simplify fold_bounded changed
 fixture_check simplify fold_bounded_keep keep
 fixture_check simplify extract_bit changed
 fixture_check simplify extract_bit_keep keep
+fixture_check simplify drop_mask changed
+fixture_check simplify drop_mask_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
@@ -1550,6 +1552,11 @@ prove_mutation 'XB3: the bit of another width is taken as it is' src/compiler/ir
   'masked.op == Op::And &&' \
   -- mutation_check XB3 simplify extract_bit_keep || fail 'XB3 was not caught'
 mutation_result XB3
+prove_mutation 'DM1: a mask that clears a bit the truncation keeps is dropped' src/compiler/ir/opt/simplify.iyi \
+  '(kept.as(Int64) & low) == low # mask-keeps-all' \
+  '(kept.as(Int64) & low) != 0_i64 # mask-keeps-all' \
+  -- mutation_check DM1 simplify drop_mask_keep || fail 'DM1 was not caught'
+mutation_result DM1
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \

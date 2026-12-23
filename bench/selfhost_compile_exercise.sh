@@ -671,6 +671,10 @@ free_block_output_port() {
 alias_imports_port() {
   prelude_port alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi
 }
+# A receiverless call the receiver's own defs do not take (another count of arguments) asks the imports next.
+scope_fallthrough_port() {
+  prelude_port scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthrough" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
@@ -761,6 +765,15 @@ if prelude_shipped alias_imports "$REPO/bench/fixtures/compile_alias_imports" ma
   echo "  compile_alias_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_imports.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: an imported alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthrough" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_scope_fallthrough.txt")" = "$(printf '6\nab...\n8\ntrue\n3\nown3\nquiet line 2\nLOUD LINE 2')" ] \
+   && scope_fallthrough_port; then
+  echo "  compile_scope_fallthrough: identical stdout ($(tr -d '\r' < "$WORK/out_cr_scope_fallthrough.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a receiverless call fell through to the imports differently: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2537,6 +2550,22 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
   '      @program.current_imports = imports unless imports.nil?' \
   '      @program.current_imports = saved' \
   -- check_port_fn alias_imports_port
+# A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
+mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  '      if false && call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  -- check_port_fn scope_fallthrough_port
+mutate_compiler_source "an imported function called in a method of a virtual receiver is found once for each subtype" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }' \
+  'false) }' \
+  -- check_port_fn scope_fallthrough_port
+mutate_compiler_source "an imported function called in a method of a virtual receiver is a dispatch over its subtypes" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless node.obj.nil? && matches.size == 1' \
+  '    return false' \
+  -- check_port_fn scope_fallthrough_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

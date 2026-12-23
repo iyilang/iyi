@@ -7513,6 +7513,16 @@ pub class MainVisitor < TypeNodeHost
       named.each do |arg|
         named_nodes << arg.value
         named_arg_types << type_of(arg.value)
+      # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
+      # called with three arguments), so a receiverless call asks the lexical scopes and imports next.
+      if call_node.obj.nil? && scope_fallback && !levels.empty?
+        scoped = [] of Def
+        collect_scope_defs(lookup_in, name, scoped, Set(String).new)
+        if !scoped.empty? && (scope_owner = @program.def_owner(scoped[0]))
+          found = lookup_arm_levels([scope_owner] of Type, scope_owner, name, args, call_node, walk, signature)
+          return found if found.error || !found.empty?
+        end
+      end
       end
     end
     unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
@@ -7822,6 +7832,17 @@ pub class MainVisitor < TypeNodeHost
     # Array(T).new(size) is the generated initialize new; Array(T).new(size) { }
     # is the yielding overload. Matching the other leaves the receiver untyped.
     wants_block = !call_node.block.nil?
+      elsif call_node.obj.nil? && !candidates.empty? && candidates.none? { |d| takes_call_shape?(d, call_node, args.size) }
+        # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the
+        # class, called with three arguments), so the lexical scopes and imports are asked next.
+        in_scope = [] of Def
+        collect_scope_defs(rec_type, name, in_scope, Set(String).new)
+        unless in_scope.empty?
+          candidates = in_scope
+          if scope_owner = @program.def_owner(candidates.first)
+            match_receiver = scope_owner
+          end
+        end
     write_at = 0
     read_at = 0
     while read_at < candidates.size
@@ -7968,6 +7989,13 @@ pub class MainVisitor < TypeNodeHost
     diagnostic_type = rec_type
     collect_candidate_defs(rec_type, name, candidates, visited)
     if candidates.empty? && call_node.obj.nil?
+  # Whether *definition* can take a call written with *count* positional arguments, a block or not, by number alone.
+  def takes_call_shape?(definition : Def, call_node : Call, count : Int32) : Bool
+    return false unless CallMatch.yields?(definition) == !call_node.block.nil?
+    return true unless call_node.named_args.nil? && definition.splat_index.nil?
+    count >= min_args_count(definition) && count <= definition.args.size
+  end
+
       collect_scope_defs(rec_type, name, candidates, visited)
       if owner = (candidates.empty? ? nil : @program.def_owner(candidates.first))
         diagnostic_type = owner
@@ -12068,7 +12096,7 @@ pub class MainVisitor < TypeNodeHost
     if matches.empty? && leaf_call_untyped?(node, rec_type)
       return false
     end
-    if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))
+    if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)) && !scope_function_call?(node, matches))
       # A trait receiver is kept above, over the trait whose implementers it reads.
       if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type, nil), caller_scope)
@@ -12121,6 +12149,15 @@ pub class MainVisitor < TypeNodeHost
 
   def leaf_call?(node : ASTNode) : Bool
     @untyped_reasons[node]? == LEAF_CALL_REASON
+  end
+
+  # A receiverless call that took the def of an enclosing module or an import (`request_log_line` in a method of an abstract
+  # class): hosted's lookup falls back to the scopes, and the def found is not one of the receiver's, so it is no
+  # dispatch over the receiver's subtypes.
+  def scope_function_call?(node : Call, matches : Array(Match)) : Bool
+    return false unless node.obj.nil? && matches.size == 1
+    owner = matches[0].owner
+    owner.is_a?(ModuleType) && (owner.as(ModuleType).iyi_unit || owner.is_a?(SemanticProgram))
   end
 
   # Hosted Call#lookup_matches_with_scope_in (call.cr:285-301): a receiverless call in a with ... yield's block looks in
@@ -12286,7 +12323,9 @@ pub class MainVisitor < TypeNodeHost
     # receiver. Subtype methods cannot override its lexical global binding.
     if node.obj.nil? && base_matches.cover_all?
       global_only = !base_matches.matches.empty?
-      base_matches.matches.each { |match| global_only = false unless match.owner.is_a?(SemanticProgram) }
+      # The program's own defs, and the defs of the module unit the call's scope walk found (an imported function, one of the
+      # enclosing module).
+      base_matches.matches.each { |match| global_only = false unless match.owner.is_a?(SemanticProgram) || (match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }
       return base_matches.matches if global_only
     end
     result = [] of Match

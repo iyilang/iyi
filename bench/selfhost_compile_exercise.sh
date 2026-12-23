@@ -751,6 +751,10 @@ c_struct_nested_port() {
 proc_offsetof_port() {
   prelude_port proc_offsetof "$REPO/bench/fixtures/compile_proc_offsetof" main.iyi
 }
+# An instance variable written with its own generic class, which has subclasses, is typed for each instance.
+generic_self_ref_port() {
+  prelude_port generic_self_ref "$REPO/bench/fixtures/compile_generic_self_ref" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1250,6 +1254,15 @@ if prelude_shipped proc_offsetof "$REPO/bench/fixtures/compile_proc_offsetof" ma
   echo "  compile_proc_offsetof: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_offsetof.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_proc_offsetof diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_self_ref "$REPO/bench/fixtures/compile_generic_self_ref" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_self_ref.txt")" = "$(printf 'b named (Node(String) | Nil) 0 Named(String)\n4 last (Node(Int32) | Nil) 0 Last\n3 (Node(Int32) | Nil) 1 Node(Int32)')" ] \
+   && generic_self_ref_port; then
+  echo "  compile_generic_self_ref: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_self_ref.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_self_ref diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3589,6 +3602,12 @@ mutate_compiler_source "offsetof in a proc literal reads the instance variable i
   '    return false if node.is_a?(OffsetOf) || node.is_a?(TypeOf)' \
   '    return false if node.is_a?(TypeOf)' \
   -- check_port_fn proc_offsetof_port
+# An instance variable written with its own generic class, which has subclasses, is typed for each instance.
+mutate_compiler_source "a virtual type keeps the type parameters of its base when an instance is made" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return replaced.object_id == base.object_id ? type : virtual_type(replaced)' \
+  '      return type' \
+  -- check_port_fn generic_self_ref_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      from = collect.number + 1' \

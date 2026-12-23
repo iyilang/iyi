@@ -1369,7 +1369,8 @@ pub class TypeQueries
   # Hosted Type#replace_type_parameters (types.cr): the type with each type parameter replaced by the
   # instance argument of that name, rebuilt only where something changed. A generic instance
   # is rebuilt through the type system's hook, since its arguments may name other instances.
-  # A virtual type is not replaced: its base is the generic's own class, not an argument.
+  # A virtual type is the replaced base's own virtual type, and a metaclass the replaced instance's
+  # metaclass: `property next : Q(T)?` in a `Q(T)` that has a subclass is written `(Q(T)+ | Nil)`.
   def self.replace_type_parameters(type : Type, tv_map : Hash(String, Type)) : Type
     if type.is_a?(TypeParameterType)
       if replacement = tv_map[type.name]?
@@ -1408,6 +1409,21 @@ pub class TypeQueries
       if hook = type.program.merge_hook
         return hook.instantiate_type(instance.generic_type, args)
       end
+    end
+    if type.is_a?(VirtualType)
+      base = type.as(VirtualType).base_type
+      replaced = replace_type_parameters(base, tv_map)
+      return replaced.object_id == base.object_id ? type : virtual_type(replaced)
+    end
+    if type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+      described = instance_type(type)
+      replaced = replace_type_parameters(described, tv_map)
+      return type if replaced.object_id == described.object_id
+      return replaced.as(VirtualType).metaclass if replaced.is_a?(VirtualType)
+      return replaced.as(UnionType).metaclass if replaced.is_a?(UnionType)
+      return replaced.as(ModuleType).metaclass if replaced.is_a?(ModuleType)
+      return replaced.as(GenericClassInstanceType).metaclass if replaced.is_a?(GenericClassInstanceType)
+      return replaced.as(GenericModuleInstanceType).metaclass if replaced.is_a?(GenericModuleInstanceType)
     end
     type
   end

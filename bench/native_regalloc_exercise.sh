@@ -848,6 +848,50 @@ else
   cat "$WORK/copy_redefined.pristine.log"
 fi
 
+# Values that cross a call in caller-saved registers are saved before it and reloaded after it, for either instruction
+# set whatever the host: the fixture allocates MIR with more crossing values than callee-saved registers and walks the
+# result by the calling convention alone.
+check_caller_saved_cross() {
+  local ignored=$1 exe="$WORK/caller-saved-cross-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/caller_saved_cross.iyi")" >"$WORK/caller-saved-cross.log" 2>&1; then
+    cat "$WORK/caller-saved-cross.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 saved amd64 0 saved" ]; then
+    echo "a value in a caller-saved register is read after a call without being reloaded, or none was saved: $line"
+    return 1
+  fi
+  echo "caller-saved crossing: every value kept in a caller-saved register over a call is saved and reloaded, on aarch64 and amd64"
+}
+if ! check_caller_saved_cross "$DRV" >"$WORK/caller_saved_cross.pristine.log" 2>&1; then
+  cat "$WORK/caller_saved_cross.pristine.log"
+  fail "caller-saved crossing fixture"
+else
+  cat "$WORK/caller_saved_cross.pristine.log"
+fi
+
+# A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
+check_spill_copy_slots() {
+  local ignored=$1 exe="$WORK/spill-copy-slots-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_copy_slots.iyi")" >"$WORK/spill-copy-slots.log" 2>&1; then
+    cat "$WORK/spill-copy-slots.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 2 0 amd64 2 0" ]; then
+    echo "a copy between spilled values of different slots was dropped, or one of a shared slot was kept: $line"
+    return 1
+  fi
+  echo "spill copies: a copy between two slots is a load and a store, one within a slot is dropped, on aarch64 and amd64"
+}
+if ! check_spill_copy_slots "$DRV" >"$WORK/spill_copy_slots.pristine.log" 2>&1; then
+  cat "$WORK/spill_copy_slots.pristine.log"
+  fail "spill copy slots fixture"
+else
+  cat "$WORK/spill_copy_slots.pristine.log"
+fi
+
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
 # Without the edge, w takes v's register inside carry.
@@ -1810,6 +1854,19 @@ prove_mutation "coalescing: a destination redefined while its source lives is me
         conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
   '        d_k = dst_cand[op.reg]
         conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])'
+prove_mutation "caller-saved crossing: the values a call crosses in caller-saved registers are not saved" \
+  src/compiler/native/regalloc_linear.iyi check_caller_saved_cross \
+  '  scan.insert_call_saves
+' '  nil
+'
+prove_mutation "spill copies: a copy between two spilled values of different slots is dropped" \
+  src/compiler/native/regalloc_linear.iyi check_spill_copy_slots \
+  'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' \
+  'true # copy-same-slot'
+prove_mutation "spill copies: a copy between two spilled values of one slot is kept" \
+  src/compiler/native/regalloc_linear.iyi check_spill_copy_slots \
+  'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' \
+  'false # copy-same-slot'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

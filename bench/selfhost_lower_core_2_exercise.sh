@@ -769,7 +769,7 @@ probe_reuse_check() {
   fi
   if [ "$result" -eq 1 ] && [ -f "$WORK/probe.baseline" ] &&
      grep -Fxq 'callee-clean=1' "$WORK/probe.out" &&
-     expected_refusal 1 "$WORK/probe.err" src/compiler/lower/pending.iyi '^a proc literal Proc\(PipelineBig, Int64\) that passes a value above 128 bytes through memory \(hosted fun\.cr: codegen_fun_signature_non_external, is_fun_literal\)$'; then
+     expected_refusal 1 "$WORK/probe.err" src/compiler/lower/pending.iyi '^lower: visit\(next outside a while or a block \(hosted codegen\.cr: visit\(Next\)\)\) \(hosted codegen\.cr\) is not ported yet$'; then
     echo 'decisive: callee-clean=1'
     return 1
   fi

@@ -86,7 +86,7 @@ case "${1:-}" in
       echo "  checkout: $want" >&2
       exit 1
     }
-    listed=$(sed -n 's/^sha256 [0-9a-f]* //p' "$stamp")
+    listed=$(sed -n 's/^sha256 [0-9a-f]* //p' "$stamp" | tr '\n\r' '  ')
     [ -n "$listed" ] || { echo "selfhost_hosted: the stamp lists no file" >&2; exit 1; }
     for b in $binaries; do
       case " $listed " in *" $b "*) ;; *) echo "selfhost_hosted: the stamp does not list $b" >&2; exit 1 ;; esac

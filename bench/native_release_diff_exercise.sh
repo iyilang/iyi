@@ -42,6 +42,8 @@ WORK="$(cd "$WORK" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+# Python starts it: on Windows bin/iyi is a shell script, which CreateProcess refuses (WinError 193).
+[ ! -x "$REPO/.build/iyi.exe" ] || IYI="${IYI_COMPILER:-$REPO_NATIVE/.build/iyi.exe}"
 FIX="$REPO/bench/fixtures/release_diff"
 DIFF="$REPO/bench/native_release_diff.py"
 TOOL="$WORK/tool$EXE"
@@ -122,7 +124,7 @@ mutation() {
       ;;
   esac
   # Shrink-wrapping is frame.iyi's lay_out; a Windows function is laid out by win64_lay_out (amd64/win64.iyi), which saves
-  # every callee-saved register in its prologue, so the rule never runs there and its mutants change nothing.
+  # the callee-saved registers it writes in its prologue (no shrink-wrapping), so the rule never runs there and its mutants change nothing.
   case "$file" in
     */native/frame.iyi)
       if [ "$HOST_OS" = windows ]; then
@@ -136,6 +138,12 @@ mutation() {
   # mutant builds the same code. The rule has its own fixtures in native_regalloc_exercise.sh.
   if [ "${X86_PRESSURE:-0}" = 1 ] && [ "$HOST_ARCH" != x86_64 ]; then
     host_limited "mutation $label: these programs only put x86_64's register file under that pressure"
+    return 0
+  fi
+  # The programs of this gate only put a copy's source in a register a System V call clobbers; the rule has its own
+  # fixture for both conventions in native_regalloc_exercise.sh (peephole_call_clobber).
+  if [ "${SYSV_REACH:-0}" = 1 ] && [ "$HOST_OS" = windows ]; then
+    host_limited "mutation $label: these programs reach it only under the System V clobber set; native_regalloc proves both"
     return 0
   fi
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -159,7 +167,7 @@ mutation 'peephole: a test after an add is dropped, though an add leaves the ove
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Add || pop == XOp::And ||' release isel_edges
 mutation 'peephole: a test after a subtract is dropped' "$PEEP" \
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Sub || pop == XOp::And ||' release isel_edges
-mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
+SYSV_REACH=1 mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
   '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
 mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \
   '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \

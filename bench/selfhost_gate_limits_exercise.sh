@@ -146,7 +146,12 @@ while True: pass  # $MARK"
 FAKE
 printf '#!/usr/bin/env bash\necho "the gate after it ran"\n' > "$RUNNER/bench/selfhost_faketwo_exercise.sh"
 (cd "$RUNNER" && git init -q . && git add -A && git -c user.email=gate@limits -c user.name=gate commit -qm fake) > /dev/null 2>&1 || { echo "  FAIL: no git repository for the runner copy"; status=1; }
-(cd "$RUNNER" && SELFHOST_HOST="$HOST_ID" SELFHOST_GATE_LIMIT=6 GATE_HEARTBEAT=2 bash bench/selfhost_gates.sh) > "$WORK/runner.out" 2>&1
+# This runner is not the one that runs this gate, so it starts without that one's settings: GitHub's revision check is not
+# for a repository with a commit of its own, a second lane needs files this one does not hold (scripts/crystal-upstream.sh),
+# and the logs of the two fakes are no part of the shard's.
+(cd "$RUNNER" && env -u GITHUB_ACTIONS -u SELFHOST_SOURCE_SHA -u SELFHOST_LANES -u SELFHOST_LANE_ROOT -u SELFHOST_LANE_MEMORY_MB \
+  -u SELFHOST_GATE_LOGS -u SELFHOST_GATE_PEAKS -u SELFHOST_JOB_SECONDS \
+  SELFHOST_HOST="$HOST_ID" SELFHOST_GATE_LIMIT=6 GATE_HEARTBEAT=2 bash bench/selfhost_gates.sh) > "$WORK/runner.out" 2>&1
 expect "the gate past its limit is named" "FAIL: gate did not end within 6 s: selfhost_fakespin_exercise" "$WORK/runner.out"
 expect "the gate's last log line says where it was" "fixture one_done.iyi" "$WORK/runner.out"
 expect "a silent gate says where it is while it runs" "still running after" "$WORK/runner.out"

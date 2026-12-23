@@ -1055,9 +1055,6 @@ bench/fixtures/lower_pointerof_arg.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_pointerof_ivar.iyi run-equal
 bench/fixtures/lower_pointerof_ivar.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_pointerof_ivar.iyi@windows-x86_64 run-equal
-bench/fixtures/lower_pointerof_lib_fun_refused.iyi declarations
-bench/fixtures/lower_pointerof_lib_fun_refused.iyi@linux-x86_64 declarations
-bench/fixtures/lower_pointerof_lib_fun_refused.iyi@windows-x86_64 declarations
 bench/fixtures/lower_pointerof_proc_arg.iyi run-equal
 bench/fixtures/lower_pointerof_proc_arg.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_pointerof_proc_arg.iyi@windows-x86_64 run-equal
@@ -1697,6 +1694,9 @@ bench/fixtures/lowprim_virtual_class_identity.iyi@windows-x86_64 run-equal
 bench/fixtures/lowunit_init_order.iyi run-equal
 bench/fixtures/lowunit_init_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lowunit_init_order.iyi@windows-x86_64 run-equal
+bench/fixtures/pointerof_call_refused.iyi declarations
+bench/fixtures/pointerof_call_refused.iyi@linux-x86_64 declarations
+bench/fixtures/pointerof_call_refused.iyi@windows-x86_64 declarations
 samples/iyi/hello.iyi run-equal
 samples/iyi/hello.iyi@linux-x86_64 run-equal
 samples/iyi/hello.iyi@windows-x86_64 run-equal

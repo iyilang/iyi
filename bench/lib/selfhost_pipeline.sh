@@ -8716,8 +8716,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   elif late_run "$WORK/tool$EXE"; then
     echo "    unmutated: pass (A X 1 L Z, as hosted)"
     prove_mutation "an import's path is read from the directory of the file that writes it" "$LOADER_SRC" \
-      'if one = @iyi_path.find(mod_path, @project_root, @header_root, false)' \
-      'if one = @iyi_path.find(mod_path, relative_dir, @header_root, false)' -- late_mutation || status=1
+      '    relative = inside_package ? nil : @project_root' \
+      '    relative = inside_package ? nil : Loader.dirname(@import_stack.last)' -- late_mutation || status=1
     prove_mutation "only the entry's imports run as initialisers" "$LOADER_SRC" \
       $'    modules.each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' \
       $'    modules[modules.size - 1, 1].each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' -- late_mutation || status=1

@@ -852,7 +852,8 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # expansion is already in the assembled root, so require that exact unit.
     import_node = node.as(ImportDecl)
     program = low.analysed.program
-    file = TopLevelVisitor.new(program).import_file(import_node.path.join("/"))
+    import_loc = import_node.location
+    file = TopLevelVisitor.new(program).import_file(import_node.path.join("/"), import_loc ? import_loc.filename : nil)
     if file.nil? || !program.unit_trees.has_key?(file.as(String))
       pending_visit_node("import #{import_node.path.join("/")} without its resolved unit")
       return

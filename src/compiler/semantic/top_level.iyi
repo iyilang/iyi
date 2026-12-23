@@ -21,6 +21,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, ex
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/loader::{Loader}
+import compiler/mod/resolution::{ImportResolution}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 
 pub class TypeException
@@ -4708,9 +4709,16 @@ pub class SemanticProgram < NonGenericModuleType
   # Program#iyi_import_root (the entry's directory). A driver sets it; nil leaves the
   # project root and IYI_PATH.
   property entry_dir : String?
-  # The file each `import`'s module path named in the loader's resolution, by that path (Loader#import_files), under the
-  # name the loader loaded it by. Empty for a program the loader did not read; import_file then looks for the file.
-  property import_files : Hash(String, String)
+  # What each `import` named in the loader's resolution (Loader#resolutions), by ImportResolution.key of the package the
+  # importing file belongs to and the path as written, the file under the name the loader loaded it by. Empty for a program
+  # the loader did not read; import_file then looks for the file.
+  property import_resolutions : Hash(String, ImportResolution)
+  # The prefix of the package each file was loaded in (Loader#file_packages), by the name the loader loaded it by.
+  property file_packages : Hash(String, String)
+  # The files each file imports, and the ones a `pub import` hands on, by normal path (Loader's ModuleInfo#user_imports,
+  # #exported_imports): the reach of an import's names (hosted `iyi_module_imports`, `iyi_exported_imports`).
+  getter module_edges : Hash(String, Array(String)) = Hash(String, Array(String)).new
+  getter exported_edges : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # Whether a refusal the pass can carry on past (an impl of an unresolved target) is
   # skipped instead of raised. The typed dump of a whole program sets it.
   property total_mode : Bool
@@ -5517,7 +5525,8 @@ pub class SemanticProgram < NonGenericModuleType
     @current_import_defs = Hash(String, Array(Def)).new
     @project_root = nil
     @entry_dir = nil
-    @import_files = Hash(String, String).new
+    @import_resolutions = Hash(String, ImportResolution).new
+    @file_packages = Hash(String, String).new
     @total_mode = false
     @normalizer = NormalizerProgram.new(false)
     @carried_refusals = [] of String
@@ -7491,15 +7500,19 @@ pub class TopLevelVisitor < Visitor
       @program.file_imports[loc.filename] = @program.current_imports
       @program.file_import_defs[loc.filename] = @program.current_import_defs
     end
-    file = import_file(written)
+    resolution = import_resolution(written, @file)
+    file = import_file(written, @file)
     unless file
       refuse_port("can't find module '#{written}'")
     end
-    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it.
+    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it. The path is the
+    # canonical one: a package's module is its requirement's prefix and its path inside the package.
+    canonical = resolution ? resolution.canonical : written
     key = TopLevelVisitor.expanded_source(file.as(String))
-    @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
+    @program.module_paths[key] = canonical unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true)
-    unit = using_module(node, written, file.as(String)) if node.names || node.glob
+    unit = using_module(node, resolution ? resolution.expanded : written, file.as(String), resolution ? resolution.segments : nil) if node.names || node.glob
+    check_names_reach(unit.as(ModuleType), resolution ? resolution.expanded : written) if (node.names || node.glob) && unit
     if names = node.names
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
@@ -7542,12 +7555,34 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 483-507), the wall made per file: a file reaches with an import's names
+  # exactly what it imported, plus what those imports re-export with `pub import`, transitively - a facade may hand its
+  # dependencies on, a private import may not. Only for a module somebody imported under that path: a unit that appears in no
+  # import edge exists because this very source declared it.
+  def check_names_reach(unit : ModuleType, written : String) : Nil
+    return unless unit.iyi_unit
+    registered = false
+    @program.module_paths.each_value { |path| registered = true if path == written }
+    return unless registered
+    start = normalize_path(@file || @program.entry_file)
+    seen = Set(String).new
+    queue = [] of String
+    (@program.module_edges[start]? || [] of String).each { |file| queue << file }
+    while file = queue.pop?
+      next if seen.includes?(file)
+      seen.add(file)
+      return if @program.module_paths[TopLevelVisitor.expanded_source(file)]? == written
+      (@program.exported_edges[file]? || [] of String).each { |handed| queue << handed }
+    end
+    raise("`import #{written}` names a module this file does not reach \u{2014} it is in the program only because some other file imported it. Import it from this file, or have a module this file imports re-export it with `pub import #{written}` (SPEC.md R-1, R-2b)")
+  end
+
   # Hosted visit(UsingDecl) (top_level_visitor.cr 376-433): the scope half of `import a/b::{x}` and `import a/b::*` names
   # the type `A::B` its path spells (R-1: a module's path is its file's path), whichever file declares it, and brings names
   # of that type. The type is not there when the file declares another module, or none: the file the import loaded is read
   # for its own header and says which of the two it is. A trait or a type that is no module has no names to bring.
-  def using_module(node : ImportDecl, written : String, file : String) : ModuleType
-    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
+  def using_module(node : ImportDecl, written : String, file : String, namespace : Array(String)? = nil) : ModuleType
+    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }
     found = @program.lookup_type_path?(Path.new(segments, true), @current_type)
     if found
       if found.trait?
@@ -7725,14 +7760,26 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
+  # What the loader found for an `import` of *written* written in *file* (hosted resolves an import where it is visited, and a
+  # short name, a requirement's prefix and a package's own files mean different files in different packages): nil when the
+  # loader did not read the program.
+  def import_resolution(written : String, file : String?) : ImportResolution?
+    context = ""
+    if from = file
+      context = @program.file_packages[normalize_path(from)]? || @program.file_packages[from]? || ""
+    end
+    @program.import_resolutions[ImportResolution.key(context, written)]?
+  end
+
   # iyi: `import a/b` resolved as the hosted build resolves it (Program#iyi_import_candidates):
   # the entry file's directory first, then the root its header names (only when the entry's
   # path ends with that header), then IYI_PATH. A `.cr` file found at a root is Crystal's
   # library, which this pass does not read, so it is refused by name.
-  def import_file(written : String) : String?
+  def import_file(written : String, from : String? = nil) : String?
     # The loader resolved this path already, as hosted does once for the whole program: the file it names is one file
     # under the name it was first loaded by, however the roots spell it.
-    if resolved = @program.import_files[written]?
+    if found = import_resolution(written, from || @file)
+      resolved = found.file
       if resolved.ends_with?(".cr")
         refuse_port("`#{written}` is Crystal's library (#{resolved}), which this pass does not read")
       end

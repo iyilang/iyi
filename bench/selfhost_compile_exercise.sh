@@ -3906,7 +3906,7 @@ mutate_compiler_source "an untyped call on an abstract leaf is a node with no ty
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return nil if reason == LEAF_CALL_REASON' \
   '        raise(reason) if reason == LEAF_CALL_REASON' \
-  -- check_port_fn abstract_leaf_port
+  -- check_port_fn leaf_branch_port
 mutate_compiler_source "a generic class nothing instantiates is no leaf" \
   "$REPO/src/compiler/types/types.iyi" \
   '      return instances.all? { |instance| abstract_leaf?(instance) }' \

@@ -721,24 +721,49 @@ end
 # variable at a loop or at a call with a block (hosted wraps each in a fresh MetaVar there). `start` holds the types the
 # branch's own filter gave its variables.
 pub class RebindFrame
-  getter names : Set(String) = Set(String).new
-  getter start : Hash(String, Type) = Hash(String, Type).new
+  @names : Set(String) = Set(String).new
+  @start : Hash(String, Type) = Hash(String, Type).new
   property all : Bool = false
+  # A bit for each name in the tables (name_bit): where an `if` ends every local of the def is asked about, and a branch
+  # touches few of them, so most names are told from their bit and not hashed.
+  @names_bits : UInt64 = 0_u64
+  @start_bits : UInt64 = 0_u64
 
-  # A branch that rebound or filtered nothing has empty tables, and asking an empty table hashes the name all the same.
+  def self.name_bit(name : String) : UInt64
+    size = name.bytesize
+    return 1_u64 if size == 0
+    1_u64 << ((name.byte_at(0).to_i32 + name.byte_at(size - 1).to_i32 * 5 + size * 11) & 63)
+  end
+
+  def rebind(name : String) : Nil
+    @names_bits = @names_bits | RebindFrame.name_bit(name)
+    @names.add(name)
+    nil
+  end
+
+  def start_at(name : String, type : Type) : Nil
+    @start_bits = @start_bits | RebindFrame.name_bit(name)
+    @start[name] = type
+    nil
+  end
+
+  def started?(name : String) : Type?
+    (@start_bits & RebindFrame.name_bit(name)) == 0_u64 ? nil : @start[name]?
+  end
+
   def rebound?(name : String) : Bool
-    @all || (!@names.empty? && @names.includes?(name))
+    @all || ((@names_bits & RebindFrame.name_bit(name)) != 0_u64 && @names.includes?(name))
   end
 
   # Whether the branch left *name* bound as its filter bound it: hosted `then_var.same?(before_then_vars[name]?)`.
   def kept?(name : String, var : Type, cond_var : Type) : Bool
     return false if rebound?(name)
-    var == ((@start.empty? ? nil : @start[name]?) || cond_var)
+    var == (started?(name) || cond_var)
   end
 
   # Whether the branch neither filtered nor rebound *name*: the variable is the one from before the `if`.
   def untouched?(name : String) : Bool
-    !rebound?(name) && (@start.empty? || !@start.has_key?(name))
+    !rebound?(name) && started?(name).nil?
   end
 end
 
@@ -1318,7 +1343,7 @@ pub class MainVisitor < TypeNodeHost
 
   # A new binding of *name*: no enclosing `if` branch keeps the variable it had before.
   def note_rebind(name : String) : Nil
-    @rebind_frames.each { |frame| frame.names.add(name) }
+    @rebind_frames.each { |frame| frame.rebind(name) }
     nil
   end
 
@@ -1335,7 +1360,7 @@ pub class MainVisitor < TypeNodeHost
     if f = filters
       (negative ? f.neg : f.pos).each_key do |name|
         if t = @vars[name]?
-          frame.start[name] = t
+          frame.start_at(name, t)
         end
       end
     end

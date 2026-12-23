@@ -711,7 +711,22 @@ class Prover
       fact = Fact.new(pred, left, right)
       push_one(left, fact)
       push_one(right, fact)
+      # A sign extension keeps both orders, so what holds of two extended values holds of the values.
+      if sources = extended_pair(left, right)
+        inner = Fact.new(pred, sources[0], sources[1])
+        push_one(sources[0], inner)
+        push_one(sources[1], inner)
+      end
     end
+  end
+
+  # The two values that `left` and `right` are the sign extensions of, when both are, from one type.
+  def extended_pair(left : Value, right : Value) : {Value, Value}?
+    return nil unless left.is_a?(Inst) && right.is_a?(Inst) && left.as(Inst).op == Op::SExt && right.as(Inst).op == Op::SExt # prove-extended-pair
+    a = canonical_value(left.as(Inst).args[0])
+    b = canonical_value(right.as(Inst).args[0])
+    return nil unless supported?(a) && a.type == b.type && a.type.bits > 1 && !indeterminate?(a) && !indeterminate?(b) && !same?(a, b)
+    {a, b}
   end
 
   def range_at(value : Value) : Interval

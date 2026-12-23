@@ -22,6 +22,7 @@ import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/loader::{Loader}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
+import std/levenshtein
 
 pub class TypeException
   getter message : String

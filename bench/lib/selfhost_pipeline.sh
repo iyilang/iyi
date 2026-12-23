@@ -6654,8 +6654,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_recursive_alias || status=1
   prove_mutation "two different recursive aliases are unrelated restrictions" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    return true if a.kind == cycle && b.kind == cycle\n' '' -- \
-    closure_run_refusal_check pipeline_alias_recursive_overload || status=1
+    '      return false unless pair = cycle_expanded(a, b)' '      return true unless pair = cycle_expanded(a, b)' -- \
+    closure_run_mutation_check pipeline_alias_recursive_overload || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_recursive_alias and pipeline_alias_recursive_overload need a host that runs the programs they build"
 fi

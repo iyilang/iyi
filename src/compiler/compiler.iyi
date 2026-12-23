@@ -33,7 +33,7 @@ import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, hold_collection_budget}
+import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, hold_collection_budget, note_lowered_heap}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -390,6 +390,7 @@ pub class Compiler
     # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
     # while it lived: collect so the budget of what follows (the optimizer, the native phase) is a multiple of what is
     # left.
+    note_lowered_heap
     forget_typed_program
     clear_dead_stack
     collect_garbage

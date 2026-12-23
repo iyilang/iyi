@@ -1,0 +1,19 @@
+module escape_reentry
+
+# The hosted twin of escape_reentry.ir: each activation allocates its own object and keeps it live across a
+# reentrant call, so the sum is 4 + 3 + 2 + 1.
+class Cell
+  getter n : Int64
+
+  def initialize(@n : Int64)
+  end
+end
+
+def callback(n : Int64) : Int64
+  cell = Cell.new(n)
+  return 0_i64 if n == 0
+  inner = callback(n - 1)
+  inner + cell.n
+end
+
+puts callback(4_i64)

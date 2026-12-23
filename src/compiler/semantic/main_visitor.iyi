@@ -1,7 +1,6 @@
 module compiler/semantic/main_visitor
 
 import compiler/foundation/location::{Location}
-import compiler/collector_growth::{pace_collector}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/ast::{ASTNode, Primitive, NodeMap, Alias, AlignOf, And, Annotation, AnnotationDef, Arg, ArrayLiteral, Asm, AsmOperand, Assign, AssocTypeDecl, Block, BoolLiteral, Break, CStructOrUnionDef, Call, Case, Cast, CharLiteral, ClassDef, ClassVar, Def, Defer, DoubleSplat, EnumDef, ExceptionHandler, Expressions, Extend, ExternalVar, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, ImportDecl, Include, InstanceAlignOf, InstanceSizeOf, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, Metaclass, ModuleDef, ModuleHeader, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, NilableCast, Nop, Not, NumberLiteral, OffsetOf, OpAssign, Or, Out, Path, PointerOf, ProcLiteral, ProcNotation, ProcPointer, Propagate, RangeLiteral, ReadInstanceVar, Recover, RegexLiteral, Require, Rescue, RespondsTo, Return, Select, Self, SizeOf, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, TypeDeclaration, TypeDef, TypeOf, Underscore, UninitializedVar, Union, Unless, Until, UsingDecl, Var, VisibilityModifier, When, While, Yield}
 import compiler/syntax/token::{NumberKind, TokenKind}
@@ -10869,7 +10868,6 @@ pub class MainVisitor < TypeNodeHost
       if typed_instance.nil?
         made = TypedInstance.new(target_def, self_t, inst_args, block.nil? || !target_def.block_arg.nil?)
         @typed_instances << made unless retyping
-        pace_collector
         @speculation.block_records[target_def] = made if block && cache_key && @settle_depth > 0 && !retyping
         typed_instance = made
       end

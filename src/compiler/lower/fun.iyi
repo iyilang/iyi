@@ -20,7 +20,6 @@ module compiler/lower/fun
 # The body is lowered through the dispatch the lowering installed (`BodyVisit`,
 # context.iyi), because iyi refuses an import cycle and the dispatch imports this file.
 
-import compiler/collector_growth::{pace_collector}
 import compiler/syntax/ast::{ASTNode, Arg, Asm, Assign, Call, ClassDef, Def, ModuleDef, PointerOf, ProcLiteral, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/ir/function::{Function, Linkage}
@@ -473,7 +472,6 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
     fn.name_param(fn.param(first + target.args.size), block_arg.as(Arg).name)
   end
 
-  pace_collector
   saved = low.save_function_state
   ctx_type = def_context_type(self_type, class_owner)
   if source = closure_source

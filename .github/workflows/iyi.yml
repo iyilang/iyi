@@ -97,9 +97,9 @@ on:
         description: "PARTIAL run: only these job ids (comma-separated) and what they need; empty runs the full set"
         type: string
         default: ""
-      # The matrix shards of the Windows self-host job, as a comma-separated list such as `2, 4`; empty: all twelve.
+      # The matrix shards of the Linux and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all twelve.
       shards:
-        description: "PARTIAL run: only these shards of selfhost-windows (comma-separated); empty runs all twelve"
+        description: "PARTIAL run: only these shards of selfhost and selfhost-windows (comma-separated); empty runs all twelve"
         type: string
         default: ""
       # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
@@ -6402,7 +6402,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
     env:
       SELFHOST_HOST: linux-x86_64
     container:

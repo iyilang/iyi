@@ -507,12 +507,7 @@ pub class ArgRestriction
     current = type
     seen = 0
     while current.is_a?(AliasType) && seen < 8
-      alias_type = current.as(AliasType)
-      scope : ModuleType = ts.program
-      if ns = alias_type.namespace
-        scope = ns
-      end
-      found = TypeLookup.new(ts.instances).lookup(scope, alias_type.value)
+      found = TypeLookup.new(ts.instances).alias_value(current.as(AliasType))
       return found if found.is_a?(LookupError)
       current = found.as(Type)
       seen += 1

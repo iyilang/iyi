@@ -839,6 +839,10 @@ inherited_new_shadow_port() {
 recursive_alias_overload_port() {
   prelude_port recursive_alias_overload "$REPO/bench/fixtures/compile_recursive_alias_overload" main.iyi
 }
+# A recursive alias holding an alias its file imported (`Bytes`), met as the argument type of `Array#==`, is read with that file's imports.
+alias_file_imports_port() {
+  prelude_port alias_file_imports "$REPO/bench/fixtures/compile_alias_file_imports" main.iyi
+}
 # A receiverless call on a virtual self that one subclass answers is that subclass's def with it as self.
 virtual_self_single_port() {
   prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
@@ -1377,6 +1381,15 @@ if prelude_shipped recursive_alias_overload "$REPO/bench/fixtures/compile_recurs
   echo "  compile_recursive_alias_overload: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_alias_overload.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: overloads next to a recursive alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_file_imports "$REPO/bench/fixtures/compile_alias_file_imports" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_file_imports.txt")" = "$(printf 'true\ntrue\nfalse\nfalse\nfalse\ntrue\ntrue')" ] \
+   && alias_file_imports_port; then
+  echo "  compile_alias_file_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_file_imports.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a recursive alias holding an imported alias was read without its file's imports: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4009,6 +4022,14 @@ mutate_compiler_source "a global path reads the old package spelling" \
   '    return nil if found.nil?
 ' \
   -- check_port_fn moved_package_port
+mutate_compiler_source "an alias value is read with the imports of the file that wrote it" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    if imports = program.written_imports(alias_type.value)
+      program.current_imports = imports
+    end
+' \
+  '' \
+  -- check_port_fn alias_file_imports_port
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \
@@ -4078,7 +4099,7 @@ mutate_compiler_source "a lib fun's return type keeps the alias written" \
 mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)' \
-  '        rec_type = rec_type' \
+  '        rec_type = rec_type.remove_typedef if false && rec_type.is_a?(TypeDefType)' \
   -- check_port_fn lib_alias_port
 # The traits an impl gave a type are its parents at the impl's arguments.
 mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \

@@ -394,6 +394,7 @@ fixture_check deadfn global_keep keep
 fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
 fixture_check deadfn asm_names changed
+fixture_check deadfn asm_dotted keep
 
 echo '== 2e. inliner chain decisions and callee cache invalidation'
 if ! "$PY" - "$(native_path "$DRV")" "$(native_path "$WORK")" <<'PY'
@@ -538,6 +539,51 @@ for file in "$FIXTURES/prove/"*.ir; do
   if [ -f "$FIXTURES/prove/$name.out.ir" ]; then fixture_check prove "$name" changed; else fixture_check prove "$name" keep; fi
   fixture_stats prove "$file"
 done
+# R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith; do fixture_check prove "$name" changed; done
+for name in srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
+
+echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
+case "$HOST_ID" in
+  darwin-arm64) NATIVE_TARGET=aarch64-apple-darwin ;;
+  linux-x86_64) NATIVE_TARGET=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) NATIVE_TARGET=x86_64-pc-windows-msvc ;;
+  *) fail "the native back end has no target for $HOST_ID"; exit 1 ;;
+esac
+if ./bin/iyi build -o "$(native_path "$WORK/compile_native$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/rt-tool.build.log" 2>&1; then
+  "$PY" - "$(native_path "$WORK")" "$(native_path "$FIXTURES/prove/runtime")" "$(native_path "$WORK/compile_native$EXE")" "$EXE" "$NATIVE_TARGET" <<'PY' || fail 'range proof runtime negatives disagree with the hosted build'
+import os, subprocess, sys
+work, runtime, tool, exe, target = sys.argv[1:]
+# The hosted and native builds, both at release, must agree on exit status, stdout and the first line of stderr.
+# The expected status is 1 where a check must really fire: an index below -len, and an overflow.
+programs = [('rem_div', 0), ('min_rem', 0), ('induction_index', 1), ('overflow_flag', 1), ('host_target', 0)]
+bad = 0
+for name, expected in programs:
+    source = os.path.join(runtime, name + '.iyi')
+    hosted = os.path.join(work, 'rt-hosted-' + name + exe)
+    native = os.path.join(work, 'rt-native-' + name + exe)
+    for args in (['sh', './bin/iyi', 'build', '--release', '-o', hosted, source],
+                 [tool, source, '-o', native, '--pipeline', 'typed', '--prelude', '--release', '--target', target]):
+        built = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        if built.returncode != 0:
+            print('  build failed:', ' '.join(args), file=sys.stderr)
+            sys.exit(1)
+    results = []
+    for binary in (hosted, native):
+        ran = subprocess.run([binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        results.append((ran.returncode, ran.stdout, ran.stderr.decode('utf-8', 'replace').splitlines()[:1]))
+    if results[0] != results[1] or results[0][0] != expected:
+        bad += 1
+        print('  runtime mismatch in', name, results, file=sys.stderr)
+    else:
+        print('  ok: runtime', name, 'status', expected)
+if bad:
+    sys.exit(1)
+PY
+else
+  fail 'the compile_native tool did not build for the range proof runtime checks'
+  cat "$WORK/rt-tool.build.log" >&2
+fi
 
 echo '== 2b2. switch formation and the constant switch'
 for file in "$FIXTURES/switch/"*.ir; do
@@ -546,6 +592,35 @@ for file in "$FIXTURES/switch/"*.ir; do
   if [ -f "$FIXTURES/switch/$name.out.ir" ]; then fixture_check switch "$name" changed; else fixture_check switch "$name" keep; fi
   fixture_stats switch "$file"
 done
+
+echo '== 2b1. checked conditional arithmetic'
+fixture_check ifconv checked changed
+fixture_check ifconv bit_test changed
+fixture_check ifconv callee changed
+fixture_check ifconv unreachable keep
+fixture_check ifconv entry keep
+fixture_check ifconv profitability keep
+fixture_check ifconv shape keep
+if ./bin/iyi build -o "$(native_path "$WORK/ifconv-compiler$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/ifconv-build.log" 2>&1 &&
+   "$WORK/ifconv-compiler$EXE" "$(native_path "$FIXTURES/ifconv/overflow.iyi")" -o "$(native_path "$WORK/ifconv-overflow$EXE")" --pipeline typed --prelude --release --target "$NATIVE_TARGET" >>"$WORK/ifconv-build.log" 2>&1; then
+  if ! "$WORK/ifconv-overflow$EXE" >"$WORK/ifconv-output" 2>"$WORK/ifconv-error" ||
+     [ "$(tr -d '\r' <"$WORK/ifconv-output")" != "$(printf '9223372036854775807\n-9223372036854775808')" ]; then
+    fail 'ifconv: untaken overflow changed the result'
+  fi
+  "$WORK/ifconv-overflow$EXE" taken >"$WORK/ifconv-output" 2>&1
+  rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'iyi: panic: arithmetic overflow' "$WORK/ifconv-output"; then
+    fail 'ifconv: taken increment did not report overflow'
+  fi
+  "$WORK/ifconv-overflow$EXE" taken decrement >"$WORK/ifconv-output" 2>&1
+  rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'iyi: panic: arithmetic overflow' "$WORK/ifconv-output"; then
+    fail 'ifconv: taken decrement did not report overflow'
+  fi
+else
+  cat "$WORK/ifconv-build.log" >&2
+  fail 'ifconv overflow fixture did not build'
+fi
 
 echo '== 2b3. allocas that share a frame slot'
 for file in "$FIXTURES/stack-share/"*.ir; do
@@ -614,7 +689,7 @@ fixture_check release nested_objects changed
 # A struct built on the stack with its write barriers left in the front end's shape is scalar-replaced once the stack barrier
 # pass has taken them away, in a function the escape pass did not rewrite.
 fixture_check release barrier_sroa changed
-if ! "$DRV" print "$(native_path "$FIXTURES/licm/invariant_arith.out.ir")" >"$WORK/licm-release-expected.ir" 2>"$WORK/licm-release.err" || \
+if ! "$DRV" print "$(native_path "$FIXTURES/layout/invariant_arith_release.out.ir")" >"$WORK/licm-release-expected.ir" 2>"$WORK/licm-release.err" || \
    ! "$DRV" run --verify-each release "$(native_path "$FIXTURES/licm/invariant_arith.ir")" >"$WORK/licm-release-actual.ir" 2>"$WORK/licm-release.err" || \
    ! cmp -s "$WORK/licm-release-expected.ir" "$WORK/licm-release-actual.ir"; then
   fail 'release tier did not hoist live invariant arithmetic'
@@ -624,7 +699,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -736,7 +811,7 @@ CGDRV="$WORK/native_cg$EXE"
 optimized_runs_check() {
   "$PY" - "$(native_path "$1")" "$(native_path "$CGDRV")" "$(native_path "$WORK/e2e")" \
     "$(native_path "$REPO/bench/fixtures/native_cg")" "$(native_path "$REPO/bench/native_amd64_gen.py")" <<'PY'
-import glob, os, subprocess, sys
+import glob, os, re, subprocess, sys
 opt, cg, work, fixtures, generator = sys.argv[1:]
 TRIPLE = 'target triple = "x86_64-unknown-linux-gnu"\n'
 LAYOUT = 'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"\n'
@@ -784,7 +859,7 @@ try:
         target = os.path.join(work, name + '.ir')
         with open(target, 'w', encoding='utf-8', newline='\n') as f:
             f.writelines(lines)
-        programs.append((name, target, False))
+        programs.append((name, target, name == 'escape_reentry'))
     for seed in SEEDS:
         target = os.path.join(work, 'g%d.ir' % seed)
         if call([sys.executable, generator, str(seed), target, os.path.join(work, 'g%d.expected' % seed)]).returncode != 0:
@@ -800,6 +875,8 @@ try:
                 raise Unavailable('the backend does not compile generated program %s' % name)
             refused += 1
             continue
+        if name == 'escape_reentry' and reference != (b'10\n', 0):
+            differing.append('escape_reentry: expected 10 and exit 0')
         printed = call([opt, 'print', ir])
         for tier in ('default', 'release'):
             runs += 1
@@ -809,6 +886,10 @@ try:
                 continue
             if optimized.stdout != printed.stdout:
                 changed += 1
+            if name == 'escape_reentry' and tier == 'release':
+                callback = re.search(rb'define internal i64 @callback\([^{}]*\{(.*?)\n\}', optimized.stdout, re.S)
+                if not callback or b'alloca ' not in callback.group(1):
+                    differing.append('release escape_reentry: callback allocation was not promoted')
             with open(stem + '.' + tier + '.ir', 'wb') as f:
                 f.write(optimized.stdout)
             got = observed(stem + '.' + tier + '.ir', stem + '.' + tier)
@@ -1014,7 +1095,7 @@ def generate_callbacks(n, path):
         f.write('define internal void @consume(i64 %v) {\nentry:\n  ret void\n}\n')
         for i in range(n):
             f.write('define internal i64 @cb%d(ptr %%next, i64 %%d) [noinline] {\nentry:\n' % i)
-            f.write('  %p = call ptr (i64, i64, i64) @__iyi_new(i64 8, i64 1, i64 2)\n')
+            f.write('  %p = call ptr (i64, i64, i64) @__iyi_new(i64 160, i64 1, i64 2)\n')
             f.write('  %r = call i64 (ptr, i64) %next(ptr %next, i64 %d)\n')
             f.write('  %v = load i64, ptr %p, align 8\n  %sum = add i64 %v, %r\n  ret i64 %sum\n}\n')
             f.write('define internal i64 @leaf%d(i64 %%d) [noinline] {\nentry:\n' % i)
@@ -1626,41 +1707,26 @@ prove_mutation 'M15: induction bound is not one too wide' src/compiler/ir/opt/pr
   '        return upper + step + 1_i64 if add_fits?(upper, step, lo, hi - 1_i64) # mutation M15: widen induction range' \
   -- mutation_check M15 prove bounded_exit || fail 'M15 was not caught'
 mutation_result M15
-prove_mutation 'P1a: a branch on a value known on its path takes the other way' src/compiler/ir/opt/prove.iyi \
-  '        @branch_values << decided' \
-  '        @branch_values << 1 - decided' \
-  -- mutation_check P1a prove branch_known || fail 'P1a was not caught'
-mutation_result P1a
-prove_mutation 'P1b: a value known on one edge stays known past the end of its region' src/compiler/ir/opt/prove.iyi \
-  '          @known.delete(@known_undo.pop)' \
-  '          @known_undo.pop' \
-  -- mutation_check P1b prove branch_known_keep || fail 'P1b was not caught'
-mutation_result P1b
 prove_mutation 'CFS1: a test whose arms lead to different blocks is dropped' src/compiler/ir/opt/cfg_simplify.iyi \
   '      if first == forwarded_to(term.targets[1]) && first != block' \
   '      if true && first != block' \
   -- mutation_check CFS1 cfg-simplify forwarded_arms_phi_keep || fail 'CFS1 was not caught'
 mutation_result CFS1
-prove_mutation 'SD1: a division by a negative divisor is unsigned' src/compiler/ir/opt/prove.iyi \
-  'divisor.lo >= 1_i64 # nonnegative-signed-division' \
-  'divisor.lo >= -3_i64 # nonnegative-signed-division' \
-  -- mutation_check SD1 prove sdiv_nonneg_keep || fail 'SD1 was not caught'
-mutation_result SD1
-prove_mutation 'SD2: the unsigned operation of a signed remainder is the quotient' src/compiler/ir/opt/prove.iyi \
-  'old.op == Op::SDiv ? Op::UDiv : Op::URem' \
-  'old.op == Op::SDiv ? Op::URem : Op::UDiv' \
-  -- mutation_check SD2 prove sdiv_nonneg || fail 'SD2 was not caught'
-mutation_result SD2
 prove_mutation 'NW1: a sum that may pass the top of its type carries nsw' src/compiler/ir/opt/prove.iyi \
   '      add_fits?(x.lo, y.lo, lo, hi) && add_fits?(x.hi, y.hi, lo, hi) # prove-no-wrap' \
   '      add_fits?(x.lo, y.lo, lo, hi) # prove-no-wrap' \
   -- mutation_check NW1 prove nsw_range_keep || fail 'NW1 was not caught'
 mutation_result NW1
-prove_mutation 'NW2: the value of a checked operation whose flag is clear loses its nsw' src/compiler/ir/opt/prove.iyi \
-  '[pair.args[0], pair.args[1]] of Value, 2_i64, nil, [] of Block, [] of Int64, values[0].name) # prove-flag-clear-nsw' \
-  '[pair.args[0], pair.args[1]] of Value, 0_i64, nil, [] of Block, [] of Int64, values[0].name) # prove-flag-clear-nsw' \
-  -- mutation_check NW2 prove nsw_range || fail 'NW2 was not caught'
-mutation_result NW2
+prove_mutation 'NW3: a difference that may pass the top of its type carries nsw' src/compiler/ir/opt/prove.iyi \
+  '      sub_fits?(x.lo, y.hi, lo, hi) && sub_fits?(x.hi, y.lo, lo, hi)' \
+  '      sub_fits?(x.lo, y.hi, lo, hi)' \
+  -- mutation_check NW3 prove nsw_range_keep || fail 'NW3 was not caught'
+mutation_result NW3
+prove_mutation 'NW4: an unsigned sum that passes the signed top carries nsw' src/compiler/ir/opt/prove.iyi \
+  'if inst.aux.as(IntrinsicAux).id == IntrinsicId::UAddOverflow && sum_fits?(true, inst.args[0], inst.args[1])' \
+  'if inst.aux.as(IntrinsicAux).id == IntrinsicId::UAddOverflow' \
+  -- mutation_check NW4 prove nsw_unsigned || fail 'NW4 was not caught'
+mutation_result NW4
 prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
   '  return nil unless links.size >= 3 &&' \
   '  return nil unless links.size >= 2 &&' \
@@ -1798,6 +1864,76 @@ prove_mutation 'FR3: x > the signed largest minus one is never true' src/compile
   '           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half' \
   -- mutation_check FR3 simplify fold_icmp_range || fail 'FR3 was not caught'
 mutation_result FR3
+prove_mutation 'R5a: the induction lower bound is the least start' src/compiler/ir/opt/prove.iyi \
+  'return Interval.new(start_lo, upper)' \
+  'return Interval.new(start_hi, upper)' \
+  -- mutation_check R5a prove induction_start_negative || fail 'R5a was not caught'
+mutation_result R5a
+prove_mutation 'R5b: an exact sum that wraps is not a range' src/compiler/ir/opt/prove.iyi \
+  '      return exact if exact.lo >= lo && exact.hi <= hi # mutation R5-wrap: the exact result must fit the type' \
+  '      return exact if exact.lo >= lo # mutation R5-wrap: the exact result must fit the type' \
+  -- mutation_check R5b prove wrap_add_keep || fail 'R5b was not caught'
+mutation_result R5b
+prove_mutation 'R5c: a product whose ends are swapped is an empty range' src/compiler/ir/opt/prove.iyi \
+  'return Interval.new(p < q ? p : q, p < q ? q : p)' \
+  'return Interval.new(p, q)' \
+  -- mutation_check R5c prove range_arith || fail 'R5c was not caught'
+mutation_result R5c
+prove_mutation 'R5d: a checked result is a range on every use' src/compiler/ir/opt/prove.iyi \
+  'return nil unless uses_dominated_by?(leaf, succ)' \
+  'return nil unless true' \
+  -- mutation_check R5d prove leaf_unchecked_keep || fail 'R5d was not caught'
+mutation_result R5d
+prove_mutation 'R5e: a dividend of -1 may be unsigned' src/compiler/ir/opt/prove.iyi \
+  'return false if x.lo < 0_i64 # mutation R5-div: a dividend that can be negative stays signed' \
+  'return false if x.lo < -1_i64 # mutation R5-div: a dividend that can be negative stays signed' \
+  -- mutation_check R5e prove srem_keep || fail 'R5e was not caught'
+mutation_result R5e
+prove_mutation 'R5f: a divisor of -1 may be unsigned' src/compiler/ir/opt/prove.iyi \
+  'return false if d.lo <= 0_i64 # mutation R5-divisor: a divisor that can be zero or negative stays signed' \
+  'return false if d.lo < -2_i64 # mutation R5-divisor: a divisor that can be zero or negative stays signed' \
+  -- mutation_check R5f prove sdiv_divisor_keep || fail 'R5f was not caught'
+mutation_result R5f
+prove_mutation 'R5g: an unsafe pair gets nsw without its proof' src/compiler/ir/opt/prove.iyi \
+  'elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && pair_safe?(inst) # mutation R5-nsw: only a pair safe at its own block gets nsw' \
+  'elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.args.size == 2 # mutation R5-nsw: only a pair safe at its own block gets nsw' \
+  -- mutation_check R5g prove nsw_keep || fail 'R5g was not caught'
+mutation_result R5g
+prove_mutation 'R5h: a repeated branch takes the opposite edge fact' src/compiler/ir/opt/prove.iyi \
+  'record_known(term.args[0], truth, 0)' \
+  'record_known(term.args[0], !truth, 0)' \
+  -- mutation_check R5h prove repeat_flag || fail 'R5h was not caught'
+mutation_result R5h
+prove_mutation 'IFCONV: the bypass cannot raise for the untaken operation' src/compiler/ir/opt/ifconv.iyi \
+  '  hint.args[0] = safe_flag # mutation ifconv-unconditional: discard both conditions' \
+  '  calc.args[1] = k; hint.args[0] = overflow # mutation ifconv-unconditional: discard both conditions' \
+  -- mutation_check IFCONV ifconv checked || fail 'IFCONV was not caught'
+mutation_result IFCONV
+prove_mutation 'IC1: the bypass edge may bring another value' src/compiler/ir/opt/ifconv.iyi \
+  ' && phi.targets[bypass_index] == bypass && phi.args[bypass_index] == x' \
+  ' && phi.targets[bypass_index] == bypass' \
+  -- mutation_check IC1 ifconv shape || fail 'IC1 was not caught'
+mutation_result IC1
+prove_mutation 'IC2: the block after the check may do work' src/compiler/ir/opt/ifconv.iyi \
+  '  return false unless normal.insts.size == 1 && normal.terminator.op == Op::Br' \
+  '  return false unless normal.terminator.op == Op::Br' \
+  -- mutation_check IC2 ifconv shape || fail 'IC2 was not caught'
+mutation_result IC2
+prove_mutation 'IC3: the join may have a second phi' src/compiler/ir/opt/ifconv.iyi \
+  '  return false if join.insts.size > 1 && join.insts[1].op == Op::Phi' \
+  '  return false if false' \
+  -- mutation_check IC3 ifconv shape || fail 'IC3 was not caught'
+mutation_result IC3
+prove_mutation 'IC4: the failure block may have a phi' src/compiler/ir/opt/ifconv.iyi \
+  '  return false unless failure.insts.empty? || failure.insts[0].op != Op::Phi' \
+  '  return false if false' \
+  -- mutation_check IC4 ifconv shape || fail 'IC4 was not caught'
+mutation_result IC4
+prove_mutation 'IC5: the condition is read twice without a freeze' src/compiler/ir/opt/ifconv.iyi \
+  'new_inst(Op::Freeze, cond.type, [cond] of Value)' \
+  'new_inst(Op::Or, cond.type, [cond, cond] of Value)' \
+  -- mutation_check IC5 ifconv checked || fail 'IC5 was not caught'
+mutation_result IC5
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
@@ -1818,6 +1954,36 @@ prove_mutation 'M20: preserve every block during layout' src/compiler/ir/opt/lay
   '    @fn.blocks[0, @fn.blocks.size] = ordered[0, ordered.size - 1] # mutation M20: preserve every block' \
   -- mutation_check M20 layout unreachable_phi || fail 'M20 was not caught'
 mutation_result M20
+prove_mutation 'R7a: a loop test stays first in its region' src/compiler/ir/opt/layout.iyi \
+  '      orders << rotated_order(post.reversed, region - 1, early) # mutation R7-rotate: the header stays first' \
+  '      orders << post.reversed # mutation R7-rotate: the header stays first' \
+  -- mutation_check R7a layout rotate_while || fail 'R7a was not caught'
+mutation_result R7a
+prove_mutation 'R7b: a loop with two inside successors is not rotated' src/compiler/ir/opt/layout.iyi \
+  '    inside == 1' \
+  '    inside >= 1 # mutation R7-inside: a header with two inside successors is rotated' \
+  -- mutation_check R7b layout two_inside_cold || fail 'R7b was not caught'
+mutation_result R7b
+prove_mutation 'R7c: an unconditional header is not rotated' src/compiler/ir/opt/layout.iyi \
+  '    return false unless term.op == Op::CondBr && term.targets[0] != term.targets[1]' \
+  '    return false unless (term.op == Op::CondBr && term.targets[0] != term.targets[1]) || term.op == Op::Br # mutation R7-condbr: an unconditional header is rotated' \
+  -- mutation_check R7c layout uncond_header_cold || fail 'R7c was not caught'
+mutation_result R7c
+prove_mutation 'R7d: a search that returns from its body is rotated' src/compiler/ir/opt/layout.iyi \
+  ' || early[loop_id] || ' \
+  ' || ' \
+  -- mutation_check R7d layout early_exit || fail 'R7d was not caught'
+mutation_result R7d
+prove_mutation 'R7e: an exit through two loops is forgotten by the outer one' src/compiler/ir/opt/layout.iyi \
+  '        body[outer] = least if least < body[outer]' \
+  '        body[outer] = body[outer]' \
+  -- mutation_check R7e layout early_exit || fail 'R7e was not caught'
+mutation_result R7e
+prove_mutation 'R7f: the exit of a loop test counts as an early one' src/compiler/ir/opt/layout.iyi \
+  'if b != @headers[loop_id] && reached < body[loop_id]' \
+  'if reached < body[loop_id]' \
+  -- mutation_check R7f layout rotate_while || fail 'R7f was not caught'
+mutation_result R7f
 prove_mutation 'S6P1: forward five-arm dispatch limit' src/compiler/ir/opt/inline.iyi \
   '    return true if suffix > 4 # mutation S6P1: a five-arm chain exceeds the limit' \
   '    return true if suffix > 5 # mutation S6P1: a five-arm chain exceeds the limit' \
@@ -1939,18 +2105,18 @@ prove_mutation 'S9E11: typed pointer slots remain aligned' src/compiler/ir/opt/e
   -- mutation_check S9E11 escape unaligned_pointer_hint || fail 'S9E11 was not caught'
 mutation_result S9E11
 prove_mutation 'S9E12: indirect calls may recurse' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if indirect' \
-  '      nil if indirect' \
+  '      edges[k] << hub if callbacks && indirect' \
+  '      nil if callbacks && indirect' \
   -- mutation_check S9E12 escape indirect_recursion || fail 'S9E12 was not caught'
 mutation_result S9E12
 prove_mutation 'S9E13: declarations may call back' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if fn.declaration? # mutation S9-declaration: a declaration may call back' \
-  '      nil if fn.declaration? # mutation S9-declaration: a declaration may call back' \
+  '      edges[k] << hub if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back' \
+  '      nil if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back' \
   -- mutation_check S9E13 escape declaration_callback || fail 'S9E13 was not caught'
 mutation_result S9E13
 prove_mutation 'S9E-scale-indirect: indirect callers must not expand the callback product' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if indirect' \
-  '      if indirect
+  '      edges[k] << hub if callbacks && indirect' \
+  '      if callbacks && indirect
         t = 0
         while t < mod.functions.size
           candidate = mod.functions[t]
@@ -1964,8 +2130,8 @@ prove_mutation 'S9E-scale-indirect: indirect callers must not expand the callbac
 mutation_result S9E-scale-indirect
 test ! -f "$WORK/S9E-scale-indirect.ratio" || cat "$WORK/S9E-scale-indirect.ratio"
 prove_mutation 'S9E-scale-declaration: declarations must not expand the callback product' src/compiler/ir/opt/escape.iyi \
-  '      edges[k] << hub if fn.declaration? # mutation S9-declaration: a declaration may call back' \
-  '      if fn.declaration?
+  '      edges[k] << hub if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back' \
+  '      if callbacks && fn.declaration?
         t = 0
         while t < mod.functions.size
           candidate = mod.functions[t]
@@ -1979,10 +2145,35 @@ prove_mutation 'S9E-scale-declaration: declarations must not expand the callback
 mutation_result S9E-scale-declaration
 test ! -f "$WORK/S9E-scale-declaration.ratio" || cat "$WORK/S9E-scale-declaration.ratio"
 prove_mutation 'S9E14: every function is a callback target' src/compiler/ir/opt/escape.iyi \
-  '      edges[hub] << k if addresses.has_key?(fn) ||' \
-  '      edges[hub] << k if true ||' \
+  '      edges[hub] << k if callbacks && (addresses.has_key?(fn) ||' \
+  '      edges[hub] << k if callbacks && (true ||' \
   -- mutation_check S9E14 escape indirect_nonrecursive || fail 'S9E14 was not caught'
 mutation_result S9E14
+prove_mutation 'S9E-callback-small: allow a bounded callback-cycle frame' src/compiler/ir/opt/escape.iyi \
+  '    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  '    next if callback_cycles.recursive?(fn) # mutation S9-callback-budget: cap callback cycles' \
+  -- mutation_check S9E-callback-small escape callback_budget || fail 'S9E-callback-small was not caught'
+mutation_result S9E-callback-small
+prove_mutation 'S9E-callback-cap: reject an oversized callback-cycle frame' src/compiler/ir/opt/escape.iyi \
+  '    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  '    nil # mutation S9-callback-budget: cap callback cycles' \
+  -- mutation_check S9E-callback-cap escape declaration_callback || fail 'S9E-callback-cap was not caught'
+mutation_result S9E-callback-cap
+prove_mutation 'S9E-callback-sum: bound all slots together' src/compiler/ir/opt/escape.iyi \
+  '    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  '    next if callback_cycles.recursive?(fn) && bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles' \
+  -- mutation_check S9E-callback-sum escape callback_rounds || fail 'S9E-callback-sum was not caught'
+mutation_result S9E-callback-sum
+prove_mutation 'S9E-callback-nonentry: count non-entry stack slots' src/compiler/ir/opt/escape.iyi \
+  '  fn.blocks.each do |block| # mutation S9-callback-nonentry: count every block' \
+  '  [fn.blocks[0]].each do |block| # mutation S9-callback-nonentry: count every block' \
+  -- mutation_check S9E-callback-nonentry escape callback_nonentry || fail 'S9E-callback-nonentry was not caught'
+mutation_result S9E-callback-nonentry
+prove_mutation 'S9E-callback-capture: reject a captured callback-cycle object' src/compiler/ir/opt/escape.iyi \
+  '            safe = barrier_use?(inst, index) && bounded_barrier?(inst, candidate, offsets) && argument_attributes_safe?(inst, index, candidate, offsets) # mutation S9-call: change to true' \
+  '            safe = true # mutation S9-call: change to true' \
+  -- mutation_check S9E-callback-capture escape callback_budget || fail 'S9E-callback-capture was not caught'
+mutation_result S9E-callback-capture
 prove_mutation 'S9E15: persist frame-cap rejection' src/compiler/ir/opt/escape.iyi \
   '      mark_capped(insertions, replacements, candidate.call) # mutation S9-cap-mark: preserve a cap rejection' \
   '      nil # mutation S9-cap-mark: preserve a cap rejection' \
@@ -2178,8 +2369,8 @@ prove_mutation 'S9R2: the selective escape group repeats to a fixed point' src/c
   -- mutation_check S9R2 release nested_objects || fail 'S9R2 was not caught'
 mutation_result S9R2
 prove_mutation 'S9R3a: externally visible definitions are callback targets' src/compiler/ir/opt/escape.iyi \
-  ' || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private) # mutation S9-hub' \
-  ' || false # mutation S9-hub' \
+  ' || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private)) # mutation S9-hub' \
+  ' || false) # mutation S9-hub' \
   -- mutation_check S9R3a escape external_callback || fail 'S9R3a was not caught'
 mutation_result S9R3a
 prove_mutation 'S9R3b: assembly-named functions are address taken' src/compiler/ir/opt/escape.iyi \
@@ -2188,15 +2379,20 @@ prove_mutation 'S9R3b: assembly-named functions are address taken' src/compiler/
   -- mutation_check S9R3b escape asm_callback || fail 'S9R3b was not caught'
 mutation_result S9R3b
 prove_mutation 'S9R8: an asm template names a function only as a whole symbol' src/compiler/ir/opt/effects.iyi \
-  '      if whole_symbol_in?(templates[k], fn.name) || whole_symbol_in?(templates[k], "_" + fn.name)' \
-  '      if templates[k].includes?(fn.name)' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8) || b == 95_u8' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8)' \
   -- mutation_check S9R8 escape asm_substring_promote || fail 'S9R8 was not caught'
 mutation_result S9R8
 prove_mutation 'S9R8d: deadfn keeps only whole-symbol asm names' src/compiler/ir/opt/effects.iyi \
-  '      if whole_symbol_in?(templates[k], fn.name) || whole_symbol_in?(templates[k], "_" + fn.name)' \
-  '      if templates[k].includes?(fn.name)' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8) || b == 95_u8' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8)' \
   -- mutation_check S9R8d deadfn asm_names || fail 'S9R8d was not caught'
 mutation_result S9R8d
+prove_mutation 'S9R9: a dotted name in an asm template is not looked up' src/compiler/ir/opt/effects.iyi \
+  '    unusual.each do |fn|' \
+  '    ([] of Function).each do |fn|' \
+  -- mutation_check S9R9 deadfn asm_dotted || fail 'S9R9 was not caught'
+mutation_result S9R9
 prove_mutation 'S9R4a: a first GEP index of i1 true is sign-extended' src/compiler/ir/opt/escape.iyi \
   '    first = gep_index(inst.args[1]) # mutation S9-escape-gep-i1-first: sign-extend i1' \
   '    first = int_value(inst.args[1]) # mutation S9-escape-gep-i1-first: sign-extend i1' \

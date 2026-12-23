@@ -103,7 +103,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
-        # A lib's `type H = Void*` delegates its defs and parents to the type it names (hosted TypeDefType).
+        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
         rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
@@ -169,7 +169,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
-        # A lib's `type H = Void*` delegates its defs and parents to the type it names (hosted TypeDefType).
+        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
         rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf

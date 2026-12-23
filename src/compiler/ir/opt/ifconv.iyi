@@ -62,14 +62,31 @@ pub def run_ifconv(mod : Module, fn : Function) : Bool
   changed
 end
 
-# Unit steps under an opaque predicate or a bit test can avoid an unpredictable
-# branch. Ordered comparisons and larger steps made predictable allocator and
-# hash-table paths slower in the workload measurements.
+# Unit steps under a bit test can avoid an unpredictable branch. Ordered
+# comparisons and larger steps made predictable paths slower in measurements.
 def profitable_condition?(cond : Value) : Bool
   return true if cond.is_a?(Param)
   return false unless cond.is_a?(Inst)
   test = cond.as(Inst)
-  return true if test.op == Op::Call
+  if test.op == Op::Call
+    return false if test.args.empty? || !test.args[0].is_a?(Function)
+    callee = test.args[0].as(Function)
+    return false if callee.declaration?
+    returns = 0
+    callee.blocks.each do |block|
+      next unless block.terminated? && block.terminator.op == Op::Ret
+      term = block.terminator
+      return false unless term.args.size == 1 && bit_test?(term.args[0])
+      returns = returns + 1
+    end
+    return returns > 0
+  end
+  bit_test?(test)
+end
+
+def bit_test?(value : Value) : Bool
+  return false unless value.is_a?(Inst)
+  test = value.as(Inst)
   return false unless test.op == Op::ICmp && test.args.size == 2
   return false unless test.aux_int == IntPredicate::EQ.value.to_i64 || test.aux_int == IntPredicate::NE.value.to_i64
   left = test.args[0]

@@ -509,6 +509,7 @@ done
 echo '== 2b1. checked conditional arithmetic'
 fixture_check ifconv checked changed
 fixture_check ifconv bit_test changed
+fixture_check ifconv callee changed
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep

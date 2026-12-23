@@ -2,7 +2,7 @@ module compiler/macros/methods
 
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
-import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, Visibility, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, Primitive, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
+import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, Visibility, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, Primitive, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Union, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
@@ -1521,6 +1521,63 @@ pub class MacroMethods
         else
           return BoolLiteral.new(false)
         end
+      end
+      return nil
+    end
+
+    # Hosted methods.cr Path#interpret, Generic#interpret and Union#interpret: what a type written in a macro's argument says
+    # about itself (`resolve` is the interpreter's, which holds the program's lookup).
+    if rec.is_a?(Path)
+      path_node = rec.as(Path)
+      case method
+      when "names"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        names = [] of ASTNode
+        path_node.names.each { |name| names << MacroId.new(name) }
+        return ArrayLiteral.new(names)
+      when "global?"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        return BoolLiteral.new(path_node.global)
+      when "types"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        return ArrayLiteral.new([rec] of ASTNode)
+      end
+      return nil
+    end
+
+    if rec.is_a?(Generic)
+      generic_node = rec.as(Generic)
+      case method
+      when "name"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        return generic_node.name
+      when "type_vars"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        vars = [] of ASTNode
+        generic_node.type_vars.each { |var| vars << var }
+        return ArrayLiteral.new(vars)
+      when "named_args"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        if written = generic_node.named_args
+          entries = [] of NamedTupleLiteral::Entry
+          written.each { |arg| entries << NamedTupleLiteral::Entry.new(arg.name, arg.value) }
+          return NamedTupleLiteral.new(entries)
+        end
+        return NilLiteral.new
+      when "types"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        return ArrayLiteral.new([rec] of ASTNode)
+      end
+      return nil
+    end
+
+    if rec.is_a?(Union)
+      case method
+      when "types"
+        return nil unless plain_args?("Union", method, args, named_args, block, 0, 0)
+        members = [] of ASTNode
+        rec.as(Union).types.each { |member| members << member }
+        return ArrayLiteral.new(members)
       end
       return nil
     end

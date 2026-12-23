@@ -1268,6 +1268,10 @@ pub class MacroInterpreter
       if cl.name == "find" && receiver.is_a?(ArrayLiteral) && cl.block
         return find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
       end
+      # Hosted Path#resolve and Generic#resolve: the type a written type names, for a macro that reads the types it was given.
+      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+        return resolve_written_type(receiver, cl.name == "resolve?")
+      end
       if (cl.name == "map" || cl.name == "any?" || cl.name == "select" || cl.name == "reject") && cl.args.empty? && cl.named_args.nil?
         if block = cl.block
           if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || (cl.name == "map" && receiver.is_a?(RangeLiteral))
@@ -1504,6 +1508,25 @@ pub class MacroInterpreter
   # resolve. Tuple and named tuple instances keep their arguments so `size`
   # can count them. A union prints with its members sorted, and `size` is
   # refused on it, as the hosted interpreter refuses it.
+  # `resolve` of a written type; `resolve?` answers nil when the name is no type here.
+  def resolve_written_type(node : ASTNode, soft : Bool) : ASTNode
+    if soft
+      if node.is_a?(Path)
+        path = node.as(Path)
+        known = path.names.size == 1 && (@free_bindings.has_key?(path.names[0]) || MacroAnswers.builtin_type?(path.names[0]))
+        if !known
+          lookup = @path_lookup
+          known = !lookup.nil? && !lookup.call(path).nil?
+        end
+        return NilLiteral.new unless known
+      else
+        base = generic_base_name(node.as(Generic).name)
+        return NilLiteral.new if base.nil? || !MacroAnswers.builtin_type?(base)
+      end
+    end
+    evaluate(node)
+  end
+
   def evaluate_generic_type(g : Generic) : ASTNode
     base = generic_base_name(g.name)
     if base.nil? || !MacroAnswers.builtin_type?(base)

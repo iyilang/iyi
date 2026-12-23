@@ -1217,7 +1217,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
    && abstract_leaf_port; then
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
@@ -3637,6 +3637,61 @@ mutate_compiler_source "a type walk past a walled type ends at the program's imp
   '    walled
 ' \
   -- check_port_fn inherited_new_shadow_port
+mutate_compiler_source "a call with a leaf call argument is untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && (leaf_call?(arg) || leaf_call_below?(arg)) }
+' \
+  '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call?(arg) }
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a call with a named leaf call argument is untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && (leaf_call?(arg.value) || leaf_call_below?(arg.value)) }
+' \
+  '      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call?(arg.value) }
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a proc that is a leaf call leaves what takes it untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if leaf_call?(block_arg) || leaf_call_below?(block_arg)
+' \
+  '        if false
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a yield of a block that is a leaf call is untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif leaf_call_below?(blk.body)
+' \
+  '    elsif false && leaf_call_below?(blk.body)
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a captured block that is a leaf call is noted" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                captured_block_leaf = true if block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+' \
+  '' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a captured block's parameter that is a leaf call is untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif captured_block_leaf
+' \
+  '    elsif false && captured_block_leaf
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a receiverless leaf call keeps the receiver it was left untyped for" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        owner = @visitor.leaf_receivers[node]?
+' \
+  '        owner = nil.as(Type?)
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a local read whose value was a leaf call stays leaf while that call is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        still = !origin.nil? && @visitor.leaf_call_below_live?(origin.as(ASTNode))
+' \
+  '        still = false
+' \
+  -- check_port_fn abstract_leaf_port
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \

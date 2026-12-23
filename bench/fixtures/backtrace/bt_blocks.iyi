@@ -2,7 +2,7 @@ module bt
 
 import std/debug
 
-def twice
+def twice(&)
   yield 1
   yield 2
 end

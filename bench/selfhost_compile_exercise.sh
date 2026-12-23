@@ -817,6 +817,9 @@ macro_hash_assign_port() {
 generic_metaclass_restriction_port() {
   prelude_port generic_metaclass_restriction "$REPO/bench/fixtures/compile_generic_metaclass_restriction" main.iyi
 }
+macro_var_exps_port() {
+  prelude_port macro_var_exps "$REPO/bench/fixtures/compile_macro_var_exps" main.iyi
+}
 # `T.class` of a union a macro reads is the union's metaclass.
 union_class_macro_port() {
   prelude_port union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi
@@ -1289,6 +1292,15 @@ if prelude_shipped share_metaclass "$REPO/bench/fixtures/compile_share_metaclass
   echo "  compile_share_metaclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_share_metaclass.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a lock's block that writes a metaclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_var_exps "$REPO/bench/fixtures/compile_macro_var_exps" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_var_exps.txt")" = "$(printf '11,12,13\n6\n11\n1')" ] \
+   && macro_var_exps_port; then
+  echo "  compile_macro_var_exps: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_var_exps.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro variable written with expressions (%var{key.id}) diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3857,6 +3869,12 @@ mutate_compiler_source "a captured block's parameter that is a leaf call is unty
   '    elsif false && captured_block_leaf
 ' \
   -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a macro variable written with expressions is one per value" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        key = "#{key}\u{0}#{entries.join("\u{0}")}"
+' \
+  '' \
+  -- check_port_fn macro_var_exps_port
 mutate_compiler_source "a receiverless leaf call keeps the receiver it was left untyped for" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        owner = @visitor.leaf_receivers[node]?
@@ -3878,6 +3896,15 @@ mutate_compiler_source "a local read whose value was a leaf call stays leaf whil
   '        still = false
 ' \
   -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a macro variable is followed by its expressions" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '        if advance_to_lcurly?
+          macro_var_exps = parse_macro_var_exps
+' \
+  '        if false && advance_to_lcurly?
+          macro_var_exps = parse_macro_var_exps
+' \
+  -- check_port_fn macro_var_exps_port
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \

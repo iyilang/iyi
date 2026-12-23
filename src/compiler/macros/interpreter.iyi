@@ -1776,6 +1776,13 @@ pub class MacroInterpreter
     if node.is_a?(MacroVar)
       mv = node.as(MacroVar)
       key = mv.name
+      # Hosted visit(MacroVar): a variable written with expressions is one per value they have (`%found{key.id}`).
+      if exps = mv.exps
+        entries = [] of String
+        exps.each { |exp| entries << evaluate(exp).to_s }
+        return Nop.new if halted?
+        key = "#{key}\u{0}#{entries.join("\u{0}")}"
+      end
       temp_name = @macro_vars[key]?
       unless temp_name
         temp_name = new_temp_var_name("__temp_")

@@ -6537,10 +6537,18 @@ if [ "$decl_baseline" -eq 1 ]; then
     '            if member.is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
+  # The rule that takes any value but a tuple under a member it implements takes this metaclass too, so the check has it
+  # take references alone (as bench/selfhost_lower_cast_exercise.sh does).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
     '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \
     '  false' \
-    -- decl_mutation pipeline_metaclass_virtual_union 147 || status=1
+    -- mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+    '  if !member && TypeQueries.reference_like?(value_type)' \
+    mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+    '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+    decl_mutation pipeline_metaclass_virtual_union 147 || status=1
   # A restriction naming an alias of a generic instance (`alias NI = Named(Int32)`) compares as that instance, more
   # specific than the bare generic (restrictions.cr, Path against Path through lookup_path); taking it as the bare
   # generic, as the alias reads before the type system is installed, lets the later def replace the earlier.

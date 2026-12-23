@@ -8,6 +8,7 @@ import compiler/mod/modfile::{mod_fail}
 import compiler/mod/resolver::{Selection}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/sumdb::{SumDBTransport}
+import compiler/command/build_inputs::{BuildInputs}
 
 # `iyi.sum`, SPEC.md III.7 step 2 (hosted src/compiler/iyi/mod/sum.cr). The spec's split, kept exactly: `iyi.mod` is
 # policy, written by a person; `iyi.sum` is fact, written by the tool, "and its only job is to notice that what arrived
@@ -33,6 +34,7 @@ pub class Sum
     sum_path = File.join(dir, FILE)
     keys = [] of String
     hashes = [] of String
+    BuildInputs.observe(sum_path)
     if File.file?(sum_path)
       Sum.parse(sum_path, keys, hashes)
     end

@@ -19,7 +19,7 @@ case "$(uname -s)" in
 esac
 export TMPDIR="$NATIVE_TMP" IYI_CACHE_DIR="$NATIVE_CACHE" IYI_PATH="${IYI_PATH:-$REPO/src}"
 cd "$WORK/app"
-printf 'name = "app"\n' > iyi.mod
+printf 'module app\n' > iyi.mod
 cat > main.iyi <<'EOF'
 import dep
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
@@ -95,6 +95,24 @@ skipped dependency-stable
 printf '\n# manifest change\n' >> iyi.mod
 rebuilt manifest
 skipped manifest-stable
+# iyi.sum is read whenever the manifest is: a change to it, or its first appearance, is a different build.
+printf '\n' > iyi.sum
+rebuilt sum-created
+skipped sum-created-stable
+printf '\n\n' > iyi.sum
+rebuilt sum-changed
+rm iyi.sum
+rebuilt sum-removed
+skipped sum-removed-stable
+# A file the build writes beside the program (a Mach-O's line tables) is part of its output.
+if [ -f "program.dwarf" ]; then
+  rm "program.dwarf"
+  rebuilt companion-deleted
+  skipped companion-stable
+  printf x >> "program.dwarf"
+  rebuilt companion-edited
+  skipped companion-edited-stable
+fi
 if [ -z "$EXE" ]; then
   chmod a-x "program$EXE"
   rebuilt output-permissions

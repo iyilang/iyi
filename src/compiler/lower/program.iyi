@@ -290,7 +290,10 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   File.rename(temp, output)
   # What a backtrace reads beside the program (`<program>.dwarf`, the line tables a Mach-O executable holds none of).
   image.companions.each do |suffix, bytes|
-    File.write(suffix.starts_with?("~") ? replace_extension(output, suffix[1, suffix.bytesize - 1]) : output + suffix, String.new(bytes))
+    companion = suffix.starts_with?("~") ? replace_extension(output, suffix[1, suffix.bytesize - 1]) : output + suffix
+    File.write(companion, String.new(bytes))
+    # A deleted or edited companion is a stale build too: it is recorded beside the inputs, by what was just written.
+    BuildInputs.observe(companion)
   end
   nil
 end

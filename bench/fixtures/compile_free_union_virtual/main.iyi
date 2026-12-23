@@ -88,3 +88,10 @@ def run(store : Store) : Bool | Failure
 end
 
 puts run(Store.new)
+
+# The union a captured block takes, in a def with a free variable: the block's parameter is the virtual type of each class.
+def kept(value : A, &block : Base | Int32 -> String) : String forall A
+  block.call(Derived.new)
+end
+
+puts kept(1) { |item| item.is_a?(Base) ? item.name : "int" }

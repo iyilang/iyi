@@ -6,6 +6,7 @@ import compiler/command/build_inputs::{BuildInputs}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader, IyiPath}
+import compiler/semantic/top_level::{PortWarnings}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
 import compiler/platform/target::{Target}
@@ -289,6 +290,9 @@ pub class CommandExecutor
     return fail("the build ended without writing #{output}") unless made && made.file?
     if previous && previous.same_file?(made)
       return fail("the build did not replace #{output} with a new executable")
+    end
+    if report = PortWarnings.report
+      STDERR.puts report
     end
     0
   end

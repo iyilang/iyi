@@ -2458,6 +2458,30 @@ pub class RestrictionResolver
     raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
   end
 
+  # A recursive alias (a Cycle) met where one restriction is asked to implement another. Two different ones are two types
+  # and neither is a restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Against
+  # anything else the answer is hosted's walk of the alias's target (`Type#implements?` takes the alias off first,
+  # `remove_alias`), whose own recursive mentions stay the alias: the target, a union of its members, in its place.
+  # nil when neither side is a Cycle, and for a Cycle that has no target here.
+  def cycle_expanded(a : ResolvedRestriction, b : ResolvedRestriction) : Array(ResolvedRestriction)?
+    cycle = ResolvedRestriction::Kind::Cycle
+    return nil unless a.kind == cycle || b.kind == cycle
+    return nil if a.kind == cycle && b.kind == cycle
+    if a.kind == cycle
+      target = alias_target(a.base.as(AliasType))
+      return nil if target.nil?
+      return [target.as(ResolvedRestriction), b]
+    end
+    target = alias_target(b.base.as(AliasType))
+    return nil if target.nil?
+    [a, target.as(ResolvedRestriction)]
+  end
+
+  def cycle_pair?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    cycle = ResolvedRestriction::Kind::Cycle
+    a.kind == cycle || b.kind == cycle
+  end
+
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
@@ -2527,7 +2551,10 @@ pub class RestrictionResolver
   # Hosted Type#implements?, *a* implements *b*.
   def implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    return false if cycle_unrelated?(a, b)
+    if cycle_pair?(a, b)
+      return false unless pair = cycle_expanded(a, b)
+      return implements?(pair[0], pair[1])
+    end
     if b.members?
       return b.args.any? { |member| implements?(a, member) }
     end
@@ -3743,6 +3770,11 @@ pub class UnionType < Type
     end
   end
 
+  # What a macro reads as `T.class` of a union (`Int32?`).
+  def macro_instance_metaclass : Type?
+    metaclass
+  end
+
   # Hosted UnionType#metaclass (types.cr 3569): a GenericClassInstanceMetaclassType of the union, made once.
   def metaclass : UnionMetaclassType
     if meta = @union_metaclass
@@ -4072,7 +4104,11 @@ pub class MacroTypeLinks
   end
 
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
-    return facts unless type.macro_links?
+    unless type.macro_links?
+      # A union has no relatives a macro reads, but a metaclass: `T.class.has_method?(:from_db_row)` for `T = Int32?`.
+      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass
+      return facts
+    end
     facts.abstract = type.abstract?
     facts.superclass_of = -> : ASTNode? { superclass_node(type, scope) }
     facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { subclass_nodes(type, all, scope) }
@@ -4334,6 +4370,39 @@ pub class ArmLevels
   getter modules_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
 
   def initialize(@type : Type)
+  end
+end
+
+# The warnings a build reports, as hosted prints them (Warning: ...): the port has no other. A warning is kept once
+# for the place it is written at, whichever attempt of the compile met it; the driver prints them when the build succeeded.
+pub class PortWarnings
+  @@items = [] of String
+  @@seen = Set(String).new
+
+  def self.add(location : Location, size : Int32, message : String) : Nil
+    shown = TopLevelVisitor.imported_file_name(location.filename)
+    key = "#{shown}:#{location.line_number}:#{location.column_number}:#{message}"
+    return if @@seen.includes?(key)
+    @@seen.add(key)
+    source = ""
+    if text = File.read?(location.filename)
+      lines = text.as(String).split('\n')
+      source = lines[location.line_number - 1] if location.line_number >= 1 && location.line_number <= lines.size
+    end
+    number = location.line_number.to_s
+    margin = " #{number} | "
+    pointer = " " * (margin.size + location.column_number - 1) + "^" + "-" * (size > 1 ? size - 1 : 0)
+    @@items << "In #{shown}:#{location.line_number}:#{location.column_number}\n\n#{margin}#{source}\n#{pointer}\nWarning: #{message}\n"
+  end
+
+  def self.items : Array(String)
+    @@items
+  end
+
+  # The report a build ends with, or nil when it met none.
+  def self.report : String?
+    return nil if @@items.empty?
+    @@items.join("\n") + "\nA total of #{@@items.size} warnings were found."
   end
 end
 
@@ -6709,7 +6778,7 @@ pub class SemanticProgram < NonGenericModuleType
   # header live in its unit module, which a global path does not reach; a path written in such a file (*scope*) that
   # finds a name there is refused unless the file imports it itself (hosted's import wall, R-1,
   # `iyi_check_import_reach`, which a macro's path does not meet: *walled* false).
-  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true) : Type?
+  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true, written : Path? = nil) : Type?
     if found = lookup_type(name)
       return found
     end
@@ -6717,7 +6786,7 @@ pub class SemanticProgram < NonGenericModuleType
       return found
     end
     found = imported_type_in(headerless_imports, name)
-    return nil if found.nil?
+    return moved_package_item(name, written) if found.nil?
     if walled && in_unit_file?(scope)
       own = imported_type_in(@current_imports, name)
       unless own && own.object_id == found.object_id
@@ -6742,6 +6811,81 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     nil
+  end
+
+  # The walk past a walled type ends at the program, whose imports are the ones the files without a `module` header wrote
+  # (hosted: the program's `using_modules?`, read after the scopes between): `Base?` of an initialize in `lib/errors` read from
+  # `class Child < Lost(Conn)` of `lib/core`, which declares its own `Base` the writer's file does not reach, is the `Base` the
+  # program's file imported.
+  def headerless_import_past_wall(name : String) : Type?
+    imported_type_in(headerless_imports, name)
+  end
+
+  # The program's own package (hosted Program#iyi_root_package_name), and the root names its own modules had before its build
+  # named them as a consumer's does (`iyi_moved_package_heads`, camel-cased): `Codec` of `codec.iyi` in a package `iyi_web` is
+  # `IyiWeb::Codec` in both builds, and the old spelling still resolves here, and is warned about.
+  property root_package_name : String? = nil
+  getter moved_package_heads : Set(String) = Set(String).new
+
+  # Hosted Program#iyi_moved_package_item: *name* at the root, where a module of the program's own package was before the
+  # package's own build named it as a consumer's does; the warning for the *path* that wrote it, once where it is written.
+  def moved_package_item(name : String, path : Path?) : Type?
+    return nil unless @moved_package_heads.includes?(name)
+    package = @root_package_name
+    return nil if package.nil?
+    holder = @types[MacroMethods.camelcase(package.as(String))]?
+    return nil unless holder.is_a?(ModuleType)
+    found = holder.as(ModuleType).types[name]?
+    warn_moved_package_path(path.as(Path), package.as(String)) if found && path
+    found
+  end
+
+  # Hosted Program#iyi_warn_moved_package_path (iyi/semantic/path_lookup.cr).
+  def warn_moved_package_path(path : Path, package : String) : Nil
+    location = path.location
+    return if location.nil?
+    place = location.as(Location)
+    prefix = MacroMethods.camelcase(package)
+    first = path.names[0]
+    lead = path.global ? "::" : ""
+    written = "#{lead}#{path.names.join("::")}"
+    named = "#{lead}#{prefix}::#{path.names.join("::")}"
+    message = "`#{written}` is `#{named}`: the package's own modules live under its name in its own build, as they do in a consumer's (SPEC.md III.7). The old spelling still resolves here and nowhere else - a build that requires this package has no `#{lead}#{first}` - so write `#{named}`; `iyi fix` makes the edit"
+    PortWarnings.add(place, lead.size + first.size, message)
+  end
+
+  # Hosted Program#iyi_walled_unit?: whether *found* lives in a unit module the file that wrote *location* does not reach
+  # (its own imports, then onward only through `pub import` edges), so the name is not in scope there and a lexical lookup goes
+  # on outward (R-1). Only a unit some file imported counts, and only for a writer the build read as a file.
+  def walled_unit?(location : Location, found : Type) : Bool
+    unit : Type? = found
+    guard = 0
+    while unit && guard < 64
+      break if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+      outer = unit.namespace
+      unit = outer.nil? || outer.object_id == unit.object_id ? nil : outer
+      guard += 1
+    end
+    return false unless unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+    places = unit.locations
+    return false if places.nil? || places.empty?
+    unit_file = TopLevelVisitor.expanded_source(places[0].filename)
+    unit_path = @module_paths[unit_file]?
+    return false if unit_path.nil?
+    writer_name = location.import_file
+    writer = TopLevelVisitor.expanded_source(writer_name)
+    return false if writer == unit_file
+    return false unless writer == TopLevelVisitor.expanded_source(@entry_file) || @module_paths.has_key?(writer)
+    seen = Set(String).new
+    queue = [] of String
+    (@module_edges[normalize_path(writer_name)]? || [] of String).each { |file| queue << file }
+    while file = queue.pop?
+      next if seen.includes?(file)
+      seen.add(file)
+      return false if @module_paths[TopLevelVisitor.expanded_source(file)]? == unit_path
+      (@exported_edges[file]? || [] of String).each { |handed| queue << handed }
+    end
+    true
   end
 
   # Whether *scope* is written in a file that has a `module` header: its unit module is somewhere around it.
@@ -6876,7 +7020,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     if path.global
-      first = lookup_global_first(path.names[0], current_type, walled)
+      first = lookup_global_first(path.names[0], current_type, walled, path)
       return first if first.nil? || path.names.size == 1
       return lookup_path_names(path.names[1, path.names.size - 1], first)
     end
@@ -6921,6 +7065,7 @@ pub class SemanticProgram < NonGenericModuleType
       own = false
       scope = scope.namespace
     end
+    t = moved_package_item(first_name, path) if t.nil?
     if t.nil?
       return nil
     end

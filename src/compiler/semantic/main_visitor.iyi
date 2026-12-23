@@ -2334,6 +2334,9 @@ pub class MainVisitor < TypeNodeHost
         candidates.concat(part.as(Call).args)
       end
       candidates.each do |entry|
+        # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it,
+        # which has no place of its own, is no such element.
+        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?
         if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
           refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
           return

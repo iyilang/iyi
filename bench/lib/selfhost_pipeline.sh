@@ -1774,7 +1774,7 @@ closure_run_check() {
 closure_run_refusal_check() {
   closure_run_build || return 2
   local rc=0
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
      ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
     echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
@@ -2699,6 +2699,14 @@ prove_mutation "a hash literal entry that is a call with a NoReturn argument is 
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    refuse_noreturn_entry(node, "a hash literal entry")' '    nil' -- \
   refuses_with_mutation_check pipeline_noreturn_literal_hash "$NORETURN_LITERAL_REFUSAL" || status=1
+
+# An interpolation is String whatever its parts, so an element that is one is no such call (pipeline_noreturn_interp, above).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prove_mutation "an interpolation with a part that never returns is a literal's untyped element" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?' '        nil' -- \
+    closure_run_refusal_check pipeline_noreturn_interp panic || status=1
+fi
 
 # A range's `to_a` is the array its `map` walks (T19PrvMacro; hosted macros/methods.cr:1667-1670): pipeline_macro_range_to_a, the
 # loop of defs iyi-web's router writes per method and mask. The port refused it by name.

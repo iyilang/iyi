@@ -8091,22 +8091,32 @@ pub class MainVisitor < TypeNodeHost
   # exact match, which drops what was recorded and ignores the partial casts after it, and one it is cast to is a
   # partial match; a parameter that is not a number type (a union of numbers is its alternatives) records nothing, nor
   # does a free variable the literal's own type binds. So `f(2_i64, 3)` against `(T, T)` and `(Int32, Int32)` is not
-  # ambiguous, and `f(1_u8, 3)` against `(T, T)`, `(Int32, Int32)` and `(Int64, Int64)` is.
-  def arm_cast_ambiguity(matches : Array(Match), args : Array(ASTNode)) : String?
+  # ambiguous, and `f(1_u8, 3)` against `(T, T)`, `(Int32, Int32)` and `(Int64, Int64)` is. The named arguments follow
+  # the positional ones, each recorded by the parameter it names.
+  def arm_cast_ambiguity(matches : Array(Match), args : Array(ASTNode), named_nodes : Array(ASTNode)) : String?
     i = 0
-    while i < args.size
-      node = args[i]
+    while i < args.size + named_nodes.size
+      node = i < args.size ? args[i] : named_nodes[i - args.size]
       type = type_of(node)
       if NumericAutocast.supports?(node, type)
         exact = false
         partial = [] of Type
         matches.each do |match|
-          next if i >= match.declared.size || i >= match.definition.args.size
-          written = match.definition.args[i].restriction
+          if i < args.size
+            next if i >= match.declared.size || i >= match.definition.args.size
+            written = match.definition.args[i].restriction
+            declared = match.declared[i]
+          else
+            next if i - args.size >= match.named_arg_types.size
+            named = match.named_arg_types[i - args.size]
+            index = CallMatch.named_index(match.definition, named.name)
+            next if index < 0
+            written = match.definition.args[index].restriction
+            declared = named.type
+          end
           next if written.nil?
           free = match.definition.free_vars
           names_free = !free.nil? && FreeBindings.mentions?(written.as(ASTNode), free.as(Array(String)))
-          declared = match.declared[i]
           members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
           members.each do |member|
             next unless NumericAutocast.integer_bits(member) > 0 || member.full_name == "Float32" || member.full_name == "Float64"
@@ -8129,7 +8139,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def arm_autocast_ambiguity(matches : Array(Match), args : Array(ASTNode), named_nodes : Array(ASTNode), cast : Bool = false) : String?
-    return arm_cast_ambiguity(matches, args) if cast
+    return arm_cast_ambiguity(matches, args, named_nodes) if cast
     i = 0
     while i < args.size
       names = [] of String

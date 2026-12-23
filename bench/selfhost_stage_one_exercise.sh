@@ -362,6 +362,63 @@ check_build_beside_taken_name() {
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout"
 }
 
+# Eight lanes build into one directory at once, 120 times each, a program that exits with its lane's number: every
+# output is its own program. A link that gives its name up before the rename lets two builds write one file (#409: 6 of
+# 720 programs were another build's, with status 0). The first wrong one ends every lane; a broken link had one by turn
+# 44 in each of twelve runs, by turn 14 on average.
+check_parallel_links() {
+  rm -rf "$WORK/out/parallel"
+  mkdir -p "$WORK/out/parallel"
+  env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
+    "$PY" - "$(native_path "$STAGE1")" "$WORK_NATIVE/out/parallel" "$EXE" <<'PY'
+import concurrent.futures, os, subprocess, sys
+
+stage1, work, suffix = sys.argv[1:]
+wrong = []
+
+
+def lane(number):
+    source = os.path.join(work, f"p{number}.iyi")
+    output = os.path.join(work, f"p{number}{suffix or '.bin'}")
+    env = dict(os.environ, IYI_CACHE_DIR=os.path.join(work, f"c{number}"))
+    with open(source, "w") as f:
+        f.write(f"fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32\n  {number}\nend\n")
+    for turn in range(120):
+        if wrong:
+            return
+        built = subprocess.run([stage1, "build", "--prelude=empty", source, "-o", output], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            status = subprocess.run([output]).returncode
+            os.remove(output)
+        except OSError as error:
+            status = error.strerror
+        if status != number:
+            text = built.stdout.decode("utf-8", "replace").strip().splitlines()
+            wrong.append(f"build {turn + 1} of program {number} exited {built.returncode} and the program {status}"
+                         + (f": {text[0]}" if text else ""))
+
+
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    list(pool.map(lane, range(1, 9)))
+wrong += [f"{name} is left over" for name in os.listdir(work) if name.startswith(".iyi-link")]
+for line in wrong[:3]:
+    print(f"  FAIL: {line}")
+sys.exit(1 if wrong else 0)
+PY
+}
+
+# The output has the name the link takes for its own file: the link leaves what is at that name after the rename.
+check_build_named_as_link() {
+  local kept=0
+  rm -f "$WORK/out/.iyi-link_0"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/.iyi-link_0"
+  [ ! -s "$WORK/out/.iyi-link_0" ] || kept=1
+  rm -f "$WORK/out/.iyi-link_0"
+  [ "$RC" -eq 0 ] || { show_failure "build named as the link's file exited $RC"; return 1; }
+  [ "$kept" -eq 1 ]
+}
+
 check_invalid_sources() {
   printf 'def broken(\n' >"$WORK/parse_error.iyi"
   printf 'unknown_stage_one_name_xyz\n' >"$WORK/name_error.iyi"
@@ -1124,6 +1181,8 @@ if [ "$STAGE1_FLOOR" = run ]; then
     case_run "output directories and new-inode rebuild" check_hello_paths
     case_run "the link needs no temporary directory and leaves no file" check_build_without_tmp
     case_run "the link leaves a file it did not make alone" check_build_beside_taken_name
+    case_run "builds into one directory at once each write their own program" check_parallel_links
+    case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
     case_run "accepted options and empty prelude" check_accepted_options
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
@@ -1276,6 +1335,12 @@ check_tmp_regresses() {
   return 0
 }
 
+check_parallel_links_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || return 2
+  check_parallel_links
+}
+
 check_taken_name_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || return 2
@@ -1357,6 +1422,14 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if prove_mutation "the link's name is the same whatever is at it" "$REPO/src/compiler/lower/program.iyi" \
     '    path = File.join(dir, ".iyi-link_#{attempt}")' '    path = File.join(dir, ".iyi-link_0")' \
     -- check_taken_name_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "the link gives its name up before it writes" "$REPO/src/compiler/lower/program.iyi" \
+    $'  defer begin\n    File.delete(temp) if !renamed && File.exists?(temp)\n  end' '  File.delete(temp)' \
+    -- check_parallel_links_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1

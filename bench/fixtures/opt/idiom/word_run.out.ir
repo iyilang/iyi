@@ -1,0 +1,43 @@
+; iyi-ir 1
+source_filename = "idiom-word-run"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external ptr @memcpy(ptr %destination, ptr %source, i64 %count) {
+entry:
+  %d0 = ptrtoint ptr %destination to i64
+  %s0 = ptrtoint ptr %source to i64
+  br label %four
+four:
+  %four.sa0 = add i64 %s0, 0
+  %four.sp0 = inttoptr i64 %four.sa0 to ptr
+  %four.sa1 = add i64 %s0, 8
+  %four.sp1 = inttoptr i64 %four.sa1 to ptr
+  %four.sa2 = add i64 %s0, 16
+  %four.sp2 = inttoptr i64 %four.sa2 to ptr
+  %four.sa3 = add i64 %s0, 24
+  %four.sp3 = inttoptr i64 %four.sa3 to ptr
+  %four.da0 = add i64 %d0, 0
+  %four.dp0 = inttoptr i64 %four.da0 to ptr
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %four.dp0, ptr %four.sp0, i64 32, i1 false)
+  %four.da1 = add i64 %d0, 8
+  %four.dp1 = inttoptr i64 %four.da1 to ptr
+  %four.da2 = add i64 %d0, 16
+  %four.dp2 = inttoptr i64 %four.da2 to ptr
+  %four.da3 = add i64 %d0, 24
+  %four.dp3 = inttoptr i64 %four.da3 to ptr
+  br label %two
+two:
+  %two.sa0 = add i64 %s0, 32
+  %two.sp0 = inttoptr i64 %two.sa0 to ptr
+  %two.sa1 = add i64 %s0, 40
+  %two.sp1 = inttoptr i64 %two.sa1 to ptr
+  %two.da0 = add i64 %d0, 32
+  %two.dp0 = inttoptr i64 %two.da0 to ptr
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %two.dp0, ptr %two.sp0, i64 16, i1 false)
+  %two.da1 = add i64 %d0, 40
+  %two.dp1 = inttoptr i64 %two.da1 to ptr
+  br label %done
+done:
+  ret ptr %destination
+}
+

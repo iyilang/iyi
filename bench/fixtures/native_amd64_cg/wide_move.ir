@@ -1,0 +1,145 @@
+; iyi-ir 1
+module "wide_move"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Copies and zero fills of constant length, moved 16 bytes at a time where they are long enough, by lengths on both sides of
+; every boundary: the last move ends where the range does. wide_move_c.c calls each on ranges at every distance from a word
+; and reads back the bytes around the range too. The moves of 96 bytes are of ranges that overlap, by all but 8 bytes: each is
+; to read every byte before it is written.
+define void @copy_16(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 16, i1 false)
+  ret void
+}
+define void @copy_17(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 17, i1 false)
+  ret void
+}
+define void @copy_48(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 48, i1 false)
+  ret void
+}
+define void @copy_64(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 64, i1 false)
+  ret void
+}
+define void @copy_65(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 65, i1 false)
+  ret void
+}
+define void @copy_71(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 71, i1 false)
+  ret void
+}
+define void @copy_72(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 72, i1 false)
+  ret void
+}
+define void @copy_79(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 79, i1 false)
+  ret void
+}
+define void @copy_80(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 80, i1 false)
+  ret void
+}
+define void @copy_96(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 96, i1 false)
+  ret void
+}
+define void @copy_127(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 127, i1 false)
+  ret void
+}
+define void @copy_128(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 128, i1 false)
+  ret void
+}
+define void @copy_200(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 200, i1 false)
+  ret void
+}
+define void @copy_255(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 255, i1 false)
+  ret void
+}
+define void @copy_256(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 256, i1 false)
+  ret void
+}
+define void @zero_16(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 16, i1 false)
+  ret void
+}
+define void @zero_31(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 31, i1 false)
+  ret void
+}
+define void @zero_32(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 32, i1 false)
+  ret void
+}
+define void @zero_33(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 33, i1 false)
+  ret void
+}
+define void @zero_40(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 40, i1 false)
+  ret void
+}
+define void @zero_47(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 47, i1 false)
+  ret void
+}
+define void @zero_48(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 48, i1 false)
+  ret void
+}
+define void @zero_100(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 100, i1 false)
+  ret void
+}
+define void @zero_127(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 127, i1 false)
+  ret void
+}
+define void @zero_128(ptr %d, ptr %s) {
+entry:
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 0, i64 128, i1 false)
+  ret void
+}
+define void @move_up(ptr %d, ptr %s) {
+entry:
+  %t = getelementptr i8, ptr %d, i64 8
+  intrinsic llvm.memmove.p0.p0.i64(ptr %t, ptr %d, i64 96, i1 false)
+  ret void
+}
+define void @move_down(ptr %d, ptr %s) {
+entry:
+  %t = getelementptr i8, ptr %d, i64 8
+  intrinsic llvm.memmove.p0.p0.i64(ptr %d, ptr %t, i64 96, i1 false)
+  ret void
+}

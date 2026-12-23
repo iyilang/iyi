@@ -2,13 +2,14 @@ module compiler/ir/opt/idiom
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntPredicate, GepAux, MemAux, Ordering, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, Attribute, IntPredicate, GepAux, MemAux, Ordering, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/effects::{opaque?}
 
 # Loop idioms: a loop that copies or fills elements one index at a time is a call of memcpy or memset.
 #
@@ -291,12 +292,87 @@ class Idiom
   end
 end
 
+# The most words of one run: what the backends move without a call.
+WORD_RUN = 8
+
+# An address as the value it starts from and a constant distance.
+def reach(address : Value) : {Value, Int64}
+  value = address
+  distance = 0_i64
+  while value.is_a?(Inst)
+    inst = value.as(Inst)
+    if inst.op == Op::IntToPtr || inst.op == Op::PtrToInt
+      value = inst.args[0]
+    elsif inst.op == Op::Add && (step = int_value(inst.args[1]))
+      distance = distance &+ step
+      value = inst.args[0]
+    else
+      break
+    end
+  end
+  {value, distance}
+end
+
+def word_access?(inst : Inst, type : IrType) : Bool
+  return false unless type.int? && type.bits == 64 && inst.aux.is_a?(MemAux)
+  !inst.aux.as(MemAux).volatile && inst.aux.as(MemAux).ordering == Ordering::NotAtomic # word-run-plain
+end
+
+# The library's memcpy moves a few words a turn, each through a value of its own: load, load, store, store. Told as the copy it
+# is, the turn is made of the widest moves the machine has. Its ranges are apart by contract, so the order does not matter.
+def run_word_runs(mod : Module, fn : Function) : Bool
+  changed = false
+  reads = Hash(Inst, Int32).new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.args.each { |arg| reads[arg.as(Inst)] = (reads[arg.as(Inst)]? || 0) + 1 if arg.is_a?(Inst) && arg.as(Inst).op == Op::Load }
+    end
+  end
+  fn.blocks.each do |block|
+    loads = block.insts.select { |inst| inst.op == Op::Load }
+    stores = block.insts.select { |inst| inst.op == Op::Store }
+    next unless loads.size >= 2 && loads.size <= WORD_RUN && word_run?(block, loads, stores, reads)
+    types = mod.types
+    size = Inst.new(Op::ConstInt, types.int64, nil, 8_i64 * loads.size.to_i64, nil, nil, nil)
+    plain = Inst.new(Op::ConstInt, types.int1, nil, 0_i64, nil, nil, nil)
+    none = [] of Array(Attribute)
+    copy = new_inst(Op::Intrinsic, types.void, [stores[0].args[1], loads[0].args[0], size, plain] of Value, 0_i64, IntrinsicAux.new(IntrinsicId::Memcpy, [types.ptr, types.ptr, types.int64], none))
+    rebuilt = [] of Inst
+    block.insts.each do |inst|
+      rebuilt << copy if inst == stores[0]
+      rebuilt << inst unless inst.op == Op::Load || inst.op == Op::Store
+    end
+    block.insts[0, block.insts.size] = rebuilt
+    changed = true
+  end
+  changed
+end
+
+# Whether the block's only memory accesses are loads of consecutive words, and then stores of those words in the same order.
+def word_run?(block : Block, loads : Array(Inst), stores : Array(Inst), reads : Hash(Inst, Int32)) : Bool
+  return false unless stores.size == loads.size && !block.insts.any? { |inst| inst.op == Op::Call || inst.op == Op::Intrinsic || (inst.op != Op::Load && inst.op != Op::Store && opaque?(inst)) }
+  from = reach(loads[0].args[0])
+  to = reach(stores[0].args[1])
+  k = 0
+  while k < loads.size
+    return false unless word_access?(loads[k], loads[k].type) && word_access?(stores[k], stores[k].args[0].type)
+    return false unless stores[k].args[0] == loads[k] && reads[loads[k]] == 1 # word-run-order
+    source = reach(loads[k].args[0])
+    dest = reach(stores[k].args[1])
+    return false unless source[0] == from[0] && source[1] == from[1] + 8_i64 * k.to_i64 # word-run-consecutive
+    return false unless dest[0] == to[0] && dest[1] == to[1] + 8_i64 * k.to_i64
+    k = k + 1
+  end
+  block.insts.index(stores[0]).as(Int32) > block.insts.index(loads[-1]).as(Int32)
+end
+
 # Whether the function has a loop of the shape above. Each rewrite adds a block after the ones it came from, and the
 # search goes on over them: they are no loops. The routines the call lands in keep their own loops: a copy loop that
 # became a call of itself would never end.
 pub def run_idiom(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 3
-  return false if fn.name == "memcpy" || fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines
+  return run_word_runs(mod, fn) if fn.name == "memcpy"        # word-run-routine
+  return false if fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines
   pass = Idiom.new(mod, fn)
   pass.run
   pass.changed?

@@ -338,8 +338,8 @@ fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
-for name in copy_bytes copy_words copy_exit_phi copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones; do fixture_check idiom "$name" changed; done
-for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_unsigned_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep; do fixture_check idiom "$name" keep; done
+for name in copy_bytes copy_words copy_exit_phi copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
+for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_unsigned_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
@@ -1444,7 +1444,7 @@ prove_mutation 'ID9: every run goes to the test of the call' src/compiler/ir/opt
   -- mutation_check ID9 idiom copy_words || fail 'ID9 was not caught'
 mutation_result ID9
 prove_mutation 'ID10: the loop of the memmove routine itself is a call of memmove' src/compiler/ir/opt/idiom.iyi \
-  '  return false if fn.name == "memcpy" || fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines' \
+  '  return false if fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines' \
   '  nil # idiom-skip-routines' \
   -- mutation_check ID10 idiom copy_in_memmove_keep || fail 'ID10 was not caught'
 mutation_result ID10
@@ -1821,6 +1821,31 @@ prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/op
   '    next if false && continues_chain?(block, candidate.as(CompareLink)) #' \
   -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
 mutation_result SW7
+prove_mutation 'WR1: a volatile word is part of a run' src/compiler/ir/opt/idiom.iyi \
+  '  !inst.aux.as(MemAux).volatile && inst.aux.as(MemAux).ordering == Ordering::NotAtomic # word-run-plain' \
+  '  inst.aux.as(MemAux).ordering == Ordering::NotAtomic # word-run-plain' \
+  -- mutation_check WR1 idiom word_run_keep || fail 'WR1 was not caught'
+mutation_result WR1
+prove_mutation 'WR2: words that change places are a run' src/compiler/ir/opt/idiom.iyi \
+  '    return false unless stores[k].args[0] == loads[k] && reads[loads[k]] == 1 # word-run-order' \
+  '    return false unless loads.any? { |load| load == stores[k].args[0] } && reads[loads[k]] == 1 # word-run-order' \
+  -- mutation_check WR2 idiom word_run_keep || fail 'WR2 was not caught'
+mutation_result WR2
+prove_mutation 'WR3: a word read again is still moved unseen' src/compiler/ir/opt/idiom.iyi \
+  'stores[k].args[0] == loads[k] && reads[loads[k]] == 1 # word-run-order' \
+  'stores[k].args[0] == loads[k] # word-run-order' \
+  -- mutation_check WR3 idiom word_run_keep || fail 'WR3 was not caught'
+mutation_result WR3
+prove_mutation 'WR4: a gap in the source is filled' src/compiler/ir/opt/idiom.iyi \
+  '    return false unless source[0] == from[0] && source[1] == from[1] + 8_i64 * k.to_i64 # word-run-consecutive' \
+  '    return false unless source[0] == from[0] # word-run-consecutive' \
+  -- mutation_check WR4 idiom word_run_keep || fail 'WR4 was not caught'
+mutation_result WR4
+prove_mutation 'WR5: any function moves its words as one' src/compiler/ir/opt/idiom.iyi \
+  'run_word_runs(mod, fn) if fn.name == "memcpy" ' \
+  'run_word_runs(mod, fn) if fn.name.includes?("memcpy") ' \
+  -- mutation_check WR5 idiom word_run_keep || fail 'WR5 was not caught'
+mutation_result WR5
 prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
   '(cost <= 120 && (loops.include?(home) || only_calls?(fn)))' \
   '(cost <= 120)' \

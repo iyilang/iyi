@@ -660,6 +660,7 @@ check_twin() {
 }
 check_abi() { check_twin "$1" abi "$WORK/abi_twin" "$XFIX/abi_c.c"; }
 check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
+check_wide_move() { check_twin "$1" wide_move "$WORK/wide_move_twin" "$XFIX/wide_move_c.c" "$FIX/rt_stub.c"; }
 check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_abi_c.c"; }
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
 check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.c" -lpthread; }
@@ -959,9 +960,11 @@ if [ "$runs" -eq 1 ]; then
       && cc -O2 "$XFIX/fpint_twin.c" -lm -o "$WORK/fpint_twin.bin" >"$WORK/fpint_twin.log" 2>&1 \
       && run_program "$WORK/fpint_twin.bin" "$WORK/fpint_twin" && [ "$(cat "$WORK/fpint_twin.status")" = 0 ] \
       && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
-      && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ]; then
+      && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ] \
+      && cc -O1 "$XFIX/wide_move_twin.c" "$XFIX/wide_move_c.c" -o "$WORK/wide_move_twin.bin" >"$WORK/wide_move_twin.log" 2>&1 \
+      && run_program "$WORK/wide_move_twin.bin" "$WORK/wide_move_twin" && [ "$(cat "$WORK/wide_move_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_abi check_wide_abi check_wide_ops check_atomic check_tls_abi check_asm_rt check_fpint check_hazards; do
+      for check in check_abi check_wide_abi check_wide_ops check_atomic check_tls_abi check_asm_rt check_fpint check_hazards check_wide_move; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
         else
@@ -971,7 +974,7 @@ if [ "$runs" -eq 1 ]; then
       done
     done
   else
-    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/wide_ops_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" 2>/dev/null
+    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/wide_ops_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" "$WORK/wide_move_twin.log" 2>/dev/null
     fail "the C twins do not build and run"
   fi
 
@@ -1254,6 +1257,18 @@ prove_mutation "frame: a function that reads stack arguments through rbp does no
   '    @mf.no_frame_record = false # record-for-stack-arguments' \
   '    nil # record-for-stack-arguments' \
   check_abi
+prove_mutation "wide copy: the last move starts where the one before it ended, past the range" "$ISEL" \
+  '      off = n - 16_i64 if off + 16_i64 > n # wide-copy-tail' \
+  '      nil # wide-copy-tail' \
+  check_wide_move
+prove_mutation "wide fill: the last move starts where the one before it ended, past the range" "$ISEL" \
+  '        off = n - 16_i64 if off + 16_i64 > n # wide-fill-tail' \
+  '        nil # wide-fill-tail' \
+  check_wide_move
+prove_mutation "wide copy: ranges that may overlap are moved 16 bytes at a time" "$ISEL" \
+  '    if !overlap && n >= 16_i64 &&' \
+  '    if n >= 16_i64 &&' \
+  check_wide_move
 prove_mutation "frame: callee-saved registers are not saved in the prologue" \
   src/compiler/native/frame.iyi \
   '  m = new_inst(fn.isa, Role::SaveReg)' \
@@ -1770,11 +1785,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 134 ] || fail "the mutation inventory is not 134"
+[ "$mutation_total" -eq 137 ] || fail "the mutation inventory is not 137"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 134 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 137 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 134 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 137 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

@@ -916,6 +916,27 @@ else
   cat "$WORK/scratch_free.pristine.log"
 fi
 
+# A 16-byte value has a register ahead of every other one, and a slot and accesses of 16 bytes where it has none.
+check_wide_spill() {
+  local ignored=$1 exe="$WORK/wide-spill-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/wide_spill.iyi")" >"$WORK/wide-spill.log" 2>&1; then
+    cat "$WORK/wide-spill.log"
+    return 2
+  fi
+  line="$(IYI_NATIVE_REGALLOC=linear "$exe" 2>&1) | $(IYI_NATIVE_REGALLOC=pin "$exe" 2>&1)"
+  if [ "$line" != "homes 3 slots 0 narrow 0 whole 0; homes 3 slots 0 narrow 0 whole 0 | homes 0 slots 48 narrow 0 whole 4; homes 0 slots 48 narrow 0 whole 6" ]; then
+    echo "a 16-byte value was spilled for a narrower one, or half of one was: $line"
+    return 1
+  fi
+  echo "16-byte values: a register before every other value, and slots and accesses of 16 bytes without one"
+}
+if ! check_wide_spill "$DRV" >"$WORK/wide_spill.pristine.log" 2>&1; then
+  cat "$WORK/wide_spill.pristine.log"
+  fail "wide spill fixture"
+else
+  cat "$WORK/wide_spill.pristine.log"
+fi
+
 # A store of a register to a spill slot is no store when the register was loaded from the slot or stored to it and neither
 # has changed since.
 check_spill_store_redundant() {
@@ -2105,6 +2126,18 @@ prove_mutation "redundant spill stores: a load of another slot keeps the registe
   '          equal[r].clear
           equal[r] << inst.uses[0].reg' \
   '          equal[r] << inst.uses[0].reg'
+prove_mutation "16-byte values: a spill slot of 8 bytes" \
+  src/compiler/native/regalloc_linear.iyi check_wide_spill \
+  '  fn.vreg_wide[v] ? 16_i64 : 8_i64 # wide-spill-slot' \
+  '  8_i64 # wide-spill-slot'
+prove_mutation "16-byte values: a spill moves the low half" \
+  src/compiler/native/regalloc_linear.iyi check_wide_spill \
+  '  m.size = fn.vreg_wide[v] ? 128 : 64 # wide-spill-access' \
+  '  m.size = 64 # wide-spill-access'
+prove_mutation "16-byte values: placed among the others by their weight" \
+  src/compiler/native/regalloc_linear.iyi check_wide_spill \
+  '    return 9223372036854775807_i64 if @fn.vreg_wide[v]' \
+  '    nil'
 prove_mutation "redundant spill stores: a copy of a register does not hold its slots" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
   '        equal[d] = equal[register_of(fn, inst.uses[0])].dup # copy-holds-slot' \

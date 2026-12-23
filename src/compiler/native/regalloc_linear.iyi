@@ -164,11 +164,17 @@ def cached_scratch(pool : Array(Int32), cache : Array(Int32), blocked : UInt64, 
   raise "regalloc: an instruction has more spilled operands than scratch registers"
 end
 
-# The MIR of one spill slot access: an 8-byte load or store through the frame, with its width kept whole.
-def slot_access(isa : Int32, load : Bool, reg : Int32, slot : Int32, fp : Bool) : MInst
-  m = new_inst(isa, load ? Role::SlotLoad : Role::SlotStore)
-  m.size = 64
-  m.fp = fp
+# The bytes a value's spill slot takes.
+pub def spill_slot_size(fn : MFunction, v : Int32) : Int64
+  fn.vreg_wide[v] ? 16_i64 : 8_i64 # wide-spill-slot
+end
+
+# The MIR of one access to a value's spill slot: a load or store through the frame of the whole 8 bytes, or 16.
+def slot_access(fn : MFunction, load : Bool, reg : Int32, v : Int32) : MInst
+  slot = fn.vreg_slot[v]
+  m = new_inst(fn.isa, load ? Role::SlotLoad : Role::SlotStore)
+  m.size = fn.vreg_wide[v] ? 128 : 64 # wide-spill-access
+  m.fp = fn.vreg_classes[v] == RegClass::Fpr
   if load
     m.defs << Operand.new(OperandKind::Physical, reg)
     m.uses << Operand.new(OperandKind::FrameSlot, slot, 0_i64)
@@ -243,7 +249,7 @@ end
 
 def reload_inst(fn : MFunction, v : Int32, reg : Int32) : MInst
   return remat_inst(fn, reg, v) if fn.vreg_rematerializable[v]
-  slot_access(fn.isa, true, reg, fn.vreg_slot[v], fn.vreg_classes[v] == RegClass::Fpr)
+  slot_access(fn, true, reg, v)
 end
 
 # Physical inputs may be staged several instructions before their use.
@@ -539,7 +545,7 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
       end
       if s.kind == OperandKind::Physical && s.reg >= 0 && s.reg < 31 && !member?(regs.reserved, s.reg) && d.kind == OperandKind::Virtual && spilled_gpr?(fn, d.reg) && !fn.vreg_rematerializable[d.reg]
         gprs.each { |r| cache[r] = -1 if cache[r] == d.reg } # fixed-store-invalidates-reload
-        acc << slot_access(fn.isa, false, s.reg, fn.vreg_slot[d.reg], false)
+        acc << slot_access(fn, false, s.reg, d.reg)
         next
       end
     end
@@ -555,7 +561,7 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
         end
         if fn.vreg_home[s.reg] >= 0 && spilled_gpr?(fn, d.reg) && !fn.vreg_rematerializable[d.reg] # spill-copy-store
           gprs.each { |r| cache[r] = -1 if cache[r] == d.reg }
-          acc << slot_access(fn.isa, false, fn.vreg_home[s.reg], fn.vreg_slot[d.reg], false)
+          acc << slot_access(fn, false, fn.vreg_home[s.reg], d.reg)
           next
         end
       end
@@ -598,7 +604,7 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
         cache[reg] = v
         used = used | (1_u64 << reg)
         defined = defined | (1_u64 << reg)
-        stores << slot_access(fn.isa, false, reg, fn.vreg_slot[v], fp)
+        stores << slot_access(fn, false, reg, v)
         inst.defs[k] = Operand.new(OperandKind::Physical, reg)
       end
     end
@@ -1827,8 +1833,9 @@ class LinearScan
   end
 
   # What a value is worth in a register: the accesses a spill would add, by how often they run, for each position the
-  # register is held.
+  # register is held. A 16-byte value is half a copy: it lives from its load to its store and goes ahead of all others.
   def density(v : Int32) : Int64
+    return 9223372036854775807_i64 if @fn.vreg_wide[v]
     length = 0_i64
     k = @seg_head[v]
     while k >= 0
@@ -1987,8 +1994,8 @@ class LinearScan
           savers.each do |s|
             next unless bit?(live, s)
             fp = @fn.vreg_classes[s] == RegClass::Fpr
-            before[i] << slot_access(@fn.isa, false, @homes[s], @fn.vreg_slot[s], fp)
-            after[i] << slot_access(@fn.isa, true, @homes[s], @fn.vreg_slot[s], fp)
+            before[i] << slot_access(@fn, false, @homes[s], s)
+            after[i] << slot_access(@fn, true, @homes[s], s)
             any = true
           end
         end
@@ -2019,7 +2026,7 @@ class LinearScan
     v = 0
     while v < @vcount
       if (@homes[v] == -1 && live?(v) && !@fn.vreg_rematerializable[v]) || ((@saver[v] || @lent[v]) && @homes[v] >= 0)
-        slots << @fn.frame.add_slot(8_i64, 8)
+        slots << @fn.frame.add_slot(spill_slot_size(@fn, v), 8)
       else
         slots << -1
       end
@@ -2076,7 +2083,7 @@ class LinearScan
   end
 
   def loop_access(load : LoopLoad) : MInst
-    slot_access(@fn.isa, !load.store, load.reg, @fn.vreg_slot[load.value], @fn.vreg_classes[load.value] == RegClass::Fpr)
+    slot_access(@fn, !load.store, load.reg, load.value)
   end
 end
 

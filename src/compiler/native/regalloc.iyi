@@ -23,7 +23,7 @@ module compiler/native/regalloc
 
 import compiler/native/mir::{MFunction, OperandKind, RegClass}
 import compiler/native/target::{regs_of}
-import compiler/native/regalloc_linear::{allocate_linear, rewrite_spills}
+import compiler/native/regalloc_linear::{allocate_linear, rewrite_spills, spill_slot_size}
 import std/env::{ENV}
 
 # Assigns homes and rewrites every instruction so that it names only physical registers and frame slots.
@@ -86,7 +86,7 @@ def allocate_pinned(fn : MFunction) : Nil
       pinned = pinned + 1
     else
       fn.vreg_home << -1
-      fn.vreg_slot << fn.frame.add_slot(8_i64, 8)
+      fn.vreg_slot << fn.frame.add_slot(spill_slot_size(fn, v), 8)
     end
     v = v + 1
   end

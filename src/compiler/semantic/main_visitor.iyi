@@ -5053,6 +5053,7 @@ pub class MainVisitor < TypeNodeHost
         target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
         if target_type.is_a?(ModuleType)
           mod_type = target_type.as(ModuleType)
+          # Hosted declares it with the written type's virtual type, as an instance variable: `@@v : Base` takes a subclass.
           held = TypeQueries.virtual_type(decl_type)
           replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))
           set_type(cvar_node, held)

@@ -5367,8 +5367,7 @@ pub class SemanticProgram < NonGenericModuleType
     saved = @current_imports
     @deferred_cvars.each do |dc|
       @current_imports = dc.imports
-      # Hosted declares it with the written type's virtual type, as an instance variable: `@@v : Base` takes a subclass.
-      resolved = declared_ivar_type(dc.restriction, dc.owner, true)
+      resolved = lookup_type_node(dc.restriction, dc.owner)
       mv = MetaTypeVar.new(dc.name, resolved, dc.initializer)
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local

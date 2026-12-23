@@ -759,7 +759,7 @@ generic_self_ref_port() {
 block_nil_value_port() {
   prelude_port block_nil_value "$REPO/bench/fixtures/compile_block_nil_value" main.iyi
 }
-# A class variable of an entry file written with a class that has subclasses holds any of them.
+# A class variable written with a class that has subclasses holds any of them.
 class_var_base_port() {
   prelude_port class_var_base "$REPO/bench/fixtures/compile_class_var_base" main.iyi
 }
@@ -3653,11 +3653,13 @@ mutate_compiler_source "the nil a block ends in is not made the reference its ne
   '      elsif body_type && !join_t.is_a?(NilType) && !join_t.is_a?(VoidType)' \
   '      elsif body_type && join_t.is_a?(NilType)' \
   -- check_port_fn block_nil_value_port
-# A class variable of an entry file written with a class that has subclasses holds any of them.
-mutate_compiler_source "an entry file's class variable has the written class, not its virtual type" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      resolved = declared_ivar_type(dc.restriction, dc.owner, true)' \
-  '      resolved = declared_ivar_type(dc.restriction, dc.owner, false)' \
+# A class variable written with a class that has subclasses holds any of them.
+mutate_compiler_source "a declared class variable has the written class, not its virtual type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          held = TypeQueries.virtual_type(decl_type)
+          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))' \
+  '          held = decl_type
+          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))' \
   -- check_port_fn class_var_base_port
 # A def of a base class run on any of its subclasses reads the class variable copy of the class it runs on.
 mutate_compiler_source "a class variable read on a subclass is the base class's own copy" \

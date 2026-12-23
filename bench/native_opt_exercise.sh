@@ -1537,6 +1537,16 @@ prove_mutation 'NW1: a sum that may pass the top of its type carries nsw' src/co
   '      add_fits?(x.lo, y.lo, lo, hi) # prove-no-wrap' \
   -- mutation_check NW1 prove nsw_range_keep || fail 'NW1 was not caught'
 mutation_result NW1
+prove_mutation 'NW3: a difference that may pass the top of its type carries nsw' src/compiler/ir/opt/prove.iyi \
+  '      sub_fits?(x.lo, y.hi, lo, hi) && sub_fits?(x.hi, y.lo, lo, hi)' \
+  '      sub_fits?(x.lo, y.hi, lo, hi)' \
+  -- mutation_check NW3 prove nsw_range_keep || fail 'NW3 was not caught'
+mutation_result NW3
+prove_mutation 'NW4: an unsigned sum that passes the signed top carries nsw' src/compiler/ir/opt/prove.iyi \
+  'if inst.aux.as(IntrinsicAux).id == IntrinsicId::UAddOverflow && sum_fits?(true, inst.args[0], inst.args[1])' \
+  'if inst.aux.as(IntrinsicAux).id == IntrinsicId::UAddOverflow' \
+  -- mutation_check NW4 prove nsw_unsigned || fail 'NW4 was not caught'
+mutation_result NW4
 prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
   '  return nil unless links.size >= 3 &&' \
   '  return nil unless links.size >= 2 &&' \

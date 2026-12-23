@@ -528,7 +528,7 @@ for name, expected in programs:
     source = os.path.join(runtime, name + '.iyi')
     hosted = os.path.join(work, 'rt-hosted-' + name + exe)
     native = os.path.join(work, 'rt-native-' + name + exe)
-    for args in (['./bin/iyi', 'build', '--release', '-o', hosted, source],
+    for args in (['sh', './bin/iyi', 'build', '--release', '-o', hosted, source],
                  [tool, source, '-o', native, '--pipeline', 'typed', '--prelude', '--release', '--target', target]):
         built = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
         if built.returncode != 0:

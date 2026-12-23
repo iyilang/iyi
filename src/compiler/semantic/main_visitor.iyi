@@ -254,15 +254,6 @@ pub class LateCallCollector < Visitor
   end
 end
 
-# An `if` typed by its one branch because the call in the other had no concrete receiver, and that branch.
-pub class LeafBranch
-  getter node : If
-  getter branch : ASTNode
-
-  def initialize(@node : If, @branch : ASTNode)
-  end
-end
-
 # Marks every path of a tree the compiler wrote, which the export wall of a path does not judge (hosted checks the paths a
 # program wrote: path_lookup.cr private_path).
 pub class SyntheticPaths < Visitor
@@ -277,22 +268,14 @@ end
 pub class LeafCallFinder < Visitor
   getter found : Bool = false
 
-  def initialize(@visitor : MainVisitor, @live : Bool = false)
+  def initialize(@visitor : MainVisitor)
   end
 
   def visit_any(node : ASTNode) : Bool
     return false if @found
     if @visitor.leaf_call?(node)
-      # A live check asks the receiver again: a call whose receiver has a concrete class now is no leaf.
-      still = !@live
-      if @live && node.is_a?(Call) && (receiver = node.as(Call).obj)
-        owner = @visitor.type_of?(receiver)
-        still = !owner.nil? && TypeQueries.abstract_leaf?(owner.as(Type))
-      end
-      if still
-        @found = true
-        return false
-      end
+      @found = true
+      return false
     end
     if expanded = @visitor.expansions[node]?
       expanded.accept(self)
@@ -992,10 +975,9 @@ pub class MainVisitor < TypeNodeHost
   # settled (visit(Expressions)). The bodies pass refuses with it after the pass (compiler.iyi typed_module), as with one
   # a call on a generic class puts off (LateInstances.defer).
   getter deferred_refusal : String? = nil
-  @leaf_branches : Array(LeafBranch) = [] of LeafBranch
   # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
-  # not typed again as hosted types it (check_leaf_branches).
-  @leaf_calls : Array(Call) = [] of Call
+  # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
+  property leaf_calls : Array(Call) = [] of Call
   property in_type_args : Int32 = 0
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
@@ -1581,15 +1563,6 @@ pub class MainVisitor < TypeNodeHost
   # reads an untyped expression untyped, and reports nothing.
   def leaf_call_below?(node : ASTNode) : Bool
     finder = LeafCallFinder.new(self)
-    node.accept(finder)
-    finder.found
-  end
-
-  # Whether the tree still holds a leaf call at the end of the typing: its receiver, an abstract type no concrete class
-  # descended from when the call was typed, may have got one since (a generic subclass made after it), which a call typed
-  # again would see and this one was not.
-  def leaf_call_below_live?(node : ASTNode) : Bool
-    finder = LeafCallFinder.new(self, true)
     node.accept(finder)
     finder.found
   end
@@ -6399,34 +6372,26 @@ pub class MainVisitor < TypeNodeHost
     elsif then_type && else_type.nil? && leaf_call_below?(node.else)
       # A branch whose call has no concrete receiver (an abstract class nothing instantiates, or a generic one with no
       # instance yet) has no type, and hosted binds the `if` to the branch that has one. A concrete class made later
-      # would give the call one (check_leaf_branches).
+      # would give the call one (check_leaf_calls).
       set_type(node, then_type)
-      @leaf_branches << LeafBranch.new(node, node.else)
     elsif else_type && then_type.nil? && leaf_call_below?(node.then)
       set_type(node, else_type)
-      @leaf_branches << LeafBranch.new(node, node.then)
     end
     false
   end
 
-  # The end of the typing: a branch left without a type for want of a concrete receiver, whose receiver has got one since
-  # (a generic subclass made after the call was typed), changes type from nothing to the instance's, and hosted re-types
-  # what it flows into (Call#on_new_subclass). The program is typed again with the generic instances made first, as for
-  # any call typed before them (LateInstances).
-  def check_leaf_branches : Nil
+  # The end of the typing: a call left without a type for want of a concrete receiver, whose receiver has got one since (a
+  # generic subclass made after the call was typed), changes type from nothing to the instance's, and hosted re-types what
+  # it flows into (Call#on_new_subclass). The program is typed again with the generic instances made first, as for any
+  # call typed before them (LateInstances).
+  def check_leaf_calls : Nil
     @leaf_calls.each do |call|
       next unless leaf_call?(call)
       receiver = call.obj
       next if receiver.nil?
       owner = type_of?(receiver.as(ASTNode))
       next if owner.nil? || TypeQueries.abstract_leaf?(owner.as(Type))
-      reason = "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)"
-      refuse(call, reason)
-    end
-    @leaf_branches.each do |site|
-      next if leaf_call_below_live?(site.branch)
-      reason = "not ported: a branch of an `if` was typed with no concrete receiver for its call, and one was made after (hosted semantic/call.cr Call#on_new_subclass re-types what the call flows into)"
-      refuse(site.node, reason)
+      refuse(call, "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)")
     end
     nil
   end
@@ -13060,7 +13025,7 @@ pub class MainVisitor < TypeNodeHost
     return false unless TypeQueries.abstract_leaf?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
-    @leaf_calls << node if @dead_depth == 0 && @speculation.depth == 0
+    @leaf_calls << node if @dead_depth == 0
     true
   end
 
@@ -14961,6 +14926,7 @@ pub class MainVisitor < TypeNodeHost
     inner.call_target_defs = @call_target_defs
     inner.call_dispatch_targets = @call_dispatch_targets
     inner.subclass_call_sites = @subclass_call_sites
+    inner.leaf_calls = @leaf_calls
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
     inner.lib_call_targets = @lib_call_targets

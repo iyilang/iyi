@@ -54,6 +54,19 @@ class Prog
     texts.size
   end
 
+  # A branch reads the variable, and the `if` has the other branch's type.
+  def branched(x : Int32) : String?
+    hook = @hook
+    return "branched" if hook.nil?
+    text = hook.merge(x)
+    text = same(text) if text.size > 2
+    text
+  end
+
+  def same(text : String) : String
+    text
+  end
+
   # The declared local is assigned again, in a branch and in a loop.
   def declared_again(x : Int32) : String
     if hook = @hook
@@ -75,3 +88,4 @@ puts Prog.new.look_below(3)
 puts Prog.new.declared(3)
 puts Prog.new.declared_again(3)
 puts Prog.new.listed(3)
+puts Prog.new.branched(3)

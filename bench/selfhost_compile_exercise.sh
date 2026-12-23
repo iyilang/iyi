@@ -1222,7 +1222,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5\nbranched')" ] \
    && leaf_assign_port; then
   echo "  compile_leaf_assign: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt" | tr '\n' ' '))"
 else
@@ -3499,8 +3499,8 @@ mutate_compiler_source "a constant that is a path to a string constant is refuse
 # A branch typed with no concrete receiver for its call, whose receiver has one at the end, is typed again with the generic instances made first.
 mutate_compiler_source "a branch typed with no concrete receiver is not typed again when a subclass made after has an instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '  def check_leaf_branches : Nil' \
-  $'  def check_leaf_branches : Nil\n    return nil' \
+  '  def check_leaf_calls : Nil' \
+  $'  def check_leaf_calls : Nil\n    return nil' \
   -- check_port_fn late_branch_port
 mutate_compiler_source "a macro one file imported is not found by a call written in another file" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

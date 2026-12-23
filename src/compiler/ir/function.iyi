@@ -140,7 +140,7 @@ pub class Function < Value
     @blocks.each { |b| b.clear_preds }
     @blocks.each do |b|
       next unless b.terminated?
-      b.terminator.targets.each { |t| t.add_pred(b) }
+      b.terminator.add_target_predecessors(b)
     end
   end
 

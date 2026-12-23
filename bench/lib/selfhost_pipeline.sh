@@ -2725,9 +2725,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
-  prove_mutation "a class's offsets start after a type id" "$REPO/src/compiler/lower/lower.iyi" \
+  prove_mutation "a class's offsets are those of its variable's own place" "$REPO/src/compiler/lower/lower.iyi" \
     '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))' \
-    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + 1)' -- \
+    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), (found > 0 ? found - 1 : found) + (low.typer.iyi_layout ? 0 : 1))' -- \
     closure_run_mutation_check pipeline_offsetof || status=1
 else
   host_limited "selfhost_pipeline: the offsetof run checks need a host that runs the programs they build"

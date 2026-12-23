@@ -25,8 +25,9 @@ module compiler/native/regalloc_linear
 # and the reload (insert_call_saves). Values live across inline asm, pointer-carrying floating-point values and
 # functions with unwind edges are left to the rules above.
 #
-# Spills. A spilled interval has one 8-byte frame slot for the whole function. Each instruction reloads the
-# spilled operands it reads into scratch registers and stores the spilled value it writes from one.
+# Spills. A spilled interval has one 8-byte frame slot, which an interval that starts after it ends may take over
+# (share_spill_slots). Each instruction reloads the spilled operands it reads into scratch registers and stores the
+# spilled value it writes from one.
 #
 # The collector's constraint (SPEC 2.2). No pointer-carrying value lives in a floating-point register across a call.
 # A vreg is pointer-carrying when the selector flagged it (MFunction#vreg_pointer: a pointer-typed value, a copy of
@@ -1771,18 +1772,35 @@ class LinearScan
     nil
   end
 
-  # Publishes the homes, one spill slot per spilled vreg with an interval, and the callee-saved registers used.
-  def finish_frame : Nil
-    slots = [] of Int32
+  # A frame slot for each value kept in the frame. Values whose intervals do not meet share one: walked by start, a
+  # value takes the slot last given back by one that ended before it starts. A function with unwind edges keeps a slot
+  # per value: the unwinder resumes it at a block the interval hulls do not order.
+  def share_spill_slots : Array(Int32)
+    slots = int_row(@vcount, -1)
+    kept = [] of Int32
     v = 0
     while v < @vcount
-      if (@homes[v] == -1 && @has_interval[v] && !@fn.vreg_rematerializable[v]) || (@saver[v] && @homes[v] >= 0)
-        slots << @fn.frame.add_slot(8_i64, 8)
-      else
-        slots << -1
-      end
+      kept << v if (@homes[v] == -1 && @has_interval[v] && !@fn.vreg_rematerializable[v]) || (@saver[v] && @homes[v] >= 0)
       v = v + 1
     end
+    return slots if kept.empty?
+    alone = !@fn.eh.nil? || @fn.blocks.any? { |block| !block.eh_succs.empty? } # spill-share-unwind
+    ending = sort_by_start(kept.dup, @ends)
+    free = [] of Int32
+    done = 0
+    sort_by_start(kept, @starts).each do |iv|
+      while !alone && @ends[ending[done]] < @starts[iv] # spill-share-disjoint
+        free << slots[ending[done]]
+        done = done + 1
+      end
+      slots[iv] = free.empty? ? @fn.frame.add_slot(8_i64, 8) : free.pop
+    end
+    slots
+  end
+
+  # Publishes the homes, the spill slots, and the callee-saved registers used.
+  def finish_frame : Nil
+    slots = share_spill_slots
     @callee_pool.each do |r|
       used = false
       @homes.each do |h|

@@ -36,11 +36,12 @@ def free_use_mask(op : XOp) : Int32
   end
 end
 
-# Whether the instruction does nothing but write its outputs: dropped when they are dead.
+# Whether the instruction does nothing but write its outputs: dropped when they are dead. A load of the frame is one; a load
+# through a pointer may be the fault the program is to take.
 def pure_write?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && !inst.terminator
   case op
-  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
+  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaFrame, XOp::LoadFrame, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
     true
   else
     false
@@ -239,6 +240,7 @@ pub def peephole_function(fn : MFunction) : Int32
     end
     removed = removed + fold_result_moves(fn.blocks[b], succs[b], rows)
     removed = removed + drop_flag_tests(fn.blocks[b])
+    removed = removed + fold_bit_tests(fn.blocks[b], succs[b], rows)
     removed = removed + fold_frame_ops(fn.blocks[b], succs[b], rows)
     removed = removed + fold_memory_operands(fn.blocks[b], succs[b], rows)
     removed = removed + fold_copied_sums(fn.blocks[b])
@@ -285,6 +287,44 @@ def drop_flag_tests(block : MBlock) : Int32
     block.insts = kept
   end
   removed
+end
+
+# `mov a, t; and $c, t` whose result nothing reads, only its flags, is `test $c, a`.
+def fold_bit_tests(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  k = 1
+  while k < insts.size
+    break if bit_test_at?(insts, k)
+    k = k + 1
+  end
+  return 0 if k >= insts.size
+  after = live_after_rows(block, succs, rows)
+  gone = Array(Bool).new(insts.size, false)
+  removed = 0
+  while k < insts.size
+    if bit_test_at?(insts, k) && (after[k] & bit_of(insts[k].defs[0].reg)) == 0_u64 && flags_wanted?(insts, k) # bit-test-dead
+      m = MInst.new(XOp::TestImm.value.to_i32)
+      m.size = insts[k].size
+      m.imm = insts[k].imm
+      m.uses << insts[k - 1].uses[0]
+      insts[k] = m
+      gone[k - 1] = true
+      removed = removed + 1
+    end
+    k = k + 1
+  end
+  keep_unless(block, gone) if removed > 0
+  removed
+end
+
+# Whether instructions k - 1 and k are the copy of a register and a mask of the copy.
+def bit_test_at?(insts : Array(MInst), k : Int32) : Bool
+  mask = insts[k]
+  copy = insts[k - 1]
+  return false unless amd64_op(mask.opcode) == XOp::AndImm && amd64_op(copy.opcode) == XOp::Mov && mask.asm.nil? && copy.asm.nil?
+  return false unless mask.defs.size == 1 && copy.defs.size == 1 && copy.uses.size == 1
+  return false unless mask.defs[0].kind == OperandKind::Physical && copy.defs[0].kind == OperandKind::Physical && copy.uses[0].kind == OperandKind::Physical
+  mask.defs[0].reg == copy.defs[0].reg
 end
 
 # Whether an instruction writes its one output without reading it: its output may be renamed.

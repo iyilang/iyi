@@ -77,11 +77,84 @@ def turns(n : Int64, p : Pointer(Int64)) : Int64
   total
 end
 
+# Masks whose value only the branch reads, of every width the instruction has a form for, in the register of the first
+# argument and in that of the fifth, and asked for zero and for the sign.
+@[NoInline]
+def masked(x : Int64) : Int64
+  r = 0_i64
+  r = r &* 3_i64 &+ ((x & 1_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 4_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 64_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 127_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 128_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 255_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 32768_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 2147483647_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 2147483648_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & 4294967295_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & -8_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & -128_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & -2147483648_i64) == 0_i64 ? 1_i64 : 2_i64)
+  r = r &* 3_i64 &+ ((x & -9223372036854775808_i64) == 0_i64 ? 1_i64 : 2_i64)
+  return r &+ 1_i64 if (x & 1_i64) < 0_i64
+  return r &+ 2_i64 if (x & 4_i64) < 0_i64
+  return r &+ 3_i64 if (x & 64_i64) < 0_i64
+  return r &+ 4_i64 if (x & 127_i64) < 0_i64
+  return r &+ 5_i64 if (x & 128_i64) < 0_i64
+  return r &+ 6_i64 if (x & 255_i64) < 0_i64
+  return r &+ 7_i64 if (x & 32768_i64) < 0_i64
+  return r &+ 8_i64 if (x & 2147483647_i64) < 0_i64
+  return r &+ 9_i64 if (x & 2147483648_i64) < 0_i64
+  return r &+ 10_i64 if (x & 4294967295_i64) < 0_i64
+  return r &+ 11_i64 if (x & -8_i64) < 0_i64
+  return r &+ 12_i64 if (x & -128_i64) < 0_i64
+  return r &+ 13_i64 if (x & -2147483648_i64) < 0_i64
+  return r &+ 14_i64 if (x & -9223372036854775808_i64) < 0_i64
+  r
+end
+
+@[NoInline]
+def masked_fifth(a : Int64, b : Int64, c : Int64, d : Int64, x : Int64) : Int64
+  return a &+ 1_i64 if (x & 1_i64) != 0_i64 && b != 0_i64
+  return a &+ 2_i64 if (x & 4_i64) != 0_i64 && b != 1_i64
+  return a &+ 3_i64 if (x & 64_i64) != 0_i64 && b != 2_i64
+  return a &+ 4_i64 if (x & 127_i64) != 0_i64 && b != 3_i64
+  return a &+ 5_i64 if (x & 128_i64) != 0_i64 && b != 4_i64
+  return a &+ 6_i64 if (x & 255_i64) != 0_i64 && b != 5_i64
+  return a &+ 7_i64 if (x & 32768_i64) != 0_i64 && b != 6_i64
+  return a &+ 8_i64 if (x & 2147483647_i64) != 0_i64 && b != 7_i64
+  return a &+ 9_i64 if (x & 2147483648_i64) != 0_i64 && b != 8_i64
+  return a &+ 10_i64 if (x & 4294967295_i64) != 0_i64 && b != 9_i64
+  return a &+ 11_i64 if (x & -8_i64) != 0_i64 && b != 10_i64
+  return a &+ 12_i64 if (x & -128_i64) != 0_i64 && b != 11_i64
+  return a &+ 13_i64 if (x & -2147483648_i64) != 0_i64 && b != 12_i64
+  return a &+ 14_i64 if (x & -9223372036854775808_i64) != 0_i64 && b != 13_i64
+  c &+ d
+end
+
+# The mask is read again after it was asked.
+@[NoInline]
+def kept_mask(x : Int64, p : Pointer(Int64)) : Int64
+  m = x & 28_i64
+  if m != 0_i64
+    p.value = m
+    return m &+ x
+  end
+  x &- 1_i64
+end
+
 words = [0_i64, 1_i64, -1_i64, 2_i64, 3_i64, -3_i64, 4294967296_i64, 4294967295_i64, -9223372036854775808_i64, 9223372036854775807_i64, -9223372036854775807_i64]
 p = Pointer(Int64).malloc(1_u64)
 q = Pointer(Int64).malloc(1_u64)
 h = Pointer(Int32).malloc(1_u64)
 words.each do |a|
+  masks = "#{masked(a)} #{masked(a &* 129_i64)} #{kept_mask(a, p)}"
+  k = 0_i64
+  while k < 14_i64
+    masks = "#{masks} #{masked_fifth(1_i64, k, 3_i64, 4_i64, a)}"
+    k += 1_i64
+  end
+  puts masks
   p.value = a
   puts "down #{a} #{down(p)} #{p.value}"
   words.each do |b|

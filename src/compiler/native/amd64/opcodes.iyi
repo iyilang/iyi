@@ -228,6 +228,8 @@ pub enum XOp
   OpMemSym
   # carry flag <- bit uses[1] (modulo size, 32 or 64) of uses[0]; the zero flag is left as it was
   Bt
+  # flags <- uses[0] and imm, the result kept nowhere; size 32 or 64
+  TestImm
   # dst <- dst op [frame slot] (cond is the ALU digit; defs[0] the register, uses[0] it again, uses[1] the FrameSlot), or
   # flags <- uses[0] - [frame slot] for the compare (digit 7, no defs); size 32 or 64
   FrameAlu
@@ -296,6 +298,7 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::CmpImm if v == XOp::CmpImm.value.to_i32
   return XOp::Test if v == XOp::Test.value.to_i32
   return XOp::Bt if v == XOp::Bt.value.to_i32
+  return XOp::TestImm if v == XOp::TestImm.value.to_i32
   return XOp::OpMem if v == XOp::OpMem.value.to_i32
   return XOp::OpMemIdx if v == XOp::OpMemIdx.value.to_i32
   return XOp::OpMemSym if v == XOp::OpMemSym.value.to_i32

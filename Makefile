@@ -183,6 +183,8 @@ CRYSTAL_DAEMON_BIN := crystal-daemon$(EXE)
 # `iyi daemon start` looks for a sibling named after the binary that was typed.
 IYI_DAEMON_BIN := iyi-daemon$(EXE)
 IYI_FETCH_BIN := iyi-fetch$(EXE)
+# `iyi perf` runs this as its extension, so it ships beside iyi.
+IYI_PERF_BIN := iyi-perf$(EXE)
 
 # iyi: what a downloadable build of iyi is called.
 IYI_VERSION ?= $(shell cat src/IYI_VERSION)
@@ -263,7 +265,7 @@ check_llvm_config = $(eval \
 .PHONY: all
 # iyi: both names, because a plain `make` that leaves you with a binary called
 # `crystal` and nothing called `iyi` is a confusing way to build iyi.
-all: crystal iyi iyi-fetch
+all: crystal iyi iyi-fetch iyi-perf
 
 .PHONY: test iyi_test
 test: spec iyi_test ## Run tests
@@ -350,6 +352,9 @@ iyi-daemon: $(O)/$(IYI_DAEMON_BIN) ## iyi: build iyi's own single-threaded build
 .PHONY: iyi-fetch
 iyi-fetch: $(O)/$(IYI_FETCH_BIN) ## Build the HTTPS fetch helper
 
+.PHONY: iyi-perf
+iyi-perf: $(O)/$(IYI_PERF_BIN) ## Build the `iyi perf` extension
+
 .PHONY: build
 build: ## Build all files for a package install (currently the compiler and manpages)
 # bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
@@ -404,7 +409,7 @@ uninstall: uninstall_compiler uninstall_man uninstall_completions
 # beside `bin/iyi` is 1,584 KB rather than a standard library.
 .PHONY: install_iyi
 install_iyi: ## iyi: install `iyi` and its prelude at DESTDIR
-install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
+install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_PERF_BIN)
 # The library is replaced, not merged into. `cp -R` writes the files it has
 # and leaves the ones a release deleted where they are, and this directory is
 # not a pile of files - `crystal/dwarf.cr` requires `./dwarf/**`, so one stale
@@ -423,6 +428,7 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
 # tarball has.
 	$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
 	$(INSTALL) -m 0755 "$(O)/$(IYI_FETCH_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
+	$(INSTALL) -m 0755 "$(O)/$(IYI_PERF_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_PERF_BIN)"
 
 	$(INSTALL) -d -m 0755 "$(DESTDIR)$(DATADIR)/iyi/src"
 	cp -R -p $(if $(deref_symlinks),-L,-P) src/iyi "$(DESTDIR)$(DATADIR)/iyi/src/iyi"
@@ -476,6 +482,7 @@ uninstall_iyi: ## iyi: remove what install_iyi installed
 	rm -f "$(DESTDIR)$(BINDIR)/iyi$(EXE)"
 	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
 	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
+	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_PERF_BIN)"
 	rm -rf "$(DESTDIR)$(DATADIR)/iyi"
 	rm -rf "$(DESTDIR)$(DATADIR)/licenses/iyi"
 
@@ -491,12 +498,12 @@ uninstall_iyi: ## iyi: remove what install_iyi installed
 # So it is asked of the binary rather than of the build: `--version` says which
 # it is.
 .PHONY: check_iyi_is_release
-check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
-	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_BIN); do \
+check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_PERF_BIN)
+	@for bin in $(IYI_FETCH_BIN) $(IYI_PERF_BIN) iyi$(EXE) $(IYI_DAEMON_BIN); do \
 	   if $(O)/$$bin --version | grep -q "not built in release mode"; then \
 	     echo "$(O)/$$bin is not an optimised build, and a tarball ships what it packages."; \
 	     echo "It is up to date by file times, so make will not rebuild it. Force it:"; \
-	     echo "  make -B iyi iyi-daemon iyi-fetch release=1"; \
+	     echo "  make -B iyi iyi-daemon iyi-fetch iyi-perf release=1"; \
 	     exit 1; \
 	   fi; \
 	 done
@@ -507,7 +514,7 @@ check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN
 iyi-tarball: ## iyi: build a relocatable tarball at $(O)
 # bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
 iyi-tarball: release := 1
-iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) check_iyi_is_release
+iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_PERF_BIN) check_iyi_is_release
 # bake-format on
 	rm -rf "$(O)/iyi-package"
 # `release=1` again, for the sub-make: `release := 1` above is this goal's
@@ -655,6 +662,10 @@ $(O)/$(IYI_DAEMON_BIN): $(DEPS) $(SOURCES)
 $(O)/$(IYI_FETCH_BIN): $(O)/iyi$(EXE) tools/iyi-fetch/fetch.iyi $(shell find src/iyi src/std -name '*.iyi')
 	@mkdir -p $(O)
 	$(O)/iyi$(EXE) build $(if $(release),--release )-o $@ tools/iyi-fetch/fetch.iyi
+
+$(O)/$(IYI_PERF_BIN): $(O)/iyi$(EXE) tools/iyi-perf/perf.iyi $(shell find src/iyi src/std -name '*.iyi')
+	@mkdir -p $(O)
+	$(O)/iyi$(EXE) build $(if $(release),--release )-o $@ tools/iyi-perf/perf.iyi
 
 # iyi: the front end on its own. Linking libLLVM costs 26 ms of load-time
 # initialisers whether or not anything generates code, and `--no-codegen` never

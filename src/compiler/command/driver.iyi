@@ -175,6 +175,9 @@ pub class CommandResult
   property test_seed : String? = nil
   property test_unsupported : Array(String) = [] of String
   property test_timeout : Float64 = 60.0
+  # The `iyi-NAME` program `iyi NAME` runs, and the line's rest.
+  property external : String? = nil
+  property external_args : Array(String) = [] of String
 
   def initialize(
     @selected_command : String,
@@ -859,6 +862,8 @@ pub class CommandDriver
   @test_seed : String? = nil
   @test_unsupported : Array(String) = [] of String
   @test_timeout : Float64 = 60.0
+  @external : String? = nil
+  @external_args : Array(String) = [] of String
 
   def initialize(
     options : Array(String),
@@ -891,6 +896,8 @@ pub class CommandDriver
     result.test_seed = @test_seed
     result.test_unsupported = @test_unsupported
     result.test_timeout = @test_timeout
+    result.external = @external
+    result.external_args = @external_args
     result
   end
 
@@ -1041,10 +1048,34 @@ pub class CommandDriver
     else
       if command.ends_with?(".cr")
         abort "file '#{command}' does not exist", Exit::USAGE_ERROR
+      elsif extension = external_command(command)
+        # `git`-style (command.cr external_command): `iyi foo` runs `iyi-foo`
+        # from PATH with the rest of the line.
+        @selected_command = "external"
+        @external = extension
+        @options.shift
+        @external_args = @options.dup
       else
         abort "unknown command: #{command}", Exit::USAGE_ERROR
       end
     end
+  end
+
+  # The executable `iyi NAME` runs: `iyi-NAME` on PATH.
+  private def external_command(name : String) : String?
+    path = Program.env("PATH")
+    return nil unless path
+    delimiter = ':'
+    suffix = ""
+    {% if flag?(:win32) %}
+      delimiter = ';'
+      suffix = ".exe"
+    {% end %}
+    path.split(delimiter).each do |directory|
+      candidate = File.join(directory.empty? ? "." : directory, CommandDriver.program_name + "-" + name + suffix)
+      return candidate if File.file?(candidate) && File.executable?(candidate)
+    end
+    nil
   end
 
   private def file_exists?(path : String) : Bool

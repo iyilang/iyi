@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,464 lines, of which 4,829 are the library held to the 4,829 ceiling (7,744 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 158,128 lines of Crystal |
+| hosted compiler | 158,130 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1174,7 +1174,7 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 158,128 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 158,130 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,464-line own prelude + 154,699 in std |
 | Specs | 21,146 lines | 18,727 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
@@ -8905,6 +8905,19 @@ build. `iyi test` adds the flag to a test that imports `std/budget`, directly
 or through a project module. A flagged program writes its totals, `COUNT
 BYTES`, to the file `IYI_ALLOC_REPORT` names as it ends. Allocations of other
 tasks running while the block runs are counted too.
+
+#### `iyi perf`: **BUILT — `tools/iyi-perf`, shipped beside `iyi` as its extension**
+
+`iyi perf FILE` builds a program with allocation counting, runs it on one
+worker `--runs` times (3 by default) and reports what it cost: allocations,
+bytes and, where the system counts them (macOS `time -l`, Linux `perf stat`),
+instructions. `--save BASELINE` records them with the target, tier and
+compiler, and `--compare BASELINE` exits 1 when the program allocates more or
+asks for more bytes: both are exact, so their tolerance is zero.
+Instructions vary with collector helper threads and gate only under
+`--max-instructions PCT`. A baseline measured another way is refused rather
+than compared, and a metric the host cannot count is shown as `not counted`
+and cannot be gated on. A program that fails fails the run.
 
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 

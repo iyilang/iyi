@@ -115,6 +115,7 @@ Consumers have to be rebuilt: what they compile against moved.
 - `iyi mod context --json` prints the surface an edit may rely on, with no body in it.
 - `iyi check -f json` is the verdict as data, with `suggested_edit` spans; `iyi fix` applies them.
 - `iyi test --affected` runs only what an edit can reach; `iyi run --sandbox` runs generated code against a runtime holding nothing.
+- `iyi perf app.iyi --save base.json`, then `--compare base.json` after an edit: a build that allocates more fails. `std/budget` puts the same limit inside a test.
 - `iyi lsp` and `iyi mcp` serve the same verbs over stdio. There is no agent mode.
 
 The token figures are the model's, over the runs written up in AI_FIRST.md §5:

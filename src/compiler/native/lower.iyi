@@ -15,7 +15,7 @@ import compiler/ir/types::{IrType, TypeKind}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, Block, Ordering}
 import compiler/ir/function::{Function}
-import compiler/ir/layout::{DataLayout}
+import compiler/ir/layout::{DataLayout, TypeLeaves}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/native/target::{TargetDesc}
 
@@ -85,10 +85,14 @@ def half_type : IrType
 end
 
 # The flattened scalar leaves of a type, as (byte offset, scalar type). An aggregate's leaves follow its
-# layout; padding is skipped. Void has none.
+# layout; padding is skipped. Void has none. The list is the layout's own, made once a type: its readers change nothing.
 pub def flatten_leaves(layout : DataLayout, t : IrType) : Array({Int64, IrType})
+  if known = layout.leaves[t.object_id]?
+    return known.list
+  end
   acc = [] of {Int64, IrType}
   flatten_into(layout, t, 0_i64, acc)
+  layout.leaves[t.object_id] = TypeLeaves.new(t, acc) if layout.whole?(t)
   acc
 end
 

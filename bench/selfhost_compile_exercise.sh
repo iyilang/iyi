@@ -745,6 +745,10 @@ leaf_yield_port() {
 leaf_assign_port() {
   prelude_port leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi
 }
+# A struct in a tuple that is an instance variable or a getter's answer is changed inside the tuple.
+tuple_element_receiver_port() {
+  prelude_port tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1232,6 +1236,15 @@ if prelude_shipped leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi
   echo "  compile_leaf_paren: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_leaf_paren diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt")" = "$(printf '%s' "12 bumped 10|1005 bumped 5 7|3 set 1|101|1025|1028 1025|7|1" | tr '|' '\n')" ] \
+   && tuple_element_receiver_port; then
+  echo "  compile_tuple_element_receiver: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_tuple_element_receiver diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3582,6 +3595,12 @@ mutate_compiler_source "a variable assigned a leaf call before the && ends is no
   '          next if cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   '          next if true || cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   -- check_port_fn leaf_assign_port
+# A struct in a tuple that is an instance variable or a getter's answer is changed inside the tuple.
+mutate_compiler_source "a tuple's element is read from a loaded copy of the tuple" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    visit_node_address(low, receiver)' \
+  '    visit_node(low, receiver)' \
+  -- check_port_fn tuple_element_receiver_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      from = collect.number + 1' \

@@ -330,6 +330,8 @@ fixture_check simplify narrow_range_keep keep
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
 fixture_check simplify fold_bounded_keep keep
+fixture_check simplify extract_bit changed
+fixture_check simplify extract_bit_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
@@ -1515,6 +1517,23 @@ prove_mutation 'BD7: a signed compare against a negative constant is settled the
   '      return @builder.const_int(@mod.types.int1, greater ? 0_i64 : 1_i64) if negative' \
   -- mutation_check BD7 simplify fold_bounded || fail 'BD7 was not caught'
 mutation_result BD7
+prove_mutation 'XB1: the bit is taken from one place higher' src/compiler/ir/opt/simplify.iyi \
+  '@builder.const_int(inst.type, k.as(Int32).to_i64)] of Value) # bit-to-the-bottom' \
+  '@builder.const_int(inst.type, k.as(Int32).to_i64 + 1_i64)] of Value) # bit-to-the-bottom' \
+  -- mutation_check XB1 simplify extract_bit || fail 'XB1 was not caught'
+mutation_result XB1
+prove_mutation 'XB2: a test for zero gives the bit' src/compiler/ir/opt/simplify.iyi \
+  '    if equal
+      bit = new_inst(Op::Xor' \
+  '    if false
+      bit = new_inst(Op::Xor' \
+  -- mutation_check XB2 simplify extract_bit || fail 'XB2 was not caught'
+mutation_result XB2
+prove_mutation 'XB3: the bit of another width is taken as it is' src/compiler/ir/opt/simplify.iyi \
+  'masked.op == Op::And && masked.type == inst.type &&' \
+  'masked.op == Op::And &&' \
+  -- mutation_check XB3 simplify extract_bit_keep || fail 'XB3 was not caught'
+mutation_result XB3
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \

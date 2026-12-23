@@ -98,6 +98,8 @@ pub class Compiler
   @typed_thread_call : String?
   # The real names of the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
   @typed_iyi_funs : Array(String)
+  # The diagnostic stubs a --stub-refused build names, written once the module has passed the optimizer.
+  @stub_lines : Array(String)?
   # The compilations of this program so far (compile): each one after the first types reads of mutably closured
   # variables the closure analysis recorded (ClosuredHints).
   @closured_runs : Int32 = 1
@@ -130,6 +132,7 @@ pub class Compiler
     @typed_links = [] of LinkAnnotationRecord
     @typed_thread_call = nil
     @typed_iyi_funs = [] of String
+    @stub_lines = nil
   end
 
   # One program from source to a native executable. Hosted types every read of a variable a proc literal or captured
@@ -384,21 +387,26 @@ pub class Compiler
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if built.nil?
     mod = built
     links = @typed_links
-    reached = tier_passes(@config.opt_tier).empty? ? "verify" : "opt"
-    if @emit_ir
-      File.write(@config.output_filename, print(mod))
-      return CompileResult.new(@config.output_filename, resolved_modules)
-    end
-
+    # The parsed trees were read by the typing and the lowering and by nothing after them (the result keeps the files'
+    # names, sizes and times): they are garbage with the typed program, a quarter of the live set at the optimizer's start.
+    resolved_modules.each { |info| info.ast = Expressions.new([] of ASTNode) }
     # The typed program is garbage now (typed_module's frame is gone, which is why it is not inlined: its locals would
     # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
-    # while it lived: collect so the native phase's budget is a multiple of what is left.
-    # What the process keeps of the typed program by name: the macro type keys and the cover's answers hold types.
+    # while it lived: collect so the budget of what follows (the optimizer, the native phase) is a multiple of what is
+    # left. What the process keeps of the typed program by name: the macro type keys and the cover's answers hold types.
     MacroTypeKeys.reset
     CallCover.reset
     OwnerTables.reset
     clear_dead_stack
     collect_garbage
+    optimized = optimize_module(mod)
+    return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
+    reached = optimized.as(String)
+    if @emit_ir
+      File.write(@config.output_filename, print(mod))
+      return CompileResult.new(@config.output_filename, resolved_modules)
+    end
+
     typed_start("native")
     objects = native_objects(mod, triple)
     if objects.is_a?(String)
@@ -569,6 +577,27 @@ pub class Compiler
     mod = lowered
     reached = typed_pass("lower")
 
+    # What the later phases need of the typed program, taken now so that it is garbage once this returns.
+    if @config.stub_refused
+      lines = [] of String
+      stubbed_defs.each { |name, reason| lines << "#{name}\t#{reason}" }
+      @stub_lines = lines
+    end
+    @typed_links = link_annotations(typed.prog)
+    @typed_thread_call = typed.prog.iyi_libc_thread_call
+    typed.prog.global_funs.each do |global|
+      if node = global.node
+        @typed_iyi_funs << global.real_name unless node.body.nil?
+      end
+    end
+    mod
+  end
+
+  # The IR verifier, then the optimizer's passes, on the module `typed_module` lowered; the phase reached, or nil after a
+  # refusal, which `typed_refuse` has recorded. It runs after the typed program is garbage: the optimizer is where the
+  # heap grows most, and the typed program (a third of the live set for the compiler's own source) is not read by it.
+  def optimize_module(mod : Module) : String?
+    reached = "lower"
     typed_start("verify")
     errors = verify(mod)
     unless errors.empty?
@@ -596,23 +625,11 @@ pub class Compiler
       end
       reached = typed_pass("opt")
     end
-    if @config.stub_refused
-      lines = [] of String
-      stubbed_defs.each do |name, reason|
-        line = "#{name}\t#{reason}"
-        lines << line
-        STDERR.puts "iyi-compile-native: DIAGNOSTIC STUB: #{line}"
-      end
+    if lines = @stub_lines
+      lines.each { |line| STDERR.puts "iyi-compile-native: DIAGNOSTIC STUB: #{line}" }
       File.write(@config.output_filename + ".stubs", lines.join("\n") + "\n")
     end
-    @typed_links = link_annotations(typed.prog)
-    @typed_thread_call = typed.prog.iyi_libc_thread_call
-    typed.prog.global_funs.each do |global|
-      if node = global.node
-        @typed_iyi_funs << global.real_name unless node.body.nil?
-      end
-    end
-    mod
+    reached
   end
 
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.

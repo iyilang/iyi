@@ -47,6 +47,12 @@ def pure_write?(op : XOp, inst : MInst) : Bool
   end
 end
 
+# A copy of a register to itself, which reading a copy through its original can leave behind.
+def copies_itself?(op : XOp, inst : MInst) : Bool
+  return false unless (op == XOp::Mov || op == XOp::MovF) && inst.asm.nil? && inst.defs.size == 1 && inst.uses.size == 1
+  inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical && inst.defs[0].reg == inst.uses[0].reg
+end
+
 def all_registers : UInt64
   18446744073709551615_u64
 end
@@ -55,9 +61,10 @@ def bit_of(reg : Int32) : UInt64
   reg >= 0 && reg < 64 ? (1_u64 << reg) : 0_u64
 end
 
-# Registers the instruction reads, and those it writes; an instruction that reads whatever it likes reads them all.
+# Registers the instruction reads, and those it writes; an instruction that reads whatever it likes reads them all. A call
+# and a return name the registers they read among their operands.
 def reads_of(inst : MInst, op : XOp) : UInt64
-  return all_registers if inst.call || !inst.asm.nil? || op == XOp::Ret || op == XOp::JmpInd || op == XOp::JmpTable || op == XOp::CallInd || op == XOp::CatchRet || op == XOp::CleanupRet
+  return all_registers if !inst.asm.nil? || op == XOp::JmpInd || op == XOp::CatchRet || op == XOp::CleanupRet
   mask = 0_u64
   inst.uses.each do |use|
     mask = mask | bit_of(use.reg) if use.kind == OperandKind::Physical
@@ -213,7 +220,7 @@ pub def peephole_function(fn : MFunction) : Int32
       inst = insts[k]
       op = amd64_op(inst.opcode)
       writes = writes_of(inst)
-      if pure_write?(op, inst) && writes != 0_u64 && (writes & live) == 0_u64
+      if (pure_write?(op, inst) && writes != 0_u64 && (writes & live) == 0_u64) || copies_itself?(op, inst)
         keep[k] = false
         removed = removed + 1
       else

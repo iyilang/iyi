@@ -2293,6 +2293,17 @@ class X64Isel
     [cmov_cc(hi, lo, cc_ne), cmov_cc(fill, hi, cc_ne)]
   end
 
+  # A call of a helper names the argument registers it reads: the first `count` integer ones, and xmm0 with `fp`.
+  def reads_arguments(m : MInst, count : Int32, fp : Bool) : Nil
+    k = 0
+    while k < count
+      m.uses << phys(@desc.integer_args[k])
+      k = k + 1
+    end
+    m.uses << phys(@desc.fp_args[0]) if fp
+    nil
+  end
+
   # Calls a runtime helper that returns an i128 under the C convention, in rax:rdx: [low, high]. `ints` travel in
   # the integer argument registers, in order; `fp`, when it is a register, in xmm0.
   def call_wide_helper(name : String, ints : Array(Int32), fp : Int32) : Array(Int32)
@@ -2307,6 +2318,7 @@ class X64Isel
     move(phys(@desc.fp_args[0]), vop(fp), true) if fp >= 0
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, ints.size, fp >= 0)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -2341,6 +2353,7 @@ class X64Isel
     move(phys(@desc.fp_args[0]), vop(fp), true) if fp >= 0
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, addrs.size, fp >= 0)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -2428,6 +2441,7 @@ class X64Isel
     move(phys(@desc.integer_args[1]), vop(a[1]), false)
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, 2, false)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -3432,6 +3446,7 @@ class X64Isel
   def lower_ret(i : Inst) : Nil
     ret_type = @fn.fn_type.return_type
     iyi = @fn.cc == CallConv::Iyi
+    returned = [] of Int32
     if @iyi_result_vreg >= 0 && i.args.size == 1
       # The result travels in memory: each leaf is written at its offset in the caller's buffer.
       vals = materialize(i.args[0])
@@ -3451,6 +3466,7 @@ class X64Isel
       locs = assigned.as(Array(LeafLoc))
       if locs.size > 0 && locs[0].kind == loc_win64_xmm128
         # Win64: an i128 is returned in xmm0, read whole from 16 bytes of this frame that hold its halves.
+        returned << locs[0].reg
         load_xmm128(locs[0].reg, frame_address(spill_aggregate(vals, ret_type, 16), 0_i64))
       elsif locs.size > 0 && (locs[0].kind == loc_eightbyte_gpr || locs[0].kind == loc_eightbyte_sse)
         # An aggregate returned by its eightbytes: every eightbyte is read before any result register is written.
@@ -3461,22 +3477,26 @@ class X64Isel
         end
         k = 0
         while k < locs.size
+          returned << locs[k].reg
           move(phys(locs[k].reg), vop(parts[k]), locs[k].kind == loc_eightbyte_sse)
           k = k + 1
         end
       else
         k = 0
         while k < locs.size
+          returned << locs[k].reg
           move(phys(locs[k].reg), vop(vals[k]), locs[k].kind == 1)
           k = k + 1
         end
       end
     elsif @sret_vreg >= 0
       # System V: a function with an sret parameter returns that pointer in rax.
+      returned << @desc.integer_results[0]
       move(phys(@desc.integer_results[0]), vop(@sret_vreg), false)
     end
     r = xop(XOp::Ret)
     r.terminator = true
+    returned.each { |reg| r.uses << phys(reg) } # return-reads
     emit(r)
   end
 
@@ -4038,6 +4058,7 @@ class X64Isel
       emit(count)
       extra << rax
     end
+    pending_reg.each { |r| extra << r unless extra.includes?(r) } # call-reads
     emit_call(callee, target, extra)
     return if i.type.void?
     if result_slot >= 0
@@ -4208,6 +4229,7 @@ class X64Isel
     end
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, 3, false)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved

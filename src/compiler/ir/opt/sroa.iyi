@@ -10,6 +10,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/analysis::{DefUse, FunctionIndex, Cfg}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
+import compiler/native/const_expr::{ConstAddress, reduce_const}
 
 class FieldAddress
   getter value : Value
@@ -67,6 +68,17 @@ end
 
 def const_int?(value : Value, expected : Int64) : Bool
   value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt && value.as(Inst).aux_int == expected && value.type.bits <= 64
+end
+
+# A length of the slot's size: a constant, or the size of a type as the front end writes it, `ptrtoint (getelementptr
+# (T, ptr null, i32 1) to i64)`, which no pass has folded to a number.
+def size_is?(mod : Module, value : Value, expected : Int64) : Bool
+  return true if const_int?(value, expected)
+  return false unless value.is_a?(Inst) && value.as(Inst).op == Op::ConstExpr && value.type.int? && value.type.bits <= 64
+  reduced = reduce_const(mod.layout, value)
+  return false if reduced.is_a?(String)
+  address = reduced.as(ConstAddress)
+  address.base.nil? && address.offset == expected # sroa-sizeof
 end
 
 def ordinary?(inst : Inst) : Bool
@@ -170,9 +182,9 @@ def scan_slot(mod : Module, slot : AggregateSlot, roots : Hash(Value, AggregateS
         end
       elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && address.value == slot.alloca
         id = inst.aux.as(IntrinsicAux).id
-        if id == IntrinsicId::Memset && use.index == 0 && inst.args.size == 4 && const_int?(inst.args[1], 0_i64) && const_int?(inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
+        if id == IntrinsicId::Memset && use.index == 0 && inst.args.size == 4 && const_int?(inst.args[1], 0_i64) && size_is?(mod, inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
           slot.bulk = true
-        elsif (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove) && (use.index == 0 || use.index == 1) && inst.args.size == 4 && const_int?(inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
+        elsif (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove) && (use.index == 0 || use.index == 1) && inst.args.size == 4 && size_is?(mod, inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
           other = inst.args[use.index == 0 ? 1 : 0]
           candidate = roots[other]?
           if candidate && candidate.type == slot.type

@@ -761,6 +761,10 @@ tuple_element_receiver_port() {
 cast_no_narrow_port() {
   prelude_port cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" main.iyi
 }
+# A loop in a branch that narrowed a variable out leaves the variable the type it assigns.
+loop_narrowed_out_port() {
+  prelude_port loop_narrowed_out "$REPO/bench/fixtures/compile_loop_narrowed_out" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1333,6 +1337,15 @@ if prelude_shipped cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" 
   echo "  compile_cast_no_narrow: identical stdout ($(tr -d '\r' < "$WORK/out_cr_cast_no_narrow.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_cast_no_narrow diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped loop_narrowed_out "$REPO/bench/fixtures/compile_loop_narrowed_out" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_narrowed_out.txt")" = "$(printf 'counted (Int32 | String)\nbroken (Bool | String)\ntried (Bool | Int32 | String)\ncounted (Bool | Int32 | String)\nbroken Bool\ntried (Bool | Int32)')" ] \
+   && loop_narrowed_out_port; then
+  echo "  compile_loop_narrowed_out: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_narrowed_out.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_loop_narrowed_out diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3847,6 +3860,12 @@ mutate_compiler_source "a tuple's element is read from a loaded copy of the tupl
   '    visit_node_address(low, receiver)' \
   '    visit_node(low, receiver)' \
   -- check_port_fn tuple_element_receiver_port
+# A variable narrowed out before a loop is one the loop did not make.
+mutate_compiler_source "a variable narrowed out before a loop that assigns it can be nil after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        elsif wv && before_untyped.has_key?(name)\n          after_while[name] = wv\n' \
+  '' \
+  -- check_port_fn loop_narrowed_out_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

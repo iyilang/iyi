@@ -6407,7 +6407,9 @@ pub class MainVisitor < TypeNodeHost
     c.is_a?(BoolLiteral) && c.as(BoolLiteral).value
   end
 
-  def merge_while_vars(endless : Bool, before_cond_vars : Hash(String, Type), after_cond_vars : Hash(String, Type), body_vars : Hash(String, Type), break_vars_list : Array(Hash(String, Type))) : Nil
+  # *before_untyped* names the variables that were there before the loop with no type (narrowed out by the branch the loop is
+  # in): hosted keeps their untyped MetaVar, so one the loop assigns has the assigned type after it, not that or Nil.
+  def merge_while_vars(endless : Bool, before_cond_vars : Hash(String, Type), after_cond_vars : Hash(String, Type), body_vars : Hash(String, Type), break_vars_list : Array(Hash(String, Type)), before_untyped : Hash(String, String)) : Nil
     after_while = Hash(String, Type).new
     if endless
       if !break_vars_list.empty?
@@ -6426,7 +6428,7 @@ pub class MainVisitor < TypeNodeHost
             end
           end
           if mt = merged
-            unless all_have || before_cond_vars.has_key?(name)
+            unless all_have || before_cond_vars.has_key?(name) || before_untyped.has_key?(name)
               mt = @program.type_merge(mt, @program.nil_type)
               merge_nil_if_read(name)
             end
@@ -6438,7 +6440,7 @@ pub class MainVisitor < TypeNodeHost
         # loop's body leaves it (`merge_while_vars` binds the variable after the loop to its type at the end of the
         # body); a variable first written inside the loop can be read before it was, so it is nilable.
         body_vars.each do |name, body_type|
-          if before_cond_vars.has_key?(name)
+          if before_cond_vars.has_key?(name) || before_untyped.has_key?(name)
             after_while[name] = body_type
           else
             after_while[name] = @program.type_merge(body_type, @program.nil_type)
@@ -6461,6 +6463,8 @@ pub class MainVisitor < TypeNodeHost
           after_while[name] = bcv == wv ? bcv : @program.type_merge(bcv, wv)
         elsif bcv
           after_while[name] = bcv
+        elsif wv && before_untyped.has_key?(name)
+          after_while[name] = wv
         elsif wv
           merged_new = @program.type_merge(wv, @program.nil_type)
           after_while[name] = merged_new
@@ -6471,6 +6475,8 @@ pub class MainVisitor < TypeNodeHost
         bv.each do |name, bt|
           if existing = after_while[name]?
             after_while[name] = @program.type_merge(existing, bt) unless existing == bt
+          elsif before_untyped.has_key?(name)
+            after_while[name] = bt
           else
             after_while[name] = @program.type_merge(bt, @program.nil_type)
             merge_nil_if_read(name)
@@ -6606,6 +6612,15 @@ pub class MainVisitor < TypeNodeHost
           next_vars[name] = start_t
         end
       end
+      # A variable there before the loop with no type (narrowed out) and assigned in the body has the assigned type at the
+      # loop's head on the next turn: hosted binds the variable before the condition to the one after the body.
+      before_cond_untyped.each_key do |name|
+        next if pass_start_vars.has_key?(name)
+        if end_t = body_vars[name]?
+          next_vars[name] = end_t
+          changed = true
+        end
+      end
       # Next carries its own flow back to the loop head (hosted bind_vars).
       next_states.each do |state|
         state.each do |name, next_t|
@@ -6669,7 +6684,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     endless_while = endless_while_cond?(node.cond)
-    merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list)
+    merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list, before_cond_untyped)
 
     if break_vars_list.empty?
       if endless_while

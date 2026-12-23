@@ -86,7 +86,8 @@ src/compiler/lower/phi.iyi 2
 src/compiler/lower/preempt.iyi 2
 src/compiler/lower/primitives.iyi 3
 src/compiler/lower/proc.iyi 2
-src/compiler/lower/program.iyi 6
+# file shrank: the file declares 5 types and every one is identical; this row was 6 while the file declared more
+src/compiler/lower/program.iyi 5
 # file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
 src/compiler/lower/symbols.iyi 1
 src/compiler/lower/type_id.iyi 2
@@ -179,7 +180,7 @@ src/compiler/semantic/late_instances.iyi 2
 src/compiler/semantic/lib_call.iyi 4
 src/compiler/semantic/literal_expander.iyi 3
 src/compiler/semantic/macro_bindings.iyi 3
-src/compiler/semantic/main_visitor.iyi 41
+src/compiler/semantic/main_visitor.iyi 42
 src/compiler/semantic/match.iyi 9
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4

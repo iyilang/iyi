@@ -1507,6 +1507,7 @@ pub class Parser < Lexer
       return parse_nil_question(Var.new("self").at(location)) unless @in_macro_expression
     end
     name = @token.value
+    name = @token.type.to_s if call_only && name.empty?
     name_end = token_end_location
     is_var = !global && var?(name)
 
@@ -1660,9 +1661,7 @@ pub class Parser < Lexer
           amp_location = @token.location
           next_token_skip_space
           if @token.type == TokenKind::OP_PERIOD
-            next_token_skip_space
-            temp_arg = Var.new(temp_arg_name)
-            block = Block.new([temp_arg], parse_block_arg_call(temp_arg)).at(amp_location)
+            block = parse_short_block(amp_location)
             skip_space_or_newline
             check(TokenKind::OP_RPAREN)
             break
@@ -1716,6 +1715,20 @@ pub class Parser < Lexer
     end
   end
 
+  def parse_short_block(amp_location : Location) : Block
+    obj = Var.new(temp_arg_name)
+    @wants_regex = false
+    if current_char == '%'
+      next_char
+      @token.type = TokenKind::OP_PERCENT
+      @token.column_number = @token.column_number + 1
+      skip_space
+    else
+      next_token_skip_space
+    end
+    Block.new([obj], parse_block_arg_call(obj)).at(amp_location)
+  end
+
   # iyi: the call a `&.name` block argument makes on the value it yields, and whatever follows it: a method chain
   # (`&.verdict.ready?`), an instance variable, an index, or a keyword form. Hosted parse_call_block_arg_after_dot
   # (src/compiler/iyi/syntax/parser.cr) takes the same branches.
@@ -1727,7 +1740,26 @@ pub class Parser < Lexer
       return parse_atomic_method_suffix(res, location)
     end
     if @token.type == TokenKind::OP_LSQUARE
-      return parse_atomic_method_suffix(obj, location)
+      indexed = parse_atomic_method_suffix(obj, location)
+      if @token.type == TokenKind::OP_EQ && indexed.is_a?(Call) && can_be_assigned?(indexed)
+        next_token_skip_space
+        exp = parse_op_assign
+        indexed.name = "#{indexed.name}="
+        indexed.args << exp
+        indexed.at_end(exp)
+      end
+      return indexed
+    end
+    if @token.type == TokenKind::OP_BANG
+      end_location = token_end_location
+      next_token
+      if @token.type == TokenKind::OP_LPAREN
+        next_token_skip_space_or_newline
+        check(TokenKind::OP_RPAREN)
+        end_location = token_end_location
+        next_token_skip_space
+      end
+      return parse_atomic_method_suffix(Not.new(obj).at_end(end_location).at(location), location)
     end
     if @token.keyword == Keyword::IS_A_QUESTION
       return parse_atomic_method_suffix(parse_is_a(obj).at(location), location)
@@ -1744,11 +1776,45 @@ pub class Parser < Lexer
     if !@in_macro_expression && @token.keyword == Keyword::NIL_QUESTION
       return parse_atomic_method_suffix(parse_nil_question(obj).at(location), location)
     end
+    old_stop_on_do = @stop_on_do
+    @stop_on_do = false
     call = parse_var_or_call(location, false, true)
-    if call.is_a?(Call)
-      call.obj = obj
+    unless call.is_a?(Call)
+      syntax_error("expecting a method name after '.'", location)
     end
-    parse_atomic_method_suffix(call, location)
+    call.obj = obj
+    result : ASTNode = call
+    if @token.type == TokenKind::OP_EQ
+      unexpected_token unless can_be_assigned?(call)
+      next_token
+      if @token.type == TokenKind::OP_LPAREN
+        skip_space
+        next_token_skip_space
+        exp = parse_op_assign
+        check(TokenKind::OP_RPAREN)
+        next_token_skip_space
+        call.name = "#{call.name}="
+        call.args = [exp] of ASTNode
+        result = parse_atomic_method_suffix(call, location)
+      else
+        skip_space
+        exp = parse_op_assign
+        call.name = "#{call.name}="
+        call.args = [exp] of ASTNode
+      end
+      result.at_end(exp)
+    else
+      result = parse_atomic_method_suffix(call, location)
+      if @token.type == TokenKind::OP_EQ && result.is_a?(Call) && can_be_assigned?(result)
+        next_token_skip_space
+        exp = parse_op_assign
+        result.name = "#{result.name}="
+        result.args << exp
+        result.at_end(exp)
+      end
+    end
+    @stop_on_do = old_stop_on_do
+    result
   end
 
   def parse_call_args_space_consumed(allow_curly : Bool = false, allow_beginless_range : Bool = false, control : Bool = false) : CallArgs?
@@ -1805,11 +1871,9 @@ pub class Parser < Lexer
         amp_location = @token.location
         next_token_skip_space
         if @token.type == TokenKind::OP_PERIOD
-          next_token_skip_space
-          temp_arg = Var.new(temp_arg_name)
-          call = parse_block_arg_call(temp_arg)
-          block = Block.new([temp_arg], call).at(amp_location)
-          end_location = call.end_location
+          block = parse_short_block(amp_location)
+          end_location = block.body.end_location
+          skip_space
           break
         else
           block_arg = parse_op_assign_no_control

@@ -1735,8 +1735,8 @@ if [ "$generic_missed_ok" -eq 1 ]; then
     generic_missed_mutation_check || status=1
   prove_mutation "a call observing a non-generic class sees a generic instance made outside it" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    seen_at = typed_at' \
-    '    seen_at = typed_at; return nil unless notifier.is_a?(GenericClassType)' -- \
+    $'    seen_at = typed_at\n    if notifier.is_a?(GenericClassType)' \
+    $'    seen_at = typed_at\n    return missed unless notifier.is_a?(GenericClassType)\n    if notifier.is_a?(GenericClassType)' -- \
     refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
 fi
 # closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
@@ -4651,8 +4651,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a named parameter binds no free variable of the class it constructs" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
-    $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
+    $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' \
+    $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' -- \
     builds_mutation_check pipeline_double_splat_restricted '`Box.new` can'"'"'t infer `T` from its arguments: write it, `Box(Int32).new`' || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \

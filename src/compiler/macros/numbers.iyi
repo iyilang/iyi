@@ -97,7 +97,8 @@ pub class MacroNumbers
   def self.float_of(number : NumberLiteral) : Float64
     unless float?(number.kind)
       value = value_of(number)
-      size = value.magnitude.to_f64
+      bits, shift = leading_bits(value.magnitude)
+      size = scaled(bits.to_f64, shift)
       return value.negative? ? -size : size
     end
     text = number.value.to_f?
@@ -117,7 +118,27 @@ pub class MacroNumbers
   def self.single_of(size : UInt128) : Float64
     return 1.0 / 0.0 if size >= 340282356779733661637539395458142568448_u128
     return 3.4028234663852886e38 if size >= 340282346638528859811704183484516925440_u128
-    size.to_f32.to_f64
+    bits, shift = leading_bits(size)
+    scaled(bits.to_f32.to_f64, shift)
+  end
+
+  # An integer as 64 bits and the power of two they are to be multiplied by. A 1 dropped below them is kept in the last bit,
+  # which is far below a float's own, so the conversion of the bits rounds once and as the whole integer would. (The arm64
+  # back end has no conversion of 128 bits.)
+  def self.leading_bits(size : UInt128) : Tuple(UInt64, Int32)
+    shift = 0
+    lost = 0_u64
+    while size > 18446744073709551615_u128
+      lost = 1_u64 if size % 2_u128 == 1_u128
+      size = size // 2_u128
+      shift += 1
+    end
+    {size.to_u64 | lost, shift}
+  end
+
+  def self.scaled(value : Float64, shift : Int32) : Float64
+    shift.times { value = value * 2.0 }
+    value
   end
 
   def self.float_text(value : Float64, kind : NumberKind) : String
@@ -175,7 +196,19 @@ pub class MacroNumbers
     return OVERFLOW unless quotient > -1.8e38 && quotient < 3.5e38
     size = quotient.abs
     return OVERFLOW if size >= 340282366920938463463374607431768211456.0
-    literal(MathInterpreter.classify(left.kind, MathInterpreter.exact_of_parts(quotient < 0.0, size.to_u128)))
+    literal(MathInterpreter.classify(left.kind, MathInterpreter.exact_of_parts(quotient < 0.0, whole_of(size))))
+  end
+
+  # A whole double under 2**128 as an integer. Halving one of 2**64 or more is exact: its last bits are zeros.
+  def self.whole_of(size : Float64) : UInt128
+    shift = 0
+    while size >= 18446744073709551616.0
+      size = size / 2.0
+      shift += 1
+    end
+    whole = size.to_u64.to_u128
+    shift.times { whole = whole * 2_u128 }
+    whole
   end
 
   def self.integer_power(left : NumberLiteral, right : NumberLiteral) : ASTNode | String

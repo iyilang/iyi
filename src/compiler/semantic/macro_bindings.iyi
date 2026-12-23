@@ -353,6 +353,9 @@ pub class MacroBindings
       # Hosted TypeNode.instance_vars: read when the macro asks, as the type then holds them; a virtual type holds its
       # base type's.
       result.facts.as(MacroTypeFacts).instance_vars_lookup = -> : Array(MacroInstanceVarFact) { instance_var_facts(owner) }
+    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)
+      # Hosted TypeNode.instance_vars answers an empty array for a type that holds none (these are not InstanceVarContainers, or have no variables).
+      result.facts.as(MacroTypeFacts).instance_vars_lookup = -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
     end
     result
   end
@@ -405,7 +408,8 @@ pub class MacroBindings
   # `T.instance_vars` the port answers.
   def self.has_instance_vars?(type : Type) : Bool
     return false if type.is_a?(TupleInstanceType) || type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
-    return type.macro_class? if type.is_a?(NonGenericClassType)
+    # The primitives are InstanceVarContainers in hosted too (`Int32.instance_vars` is empty), though `class?` is false for them.
+    return true if type.is_a?(NonGenericClassType)
     type.is_a?(GenericClassInstanceType)
   end
 

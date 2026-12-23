@@ -1,6 +1,6 @@
 module compiler/semantic/spawn_placement
 
-import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type}
@@ -1916,6 +1916,10 @@ class SpawnWitnessWalk
       walk(node.as(NilableCast).obj)
     elsif node.is_a?(Not)
       walk(node.as(Not).exp)
+    elsif node.is_a?(PointerOf)
+      # Hosted transform(PointerOf) (cleanup_transformer.cr) walks the expression it takes the address of: a local of the
+      # block is no capture, a captured one is read there as anywhere else.
+      walk(node.as(PointerOf).exp)
     elsif node.is_a?(Path)
       note_constant(node.as(Path))
     elsif node.is_a?(Generic)

@@ -1525,6 +1525,36 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   low.builder.unreachable
 end
 
+# The hosted `check_proc_is_not_closure` (codegen.cr:2401-2447) for a proc passed to a C fun: the function pointer of a proc
+# whose context is null, and the program's `__iyi_raise_closure_to_c` (the iyi ABI; a prelude-free program has only the
+# hosted AST fallback) for one that closes over something.
+pub def proc_function_for_c(low : Lowerer, value : Value) : Value
+  name = abi_name(low, "raise_closure_to_c")
+  fn = low.module.get_function?(name)
+  if fn.nil?
+    found = false
+    low.analysed.program.global_funs.each do |record|
+      found = true if record.real_name == name
+    end
+    unless found
+      pending_visit_node("a proc passed to a C fun with no #{name} in the program (hosted check_proc_is_not_closure)")
+      return value
+    end
+    fn = low.module.add_function(name, low.module.types.func([] of IrType, low.module.types.void), CallConv::C)
+  end
+  fun_ptr = low.builder.extract_value(value, 0)
+  ctx = low.builder.extract_value(value, 1)
+  null_block = low.new_block("ctx_is_null")
+  context_block = low.new_block("ctx_is_not_null")
+  is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
+  low.builder.cond_br(is_null, null_block, context_block)
+  low.builder.position_at_end(context_block)
+  call_raise(low, fn.as(Function), [] of Value)
+  low.builder.unreachable
+  low.builder.position_at_end(null_block)
+  fun_ptr
+end
+
 # The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed) pass `raises = true`: inside an MSVC
 # handler's body the raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
 def call_raise(low : Lowerer, raise_fn : Function, args : Array(Value)) : Nil

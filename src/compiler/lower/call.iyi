@@ -72,7 +72,7 @@ import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, Gene
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
-import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
+import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
@@ -1930,11 +1930,10 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
             pt = lib_fun.arg_types[i]
           end
           check_lib_aggregate(pt, "argument")
-          if pt.is_a?(ProcInstanceType)
-            # Hosted prepare_call_args_external (call.cr:288-292): C is given the proc's function pointer, which a
-            # closure has no one of to give.
-            params << low.typer.llvm_c_type(pt) if fixed
-            values << check_proc_is_not_closure(low, v.as(Value))
+          if arg_t.is_a?(ProcInstanceType)
+            # Hosted prepare_call_args_external: a proc goes to C as its function pointer (check_proc_is_not_closure).
+            params << low.module.types.ptr(0) if fixed
+            values << proc_function_for_c(low, v.as(Value))
           else
             # Extra arguments stay variadic at the call site, outside the declared signature.
             params << low.typer.llvm_type(pt) if fixed
@@ -1999,39 +1998,6 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   else
     low.last = inst
   end
-end
-
-# The hosted `check_proc_is_not_closure` (codegen.cr:2395): `~check_proc_is_not_closure`, made once, answers a proc's
-# function pointer when it has no closure data. A proc with data cannot be handed to C: where hosted raises "passing a
-# closure to C is not allowed" the port traps.
-def check_proc_is_not_closure(low : Lowerer, proc : Value) : Value
-  name = "~check_proc_is_not_closure"
-  ptr = low.module.types.ptr(0)
-  fn_type = low.module.types.func([low.typer.proc_struct] of IrType, ptr)
-  fn = low.module.get_function?(name)
-  if fn.nil?
-    saved = low.enter_main
-    made = low.begin_main_function(name, fn_type, false)
-    describe_internal_function(low, made, nil)
-    made.call_convention = CallConv::Iyi
-    made.linkage = Linkage::Internal
-    param = made.param(0)
-    fun_ptr = low.builder.extract_value(param, 0)
-    ctx = low.builder.extract_value(param, 1)
-    null_block = low.new_block("ctx_is_null")
-    context_block = low.new_block("ctx_is_not_null")
-    is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
-    low.builder.cond_br(is_null, null_block, context_block)
-    low.builder.position_at_end(null_block)
-    low.builder.ret(fun_ptr)
-    low.builder.position_at_end(context_block)
-    low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
-    low.builder.unreachable
-    low.finish_main_function
-    low.leave_main(saved)
-    fn = made
-  end
-  low.builder.call(fn_type, fn.as(Function), [proc] of Value, "")
 end
 
 # Match the hosted llvm_intrinsic? boundary before creating a C declaration. The argument loop supplies

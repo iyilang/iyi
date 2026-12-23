@@ -3495,21 +3495,7 @@ pub class AliasType < NamedType
     "alias"
   end
 
-  # Hosted reads a path with the imports of the file that wrote it (AliasType#process_value looks the value up in the alias's
-  # own scope, which is its file's): the alias's value is read with that file's table, not the table of whichever file asks
-  # for the alias first.
   def process_value : Type
-    return process_value_here if @aliased_type
-    saved = @program.current_imports
-    if location = @value.location
-      imports = @program.file_imports[location.import_file]? || @program.file_imports[normalize_path(location.import_file)]?
-      @program.current_imports = imports unless imports.nil?
-    end
-    defer @program.current_imports = saved
-    process_value_here
-  end
-
-  def process_value_here : Type
     if @resolving_value
       refuse_port("infinite recursive definition of alias #{@name}")
     end
@@ -4782,6 +4768,42 @@ pub class SemanticProgram < NonGenericModuleType
   # The body typing reads them: a def's body is typed long after its file was declared, and the
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
+  # The imports a macro's expansion reads, for code a `run` program printed under a location pragma of its own (iyi-web's
+  # templates): hosted types the expansion in the scope of its caller, whose modules are kept on the program, merged across the
+  # files. The tables of the file that holds the macro first, then every other file's.
+  @expansion_tables : Hash(String, Tuple(Hash(String, Type), Hash(String, Array(Def)))) = Hash(String, Tuple(Hash(String, Type), Hash(String, Array(Def)))).new
+  @expansion_tables_files : Int32 = -1
+
+  def expansion_tables(origin : String) : Tuple(Hash(String, Type), Hash(String, Array(Def)))
+    if @expansion_tables_files != @file_imports.size
+      @expansion_tables = Hash(String, Tuple(Hash(String, Type), Hash(String, Array(Def)))).new
+      @expansion_tables_files = @file_imports.size
+    end
+    if made = @expansion_tables[origin]?
+      return made
+    end
+    imports = Hash(String, Type).new
+    defs = Hash(String, Array(Def)).new
+    tables = [] of String
+    tables << origin
+    tables << normalize_path(origin)
+    @file_imports.each_key { |file| tables << file }
+    tables.each do |file|
+      if table = @file_imports[file]?
+        table.each { |name, type| imports[name] = type unless imports.has_key?(name) }
+      end
+      if table = @file_import_defs[file]?
+        table.each do |name, found|
+          kept = defs[name]? || (defs[name] = [] of Def)
+          found.each { |one| kept << one unless kept.any? { |have| have.object_id == one.object_id } }
+        end
+      end
+    end
+    answer = {imports, defs}
+    @expansion_tables[origin] = answer
+    answer
+  end
+
   # The macros each file imported (hosted using_modules with UsingModule#exports?): name to the modules that export one.
   getter file_import_macros : Hash(String, Hash(String, Array(ModuleType))) = Hash(String, Hash(String, Array(ModuleType))).new
 
@@ -4791,8 +4813,35 @@ pub class SemanticProgram < NonGenericModuleType
     location = call.location
     return nil if location.nil?
     table = @file_import_macros[location.import_file]? || @file_import_macros[normalize_path(location.import_file)]?
-    return nil if table.nil?
-    units = table.as(Hash(String, Array(ModuleType)))[call.name]?
+    unless table.nil?
+      found = imported_macro_in(table.as(Hash(String, Array(ModuleType))), call)
+      return found unless found.nil?
+    end
+    # Hosted keeps the modules a file imports on the program's scope, merged across files (TopLevelVisitor visit(ImportDecl):
+    # current_type.add_using_module), so a macro one file imported is found by a call another file wrote, or a macro's
+    # expansion wrote in the file of the macro (`content_for` in the code a `run` program prints, in iyi-web's templates).
+    chosen : Macro? = nil
+    chosen_in : ModuleType? = nil
+    @file_import_macros.each_value do |each_table|
+      units = each_table[call.name]?
+      next if units.nil?
+      units.as(Array(ModuleType)).each do |unit|
+        result = unit.lookup_call_macro_in_scope?(call)
+        next unless result.is_a?(Macro)
+        next if chosen_in && chosen_in.object_id == unit.object_id
+        if chosen_in
+          raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+        end
+        chosen = result.as(Macro)
+        chosen_in = unit
+      end
+    end
+    chosen
+  end
+
+  # The macro of *call*'s name that one file's imports supply: the one module's, or two modules' ambiguity (hosted raises it).
+  def imported_macro_in(table : Hash(String, Array(ModuleType)), call : Call) : Macro?
+    units = table[call.name]?
     return nil if units.nil?
     chosen : Macro? = nil
     chosen_in : ModuleType? = nil

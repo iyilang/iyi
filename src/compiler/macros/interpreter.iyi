@@ -128,7 +128,6 @@ pub class MacroInterpreter
       @flags = host_flags_now
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
-    @iterating = Hash(UInt64, Int32).new
     @unread_ends = Set(UInt64).new
   end
 
@@ -186,40 +185,6 @@ pub class MacroInterpreter
     node.member_facts = binding.member_facts
     node.facts = binding.facts
     node
-  end
-
-  # The array and tuple literals a `for`, `map`, `any?`, `find` or `sort_by` is walking now. Hosted's `for` visits
-  # what the body appends and its `map` walks a snapshot, and the port does the opposite, so `<<` and `push` on a
-  # literal under a walk are refused by name (refuse_push).
-  def begin_walk(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
-      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1
-    end
-    nil
-  end
-
-  def end_walk(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
-      left = (@iterating[node.object_id]? || 1) - 1
-      if left <= 0
-        @iterating.delete(node.object_id)
-      else
-        @iterating[node.object_id] = left
-      end
-    end
-    nil
-  end
-
-  # Whether `<<` or `push` on *receiver* is one the port cannot match to hosted; the refusal is recorded at *call*.
-  def refuse_push(receiver : ASTNode, call : Call) : Bool
-    return false unless call.name == "<<" || call.name == "push"
-    return false unless receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral)
-    class_name = MacroMethods.node_class_name(receiver)
-    if @iterating.has_key?(receiver.object_id)
-      fail_at(call, "macro method '#{class_name}##{call.name}' on a collection a loop or block is walking is not ported: hosted's `for` visits what is appended and its `map` does not")
-      return true
-    end
-    false
   end
 
   # Hosted interpret_check_args on a method of no arguments (methods.cr:3731-3790): the arguments are evaluated first
@@ -1303,15 +1268,11 @@ pub class MacroInterpreter
         end
       end
       if (cl.name == "sort_by" || cl.name == "sort") && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
-        begin_walk(receiver)
-        sorted = sort_by_call(receiver, cl)
-        end_walk(receiver)
-        return sorted
+        return sort_by_call(receiver, cl)
       end
       if cl.name == "to_a" && receiver.is_a?(RangeLiteral)
         return range_to_a_call(receiver, cl)
       end
-      return Nop.new if refuse_push(receiver, cl)
       eval_args = cl.args.map { |a| evaluate(a) }
       eval_named : Hash(String, ASTNode)? = nil
       if named = cl.named_args

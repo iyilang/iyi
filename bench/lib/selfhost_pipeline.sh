@@ -2641,6 +2641,76 @@ else
   host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi
 
+# A range's `to_a` is the array its `map` walks (T19PrvMacro; hosted macros/methods.cr:1667-1670): pipeline_macro_range_to_a, the
+# loop of defs iyi-web's router writes per method and mask. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_range_to_a; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a range's to_a is the elements reversed" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    ArrayLiteral.new(found)' \
+    '    ArrayLiteral.new(found.reversed)' -- \
+    closure_run_mutation_check pipeline_macro_range_to_a || status=1
+else
+  host_limited "selfhost_pipeline: the range to_a run checks need a host that runs the programs they build"
+fi
+
+# `&`, `|` and `^` of two integer literals (T19Apps; hosted macros/methods.cr:773-778): iyi-web's router keeps a route's arguments by
+# a bit mask. The port refused each by name. A primitive's `instance_vars` is empty (pipeline_macro_primitive_ivars): the typed routes
+# of iyi-web (`path: Int32`) list it.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_int_bitops pipeline_macro_primitive_ivars; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/macros/methods.iyi" \
+    '        combined = method == "&" ? (left & right) : (method == "|" ? (left | right) : (left ^ right))' \
+    '        combined = method == "&" ? (left | right) : (method == "|" ? (left | right) : (left ^ right))' -- \
+    closure_run_mutation_check pipeline_macro_int_bitops || status=1
+  prove_mutation "a primitive has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return true if type.is_a?(NonGenericClassType)' \
+    '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
+    closure_run_mutation_check pipeline_macro_primitive_ivars || status=1
+  prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
+    '    elsif false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
+    closure_run_mutation_check pipeline_macro_primitive_ivars || status=1
+else
+  host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
+fi
+
+# An array's and a tuple's `sort` orders the elements by hosted's interpret_compare (T19PrvMacro; macros/methods.cr:3610-3611), and a
+# negated number is its negation (NumberLiteral#-): pipeline_macro_array_sort. The port refused `sort` by name and read `-e` as `e`.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_array_sort; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a sort compares nothing" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    return order.as(Int32) unless order.nil?' \
+    '    return 0 unless order.nil?' -- \
+    closure_run_mutation_check pipeline_macro_array_sort || status=1
+  prove_mutation "a negated number keeps its sign" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return NumberLiteral.new((0_i64 - value).to_s, num.kind)' \
+    '        return NumberLiteral.new(value.to_s, num.kind)' -- \
+    closure_run_mutation_check pipeline_macro_array_sort || status=1
+else
+  host_limited "selfhost_pipeline: the array sort run checks need a host that runs the programs they build"
+fi
+
 # What a macro reads of an interpolation (T19PrvMacro; hosted macros/methods.cr): an annotation's argument, a variable's or an
 # argument's default value that holds one is printed as written, not folded (pipeline_macro_interp_ann, _interp_args,
 # _interp_default, _interp_arg). The port refused each by name.
@@ -2828,67 +2898,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_offsetof || status=1
 else
   host_limited "selfhost_pipeline: the offsetof run checks need a host that runs the programs they build"
-fi
-
-# A range's `to_a` is the array its `map` walks (T19PrvMacro; hosted macros/methods.cr:1667-1670): pipeline_macro_range_to_a, the
-# loop of defs iyi-web's router writes per method and mask. The port refused it by name.
-if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for reads_fixture in pipeline_macro_range_to_a; do
-    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
-      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
-    else
-      echo "  FAIL: $reads_fixture does not run as hosted's"
-      status=1
-    fi
-  done
-  prove_mutation "a range's to_a is the elements reversed" "$REPO/src/compiler/macros/interpreter.iyi" \
-    '    ArrayLiteral.new(found)' \
-    '    ArrayLiteral.new(found.reversed)' -- \
-    closure_run_mutation_check pipeline_macro_range_to_a || status=1
-else
-  host_limited "selfhost_pipeline: the range to_a run checks need a host that runs the programs they build"
-fi
-
-# `&`, `|` and `^` of two integer literals (T19Apps; hosted macros/methods.cr:773-778): iyi-web's router keeps a route's arguments by
-# a bit mask. The port refused each by name.
-if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for reads_fixture in pipeline_macro_int_bitops; do
-    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
-      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
-    else
-      echo "  FAIL: $reads_fixture does not run as hosted's"
-      status=1
-    fi
-  done
-  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/macros/methods.iyi" \
-    '        combined = method == "&" ? (left & right) : (method == "|" ? (left | right) : (left ^ right))' \
-    '        combined = method == "&" ? (left | right) : (method == "|" ? (left | right) : (left ^ right))' -- \
-    closure_run_mutation_check pipeline_macro_int_bitops || status=1
-else
-  host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
-fi
-
-# An array's and a tuple's `sort` orders the elements by hosted's interpret_compare (T19PrvMacro; macros/methods.cr:3610-3611), and a
-# negated number is its negation (NumberLiteral#-): pipeline_macro_array_sort. The port refused `sort` by name and read `-e` as `e`.
-if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for reads_fixture in pipeline_macro_array_sort; do
-    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
-      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
-    else
-      echo "  FAIL: $reads_fixture does not run as hosted's"
-      status=1
-    fi
-  done
-  prove_mutation "a sort compares nothing" "$REPO/src/compiler/macros/interpreter.iyi" \
-    '    return order.as(Int32) unless order.nil?' \
-    '    return 0 unless order.nil?' -- \
-    closure_run_mutation_check pipeline_macro_array_sort || status=1
-  prove_mutation "a negated number keeps its sign" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return NumberLiteral.new((0_i64 - value).to_s, num.kind)' \
-    '        return NumberLiteral.new(value.to_s, num.kind)' -- \
-    closure_run_mutation_check pipeline_macro_array_sort || status=1
-else
-  host_limited "selfhost_pipeline: the array sort run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).

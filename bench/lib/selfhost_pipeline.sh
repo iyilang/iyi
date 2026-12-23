@@ -1542,7 +1542,7 @@ prove_mutation "an annotation its module does not export is reached by a qualifi
   '        kind.visibility = Visibility::Private' '        nil' -- \
   after_typing_mutation_check pipeline_macro_annotation_hidden 'does not export' || status=1
 prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return if unexported.empty?' '    return' -- \
+  '    return if declared_unexported.empty? && absent.empty?' '    return' -- \
   after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`, `Util`.' || status=1
 prove_mutation "\`!\` and \`.or\` on a value with no error member are typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      verb = construct == "!" ? "propagate" : "recover"' '      return nil' -- \
@@ -4266,7 +4266,7 @@ prove_mutation "a declared self of a bare-called class method is typed as the in
   '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
   bare_class_method_refusals || status=1
 prove_mutation "an allocate on a bare generic scope allocates an instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '"class"} #{instance.to_s} without specifying its type vars") if instance.is_a?(GenericClassType)' '"class"} #{instance.to_s} without specifying its type vars") if false' -- \
+  $'          if instance.is_a?(GenericClassType)\n            # Hosted call.cr bubbling_exception' $'          if false\n            # Hosted call.cr bubbling_exception' -- \
   bare_class_method_refusals || status=1
 # Proc literals inside proc literals (hosted codegen_fun's closure_parent_context, fun.cr:508-517; malloc_closure's
 # parent slot, codegen.cr:2715-2730) and a closure over a primitive self (malloc_closure stores the value, setup_closure_vars
@@ -4653,7 +4653,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
     $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
-    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
+    builds_mutation_check pipeline_double_splat_restricted '`Box.new` can'"'"'t infer `T` from its arguments: write it, `Box(Int32).new`' || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
@@ -4852,13 +4852,13 @@ prove_mutation "a call that leaves one parameter out is not told which" \
   refuses_with_mutation_check pipeline_named_missing "missing argument: b" || status=1
 prove_mutation "a named argument for a parameter the positional ones fill is not told so" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
-  $'            already << entry.name if found < given' \
-  $'            nil' -- \
+  $'        already << entry.name if found < given' \
+  $'        nil' -- \
   refuses_with_mutation_check pipeline_named_already "argument for parameter 'a' already specified" || status=1
 prove_mutation "a named argument no parameter takes is not told so" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
-  $'          elsif d.double_splat.nil?\n            extra << entry.name' \
-  $'          elsif false\n            extra << entry.name' -- \
+  $'      elsif d.double_splat.nil?\n        extra << entry.name' \
+  $'      elsif false\n        extra << entry.name' -- \
   refuses_with_mutation_check pipeline_named_extra "no parameter named 'c'" || status=1
 prove_mutation "a parameter after a splat is missing from a call that gives the splat's arguments" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
@@ -6579,8 +6579,8 @@ prove_mutation "a pointer type's nesting is not checked where it is made" "$REPO
   $'    inst = PointerInstanceType.new(program, element_type)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_pointer_refused "generic type too nested" || status=1
 prove_mutation "a static array type's nesting is not checked where it is made" "$REPO/src/compiler/types/types.iyi" \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size)\n    refuse_too_nested(inst)' \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size)' -- \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)\n    refuse_too_nested(inst)' \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_static_array_refused "generic type too nested" || status=1
 # Hosted's two other bounds on an expansion that never ends (Call#raise_if_block_too_nested, check_recursive_splat_call).
 prove_mutation "the nesting of a def's bodies typed for a block is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7024,7 +7024,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '                size_literal = NumberLiteral.new(bound.as(NumberValueType).value.to_s).at(node)' '                size_literal = NumberLiteral.new((bound.as(NumberValueType).value + 1_i64).to_s).at(node)' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray written in the body with a free size has another size" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-    '      counted = free_size.as(Int64)' '      counted = free_size.as(Int64) + 1_i64' \
+    '      counted = StaticSize.new(free_size.as(Int64), NumberLiteral.new(free_size.as(Int64).to_s))' '      counted = StaticSize.new(free_size.as(Int64) + 1_i64, NumberLiteral.new((free_size.as(Int64) + 1_i64).to_s))' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray return type with a free size has another size" "$REPO/src/compiler/semantic/restrictions.iyi" \
     'size = number.as(NumberValueType).value if number.is_a?(NumberValueType)' 'size = number.as(NumberValueType).value + 1_i64 if number.is_a?(NumberValueType)' \
@@ -9003,7 +9003,7 @@ if pipeline_loader_if_check; then
   echo "    unmutated: pass"
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     prove_mutation "post-splice runtime code is dropped" "$COMPILER_SRC" \
-      'Loader.run_order(resolved, runtime_by_unit, top_level)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode)' -- pipeline_loader_if_check || status=1
+      'Loader.run_order(resolved, runtime_by_unit, top_level, placed)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode, placed)' -- pipeline_loader_if_check || status=1
   else
     host_limited "selfhost_pipeline: post-splice runtime mutation requires macOS arm64"
   fi

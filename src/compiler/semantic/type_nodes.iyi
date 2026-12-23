@@ -24,7 +24,7 @@ import compiler/semantic/top_level::{bare_generic_trait?, AliasType, GenericClas
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
-import compiler/types/lookup::{LookupError, TypeLookup}
+import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 
 # The program's type system. The type system owns the generic instance cache,
 # so a `Pointer(Int32)` written in a body is the object the rest of the program
@@ -208,7 +208,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       refuse_untyped_type_arg(visitor, lookup, node, elem_node)
       return nil
     end
-    counted : Int64 | LookupError = 0_i64
+    counted : StaticSize | LookupError = StaticSize.new(0_i64, NumberLiteral.new("0"))
     size_node = node.type_vars[1]
     free_size : Int64? = nil
     if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
@@ -218,7 +218,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       counted = lookup.static_array_size(visitor.current_type, size_node)
     else
       # A free variable the match bound to a number (hosted binds the NumberLiteral): N must not be negative.
-      counted = free_size.as(Int64)
+      counted = StaticSize.new(free_size.as(Int64), NumberLiteral.new(free_size.as(Int64).to_s))
     end
     if counted.is_a?(LookupError)
       visitor.refuse(node, counted.as(LookupError).message)
@@ -229,7 +229,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       visitor.refuse(node, "can't use #{lookup.shown(elem_type)} as generic type argument yet, use a more specific type")
       return nil
     end
-    return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(Int64))
+    return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(StaticSize).value, counted.as(StaticSize).literal)
   end
 
   args = [] of Type

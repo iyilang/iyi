@@ -2138,7 +2138,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Both written sizes of a StaticArray, a literal and a constant, meet in static_array_size; without its check a
 # negative size is instantiated and the program writes outside its storage.
 prove_mutation "a StaticArray of a negative size is accepted" "$REPO/src/compiler/types/lookup.iyi" \
-  "    if size < 0 # static-array-negative-size" \
+  "    if size.value < 0 # static-array-negative-size" \
   "    if false # static-array-negative-size" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

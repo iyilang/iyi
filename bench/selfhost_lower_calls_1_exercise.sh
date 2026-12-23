@@ -392,8 +392,8 @@ rm -f "$WORK/$name.native"
 if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
   echo "  $name: expected refusal without an executable"
   status=1
-elif grep -Fq "can't create instance of generic class Hold(T) without specifying its type vars" "$WORK/$name.native.log"; then
-  echo "  $name: uninstantiated generic refused in typing without an executable"
+elif grep -Fq '`Hold.new` can'"'"'t infer `T` from its arguments: write it, `Hold(Int32).new`' "$WORK/$name.native.log"; then
+  echo "  $name: uninstantiated generic refused in typing without an executable, with hosted's sentence"
 else
   echo "  $name: unexpected refusal"
   status=1

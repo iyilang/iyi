@@ -952,7 +952,7 @@ if virtual_ivar_check; then
     '  if node.is_a?(ReadInstanceVar)' '  if false' -- virtual_ivar_check '^lower: visit\(ReadInstanceVar\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   prove_mutation "virtual receiver fields cannot be typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)' \
-    '    owner = TypeIndirection.remove_indirection(owner)' -- virtual_ivar_check "^undefined instance variable '@value' for Holder\\+$" src/compiler/semantic/main_visitor.iyi || status=1
+    '    owner = TypeIndirection.remove_indirection(owner)' -- virtual_ivar_check "^can't infer the type of instance variable '@value' of Holder\\+$" src/compiler/semantic/main_visitor.iyi || status=1
 else
   echo "FAIL: virtual receiver field does not match the hosted module"
   status=1
@@ -1557,7 +1557,7 @@ definition_probe_check() {
 echo "== Definition-site typing rejects uncalled invalid definitions"
 if definition_probe_refusals "$WORK/compile_native$EXE"; then
   prove_mutation "definition-site probes are not prepended" "$REPO/src/compiler/semantic/definition_typing.iyi" \
-    '    root.expressions = @probes + root.expressions' \
+    '    root.expressions = kept + root.expressions' \
     '    root.expressions = root.expressions' -- definition_probe_check || status=1
   prove_mutation "a probe's call expands the macro it names" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @in_definition_probe && @current_def.nil?' \

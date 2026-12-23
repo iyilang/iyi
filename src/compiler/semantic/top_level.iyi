@@ -1356,7 +1356,18 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
+  # Whether *mod*, or a module it includes, is this module: including it would make a cycle (hosted ModuleType#include).
+  def include_cycle?(mod : Type) : Bool
+    return true if mod.object_id == object_id
+    return false unless mod.is_a?(ModuleType)
+    mod.as(ModuleType).parents.each do |parent|
+      return true if include_cycle?(parent)
+    end
+    false
+  end
+
   def include(mod : Type) : Nil
+    raise("cyclic include detected") if include_cycle?(mod)
     # Hosted ModuleType#include (types.cr 1240): a module already included keeps its place.
     # A generic is held alone until its instance is made, and each include of it is an instance of its own.
     unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)
@@ -2664,6 +2675,12 @@ pub class RestrictionResolver
 end
 
 pub abstract class ClassType < ModuleType
+  # Hosted ModuleType#module? is false for a class and a struct: `include`, `extend`, a module reopened and an import's
+  # names all ask it ("Service is not a module, it's a class").
+  def module? : Bool
+    false
+  end
+
   property superclass : Type?
   property superclass_display : String?
   # A superclass written as a generic instance, `< GBase(Int32)`, and the scope it was written in:
@@ -3299,6 +3316,11 @@ pub class Const < NamedType
 end
 
 pub class EnumType < ModuleType
+  # An enum is no module: `include` and `extend` refuse it and a `module` of its name is refused (hosted EnumType#module?).
+  def module? : Bool
+    false
+  end
+
   property base_type : Type
   getter members : Hash(String, Const)
   # `@[Flags]` (hosted types.cr:3251 `flags?`).
@@ -6806,8 +6828,10 @@ pub class FinishedExpansion
   getter scope : ModuleType
   getter imports : Hash(String, Type)
   getter node : ASTNode
+  # The file the macro is written in.
+  getter file : String
 
-  def initialize(@scope : ModuleType, @imports : Hash(String, Type), @node : ASTNode)
+  def initialize(@scope : ModuleType, @imports : Hash(String, Type), @node : ASTNode, @file : String)
   end
 end
 
@@ -7513,13 +7537,11 @@ pub class TopLevelVisitor < Visitor
 
   # A `require` a `macro finished` hook writes (hosted process_finished_hooks expands the hook once every file is declared, and
   # a require there loads a file the program has not loaded and nothing for one it has). The loader read the hook's text
-  # (ModuleInfo#finished): a require of files all loaded already is nothing here; one that would load a file for the first time
-  # is not ported, the file's declarations and code would belong where the hook runs.
+  # (ModuleInfo#finished): a require of files all loaded already is nothing here, and one that loads a file for the first time
+  # is declared with the program's units (the loader read the file, ModuleInfo#hooked) and runs its code where the hook is
+  # (Compiler.typed_declare).
   def visit_finished_require(name : String, hook : String) : Bool
     row = @program.unit_finished[normalize_path(hook)]?
-    if row && (first = row["!#{name}"]?)
-      refuse_port("can't load #{first.first} where hosted loads it: the `macro finished` hook in #{hook} requires \"#{name}\", a file nothing else requires or imports, and hosted reads it where the hook runs, after the program's code")
-    end
     if row.nil? || !row.has_key?(name)
       refuse_port("require \"#{name}\" in the `macro finished` hook in #{hook} was not resolved by the loader: the loader reads a hook's text before the program is declared, and this hook reads what only the declarations know")
     end
@@ -7547,7 +7569,7 @@ pub class TopLevelVisitor < Visitor
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
       end
-      check_import_exports(unit.as(ModuleType), names)
+      check_import_exports(unit.as(ModuleType), names, written)
       names.each do |name|
         found = unit.as(ModuleType).types[name]?
         if found
@@ -7645,9 +7667,10 @@ pub class TopLevelVisitor < Visitor
   # Hosted visit(UsingDecl) (top_level_visitor.cr 447-465, R-2b): a selective import of names the module
   # declares and does not mark `pub` is refused where the import is written, every such name in one
   # sentence. A name the module does not declare at all keeps its own refusal below.
-  def check_import_exports(unit : ModuleType, names : Array(String)) : Nil
+  def check_import_exports(unit : ModuleType, names : Array(String), written : String) : Nil
     return unless unit.iyi_unit
-    unexported = [] of String
+    declared_unexported = [] of String
+    absent = [] of String
     names.each do |name|
       declared = false
       exported = false
@@ -7663,11 +7686,45 @@ pub class TopLevelVisitor < Visitor
         declared = true
         list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
       end
-      return unless declared
-      unexported << name unless exported
+      next if exported
+      if declared
+        declared_unexported << name
+      else
+        absent << name
+      end
     end
-    return if unexported.empty?
-    raise("#{unit.to_s} does not export #{unexported.map { |name| "`#{name}`" }.join(", ")}. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)")
+    return if declared_unexported.empty? && absent.empty?
+    if absent.empty?
+      raise("#{unit.to_s} does not export #{declared_unexported.map { |name| "`#{name}`" }.join(", ")}. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)")
+    end
+    # Hosted top_level_visitor.cr 476-490: a name the module's file declares at the root (`class ::Set(T)` in `std/set`) is
+    # said to be there, and any other name that is not declared is told so, with the nearest exported name.
+    rooted = absent.select { |name| root_declared_by?(name, unit) }
+    unless rooted.empty?
+      one = rooted.size == 1
+      listed = rooted.map { |name| "`#{name}`" }.join(", ")
+      raise("#{listed} #{one ? "is" : "are"} declared at the root by `#{written}`, not as #{one ? "a name" : "names"} of it: `import #{written}` is enough to write #{listed}, and `import #{written}::{#{rooted.join(", ")}}` asks the module for #{one ? "a name it does not have" : "names it does not have"} (SPEC.md R-2b)")
+    end
+    hint = ""
+    if similar = Levenshtein.find(absent.first, unit.exported_names.to_a)
+      hint = "\nDid you mean `#{similar}`?"
+    end
+    raise("#{unit.to_s} has no #{absent.map { |name| "`#{name}`" }.join(", ")}: nothing by that name is declared in `#{written}`, `pub` or not.#{hint}")
+  end
+
+  # Hosted iyi_root_declared_by? (top_level_visitor.cr 600-609): the type *name* the program holds at its root has a declaration
+  # in a file that declares *unit*.
+  def root_declared_by?(name : String, unit : ModuleType) : Bool
+    type = @program.types[name]?
+    return false if type.nil?
+    locations = type.as(Type).locations
+    return false if locations.nil?
+    unit_locations = unit.locations
+    return false if unit_locations.nil?
+    files = Set(String).new
+    unit_locations.each { |location| files.add(location.filename) }
+    return false if files.empty?
+    locations.any? { |location| files.includes?(location.filename) }
   end
 
   # The modules whose exported macro of each name this file imported (hosted
@@ -12051,7 +12108,7 @@ pub def declare_finished_hooks(prog : SemanticProgram) : Nil
     unless found.scope.is_a?(SemanticProgram)
       prog.type_bodies << TypeBody.new(found.scope, expansion, imports)
     end
-    prog.finished_expansions << FinishedExpansion.new(found.scope, imports, expansion)
+    prog.finished_expansions << FinishedExpansion.new(found.scope, imports, expansion, file)
     prog.current_imports = saved
   end
   nil

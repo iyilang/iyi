@@ -19,7 +19,7 @@ compile_order_a
 compile_order_b
 compile_pointers
 compile_reopen_class
-compile_require_body_refused
+compile_require_body
 compile_require_cycle
 compile_require_dirname
 compile_require_glob

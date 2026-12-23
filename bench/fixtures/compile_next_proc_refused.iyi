@@ -1,0 +1,10 @@
+# `next` in a proc literal is no jump target for hosted: "invalid next" (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+f = -> do
+  next 1 if true
+  2
+end
+LibC.putchar(f.call)

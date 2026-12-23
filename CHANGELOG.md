@@ -2721,6 +2721,9 @@
   two argument lists was refused when a closure read a variable assigned
   again, and so was a `defer` that narrows one
   (`conn = nil; conn = open; defer conn.close if conn`).
+- **The self-hosted compiler divides where hosted divides.** `k.v/2`,
+  `list[0]/3`, `(a + b)/2` and `nil/x` read the `/` as the start of a
+  regex literal.
 - **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
   hosted compiler does.** A word ended at every nested bracket, escape and
   interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and

@@ -4315,9 +4315,10 @@ prove_mutation "an unbound declared return of a class method of the bare generic
   '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
   bare_variable_refusals || status=1
 # Programs hosted builds that the port refused, each run against hosted's:
-# - the words of a `%w`, a `%W` and a `%i` literal.
+# - the words of a `%w`, a `%W` and a `%i` literal,
+# - a `/` that divides where the port read a regex literal.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for stem in pipeline_percent_words; do
+  for stem in pipeline_percent_words pipeline_regex_slash; do
     if closure_run_check "$WORK/tool$EXE" "$stem"; then
       echo "  $stem runs as hosted's"
     else
@@ -4325,6 +4326,19 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  prove_mutation "a slash after a call's name opens a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
+    '        # `k.v/2` divides; after a space a `/` may open a regex argument.
+        @wants_regex = false
+' '' -- closure_run_refusal_check pipeline_regex_slash || status=1
+  prove_mutation "a slash after an index opens a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
+    '        end_location = token_end_location
+        @wants_regex = false
+        next_token
+
+        args = call_args' '        end_location = token_end_location
+        next_token
+
+        args = call_args' -- closure_run_refusal_check pipeline_regex_slash || status=1
   prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
     '        pieces << StringLiteral.new(@token.value)
       when' '        elements << StringLiteral.new(@token.value)

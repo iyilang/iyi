@@ -1,0 +1,55 @@
+module std/property_test
+
+import std/property::{counterexample, for_all, Gen}
+
+test "a failing array shrinks to the one value that breaks it" do
+  found = counterexample("over a hundred", Gen.array(Gen.int32)) do |xs|
+    xs.each { |x| assert(x <= 100) }
+  end
+  assert_eq([101], found)
+end
+
+test "a negative bound shrinks toward zero from below" do
+  assert_eq(-1001, counterexample("under minus a thousand", Gen.int32) { |n| assert(n >= -1000) })
+end
+
+test "a string shrinks to the character that breaks it" do
+  assert_eq("z", counterexample("no z", Gen.string) { |s| assert(!s.includes?("z")) })
+end
+
+test "a pair shrinks each side until their sum is just past the bound" do
+  found = counterexample("sum", Gen.pair(Gen.int32, Gen.int32)) do |(a, b)|
+    assert(a.to_i64 + b.to_i64 < 10_i64)
+  end
+  if pair = found
+    assert_eq(10_i64, pair[0].to_i64 + pair[1].to_i64)
+  else
+    assert(false, "no counterexample found")
+  end
+end
+
+test "a passing property answers nil" do
+  assert_nil(counterexample("reverse", Gen.array(Gen.char)) { |xs| assert_eq(xs, xs.reversed.reversed) })
+end
+
+test "map and filter shape the values" do
+  even = Gen.int32.map { |n| n // 2 &* 2 }.filter { |n| n != 0 }
+  assert_nil(counterexample("even", even) { |n| assert(n % 2 == 0 && n != 0) })
+end
+
+test "one_of prefers earlier values" do
+  assert_eq("b", counterexample("one of", Gen.one_of(["a", "b", "c"])) { |s| assert(s == "a") })
+end
+
+test "the same name draws the same values" do
+  seen = [] of Int32
+  again = [] of Int32
+  counterexample("repeat", Gen.int32) { |n| seen << n }
+  counterexample("repeat", Gen.int32) { |n| again << n }
+  assert_eq(seen, again)
+  assert_eq(100, seen.size)
+end
+
+for_all "reversing twice changes nothing", Gen.array(Gen.int64), cases: 20 do |xs|
+  assert_eq(xs, xs.reversed.reversed)
+end

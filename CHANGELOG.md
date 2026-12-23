@@ -15,6 +15,14 @@
 
 ### Added
 
+- **Property tests: `std/property`.** `for_all "name", Gen.array(Gen.int32) do
+  |xs| ... end` is a named test case run on generated values; a failing one is
+  shrunk to the smallest value that still fails and printed with the
+  `iyi test --seed N FILE` that reproduces it. Values come from a seed derived
+  from the property's name, so a run repeats and its pass can be reused by
+  `--cached`. `counterexample` answers that value instead of failing. `iyi
+  test --seed N|random` picks another seed, in both compilers.
+
 - **The self-hosted compiler's own collector takes its growth from `IYI_GC_GROWTH`.**
   Growth is what the compiler may allocate before its next collection, in
   hundredths of what survived the last one: 200 when the variable is unset,
@@ -32695,7 +32703,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,416-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

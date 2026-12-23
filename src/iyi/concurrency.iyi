@@ -502,6 +502,10 @@ class IyiFiber
   # Set when a handle read delivered the panic as a `Panicked` value:
   # the join stops owing a re-raise for a bug somebody observed.
   property panic_delivered : Bool
+  # A panic in this task is delivered and not printed: a property test runs
+  # its body many times and prints only the case it keeps (std/property).
+  # A task spawned by this one inherits it.
+  property quiet_panics : Bool
 
   # The group that spawned this fiber, so a panic can tell it directly:
   # the trampoline's own notification lives after `block.call`, and a
@@ -768,6 +772,7 @@ class IyiFiber
     @panicked = false
     @panic_message = ""
     @panic_delivered = false
+    @quiet_panics = false
     @group = nil
     @home = nil
     @parallel = false
@@ -7888,6 +7893,7 @@ class IyiGroup
     IyiScheduler.register(fiber)
     IyiSchedLock.lock
     fiber.cancelled = spawner.cancelled || @cancelled
+    fiber.quiet_panics = spawner.quiet_panics
     fiber.next_child = @first_child
     fiber.prev_child = nil
     first = @first_child

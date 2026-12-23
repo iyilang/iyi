@@ -1,0 +1,425 @@
+# Property testing: state what must hold for every input, and get a small
+# counterexample when it does not.
+#
+# ```iyi
+# import std/property::{for_all, Gen}
+#
+# for_all "reversing twice changes nothing", Gen.array(Gen.int32) do |xs|
+#   assert_eq(xs.reversed.reversed, xs)
+# end
+# ```
+#
+# A property is a named test case (`iyi test --run` selects it) that runs its
+# block on generated values, 100 unless told otherwise. When a value makes the
+# block panic, the value is shrunk - elements dropped, numbers moved toward
+# zero - and the smallest one that still fails is printed with the command
+# that reproduces it, then run once more so its panic is printed.
+#
+# Values come from a seed derived from the property's name, so a run is the
+# same every time; `iyi test --seed N` (or `IYI_TEST_SEED`) picks another,
+# and `--seed random` a fresh one.
+
+module std/property
+
+import std/random::{Random}
+import std/text
+
+# The numbers one case is built from. A generator asks for them in order; the
+# shrinker edits the list and asks the generator to build the case again.
+pub class Draws
+  # The numbers asked for so far.
+  getter taken : Array(UInt64)
+
+  # Draws from *random*, or else reads *given* and answers 0 past its end.
+  def initialize(@random : Random?, @given : Array(UInt64))
+    @taken = [] of UInt64
+  end
+
+  # A number in `0..limit`. Smaller means simpler to every generator.
+  def draw(limit : UInt64) : UInt64
+    random = @random
+    record(random ? uniform(random, limit) : replayed(limit))
+  end
+
+  # A number in `0..limit` that is mostly within `0..common`, sometimes
+  # anywhere and sometimes at the top, for a generator that wants edges found.
+  # Only the number is recorded, so a replay and the shrinker read it as
+  # `draw`'s.
+  def biased(limit : UInt64, common : UInt64 = 100_u64) : UInt64
+    random = @random
+    return record(replayed(limit)) unless random
+    kind = random.rand(10_u64)
+    if kind < 7_u64
+      record(uniform(random, limit < common ? limit : common))
+    elsif kind < 9_u64
+      record(uniform(random, limit))
+    else
+      record(limit &- uniform(random, limit < 2_u64 ? limit : 2_u64))
+    end
+  end
+
+  private def uniform(random : Random, limit : UInt64) : UInt64
+    limit == 18446744073709551615_u64 ? random.rand(limit) : random.rand(limit &+ 1_u64)
+  end
+
+  private def replayed(limit : UInt64) : UInt64
+    return 0_u64 unless @taken.size < @given.size
+    value = @given[@taken.size]
+    value > limit ? limit : value
+  end
+
+  private def record(value : UInt64) : UInt64
+    @taken << value
+    value
+  end
+end
+
+# A way to make a value of `T` from draws.
+#
+# ```iyi
+# import std/property::{for_all, Gen}
+#
+# even = Gen.int32.map { |n| n // 2 * 2 }
+# for_all "doubling keeps a number even", even do |n|
+#   assert((n &* 2) % 2 == 0)
+# end
+# ```
+pub struct Gen(T)
+  # A generator that builds each value from draws.
+  def initialize(@build : Draws -> T)
+  end
+
+  # The value the draws name.
+  def build(draws : Draws) : T
+    @build.call(draws)
+  end
+
+  # Each value, through the block.
+  def map(&into : T -> U) : Gen(U) forall U
+    inner = self
+    Gen(U).new(->(draws : Draws) { into.call(inner.build(draws)) })
+  end
+
+  # Only the values the block accepts. After 100 refused in a row the case is
+  # dropped, so a filter should accept most of what it is given.
+  def filter(&keep : T -> Bool) : Gen(T)
+    inner = self
+    Gen(T).new(->(draws : Draws) {
+      value = inner.build(draws)
+      tries = 1
+      until keep.call(value)
+        raise "a filtered generator refused 100 values in a row" if tries == 100
+        value = inner.build(draws)
+        tries += 1
+      end
+      value
+    })
+  end
+
+  # `true` or `false`.
+  def self.bool : Gen(Bool)
+    Gen(Bool).new(->(draws : Draws) { draws.draw(1_u64) == 1_u64 })
+  end
+
+  # Any `Int32`: mostly within -100 and 100, sometimes anywhere, sometimes at
+  # the ends of the range.
+  def self.int32 : Gen(Int32)
+    Gen(Int32).new(->(draws : Draws) {
+      negative, magnitude = Gen(Int32).integer(draws, 2147483647_u64)
+      negative ? (0 - magnitude.unsafe_to_i32) - 1 : magnitude.unsafe_to_i32
+    })
+  end
+
+  # Any `Int64`, spread as `int32` is.
+  def self.int64 : Gen(Int64)
+    Gen(Int64).new(->(draws : Draws) {
+      negative, magnitude = Gen(Int64).integer(draws, 9223372036854775807_u64)
+      negative ? (0_i64 - magnitude.unsafe_to_i64) - 1_i64 : magnitude.unsafe_to_i64
+    })
+  end
+
+  # A sign and a magnitude: the sign first, so shrinking makes it positive,
+  # and the magnitude apart, so shrinking moves it toward zero.
+  protected def self.integer(draws : Draws, ends : UInt64) : Tuple(Bool, UInt64)
+    negative = draws.draw(1_u64) == 1_u64
+    {negative, draws.biased(ends)}
+  end
+
+  # A finite `Float64`: a whole part, sometimes a fraction of a thousandth,
+  # sometimes scaled up by a power of ten.
+  def self.float64 : Gen(Float64)
+    Gen(Float64).new(->(draws : Draws) {
+      sign = draws.draw(1_u64) == 1_u64 ? -1.0 : 1.0
+      value = draws.biased(1_000_000_000_u64).to_f64 + draws.biased(999_u64).to_f64 / 1000.0
+      scale = draws.biased(300_u64)
+      steps = scale > 100_u64 ? scale - 100_u64 : 0_u64
+      steps.times { value = value * 10.0 }
+      sign * value
+    })
+  end
+
+  # A `Char`: mostly lowercase letters, sometimes other printable or control
+  # ASCII characters.
+  def self.char : Gen(Char)
+    Gen(Char).new(->(draws : Draws) {
+      # 0..25 lowercase, then the other printable characters (32..96 and
+      # 123..126), then the controls (0..31 and 127).
+      index = draws.biased(127_u64, 25_u64).unsafe_to_i32
+      code = if index < 26
+               'a'.ord + index
+             elsif index < 91
+               index + 6
+             elsif index < 95
+               index + 32
+             elsif index < 127
+               index - 95
+             else
+               127
+             end
+      code.chr
+    })
+  end
+
+  # A `String` of up to *max* characters.
+  def self.string(max : Int32 = 20) : Gen(String)
+    chars = Gen(String).array(Gen(Char).char, max)
+    chars.map { |cs| cs.map { |c| c.to_s }.join }
+  end
+
+  # An `Array` of up to *max* values from *of*.
+  def self.array(of : Gen(U), max : Int32 = 20) : Gen(Array(U)) forall U
+    # Made here: the self-hosted compiler does not see `U` inside a proc literal.
+    blank = [] of U
+    Gen(Array(U)).new(->(draws : Draws) {
+      values = blank.dup
+      # A draw before each element says whether there is one more, so dropping
+      # that pair of draws drops the element.
+      while values.size < max && draws.draw(7_u64) > 0_u64
+        values << of.build(draws)
+      end
+      values
+    })
+  end
+
+  # One of *values*; earlier ones are simpler.
+  def self.one_of(values : Array(U)) : Gen(U) forall U
+    raise "one_of needs at least one value" if values.empty?
+    Gen(U).new(->(draws : Draws) { values[draws.draw((values.size - 1).to_u64).unsafe_to_i32] })
+  end
+
+  # Two values, side by side.
+  def self.pair(first : Gen(A), second : Gen(B)) : Gen(Tuple(A, B)) forall A, B
+    Gen(Tuple(A, B)).new(->(draws : Draws) { {first.build(draws), second.build(draws)} })
+  end
+end
+
+# A named test case that runs the block on *cases* values from *gen* and
+# shrinks a failing one, taking at most *shrinks* attempts.
+#
+# ```iyi
+# import std/property::{for_all, Gen}
+#
+# for_all "a sum does not depend on order", Gen.array(Gen.int32), cases: 50 do |xs|
+#   assert_eq(xs.sum { |x| x.to_i64 }, xs.reversed.sum { |x| x.to_i64 })
+# end
+# ```
+pub def for_all(name : String, gen : Gen(T), cases : Int32 = 100, shrinks : Int32 = 500,
+                file : String = __FILE__, &block : T -> Nil) : Nil forall T
+  test(name) do
+    seed = Search.seed_for(name)
+    Search(T).new(name, gen, block, seed, file).run(cases, shrinks)
+  end
+end
+
+{% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
+  # The smallest value from *gen* the block panics on, found and shrunk as
+  # `for_all` would under *name*'s seed, or nil when the block takes them all.
+  # Nothing is printed.
+  #
+  # ```iyi
+  # import std/property::{counterexample, Gen}
+  #
+  # counterexample("small", Gen.int32) { |n| assert(n < 1000) } # => 1000
+  # counterexample("any", Gen.int32) { |n| n }                  # => nil
+  # ```
+  pub def counterexample(name : String, gen : Gen(T), cases : Int32 = 100, shrinks : Int32 = 500,
+                         &block : T -> Nil) : T? forall T
+    search = Search(T).new(name, gen, block, Search.seed_for(name), "")
+    failure = search.find(cases, shrinks)
+    failure ? gen.build(Draws.new(nil, failure[2])) : nil
+  end
+{% end %}
+
+# One property's run: generate, and on the first failure, shrink.
+class Search(T)
+  def self.seed_for(name : String) : UInt64
+    given = ENV["IYI_TEST_SEED"]?
+    if given && !given.empty?
+      return Random.new.next_u.to_u64 if given == "random"
+      seed = 0_u64
+      given.each_byte do |byte|
+        raise "IYI_TEST_SEED must be a whole number or `random`, not #{given.inspect}" unless byte >= 48_u8 && byte <= 57_u8
+        seed = seed &* 10_u64 &+ (byte - 48_u8).to_u64
+      end
+      return seed
+    end
+    # FNV-1a of the name: the same property draws the same values every run.
+    hash = 14695981039346656037_u64
+    name.each_byte { |byte| hash = (hash ^ byte.to_u64) &* 1099511628211_u64 }
+    hash
+  end
+
+  def initialize(@name : String, @gen : Gen(T), @block : Proc(T, Nil), @seed : UInt64, @file : String)
+  end
+
+  {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
+    def run(cases : Int32, shrinks : Int32) : Nil
+      failure = find(cases, shrinks)
+      report(failure[0], cases, failure[1], failure[2]) if failure
+    end
+
+    # The first failing case: its number, its draws and the smallest draws the
+    # shrinker reached.
+    def find(cases : Int32, shrinks : Int32) : Tuple(Int32, Array(UInt64), Array(UInt64))?
+      number = 0
+      while number < cases
+        number += 1
+        draws = Draws.new(Random.new(@seed, number.to_u64), [] of UInt64)
+        next unless fails?(draws)
+        found = draws.taken
+        return {number, found, shrink(found, shrinks)}
+      end
+      nil
+    end
+
+    # Whether the property panics on the case these draws build. A generator
+    # that panics builds no case.
+    private def fails?(draws : Draws) : Bool
+      built = false
+      failed = false
+      group do |g|
+        task = g.spawn do
+          IyiScheduler.current.quiet_panics = true
+          value = @gen.build(draws)
+          built = true
+          @block.call(value)
+          0
+        end
+        outcome = task.value
+        failed = built && outcome.is_a?(Panicked)
+        0
+      end
+      failed
+    end
+
+    # Fewer draws first, then smaller ones: drop runs of draws, then lower
+    # each draw, until nothing changes or the attempts run out.
+    private def shrink(found : Array(UInt64), attempts : Int32) : Array(UInt64)
+      best = found
+      left = attempts
+      improved = true
+      while improved && left > 0
+        improved = false
+        {8, 4, 3, 2, 1}.each do |size|
+          at = best.size - size
+          while at >= 0 && left > 0
+            left -= 1
+            if smaller = try_case(best, without(best, at, size))
+              best = smaller
+              improved = true
+              at = best.size - size
+            else
+              at -= 1
+            end
+          end
+        end
+        at = 0
+        while at < best.size && left > 0
+          low = 0_u64
+          high = best[at]
+          if high > 0_u64
+            left -= 1
+            if smaller = try_case(best, with_draw(best, at, 0_u64))
+              best = smaller
+              improved = true
+              high = 0_u64
+            end
+          end
+          # The least value that still fails, by halving.
+          while high > low &+ 1_u64 && left > 0 && at < best.size
+            left -= 1
+            middle = low &+ (high &- low) // 2_u64
+            if smaller = try_case(best, with_draw(best, at, middle))
+              best = smaller
+              improved = true
+              high = middle
+            else
+              low = middle
+            end
+          end
+          at += 1
+        end
+      end
+      best
+    end
+
+    # The draws the case took, when it fails and is smaller than *best*.
+    private def try_case(best : Array(UInt64), candidate : Array(UInt64)) : Array(UInt64)?
+      draws = Draws.new(nil, candidate)
+      return nil unless fails?(draws)
+      taken = draws.taken
+      smaller?(taken, best) ? taken : nil
+    end
+
+    private def smaller?(a : Array(UInt64), b : Array(UInt64)) : Bool
+      return a.size < b.size if a.size != b.size
+      a.size.times do |i|
+        return a[i] < b[i] if a[i] != b[i]
+      end
+      false
+    end
+
+    private def without(draws : Array(UInt64), at : Int32, size : Int32) : Array(UInt64)
+      out = [] of UInt64
+      draws.each_with_index { |d, i| out << d unless i >= at && i < at + size }
+      out
+    end
+
+    private def with_draw(draws : Array(UInt64), at : Int32, value : UInt64) : Array(UInt64)
+      out = draws.dup
+      out[at] = value
+      out
+    end
+
+    private def report(number : Int32, cases : Int32, found : Array(UInt64), small : Array(UInt64)) : Nil
+      first = @gen.build(Draws.new(nil, found))
+      value = @gen.build(Draws.new(nil, small))
+      STDOUT.flush
+      STDERR.puts("property #{@name.inspect} failed on case #{number} of #{cases}")
+      STDERR.puts("  counterexample: #{value.inspect}")
+      STDERR.puts("  first found:    #{first.inspect}") unless small == found
+      STDERR.puts("  reproduce:      iyi test --seed #{@seed} #{@file}")
+      STDERR.flush
+      @block.call(@gen.build(Draws.new(nil, small)))
+      raise "property #{@name.inspect} failed once and passed when run again: it is not deterministic"
+    end
+  {% else %}
+    # A panic ends the program here, so there is no case to run again: the
+    # one that fails is printed as it is left.
+    def run(cases : Int32, shrinks : Int32) : Nil
+      number = 0
+      while number < cases
+        number += 1
+        value = @gen.build(Draws.new(Random.new(@seed, number.to_u64), [] of UInt64))
+        check(value, number, cases)
+      end
+    end
+
+    private def check(value : T, number : Int32, cases : Int32) : Nil
+      passed = false
+      defer STDERR.puts("property #{@name.inspect} failed on case #{number} of #{cases}: #{value.inspect}\n  reproduce: iyi test --seed #{@seed} #{@file}") unless passed
+      @block.call(value)
+      passed = true
+    end
+  {% end %}
+end

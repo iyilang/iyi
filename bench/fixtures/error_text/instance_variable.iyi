@@ -1,0 +1,7 @@
+class Held
+  def initialize
+    @count = make
+  end
+end
+
+Held.new

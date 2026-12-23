@@ -1,0 +1,6 @@
+# A yield gives what the block parameter is written to take.
+def each_one(& : Int32 -> Nil)
+  yield 1.5
+end
+
+each_one { |x| nil }

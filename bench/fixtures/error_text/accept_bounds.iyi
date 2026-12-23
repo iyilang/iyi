@@ -1,0 +1,31 @@
+# The bounds met, an exported def fully typed, a yield of what the block takes: all build.
+trait Showable
+  abstract def show : String
+end
+
+struct Name
+  def initialize(@text : String)
+  end
+end
+
+impl Showable for Name
+  def show : String
+    @text
+  end
+end
+
+def render(x : T) : String forall T : Showable
+  x.show
+end
+
+def each_one(& : Int32, String -> Nil)
+  yield 1, "a"
+end
+
+struct Counts
+  @first : Pointer(Counts)?
+  @rest : Array(Counts)?
+end
+
+puts render(Name.new("ada"))
+each_one { |x, y| puts y }

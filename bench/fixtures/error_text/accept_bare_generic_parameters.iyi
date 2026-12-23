@@ -1,0 +1,13 @@
+class Box(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+end
+
+def either(a : Box | Int32) : Int32
+  a.is_a?(Int32) ? a : 0
+end
+
+puts either(Box.new(1))
+puts either(2)

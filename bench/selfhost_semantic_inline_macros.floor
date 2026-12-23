@@ -71,7 +71,7 @@ src/compiler/ir/opt/effects.iyi 16
 src/compiler/ir/opt/escape.iyi 104
 src/compiler/ir/opt/fold.iyi 11
 src/compiler/ir/opt/inline.iyi 29
-src/compiler/ir/opt/layout.iyi 18
+src/compiler/ir/opt/layout.iyi 21
 src/compiler/ir/opt/licm.iyi 16
 src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pipeline.iyi 37

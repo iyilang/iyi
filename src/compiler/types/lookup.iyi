@@ -4,7 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
 import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported}
-import compiler/types/types::{NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
+import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
@@ -297,7 +297,15 @@ pub class TypeLookup
     base = lookup(scope, node.name)
     return base if base.is_a?(LookupError)
     base_type = base.as(Type)
-    meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(base_type))
+    meta : Type? = nil
+    if base_type.is_a?(GenericClassInstanceType)
+      # Hosted GenericClassInstanceType#metaclass: `Array(Int32).class` written as a restriction.
+      meta = base_type.as(GenericClassInstanceType).metaclass
+    elsif base_type.is_a?(GenericModuleInstanceType)
+      meta = base_type.as(GenericModuleInstanceType).metaclass
+    else
+      meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(base_type))
+    end
     if meta.nil?
       return LookupError.new("#{base_type.full_name} doesn't have a metaclass")
     end

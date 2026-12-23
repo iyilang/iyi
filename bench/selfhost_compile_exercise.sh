@@ -810,6 +810,9 @@ free_nil_default_port() {
 share_metaclass_port() {
   prelude_port share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi
 }
+generic_metaclass_restriction_port() {
+  prelude_port generic_metaclass_restriction "$REPO/bench/fixtures/compile_generic_metaclass_restriction" main.iyi
+}
 # `T.class` of a union a macro reads is the union's metaclass.
 union_class_macro_port() {
   prelude_port union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi
@@ -1274,6 +1277,15 @@ if prelude_shipped share_metaclass "$REPO/bench/fixtures/compile_share_metaclass
   echo "  compile_share_metaclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_share_metaclass.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a lock's block that writes a metaclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_metaclass_restriction "$REPO/bench/fixtures/compile_generic_metaclass_restriction" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_metaclass_restriction.txt")" = "$(printf 'ints\nbytes\nbytes\nfloat\ngeneric Array(String)\nints\ngeneric Array(Bool)')" ] \
+   && generic_metaclass_restriction_port; then
+  echo "  compile_generic_metaclass_restriction: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_metaclass_restriction.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a restriction written as the metaclass of a generic instance diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3769,6 +3781,13 @@ mutate_compiler_source "a receiverless leaf call keeps the receiver it was left 
   '        owner = nil.as(Type?)
 ' \
   -- check_port_fn abstract_leaf_port
+mutate_compiler_source "the metaclass of a generic class instance is written as a restriction" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    if base_type.is_a?(GenericClassInstanceType)
+      # Hosted GenericClassInstanceType#metaclass' \
+  '    if false && base_type.is_a?(GenericClassInstanceType)
+      # Hosted GenericClassInstanceType#metaclass' \
+  -- check_port_fn generic_metaclass_restriction_port
 mutate_compiler_source "a local read whose value was a leaf call stays leaf while that call is" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        still = !origin.nil? && @visitor.leaf_call_below_live?(origin.as(ASTNode))

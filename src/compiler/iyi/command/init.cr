@@ -196,8 +196,9 @@ class Iyi::Command
     module, where NAME is MODULE's last segment (`-` written `_`) - `iyi
     init kemal` writes iyi.mod and kemal.iyi. DIR is where, and the current
     directory when it is left out. Nothing that is already there is
-    overwritten. A `.gitattributes` line has GitHub show `.iyi` files as
-    Crystal; it is added to a `.gitattributes` that is already there.
+    overwritten. `*.iyi linguist-language=Crystal` goes into
+    `.gitattributes`, so GitHub highlights the source; it is added to a
+    `.gitattributes` that is already there.
 
     MODULE is the path other projects would import this one by — a URL's
     path half, `example.com/me/hello` — or a bare name like `hello` for a

@@ -116,6 +116,7 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
 
 # Lines that name Crystal legitimately inside a file that is otherwise iyi's.
 ALLOWED_LINES: list[tuple[str, str]] = [
+    (r"linguist-language=Crystal", "the value GitHub reads in .gitattributes: it has no iyi language yet (github-linguist/linguist#8424), so `.iyi` is highlighted with Crystal's grammar"),
     (r"crystal-upstream", "the pinned upstream files and the tool that materializes them"),
     (r"crystal_upstream_exercise\.sh", "the exercise for the pinned upstream files"),
     (r"^/(src|spec)/\S+$", "exact ignore paths for the pinned upstream files"),

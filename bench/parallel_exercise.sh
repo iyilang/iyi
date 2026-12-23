@@ -3611,7 +3611,7 @@ END {
   if (n_join_def != 1 || n_join_loop != 1 || n_join_body != 1 || at_join_body != at_join_loop + 1 ||
       n_sort_def != 1 || n_sort_loop != 1 || n_sort_body != 1 || at_sort_body != at_sort_loop + 1) exit 3
 }'
-LIB_POLL_STRING='/^  def copy_from\(source : Pointer\(T\), count : Int32\) : Nil$/ { inside = 1; n_def++ }
+LIB_POLL_STRING='/^  (@\[AlwaysInline\]; )?def copy_from\(source : Pointer\(T\), count : Int32\) : Nil$/ { inside = 1; n_def++ }
 inside && /^  end$/ { inside = 0 }
 inside && /^    while index < count$/ {
   n_loop++; at_loop = NR
@@ -3702,7 +3702,7 @@ verdict_watchdog library_watchdog 'FAIL: sort: progress hang: the operation did 
 step "failure proof: a copy whose every run goes through the loop of runs checks however short it is"
 mkdir -p copyruns/iyi || { echo "FAIL: copyruns: setup: could not create the runtime copy"; exit 76; }
 cp "$REPO"/src/iyi/*.iyi copyruns/iyi/ || { echo "FAIL: copyruns: setup: could not copy the runtime"; exit 76; }
-lib_awk copyruns "$REPO/src/iyi/string.iyi" copyruns/iyi/string.iyi '/^  def copy_from\(source : Pointer\(T\), count : Int32\) : Nil$/ { inside = 1; methods++ }
+lib_awk copyruns "$REPO/src/iyi/string.iyi" copyruns/iyi/string.iyi '/^  (@\[AlwaysInline\]; )?def copy_from\(source : Pointer\(T\), count : Int32\) : Nil$/ { inside = 1; methods++ }
 inside && /^  end$/ { inside = 0 }
 inside && /^    return copy_run\(source, count\) if count <= 1048576$/ { n++; next }
 { print }

@@ -2867,10 +2867,10 @@ mutate_compiler_source "a method called on NoReturn written as a type is a call 
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_class_refused.iyi"
 mutate_compiler_source "a require that finds no file says module" \
   "$LOADER_SRC" \
-  '        if entry.is_import
-          shown = target' \
-  '        if true
-          shown = target' \
+  '        shown = target ? target.expanded : mod_path
+        if entry.is_import' \
+  '        shown = target ? target.expanded : mod_path
+        if true' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
 mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

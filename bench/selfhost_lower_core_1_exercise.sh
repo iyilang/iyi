@@ -86,7 +86,10 @@ passed=0
 # hosted virtual type (NEEDS.md, lowering core).
 # lower_generic_merge_struct_pair runs equal (pipeline exit 149) but its __crystal_main tests the `PS+` members in
 # another order and declares two type-id constants in another order (NEEDS.md, lowering core).
-KNOWN_DIVERGED="lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair lower_alias_resolved_overload"
+# lower_instance_sizeof: hosted emits `ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i32)` for the unfolded `typeof`
+# operand and the port the folded number, the same value with another IR text; the value is held below by running both
+# (instance_sizeof_typeof_run).
+KNOWN_DIVERGED="lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair lower_alias_resolved_overload lower_instance_sizeof"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -365,6 +368,41 @@ else
   echo "  FAIL: external variable address did not match hosted IR"
   status=1
 fi
+# instance_sizeof and instance_alignof of a class only a `typeof` keeps from folding (lower_instance_sizeof waits in
+# KNOWN_DIVERGED for its IR text): hosted's constant expression and the port's number are the same value, so both programs
+# print the same sizes and alignments for eight shapes (an empty class, an Int8, an Int8 and an Int64, inherited
+# ivars, Box(Int32) and Box(Int64), a struct ivar, a union ivar).
+case "$HOST_ID" in
+  darwin-arm64) sizeof_target=aarch64-apple-darwin ;;
+  linux-x86_64) sizeof_target=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) sizeof_target=x86_64-pc-windows-msvc ;;
+esac
+sizeof_fixture="$REPO_NATIVE/bench/fixtures/instance_sizeof_typeof_run.iyi"
+rm -f "$WORK/sizeof-host$EXE" "$WORK/sizeof-port$EXE"
+if "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/sizeof-host$EXE" "$sizeof_fixture" > "$WORK/sizeof-host.build.log" 2>&1 &&
+   "$WORK/compile_native$EXE" "$sizeof_fixture" -o "$WORK_NATIVE/sizeof-port$EXE" --target "$sizeof_target" > "$WORK/sizeof-port.build.log" 2>&1 &&
+   timeout 30 "$WORK/sizeof-host$EXE" > "$WORK/sizeof-host.out" 2>&1 &&
+   timeout 30 "$WORK/sizeof-port$EXE" > "$WORK/sizeof-port.out" 2>&1 &&
+   [ "$(wc -w < "$WORK/sizeof-host.out")" -eq 16 ] && cmp -s "$WORK/sizeof-host.out" "$WORK/sizeof-port.out"; then
+  echo "  instance_sizeof and instance_alignof of typeof operands: eight shapes, hosted and the port print the same ($(tr -d '\r\n' < "$WORK/sizeof-port.out"))"
+else
+  echo "  FAIL: instance_sizeof and instance_alignof of typeof operands differ between hosted and the port"
+  cat "$WORK/sizeof-host.out" "$WORK/sizeof-port.out" 2> /dev/null
+  status=1
+fi
+instance_sizeof_run_check() {
+  "$IYI" build -o "$WORK_NATIVE/sizeof-mut-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/sizeof-mut.build.log" 2>&1 || { cat "$WORK/sizeof-mut.build.log"; return 2; }
+  rm -f "$WORK/sizeof-mut$EXE"
+  "$WORK/sizeof-mut-cn$EXE" "$sizeof_fixture" -o "$WORK_NATIVE/sizeof-mut$EXE" --target "$sizeof_target" > "$WORK/sizeof-mut.log" 2>&1 || { echo "INVALID: the mutated compiler did not build the fixture"; cat "$WORK/sizeof-mut.log"; return 2; }
+  timeout 30 "$WORK/sizeof-mut$EXE" > "$WORK/sizeof-mut.out" 2>&1 || true
+  if cmp -s "$WORK/sizeof-host.out" "$WORK/sizeof-mut.out"; then return 0; fi
+  echo "decisive: the mutated program prints $(tr -d '\r\n' < "$WORK/sizeof-mut.out"), hosted $(tr -d '\r\n' < "$WORK/sizeof-host.out")"
+  return 1
+}
+prove_mutation "an instance_sizeof of a typeof operand is measured without the header word" "$REPO/src/compiler/lower/lower.iyi" \
+  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)' \
+  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type) + 1_i64' -- instance_sizeof_run_check || status=1
+
 # pointerof of a call is hosted's error, and the port's typing says the same sentence (a lowering driver does not read it,
 # so the compile tool is the one asked): hosted refuses pointerof_call_refused, and so does compile_native.
 pointer_call_want="can't take address of LibC.getpid because it's a Call. \`pointerof\` expects a variable or constant."

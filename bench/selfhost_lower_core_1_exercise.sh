@@ -365,13 +365,17 @@ else
   echo "  FAIL: external variable address did not match hosted IR"
   status=1
 fi
-if "$WORK/port$EXE" emit "$REPO_NATIVE/bench/fixtures/wait_lower_pointerof_lib_fun.iyi" "$WORK_NATIVE/pointer-lib-oracle.ll" > "$WORK/pointer-lib-fun.out" 2> "$WORK/pointer-lib-fun.err"; then
-  echo "  FAIL: pointerof ordinary library function call was accepted"
-  status=1
-elif grep -Fq 'pointerof of LibC.getpid is not ported yet' "$WORK/pointer-lib-fun.err"; then
-  echo "  ordinary library function call: refused by name"
+# pointerof of a call is hosted's error, and the port's typing says the same sentence (a lowering driver does not read it,
+# so the compile tool is the one asked): hosted refuses lower_pointerof_lib_fun_refused, and so does compile_native.
+pointer_call_want="can't take address of LibC.getpid because it's a Call. \`pointerof\` expects a variable or constant."
+pointer_call_hs=0
+"$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/pointer-call-host$EXE" "$REPO_NATIVE/bench/fixtures/lower_pointerof_lib_fun_refused.iyi" > "$WORK/pointer-call-host.log" 2>&1 || pointer_call_hs=$?
+if [ "$pointer_call_hs" -eq 1 ] && grep -qxF "Error: $pointer_call_want" "$WORK/pointer-call-host.log" &&
+   ! "$WORK/compile_native$EXE" "$REPO_NATIVE/bench/fixtures/lower_pointerof_lib_fun_refused.iyi" -o "$WORK_NATIVE/pointer-call.ir" --emit ir > "$WORK/pointer-call.out" 2>&1 &&
+   grep -qxF "iyi-compile-native: bodies: $pointer_call_want" "$WORK/pointer-call.out"; then
+  echo "  pointerof of a library function call: refused by hosted and by the port with the same sentence"
 else
-  echo "  FAIL: ordinary library function call did not reach its named refusal"
+  echo "  FAIL: pointerof of a library function call is not refused as hosted refuses it"
   status=1
 fi
 
@@ -1323,7 +1327,7 @@ prove_mutation "a class method's receiverless macro is looked up in the metaclas
   src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for Admin\\.class\$" || status=1
 prove_mutation "a virtual scope's receiverless macro is not looked up in its base type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)' '      nil' -- fixture_mutant_check lowconst_scope_macro \
-  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for User\\+\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for User\$" || status=1
 
 # A UInt64 enum's members past Int64::MAX (lower_enum_u64, also in the pipeline's run-equal set): the member literal has
 # the enum's type and the base type's kind, and the constant is read by that kind. Either mutant reads the literal as

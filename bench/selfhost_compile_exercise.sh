@@ -837,6 +837,10 @@ recursive_alias_overload_port() {
 virtual_self_single_port() {
   prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
 }
+# `T[name]` of a named tuple type a macro reads is that entry's type.
+macro_named_tuple_index_port() {
+  prelude_port macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi
+}
 # The metaclass of a union, written in a restriction or looked up through a bound free variable.
 union_metaclass_port() {
   prelude_port union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi
@@ -1348,6 +1352,15 @@ if prelude_shipped virtual_self_single "$REPO/bench/fixtures/compile_virtual_sel
   echo "  compile_virtual_self_single: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_self_single.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a receiverless call on a virtual self one subclass answers diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain')" ] \
+   && macro_named_tuple_index_port; then
+  echo "  compile_macro_named_tuple_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's `T[name]` of a named tuple diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3764,6 +3777,22 @@ mutate_compiler_source "NamedTupleLiteral#[]= replaces an equal key" \
             nt.entries[i] = entry
 ' \
   -- check_port_fn macro_hash_assign_port
+mutate_compiler_source "TypeNode#[] of a named tuple reads its entry" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '        if tn.name.starts_with?("NamedTuple(")
+          return NilLiteral.new unless args.size == 1
+' \
+  '        if false && tn.name.starts_with?("NamedTuple(")
+          return NilLiteral.new unless args.size == 1
+' \
+  -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "TypeNode#[] of a named tuple finds the entry by its name" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '            next unless entry[0, separator.as(Int32)] == key.as(String)
+' \
+  '            next unless entry[0, separator.as(Int32)] != key.as(String)
+' \
+  -- check_port_fn macro_named_tuple_index_port
 mutate_compiler_source "a macro reads the metaclass of a union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass

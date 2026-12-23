@@ -1062,6 +1062,25 @@ pub class MacroMethods
           refuse("undefined method '[]' for TypeNode of type #{shown.to_s} (must be a tuple or named tuple type)")
           return nil
         end
+        # Hosted TypeNode#[] on a named tuple (methods.cr:2486-2501): the entry named by a symbol or an identifier is its type;
+        # any other key, and a name that is no entry, is nil.
+        if tn.name.starts_with?("NamedTuple(")
+          return NilLiteral.new unless args.size == 1
+          written = args[0]
+          key : String? = nil
+          key = written.as(SymbolLiteral).value if written.is_a?(SymbolLiteral)
+          key = written.as(MacroId).value if written.is_a?(MacroId)
+          return NilLiteral.new if key.nil?
+          tn.type_args.each_with_index do |entry, i|
+            separator = entry.index(":")
+            return refuse("TypeNode#[] on #{tn.name}: the port reads no key printed as #{entry}") if separator.nil? || entry.starts_with?("\"")
+            next unless entry[0, separator.as(Int32)] == key.as(String)
+            member = TypeNode.new(entry[separator.as(Int32) + 1, entry.bytesize - separator.as(Int32) - 1].lstrip)
+            member.facts = tn.member_facts[i]?
+            return member
+          end
+          return NilLiteral.new
+        end
         if args.size == 1 && args[0].is_a?(NumberLiteral)
           idx = eval_int(args[0]).to_i32
           if idx < 0

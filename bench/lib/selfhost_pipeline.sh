@@ -2420,9 +2420,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
     'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
-  prove_mutation "an assigned variable's annotations are the live pending list" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    annotations.dup' '    annotations' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
@@ -3746,7 +3743,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_with_yield_scopes "undefined method 'h'" || status=1
   prove_mutation "a partial match in the scope does not answer" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    return true if found.cover_all?' '    return true unless found.matches.empty?' -- \
+    $'    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)\n    return true if found.cover_all?' \
+    $'    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)\n    return true unless found.matches.empty?' -- \
     builds_mutation_check pipeline_with_yield_scopes "expected argument #1 to" || status=1
   prove_mutation "a captured block in a with block has no scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -244,9 +244,9 @@ prove_mutation "a fun's declared types are not re-resolved by the type system" "
   -- check_outputs_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a pointerof of a local is refused, in a fun body or anywhere" "$TYPE_NODES" \
-  "  if exp.is_a?(Var)" \
-  "  if false" \
+prove_mutation "a pointerof of a local is refused, in a fun body or anywhere" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "    return pointerof_local(node, exp) if exp.is_a?(Var)" \
+  "    return refuse(node, exp.to_s) if exp.is_a?(Var)" \
   -- check_outputs_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -1025,6 +1025,13 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       var = low.current_context.vars[exp.as(Var).name]?
       raise "BUG: variable #{exp.as(Var).name} is read before it is assigned (hosted codegen.cr: visit(PointerOf))" if var.nil?
       raise "BUG: pointerof argument #{exp.as(Var).name} has no addressable slot" if var.as(LowerVar).already_loaded
+      # The pointer reads and writes the slot by its element type, which must be the slot's own.
+      if (typed = low.analysed.type_of?(node)) && typed.is_a?(PointerInstanceType)
+        element = typed.as(PointerInstanceType).element_type
+        if element.full_name != var.as(LowerVar).type.full_name
+          refuse_port("lower: pointerof(#{exp.as(Var).name}) is typed over #{element.full_name}, and the variable is stored as #{var.as(LowerVar).type.full_name}: the union of all its assignments (hosted main_visitor.cr: pointerof_var) was not found")
+        end
+      end
       low.last = var.as(LowerVar).pointer
       return
     end

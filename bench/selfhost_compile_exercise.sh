@@ -769,6 +769,10 @@ loop_narrowed_out_port() {
 block_narrowed_out_port() {
   prelude_port block_narrowed_out "$REPO/bench/fixtures/compile_block_narrowed_out" main.iyi
 }
+# A pointer to a local that holds another type at another time is typed over both.
+pointer_of_union_port() {
+  prelude_port pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1359,6 +1363,15 @@ if prelude_shipped block_narrowed_out "$REPO/bench/fixtures/compile_block_narrow
   echo "  compile_block_narrowed_out: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_narrowed_out.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_narrowed_out diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)')" ] \
+   && pointer_of_union_port; then
+  echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_pointer_of_union diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3892,6 +3905,18 @@ mutate_compiler_source "a condition that reads a narrowed-out variable says noth
         if needs_type_filters?" \
   "        if false" \
   -- check_port_fn block_narrowed_out_port
+# The type a condition left the read is not how the variable is stored.
+mutate_compiler_source "a pointer to a local is typed over the type its read was narrowed to" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if known = unions[var.name]?\n      held = @program.type_merge(known, held)\n    end\n    if definition' \
+  '    if definition' \
+  -- check_port_fn pointer_of_union_port
+# A write after the pointerof widens it.
+mutate_compiler_source "a pointer to a local assigned another type later is not typed again" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
+  '        @@found.pointers[key] = true if false' \
+  -- check_port_fn pointer_of_union_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

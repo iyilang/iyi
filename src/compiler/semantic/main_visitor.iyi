@@ -80,6 +80,8 @@ pub class Refusal
   getter column : Int32
   getter def_name : String?
   getter node : ASTNode
+  # The refusal this one repeats at a call of the instance that met it (MainVisitor#cached_instance).
+  property source : Refusal? = nil
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
   end
@@ -200,6 +202,8 @@ pub class DefInstance
   # (MainVisitor#keep_settle_redo): a pass thrown away takes them back but keeps the instance, and the next pass's call
   # that reuses it makes them again.
   property redo : Array(SettleRedo)? = nil
+  # Whether its typing met a call on a generic class (LateInstances): what takes the instance depends on that call.
+  property late_noted : Bool = false
 
   def initialize(@definition : Def, @return_type : Type?, @block_flow : BlockFlow? = nil)
   end
@@ -229,8 +233,10 @@ pub class RecursiveFrame
   # typed (hosted Def#type? at the call), and the list its `return`s have bound so far.
   getter answers : Array(Type) = [] of Type
   property returns : Array(Type?)? = nil
+  # How many refusals were recorded when its body started: one after them is met in it (MainVisitor#keep_raised_probe).
+  getter refusal_mark : Int32
 
-  def initialize(@key : String?, @definition : Def, @stack_key : String)
+  def initialize(@key : String?, @definition : Def, @stack_key : String, @refusal_mark : Int32)
   end
 end
 
@@ -452,36 +458,71 @@ end
 pub class ProbeCollect
   # Whether a probe is being typed.
   property live : Bool = false
-  # The refusal strict mode would raise in the probe being typed, and where.
-  property first : String? = nil
-  property first_site : String = ""
-  # The probes that did not type, in order: their numbers among the probes the run has, what each said and where.
-  getter numbers : Array(Int32) = [] of Int32
+  # The refusal strict mode would raise in the probe being typed, and whether it is put off (LateInstances.defer?).
+  @first : String? = nil
+  @first_deferred : Bool = false
+  # The number of the probe being typed, or of the last one typed, and whether one raised.
+  getter number : Int32 = -1
+  property raised : Bool = false
+  # The probes that did not type, in order: what each said, and whether it is put off.
   getter messages : Array(String) = [] of String
-  getter sites : Array(String) = [] of String
-  # The instances (by key) whose typing met a refusal, with what it was and where: strict mode types such an instance again at each
-  # call and refuses the same again, but the run that goes on keeps the instance with its declared return type, so a later probe
-  # that calls it is told what it said (MainVisitor#cached_instance).
+  getter deferrals : Array(Bool) = [] of Bool
+  # The instances (by key) whose typing met a refusal, with the first. Hosted keeps an instance its error left, so a later
+  # probe that calls it reads its declared return type, or no type when it declares none, and is told nothing
+  # (told_instance?). A refusal met after its probe's first is one hosted never reached: the next probe that calls the
+  # instance is told it (MainVisitor#cached_instance).
   getter failed : Hash(String, Refusal) = Hash(String, Refusal).new
+  # The refusals (by object id) that are a probe's first.
+  @told : Set(UInt64) = Set(UInt64).new
   # The instances typed inside a pass of statements that left refusals the pass may still take back: the key, the number of
   # refusals before it, and its first. The pass that settles raises what it kept (MainVisitor#raise_refusal), and these are failed then.
   @pending_keys : Array(String) = [] of String
   @pending_marks : Array(Int32) = [] of Int32
   @pending_refusals : Array(Refusal) = [] of Refusal
 
-  def begin_probe : Nil
+  def begin_probe(number : Int32) : Nil
     @live = true
+    @number = number
     @first = nil
-    @first_site = ""
+    @first_deferred = false
     @pending_keys.clear
     @pending_marks.clear
     @pending_refusals.clear
   end
 
-  def note(reason : String, site : String) : Nil
+  def note(refusal : Refusal, deferred : Bool) : Nil
     return nil unless @first.nil?
-    @first = reason
-    @first_site = site
+    @first = refusal.reason
+    @first_deferred = deferred
+    @told.add(refusal.object_id)
+    if source = refusal.source
+      @told.add(source.object_id)
+    end
+    nil
+  end
+
+  # The probe wrote *missing*, a name the program could not resolve, before anything it refused: hosted stopped there.
+  def note_missing(missing : String?) : Nil
+    @first = missing if @first.nil?
+  end
+
+  # Whether the probe being typed was told nothing yet.
+  def first? : Bool
+    @first.nil?
+  end
+
+  # Whether the instance under *key* failed with what a probe was told.
+  def told_instance?(key : String) : Bool
+    return false if @failed.empty?
+    if refusal = @failed[key]?
+      return @told.includes?(refusal.object_id)
+    end
+    false
+  end
+
+  # Whether a probe that did not type said something put off.
+  def deferred? : Bool
+    @deferrals.any? { |deferred| deferred }
   end
 
   def pend(key : String, mark : Int32, refusal : Refusal) : Nil
@@ -490,9 +531,10 @@ pub class ProbeCollect
     @pending_refusals << refusal
   end
 
-  # The instance met the refusal *refusal*: it is failed.
+  # The instance met the refusal *refusal*: it is failed. One whose refusal a probe was told keeps that one when the call
+  # that told it typed the instance again.
   def fail(key : String, refusal : Refusal) : Nil
-    @failed[key] = refusal
+    @failed[key] = refusal unless told_instance?(key)
   end
 
   # The pass settled with its refusals: the instances that met one the list still holds are failed.
@@ -508,16 +550,13 @@ pub class ProbeCollect
     @pending_refusals.clear
   end
 
-  def self.site_of(refusal : Refusal) : String
-    "#{refusal.file}:#{refusal.line}:#{refusal.column}"
-  end
-
-  def end_probe(number : Int32) : Nil
+  # *missing* is the first name the probe wrote that the program could not resolve, met after its first refusal or with none.
+  def end_probe(missing : String?) : Nil
     @live = false
+    @first = missing if @first.nil?
     if said = @first
-      @numbers << number
       @messages << said
-      @sites << @first_site
+      @deferrals << @first_deferred
       @first = nil
     end
   end
@@ -949,9 +988,9 @@ pub class MainVisitor < TypeNodeHost
   property current_block_context_vars : Hash(String, Type)?
   property current_yield_nodes : Array(Yield)?
   property total : Bool = false
-  # The first live refusal deferred instead of raised (LateInstances.defer?): a call on a generic class was typed, so
-  # the compilation may be retried with the instances made first, and a raised refusal would print its panic line
-  # before the retry knows. The bodies pass then refuses with it after the pass (compiler.iyi typed_module).
+  # The first refusal the closure analysis puts off instead of raising: the program is typed again with a declaration
+  # settled (visit(Expressions)). The bodies pass refuses with it after the pass (compiler.iyi typed_module), as with one
+  # a call on a generic class puts off (LateInstances.defer).
   getter deferred_refusal : String? = nil
   @leaf_branches : Array(LeafBranch) = [] of LeafBranch
   # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
@@ -991,9 +1030,6 @@ pub class MainVisitor < TypeNodeHost
   # The generic class whose bare name a `new` being typed was called on: what an `allocate` inside it left out is said at that
   # call (hosted call.cr bubbling_exception).
   @new_generic : GenericClassType? = nil
-  # The number, among the program's leading definition probes, of the one being typed; -1 outside them. A panic leaves the
-  # number of the probe it stopped in.
-  property probe_index : Int32 = -1
   # Set for a run that collects the probes that do not type (compile): each probe is typed in total mode and the run goes on.
   property probe_collect : ProbeCollect? = nil
 
@@ -1005,31 +1041,29 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # The refusal strict mode raises at a live node: kept while a probe is collected.
-  def note_probe_refusal(reason : String, node : ASTNode) : Nil
+  # The refusal strict mode raises at a live node, the last one recorded: kept while a probe is collected.
+  def note_probe_refusal : Nil
     return nil unless collect = @probe_collect
     return nil unless collect.live
-    return nil if @speculation.depth > 0 || @dead_depth > 0 || LateInstances.defer?
-    collect.note(reason, refusal_site(node))
+    return nil if @speculation.depth > 0 || @dead_depth > 0
+    collect.note_missing(@program.take_probe_missing)
+    collect.note(@refusals[@refusals.size - 1], LateInstances.defer?)
     nil
-  end
-
-  # Where a refusal at *node* is: the place hosted names it at.
-  def refusal_site(node : ASTNode) : String
-    if loc = node.location
-      return "#{loc.filename}:#{loc.line_number}:#{loc.column_number}"
-    end
-    ""
   end
 
   # Raises what strict mode raises when a pass settles; a collected probe keeps it and goes on.
   def raise_refusal(kept : Refusal) : Nil
     if collect = @probe_collect
       if collect.live
-        collect.note(kept.reason, ProbeCollect.site_of(kept))
+        collect.note_missing(@program.take_probe_missing)
+        collect.note(kept, LateInstances.defer?)
         collect.settle(@refusals)
         return nil
       end
+    end
+    if LateInstances.defer?
+      LateInstances.defer(kept.reason)
+      return nil
     end
     raise(kept.reason)
   end
@@ -1532,7 +1566,7 @@ pub class MainVisitor < TypeNodeHost
       if reason = @untyped_reasons[node]?
         return nil if reason == LEAF_CALL_REASON
         if LateInstances.defer?
-          @deferred_refusal = reason if @deferred_refusal.nil?
+          LateInstances.defer(reason)
           return nil
         end
         raise(reason)
@@ -1572,7 +1606,7 @@ pub class MainVisitor < TypeNodeHost
     @untyped_reasons[node] = reason
     if @dead_depth == 0
       record_refusal(node, reason)
-      note_probe_refusal(reason, node) unless reason == LEAF_CALL_REASON
+      note_probe_refusal unless reason == LEAF_CALL_REASON
     end
     false
   end
@@ -1596,13 +1630,11 @@ pub class MainVisitor < TypeNodeHost
   # The refusal of reachable code: recorded, and raised in strict mode.
   def refuse_live(node : ASTNode, message : String) : Bool
     record_refusal(node, message)
-    if LateInstances.defer?
-      @deferred_refusal = message if @deferred_refusal.nil? && @speculation.depth == 0
-      @untyped_reasons[node] = message
-      return false
+    note_probe_refusal
+    unless @total || @speculation.depth > 0
+      raise(message) unless LateInstances.defer?
+      LateInstances.defer(message)
     end
-    note_probe_refusal(message, node)
-    raise(message) unless @total || @speculation.depth > 0
     @untyped_reasons[node] = message
     false
   end
@@ -4265,15 +4297,12 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     vt = child_type(node.value)
     if vt.nil?
-      # The local is declared; its reads report why its value has no type. The type it had before does not
-      # outlive the assignment: hosted binds the variable to the value, so where two branches merge an
-      # assignment that has no type adds nothing, and the type from before it is gone.
       if node.target.is_a?(Var)
         name = node.target.as(Var).name
-        @vars.delete(name)
-        @untyped_locals[name] = leaf_call_below?(node.value) ? LEAF_CALL_REASON : "the value of '#{name}' cannot be typed"
-        # Still a new binding (hosted: a MetaVar of its own), so no enclosing branch keeps the variable it had.
-        note_rebind(name)
+        leave_untyped_local(name, node.value)
+        # Hosted type_assign (main_visitor.cr:1023) filters the variable whatever its value: past `&& (m = leaf.call)` the
+        # Nil it holds where it was not assigned is filtered out, so the branch that reads it reads no type.
+        @type_filters = TypeFilters.assign_var(value_type_filters, name) if needs_type_filters?
       elsif node.target.is_a?(InstanceVar) && initialize_scope?
         # A branch the call's argument types leave dead still assigns the variable (hosted binds it to the value that has
         # no type): the flow holds it, and a branch that is live does not make it nilable.
@@ -4617,6 +4646,17 @@ pub class MainVisitor < TypeNodeHost
     @var_declared[name]?
   end
 
+  # The local *name* is assigned *value*, which has no type: its reads report why. The type it had before does not
+  # outlive the assignment: hosted binds the variable to the value, so where two branches merge an assignment that has
+  # no type adds nothing, and the type from before it is gone. It is still a new binding (hosted: a MetaVar of its
+  # own), so no enclosing branch keeps the variable it had.
+  def leave_untyped_local(name : String, value : ASTNode) : Nil
+    @vars.delete(name)
+    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : "the value of '#{name}' cannot be typed"
+    note_rebind(name)
+    nil
+  end
+
   # Hosted visit(TypeDeclaration) and visit(UninitializedVar) record the written type on the MetaVar; typing the
   # same declaration again (a loop's next pass, a block's next yield) keeps the entry, as hosted visits it once.
   def declare_local(name : String, node : ASTNode, type : Type, assigned : Type?, site : ASTNode?) : Nil
@@ -4914,7 +4954,16 @@ pub class MainVisitor < TypeNodeHost
         val.accept(self)
       end
       vt = child_type(val)
-      return false if vt.nil?
+      if vt.nil?
+        # The local is declared all the same (hosted freezes its MetaVar's type), and its reads have what the value has.
+        if node.var.is_a?(Var)
+          v = node.var.as(Var)
+          set_type(v, decl_type)
+          declare_local(v.name, node, decl_type, nil, v)
+          leave_untyped_local(v.name, val)
+        end
+        return false
+      end
       val_type = vt.as(Type)
       unless val_type.subtype_of?(decl_type)
         autocast = autocast_number_literal(val, decl_type)
@@ -5263,6 +5312,7 @@ pub class MainVisitor < TypeNodeHost
         set_type(c.value, predefined_type)
         set_type(node, predefined_type)
       elsif c_type = type_of?(c.value)
+        LateInstances.take_const(c.object_id)
         set_type(node, c_type)
       else
         # Hosted main_visitor.cr:205-214 types the initializer in its owner's
@@ -5275,7 +5325,9 @@ pub class MainVisitor < TypeNodeHost
         inner.scope = nil
         enter_file_scope(c.value)
         inner.splice_const_value(c)
+        late_notes = LateInstances.notes
         c.value.accept(inner)
+        LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
         # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
         @program.typed_const_initializers << c unless @program.typed_const_initializers.includes?(c)
         @program.current_imports = saved_imports
@@ -5489,39 +5541,19 @@ pub class MainVisitor < TypeNodeHost
       # expression the port cannot type leaves the list untyped too.
       last_type : Type? = nil
       i = 0
-      while i < node.expressions.size
-        probe = node.expressions[i]
-        break unless probe.is_a?(If) && probe.as(If).iyi_definition_probe
-        saved_vars = @vars
-        saved_ntf = @needs_type_filters
-        @vars = @vars.dup
-        @needs_type_filters = 0
-        @in_definition_probe = true
-        @reach_probing = true
-        @probe_index = i
-        collect = @probe_collect
-        collecting = !collect.nil? && !@total
-        if collecting
-          collect.as(ProbeCollect).begin_probe
-          @total = true
-        end
-        probe.accept(self)
-        if collecting
-          @total = false
-          collect.as(ProbeCollect).end_probe(i)
-        end
-        @probe_index = -1
-        @in_definition_probe = false
-        @reach_probing = false
-        @vars = saved_vars
-        @needs_type_filters = saved_ntf
-        i += 1
-      end
+      i = type_probes(node.expressions)
       if i > 0
         if collect = @probe_collect
           # Every probe was typed; what the program's own code would say is not looked at while a probe did not type (compile).
-          raise(collect.messages[0]) unless collect.messages.empty?
+          # Where what one said is put off, the program's own code is typed for the instances it makes (LateInstances).
+          # After a probe that raised, this visitor may hold what it left half typed, so nothing more is typed with it.
+          LateInstances.defer(collect.messages[0]) if collect.deferred?
+          if !collect.messages.empty? && (collect.raised || !collect.deferred?)
+            LateInstances.begin_root
+            raise(collect.messages[0])
+          end
         end
+        LateInstances.deferred ? LateInstances.join_roots : LateInstances.begin_root
         @var_unions.keys.each { |name| @var_unions.delete(name) if name.starts_with?("__iyi_dt_") }
         @untyped_locals.keys.each { |name| @untyped_locals.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_candidates.to_a.each { |name| @nil_candidates.delete(name) if name.starts_with?("__iyi_dt_") }
@@ -5666,14 +5698,7 @@ pub class MainVisitor < TypeNodeHost
         elsif closured_widened
           refuse(node, "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif @speculation.depth == 0
-          if (!@total || probe_live?) && @refusals.size > pass.refusal_mark
-            reason = @refusals[pass.refusal_mark].reason
-            if LateInstances.defer?
-              @deferred_refusal = reason if @deferred_refusal.nil?
-            else
-              raise_refusal(@refusals[pass.refusal_mark])
-            end
-          end
+          raise_refusal(@refusals[pass.refusal_mark]) if (!@total || probe_live?) && @refusals.size > pass.refusal_mark
           @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
           @speculation.entries.truncate(0, 0)
         end
@@ -5725,6 +5750,117 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     false
+  end
+
+  # Types the definition probes *statements* start with, and returns how many there are. Collected probes are typed in a task:
+  # one that raises (what the type system refuses on its own) ends the task, is kept as that probe's error, and the next one
+  # is typed by a visitor that holds nothing of it, so every probe is typed in this run however many do not type.
+  def type_probes(statements : Array(ASTNode)) : Int32
+    count = 0
+    while count < statements.size
+      probe = statements[count]
+      break unless probe.is_a?(If) && probe.as(If).iyi_definition_probe
+      count += 1
+    end
+    collect = @probe_collect
+    if collect.nil? || @total
+      type_probes_from(statements, 0, count)
+      return count
+    end
+    from = 0
+    worker = self
+    imports = @program.current_imports
+    import_defs = @program.current_import_defs
+    while from < count
+      typing = worker
+      start = from
+      ended = group do |g|
+        task = g.spawn { typing.type_probes_from(statements, start, count) }
+        task.value
+      end
+      break unless ended.is_a?(Panicked)
+      from = collect.number + 1
+      typing.keep_raised_probe(collect, ended.message)
+      @program.current_imports = imports
+      @program.current_import_defs = import_defs
+      worker = after_raised_probe
+    end
+    count
+  end
+
+  def type_probes_from(statements : Array(ASTNode), from : Int32, count : Int32) : Nil
+    collect = @probe_collect
+    collect = nil if @total
+    i = from
+    while i < count
+      saved_vars = @vars
+      saved_ntf = @needs_type_filters
+      @vars = @vars.dup
+      @needs_type_filters = 0
+      @in_definition_probe = true
+      @reach_probing = true
+      LateInstances.begin_root
+      if live = collect
+        live.begin_probe(i)
+        @total = true
+        @program.probing = true
+      end
+      statements[i].accept(self)
+      if live = collect
+        @total = false
+        @program.probing = false
+        live.end_probe(@program.take_probe_missing)
+      end
+      @in_definition_probe = false
+      @reach_probing = false
+      @vars = saved_vars
+      @needs_type_filters = saved_ntf
+      i += 1
+    end
+    nil
+  end
+
+  # The probe being typed raised *message*. The instances it was typing when it met its first error are what hosted's error
+  # leaves: kept with the type they declare. One started after that error hosted never typed, and the next call does.
+  def keep_raised_probe(collect : ProbeCollect, message : String) : Nil
+    collect.note_missing(@program.take_probe_missing)
+    raised = Refusal.new(message, nil, 0, 0, nil, Nop.new)
+    first = collect.first?
+    collect.note(raised, LateInstances.defer?)
+    @speculation.recursive_frames.each do |frame|
+      next unless key = frame.key
+      if first
+        collect.fail(key, raised)
+      elsif @refusals.size > frame.refusal_mark
+        collect.fail(key, @refusals[frame.refusal_mark])
+      else
+        @def_instances.delete(key)
+      end
+    end
+    @speculation.entries.each { |entry| @def_instances.delete(entry.key) if entry.dirty }
+    collect.end_probe(nil)
+    collect.raised = true
+    @program.probing = false
+    nil
+  end
+
+  # The visitor that types the probes after one that raised: what is typed is shared, what was being typed is not.
+  def after_raised_probe : MainVisitor
+    inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+    inner.speculation = SpeculationLedger.new
+    inner.current_type = @program
+    inner.scope = nil
+    inner.total = false
+    inner.settle_undo = [] of SettleUndo
+    inner.settle_depth = 0
+    inner.own_settle_depth = 0
+    inner.typing_stack = [] of String
+    inner.typing_keys = Hash(String, Int32).new
+    inner.block_nests = Hash(UInt64, Int32).new
+    inner.splat_expansions = Hash(UInt64, Array(Type)).new
+    inner.inert_depth = 0
+    inner.fun_inline_file = nil
+    inner
   end
 
   # The first statement of `node` holding a read or an assignment of a mutably closured variable the hints of this run
@@ -6236,6 +6372,11 @@ pub class MainVisitor < TypeNodeHost
           next if cond_vars.has_key?(name)
           and_filters = TypeFilters.and_filters(and_filters, TypeFilters.truthy(name))
         end
+        # One assigned a value with no type is among hosted's then_vars too.
+        then_untyped.each_key do |name|
+          next if cond_vars.has_key?(name) || cond_untyped.has_key?(name)
+          and_filters = TypeFilters.and_filters(and_filters, TypeFilters.truthy(name))
+        end
         @type_filters = and_filters
       elsif node.from_or
         @type_filters = TypeFilters.or_filters(cond_type_filters, else_type_filters)
@@ -6280,20 +6421,12 @@ pub class MainVisitor < TypeNodeHost
       owner = type_of?(receiver.as(ASTNode))
       next if owner.nil? || TypeQueries.abstract_leaf?(owner.as(Type))
       reason = "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)"
-      if LateInstances.defer?
-        @deferred_refusal = reason if @deferred_refusal.nil?
-      else
-        refuse(call, reason)
-      end
+      refuse(call, reason)
     end
     @leaf_branches.each do |site|
       next if leaf_call_below_live?(site.branch)
       reason = "not ported: a branch of an `if` was typed with no concrete receiver for its call, and one was made after (hosted semantic/call.cr Call#on_new_subclass re-types what the call flows into)"
-      if LateInstances.defer?
-        @deferred_refusal = reason if @deferred_refusal.nil?
-      else
-        refuse(site.node, reason)
-      end
+      refuse(site.node, reason)
     end
     nil
   end
@@ -6448,7 +6581,6 @@ pub class MainVisitor < TypeNodeHost
     earlier_refusals = [] of Refusal
     pass = 0
     settled = false
-    settled_refusal : String? = nil
     settled_kept : Refusal? = nil
     # What a body the condition narrows a variable out of (unreachable, typed all the same as hosted does) refused on
     # typed values: every pass keeps its own (hosted raises the first error any pass meets, as a live loop's
@@ -6534,7 +6666,6 @@ pub class MainVisitor < TypeNodeHost
         end
         if @speculation.depth == 0
           if (!@total || probe_live?) && @refusals.size > refusal_mark
-            settled_refusal = @refusals[refusal_mark].reason
             settled_kept = @refusals[refusal_mark]
           end
           @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
@@ -6567,14 +6698,8 @@ pub class MainVisitor < TypeNodeHost
       keep_first_dead_refusals(loop_dead_mark)
       surface_dead_refusals(loop_dead_mark)
     end
-    if reason = settled_refusal
-      if LateInstances.defer?
-        @deferred_refusal = reason if @deferred_refusal.nil?
-      elsif kept = settled_kept
-        raise_refusal(kept)
-      else
-        raise(reason)
-      end
+    if kept = settled_kept
+      raise_refusal(kept)
     end
 
     endless_while = endless_while_cond?(node.cond)
@@ -9088,19 +9213,22 @@ pub class MainVisitor < TypeNodeHost
   def cached_instance(key : String?, node : ASTNode) : DefInstance?
     if k = key
       if collect = @probe_collect
-        if collect.live && @dead_depth == 0 && !LateInstances.defer?
+        if collect.live && @dead_depth == 0 && !collect.told_instance?(k)
           if said = collect.failed[k]?
             if @speculation.depth == 0
-              collect.note(said.reason, ProbeCollect.site_of(said))
+              collect.note(said, LateInstances.defer?)
             else
               # What typing the instance again would record in the pass: the pass that settles raises it.
-              @refusals << Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
+              again = Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
+              again.source = said
+              @refusals << again
               @speculation.taint = @speculation.taint + 1
             end
           end
         end
       end
       if latest = @def_instances[k]?
+        LateInstances.take_noted if latest.late_noted
         instance : DefInstance = latest
         answer : Type? = nil
         @speculation.recursive_frames.each do |frame|
@@ -9142,6 +9270,17 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     nil
+  end
+
+  # Whether *node* calls an instance that failed in an earlier probe, which was told so, and declares no return type:
+  # hosted keeps the instance with no type, so the call has none and what reads it says nothing.
+  def call_failed_before?(key : String?, definition : Def, node : Call) : Bool
+    return false if key.nil? || !definition.return_type.nil? || @dead_depth > 0
+    collect = @probe_collect
+    return false if collect.nil? || !collect.live || !collect.told_instance?(key.as(String))
+    @node_types.delete(node)
+    @untyped_reasons[node] = LEAF_CALL_REASON
+    true
   end
 
   # While visit(Expressions) settles, the instance of `key` typed for an earlier entry of its block's flow, when that
@@ -9488,12 +9627,16 @@ pub class MainVisitor < TypeNodeHost
     own_settle = @own_settle_depth
     @own_settle_depth = 0
     refusals_before = @refusals.size
+    late_notes = LateInstances.notes
     live_probe : ProbeCollect? = nil
     if collect = @probe_collect
       live_probe = collect if collect.live
     end
     result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
     @own_settle_depth = own_settle
+    if (k = cache_key) && LateInstances.notes > late_notes && (made = @def_instances[k]?)
+      made.late_noted = true
+    end
     if (collect = live_probe) && @refusals.size > refusals_before && (k = cache_key) && @dead_depth == 0
       if @speculation.depth == 0
         collect.fail(k, @refusals[refusals_before])
@@ -10784,7 +10927,7 @@ pub class MainVisitor < TypeNodeHost
     end
     body = splice_def_body(body.as(ASTNode))
     target_def.body = body.as(ASTNode)
-    recursive_frame = RecursiveFrame.new(cache_key, target_def, key)
+    recursive_frame = RecursiveFrame.new(cache_key, target_def, key, @refusals.size)
     recursive_frame.returns = @return_types
     @speculation.recursive_frames << recursive_frame
     recursive_cache_mark = @speculation.recursive_cache_writes.size
@@ -12632,10 +12775,11 @@ pub class MainVisitor < TypeNodeHost
       @type_filters = nil
       return false
     end
-    # What reads a call left untyped for want of a concrete class (leaf_call_untyped?) is untyped too.
-    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call?(arg) }
+    # What reads a call left untyped for want of a concrete class (leaf_call_untyped?) is untyped too, also through a
+    # literal that holds one (`merge([a, leaf.call])`).
+    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call_below?(arg) }
     if !leaf_arg && (named = node.named_args)
-      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call?(arg.value) }
+      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call_below?(arg.value) }
     end
     if leaf_arg
       @node_types.delete(node)
@@ -12749,7 +12893,7 @@ pub class MainVisitor < TypeNodeHost
       if generic_class_member?(rec_type)
         written_receiver = rec_type
         generic_written_receiver = rec_type
-        LateInstances.note(rec_type)
+        LateInstances.note(rec_type, @program.type_clock)
         rec_type = generic_class_receiver(rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)
       end
@@ -13407,6 +13551,10 @@ pub class MainVisitor < TypeNodeHost
     arguments = expanded.as(CallExpansion).arguments
     instantiated_def : Def
     ret_t : Type? = nil
+    if call_failed_before?(dkey, original_def, node)
+      @matched_call_args.delete(node)
+      return nil
+    end
     if hit = cached_instance(dkey, node)
       instantiated_def = hit.definition
       ret_t = hit.return_type
@@ -13556,7 +13704,7 @@ pub class MainVisitor < TypeNodeHost
             counts.clear
           end
         elsif written = site.generic_receiver
-          LateInstances.note(written)
+          LateInstances.note(written, @program.type_clock)
           receiver = generic_class_receiver(written)
           next if receiver.full_name == site.receiver.full_name
           seen.add(site.call.object_id)
@@ -13588,7 +13736,7 @@ pub class MainVisitor < TypeNodeHost
     members.each do |member|
       virtual = member.is_a?(VirtualMetaclassType) ? member.as(VirtualMetaclassType).instance_type : member
       next unless virtual.is_a?(VirtualType)
-      TypeQueries.all_subclasses(virtual.as(VirtualType).base_type).each { |sub| LateInstances.note(sub) }
+      TypeQueries.all_subclasses(virtual.as(VirtualType).base_type).each { |sub| LateInstances.note(sub, @program.type_clock) }
     end
     nil
   end
@@ -14208,6 +14356,11 @@ pub class MainVisitor < TypeNodeHost
     @call_arguments[node] = arguments if node.named_args || arguments.size != node.args.size
     instantiated_def : Def
     body_ret : Type? = nil
+    if call_failed_before?(dkey, original_def, node)
+      @call_arguments.delete(node)
+      @type_filters = nil
+      return false
+    end
     if hit = cached_instance(dkey, node)
       # cached_instance checked the caller and merged the block's writes.
       # The call keeps its typed clone, return type and recorded block breaks.

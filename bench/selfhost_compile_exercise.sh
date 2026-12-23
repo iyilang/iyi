@@ -733,28 +733,83 @@ leaf_paren_port() {
 leaf_yield_port() {
   prelude_port leaf_yield "$REPO/bench/fixtures/compile_leaf_yield" main.iyi
 }
-# A refused compile that runs again for each probe that stops at the same def leaves nothing of the earlier runs' typed programs behind: its
-# peak memory with thirty callers is near that of one run (a few hundred MB), where the leak held every run's program (about a GB).
-probe_loop_memory_port() {
-  local peak runs
-  rm -f "$WORK/probe_loop.peak" "$WORK/iyi_probe_loop$EXE"
-  # The probes one run at a time (thirty-two runs here), where a run that kept its typed program shows.
-  IYI_NO_PROBE_COLLECT=1 /usr/bin/time -f '%M' -o "$WORK/probe_loop.peak" "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_probe_loop.iyi" -o "$WORK_NATIVE/iyi_probe_loop$EXE" --target "$PORT_TARGET" --prelude > "$WORK/iyi_probe_loop.log" 2>&1
-  [ ! -e "$WORK/iyi_probe_loop$EXE" ] || { set_why "compile_probe_loop was built, hosted refuses it"; return 1; }
-  grep -q 'integer operands of different types' "$WORK/iyi_probe_loop.log" || { set_why "compile_probe_loop is not refused as hosted refuses it"; return 1; }
-  peak=$(tail -n 1 "$WORK/probe_loop.peak")
-  if [ "$peak" -gt 700000 ]; then
-    set_why "the compile of compile_probe_loop peaked at $peak KB"
+# A variable an `&&` assigns such a call to has no type where the condition holds: the branch that reads it is no refusal.
+leaf_assign_port() {
+  prelude_port leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi
+}
+# refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
+refusal_typings_port() {
+  local fixture=$1 limit=$2 runs tag
+  tag=$(basename "$fixture" .iyi)
+  rm -f "$WORK/typings$EXE"
+  "$IYI" build -o "$WORK_NATIVE/typings_cr$EXE" "$REPO_NATIVE/$fixture" > "$WORK/typings_cr.log" 2>&1 && { set_why "the shipped compiler builds $tag"; return 1; }
+  "$COMPILE" "$REPO_NATIVE/$fixture" -o "$WORK_NATIVE/typings$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/typings.log" 2>&1
+  [ ! -e "$WORK/typings$EXE" ] || { set_why "$tag was built, hosted refuses it"; return 1; }
+  probe_errors_lines hosted "$WORK/typings_cr.log" > "$WORK/typings_hosted.txt"
+  probe_errors_lines port "$WORK/typings.log" > "$WORK/typings_port.txt"
+  if [ ! -s "$WORK/typings_hosted.txt" ] || ! cmp -s "$WORK/typings_hosted.txt" "$WORK/typings_port.txt"; then
+    set_why "$tag is refused with $(tr '\n' '|' < "$WORK/typings_port.txt"), hosted says $(tr '\n' '|' < "$WORK/typings_hosted.txt")"
     return 1
   fi
-  # The thirty callers stop at the one def that does not type: the probes are typed once with what each says kept, and once more
-  # without them (hosted types each probe once), not once for each caller.
-  rm -f "$WORK/iyi_probe_loop$EXE"
-  "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_probe_loop.iyi" -o "$WORK_NATIVE/iyi_probe_loop$EXE" --target "$PORT_TARGET" --prelude > "$WORK/iyi_probe_loop2.log" 2>&1
-  grep -q 'integer operands of different types' "$WORK/iyi_probe_loop2.log" || { set_why "compile_probe_loop is not refused as hosted refuses it with its probes collected"; return 1; }
-  runs=$(grep -c '^iyi: panic:' "$WORK/iyi_probe_loop2.log" || true)
-  if [ "$runs" -gt 6 ]; then
-    set_why "the compile of compile_probe_loop typed the program $runs times"
+  runs=$(grep -c '^\[phase\] bodies: start' "$WORK/typings.log" || true)
+  if [ "$runs" -gt "$limit" ]; then
+    set_why "$tag was typed $runs times before it was refused, $limit at most"
+    return 1
+  fi
+  return 0
+}
+# A def that does not type, beside a call through a base with a generic subclass: that call typed again with the instance made
+# first is one more typing, and the def's error is known at the first.
+refusal_typed_once_port() {
+  refusal_typings_port bench/fixtures/compile_refusal_once_refused.iyi 1
+}
+refusal_typed_twice_port() {
+  refusal_typings_port bench/fixtures/compile_refusal_late_refused.iyi 2
+}
+# Thirty defs that call one that does not type are typed in the one run hosted takes, not in one run for each.
+probe_loop_port() {
+  refusal_typings_port bench/fixtures/compile_probe_loop.iyi 1
+}
+# A def whose typing raises ends neither the run nor what the defs after it say.
+probe_raise_port() {
+  refusal_typings_port bench/fixtures/compile_probe_raise_refused.iyi 1
+}
+# What a refused program costs does not grow with the defs that do not type: twenty of them, beside a call whose instances
+# are made late, take the two typings one takes.
+probe_many_port() {
+  refusal_typings_port bench/fixtures/compile_probe_many_refused.iyi 2
+}
+# The program compile_probe_many_refused stands for, at a size whose typing is most of the heap: the fixture and 1,200 classes
+# with a few defs each. Without the fixture's last line nothing makes an instance late and the program is typed once.
+write_probe_memory() {
+  awk 'BEGIN {
+    for (i = 0; i < 1200; i++) {
+      printf "class Item%d\n  getter id : Int32\n  getter name : String\n  getter tags : Array(String)\n\n", i
+      printf "  def initialize(@id : Int32, @name : String, @tags : Array(String))\n  end\n\n"
+      printf "  def label : String\n    \"#{@name} (#{@id})\"\n  end\n\n"
+      printf "  def score(weights : Hash(String, Int32)) : Int32\n    total = 0\n    @tags.each do |tag|\n      if weight = weights[tag]?\n        total += weight\n      end\n    end\n    total\n  end\nend\n\n"
+      printf "def best%d(items : Array(Item%d), weights : Hash(String, Int32)) : Item%d?\n  top : Item%d? = nil\n  most = -1\n", i, i, i, i
+      printf "  items.each do |item|\n    score = item.score(weights)\n    if score > most\n      most = score\n      top = item\n    end\n  end\n  top\nend\n\n"
+    }
+  }'
+  if [ "$1" = late ]; then cat "$REPO/bench/fixtures/compile_probe_many_refused.iyi"
+  else sed '/^def show/,/^end/d; $d' "$REPO/bench/fixtures/compile_probe_many_refused.iyi"; fi
+}
+# The first of two typings is garbage when the second starts, and its memory is collected before it: the peak is near that
+# of one typing (1.4 times it; 2.3 times it when the first is left standing).
+probe_memory_port() {
+  local kind runs once twice
+  for kind in plain late; do
+    write_probe_memory "$kind" > "$WORK/probe_memory_$kind.iyi"
+    /usr/bin/time -f '%M' -o "$WORK/probe_memory_$kind.peak" "$COMPILE" "$WORK_NATIVE/probe_memory_$kind.iyi" -o "$WORK_NATIVE/probe_memory$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/probe_memory_$kind.log" 2>&1
+    grep -q '^20 errors, one per definition' "$WORK/probe_memory_$kind.log" || { set_why "the $kind program is not refused with its twenty errors"; return 1; }
+  done
+  runs=$(grep -c '^\[phase\] bodies: start' "$WORK/probe_memory_late.log" || true)
+  [ "$runs" = 2 ] || { set_why "the late program was typed $runs times, not twice: nothing is measured"; return 1; }
+  once=$(tail -n 1 "$WORK/probe_memory_plain.peak")
+  twice=$(tail -n 1 "$WORK/probe_memory_late.peak")
+  if [ $((twice * 10)) -gt $((once * 18)) ]; then
+    set_why "two typings peaked at $twice KB, one at $once KB"
     return 1
   fi
   return 0
@@ -1166,6 +1221,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5')" ] \
+   && leaf_assign_port; then
+  echo "  compile_leaf_assign: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_leaf_assign diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped leaf_yield "$REPO/bench/fixtures/compile_leaf_yield" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_yield.txt")" = "ok" ] \
    && leaf_yield_port; then
@@ -1184,17 +1248,6 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
-  if probe_loop_memory_port; then
-    echo "  compile_probe_loop: refused as hosted refuses it, in $(tail -n 1 "$WORK/probe_loop.peak") KB"
-  else
-    echo "  FAIL: compile_probe_loop: $(cat "$WORK/why" 2>/dev/null)"
-    status=1
-  fi
-  rm -f "$WORK/why"
-else
-  host_limited "selfhost_compile: the probe loop's peak memory is read where GNU time is (linux-x86_64)"
-fi
 if prelude_shipped generic_meta_proc "$REPO/bench/fixtures/compile_generic_meta_proc" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_generic_meta_proc.txt")" = "$(printf 'big')" ] \
    && generic_meta_proc_port; then
@@ -1574,6 +1627,29 @@ probe_errors_parity() {
 }
 probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_errors_refused.iyi
 probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
+probe_errors_parity "defs that call one that does not type" bench/fixtures/compile_probe_errors_called_refused.iyi
+rm -f "$WORK/why"
+for typings in refusal_typed_once_port refusal_typed_twice_port probe_loop_port probe_raise_port probe_many_port; do
+  if "$typings"; then
+    echo "  properly refused: $typings, hosted's errors ($(grep -c '^\[phase\] bodies: start' "$WORK/typings.log") typings)"
+    refusals=$((refusals + 1))
+  else
+    echo "  FAIL: $typings: $(cat "$WORK/why" 2>/dev/null)"
+    status=1
+  fi
+  rm -f "$WORK/why"
+done
+if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
+  if probe_memory_port; then
+    echo "  properly refused: two typings in $(tail -n 1 "$WORK/probe_memory_late.peak") KB, one in $(tail -n 1 "$WORK/probe_memory_plain.peak") KB"
+  else
+    echo "  FAIL: probe_memory_port: $(cat "$WORK/why" 2>/dev/null)"
+    status=1
+  fi
+  rm -f "$WORK/why"
+else
+  host_limited "selfhost_compile: the memory of a program typed twice is read where GNU time is (linux-x86_64)"
+fi
 # A def's parameters without parentheses: the port's syntax error carries its own place, the sentence is hosted's.
 def_parens_refused() {
   local rc=0
@@ -3035,28 +3111,50 @@ check_probe_errors_rebuilt() {
 }
 mutate_compiler_source "only the first def that does not type is told" \
   "$REPO/src/compiler/compiler.iyi" \
-  '    while !@refusal.nil? && !@config.keep_going && !@probe_failed.empty? && probe_runs < PROBE_RUNS' \
-  '    while !@refusal.nil? && !@config.keep_going && false && !@probe_failed.empty? && probe_runs < PROBE_RUNS' \
+  '    return errors[0] if errors.size == 1' \
+  '    return errors[0] if true' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
 mutate_compiler_source "the errors of several defs are not set after the first as Error lines" \
   "$REPO/src/compiler/compiler.iyi" \
   $'    rest = errors[1, errors.size - 1].map { |message| "\\nError: #{message}" }.join' \
   $'    rest = errors[1, errors.size - 1].map { |message| "\\n#{message}" }.join' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
-# The probes one run at a time, each run leaving out the ones the runs before it found (original_probe).
-check_probe_errors_sequential() {
-  IYI_NO_PROBE_COLLECT=1 check_probe_errors_rebuilt "$@"
-}
-mutate_compiler_source "a probe's number among all the probes forgets the ones left out" \
+mutate_compiler_source "the probes are not collected" \
   "$REPO/src/compiler/compiler.iyi" \
-  '    skipped.sorted.each { |number| found += 1 if number <= found }' \
-  '    skipped.sorted.each { |number| found += 0 if number <= found }' \
-  -- check_probe_errors_sequential "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
-mutate_compiler_source "a def that did not type is told again by the def that calls it" \
-  "$REPO/src/compiler/compiler.iyi" \
-  '        unless Compiler.said_before?(@probe_errors, @probe_error_at, said, @probe_at[at])' \
-  '        unless false' \
-  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_once_refused.iyi"
+  '    typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering?' \
+  '    typed.visitor.probe_collect = nil' \
+  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+mutate_compiler_source "the defs after one whose typing raised are not typed" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      from = collect.number + 1' \
+  '      from = count' \
+  -- check_port_fn probe_raise_port
+mutate_compiler_source "an instance whose typing raised is typed again by the next def that calls it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        collect.fail(key, @refusals[frame.refusal_mark])' \
+  '        @def_instances.delete(key)' \
+  -- check_port_fn probe_raise_port
+CALLED_REFUSED="$REPO/bench/fixtures/compile_probe_errors_called_refused.iyi"
+mutate_compiler_source "a call of a def that did not type and declares no return type is typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false if key.nil? || !definition.return_type.nil? || @dead_depth > 0' \
+  '    return false if true || key.nil? || !definition.return_type.nil? || @dead_depth > 0' \
+  -- check_probe_errors_rebuilt "$CALLED_REFUSED"
+mutate_compiler_source "a call of a def that did not type says again what the def said" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return @told.includes?(refusal.object_id)' \
+  '      return false' \
+  -- check_probe_errors_rebuilt "$CALLED_REFUSED"
+mutate_compiler_source "a def met after the first error of its probe is taken for one that was told" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return @told.includes?(refusal.object_id)' \
+  '      return true' \
+  -- check_probe_errors_rebuilt "$CALLED_REFUSED"
+mutate_compiler_source "a name that does not resolve in a def ends the compile" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      refuse_port(message) unless @probing' \
+  '      refuse_port(message)' \
+  -- check_probe_errors_rebuilt "$CALLED_REFUSED"
 check_def_parens() {
   if ! rebuild_mutated_compile; then
     set_why "the mutated compiler did not build"
@@ -3436,34 +3534,64 @@ mutate_compiler_source "a parenthesised expression that ends in a leaf call is n
   '      elsif leaf_call?(node.expressions[node.expressions.size - 1])' \
   '      elsif false && leaf_call?(node.expressions[node.expressions.size - 1])' \
   -- check_port_fn leaf_paren_port
+mutate_compiler_source "a variable an && assigns a leaf call to is not filtered" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        @type_filters = TypeFilters.assign_var(value_type_filters, name) if needs_type_filters?' \
+  '        @type_filters = nil' \
+  -- check_port_fn leaf_assign_port
+mutate_compiler_source "a local declared with a leaf call is not declared" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          leave_untyped_local(v.name, val)' \
+  '          nil' \
+  -- check_port_fn leaf_assign_port
+mutate_compiler_source "a literal that holds a leaf call is an argument refused for its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call_below?(arg) }' \
+  '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call?(arg) }' \
+  -- check_port_fn leaf_assign_port
+mutate_compiler_source "a declaration stores the value of a call that traps" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  # As codegen_assign: a value that ends the block (a call with no type, which traps) is stored nowhere.
+  return if block_ended?(low)' \
+  '  # As codegen_assign: a value that ends the block (a call with no type, which traps) is stored nowhere.' \
+  -- check_port_fn leaf_assign_port
+mutate_compiler_source "a variable assigned a leaf call before the && ends is not filtered" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          next if cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
+  '          next if true || cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
+  -- check_port_fn leaf_assign_port
+# What a refused program costs (LateInstances): a refusal no call on a generic class can have caused is not put off, and the
+# run that put one off finds the instances itself.
+mutate_compiler_source "every refusal after a call on a generic class is put off" \
+  "$REPO/src/compiler/semantic/late_instances.iyi" \
+  '    @@root_mark = @@notes' \
+  '    @@root_mark = 0' \
+  -- check_port_fn refusal_typed_once_port
+mutate_compiler_source "an instance typed with a call on a generic class does not say so" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        LateInstances.take_noted if latest.late_noted' \
+  '        LateInstances.take_noted if false && latest.late_noted' \
+  -- check_port_fn refusal_typed_twice_port
+mutate_compiler_source "a run that reached the end does not say what instances it found" \
+  "$REPO/src/compiler/semantic/late_instances.iyi" \
+  '    @@harvested = true' \
+  '    @@harvested = false' \
+  -- check_port_fn refusal_typed_twice_port
+if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
+  mutate_compiler_source "a typing stands in memory beside the one that follows it" \
+    "$REPO/src/compiler/compiler.iyi" \
+    '      forget_typed_program
+      clear_dead_stack
+      collect_garbage
+      result = compile_once(root_filename)' \
+    '      result = compile_once(root_filename)' \
+    -- check_port_fn probe_memory_port
+fi
 mutate_compiler_source "a yield whose block ends in a leaf call is not untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        if type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)' \
   '        if false && type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)' \
   -- check_port_fn leaf_yield_port
-if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
-  mutate_compiler_source "a probe that calls a def that did not type does not say what it said" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '              collect.note(said.reason, ProbeCollect.site_of(said))' \
-    '              nil' \
-    -- check_port_fn probe_loop_memory_port
-  mutate_compiler_source "the probes are typed one run at a time" \
-    "$REPO/src/compiler/compiler.iyi" \
-    '    typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering? || ENV["IYI_NO_PROBE_COLLECT"]? == "1"' \
-    '    typed.visitor.probe_collect = nil' \
-    -- check_port_fn probe_loop_memory_port
-fi
-# What a compile run keeps of its typed program by name is dropped when the next run starts, refused or not.
-if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
-  mutate_compiler_source "a run keeps the typed program of the one before it" \
-    "$REPO/src/compiler/compiler.iyi" \
-    '    MacroTypeKeys.reset
-    CallCover.reset
-    OwnerTables.reset
-    # The macros of this compile read' \
-    '    # The macros of this compile read' \
-    -- check_port_fn probe_loop_memory_port
-fi
 mutate_compiler_source "a proc literal in a class method of a generic class has no class owner" \
   "$REPO/src/compiler/lower/proc.iyi" \
   '  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?' \

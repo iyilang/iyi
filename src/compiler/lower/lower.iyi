@@ -1157,6 +1157,8 @@ pub def codegen_declare_var(low : Lowerer, node : TypeDeclaration) : Nil
   low.needs_value = true
   codegen_part(low, declared_address, value.as(ASTNode))
   low.needs_value = wants
+  # As codegen_assign: a value that ends the block (a call with no type, which traps) is stored nowhere.
+  return if block_ended?(low)
   v = low.last
   raise "BUG: the declared value left no value (hosted codegen.cr: codegen_assign)" if v.nil?
   vt = low.analysed.type_of?(value.as(ASTNode))

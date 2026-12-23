@@ -1,5 +1,5 @@
-# A def that does not type, called by thirty others: each caller's definition probe stops at it, so the compile runs again once for each and
-# the refusal is the one hosted gives. What a run keeps of its typed program must not outlive it: the compile's memory is flat in the callers.
+# A def that does not type, called by thirty others: hosted types each def once and keeps what the first said, so the program is
+# typed once however many call it (bench/selfhost_compile_exercise.sh).
 def bad(a : Int64, b : Int32) : Int64
   a + b
 end

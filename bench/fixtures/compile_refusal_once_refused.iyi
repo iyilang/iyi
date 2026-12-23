@@ -1,0 +1,36 @@
+# A def and the program's own code that do not type, beside calls through a base with a generic subclass that are typed over
+# every instance: nothing the instances could change is refused, so the program is typed once
+# (bench/selfhost_compile_exercise.sh).
+abstract class Shape
+  abstract def area : Int32
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+
+  def area : Int32
+    7
+  end
+end
+
+class Wall
+  getter tile : Tile(Int32) = Tile.new(3)
+end
+
+def show(s : Shape) : Int32
+  s.area
+end
+
+def victim(x : Int32) : String
+  x.nope
+end
+
+def second(x : Int32) : Int32
+  victim(x)
+end
+
+puts show(Wall.new.tile)
+puts 1.zork

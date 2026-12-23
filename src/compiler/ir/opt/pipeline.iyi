@@ -245,6 +245,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
       unless fn.declaration?
         k = begin_at
         gate_changed = false
+        barrier_changed = false
         group_changed = false
         start_used = 0
         start_size = 0
@@ -253,7 +254,8 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
           start_size = instruction_count(fn)
         end
         while k < end_at
-          break if k > begin_at && selective_escape && !gate_changed
+          # The barrier pass runs after every escape pass; the cleanup after it runs when either rewrote the function.
+          break if k > begin_at + 1 && selective_escape && !gate_changed && !barrier_changed # barrier-gate
           if clock = timings
             started = Time.monotonic
             changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
@@ -263,6 +265,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
           end
           group_changed = true if changed
           gate_changed = changed if k == begin_at && selective_escape
+          barrier_changed = changed if k == begin_at + 1 && selective_escape
           if changed && options.verify_each
             errors = verify_function(mod, fn)
             unless errors.empty?

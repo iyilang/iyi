@@ -12525,6 +12525,7 @@ end
 # (`../main.iyi` is not `main.iyi`), and an absolute one stops at its root; the loader's file names and these keys
 # then agree, whichever directory the entry is in.
 pub def normalize_path(path : String) : String
+  return path if normal_path?(path)
   parts = [] of String
   absolute = path.starts_with?("/")
   path.split("/").each do |seg|
@@ -12540,6 +12541,23 @@ pub def normalize_path(path : String) : String
   end
   joined = parts.join("/")
   path.starts_with?("/") ? "/#{joined}" : joined
+end
+
+# Whether no segment of a path is empty, `.` or `..`: nearly every path asked about, the loader's own.
+def normal_path?(path : String) : Bool
+  size = path.bytesize
+  first = size > 0 && path.byte_at(0) == 47_u8 ? 1 : 0 # '/'
+  at = first
+  while at <= size
+    if at == size || path.byte_at(at) == 47_u8
+      length = at - first
+      return false if length == 0
+      return false if path.byte_at(first) == 46_u8 && (length == 1 || (length == 2 && path.byte_at(first + 1) == 46_u8)) # '.'
+      first = at + 1
+    end
+    at = at + 1
+  end
+  true
 end
 
 # The directory a file lives in.

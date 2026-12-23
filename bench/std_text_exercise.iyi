@@ -10,12 +10,12 @@
 #
 # Every section prints a progress line and raises on mismatch.
 
+@[Unsafe("builds strings from bytes and places their final byte against a protected page")]
 import std/text
 
-@[Unsafe("builds strings from bytes and places their final byte against a protected page")]
 module StringEqualityExercise
   def self.check(a : String, b : String, length : Int32)
-    raise "string equality: equal" unless a == b && b == a
+    raise "string equality: equal length #{length}" unless a == b && b == a
     i = 0
     while i < length
       old = b.to_unsafe[i]
@@ -64,8 +64,8 @@ module StringEqualityExercise
       raise "string equality: protect" unless LibStringEqualityPages.mprotect((b_map.as(UInt8*) + page).as(Void*), page.to_u64, 0) == 0
       length = 0
       while length <= 80
-        a_header = a_map.as(UInt8*) + page - length - 8
-        b_header = b_map.as(UInt8*) + page - length - 8
+        a_header = a_map.as(UInt8*) + (page - length - 8)
+        b_header = b_map.as(UInt8*) + (page - length - 8)
         a_header.as(Int32*)[0] = length
         a_header.as(Int32*)[1] = 0
         b_header.as(Int32*)[0] = length

@@ -249,7 +249,7 @@ prove_fails_prelude() {
 }
 
 prove_fails_prelude "string equality tail shifted" string_eq_shift "string equality: difference" \
-  's/^      index = bytesize - 8$/      index = bytesize - 9/'
+  's/(bytesize - 8)/(bytesize - 9)/g'
 
 # 8. Multi-byte char to_s encoding broken, in the prelude
 # A string built without its count is counted by `size`; answering the

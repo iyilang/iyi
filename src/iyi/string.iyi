@@ -519,13 +519,11 @@ class String
     !byte_index(other).nil?
   end
 
-  # Where *search* first starts at or after byte *offset* - counted from
-  # the end when negative - in bytes, as Crystal's `byte_index` answers.
-  # Naive while that is cheap, and Rabin-Karp - one rolling hash per
-  # position, bytes compared only where it matches - once more than four
-  # bytes a position have been compared: a needle that keeps almost
-  # matching, `"a" * 1000 + "b"` in a run of `a`, made the naive loop
-  # n * m, 222 ms for a megabyte.
+  # Where *search* starts at or after byte *offset*, counted from the end
+  # when negative. Start naively, then use Rabin-Karp after comparing more
+  # than four bytes per position, comparing bytes only when hashes match.
+  # A near-matching needle made the naive
+  # loop n * m, 222 ms for a megabyte.
   def byte_index(search : String, offset : Int32 = 0) : Int32?
     offset = offset + bytesize if offset < 0
     return nil if offset < 0 || offset > bytesize
@@ -574,17 +572,13 @@ class String
     end
   end
 
-  # Compare full words without reading beyond either string. Loads need no
-  # alignment, and the final word may overlap one already compared.
   def ==(other : String) : Bool
     return false unless bytesize == other.bytesize
-    a = to_unsafe
-    b = other.to_unsafe
+    a = to_unsafe; b = other.to_unsafe
     return true if a.address == b.address
     index = 0
     while index + 32 <= bytesize
-      x = (a + index).as(Pointer(UInt64))
-      y = (b + index).as(Pointer(UInt64))
+      x = (a + index).as(Pointer(UInt64)); y = (b + index).as(Pointer(UInt64))
       return false unless (x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]) == 0_u64
       index = index + 32
     end
@@ -594,19 +588,12 @@ class String
         index = index + 8
       end
       return true if index == bytesize
-      index = bytesize - 8
-      return (a + index).as(Pointer(UInt64)).value == (b + index).as(Pointer(UInt64)).value
+      return (a + (bytesize - 8)).as(Pointer(UInt64)).value == (b + (bytesize - 8)).as(Pointer(UInt64)).value
     end
-    if bytesize >= 4
-      return false unless a.as(Pointer(UInt32)).value == b.as(Pointer(UInt32)).value
-      index = 4
-    end
-    if index + 2 <= bytesize
-      return false unless (a + index).as(Pointer(UInt16)).value == (b + index).as(Pointer(UInt16)).value
-      index = index + 2
-    end
-    return false if index < bytesize && a[index] != b[index]
-    true
+    return false if bytesize >= 4 && a.as(Pointer(Int32)).value != b.as(Pointer(Int32)).value
+    index = bytesize >= 4 ? 4 : 0
+    return (a + index).as(Pointer(UInt16)).value == (b + index).as(Pointer(UInt16)).value && (index + 2 == bytesize || a[index + 2] == b[index + 2]) if index + 2 <= bytesize
+    index == bytesize || a[index] == b[index]
   end
 
   # Byte order, which for ASCII is dictionary order with the capitals first;

@@ -866,7 +866,7 @@ body_prove prove_mutation "a block parameter's type refuses a path to a private 
   '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its base type" "$MAIN_VISITOR" \
   '      owner = virtual.base_type' \
-  '      owner = rec_type' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
+  '      owner = virtual' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
 body_prove prove_mutation "an abstract virtual base's undefined method names its first concrete subtype" "$MAIN_VISITOR" \
   '      if owner.abstract?' \
   '      if false' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1

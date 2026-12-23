@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_conv"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store narrow_conv"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -212,6 +212,13 @@ mutation 'isel: a 32-bit rotate is done in 64 bits' "$ISEL" \
   '    m.size = t.bits == 32 ? 32 : 64' \
   '    m.size = 64' release rotates
 # rotate-end
+
+# narrow-begin
+# A store of a cut value writes its low bytes only when the cut value has no other reader.
+mutation 'isel: a cut value with a second reader is still left out, so the reader sees a register nobody wrote' "$ISEL" \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc && single_local_use?(value, block)' \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc' release narrow_store
+# narrow-end
 
 # imm-begin
 # A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the

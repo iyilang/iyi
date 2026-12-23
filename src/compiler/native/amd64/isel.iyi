@@ -97,6 +97,8 @@ enum DeferredKind
   Rotate
   # an inttoptr of integer arithmetic (add, shl by 0..3) that the loads and stores through it take as base, index and displacement
   IntAddress
+  # a trunc to 8, 16 or 32 bits whose one use is the store of it: the store writes the low bytes of the wider register
+  Narrow
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
@@ -1458,7 +1460,9 @@ class X64Isel
       emit(m)
       return
     end
-    vals = materialize(i.args[0])
+    value = i.args[0]
+    value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+    vals = materialize(value)
     flat = flatten_leaves(@layout, i.args[0].type)
     k = 0
     while k < flat.size
@@ -2746,10 +2750,22 @@ class X64Isel
           plan_address(i.args[0], block)
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst
           plan_address(i.args[1], block)
+          plan_narrow_store(i, block)
         end
       end
       block = block + 1
     end
+  end
+
+  # A store of `trunc x to iN` (N of 8, 16 or 32) that nothing else reads writes the low N bits of x's register: the
+  # truncation's own sign extension, which the canonical form asks for, would be dead.
+  def plan_narrow_store(store : Inst, block : Int32) : Nil
+    value = store.args[0]
+    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc && single_local_use?(value, block)
+    t = value.type
+    src = value.as(Inst).args[0].type
+    return unless t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) && src.int? && !i128?(src) && !long_int?(src)
+    @deferred[value] = DeferredKind::Narrow
   end
 
   # `or (shl x, k), (lshr x, w - k)` over a value of w bits is a rotate left by k: one instruction where the two

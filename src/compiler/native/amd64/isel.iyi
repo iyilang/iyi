@@ -2507,9 +2507,11 @@ class X64Isel
     elsif op == Op::ZExt && @zero_loads.has_key?(i.args[0])
       bind_result(i, [src]) # the load zero-extended it
     elsif op == Op::ZExt
-      bind_result(i, [canon(zext(src, src_type), t)])
+      # The zero extension of an operand narrower than the result is a positive value of the result's width: canonical.
+      bind_result(i, [zext(src, src_type)]) # zext-canonical
     elsif op == Op::SExt
-      bind_result(i, [canon(signed_value(src, src_type), t)])
+      # The sign extension of a canonical operand is the same value in a wider type, which the register already holds.
+      bind_result(i, [signed_value(src, src_type)]) # sext-canonical
     elsif op == Op::PtrToInt
       bind_result(i, [canon(src, t)])
     elsif op == Op::BitCast && src_type.float? && t.int?

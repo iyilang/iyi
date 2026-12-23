@@ -235,6 +235,17 @@ mutation 'isel: a load asked to zero-extend is made with its sign' "$ISEL" \
     m.imm = frame ? 0_i64 : off' default,release zero_load narrow_conv
 # zero-end
 
+# canon-begin
+# A zero extension of a canonical operand is a positive value of the wider type and a sign extension of one is the same
+# register: neither is canonicalised again, and neither is skipped.
+mutation 'isel: a zero extension leaves the register as it is' "$ISEL" \
+  'bind_result(i, [zext(src, src_type)]) # zext-canonical' \
+  'bind_result(i, [src]) # zext-canonical' release,O0 narrow_conv narrow_wrap isel_edges zero_load
+mutation 'isel: a sign extension is a zero extension' "$ISEL" \
+  'bind_result(i, [signed_value(src, src_type)]) # sext-canonical' \
+  'bind_result(i, [zext(src, src_type)]) # sext-canonical' release,O0 narrow_conv narrow_wrap isel_edges
+# canon-end
+
 # imm-begin
 # A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the
 # width's own, the constant of a subtract is never moved to the other side, and one that does not fit 32 bits is in a register.

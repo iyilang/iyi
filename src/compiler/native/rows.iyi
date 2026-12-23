@@ -1,0 +1,57 @@
+@[Unsafe("a row is counted in at its full size before an element of it is written: the heap hands it out zeroed, and a fill of anything else writes every element through the row's pointer")]
+module compiler/native/rows
+
+import std/slice::{Slice}
+
+# The tables the native back end makes for each function and block: an element a virtual register, a block or a physical
+# register. Each is one allocation at its size, already zero; filled an element at a time, the rows of one allocation were
+# half a million pushes for hello world.
+
+pub def bool_row(n : Int32) : Array(Bool)
+  Array(Bool).unsafe_build(n)
+end
+
+# A set of virtual registers as bits, 64 to a word: the liveness rows. A dense row of Bool per block per pass made
+# liveness the slowest part of a large program (the compiler's own tool: several thousand registers in a function).
+pub def bit_row(n : Int32) : Array(UInt64)
+  word_row((n + 63) >> 6)
+end
+
+pub def word_row(n : Int32) : Array(UInt64)
+  Array(UInt64).unsafe_build(n)
+end
+
+pub def int_row(n : Int32, value : Int32) : Array(Int32)
+  row = Array(Int32).unsafe_build(n)
+  return row if value == 0
+  ptr = row.to_unsafe
+  k = 0
+  while k < n
+    ptr[k] = value
+    k = k + 1
+  end
+  row
+end
+
+pub def long_row(n : Int32) : Array(Int64)
+  Array(Int64).unsafe_build(n)
+end
+
+# *n* names for one list, until each is given its own.
+pub def list_row(n : Int32, value : Array(Int32)) : Array(Array(Int32))
+  row = Array(Array(Int32)).unsafe_build(n)
+  ptr = row.to_unsafe
+  k = 0
+  while k < n
+    ptr[k] = value
+    k = k + 1
+  end
+  row
+end
+
+# A copy of the bytes of *data*.
+pub def slice_of(data : Array(UInt8)) : Slice(UInt8)
+  copy = Slice(UInt8).new(data.size)
+  copy.copy_from(data.to_unsafe, data.size)
+  copy
+end

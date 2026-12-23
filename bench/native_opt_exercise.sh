@@ -381,6 +381,7 @@ fixture_check deadfn global_keep keep
 fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
 fixture_check deadfn asm_names changed
+fixture_check deadfn asm_dotted keep
 
 echo '== 2e. inliner chain decisions and callee cache invalidation'
 if ! "$PY" - "$(native_path "$DRV")" "$(native_path "$WORK")" <<'PY'
@@ -586,6 +587,7 @@ fixture_check ifconv callee changed
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
+fixture_check ifconv shape keep
 if ./bin/iyi build -o "$(native_path "$WORK/ifconv-compiler$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/ifconv-build.log" 2>&1 &&
    "$WORK/ifconv-compiler$EXE" "$(native_path "$FIXTURES/ifconv/overflow.iyi")" -o "$(native_path "$WORK/ifconv-overflow$EXE")" --pipeline typed --prelude --release --target "$NATIVE_TARGET" >>"$WORK/ifconv-build.log" 2>&1; then
   if ! "$WORK/ifconv-overflow$EXE" >"$WORK/ifconv-output" 2>"$WORK/ifconv-error" ||
@@ -1713,6 +1715,31 @@ prove_mutation 'IFCONV: the bypass cannot raise for the untaken operation' src/c
   '  calc.args[1] = k; hint.args[0] = overflow # mutation ifconv-unconditional: discard both conditions' \
   -- mutation_check IFCONV ifconv checked || fail 'IFCONV was not caught'
 mutation_result IFCONV
+prove_mutation 'IC1: the bypass edge may bring another value' src/compiler/ir/opt/ifconv.iyi \
+  ' && phi.targets[bypass_index] == bypass && phi.args[bypass_index] == x' \
+  ' && phi.targets[bypass_index] == bypass' \
+  -- mutation_check IC1 ifconv shape || fail 'IC1 was not caught'
+mutation_result IC1
+prove_mutation 'IC2: the block after the check may do work' src/compiler/ir/opt/ifconv.iyi \
+  '  return false unless normal.insts.size == 1 && normal.terminator.op == Op::Br' \
+  '  return false unless normal.terminator.op == Op::Br' \
+  -- mutation_check IC2 ifconv shape || fail 'IC2 was not caught'
+mutation_result IC2
+prove_mutation 'IC3: the join may have a second phi' src/compiler/ir/opt/ifconv.iyi \
+  '  return false if join.insts.size > 1 && join.insts[1].op == Op::Phi' \
+  '  return false if false' \
+  -- mutation_check IC3 ifconv shape || fail 'IC3 was not caught'
+mutation_result IC3
+prove_mutation 'IC4: the failure block may have a phi' src/compiler/ir/opt/ifconv.iyi \
+  '  return false unless failure.insts.empty? || failure.insts[0].op != Op::Phi' \
+  '  return false if false' \
+  -- mutation_check IC4 ifconv shape || fail 'IC4 was not caught'
+mutation_result IC4
+prove_mutation 'IC5: the condition is read twice without a freeze' src/compiler/ir/opt/ifconv.iyi \
+  'new_inst(Op::Freeze, cond.type, [cond] of Value)' \
+  'new_inst(Op::Or, cond.type, [cond, cond] of Value)' \
+  -- mutation_check IC5 ifconv checked || fail 'IC5 was not caught'
+mutation_result IC5
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
@@ -2152,6 +2179,11 @@ prove_mutation 'S9R8d: deadfn keeps only whole-symbol asm names' src/compiler/ir
   '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8)' \
   -- mutation_check S9R8d deadfn asm_names || fail 'S9R8d was not caught'
 mutation_result S9R8d
+prove_mutation 'S9R9: a dotted name in an asm template is not looked up' src/compiler/ir/opt/effects.iyi \
+  '    unusual.each do |fn|' \
+  '    ([] of Function).each do |fn|' \
+  -- mutation_check S9R9 deadfn asm_dotted || fail 'S9R9 was not caught'
+mutation_result S9R9
 prove_mutation 'S9R4a: a first GEP index of i1 true is sign-extended' src/compiler/ir/opt/escape.iyi \
   '    first = gep_index(inst.args[1]) # mutation S9-escape-gep-i1-first: sign-extend i1' \
   '    first = int_value(inst.args[1]) # mutation S9-escape-gep-i1-first: sign-extend i1' \

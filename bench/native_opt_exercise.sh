@@ -1996,6 +1996,21 @@ prove_mutation 'CH6: an arm that does something is dropped' src/compiler/ir/opt/
   '  arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0' \
   -- mutation_check CH6 ifconv choice_keep || fail 'CH6 was not caught'
 mutation_result CH6
+prove_mutation 'CH7: a known truth value is taken on the other side' src/compiler/ir/opt/ifconv.iyi \
+  '  if constant != known # flag-side' \
+  '  if constant == known # flag-side' \
+  -- mutation_check CH7 ifconv choice || fail 'CH7 was not caught'
+mutation_result CH7
+prove_mutation 'CH8: a known false is a known true' src/compiler/ir/opt/ifconv.iyi \
+  'new_inst(known ? Op::Or : Op::And,' \
+  'new_inst(known ? Op::And : Op::Or,' \
+  -- mutation_check CH8 ifconv choice || fail 'CH8 was not caught'
+mutation_result CH8
+prove_mutation 'CH9: a truth value of any making is taken' src/compiler/ir/opt/ifconv.iyi \
+  'known == 1 && phi.args.any? { |arg| flag?(arg) })' \
+  'known == 1)' \
+  -- mutation_check CH9 ifconv choice_keep || fail 'CH9 was not caught'
+mutation_result CH9
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

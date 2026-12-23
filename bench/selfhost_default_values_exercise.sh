@@ -558,7 +558,7 @@ prove_mutation "a default argument's __FILE__ reads the front end's name" "$REPO
   -- names_mutant_check || names_status=1
 prove_mutation "a failed cast's place ends with the node's own line" "$REPO/src/compiler/lower/primitives.iyi" \
   '    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")' \
-  '    place = place' \
+  '    place = "#{place}"' \
   -- names_mutant_check || names_status=1
 prove_mutation "a failed cast in a macro's text names the text's own column, not the site's" "$REPO/src/compiler/foundation/location.iyi" \
   '    @macro_expansion && @site_line > 0 ? @site_column : @column_number' \

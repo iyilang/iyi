@@ -649,7 +649,7 @@ bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int3
 bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
-bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString
+bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString\nTuple(Char, Int64)
 bodies_with_yield_autocast_virtual.iyi	scope-i64\nown-h
 bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 bodies_with_yield_macro.iyi	7

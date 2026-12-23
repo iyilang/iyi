@@ -161,18 +161,10 @@ pub class ClosureBinding
   end
 
   # A read in a `defer` cleanup's proc typed other than `whole`, the union hosted types every cleanup read with, or nil.
-  # Not one of a cleanup that narrows or writes the variable, whose first read already has that type: the variable
-  # is as the union holds it where the proc is made, so the reads hosted binds are the port's, and the ones that
-  # differ are the cleanup's own narrowed or written entries (iyi_defer_entries), typed from the variable as it stands.
   def odd_cleanup_read(whole : String) : Type?
-    name = @variable.name
     @cleanup_reads.each do |entry|
-      frame = entry[0]
       type = entry[1]
       next if type.full_name == whole
-      if first = @cleanup_first[frame.node.node_id]?
-        next if first.full_name == whole && (frame.narrowed.includes?(name) || frame.cleanup_written.includes?(name))
-      end
       return type
     end
     nil

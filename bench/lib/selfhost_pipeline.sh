@@ -3150,10 +3150,6 @@ prove_mutation "a read in a defer cleanup's proc is typed with the key of the sc
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if (literal = @literal_def) && literal.iyi_defer?' '      if (literal = @literal_def) && false' -- \
   builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
-prove_mutation "a cleanup's narrowed read is taken for one of the proc's reads that must have the union" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '        next if first.full_name == whole && (frame.narrowed.includes?(name) || frame.cleanup_written.includes?(name))' '        next if false' -- \
-  builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
 prove_mutation "a cleanup's reads of a variable it narrows are all bound to the union" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
@@ -3648,11 +3644,15 @@ prove_mutation "a narrowed-out lib call whose argument has no type is refused" \
   "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
   "      return refuse(node, \"can't deduce argument type\")" -- \
   builds_mutation_check pipeline_dead_lib_call "$DEAD_LIB_REFUSED" || status=1
-prove_mutation "a narrowed-out lib call whose argument has no type has no type either" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
-  "      return untyped(node, \"can't deduce argument type\")" -- \
-  builds_mutation_check pipeline_dead_lib_call "read before assignment to local variable 'length'" || status=1
+# The call has no type either: the mutant types it as the live call is, and the local it assigns is Nil where hosted's
+# is UInt64 (`Array(Nil)` for `Array(UInt64 | Nil)`); only a host that runs the program sees the difference.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prove_mutation "a narrowed-out lib call whose argument has no type has no type either" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
+    "      return untyped(node, \"can't deduce argument type\")" -- \
+    closure_run_mutation_check pipeline_dead_lib_call || status=1
+fi
 prove_mutation "a narrowed-out lib call whose argument has no type uses its lib" \
   "$REPO/src/compiler/semantic/lib_call.iyi" \
   '    if target.error.nil? && !target.untyped_args' '    if target.error.nil?' -- \
@@ -8145,7 +8145,7 @@ pipeline_check() {
   gate_run "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
   refusal="$(pipeline_first_refusal "$WORK/mut_b.log")"
   if [ "${_PM_ARMED:-0}" = 0 ]; then
-    case "$refusal" in 'lower: fail: '*'next outside a while or a block'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a next outside a loop" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
+    case "$refusal" in 'lower: fail: '*'passes a value above 128 bytes through memory'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a proc literal that passes a large value" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
     expected="iyi-compile-native: lower: ${refusal#lower: fail: }"
     if [ "$sb" -ne 1 ] || [ -e "$WORK/mut_b$EXE" ] || ! grep -Fxq "$expected" "$WORK/mut_b.err"; then
       echo "  INVALID: baseline refusal did not match its exact compiler diagnostic" >&2
@@ -8162,7 +8162,7 @@ pipeline_check() {
     return 0
   fi
   if [ "$sb" -eq 0 ] && { [ -e "$WORK/mut_b$EXE" ] || [ "$refusal" = "$(cat "$WORK/pipeline.expected-phase")" ]; }; then
-    echo "decisive: the refusal of a next outside a loop exited successfully or produced an executable"
+    echo "decisive: the refusal of a proc literal that passes a large value exited successfully or produced an executable"
     return 1
   fi
   echo "  INVALID: mutated refusal did not match the baseline (exit $sb)" >&2
@@ -8500,7 +8500,7 @@ headline_check() {
   rm -f "$WORK/headline_test$EXE"
   gate_run "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
   actual="$(pipeline_first_refusal "$WORK/headline_test.log")"
-  case "$actual" in 'lower: fail: '*'next outside a while or a block'*) ;; *) echo "  INVALID: expected refusal of a next outside a loop absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
+  case "$actual" in 'lower: fail: '*'passes a value above 128 bytes through memory'*) ;; *) echo "  INVALID: expected refusal of a proc literal that passes a large value absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
   expected="iyi-compile-native: lower: ${actual#lower: fail: }"
   if [ "$rc" -ne 1 ] || [ -e "$WORK/headline_test$EXE" ] || ! grep -Fxq "$expected" "$WORK/headline_test.err"; then
     echo "  INVALID: headline probe did not produce its exact refusal" >&2

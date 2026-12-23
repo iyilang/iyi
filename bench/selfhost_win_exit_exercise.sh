@@ -14,12 +14,13 @@
 # 0. No file under src/compiler declares or calls the C library's exit.
 # 1. The tool, built from this tree, run on a fixture the port refuses (compile_cvar_typed_value_refused: a class variable the port cannot type, which hosted refuses too) RUNS
 #    times, PARALLEL at a time, each under RUN_LIMIT seconds: every run exits 1 with its refusal, none hangs.
-# 2. The same program with the C library's exit, a mutant of the tool, hangs in some of the runs (Windows only: Linux's and
-#    macOS's `exit` has no suspended thread to leave): the proof is caught by the hang.
-# 3. A program that allocates on four threads and ends at once by `exit` or by an unhandled raise
-#    (bench/fixtures/exit_stress.iyi) is run as often: none hangs. The runtime's own exit is what the tool now uses.
+# 2. The C library's exit put back into the tool is caught by section 0's check.
+# 3. A program that allocates on four threads while a fifth collects back to back (bench/fixtures/exit_stress.iyi) and ends at
+#    once by `exit`, by an unhandled raise or by returning from `main`, is run as often: none hangs. Ended by the C library's
+#    exit instead, on Windows, one run in seventeen does: the control that shows the stress sees the hazard.
 #
-# Environment: WIN_EXIT_RUNS (default 1500), WIN_EXIT_PARALLEL (4), WIN_EXIT_LIMIT (20, seconds per run).
+# Environment: WIN_EXIT_RUNS (default 1500), WIN_EXIT_PARALLEL (4), WIN_EXIT_LIMIT (20, seconds per run); the control uses 300 runs
+# of 10 seconds.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1
@@ -178,40 +179,39 @@ else
 fi
 
 echo
-echo "== 2. The mutant that ends with the C library's exit hangs (Windows)"
-# A mutant of the tool: its refusal ends with the C library's exit, declared as the tool used to.
-mutant_exit() {
-  local tool_src="$REPO/src/compiler/tools/compile_native.iyi"
-  mutation_with_line "$tool_src" "module compiler/tools/compile_native" \
-    $'@[Unsafe("declares the C library exit, as the tool did")]\nmodule compiler/tools/compile_native' \
-    mutation_with_line "$tool_src" "module CompileNative" \
-    $'lib LibC\n  fun exit(status : Int32) : NoReturn\nend\n\nmodule CompileNative' \
-    mutant_runs
-}
-mutant_runs() {
-  build_tool mutant_tool || return 2
-  refusal_runs mutant_tool
-}
-if [ "$HOST_OS" = windows ]; then
-  prove_mutation "a refusal ends the tool with the C library's exit" "$REPO/src/compiler/tools/compile_native.iyi" \
-    $'    STDERR.puts "iyi-compile-native: #{message}"\n    exit(1)' \
-    $'    STDERR.puts "iyi-compile-native: #{message}"\n    LibC.exit(1)' \
-    -- mutant_exit || status=1
-else
-  host_limited "selfhost_win_exit: the C library's exit ends the other threads first on Windows only, so the mutant that ends with it hangs there only"
-fi
+echo "== 2. The check of section 0 sees the C library's exit come back into the tool"
+prove_mutation "a refusal ends the tool with the C library's exit" "$REPO/src/compiler/tools/compile_native.iyi" \
+  $'    STDERR.puts "iyi-compile-native: #{message}"\n    exit(1)' \
+  $'    STDERR.puts "iyi-compile-native: #{message}"\n    LibC.exit(1)' \
+  -- no_c_exit "$REPO/src/compiler/tools" || status=1
 
 echo
-echo "== 3. A program that allocates on four threads and ends at once, by exit and by an unhandled raise: none hangs"
+echo "== 3. A program that allocates on four threads while a fifth collects back to back, and ends at once: by exit, by an"
+echo "==    unhandled raise, by returning from main: none hangs; by the C library's exit (the control, Windows): some run does"
 if "$IYI" build -o "$WORK_NATIVE/exit_stress$EXE" "$REPO_NATIVE/bench/fixtures/exit_stress.iyi" > "$WORK/exit_stress.build.log" 2>&1; then
-  for mode in exit raise; do
-    if stress "$REPO" 1 "$WORK/exit_stress$EXE" "$mode" 0; then
-      echo "  $RUNS runs ended by $mode while threads allocated: none hung"
+  for mode in exit raise return; do
+    want=1
+    [ "$mode" != return ] || want=0
+    if stress "$REPO" "$want" "$WORK/exit_stress$EXE" "$mode" 0; then
+      echo "  $RUNS runs ended by $mode while threads allocated and collected: none hung"
     else
       echo "  FAIL: ended by $mode under collections, a run hung or ended otherwise"
       status=1
     fi
   done
+  if [ "$HOST_OS" = windows ]; then
+    # What the control shows: the stress can see the hazard. The C library's exit is ExitProcess, which ends the collector
+    # thread that had just suspended the main thread: about one run in seventeen here, none in a thousand with `exit`.
+    # Three hundred runs, ten seconds each: about one in seventeen hangs, so a run of the control takes a minute.
+    if RUNS=300 LIMIT=10 stress "$REPO" 1 "$WORK/exit_stress$EXE" libc 0 > "$WORK/control.out"; then
+      echo "  FAIL: no run ended by the C library's exit hung in $RUNS: the stress does not see the hazard, so its zeros prove nothing"
+      status=1
+    else
+      echo "  control: $(cat "$WORK/control.out")"
+    fi
+  else
+    host_limited "selfhost_win_exit: the C library's exit ends the other threads first on Windows only, so the control that hangs runs there only"
+  fi
 else
   echo "INVALID: exit_stress did not build"
   cat "$WORK/exit_stress.build.log"

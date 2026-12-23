@@ -14,6 +14,14 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
+# One collection after another, from a thread of its own: each stops the world (on Windows, `SuspendThread` of every other
+# thread), so the program ends, at some moment, with a stop in progress.
+def collect_forever : Nil
+  while true
+    IyiMark.collect
+  end
+end
+
 def churn : Nil
   keep = [] of Array(Int64)
   i = 0_i64
@@ -30,6 +38,7 @@ ms = 1 + ((__iyi_monotonic_ns // 1000_i64) % 24_i64).to_i if ms == 0
 4.times do
   IyiThread.start { churn; nil }
 end
+IyiThread.start { collect_forever; nil }
 deadline = __iyi_monotonic_ns + ms.to_i64 * 1_000_000_i64
 keep = [] of Array(Int64)
 i = 0_i64

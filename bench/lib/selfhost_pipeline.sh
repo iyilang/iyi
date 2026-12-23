@@ -2238,7 +2238,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
-  for fixture in pipeline_closure_reassigned pipeline_closure_fold; do
+  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested pipeline_closure_capture_sibling; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
     else
@@ -2259,6 +2259,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    @handler_vars = [] of Hash(String, Type)\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
     closure_run_refusal_check pipeline_yield_handler_scope || status=1
+  prove_mutation "a captured block checks its entry types when reused" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          if before != now' '          if before != now && false' -- \
+    closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
   # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
   # parameter `x` is read as Nil alone.

@@ -2715,9 +2715,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
-  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/macros/methods.iyi" \
-    '        combined = method == "&" ? (left & right) : (method == "|" ? (left | right) : (left ^ right))' \
-    '        combined = method == "&" ? (left | right) : (method == "|" ? (left | right) : (left ^ right))' -- \
+  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+    '      wrap(left.bits & right.bits, kind)' \
+    '      wrap(left.bits | right.bits, kind)' -- \
     closure_run_mutation_check pipeline_macro_int_bitops || status=1
   prove_mutation "a primitive has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    return true if type.is_a?(NonGenericClassType)' \
@@ -2746,9 +2746,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return order.as(Int32) unless order.nil?' \
     '    return 0 unless order.nil?' -- \
     closure_run_mutation_check pipeline_macro_array_sort || status=1
-  prove_mutation "a negated number keeps its sign" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return NumberLiteral.new((0_i64 - value).to_s, num.kind)' \
-    '        return NumberLiteral.new(value.to_s, num.kind)' -- \
+  prove_mutation "a negated number keeps its sign" "$REPO/src/compiler/macros/numbers.iyi" \
+    '      return literal(MathInterpreter.classify(number.kind, MathInterpreter.negate(MathInterpreter.exact_of(value_of(number)))))' \
+    '      return literal(MathInterpreter.classify(number.kind, MathInterpreter.exact_of(value_of(number))))' -- \
     closure_run_mutation_check pipeline_macro_array_sort || status=1
 else
   host_limited "selfhost_pipeline: the array sort run checks need a host that runs the programs they build"

@@ -579,6 +579,34 @@ for file in "$FIXTURES/switch/"*.ir; do
   fixture_stats switch "$file"
 done
 
+echo '== 2b1. checked conditional arithmetic'
+fixture_check ifconv checked changed
+fixture_check ifconv bit_test changed
+fixture_check ifconv callee changed
+fixture_check ifconv unreachable keep
+fixture_check ifconv entry keep
+fixture_check ifconv profitability keep
+if ./bin/iyi build -o "$(native_path "$WORK/ifconv-compiler$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/ifconv-build.log" 2>&1 &&
+   "$WORK/ifconv-compiler$EXE" "$(native_path "$FIXTURES/ifconv/overflow.iyi")" -o "$(native_path "$WORK/ifconv-overflow$EXE")" --prelude --release >>"$WORK/ifconv-build.log" 2>&1; then
+  if ! "$WORK/ifconv-overflow$EXE" >"$WORK/ifconv-output" 2>"$WORK/ifconv-error" ||
+     [ "$(tr -d '\r' <"$WORK/ifconv-output")" != "$(printf '9223372036854775807\n-9223372036854775808')" ]; then
+    fail 'ifconv: untaken overflow changed the result'
+  fi
+  "$WORK/ifconv-overflow$EXE" taken >"$WORK/ifconv-output" 2>&1
+  rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'iyi: panic: arithmetic overflow' "$WORK/ifconv-output"; then
+    fail 'ifconv: taken increment did not report overflow'
+  fi
+  "$WORK/ifconv-overflow$EXE" taken decrement >"$WORK/ifconv-output" 2>&1
+  rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'iyi: panic: arithmetic overflow' "$WORK/ifconv-output"; then
+    fail 'ifconv: taken decrement did not report overflow'
+  fi
+else
+  cat "$WORK/ifconv-build.log" >&2
+  fail 'ifconv overflow fixture did not build'
+fi
+
 echo '== 2c. loop-invariant code motion'
 for file in "$FIXTURES/licm/"*.ir; do
   case "$file" in *.out.ir) continue ;; esac
@@ -648,7 +676,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1680,6 +1708,11 @@ prove_mutation 'R5h: a repeated branch takes the opposite edge fact' src/compile
   'record_known(term.args[0], !truth, 0)' \
   -- mutation_check R5h prove repeat_flag || fail 'R5h was not caught'
 mutation_result R5h
+prove_mutation 'IFCONV: the bypass cannot raise for the untaken operation' src/compiler/ir/opt/ifconv.iyi \
+  '  hint.args[0] = safe_flag # mutation ifconv-unconditional: discard both conditions' \
+  '  calc.args[1] = k; hint.args[0] = overflow # mutation ifconv-unconditional: discard both conditions' \
+  -- mutation_check IFCONV ifconv checked || fail 'IFCONV was not caught'
+mutation_result IFCONV
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

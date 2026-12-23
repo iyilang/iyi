@@ -1343,6 +1343,19 @@ prove_mutation "thread-locals: the offset from the thread pointer is 8 bytes hig
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation' \
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 8_i64))) # tpoff-relocation' \
   check_tls_abi
+prove_mutation "thread-locals: a thread-local named by the access itself is read rip-relative" "$ISEL" \
+  '    return nil if g.tls != TlsModel::None
+    external' \
+  '    external' \
+  check_tls_hosted
+prove_mutation "rip-relative: a leaf of a global is loaded at the global's own address" "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-load' \
+  'inst.sym, 0_i64)) # rip-relative-load' \
+  check_hazards
+prove_mutation "rip-relative: a leaf of a global is stored at the global's own address" "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-store' \
+  'inst.sym, 0_i64)) # rip-relative-store' \
+  check_hazards
 prove_mutation "jump table: a value outside the table is not sent to the default" "$ISEL" \
   '    branch_if(cc_a, default_dest) # table-range-check' \
   '    branch_if(cc_a, default_dest) if false # table-range-check' \
@@ -1710,11 +1723,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 120 ] || fail "the mutation inventory is not 120"
+[ "$mutation_total" -eq 123 ] || fail "the mutation inventory is not 123"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 120 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 123 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 120 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 123 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

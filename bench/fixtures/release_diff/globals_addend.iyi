@@ -1,0 +1,84 @@
+# Globals read and written through a constant index (a rip-relative address with an addend) and a variable one, at every width.
+import std/int
+import std/float
+import std/static_array
+
+class G
+  @@a : StaticArray(Int16, 8) = StaticArray(Int16, 8).new(-3_i16)
+  @@b : StaticArray(UInt8, 16) = StaticArray(UInt8, 16).new(200_u8)
+  @@c : StaticArray(Float64, 4) = StaticArray(Float64, 4).new(0.25)
+  @@d : StaticArray(UInt32, 6) = StaticArray(UInt32, 6).new(4000000000_u32)
+  @@e : StaticArray(Int64, 3) = StaticArray(Int64, 3).new(-7_i64)
+  @@f : StaticArray(Float32, 5) = StaticArray(Float32, 5).new(1.5_f32)
+  @@n : Int32 = 0
+  @@s : Int16 = -5_i16
+  @@t : Int8 = -7_i8
+  @@u : Int32 = -9
+  @@v : UInt16 = 65000_u16
+  @@w : Int64 = -11_i64
+  @@z : Float32 = -2.5_f32
+
+  def self.step(k : Int64) : Int64
+    @@a[0] = (k &* 3_i64).unsafe_to_i16
+    @@a[7] = @@a[0] &+ @@a[1]
+    @@a[(k & 7_i64).to_i32] = (@@a[(k & 3_i64).to_i32].to_i64 &+ k).unsafe_to_i16
+    @@b[1] = (k &+ 5_i64).unsafe_to_u8
+    @@b[15] = @@b[1] &+ @@b[14]
+    @@b[(k & 15_i64).to_i32] = (@@b[2].to_u32 &* 7_u32).unsafe_to_u8
+    @@c[3] = @@c[0] * 1.5 + k.to_f64
+    @@c[(k & 3_i64).to_i32] = @@c[3] - @@c[1]
+    @@d[5] = (@@d[0].to_u64 &+ k.unsafe_to_u64).unsafe_to_u32
+    @@d[(k & 3_i64).to_i32 + 1] = @@d[5] &* 3_u32
+    @@e[2] = @@e[0] &+ k
+    @@e[(k % 3_i64).to_i32] = @@e[2] &* 5_i64
+    @@f[4] = @@f[0] * 0.5_f32 + k.to_f32
+    @@f[(k & 3_i64).to_i32] = @@f[4] + @@f[2]
+    @@n = @@n &+ 1
+    @@s = @@s &* 3_i16 &- 1_i16
+    @@t = @@t &- 5_i8
+    @@u = @@u &* 3 &- @@s.to_i32
+    @@v = @@v &+ @@t.unsafe_to_u16
+    @@w = @@w &* @@u.to_i64 &+ @@t.to_i64
+    @@z = @@z * 1.5_f32 - @@s.to_f32
+    s = 0_i64
+    i = 0
+    while i < 8
+      s = s &* 31_i64 &+ @@a[i].to_i64
+      i += 1
+    end
+    i = 0
+    while i < 16
+      s = s &* 31_i64 &+ @@b[i].to_i64
+      i += 1
+    end
+    i = 0
+    while i < 4
+      s = s &* 31_i64 &+ @@c[i].to_i64
+      i += 1
+    end
+    i = 0
+    while i < 6
+      s = s &* 31_i64 &+ @@d[i].to_i64
+      i += 1
+    end
+    i = 0
+    while i < 3
+      s = s &* 31_i64 &+ @@e[i]
+      i += 1
+    end
+    i = 0
+    while i < 5
+      s = s &* 31_i64 &+ @@f[i].to_i64
+      i += 1
+    end
+    s &+ @@n.to_i64 &+ @@s.to_i64 &* 3_i64 &+ @@t.to_i64 &* 5_i64 &+ @@u.to_i64 &* 7_i64 &+ @@v.to_i64 &* 11_i64 &+ @@w &+ @@z.to_i64
+  end
+end
+
+total = 0_i64
+k = 0_i64
+while k < 60_i64
+  total = total &* 31_i64 &+ G.step(k &* 13_i64 &- 200_i64)
+  k += 1_i64
+end
+puts total

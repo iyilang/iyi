@@ -872,6 +872,22 @@ class X64Isel
   end
 
   # One leaf read from memory at base + off, in its register form.
+  # A leaf read from a global's own symbol, `mov d, [rip + sym + off]`.
+  def load_leaf_sym(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    d = @mf.new_vreg(leaf_class(lt))
+    @mf.mark_pointer(d) if lt.pointer?
+    m = xop(XOp::LoadSym)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = off
+    m.sym = sym
+    m.defs << vop(d)
+    emit(m)
+    return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
+    d
+  end
+
   def load_leaf(base : Operand, off : Int64, lt : IrType, zero : Bool = false) : Int32
     d = @mf.new_vreg(leaf_class(lt))
     @mf.mark_pointer(d) if lt.pointer?
@@ -886,6 +902,16 @@ class X64Isel
     emit(m)
     return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
     d
+  end
+
+  def store_leaf_sym(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
+    m = xop(XOp::StoreSym)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.imm = off
+    m.sym = sym
+    m.uses << vop(v)
+    emit(m)
   end
 
   def store_leaf(v : Int32, base : Operand, off : Int64, lt : IrType) : Nil
@@ -1319,6 +1345,18 @@ class X64Isel
     t.bits
   end
 
+  # The symbol index of the global an access through `pointer` goes to when the access can name it itself, rip-relative:
+  # a plain global this program defines (or, on Windows, any), not a thread-local and not one reached through the GOT.
+  # nil for any other pointer.
+  def direct_global(pointer : Value) : Int32?
+    return nil unless pointer.is_a?(Global) && pointer.type.address_space == 0
+    g = pointer.as(Global)
+    return nil if g.tls != TlsModel::None
+    external = g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local)
+    return nil if external && !win64?
+    symbol_index(g.name)
+  end
+
   # The base operand of an access through `pointer`: the alloca's frame slot, or the register holding the address.
   def memory_base(pointer : Value) : Operand
     if slot = @slots[pointer]?
@@ -1407,7 +1445,8 @@ class X64Isel
       bind_result(i, regs)
       return
     end
-    found = load_base(i)
+    sym = direct_global(i.args[0])
+    found = sym.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
     return if found.nil?
     base = found.as(Operand)
     regs = [] of Int32
@@ -1416,7 +1455,11 @@ class X64Isel
         fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
-      regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
+      if sym.nil?
+        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
+      else
+        regs << load_leaf_sym(sym.as(Int32), l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
+      end
     end
     bind_result(i, regs)
   end
@@ -1427,6 +1470,26 @@ class X64Isel
     aux = i.aux.as(MemAux)
     if aux.ordering == Ordering::SeqCst
       lower_seq_cst_store(i)
+      return
+    end
+    sym = direct_global(i.args[1])
+    if !sym.nil? && store_immediate(i.args[0]).nil?
+      # A store to a global of this program names its symbol: no address register. A constant goes the other way, as the
+      # instruction's immediate beside an address.
+      value = i.args[0]
+      value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+      vals = materialize(value)
+      flat = flatten_leaves(@layout, i.args[0].type)
+      k = 0
+      while k < flat.size
+        lt = flat[k][1]
+        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+          fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
+          return
+        end
+        store_leaf_sym(vals[k], sym.as(Int32), flat[k][0], lt) # rip-relative-store-fold
+        k = k + 1
+      end
       return
     end
     folded = folded_address(i.args[1])

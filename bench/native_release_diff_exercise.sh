@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -245,6 +245,24 @@ mutation 'isel: a sign extension is a zero extension' "$ISEL" \
   'bind_result(i, [signed_value(src, src_type)]) # sext-canonical' \
   'bind_result(i, [zext(src, src_type)]) # sext-canonical' release,O0 narrow_conv narrow_wrap isel_edges
 # canon-end
+
+# sym-begin
+# A global the program defines is named by its own symbol in the access, rip-relative, with the offset of the leaf as the addend:
+# a load of a narrow one keeps its sign, and neither the load nor the store is made at another offset.
+mutation 'encode: a load from a global is made eight bytes past it' "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-load' \
+  'inst.sym, inst.imm + 8_i64)) # rip-relative-load' release globals_addend
+mutation 'encode: a store to a global is made eight bytes past it' "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-store' \
+  'inst.sym, inst.imm + 8_i64)) # rip-relative-store' release globals_addend
+mutation 'isel: a narrow signed global is loaded without its sign' "$ISEL" \
+  '    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = off
+    m.sym = sym' \
+  '    m.signed = false
+    m.imm = off
+    m.sym = sym' release globals_addend
+# sym-end
 
 # imm-begin
 # A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the

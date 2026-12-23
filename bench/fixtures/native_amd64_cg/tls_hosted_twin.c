@@ -11,5 +11,7 @@ int main(void) {
   printf("%ld\n", first);
   printf("%ld\n", second);
   printf("%ld\n", (int64_t)1);
+  first = 55;
+  printf("%ld\n", first);
   return 0;
 }

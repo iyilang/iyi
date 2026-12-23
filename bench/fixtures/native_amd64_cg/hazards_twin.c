@@ -14,6 +14,15 @@ static const struct {
 } pair = {77, -5};
 static i64 *mid = &cells[2];
 static i64 (*fptr)(i64);
+static struct {
+  int8_t a;
+  int16_t b;
+  int32_t c;
+  i64 d;
+  float e;
+  double f;
+  uint8_t g;
+} gs = {-3, -300, -70000, -5000000000ll, -1.5f, -2.25, (uint8_t)-9};
 
 static i64 mix(i64 acc, i64 v) { return (i64)((u64)acc * 31 + (u64)v); }
 static i64 sub(i64 a, i64 b) { return (i64)((u64)a - (u64)b); }
@@ -137,6 +146,22 @@ static i64 ripdata(i64 a) {
   return mix(r, called);
 }
 
+static i64 ripstruct(i64 k) {
+  gs.a = (int8_t)((uint8_t)gs.a + (uint8_t)k);
+  gs.b = (int16_t)((uint16_t)gs.b + (uint16_t)k);
+  gs.c = (int32_t)((uint32_t)gs.c + (uint32_t)k);
+  gs.d = (i64)((u64)gs.d + (u64)k);
+  gs.e = gs.e + (float)k;
+  gs.f = gs.f + (double)k;
+  gs.g = (uint8_t)(gs.g - (uint8_t)k);
+  i64 r = mix((i64)gs.a, (i64)gs.b);
+  r = mix(r, (i64)gs.c);
+  r = mix(r, gs.d);
+  r = mix(r, (i64)gs.e);
+  r = mix(r, (i64)gs.f);
+  return mix(r, (i64)gs.g);
+}
+
 int main(void) {
   printf("%ld\n", sub_shift(1000, 7, -123456789, 45));
   printf("%ld\n", sub_shift(-5, 9000000000ll, 77, -3));
@@ -153,5 +178,7 @@ int main(void) {
   printf("%ld\n", ripdata(-8));
   printf("%ld\n", live_out(6, 10));
   printf("%ld\n", live_out(6, -5));
+  printf("%ld\n", ripstruct(100));
+  printf("%ld\n", ripstruct(-77777));
   return 0;
 }

@@ -14,6 +14,7 @@ declare external i32 @printf(ptr, ...)
 @pair = private constant { i32, i64 } { i32 77, i64 -5 }
 @mid = internal global ptr getelementptr (i64, ptr @cells, i64 2)
 @fptr = internal global ptr null, align 8
+@gs = internal global { i8, i16, i32, i64, float, double, i8 } { i8 -3, i16 -300, i32 -70000, i64 -5000000000, float -1.5, double -2.25, i8 -9 }, align 8
 
 define internal i64 @mix(i64 %acc, i64 %v) {
 entry:
@@ -228,6 +229,61 @@ entry:
   ret i64 %r5
 }
 
+; A global of its own struct type loaded and stored whole: each field is read and written at its own offset from the symbol, rip-relative,
+; with every width and the sign of a narrow one.
+define internal i64 @ripstruct(i64 %k) {
+entry:
+  %s = load { i8, i16, i32, i64, float, double, i8 }, ptr @gs, align 8
+  %f0 = extractvalue { i8, i16, i32, i64, float, double, i8 } %s, 0
+  %f1 = extractvalue { i8, i16, i32, i64, float, double, i8 } %s, 1
+  %f2 = extractvalue { i8, i16, i32, i64, float, double, i8 } %s, 2
+  %f3 = extractvalue { i8, i16, i32, i64, float, double, i8 } %s, 3
+  %f4 = extractvalue { i8, i16, i32, i64, float, double, i8 } %s, 4
+  %f5 = extractvalue { i8, i16, i32, i64, float, double, i8 } %s, 5
+  %f6 = extractvalue { i8, i16, i32, i64, float, double, i8 } %s, 6
+  %k8 = trunc i64 %k to i8
+  %k16 = trunc i64 %k to i16
+  %k32 = trunc i64 %k to i32
+  %kf = sitofp i64 %k to float
+  %kd = sitofp i64 %k to double
+  %g0 = add i8 %f0, %k8
+  %g1 = add i16 %f1, %k16
+  %g2 = add i32 %f2, %k32
+  %g3 = add i64 %f3, %k
+  %g4 = fadd float %f4, %kf
+  %g5 = fadd double %f5, %kd
+  %g6 = sub i8 %f6, %k8
+  %n0 = insertvalue { i8, i16, i32, i64, float, double, i8 } %s, i8 %g0, 0
+  %n1 = insertvalue { i8, i16, i32, i64, float, double, i8 } %n0, i16 %g1, 1
+  %n2 = insertvalue { i8, i16, i32, i64, float, double, i8 } %n1, i32 %g2, 2
+  %n3 = insertvalue { i8, i16, i32, i64, float, double, i8 } %n2, i64 %g3, 3
+  %n4 = insertvalue { i8, i16, i32, i64, float, double, i8 } %n3, float %g4, 4
+  %n5 = insertvalue { i8, i16, i32, i64, float, double, i8 } %n4, double %g5, 5
+  %n6 = insertvalue { i8, i16, i32, i64, float, double, i8 } %n5, i8 %g6, 6
+  store { i8, i16, i32, i64, float, double, i8 } %n6, ptr @gs, align 8
+  %t = load { i8, i16, i32, i64, float, double, i8 }, ptr @gs, align 8
+  %h0 = extractvalue { i8, i16, i32, i64, float, double, i8 } %t, 0
+  %h1 = extractvalue { i8, i16, i32, i64, float, double, i8 } %t, 1
+  %h2 = extractvalue { i8, i16, i32, i64, float, double, i8 } %t, 2
+  %h3 = extractvalue { i8, i16, i32, i64, float, double, i8 } %t, 3
+  %h4 = extractvalue { i8, i16, i32, i64, float, double, i8 } %t, 4
+  %h5 = extractvalue { i8, i16, i32, i64, float, double, i8 } %t, 5
+  %h6 = extractvalue { i8, i16, i32, i64, float, double, i8 } %t, 6
+  %e0 = sext i8 %h0 to i64
+  %e1 = sext i16 %h1 to i64
+  %e2 = sext i32 %h2 to i64
+  %e4 = fptosi float %h4 to i64
+  %e5 = fptosi double %h5 to i64
+  %e6 = zext i8 %h6 to i64
+  %r0 = call i64 (i64, i64) @mix(i64 %e0, i64 %e1)
+  %r1 = call i64 (i64, i64) @mix(i64 %r0, i64 %e2)
+  %r2 = call i64 (i64, i64) @mix(i64 %r1, i64 %h3)
+  %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 %e4)
+  %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 %e5)
+  %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 %e6)
+  ret i64 %r5
+}
+
 define i32 @main() {
 entry:
   %a1 = call i64 (i64, i64, i64, i64) @sub_shift(i64 1000, i64 7, i64 -123456789, i64 45)
@@ -260,5 +316,9 @@ entry:
   %p14 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g1)
   %g2 = call i64 (i64, i64) @live_out(i64 6, i64 -5)
   %p15 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g2)
+  %s1 = call i64 (i64) @ripstruct(i64 100)
+  %ps1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %s1)
+  %s2 = call i64 (i64) @ripstruct(i64 -77777)
+  %ps2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %s2)
   ret i32 0
 }

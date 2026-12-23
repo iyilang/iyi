@@ -45,6 +45,14 @@ entry:
   ret i64 %r
 }
 
+; The thread-local named as the operand of the access itself, which is how the hosted compiler's module names one.
+define internal i64 @direct(i64 %v) {
+entry:
+  store i64 %v, ptr @first, align 8
+  %w = load i64, ptr @first, align 8
+  ret i64 %w
+}
+
 define i32 @main() {
 entry:
   %q = threadlocaladdr ptr @second
@@ -55,5 +63,7 @@ entry:
   %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
   %r3 = call i64 () @same_address()
   %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r7 = call i64 (i64) @direct(i64 55)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r7)
   ret i32 0
 }

@@ -675,6 +675,10 @@ alias_imports_port() {
 scope_fallthrough_port() {
   prelude_port scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthrough" main.iyi
 }
+# A tuple assigned to a union that holds only a compatible tuple is converted to it first.
+tuple_union_cast_port() {
+  prelude_port tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
@@ -774,6 +778,15 @@ if prelude_shipped scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthr
   echo "  compile_scope_fallthrough: identical stdout ($(tr -d '\r' < "$WORK/out_cr_scope_fallthrough.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a receiverless call fell through to the imports differently: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt")" = "$(printf '"--a" nil\nnil "--b"\n"x" "y"\nnone\nNamedTuple(b: String, a: Int32)\nnil\n{1, 2}\n{nil, 3}\n"text"')" ] \
+   && tuple_union_cast_port; then
+  echo "  compile_tuple_union_cast: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a tuple assigned into a union diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2566,6 +2579,19 @@ mutate_compiler_source "an imported function called in a method of a virtual rec
   '    return false unless node.obj.nil? && matches.size == 1' \
   '    return false' \
   -- check_port_fn scope_fallthrough_port
+# A tuple that is not a member of a union but implements one is converted to it.
+mutate_compiler_source "a tuple assigned into a union is not converted to its compatible member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '    unless compatible.nil?
+      converted = upcast(low, value, value_type, compatible)' \
+  '    unless true
+      converted = upcast(low, value, value_type, compatible)' \
+  -- check_port_fn tuple_union_cast_port
+mutate_compiler_source "a tuple member of a union assigned into a union is not converted" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  casts = value_type.union_types.select { |vt| needs_value_cast_inside_union?(vt, target) }' \
+  '  casts = [] of Type' \
+  -- check_port_fn tuple_union_cast_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

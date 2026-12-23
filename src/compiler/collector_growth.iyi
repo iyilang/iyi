@@ -64,11 +64,11 @@ pub class CollectorGrowth
     percent > 200_u64 ? 200_u64 : percent
   end
 
-  @@ticks : UInt32 = 0_u32
+  @@ticks : UInt64 = 0_u64
 
   def self.tick : Bool
-    @@ticks = @@ticks &+ 1_u32
-    @@ticks & 255_u32 == 0_u32
+    @@ticks = @@ticks + 1_u64
+    @@ticks & 255_u64 == 0_u64
   end
 
   @@asked : Bool = false

@@ -69,8 +69,8 @@ prove_mutation 'control flow: a way in whose answer is known goes on to the othe
   -- changes_a_function ir_opt flow || fail 'the control flow check sees nothing'
 if runs_code; then
   prove_mutation 'optimizer: a checked step is made whatever the bit says' src/compiler/ir/opt/ifconv.iyi \
-    '  calc.args[1] = selected' \
-    '  calc.args[1] = k' \
+    '  calc.args[1] = step # mutation ifconv-unconditional' \
+    '  calc.args[1] = k # mutation ifconv-unconditional' \
     -- changes_a_function ir_opt code || fail 'the machine code check does not see the optimizer'
   prove_mutation 'allocator: a scratch register keeps its value across a call' src/compiler/native/regalloc_linear.iyi \
     '      cache[reg] = -1 if reg >= 0 && reg < 64 # call-clobber-invalidates-reload' \

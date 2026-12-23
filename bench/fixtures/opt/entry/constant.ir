@@ -1,0 +1,75 @@
+; iyi-ir 1
+source_filename = "entry-constant"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%Pair = type { ptr, ptr }
+declare internal i64 @take(i64, i1, i64, i64)
+declare internal void @write_header(i64, i64)
+; The library's entry: a large object, or one that asks for it, has a header of its own, and an atomic one is not cleared.
+define external ptr @__iyi_new(i64 %size, i64 %type_id, i64 %flags) {
+entry:
+  %h = and i64 %flags, 1
+  %asked = icmp ne i64 %h, 0
+  %a = and i64 %flags, 2
+  %atomic = icmp ne i64 %a, 0
+  %large = icmp ugt i64 %size, 1048568
+  br i1 %large, label %big, label %small
+big:
+  br label %known
+small:
+  br label %known
+known:
+  %headed = phi i1 [ true, label %big ], [ %asked, label %small ]
+  %clear = xor i1 %atomic, true
+  %hw = zext i1 %headed to i64
+  %hb = shl i64 %hw, 5
+  %aw = zext i1 %atomic to i64
+  %ab = shl i64 %aw, 3
+  %bits = or i64 %hb, %ab
+  %unread = add i64 %type_id, 1
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 %clear, i64 %bits, i64 %type_id)
+  %hint = intrinsic llvm.expect.i1(i1 %headed, i1 false)
+  br i1 %hint, label %header, label %plain
+header:
+  call void (i64, i64) @write_header(i64 %at, i64 %unread)
+  br label %done
+plain:
+  br label %done
+done:
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+}
+define external ptr @__iyi_malloc64(i64 %size) {
+entry:
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 true, i64 64, i64 0)
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+}
+; The size of a type, a literal one, and flags: each call is one call of the heap's function.
+define external ptr @pair(ptr %a, ptr %b) {
+entry:
+  %n = call ptr (i64, i64, i64) @__iyi_new(i64 ptrtoint (ptr getelementptr (%Pair, ptr null, i32 1) to i64), i64 73, i64 0)
+  store ptr %a, ptr %n, align 8
+  %second = getelementptr inbounds %Pair, ptr %n, i32 0, i32 1
+  store ptr %b, ptr %second, align 8
+  ret ptr %n
+}
+define external ptr @atomic_bytes() {
+entry:
+  %n = call ptr (i64, i64, i64) @__iyi_new(i64 24, i64 9, i64 2)
+  ret ptr %n
+}
+; What is asked for need not be known where the entry does not ask what it is, and the results flow on through a phi.
+define external ptr @buffer(i64 %size, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  %x = call ptr (i64) @__iyi_malloc64(i64 %size)
+  br label %out
+two:
+  %y = call ptr (i64) @__iyi_malloc64(i64 64)
+  br label %out
+out:
+  %r = phi ptr [ %x, label %one ], [ %y, label %two ]
+  ret ptr %r
+}

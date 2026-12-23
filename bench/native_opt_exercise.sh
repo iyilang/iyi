@@ -340,6 +340,9 @@ for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep con
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
 for name in copy_bytes copy_words copy_exit_phi copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_unsigned_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
+fixture_check entry constant changed
+fixture_check entry keep keep
+fixture_check release entry_after_escape changed
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
@@ -705,7 +708,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nentry\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1846,6 +1849,43 @@ prove_mutation 'WR5: any function moves its words as one' src/compiler/ir/opt/id
   'run_word_runs(mod, fn) if fn.name.includes?("memcpy") ' \
   -- mutation_check WR5 idiom word_run_keep || fail 'WR5 was not caught'
 mutation_result WR5
+prove_mutation 'EN1: an entry that calls twice is written at its call' src/compiler/ir/opt/entry.iyi \
+  '        return false if last.args.size != 1 || @calls != 1 # entry-one-call' \
+  '        return false if last.args.size != 1 # entry-one-call' \
+  -- mutation_check EN1 entry keep || fail 'EN1 was not caught'
+mutation_result EN1
+prove_mutation 'EN2: an entry that counts is written at its call' src/compiler/ir/opt/entry.iyi \
+  '    return false unless inst.op == Op::Call || pure?(inst) # entry-touches-memory' \
+  '    nil # entry-touches-memory' \
+  -- mutation_check EN2 entry keep || fail 'EN2 was not caught'
+mutation_result EN2
+prove_mutation 'EN3: an unknown way is the second one' src/compiler/ir/opt/entry.iyi \
+  '        return false if way.nil? # entry-way-known' \
+  '        nil # entry-way-known' \
+  -- mutation_check EN3 entry keep || fail 'EN3 was not caught'
+mutation_result EN3
+prove_mutation 'EN4: the ways of a known test are exchanged' src/compiler/ir/opt/entry.iyi \
+  'last.targets[way == 0_i64 ? 1 : 0]' \
+  'last.targets[way == 0_i64 ? 0 : 1]' \
+  -- mutation_check EN4 entry constant || fail 'EN4 was not caught'
+mutation_result EN4
+prove_mutation 'EN5: a result is not replaced in a phi' src/compiler/ir/opt/entry.iyi \
+  '          inst.args[k] = result # entry-result' \
+  '          inst.args[k] = result unless inst.op == Op::Phi # entry-result' \
+  -- mutation_check EN5 entry constant || fail 'EN5 was not caught'
+mutation_result EN5
+prove_mutation 'EN6: the first way in answers every phi' src/compiler/ir/opt/entry.iyi \
+  '      if pred == from
+' \
+  '      if true
+' \
+  -- mutation_check EN6 entry constant || fail 'EN6 was not caught'
+mutation_result EN6
+prove_mutation 'EN7: the entries are written out before escape analysis' src/compiler/ir/opt/pipeline.iyi \
+  '            PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
+  '            PassId::Entry, PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
+  -- mutation_check EN7 release entry_after_escape || fail 'EN7 was not caught'
+mutation_result EN7
 prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
   '(cost <= 120 && (loops.include?(home) || only_calls?(fn)))' \
   '(cost <= 120)' \

@@ -17,6 +17,7 @@ import compiler/ir/opt/ifconv::{run_ifconv}
 import compiler/ir/opt/licm::{run_licm}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
+import compiler/ir/opt/entry::{run_entry}
 import compiler/ir/opt/layout::{run_layout}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
 import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
@@ -40,6 +41,7 @@ pub enum PassId
   BarrierStack
   Switch
   Idiom
+  Entry
 end
 
 pub enum OptTier
@@ -79,6 +81,7 @@ pub def pass_name(id : PassId) : String
   when PassId::BarrierStack then "barrier-stack"
   when PassId::Switch       then "switch"
   when PassId::Idiom        then "idiom"
+  when PassId::Entry        then "entry"
   else
     raise "BUG: unknown IR pass"
   end
@@ -103,6 +106,7 @@ pub def pass_named(name : String) : PassId?
   when "barrier-stack" then PassId::BarrierStack
   when "switch"        then PassId::Switch
   when "idiom"         then PassId::Idiom
+  when "entry"         then PassId::Entry
   else
     nil
   end
@@ -118,7 +122,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
-            PassId::Barrier, PassId::Layout, PassId::DeadFn]
+            PassId::Barrier, PassId::Entry, PassId::Layout, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -146,6 +150,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::BarrierStack then run_stack_barrier(mod, fn)
   when PassId::Switch       then run_switch(mod, fn)
   when PassId::Idiom        then run_idiom(mod, fn)
+  when PassId::Entry        then run_entry(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end
@@ -248,7 +253,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     while end_at < passes.size && passes[end_at] != PassId::DeadFn
       if end_at > begin_at
         id = passes[end_at]
-        break if id == PassId::Prove || id == PassId::Licm || id == PassId::Layout || id == PassId::Escape
+        break if id == PassId::Prove || id == PassId::Licm || id == PassId::Entry || id == PassId::Layout || id == PassId::Escape
         break if id == PassId::Barrier || (id == PassId::BarrierStack && (!release || passes[begin_at] != PassId::Escape))
         break if id == PassId::Inline && passes[begin_at] == PassId::Escape
       end

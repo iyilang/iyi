@@ -729,6 +729,9 @@ bench/fixtures/lowprim_runtime_type_id.iyi
 bench/fixtures/lowprim_tuple_call.iyi
 bench/fixtures/lowprim_tuple_metaclass.iyi
 bench/fixtures/lowprim_virtual_class_identity.iyi
+bench/fixtures/lowproc_indirect_call.iyi
+bench/fixtures/lowproc_indirect_literal.iyi
+bench/fixtures/lowproc_indirect_result.iyi
 bench/fixtures/lowty_class_assigned.iyi
 bench/fixtures/lowty_class_explicit.iyi
 bench/fixtures/lowty_class_layout.iyi
@@ -754,8 +757,6 @@ bench/fixtures/lowtyid_metaclass.iyi
 bench/fixtures/lowwait_proc_c_field.iyi
 bench/fixtures/lowwait_proc_c_ivar.iyi
 bench/fixtures/lowwait_proc_c_read.iyi
-bench/fixtures/lowwait_proc_indirect_call.iyi
-bench/fixtures/lowwait_proc_indirect_literal.iyi
 bench/fixtures/macro_answer_list_ends.iyi
 bench/fixtures/macro_answer_method_prefix.iyi
 bench/fixtures/macro_answer_method_suffix.iyi

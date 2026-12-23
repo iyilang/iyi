@@ -435,6 +435,83 @@ pub class DeclaredWrites < Visitor
   end
 end
 
+# The definition probes of one run typed one after the other, each in total mode so that the one that does not type does not end
+# the run (compile): what strict mode would have raised in it is kept (the first refusal of a live, non-speculative node), as is the
+# number of the probe. Shared with a fun body's visitor.
+pub class ProbeCollect
+  # Whether a probe is being typed.
+  property live : Bool = false
+  # The refusal strict mode would raise in the probe being typed, and where.
+  property first : String? = nil
+  property first_site : String = ""
+  # The probes that did not type, in order: their numbers among the probes the run has, what each said and where.
+  getter numbers : Array(Int32) = [] of Int32
+  getter messages : Array(String) = [] of String
+  getter sites : Array(String) = [] of String
+  # The instances (by key) whose typing met a refusal, with what it was and where: strict mode types such an instance again at each
+  # call and refuses the same again, but the run that goes on keeps the instance with its declared return type, so a later probe
+  # that calls it is told what it said (MainVisitor#cached_instance).
+  getter failed : Hash(String, Refusal) = Hash(String, Refusal).new
+  # The instances typed inside a pass of statements that left refusals the pass may still take back: the key, the number of
+  # refusals before it, and its first. The pass that settles raises what it kept (MainVisitor#raise_refusal), and these are failed then.
+  @pending_keys : Array(String) = [] of String
+  @pending_marks : Array(Int32) = [] of Int32
+  @pending_refusals : Array(Refusal) = [] of Refusal
+
+  def begin_probe : Nil
+    @live = true
+    @first = nil
+    @first_site = ""
+    @pending_keys.clear
+    @pending_marks.clear
+    @pending_refusals.clear
+  end
+
+  def note(reason : String, site : String) : Nil
+    return nil unless @first.nil?
+    @first = reason
+    @first_site = site
+  end
+
+  def pend(key : String, mark : Int32, refusal : Refusal) : Nil
+    @pending_keys << key
+    @pending_marks << mark
+    @pending_refusals << refusal
+  end
+
+  # The instance met the refusal *refusal*: it is failed.
+  def fail(key : String, refusal : Refusal) : Nil
+    @failed[key] = refusal
+  end
+
+  # The pass settled with its refusals: the instances that met one the list still holds are failed.
+  def settle(refusals : Array(Refusal)) : Nil
+    @pending_keys.each_with_index do |key, index|
+      mark = @pending_marks[index]
+      if refusals.size > mark && refusals[mark].object_id == @pending_refusals[index].object_id
+        fail(key, @pending_refusals[index])
+      end
+    end
+    @pending_keys.clear
+    @pending_marks.clear
+    @pending_refusals.clear
+  end
+
+  def self.site_of(refusal : Refusal) : String
+    "#{refusal.file}:#{refusal.line}:#{refusal.column}"
+  end
+
+  def end_probe(number : Int32) : Nil
+    @live = false
+    if said = @first
+      @numbers << number
+      @messages << said
+      @sites << @first_site
+      @first = nil
+    end
+  end
+end
+
 pub class SpeculationLedger
   property depth : Int32 = 0
   property taint : Int32 = 0
@@ -865,6 +942,9 @@ pub class MainVisitor < TypeNodeHost
   # before the retry knows. The bodies pass then refuses with it after the pass (compiler.iyi typed_module).
   getter deferred_refusal : String? = nil
   @leaf_branches : Array(LeafBranch) = [] of LeafBranch
+  # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
+  # not typed again as hosted types it (check_leaf_branches).
+  @leaf_calls : Array(Call) = [] of Call
   property in_type_args : Int32 = 0
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
   # variable to nothing). The hosted pass types them too, with what depends on the narrowed variable left without a
@@ -902,6 +982,46 @@ pub class MainVisitor < TypeNodeHost
   # The number, among the program's leading definition probes, of the one being typed; -1 outside them. A panic leaves the
   # number of the probe it stopped in.
   property probe_index : Int32 = -1
+  # Set for a run that collects the probes that do not type (compile): each probe is typed in total mode and the run goes on.
+  property probe_collect : ProbeCollect? = nil
+
+  # Whether a definition probe is being typed in total mode: a refusal there is kept, not raised.
+  def probe_live? : Bool
+    if collect = @probe_collect
+      return collect.live
+    end
+    false
+  end
+
+  # The refusal strict mode raises at a live node: kept while a probe is collected.
+  def note_probe_refusal(reason : String, node : ASTNode) : Nil
+    return nil unless collect = @probe_collect
+    return nil unless collect.live
+    return nil if @speculation.depth > 0 || @dead_depth > 0 || LateInstances.defer?
+    collect.note(reason, refusal_site(node))
+    nil
+  end
+
+  # Where a refusal at *node* is: the place hosted names it at.
+  def refusal_site(node : ASTNode) : String
+    if loc = node.location
+      return "#{loc.filename}:#{loc.line_number}:#{loc.column_number}"
+    end
+    ""
+  end
+
+  # Raises what strict mode raises when a pass settles; a collected probe keeps it and goes on.
+  def raise_refusal(kept : Refusal) : Nil
+    if collect = @probe_collect
+      if collect.live
+        collect.note(kept.reason, ProbeCollect.site_of(kept))
+        collect.settle(@refusals)
+        return nil
+      end
+    end
+    raise(kept.reason)
+  end
+
   # The type `self` names in a def's restrictions while a virtual dispatch copies a macro def onto a subtype, by def
   # node id (hosted Def#self_restriction_type, set around the copy's lookup in method_lookup.cr:534-567).
   @self_restrictions : Hash(UInt64, Type) = Hash(UInt64, Type).new
@@ -1433,7 +1553,10 @@ pub class MainVisitor < TypeNodeHost
   # branch records nothing: what it cannot type is not a refusal.
   def untyped(node : ASTNode, reason : String) : Bool
     @untyped_reasons[node] = reason
-    record_refusal(node, reason) if @dead_depth == 0
+    if @dead_depth == 0
+      record_refusal(node, reason)
+      note_probe_refusal(reason, node) unless reason == LEAF_CALL_REASON
+    end
     false
   end
 
@@ -1461,6 +1584,7 @@ pub class MainVisitor < TypeNodeHost
       @untyped_reasons[node] = message
       return false
     end
+    note_probe_refusal(message, node)
     raise(message) unless @total || @speculation.depth > 0
     @untyped_reasons[node] = message
     false
@@ -5255,7 +5379,17 @@ pub class MainVisitor < TypeNodeHost
         @in_definition_probe = true
         @reach_probing = true
         @probe_index = i
+        collect = @probe_collect
+        collecting = !collect.nil? && !@total
+        if collecting
+          collect.as(ProbeCollect).begin_probe
+          @total = true
+        end
         probe.accept(self)
+        if collecting
+          @total = false
+          collect.as(ProbeCollect).end_probe(i)
+        end
         @probe_index = -1
         @in_definition_probe = false
         @reach_probing = false
@@ -5264,6 +5398,10 @@ pub class MainVisitor < TypeNodeHost
         i += 1
       end
       if i > 0
+        if collect = @probe_collect
+          # Every probe was typed; what the program's own code would say is not looked at while a probe did not type (compile).
+          raise(collect.messages[0]) unless collect.messages.empty?
+        end
         @var_unions.keys.each { |name| @var_unions.delete(name) if name.starts_with?("__iyi_dt_") }
         @untyped_locals.keys.each { |name| @untyped_locals.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_candidates.to_a.each { |name| @nil_candidates.delete(name) if name.starts_with?("__iyi_dt_") }
@@ -5408,12 +5546,12 @@ pub class MainVisitor < TypeNodeHost
         elsif closured_widened
           refuse(node, "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif @speculation.depth == 0
-          if !@total && @refusals.size > pass.refusal_mark
+          if (!@total || probe_live?) && @refusals.size > pass.refusal_mark
             reason = @refusals[pass.refusal_mark].reason
             if LateInstances.defer?
               @deferred_refusal = reason if @deferred_refusal.nil?
             else
-              raise(reason)
+              raise_refusal(@refusals[pass.refusal_mark])
             end
           end
           @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
@@ -5461,6 +5599,9 @@ pub class MainVisitor < TypeNodeHost
       last_type = @program.no_return_type if dead_here && last_type.nil?
       if lt = last_type
         set_type(node, lt)
+      elsif leaf_call?(node.expressions[node.expressions.size - 1])
+        # `(a - leaf.call) / 2`: what a list ends with and left untyped for want of a concrete class is untyped for what reads it.
+        @untyped_reasons[node] = LEAF_CALL_REASON
       end
     end
     false
@@ -6012,6 +6153,19 @@ pub class MainVisitor < TypeNodeHost
   # what it flows into (Call#on_new_subclass). The program is typed again with the generic instances made first, as for
   # any call typed before them (LateInstances).
   def check_leaf_branches : Nil
+    @leaf_calls.each do |call|
+      next unless leaf_call?(call)
+      receiver = call.obj
+      next if receiver.nil?
+      owner = type_of?(receiver.as(ASTNode))
+      next if owner.nil? || TypeQueries.abstract_leaf?(owner.as(Type))
+      reason = "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)"
+      if LateInstances.defer?
+        @deferred_refusal = reason if @deferred_refusal.nil?
+      else
+        refuse(call, reason)
+      end
+    end
     @leaf_branches.each do |site|
       next if leaf_call_below_live?(site.branch)
       reason = "not ported: a branch of an `if` was typed with no concrete receiver for its call, and one was made after (hosted semantic/call.cr Call#on_new_subclass re-types what the call flows into)"
@@ -6175,6 +6329,7 @@ pub class MainVisitor < TypeNodeHost
     pass = 0
     settled = false
     settled_refusal : String? = nil
+    settled_kept : Refusal? = nil
     # What a body the condition narrows a variable out of (unreachable, typed all the same as hosted does) refused on
     # typed values: every pass keeps its own (hosted raises the first error any pass meets, as a live loop's
     # `earlier_refusals` do), and the loop refuses them as live code would unless an enclosing unreachable branch
@@ -6258,8 +6413,9 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         if @speculation.depth == 0
-          if !@total && @refusals.size > refusal_mark
+          if (!@total || probe_live?) && @refusals.size > refusal_mark
             settled_refusal = @refusals[refusal_mark].reason
+            settled_kept = @refusals[refusal_mark]
           end
           @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
           @speculation.entries.truncate(0, 0)
@@ -6294,6 +6450,8 @@ pub class MainVisitor < TypeNodeHost
     if reason = settled_refusal
       if LateInstances.defer?
         @deferred_refusal = reason if @deferred_refusal.nil?
+      elsif kept = settled_kept
+        raise_refusal(kept)
       else
         raise(reason)
       end
@@ -6646,6 +6804,11 @@ pub class MainVisitor < TypeNodeHost
         end
       else
         type_yielded_block(node, blk, yielded)
+        # A block that ends in a call on an abstract type no concrete class descends from has no value (leaf_call_untyped?):
+        # the yield that runs it is untyped too, and what reads it is not a refusal (hosted binds nothing there).
+        if type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)
+          @untyped_reasons[node] = LEAF_CALL_REASON
+        end
       end
     else
       set_type(node, @program.nil_type)
@@ -8764,8 +8927,21 @@ pub class MainVisitor < TypeNodeHost
 
   # Reuse a written block only for the caller flow and storage it was typed for,
   # then merge its recorded writes into the caller's current flow.
-  def cached_instance(key : String?) : DefInstance?
+  def cached_instance(key : String?, node : ASTNode) : DefInstance?
     if k = key
+      if collect = @probe_collect
+        if collect.live && @dead_depth == 0 && !LateInstances.defer?
+          if said = collect.failed[k]?
+            if @speculation.depth == 0
+              collect.note(said.reason, ProbeCollect.site_of(said))
+            else
+              # What typing the instance again would record in the pass: the pass that settles raises it.
+              @refusals << Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
+              @speculation.taint = @speculation.taint + 1
+            end
+          end
+        end
+      end
       if latest = @def_instances[k]?
         instance : DefInstance = latest
         answer : Type? = nil
@@ -9151,8 +9327,20 @@ pub class MainVisitor < TypeNodeHost
     undo_mark = @settle_undo.size
     own_settle = @own_settle_depth
     @own_settle_depth = 0
+    refusals_before = @refusals.size
+    live_probe : ProbeCollect? = nil
+    if collect = @probe_collect
+      live_probe = collect if collect.live
+    end
     result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
     @own_settle_depth = own_settle
+    if (collect = live_probe) && @refusals.size > refusals_before && (k = cache_key) && @dead_depth == 0
+      if @speculation.depth == 0
+        collect.fail(k, @refusals[refusals_before])
+      else
+        collect.pend(k, refusals_before, @refusals[refusals_before])
+      end
+    end
     # An instance typed without a block wrote only to its own body: a pass of visit(Expressions) thrown away keeps the
     # instance (it is keyed by its argument types), so the pass must not take those writes back.
     @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark
@@ -12489,6 +12677,7 @@ pub class MainVisitor < TypeNodeHost
     return false unless TypeQueries.abstract_leaf?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
+    @leaf_calls << node if @dead_depth == 0 && @speculation.depth == 0
     true
   end
 
@@ -12978,7 +13167,7 @@ pub class MainVisitor < TypeNodeHost
     arguments = expanded.as(CallExpansion).arguments
     instantiated_def : Def
     ret_t : Type? = nil
-    if hit = cached_instance(dkey)
+    if hit = cached_instance(dkey, node)
       instantiated_def = hit.definition
       ret_t = hit.return_type
     else
@@ -13778,7 +13967,7 @@ pub class MainVisitor < TypeNodeHost
     @call_arguments[node] = arguments if node.named_args || arguments.size != node.args.size
     instantiated_def : Def
     body_ret : Type? = nil
-    if hit = cached_instance(dkey)
+    if hit = cached_instance(dkey, node)
       # cached_instance checked the caller and merged the block's writes.
       # The call keeps its typed clone, return type and recorded block breaks.
       instantiated_def = hit.definition
@@ -14386,6 +14575,7 @@ pub class MainVisitor < TypeNodeHost
     inner.enum_member_paths = @enum_member_paths
     inner.call_receivers = @call_receivers
     inner.total = @total
+    inner.probe_collect = @probe_collect
     inner.settle_undo = @settle_undo
     inner.settle_depth = @settle_depth
     inner.own_settle_depth = @own_settle_depth

@@ -7733,6 +7733,8 @@ pub class TopLevelVisitor < Visitor
   # import edge exists because this very source declared it.
   def check_names_reach(unit : ModuleType, written : String) : Nil
     return unless unit.iyi_unit
+    # A program read without a loader (a driver that analyses one file's text) has no import edges to reach along.
+    return if @program.module_edges.empty?
     registered = false
     @program.module_paths.each_value { |path| registered = true if path == written }
     return unless registered

@@ -206,6 +206,9 @@ mutation 'isel: a bit test drops any mask of its count' "$ISEL" \
 mutation 'encoder: a bit test takes the bit from the count' "$ENCODE" \
   '      put(bt_rr(width(inst), reg(inst.uses[1]), reg(inst.uses[0]))) # bit-test-operands' \
   '      put(bt_rr(width(inst), reg(inst.uses[0]), reg(inst.uses[1]))) # bit-test-operands' release operand_forms
+mutation 'isel: a select takes the other value' "$ISEL" \
+  '      chosen = cmov_cc(yes[k], no[k], cc)' \
+  '      chosen = cmov_cc(no[k], yes[k], cc)' release operand_forms
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias

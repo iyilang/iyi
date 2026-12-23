@@ -2630,20 +2630,30 @@ class X64Isel
   end
 
   def lower_select(i : Inst) : Nil
-    c = first_leaf(i.args[0])
     tv = materialize(i.args[1])
     fv = materialize(i.args[2])
-    compare_zero(c)
-    regs = [] of Int32
     flat = flatten_leaves(@layout, i.type)
+    yes = [] of Int32
+    no = [] of Int32
     k = 0
     while k < flat.size
       lt = flat[k][1]
-      if lt.float?
-        regs << move_bits_to_fp(cmov_cc(move_bits_to_gp(tv[k], lt.bits), move_bits_to_gp(fv[k], lt.bits), cc_ne), lt.bits)
-      else
-        regs << cmov_cc(tv[k], fv[k], cc_ne)
-      end
+      yes << (lt.float? ? move_bits_to_gp(tv[k], lt.bits) : tv[k])
+      no << (lt.float? ? move_bits_to_gp(fv[k], lt.bits) : fv[k])
+      k = k + 1
+    end
+    # Nothing between the compare and the last cmov writes the flags: copies and moves between register files do not.
+    cc = fused_condition(i.args[0])
+    if cc < 0
+      compare_zero(first_leaf(i.args[0]))
+      cc = cc_ne
+    end
+    regs = [] of Int32
+    k = 0
+    while k < flat.size
+      lt = flat[k][1]
+      chosen = cmov_cc(yes[k], no[k], cc)
+      regs << (lt.float? ? move_bits_to_fp(chosen, lt.bits) : chosen)
       k = k + 1
     end
     bind_result(i, regs)
@@ -2923,6 +2933,8 @@ class X64Isel
           plan_zero_load(i, block)
         elsif i.op == Op::ICmp
           plan_bit_test(i, block)
+        elsif i.op == Op::Select
+          plan_select(i, block)
         end
       end
       block = block + 1
@@ -2968,6 +2980,18 @@ class X64Isel
         return
       end
       k = k + 1
+    end
+  end
+
+  # A compare read by one select of its block and nothing else is emitted by the select, as a branch's is by the branch.
+  def plan_select(i : Inst, block : Int32) : Nil
+    value = i.args[0]
+    return unless value.is_a?(Inst) && single_local_use?(value, block) && !@deferred.has_key?(value)
+    producer = value.as(Inst)
+    if producer.op == Op::ICmp && !i128?(producer.args[0].type)
+      @deferred[producer] = DeferredKind::Compare
+    elsif producer.op == Op::FCmp && fcmp_single?(producer.aux_int)
+      @deferred[producer] = DeferredKind::FloatCompare
     end
   end
 

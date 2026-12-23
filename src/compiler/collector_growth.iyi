@@ -39,17 +39,15 @@ pub class CollectorGrowth
   # was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each step paid in the marker's work.
   CEILING = 5368709120_u64
 
-  # The least a compile may allocate between two collections in its optimizer: twice the heap it had when the typed program
-  # was dropped (HELD_GROWTH, in percent), and this much for a small program. The optimizer runs after the drop, and a
-  # budget that is a percentage of what is left would mark the module, which stays, two or three times as often as when
-  # the typed program was live.
-  OPTIMIZER_BUDGET = 268435456_u64
-  HELD_GROWTH      =       200_u64
+  # What a compile may allocate between two collections once its program is lowered: a percentage of what the last one kept,
+  # and this much at the least, so that a small program is not collected for a heap no larger than its front end's was.
+  PACED_GROWTH =       200_u64
+  PACED_LEAST  = 268435456_u64
 
   # The heap `note_lowered_heap` found, 0 before.
   @@heap : UInt64 = 0_u64
-  # The budget `hold_collection_budget` keeps, 0 for none.
-  @@held : UInt64 = 0_u64
+  # Whether `pace_collector` runs the collections (`pace_from_here`).
+  @@paced : Bool = false
 
   def self.heap : UInt64
     @@heap
@@ -63,19 +61,18 @@ pub class CollectorGrowth
     @@heap >= LARGE_HEAP
   end
 
-  def self.held : UInt64
-    @@held
+  def self.paced? : Bool
+    @@paced
   end
 
-  def self.held=(value : UInt64) : Nil
-    @@held = value
+  def self.paced=(value : Bool) : Nil
+    @@paced = value
   end
 
-  # The budget held for a compile whose heap came to *heap*, 0 for one that is paced instead.
-  def self.held_for(heap : UInt64) : UInt64
-    return 0_u64 if heap >= LARGE_HEAP
-    wanted = heap // 100_u64 * HELD_GROWTH
-    wanted > OPTIMIZER_BUDGET ? wanted : OPTIMIZER_BUDGET
+  # What may be allocated before the next collection of a paced compile whose last one kept *live*.
+  def self.paced_for(live : UInt64) : UInt64
+    wanted = live // 100_u64 * PACED_GROWTH
+    wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 
   # The growth of a live set: 800 for a small one, 200 for a larger, and for a compile over LARGE_HEAP what the ceiling
@@ -125,21 +122,47 @@ pub def note_lowered_heap : Nil
   {% end %}
 end
 
-# Called when the optimizer starts: from here on the compile has the budget `CollectorGrowth.held_for` gives it, at the
-# least.
-pub def hold_collection_budget : Nil
-  return if CollectorGrowth.asked
-  CollectorGrowth.held = CollectorGrowth.held_for(CollectorGrowth.heap)
+# Called when the program is lowered and its typed form dropped: from here on `pace_collector` runs the collections of a
+# compile that is not over LARGE_HEAP.
+pub def pace_from_here : Nil
+  CollectorGrowth.paced = !CollectorGrowth.asked && !CollectorGrowth.large?
 end
 
-# Called where the compile finishes a function (optimized or encoded). It gives a budget under the held one back its size,
-# and in a large compile every 256th call sets the growth again, the live set having moved since the phase began.
+# Called where the compile takes up a function to optimize or to encode, a place where nothing it made for the function
+# before is on the stack. A paced compile collects here, once it has allocated what `CollectorGrowth.paced_for` lets it,
+# and gives the pages the front end filled and nothing has asked for since back to the kernel. The collector's own
+# trigger marks beside the program instead, which allocates on meanwhile, and what is born under a mark stays until the
+# next one: it stands behind, at twice the size. In a large compile every 256th call sets the growth again, the live
+# set having moved since the phase began.
 pub def pace_collector : Nil
   return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    held = CollectorGrowth.held
-    IyiStat.set(IyiStat::BUDGET, held) if IyiStat.get(IyiStat::BUDGET) < held
-    adapt_collector_growth if CollectorGrowth.large? && CollectorGrowth.tick
+    if CollectorGrowth.paced?
+      wanted = CollectorGrowth.paced_for(IyiStat.get(IyiStat::LAST_MARKED))
+      IyiStat.set(IyiStat::BUDGET, wanted * 2_u64)
+      return if IyiMark.allocated_since < wanted
+      clear_dead_stack
+      IyiMark.collect
+      IyiMark.trim_idle
+    elsif CollectorGrowth.large? && CollectorGrowth.tick
+      adapt_collector_growth
+    end
+  {% end %}
+end
+
+# Called where the front end takes up a def to type or to lower. The growth of a small live set (800) was set when the
+# phase began, and a program that grows past SMALL_LIVE within the phase would get eight times its live set as the next
+# budget: its growth and the budget it was given come down to the larger live set's.
+pub def settle_growth : Nil
+  return if CollectorGrowth.asked
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    live = IyiStat.get(IyiStat::LAST_MARKED)
+    return if live < CollectorGrowth::SMALL_LIVE
+    growth = CollectorGrowth.growth_for(live, CollectorGrowth.large?)
+    return if growth >= IyiMark.growth
+    IyiMark.growth = growth
+    budget = live // 100_u64 * growth
+    IyiStat.set(IyiStat::BUDGET, budget) if budget < IyiStat.get(IyiStat::BUDGET)
   {% end %}
 end
 

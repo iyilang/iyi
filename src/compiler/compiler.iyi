@@ -32,7 +32,7 @@ import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, hold_collection_budget, note_lowered_heap}
+import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, note_lowered_heap, pace_from_here}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -393,6 +393,7 @@ pub class Compiler
     forget_typed_program
     clear_dead_stack
     collect_garbage
+    pace_from_here
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
     reached = optimized.as(String)
@@ -609,7 +610,6 @@ pub class Compiler
     passes = tier_passes(@config.opt_tier)
     unless passes.empty?
       typed_start("opt")
-      hold_collection_budget
       options = PassOptions.from_env
       if refusal = run_passes(mod, passes, options)
         typed_refuse("opt", reached, refusal)

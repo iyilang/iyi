@@ -22,6 +22,7 @@ module compiler/lower/program
 # and Class, and Pointer. A real prelude owns its declarations instead. `Slice.literal`, `Proc#call` and
 # `pre_initialize` are not declared here.
 
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Self, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
 import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
 import compiler/types/types::{TypeQueries}
@@ -282,7 +283,9 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   relative_dir = OutputPath.new(output_dir).relative_to(temp_base).to_s
   temp = File.tempfile(File.join(relative_dir, ".iyi-link"))
   defer File.delete(temp) if File.exists?(temp)
-  File.write(temp, String.new(image.executable))
+  executable = String.new(image.executable)
+  File.write(temp, executable)
+  BuildInputs.emitted(executable)
   File.chmod(temp, 493)
   File.rename(temp, output)
   # What a backtrace reads beside the program (`<program>.dwarf`, the line tables a Mach-O executable holds none of).

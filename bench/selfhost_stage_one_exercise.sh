@@ -1292,7 +1292,7 @@ fi
 if [ "$STAGE1_FLOOR" = run ]; then
   mutations_run=$((mutations_run + 1))
   if prove_mutation "build returns without compiling" "$REPO/src/compiler/command/execute.iyi" \
-    '    compile(opts, opts.output_filename.as(String), config_path)' '    0' \
+    '    result = compile(opts, output, config_path)' '    result = 0' \
     -- check_build_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
@@ -1402,6 +1402,9 @@ if tripwire_fired "$WORK/tripwire.log"; then
 fi
 
 echo "  Mutation summary: $mutations_caught/$mutations_run regressions caught"
+if ! STAGE1="$STAGE1" IYI_PATH="$REPO_NATIVE/src" bash "$REPO/bench/up_to_date_typed.sh"; then
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

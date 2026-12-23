@@ -13,6 +13,7 @@ import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunResult, MacroRunProblem}
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import std/file::{File}
 import std/unicode::{Unicode}
@@ -933,9 +934,13 @@ pub class MacroInterpreter
         fail_at(node.args[0], "expected argument to '#{name}' to be a StringLiteral, SymbolLiteral or MacroId, not #{MacroMethods.node_class_name(path_node)}")
         return Nop.new
       end
+      # File existence and read failures depend on permissions and the precise
+      # result of the operation, so they are not reusable observations here.
+      BuildInputs.cannot
       path = MacroMethods.to_macro_id(path_node)
       resolved = confined_path(node, name, path, true)
       return Nop.new if resolved.empty?
+      BuildInputs.observe(resolved)
       if name == "file_exists?"
         return BoolLiteral.new(File.exists?(resolved))
       end
@@ -984,6 +989,7 @@ pub class MacroInterpreter
     end
 
     if name == "debug"
+      BuildInputs.cannot
       format = true
       if node.args.size > 0
         format = MacroMethods.truthy?(evaluate(node.args[0]))
@@ -1005,6 +1011,7 @@ pub class MacroInterpreter
       return Nop.new
     end
     if name == "puts" || name == "print"
+      BuildInputs.cannot
       node.args.each do |arg|
         v = evaluate(arg)
         text = v.is_a?(StringLiteral) ? v.as(StringLiteral).value : MacroMethods.node_stringify(v)
@@ -1033,6 +1040,7 @@ pub class MacroInterpreter
     end
 
     if name == "run"
+      BuildInputs.cannot
       return run_program(node)
     end
 

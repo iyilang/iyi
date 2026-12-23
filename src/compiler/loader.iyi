@@ -9,6 +9,7 @@
 @[Unsafe("reads source files through the C library's file calls declared in its lib, which the compiler does not check")]
 module compiler/loader
 
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
@@ -163,6 +164,7 @@ pub class IyiPath
     {% if flag?(:darwin) %}
       return false unless path.bytesize >= suffix.bytesize
       return false unless path[path.bytesize - suffix.bytesize, suffix.bytesize].downcase == suffix.downcase
+      BuildInputs.cannot
       File.same?(path[0, path.bytesize - suffix.bytesize] + suffix, path)
     {% else %}
       false
@@ -216,6 +218,7 @@ pub class IyiPath
       cleaned = Loader.clean_path(candidate)
       cleaned = Loader.collapse(cleaned) if expand
       # A directory named like a candidate is no file (hosted asks File.file?).
+      BuildInputs.observe(cleaned)
       return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)
     end
     nil
@@ -244,6 +247,7 @@ pub class IyiPath
     import_roots(relative_to, header_root, abs_dir).each do |root|
       [".iyi", ".cr"].each do |ext|
         candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
+        BuildInputs.observe(candidate)
         return Loader.file_join(root[1], "#{mod_path}#{ext}") if File.exists?(candidate) && !Dir.exists?(candidate)
       end
     end
@@ -296,6 +300,7 @@ pub class IyiPath
     return nil if rel.nil?
     dir = Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1]))
     dir = "." if dir.empty?
+    BuildInputs.observe(dir)
     return nil unless Dir.exists?(dir)
     files = [] of String
     gather_dir_files(dir, mod_path.ends_with?("/**"), files)
@@ -346,7 +351,9 @@ pub class IyiPath
   private def gather_dir_files(dir : String, recursive : Bool, into : Array(String)) : Nil
     files = [] of String
     dirs = [] of String
+    BuildInputs.listed(dir)
     Dir.children(dir).each do |name|
+      BuildInputs.observe(Loader.clean_path(Loader.join(dir, name)))
       if Dir.exists?(Loader.clean_path(Loader.join(dir, name)))
         dirs << name if recursive
       elsif name.ends_with?(".cr")
@@ -607,8 +614,10 @@ pub class Loader
     # The root the entry's own header names, and no other file's: hosted adopts it from the entry alone
     # (Compiler#adopt_header_root), asked of the path as it was written.
     @header_root = nil
+    BuildInputs.observe(Loader.clean_path(root_file))
     entry_text = File.read?(Loader.clean_path(root_file))
     if entry_text.is_a?(String)
+      BuildInputs.observed_bytes(Loader.clean_path(root_file), entry_text.as(String))
       @header_root = IyiPath.header_root_of(root_file, entry_text.as(String), @working_dir)
     end
     HostNames.clear(@working_dir)
@@ -652,6 +661,7 @@ pub class Loader
 
   def resolve_single(root_file : String) : Array(ModuleInfo)
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
+    BuildInputs.observe(cleaned_root)
     source = File.read(cleaned_root)
     parser = Parser.new(source, cleaned_root)
     ast = parser.parse
@@ -838,12 +848,14 @@ pub class Loader
       exit(1)
     end
 
+    BuildInputs.observe(clean_fn)
     unless File.exists?(clean_fn)
       STDERR.puts "Error: input file does not exist: #{clean_fn}"
       exit(1)
     end
 
     source = File.read(clean_fn)
+    BuildInputs.observed_bytes(clean_fn, source)
     # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's, with the
     # last component of the entry in the case the file system holds it (Windows only: elsewhere a name of another case is
     # another file).

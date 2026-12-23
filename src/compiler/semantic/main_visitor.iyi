@@ -1736,7 +1736,7 @@ pub class MainVisitor < TypeNodeHost
     # that defines the method. One signature can need both: `(& : Elem -> U) : Tuple(Elem, U)
     # forall U` in a trait reads Elem from the impl's answer and U from the call.
     free : Hash(String, Type)? = nil
-    if cd = @current_def
+    if cd = (@current_def || @literal_enclosing)
       free = @def_free_types[cd]?
     end
     if instance = current_trait_instance(owner)
@@ -4112,7 +4112,14 @@ pub class MainVisitor < TypeNodeHost
     names = definition.free_vars || [] of String
     answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
     return val_type if answer.error
-    return val_type unless answer.type.nil?
+    unless answer.type.nil?
+      # Hosted binds the def's free variables the default's restriction names (AssignWithRestriction#restrict, main_visitor.cr
+      # 968-972): `response : M.class = Nil` makes M Nil in the body, as a call's own argument would.
+      recorded = @def_free_types[definition]? || Hash(String, Type).new
+      bound.each { |name, type| recorded[name] = type unless recorded.has_key?(name) }
+      @def_free_types[definition] = recorded unless recorded.empty?
+      return val_type
+    end
     allowed = lookup_default_restriction?(restriction)
     if allowed
       allowed_type = @program.remove_alias(allowed.as(Type))
@@ -4757,7 +4764,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def free_number(name : String) : Int64?
-    if cd = @current_def
+    if cd = (@current_def || @literal_enclosing)
       if free = @def_free_types[cd]?
         if bound = free[name]?
           return bound.as(NumberValueType).value if bound.is_a?(NumberValueType)
@@ -4784,7 +4791,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if !node.global
-      if cd = @current_def
+      if cd = (@current_def || @literal_enclosing)
         if free = @def_free_types[cd]?
           if bound = free[node.names.first]?
             # A free variable bound to a StaticArray's size is the number, read as the instance's own N is below
@@ -5052,7 +5059,7 @@ pub class MainVisitor < TypeNodeHost
   # a block's body sees its writer's, not the yielding def's.
   def def_inline_bindings : Array(MacroFreeBinding)
     free = Hash(String, Type).new
-    if cd = @current_def
+    if cd = (@current_def || @literal_enclosing)
       if bound = @def_free_types[cd]?
         free = bound
       end
@@ -7506,13 +7513,6 @@ pub class MainVisitor < TypeNodeHost
     if program_asked
       found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
       return found if found.error || !found.empty?
-    end
-    named_nodes = [] of ASTNode
-    named_arg_types = [] of Type
-    if named = call_node.named_args
-      named.each do |arg|
-        named_nodes << arg.value
-        named_arg_types << type_of(arg.value)
       # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
       # called with three arguments), so a receiverless call asks the lexical scopes and imports next.
       if call_node.obj.nil? && scope_fallback && !levels.empty?
@@ -7523,6 +7523,13 @@ pub class MainVisitor < TypeNodeHost
           return found if found.error || !found.empty?
         end
       end
+    end
+    named_nodes = [] of ASTNode
+    named_arg_types = [] of Type
+    if named = call_node.named_args
+      named.each do |arg|
+        named_nodes << arg.value
+        named_arg_types << type_of(arg.value)
       end
     end
     unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
@@ -7825,13 +7832,6 @@ pub class MainVisitor < TypeNodeHost
         if scope_owner = (candidates.empty? ? nil : @program.def_owner(candidates.first))
           match_receiver = scope_owner
         end
-      end
-    end
-    # Hosted method_lookup.cr:253-256: a call with a block matches only a def
-    # that yields, and a call without one matches only a def that does not.
-    # Array(T).new(size) is the generated initialize new; Array(T).new(size) { }
-    # is the yielding overload. Matching the other leaves the receiver untyped.
-    wants_block = !call_node.block.nil?
       elsif call_node.obj.nil? && !candidates.empty? && candidates.none? { |d| takes_call_shape?(d, call_node, args.size) }
         # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the
         # class, called with three arguments), so the lexical scopes and imports are asked next.
@@ -7843,6 +7843,13 @@ pub class MainVisitor < TypeNodeHost
             match_receiver = scope_owner
           end
         end
+      end
+    end
+    # Hosted method_lookup.cr:253-256: a call with a block matches only a def
+    # that yields, and a call without one matches only a def that does not.
+    # Array(T).new(size) is the generated initialize new; Array(T).new(size) { }
+    # is the yielding overload. Matching the other leaves the receiver untyped.
+    wants_block = !call_node.block.nil?
     write_at = 0
     read_at = 0
     while read_at < candidates.size
@@ -7982,13 +7989,6 @@ pub class MainVisitor < TypeNodeHost
     refuse_uncovered_with_defs(call_node, rec_type, name, args, count_matches)
   end
 
-  def refuse_uncovered(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode)) : Nil
-    return nil if leaf_call_untyped?(call_node, rec_type)
-    candidates = [] of Def
-    visited = Set(String).new
-    diagnostic_type = rec_type
-    collect_candidate_defs(rec_type, name, candidates, visited)
-    if candidates.empty? && call_node.obj.nil?
   # Whether *definition* can take a call written with *count* positional arguments, a block or not, by number alone.
   def takes_call_shape?(definition : Def, call_node : Call, count : Int32) : Bool
     return false unless CallMatch.yields?(definition) == !call_node.block.nil?
@@ -7996,6 +7996,13 @@ pub class MainVisitor < TypeNodeHost
     count >= min_args_count(definition) && count <= definition.args.size
   end
 
+  def refuse_uncovered(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode)) : Nil
+    return nil if leaf_call_untyped?(call_node, rec_type)
+    candidates = [] of Def
+    visited = Set(String).new
+    diagnostic_type = rec_type
+    collect_candidate_defs(rec_type, name, candidates, visited)
+    if candidates.empty? && call_node.obj.nil?
       collect_scope_defs(rec_type, name, candidates, visited)
       if owner = (candidates.empty? ? nil : @program.def_owner(candidates.first))
         diagnostic_type = owner
@@ -12144,13 +12151,6 @@ pub class MainVisitor < TypeNodeHost
     return false unless TypeQueries.abstract_leaf?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
-    true
-  end
-
-  def leaf_call?(node : ASTNode) : Bool
-    @untyped_reasons[node]? == LEAF_CALL_REASON
-  end
-
   # A receiverless call that took the def of an enclosing module or an import (`request_log_line` in a method of an abstract
   # class): hosted's lookup falls back to the scopes, and the def found is not one of the receiver's, so it is no
   # dispatch over the receiver's subtypes.
@@ -12158,6 +12158,13 @@ pub class MainVisitor < TypeNodeHost
     return false unless node.obj.nil? && matches.size == 1
     owner = matches[0].owner
     owner.is_a?(ModuleType) && (owner.as(ModuleType).iyi_unit || owner.is_a?(SemanticProgram))
+  end
+
+    true
+  end
+
+  def leaf_call?(node : ASTNode) : Bool
+    @untyped_reasons[node]? == LEAF_CALL_REASON
   end
 
   # Hosted Call#lookup_matches_with_scope_in (call.cr:285-301): a receiverless call in a with ... yield's block looks in

@@ -683,6 +683,10 @@ tuple_union_cast_port() {
 struct_trait_union_port() {
   prelude_port struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi
 }
+# A free variable under `.class` is bound by a named argument.
+free_metaclass_named_port() {
+  prelude_port free_metaclass_named "$REPO/bench/fixtures/compile_free_metaclass_named" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
@@ -791,6 +795,15 @@ if prelude_shipped tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_ca
   echo "  compile_tuple_union_cast: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a tuple assigned into a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_metaclass_named "$REPO/bench/fixtures/compile_free_metaclass_named" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_metaclass_named.txt")" = "$(printf '/a Nil 200\n/b Int32 200\n/c String 404\n/d Nil 201\n/e Array(Int32) 201\nFloat64\n/f nil Bool 2\n/g 2 Nil v1\nNil/p\nInt32/q\nString/r\nNil/s7\nBool/t7')" ] \
+   && free_metaclass_named_port; then
+  echo "  compile_free_metaclass_named: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_metaclass_named.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a free metaclass named argument diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2616,6 +2629,18 @@ mutate_compiler_source "a struct value under a trait member is not a member" \
   '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
   '  if !member && TypeQueries.reference_like?(value_type)' \
   -- check_port_fn struct_trait_union_port
+# A default's restriction binds the free variables it names for the body (`response : M.class = Nil`).
+mutate_compiler_source "a default's restriction binds no free variable for the body" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      bound.each { |name, type| recorded[name] = type unless recorded.has_key?(name) }' \
+  '      bound.each { |name, type| recorded[name] = type if false }' \
+  -- check_port_fn free_metaclass_named_port
+# A free variable under `.class` binds from a named argument.
+mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
+  '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
+  -- check_port_fn free_metaclass_named_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

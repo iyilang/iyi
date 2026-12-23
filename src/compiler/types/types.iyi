@@ -1,5 +1,6 @@
 module compiler/types/types
 
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/errors::{refuse_port}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibility}
@@ -856,25 +857,6 @@ pub class TupleInstanceType < GenericClassInstanceType
     end
     super
   end
-end
-
-# Hosted Symbol.needs_quotes_for_named_argument? (symbol.cr 81-100): a key or external name is written bare only when
-# it is not empty, not `_`, does not start with a digit and holds only ASCII letters, digits and `_`.
-pub def needs_quotes_for_named_argument?(name : String) : Bool
-  return true if name.empty? || name == "_"
-  first = true
-  name.each_char do |char|
-    return true if first && char.ascii_number?
-    return true unless char.ascii_alphanumeric? || char == '_'
-    first = false
-  end
-  false
-end
-
-# Hosted Symbol.quote_for_named_argument (symbol.cr 114-120): the key as a string literal (`String#inspect`) when it
-# needs quotes, else the key itself.
-pub def quote_for_named_argument(name : String) : String
-  needs_quotes_for_named_argument?(name) ? name.inspect : name
 end
 
 pub class NamedArgumentType

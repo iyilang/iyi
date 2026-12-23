@@ -389,20 +389,18 @@ prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inlin
     return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1
 prove_mutation 'a macro call names no def for @def' "$REPO/src/compiler/macros/engine.iyi" \
   '    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def)' '    rep = report(a_macro, call, path_lookup, scope_name, facts)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
-prove_mutation "an Arg's name is its inside spelling" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return MacroId.new(arg_node.external_name)' '        return MacroId.new(arg_node.name)' -- check_site_mutation ext_arg_name pooled m-arg-name || exit 1
-prove_mutation "an Arg's internal_name is its outside spelling" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return MacroId.new(arg_node.name)
-      when "default_value"' '        return MacroId.new(arg_node.external_name)
-      when "default_value"' -- check_site_mutation internal_arg_name as-written m-arg-internal || exit 1
+prove_mutation "an Arg's name is its inside spelling" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      when "name"          then MacroId.new(node.external_name)' '      when "name"          then MacroId.new(node.name)' -- check_site_mutation ext_arg_name pooled m-arg-name || exit 1
+prove_mutation "an Arg's internal_name is its outside spelling" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      when "internal_name" then MacroId.new(node.name)' '      when "internal_name" then MacroId.new(node.external_name)' -- check_site_mutation internal_arg_name as-written m-arg-internal || exit 1
 # `@def` is the def as written (hosted `@untyped_def`), not the typed instance a call rewrote, and what it and its Args
 # print as.
 prove_mutation '@def is the typed instance in a body' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return current.origin || current' '      return current' -- check_site_mutation def_default pooled m-def-instance || exit 1
 prove_mutation 'an Arg prints its outside spelling even when it is its name' "$REPO/src/compiler/syntax/ast.iyi" \
   '    if @external_name != @name' '    if true' -- check_site_mutation def_prints pooled m-arg-print || exit 1
-prove_mutation 'no free variables is an empty list that prints bare' "$REPO/src/compiler/macros/methods.iyi" \
-  '        return ArrayLiteral.new(names, names.empty? ? Path.global(["NoReturn"]) : nil)' '        return ArrayLiteral.new(names)' -- check_site_mutation def_free_vars pooled m-free-vars || exit 1
+prove_mutation 'no free variables is an empty list that prints bare' "$REPO/src/compiler/macros/nodes.iyi" \
+  '    return ArrayLiteral.new([] of ASTNode, Path.global("NoReturn")) if written.nil? || written.empty?' '    return ArrayLiteral.new([] of ASTNode) if written.nil? || written.empty?' -- check_site_mutation def_free_vars pooled m-free-vars || exit 1
 prove_mutation 'a def that yields accepts no block' "$REPO/src/compiler/macros/methods.iyi" \
   '        return BoolLiteral.new(MacroMethods.accepts_block?(def_node))' '        return BoolLiteral.new(false)' -- check_site_mutation def_accepts_block pooled m-accepts-block || exit 1
 # The cleaned block's shapes (spawnshare_cleanup): a captured local assigned again (check_thread_capture_assigned_once),

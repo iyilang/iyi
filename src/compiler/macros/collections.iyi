@@ -1,0 +1,292 @@
+module compiler/macros/collections
+
+# The methods of array, tuple, hash and named tuple literals in macro code that take no block (hosted
+# src/compiler/iyi/macros/methods.cr: ArrayLiteral, HashLiteral, NamedTupleLiteral, interpret_array_or_tuple_method). Those
+# that run a block are the interpreter's, which holds the macro's variables.
+
+import std/random
+import std/text
+import compiler/foundation/named_key::{quote_for_named_argument}
+import compiler/syntax/ast::{ASTNode, ArrayLiteral, BoolLiteral, HashLiteral, NamedTupleLiteral, NilLiteral, Nop, NumberLiteral, RangeLiteral, StringBuilder, StringLiteral, SymbolLiteral, TupleLiteral}
+import compiler/syntax/token::{NumberKind}
+import compiler/macros/ast::{MacroId}
+import compiler/macros/nodes::{MacroNodes}
+import compiler/macros/numbers::{MacroNumbers}
+import compiler/macros/strings::{MacroStrings}
+
+pub class MacroCollections
+  # Whether two nodes are equal as elements and keys are compared (Crystal's `==` on the nodes): an identifier equals an
+  # identifier only, where `==` written in a macro also compares it with a string or a symbol.
+  def self.same?(a : ASTNode, b : ASTNode) : Bool
+    return a.value == b.value if a.is_a?(MacroId) && b.is_a?(MacroId)
+    return false if a.is_a?(MacroId) || b.is_a?(MacroId)
+    a == b
+  end
+
+  def self.includes?(elements : Array(ASTNode), value : ASTNode) : Bool
+    elements.any? { |element| same?(element, value) }
+  end
+
+  # How many arguments *method* of an array or a tuple takes, or nil when it has no such method here.
+  def self.sequence_arity(method : String, tuple : Bool) : Tuple(Int32, Int32)?
+    case method
+    when "empty?", "first", "last", "size", "shuffle", "uniq"
+      {0, 0}
+    when "splat"
+      {0, 1}
+    when "includes?", "join", "unshift", "push", "<<", "+", "-", "*"
+      {1, 1}
+    when "[]"
+      {1, 2}
+    when "[]="
+      {2, 2}
+    when "of", "type", "clear"
+      tuple ? nil : {0, 0}
+    else
+      nil
+    end
+  end
+
+  def self.made(elements : Array(ASTNode), tuple : Bool) : ASTNode
+    tuple ? TupleLiteral.new(elements) : ArrayLiteral.new(elements)
+  end
+
+  # The value of a method of *sequence_arity* on the array or tuple *rec* of *elements*, or the refusal hosted raises.
+  def self.sequence(rec : ASTNode, elements : Array(ASTNode), method : String, args : Array(ASTNode)) : ASTNode | String
+    tuple = rec.is_a?(TupleLiteral)
+    case method
+    when "empty?" then BoolLiteral.new(elements.empty?)
+    when "size"   then MacroNodes.number(elements.size)
+    when "first"  then elements.empty? ? NilLiteral.new : elements[0]
+    when "last"   then elements.empty? ? NilLiteral.new : elements[elements.size - 1]
+    when "splat"  then splat(elements, args)
+    when "of"     then MacroNodes.or_nop(rec.as(ArrayLiteral).of)
+    when "type"   then MacroNodes.or_nop(rec.as(ArrayLiteral).name)
+    when "clear"
+      elements.clear
+      rec
+    when "shuffle" then made(elements.shuffle, tuple)
+    when "uniq"
+      found = [] of ASTNode
+      elements.each { |element| found << element unless includes?(found, element) }
+      made(found, tuple)
+    when "includes?" then BoolLiteral.new(includes?(elements, args[0]))
+    when "join"      then StringLiteral.new(elements.map { |element| MacroStrings.macro_id(element) }.join(MacroStrings.macro_id(args[0])))
+    when "push", "<<"
+      elements << args[0]
+      rec
+    when "unshift"
+      elements.insert(0, args[0])
+      rec
+    when "+", "-"
+      other = args[0]
+      others = if other.is_a?(TupleLiteral)
+                 other.elements
+               elsif other.is_a?(ArrayLiteral)
+                 other.elements
+               else
+                 return "argument to `Iyi::#{tuple ? "TupleLiteral" : "ArrayLiteral"}##{method}` must be a tuple or array, not #{MacroStrings.class_name(other)}:\n\n#{MacroStrings.written(other)}"
+               end
+      return made(elements + others, tuple) if method == "+"
+      made(elements.reject { |element| includes?(others, element) }, tuple)
+    when "*"
+      times = args[0]
+      return "argument to `Iyi::#{tuple ? "TupleLiteral" : "ArrayLiteral"}#*` must be a number, not #{MacroStrings.class_name(times)}" unless times.is_a?(NumberLiteral)
+      return "argument to `Iyi::#{tuple ? "TupleLiteral" : "ArrayLiteral"}#*` must be an integer" if MacroNumbers.float?(times.kind)
+      count = times.value.to_i?
+      return "Arithmetic overflow" if count.nil?
+      return "Negative argument" if count < 0
+      repeated = [] of ASTNode
+      count.times { elements.each { |element| repeated << element } }
+      made(repeated, tuple)
+    when "[]=" then store(elements, args[0], args[1])
+    else            read(elements, args, tuple)
+    end
+  end
+
+  def self.splat(elements : Array(ASTNode), args : Array(ASTNode)) : ASTNode | String
+    trailing = ""
+    unless args.empty?
+      written = args[0]
+      return "argument to splat must be a StringLiteral, not #{MacroStrings.class_name(written)}" unless written.is_a?(StringLiteral)
+      trailing = written.value
+    end
+    return MacroId.new("") if elements.empty?
+    MacroId.new(elements.map { |element| MacroStrings.written(element) }.join(", ") + trailing)
+  end
+
+  def self.store(elements : Array(ASTNode), index_node : ASTNode, value : ASTNode) : ASTNode | String
+    return "expected index argument to ArrayLiteral#[]= to be a number, not #{MacroStrings.class_name(index_node)}" unless index_node.is_a?(NumberLiteral)
+    bound = MacroStrings.range_bound(index_node, "begin")
+    return bound if bound.is_a?(String)
+    index = bound.as(Int32)
+    index += elements.size if index < 0
+    return "index out of bounds (index: #{index}, size: #{elements.size})" unless index >= 0 && index < elements.size
+    elements[index] = value
+    value
+  end
+
+  def self.read(elements : Array(ASTNode), args : Array(ASTNode), tuple : Bool) : ASTNode | String
+    from = args[0]
+    if args.size == 2
+      to = args[1]
+      return "expected first argument to RangeLiteral#[] to be a number, not #{MacroStrings.class_name(from)}" unless from.is_a?(NumberLiteral)
+      return "expected second argument to RangeLiteral#[] to be a number, not #{MacroStrings.class_name(from)}" unless to.is_a?(NumberLiteral)
+      start = MacroStrings.range_bound(from, "begin")
+      return start if start.is_a?(String)
+      count = MacroStrings.range_bound(to, "end")
+      return count if count.is_a?(String)
+      return cut(elements, start.as(Int32), count.as(Int32), tuple)
+    end
+    if from.is_a?(NumberLiteral)
+      bound = MacroStrings.range_bound(from, "begin")
+      return bound if bound.is_a?(String)
+      index = bound.as(Int32)
+      index += elements.size if index < 0
+      return index >= 0 && index < elements.size ? elements[index] : NilLiteral.new
+    end
+    unless from.is_a?(RangeLiteral)
+      return "argument to [] must be a number or range, not #{MacroStrings.class_name(from)}:\n\n#{MacroStrings.written(from)}"
+    end
+    first = MacroStrings.range_bound(from.from, "begin")
+    return first if first.is_a?(String)
+    last = MacroStrings.range_bound(from.to, "end")
+    return last if last.is_a?(String)
+    start = first || 0
+    start += elements.size if start < 0
+    return NilLiteral.new if start < 0
+    stop = last || -1
+    stop += elements.size if stop < 0
+    stop -= 1 if from.exclusive && !last.nil?
+    size = stop - start + 1
+    cut(elements, start, size < 0 ? 0 : size, tuple)
+  end
+
+  # Crystal's Array#[]?(start, count): nil when the start is out of the array, "Negative count" for a negative count.
+  def self.cut(elements : Array(ASTNode), start : Int32, count : Int32, tuple : Bool) : ASTNode | String
+    return "Negative count: #{count}" if count < 0
+    start += elements.size if start < 0
+    return NilLiteral.new if start < 0 || start > elements.size
+    found = [] of ASTNode
+    i = start
+    while i < elements.size && i - start < count
+      found << elements[i]
+      i += 1
+    end
+    made(found, tuple)
+  end
+
+  # How many arguments *method* of a hash or a named tuple takes, or nil when it has no such method here.
+  def self.entries_arity(method : String, hash : Bool) : Tuple(Int32, Int32)?
+    case method
+    when "empty?", "keys", "size", "to_a", "values"
+      {0, 0}
+    when "double_splat"
+      {0, 1}
+    when "[]", "has_key?"
+      {1, 1}
+    when "[]="
+      {2, 2}
+    when "of_key", "of_value", "type", "clear"
+      hash ? {0, 0} : nil
+    when "select", "reject"
+      {1, 2147483647}
+    else
+      nil
+    end
+  end
+
+  def self.hash(rec : HashLiteral, method : String, args : Array(ASTNode)) : ASTNode | String
+    entries = rec.entries
+    case method
+    when "empty?"   then BoolLiteral.new(entries.empty?)
+    when "size"     then MacroNodes.number(entries.size)
+    when "keys"     then ArrayLiteral.new(entries.map { |entry| entry.key })
+    when "values"   then ArrayLiteral.new(entries.map { |entry| entry.value })
+    when "to_a"     then ArrayLiteral.new(entries.map { |entry| TupleLiteral.new([entry.key, entry.value] of ASTNode).as(ASTNode) })
+    when "type"     then MacroNodes.or_nop(rec.name)
+    when "of_key"   then of(rec, true)
+    when "of_value" then of(rec, false)
+    when "clear"
+      entries.clear
+      rec
+    when "double_splat"
+      double_splat(entries.map { |entry| "#{MacroStrings.written(entry.key)} => #{MacroStrings.written(entry.value)}" }, args)
+    when "[]"
+      found = entries.find { |entry| same?(entry.key, args[0]) }
+      found ? found.value : NilLiteral.new
+    when "has_key?" then BoolLiteral.new(entries.any? { |entry| same?(entry.key, args[0]) })
+    when "[]="
+      entry = HashLiteral::Entry.new(args[0], args[1])
+      if at = entries.index { |known| same?(known.key, args[0]) }
+        entries[at] = entry
+      else
+        entries << entry
+      end
+      args[1]
+    else
+      HashLiteral.new(entries.select { |entry| includes?(args, entry.key) == (method == "select") })
+    end
+  end
+
+  def self.of(rec : HashLiteral, key : Bool) : ASTNode
+    written = rec.of
+    return Nop.new if written.nil?
+    key ? written.key : written.value
+  end
+
+  def self.named_tuple(rec : NamedTupleLiteral, method : String, args : Array(ASTNode)) : ASTNode | String
+    entries = rec.entries
+    case method
+    when "empty?" then BoolLiteral.new(entries.empty?)
+    when "size"   then MacroNodes.number(entries.size)
+    when "keys"   then ArrayLiteral.new(entries.map { |entry| MacroId.new(entry.key).as(ASTNode) })
+    when "values" then ArrayLiteral.new(entries.map { |entry| entry.value })
+    when "to_a"   then ArrayLiteral.new(entries.map { |entry| TupleLiteral.new([MacroId.new(entry.key), entry.value] of ASTNode).as(ASTNode) })
+    when "double_splat"
+      double_splat(entries.map { |entry| "#{quote_for_named_argument(entry.key)}: #{MacroStrings.written(entry.value)}" }, args)
+    when "select", "reject"
+      names = [] of String
+      args.each do |arg|
+        name = key_text(arg)
+        return "argument to 'NamedTupleLiteral##{method}' must be a symbol, string, or macro id, not #{MacroStrings.class_name(arg)}" if name.nil?
+        names << name
+      end
+      NamedTupleLiteral.new(entries.select { |entry| names.includes?(entry.key) == (method == "select") })
+    else
+      key = key_text(args[0])
+      if key.nil?
+        return "argument to [] must be a symbol or string, not #{MacroStrings.class_name(args[0])}:\n\n#{MacroStrings.written(args[0])}" if method == "[]"
+        return "expected 'NamedTupleLiteral#[]=' first argument to be a SymbolLiteral or MacroId, not #{MacroStrings.class_name(args[0])}" if method == "[]="
+        return "expected 'NamedTupleLiteral#has_key?' first argument to be a SymbolLiteral, StringLiteral or MacroId, not #{MacroStrings.class_name(args[0])}"
+      end
+      at = entries.index { |entry| entry.key == key }
+      return BoolLiteral.new(!at.nil?) if method == "has_key?"
+      return at ? entries[at].value : NilLiteral.new if method == "[]"
+      entry = NamedTupleLiteral::Entry.new(key, args[1])
+      at ? (entries[at] = entry) : (entries << entry)
+      args[1]
+    end
+  end
+
+  def self.double_splat(written : Array(String), args : Array(ASTNode)) : ASTNode | String
+    trailing = ""
+    unless args.empty?
+      last = args[0]
+      return "argument to double_splat must be a StringLiteral, not #{MacroStrings.class_name(last)}" unless last.is_a?(StringLiteral)
+      trailing = last.value unless written.empty?
+    end
+    MacroId.new(written.join(", ") + trailing)
+  end
+
+  # The text of a symbol, a string or an identifier; nil for any other node.
+  def self.key_text(node : ASTNode) : String?
+    if node.is_a?(SymbolLiteral)
+      node.value
+    elsif node.is_a?(MacroId)
+      node.value
+    elsif node.is_a?(StringLiteral)
+      node.value
+    end
+  end
+end

@@ -2362,8 +2362,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '  visitor.typeof_end' '  visitor.typeof_begin' -- \
     builds_mutation_check pipeline_macro_union_types "variable 'member' already declared with type NoReturn" || status=1
   prove_mutation "ArrayLiteral#reject keeps what the block answers true for" "$REPO/src/compiler/macros/interpreter.iyi" \
-    '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
-    '        results << elements[i] if MacroMethods.truthy?(value)' -- \
+    '        results << element if MacroMethods.truthy?(value) == (method == "select")' \
+    '        results << element if MacroMethods.truthy?(value)' -- \
     closure_run_mutation_check pipeline_macro_union_types || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_union_types's run check needs a host that runs the programs it builds"
@@ -2601,7 +2601,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "the program's name is its printed form then" "$REPO/src/compiler/macros/methods.iyi" \
     '        name = "main" if name == "<Program>"' '        nil' -- \
     closure_run_mutation_check pipeline_macro_type_program || status=1
-  prove_mutation "the program's id is its printed form too" "$REPO/src/compiler/macros/methods.iyi" \
+  prove_mutation "the program's id is its printed form too" "$REPO/src/compiler/macros/strings.iyi" \
     '    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"' '    elsif false' -- \
     closure_run_mutation_check pipeline_macro_type_program || status=1
 else
@@ -2767,19 +2767,21 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "an annotation's argument is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
-    $'            item = written.args[written_index]\n            return item' \
-    $'            item = written.args[written_index]\n            return StringLiteral.new(node_stringify(item))' -- \
+    '        item = written.args[written_index]
+        return item' \
+    '        item = written.args[written_index]
+        return StringLiteral.new(node_stringify(item))' -- \
     closure_run_mutation_check pipeline_macro_interp_ann || status=1
-  prove_mutation "an annotation's arguments are an array" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return TupleLiteral.new(positional)' '        return ArrayLiteral.new(positional)' -- \
+  prove_mutation "an annotation's arguments are an array" "$REPO/src/compiler/macros/nodes.iyi" \
+    '      return TupleLiteral.new(node.args.map { |arg| arg.as(ASTNode) }) if method == "args"' '      return list(node.args) if method == "args"' -- \
     closure_run_mutation_check pipeline_macro_interp_args || status=1
   prove_mutation "a variable's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
     '      return initial.as(ASTNode) unless initial.nil?' \
     '      return StringLiteral.new(node_stringify(initial.as(ASTNode))) unless initial.nil?' -- \
     closure_run_mutation_check pipeline_macro_interp_default || status=1
-  prove_mutation "an argument's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
-    $'        if dv = arg_node.default_value\n          return dv' \
-    $'        if dv = arg_node.default_value\n          return StringLiteral.new(node_stringify(dv))' -- \
+  prove_mutation "an argument's default value is read as its text" "$REPO/src/compiler/macros/nodes.iyi" \
+    '      when "default_value" then or_nop(node.default_value)' \
+    '      when "default_value" then StringLiteral.new(node.default_value.to_s)' -- \
     closure_run_mutation_check pipeline_macro_interp_arg || status=1
 else
   host_limited "selfhost_pipeline: the interpolation run checks need a host that runs the programs they build"
@@ -2802,7 +2804,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      i = 0\n      stop = elems.size\n      while i < stop && !halted?\n        @vars[mf.vars[0].name] = elems[i]' -- \
     closure_run_mutation_check pipeline_macro_push_for || status=1
   prove_mutation "a map reads the array live" "$REPO/src/compiler/macros/interpreter.iyi" \
-    '    limit = method == "map" ? elements.size : -1' '    limit = -1' -- \
+    '    limit = mapped ? elements.size : -1' '    limit = -1' -- \
     closure_run_mutation_check pipeline_macro_push_map || status=1
 else
   host_limited "selfhost_pipeline: the push run checks need a host that runs the programs they build"
@@ -3082,7 +3084,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return NilLiteral.new if entry.is_a?(Const)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "has_constant? answers false" "$REPO/src/compiler/macros/methods.iyi" \
-    '          return BoolLiteral.new(names_has_constant.includes?(to_macro_id(args[0])))' \
+    '          return BoolLiteral.new(names_has_constant.includes?(MacroStrings.macro_id(args[0])))' \
     '          return BoolLiteral.new(false)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "has_method? answers the opposite" "$REPO/src/compiler/macros/methods.iyi" \
@@ -3109,9 +3111,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        next if method.name == "allocate" && method.body.is_a?(Primitive) && macro_primitive_metaclass?' \
     '        nil' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
-  prove_mutation "Def#visibility is always public" "$REPO/src/compiler/macros/methods.iyi" \
-    '        return SymbolLiteral.new("private") if shown == Visibility::Private' \
-    '        nil' -- \
+  prove_mutation "Def#visibility is always public" "$REPO/src/compiler/macros/nodes.iyi" \
+    '    return SymbolLiteral.new("private") if shown == Visibility::Private' \
+    '    nil' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a metaclass's instance is the metaclass" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    return node(type.as(MetaclassType).instance_type, scope) if type.is_a?(MetaclassType)' \
@@ -3170,12 +3172,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '(type.program.generated_initialize?(held) || type.program.generated_new?(held))' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "initialize reads protected at a top-level site" "$REPO/src/compiler/macros/methods.iyi" \
-    '        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
-    '        shown = Visibility::Public if false' -- \
+    '        return SymbolLiteral.new("public") if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
+    '        nil' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "initialize reads public in a def" "$REPO/src/compiler/macros/methods.iyi" \
-    '        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
-    '        shown = Visibility::Public if @@defaulted_public.includes?(def_node.node_id)' -- \
+    '        return SymbolLiteral.new("public") if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
+    '        return SymbolLiteral.new("public") if @@defaulted_public.includes?(def_node.node_id)' -- \
     closure_run_mutation_check pipeline_macro_links2 || status=1
   prove_mutation "an enum's predicates are listed before its defs" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'        if place = @predicate_name_places[held.name]\n' \
@@ -3230,9 +3232,11 @@ prove_mutation "an annotation before an instance variable names any type" "$REPO
 prove_mutation "env takes any number of arguments" "$REPO/src/compiler/macros/interpreter.iyi" \
   '    if node.args.size != count' '    if false' -- \
   after_typing_mutation_check pipeline_macro_env_arity_broken "wrong number of arguments for macro '::env' (given 2, expected 1)" || status=1
-prove_mutation "an array's first takes a count" "$REPO/src/compiler/macros/methods.iyi" \
-  $'      when "first"\n        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 0, 0)' \
-  '      when "first"' -- \
+prove_mutation "an array's first takes a count" "$REPO/src/compiler/macros/collections.iyi" \
+  '    when "empty?", "first", "last", "size", "shuffle", "uniq"
+      {0, 0}' \
+  '    when "empty?", "first", "last", "size", "shuffle", "uniq"
+      {0, 1}' -- \
   after_typing_mutation_check pipeline_macro_first_arity_broken "wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)" || status=1
 prove_mutation "a class body's value no guess reads is assigned to a class variable only the superclass declares" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")' \

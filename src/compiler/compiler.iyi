@@ -27,6 +27,7 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
+import compiler/macros/strings::{MacroStrings}
 import compiler/mod/modfile::{ModFile}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
@@ -814,7 +815,7 @@ pub class Compiler
           next unless named == package
           slash = module_path.index('/')
           head = slash ? module_path[0, slash] : module_path
-          prog.moved_package_heads.add(MacroMethods.camelcase(head)) if head != package
+          prog.moved_package_heads.add(MacroStrings.camelcase(head)) if head != package
         end
       end
     end

@@ -2746,6 +2746,11 @@
   variable.** `@@step = ->(n : Int32) : Int32 { n + 1 }` and a static array of
   more than 128 bytes were refused, and so was the `typeof` of a class value
   whose class has subclasses.
+- **The self-hosted compiler answers the macro methods hosted answers.** A
+  macro method of an array, a tuple, a hash, a range, a string, a type or
+  another node gives hosted's value, and hosted's sentence where hosted
+  refuses it. `[3, 1, 2][0..1]` gave one element, `call.receiver` gave `nil`
+  for a call without one, and `push` in an argument ran twice.
 - **The self-hosted compiler accepts a block that ends in a call on an
   abstract class nothing implements.** A captured block, or a yield whose
   method's value is the block's, was refused though nothing can reach it.

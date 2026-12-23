@@ -2845,12 +2845,14 @@ pub class Parser < Lexer
     next_token_skip_space_or_newline
 
     if @token.type == TokenKind::OP_RPAREN
+      closed_at = token_end_location
       next_token_skip_space
-      node = Expressions.new([Nop.new] of ASTNode).at(location)
+      node = Expressions.new([Nop.new] of ASTNode).at(location).at_end(closed_at)
       node.keyword = Expressions::Keyword::Paren
       return node
     end
 
+    end_location : Location? = nil
     exps = [] of ASTNode
     @stop_on_do = false
     @unclosed_stack.push(Unclosed.new("parenthesized expression", location))
@@ -2859,11 +2861,15 @@ pub class Parser < Lexer
       exps << parse_expression
       case @token.type
       when TokenKind::OP_RPAREN
+        @wants_regex = false
+        end_location = token_end_location
         next_token_skip_space
         break
       when TokenKind::NEWLINE, TokenKind::OP_SEMICOLON
         next_token_skip_statement_end
         if @token.type == TokenKind::OP_RPAREN
+          @wants_regex = false
+          end_location = token_end_location
           next_token_skip_space
           break
         end
@@ -2873,7 +2879,7 @@ pub class Parser < Lexer
     end
     @unclosed_stack.pop
 
-    node = Expressions.new(exps).at(location)
+    node = Expressions.new(exps).at(location).at_end(end_location)
     node.keyword = Expressions::Keyword::Paren
     node
   end
@@ -2927,14 +2933,17 @@ pub class Parser < Lexer
       end
     end
     @unclosed_stack.pop
+    @wants_regex = false
+    end_location : Location? = token_end_location
     next_token_skip_space
     of : ASTNode? = nil
     if @token.keyword == Keyword::OF
       next_token_skip_space_or_newline
       of = parse_type_in_expression
+      end_location = of.end_location
     end
 
-    ArrayLiteral.new(exps, of).at(location)
+    ArrayLiteral.new(exps, of).at(location).at_end(end_location)
   end
 
   def parse_hash_or_tuple_literal : ASTNode
@@ -2943,6 +2952,7 @@ pub class Parser < Lexer
     next_token_skip_space_or_newline
 
     if @token.type == TokenKind::OP_RCURLY
+      end_location : Location? = token_end_location
       next_token_skip_space
       of : HashLiteral::Entry? = nil
       if @token.keyword == Keyword::OF
@@ -2953,8 +2963,9 @@ pub class Parser < Lexer
         next_token_skip_space_or_newline
         of_val = parse_type_in_expression
         of = HashLiteral::Entry.new(of_key, of_val)
+        end_location = of_val.end_location
       end
-      return HashLiteral.new([] of HashLiteral::Entry, of).at(location)
+      return HashLiteral.new([] of HashLiteral::Entry, of).at(location).at_end(end_location)
     end
 
     if named_tuple_start?
@@ -2979,8 +2990,9 @@ pub class Parser < Lexer
       next_token_skip_space_or_newline
       return parse_tuple(first_key, location)
     when TokenKind::OP_RCURLY
+      end_location = token_end_location
       next_token_skip_space
-      return TupleLiteral.new([first_key] of ASTNode).at(location)
+      return TupleLiteral.new([first_key] of ASTNode).at(location).at_end(end_location)
     when TokenKind::OP_COLON
       unexpected_token if first_is_splat
       # Hosted parser.cr 4084-4099: a colon glued to its key. A string key names a named tuple; any other key is refused.
@@ -3023,8 +3035,9 @@ pub class Parser < Lexer
         break
       end
     end
+    end_location = token_end_location
     next_token_skip_space
-    TupleLiteral.new(exps).at(location)
+    TupleLiteral.new(exps).at(location).at_end(end_location)
   end
 
   # Hosted parser.cr 4246-4302: the named tuple whose first name is `first_key`. The current token is the colon after the
@@ -3079,8 +3092,9 @@ pub class Parser < Lexer
 
     skip_space_or_newline
     check(TokenKind::OP_RCURLY)
+    end_location = token_end_location
     next_token_skip_space
-    NamedTupleLiteral.new(entries).at(location)
+    NamedTupleLiteral.new(entries).at(location).at_end(end_location)
   end
 
   def parse_hash_literal(first_key : ASTNode, location : Location) : ASTNode
@@ -3113,6 +3127,7 @@ pub class Parser < Lexer
     end
     check(TokenKind::OP_RCURLY)
     @unclosed_stack.pop
+    end_location : Location? = token_end_location
     next_token_skip_space
     of : HashLiteral::Entry? = nil
     if @token.keyword == Keyword::OF
@@ -3122,8 +3137,9 @@ pub class Parser < Lexer
       next_token_skip_space_or_newline
       of_val = parse_type_in_expression
       of = HashLiteral::Entry.new(of_key, of_val)
+      end_location = of_val.end_location
     end
-    HashLiteral.new(entries, of).at(location)
+    HashLiteral.new(entries, of).at(location).at_end(end_location)
   end
 
   def parse_const(global : Bool = false, location : Location = @token.location) : ASTNode
@@ -7196,7 +7212,7 @@ pub class Parser < Lexer
     elements = percent_array_elements(false)
     end_location = token_end_location
     next_token
-    ArrayLiteral.new(elements).at(location)
+    ArrayLiteral.new(elements, Path.global("String")).at(location).at_end(end_location)
   end
 
   def parse_symbol_array : ASTNode

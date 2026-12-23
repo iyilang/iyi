@@ -854,6 +854,16 @@ lib_alias_port() {
 macro_type_class_port() {
   prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
 }
+# The methods of a node in macro code (macros/collections.iyi, strings.iyi, nodes.iyi), each fixture's output against hosted's.
+macro_collections_port() {
+  prelude_port macro_collections "$REPO/bench/fixtures" compile_macro_collections.iyi
+}
+macro_strings_port() {
+  prelude_port macro_strings "$REPO/bench/fixtures" compile_macro_strings.iyi
+}
+macro_node_fields_port() {
+  prelude_port macro_node_fields "$REPO/bench/fixtures" compile_macro_node_fields.iyi
+}
 macro_numbers_port() {
   prelude_port macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi
 }
@@ -1563,6 +1573,18 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+for methods in "macro_collections [3, 1, 2]" "macro_strings ['h', 'e', 'l', 'l', 'o', ',', ' ', 'w', 'o', 'r', 'l', 'd', '\\n', 'a', 'g', 'a', 'i', 'n', ':', 'x'] of ::Char" "macro_node_fields foo"; do
+  stem="${methods%% *}"
+  if prelude_shipped "$stem" "$REPO/bench/fixtures" "compile_$stem.iyi" \
+     && [ "$(tr -d '\r' < "$WORK/out_cr_$stem.txt" | head -1)" = "${methods#* }" ] && "${stem}_port"; then
+    echo "  compile_$stem: identical stdout ($(wc -l < "$WORK/out_cr_$stem.txt" | tr -d ' ') lines)"
+  else
+    echo "  FAIL: the $stem of macro code diverged: $(cat "$WORK/why" 2>/dev/null)"
+    cat "$WORK/cr_$stem.log" 2>/dev/null
+    status=1
+  fi
+  rm -f "$WORK/why"
+done
 if prelude_shipped macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | head -6 | tr '\n' ' ')" = "3.5 Float64 3.5 4.5 1.0 3.75 " ] \
    && macro_numbers_port; then
@@ -3623,7 +3645,7 @@ mutate_compiler_source "a file with another header is told it has none" \
   -- check_port_fn header_names_port
 mutate_compiler_source "the module an import spells is looked up without camelcase" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }' \
+  '    segments = (namespace || written.split("/")).map { |segment| MacroStrings.camelcase(segment) }' \
   '    segments = (namespace || written.split("/"))' \
   -- check_port_fn header_names_port
 # A private top-level name is its file's own: another file's is no name, and the file's own is found.
@@ -3985,22 +4007,14 @@ mutate_compiler_source "a metaclass written in a spawn block names a type the wa
 ' \
   -- check_port_fn share_metaclass_port
 mutate_compiler_source "HashLiteral#[]= replaces an equal key" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '          if ast_equal?(hash.entries[i].key, args[0])
-            hash.entries[i] = entry
-' \
-  '          if false && ast_equal?(hash.entries[i].key, args[0])
-            hash.entries[i] = entry
-' \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '      if at = entries.index { |known| same?(known.key, args[0]) }' \
+  '      if at = entries.index { |known| false }' \
   -- check_port_fn macro_hash_assign_port
 mutate_compiler_source "NamedTupleLiteral#[]= replaces an equal key" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '          if nt.entries[i].key == k
-            nt.entries[i] = entry
-' \
-  '          if false && nt.entries[i].key == k
-            nt.entries[i] = entry
-' \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '      at ? (entries[at] = entry) : (entries << entry)' \
+  '      entries << entry' \
   -- check_port_fn macro_hash_assign_port
 mutate_compiler_source "TypeNode#[] of a named tuple reads its entry" \
   "$REPO/src/compiler/macros/methods.iyi" \
@@ -4113,38 +4127,33 @@ mutate_compiler_source "a macro's resolve? of a name that is no type is nil" \
   '' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads the type arguments of a written generic" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      when "type_vars"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
-  '      when "type_vars_"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    elsif node.is_a?(Generic)
+      case method' \
+  '    elsif node.is_a?(Generic)
+      return nil if method == "type_vars"
+      case method' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads the members of a written union" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '    if rec.is_a?(Union)
-      case method
-' \
-  '    if false && rec.is_a?(Union)
-      case method
-' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '      method == "types" ? list(node.types) : nil' \
+  '      nil' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads the name of a written generic" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      when "name"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
-  '      when "name_"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    elsif node.is_a?(Generic)
+      case method' \
+  '    elsif node.is_a?(Generic)
+      return nil if method == "name"
+      case method' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads whether a written path is global" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      when "global?"
-        return nil unless plain_args?("Path"' \
-  '      when "global_?"
-        return nil unless plain_args?("Path"' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    if node.is_a?(Path)
+      case method' \
+  '    if node.is_a?(Path)
+      return nil if method == "global?"
+      case method' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro variable is followed by its expressions" \
   "$REPO/src/compiler/syntax/parser.iyi" \
@@ -4592,6 +4601,75 @@ mutate_compiler_source "an enum base type is an integer type by its name" \
   '      return true if type.name == name' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 
+# The methods of macro code's nodes, each by a line its fixture reads.
+mutate_compiler_source "a parenthesized expression ends where its last one does" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    node = Expressions.new(exps).at(location).at_end(end_location)' \
+  '    node = Expressions.new(exps).at(location)' \
+  -- check_port_fn macro_node_fields_port
+mutate_compiler_source "a tuple literal has no end" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    TupleLiteral.new(exps).at(location).at_end(end_location)' \
+  '    TupleLiteral.new(exps).at(location)' \
+  -- check_port_fn macro_node_fields_port
+mutate_compiler_source "a macro array's uniq keeps every element" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '      elements.each { |element| found << element unless includes?(found, element) }' \
+  '      elements.each { |element| found << element }' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro array's reduce starts from its first element whatever it is given" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    if memo.nil?
+' \
+  '    if true
+' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro's operator assignment assigns nothing" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return evaluate(Normalizer.new(@temp_names || NormalizerProgram.new).normalize(node))' \
+  '      return node' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro's assignment of several variables assigns none" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return evaluate(LiteralExpander.new(@temp_names || NormalizerProgram.new).expand_multi_assign(node.as(MultiAssign)))' \
+  '      return node' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro array's open range ends before its last element" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '    stop -= 1 if from.exclusive && !last.nil?' \
+  '    stop -= 1 if from.exclusive || last.nil?' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro hash's key equals an identifier of its text" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '    return false if a.is_a?(MacroId) || b.is_a?(MacroId)' \
+  '    return MacroStrings.macro_id(a) == MacroStrings.macro_id(b) if a.is_a?(MacroId) || b.is_a?(MacroId)' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro's regular expression ignores /i" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  'folded ? Regex::Options::IGNORE_CASE : Regex::Options::None' \
+  'Regex::Options::None' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a macro's match leaves out the named groups" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '      if name = names[group]?' \
+  '      if false && (name = names[group]?)' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a macro string's to_i is in base ten whatever it is given" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '    value = text.strip.to_i64?(radix)' \
+  '    value = text.strip.to_i64?(10)' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a call a macro reads with no receiver has a nil one" \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    when "receiver"  then or_nop(node.obj)' \
+  '    when "receiver"  then or_nil(node.obj)' \
+  -- check_port_fn macro_node_fields_port
+mutate_compiler_source "a call a macro reads has no named arguments" \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '      named = node.named_args
+      named ? list(named) : Nop.new' \
+  '      ArrayLiteral.new([] of ASTNode)' \
+  -- check_port_fn macro_node_fields_port
 # The numbers of macro code (macros/numbers.iyi), each rule by the line of compile_macro_numbers it changes.
 mutate_compiler_source "a macro's / of two integers is an integer" \
   "$REPO/src/compiler/macros/numbers.iyi" \
@@ -4604,9 +4682,12 @@ mutate_compiler_source "a macro's float beside an integer is computed as an inte
   '    if float?(right.kind)' \
   -- check_port_fn macro_numbers_port
 mutate_compiler_source "a macro's number literals of two kinds are equal by their text" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      a.as(NumberLiteral) == b.as(NumberLiteral)' \
-  '      a.as(NumberLiteral).value == b.as(NumberLiteral).value' \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '    a == b
+' \
+  '    return a.value == b.value if a.is_a?(NumberLiteral) && b.is_a?(NumberLiteral)
+    a == b
+' \
   -- check_port_fn macro_numbers_port
 mutate_compiler_source "a macro's single beside a double is compared as a single" \
   "$REPO/src/compiler/macros/numbers.iyi" \

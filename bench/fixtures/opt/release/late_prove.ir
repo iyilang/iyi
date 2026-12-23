@@ -1,0 +1,38 @@
+; iyi-ir 1
+source_filename = "late_prove"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%"Array(Int32)" = type { i32, i32, ptr }
+; The loop reads the size again for each of its checks, and stores elements. Once the read has left the loop it is the read
+; before it, whose test settles every check: the proof runs again after loop-invariant code motion.
+define external i32 @fill_hundred(ptr %a) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  %enough = icmp sge i32 %size, 100
+  br i1 %enough, label %start, label %short
+start:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %start ], [ %next, label %store ]
+  %more = icmp slt i32 %i, 100
+  br i1 %more, label %body, label %done
+body:
+  %again_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %again = load i32, ptr %again_ptr, align 4
+  %within = icmp slt i32 %i, %again
+  br i1 %within, label %store, label %outside
+store:
+  %buf_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %buf = load ptr, ptr %buf_ptr, align 8
+  %slot = getelementptr inbounds i32, ptr %buf, i32 %i
+  store i32 %i, ptr %slot, align 4
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret i32 0
+short:
+  ret i32 1
+outside:
+  ret i32 2
+}

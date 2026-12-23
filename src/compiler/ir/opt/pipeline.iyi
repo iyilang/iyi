@@ -117,7 +117,8 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
-            PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Barrier, PassId::Layout, PassId::DeadFn]
+            PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
+            PassId::Barrier, PassId::Layout, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end

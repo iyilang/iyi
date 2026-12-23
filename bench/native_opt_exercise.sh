@@ -683,6 +683,8 @@ fixture_check release nested_objects changed
 # A struct built on the stack with its write barriers left in the front end's shape is scalar-replaced once the stack barrier
 # pass has taken them away, in a function the escape pass did not rewrite.
 fixture_check release barrier_sroa changed
+# A bounds check in a loop falls to the test before the loop once its read of the size has left the loop.
+fixture_check release late_prove changed
 if ! "$DRV" print "$(native_path "$FIXTURES/layout/invariant_arith_release.out.ir")" >"$WORK/licm-release-expected.ir" 2>"$WORK/licm-release.err" || \
    ! "$DRV" run --verify-each release "$(native_path "$FIXTURES/licm/invariant_arith.ir")" >"$WORK/licm-release-actual.ir" 2>"$WORK/licm-release.err" || \
    ! cmp -s "$WORK/licm-release-expected.ir" "$WORK/licm-release-actual.ir"; then
@@ -1825,6 +1827,11 @@ prove_mutation 'PX1: a zero extension keeps the signed order' src/compiler/ir/op
   '(left.as(Inst).op == Op::SExt || left.as(Inst).op == Op::ZExt) && (right.as(Inst).op == Op::SExt || right.as(Inst).op == Op::ZExt) # prove-extended-pair' \
   -- mutation_check PX1 prove extended_pair_keep || fail 'PX1 was not caught'
 mutation_result PX1
+prove_mutation 'LP1: the proof does not run after loop-invariant code motion' src/compiler/ir/opt/pipeline.iyi \
+  'PassId::Licm, PassId::Cse, PassId::Prove,' \
+  'PassId::Licm, PassId::Cse,' \
+  -- mutation_check LP1 release late_prove || fail 'LP1 was not caught'
+mutation_result LP1
 prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on the right' src/compiler/ir/opt/fold.iyi \
   '  if swapped
     predicate = if' \

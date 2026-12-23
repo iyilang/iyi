@@ -282,6 +282,43 @@ pub def rewrite_spills(fn : MFunction) : Nil
   fn.blocks.each do |block|
     rewrite_block(fn, block)
   end
+  drop_spill_stores(fn)
+end
+
+# The same for a function in which every value has a register: each operand is its value's home, and nothing is reloaded.
+def rewrite_homes(fn : MFunction) : Nil
+  homes = fn.vreg_home
+  fn.blocks.each do |block|
+    insts = block.insts
+    kept = 0
+    k = 0
+    while k < insts.size
+      inst = insts[k]
+      k = k + 1
+      copy = register_copy?(fn.isa, inst)
+      if copy && inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
+        d = inst.defs[0].reg
+        s = inst.uses[0].reg
+        next if fn.vreg_classes[d] == fn.vreg_classes[s] && homes[d] == homes[s] # homes-copy-moves-nothing
+      end
+      inst.uses.each_with_index do |op, i|
+        inst.uses[i] = Operand.new(OperandKind::Physical, homes[op.reg]) if op.kind == OperandKind::Virtual
+      end
+      inst.defs.each_with_index do |op, i|
+        inst.defs[i] = Operand.new(OperandKind::Physical, homes[op.reg]) if op.kind == OperandKind::Virtual
+      end
+      next if copy && inst.size == 64 && inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical && inst.defs[0].reg == inst.uses[0].reg
+      insts[kept] = inst if kept + 1 != k
+      kept = kept + 1
+    end
+    while insts.size > kept
+      insts.pop
+    end
+  end
+  drop_spill_stores(fn)
+end
+
+def drop_spill_stores(fn : MFunction) : Nil
   drop_dead_spill_stores(fn)
   drop_overwritten_spill_stores(fn)
   drop_redundant_spill_stores(fn)
@@ -2242,7 +2279,7 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
     unless trial.spilled? # scratch-for-spills-only
       trial.finish_frame
       trial.insert_call_saves
-      rewrite_spills(fn)
+      rewrite_homes(fn)
       return nil
     end
   end

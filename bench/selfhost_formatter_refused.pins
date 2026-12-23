@@ -17,7 +17,9 @@ bench/fixtures/bodies_union_magic_arms.iyi
 bench/fixtures/cg_exceptions.iyi
 bench/fixtures/cg_raise.iyi
 bench/fixtures/compile_enum_reopen_macro.iyi
+bench/fixtures/compile_lib_alias/main.iyi
 bench/fixtures/compile_macro_magic_default.iyi
+bench/fixtures/compile_mod_packages/app/main.iyi
 bench/fixtures/compile_new_magic.iyi
 bench/fixtures/compile_param_string_name.iyi
 bench/fixtures/compile_rescue_refused.iyi

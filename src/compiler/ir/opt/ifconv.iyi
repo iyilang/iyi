@@ -102,17 +102,20 @@ def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Ins
   return false unless phi.targets[normal_index] == normal && phi.args[normal_index] == result && phi.targets[bypass_index] == bypass && phi.args[bypass_index] == x
   return false unless du.use_count(result) == 1
 
+  # A branch observes undef once. Both selects must observe that same choice.
+  choice = new_inst(Op::Freeze, cond.type, [cond] of Value)
   zero = new_inst(Op::ConstInt, x.type, [] of Value)
   yes = taken_on_true ? k : zero
   no = taken_on_true ? zero : k
-  selected = new_inst(Op::Select, x.type, [cond, yes, no] of Value)
+  selected = new_inst(Op::Select, x.type, [choice, yes, no] of Value)
   calc.args[1] = selected
   no_overflow = new_inst(Op::ConstInt, overflow.type, [] of Value)
   flag_yes = taken_on_true ? overflow : no_overflow
   flag_no = taken_on_true ? no_overflow : overflow
-  safe_flag = new_inst(Op::Select, overflow.type, [cond, flag_yes, flag_no] of Value)
+  safe_flag = new_inst(Op::Select, overflow.type, [choice, flag_yes, flag_no] of Value)
   hint.args[0] = safe_flag # mutation ifconv-unconditional: discard both conditions
   head.insts.pop
+  head.insts << choice
   head.insts << selected
   arm.insts.each do |inst|
     head.insts << inst

@@ -10,6 +10,7 @@ module compiler/lower/const
 # Still refused by name: generic-owner constants, compile-time values that cannot be folded here,
 # nil literals, and indirectly passed aggregates.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{And, ASTNode, Assign, BoolLiteral, Break, Call, Case, CharLiteral, ClassDef, Def, Defer, ExceptionHandler, FunDef, If, ModuleDef, Next, NilLiteral, NumberLiteral, Or, Path, Primitive, ProcLiteral, Return, Select, StringLiteral, SymbolLiteral, Unless, Until, While}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}

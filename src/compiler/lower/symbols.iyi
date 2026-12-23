@@ -9,6 +9,7 @@ module compiler/lower/symbols
 # before the module's own globals, as the hosted constructor does. It is absent when there are no
 # symbols.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{SymbolLiteral}
 import compiler/ir/function::{Linkage}
 import compiler/ir/values::{Value}

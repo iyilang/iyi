@@ -23,10 +23,12 @@ pub class CollectorGrowth
   # peaks; heap_drain-sized programs (51 MB kept) ran 70% longer without it.
   SMALL_HEAP = 167772160_u64
 
-  # What the compile may allocate before its first collection. The collector's own first budget is 4 MB, and the
-  # parse that follows keeps nearly all it allocates (the syntax trees of the prelude, 25 to 60 MB), so the collections
-  # it starts there mark everything and free nothing.
-  FIRST_BUDGET = 50331648_u64
+  # What the compile may allocate before its first collection, and the least between two of them until the optimizer sets
+  # its own. The collector's own first budget is 4 MB, and the parse that follows keeps nearly all it allocates (the syntax
+  # trees of the prelude, 25 to 60 MB), so the collections it starts there mark everything and free nothing. Hello world
+  # allocates 175 MB in all: it ends before the first collection, which was a sixth of its instructions and all of its
+  # marker threads' time.
+  FIRST_BUDGET = 268435456_u64
 
   # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
   # paced under CEILING. The compiler's own source comes to more; a web application to 0.6 GB, and it is not to pay for
@@ -147,6 +149,7 @@ end
 def first_collection_budget : Nil
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     IyiStat.set(IyiStat::BUDGET, CollectorGrowth::FIRST_BUDGET)
+    CollectorGrowth.held = CollectorGrowth::FIRST_BUDGET
   {% end %}
 end
 

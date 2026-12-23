@@ -30,9 +30,10 @@
 # rows are measured.
 #
 # CI runs one job per shard on each host, so no job holds every gate. The deal is
-# by weight, heaviest first, with ties settled by name and shard number: each
-# gate goes to the shard whose longest lane is the shortest with the gate in it,
-# where the lanes are what two gates at a time take within DEFAULT_LANE_MEMORY.
+# by weight, heaviest first, with ties settled by name and shard number, after the
+# few gates that need nearly all the memory: each gate goes to the shard whose
+# longest lane is the shortest with the gate in it, where the lanes are what two
+# gates at a time take within DEFAULT_LANE_MEMORY.
 # By total weight alone one Windows shard of eight held six gates that cannot run
 # beside a large one, 100 minutes one after another while its other lane was done
 # in 8 (run 46396609552 of jwaldrip/iyi). Spreading those gates first and the rest
@@ -158,12 +159,16 @@ PLACE='
     return most
   }'
 
-# "NAME WEIGHT [unweighted]" for every gate, heaviest first, by name on a tie.
-# Then "SHARD WEIGHT NAME [unweighted]" in that order: each gate goes to the
-# shard whose longest lane is the shortest with the gate in it, by the lanes
-# DEAL_LANES gates at a time would take there (place, above), then to the one
-# with the least weight, then to the first. A gate with no memory row is taken
-# at the largest row there is. With no memory file any two gates may meet.
+# "SHARD WEIGHT NAME [unweighted]" for every gate, in the order they are dealt:
+# the gates that take more than two thirds of DEFAULT_LANE_MEMORY first, then
+# the rest, each heaviest first and by name on a tie. The first ones leave the
+# other lane next to nothing, so they are spread while the shards are empty: dealt
+# by weight alone they all went to the one shard that already ran one lane.
+# Each gate goes to the shard whose longest lane is the shortest with the gate
+# in it, by the lanes DEAL_LANES gates at a time would take there (place,
+# above), then to the one with the least weight, then to the first. A gate with
+# no memory row is taken at the largest row there is. With no memory file any
+# two gates may meet.
 deal() {
   local table memory
   table="$(awk '$1 ~ /^(selfhost|native)_/ && $2 ~ /^[0-9]+$/ { printf "%s %s ", $1, $2 }' "$WEIGHTS")"
@@ -171,14 +176,19 @@ deal() {
   [ -f "$MEMORY" ] && memory="$(awk '$1 ~ /^(selfhost|native)_/ && $2 ~ /^[0-9]+$/ { printf "%s %s ", $1, $2 }' "$MEMORY")"
   for gate in "${gates[@]}"; do
     basename "$gate" .sh
-  done | awk -v table="$table" -v dflt="$DEFAULT_WEIGHT" '
-    BEGIN { n = split(table, t, " "); for (i = 1; i < n; i += 2) w[t[i]] = t[i + 1] }
-    { if ($1 in w) print $1, w[$1]; else print $1, dflt, "unweighted" }' |
-    LC_ALL=C sort -k2,2nr -k1,1 |
-    awk -v n="$shards" -v memory="$memory" -v limit="$DEFAULT_LANE_MEMORY" -v lanes="$DEAL_LANES" "$PLACE"'
-      BEGIN { m = split(memory, t, " "); for (i = 1; i < m; i += 2) { mb[t[i]] = t[i + 1] + 0; if (mb[t[i]] > largest) largest = mb[t[i]] } }
+  done | awk -v table="$table" -v memory="$memory" -v dflt="$DEFAULT_WEIGHT" -v limit="$DEFAULT_LANE_MEMORY" '
+    BEGIN {
+      n = split(table, t, " "); for (i = 1; i < n; i += 2) w[t[i]] = t[i + 1]
+      n = split(memory, t, " "); for (i = 1; i < n; i += 2) { mb[t[i]] = t[i + 1] + 0; if (mb[t[i]] > largest) largest = mb[t[i]] }
+    }
+    {
+      peak = (($1 in mb) ? mb[$1] : largest) + 0
+      print (3 * peak > 2 * limit ? 1 : 2), (($1 in w) ? w[$1] : dflt), $1, peak, (($1 in w) ? "" : "unweighted")
+    }' |
+    LC_ALL=C sort -k1,1n -k2,2nr -k3,3 |
+    awk -v n="$shards" -v limit="$DEFAULT_LANE_MEMORY" -v lanes="$DEAL_LANES" "$PLACE"'
       {
-        sec[NR] = $2 + 0; peak[NR] = (($1 in mb) ? mb[$1] : largest) + 0
+        sec[NR] = $2 + 0; peak[NR] = $4 + 0
         best = 0
         for (j = 1; j <= n; j++) {
           split("", trial)
@@ -188,7 +198,7 @@ deal() {
           if (!best || long < shortest || (long == shortest && total[j] < total[best])) { best = j; shortest = long }
         }
         holds[best, ++held[best]] = NR; total[best] += sec[NR]
-        print best, $2, $1 ($3 != "" ? " " $3 : "")
+        print best, $2, $3 ($5 != "" ? " " $5 : "")
       }'
 }
 

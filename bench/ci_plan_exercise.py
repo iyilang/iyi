@@ -1065,6 +1065,15 @@ with tempfile.TemporaryDirectory() as temp:
           fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "x": 2, "b": 2, "c": 3}
           and "# shard 2 of 3: 2 of 4 gates, 175 s by the weights, 95 s in the longest of 2 lanes" in fixture.stdout,
           fixture.stdout + fixture.stderr)
+    # c and b need nearly all the memory now. By weight alone a and x take a shard each, and c and b share the third,
+    # 170 s in one lane. Dealt first, c and b take a shard each, and a and x run beside each other in 100 s.
+    fixture_memory.write_text("".join(f"selfhost_{name}_exercise {peak}\n" for name, peak in
+                                      [("a", 4000), ("x", 4000), ("c", 10000), ("b", 10000)]), encoding="utf-8")
+    fixture = fixture_listing()
+    check("the shell dealer spreads the gates that need nearly all the memory before the heavier ones",
+          fixture.returncode == 0 and fixture_shards(fixture) == {"c": 1, "b": 2, "a": 3, "x": 3}
+          and "# shard 3 of 3: 2 of 4 gates, 195 s by the weights, 100 s in the longest of 2 lanes" in fixture.stdout,
+          fixture.stdout + fixture.stderr)
     fixture_memory.unlink()
     fixture = fixture_listing()
     check("the shell dealer lets any two gates meet without a memory file",

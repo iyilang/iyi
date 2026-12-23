@@ -855,6 +855,16 @@ union_metaclass_port() {
 error_contract_virtual_port() {
   prelude_port error_contract_virtual "$REPO/bench/fixtures/compile_error_contract_virtual" main.iyi
 }
+# A module of the program's own package by the name it had before its package's build named it still resolves, with hosted's warning.
+moved_package_port() {
+  prelude_port moved_package "$REPO/bench/fixtures/compile_moved_package" main.iyi || return 1
+  local shipped port
+  shipped=$(grep -E '^(In |Warning: )' "$WORK/cr_moved_package.log")
+  port=$(grep -E '^(In |Warning: )' "$WORK/iyi_moved_package.log")
+  [ -n "$shipped" ] && [ "$shipped" = "$port" ] && return 0
+  printf '%s\n' "moved_package warned $port, the shipped build $shipped" > "$WORK/why"
+  return 1
+}
 
 # compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
 # the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
@@ -1403,6 +1413,15 @@ if prelude_shipped error_contract_virtual "$REPO/bench/fixtures/compile_error_co
   echo "  compile_error_contract_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_error_contract_virtual.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a def declared to answer an error type diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped moved_package "$REPO/bench/fixtures/compile_moved_package" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_moved_package.txt")" = "$(printf 'codec\ncodec')" ] \
+   && moved_package_port; then
+  echo "  compile_moved_package: identical stdout and warnings ($(tr -d '\r' < "$WORK/out_cr_moved_package.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a module of the program's own package by its old name diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3840,6 +3859,19 @@ mutate_compiler_source "a hash literal class variable guess drops its aliases" \
   '[hook.virtual_of(@program.remove_alias_if_simple(key.as(Type))), hook.virtual_of(@program.remove_alias_if_simple(value.as(Type)))] of Type)' \
   '[hook.virtual_of(key.as(Type)), hook.virtual_of(value.as(Type))] of Type)' \
   -- check_port_fn classvar_alias_literal_port
+mutate_compiler_source "an old package spelling resolves in a path walk" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    t = moved_package_item(first_name, path) if t.nil?
+' \
+  '' \
+  -- check_port_fn moved_package_port
+mutate_compiler_source "an old package spelling is warned about" \
+  "$REPO/src/compiler/tools/compile_native.iyi" \
+  '      if report = PortWarnings.report
+' \
+  '      if report = nil.as(String?)
+' \
+  -- check_port_fn moved_package_port
 mutate_compiler_source "a call with a leaf call argument is untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && (leaf_call?(arg) || leaf_call_below?(arg)) }
@@ -3970,6 +4002,13 @@ mutate_compiler_source "a macro variable is followed by its expressions" \
           macro_var_exps = parse_macro_var_exps
 ' \
   -- check_port_fn macro_var_exps_port
+mutate_compiler_source "a global path reads the old package spelling" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return moved_package_item(name, written) if found.nil?
+' \
+  '    return nil if found.nil?
+' \
+  -- check_port_fn moved_package_port
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \
@@ -4079,7 +4118,7 @@ mutate_compiler_source "a macro reads an alias as no type" \
   -- check_port_fn global_path_port
 mutate_compiler_source "a type position's global path reads no imported name" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '      curr = program.lookup_global_first(path.names[0], scope)' \
+  '      curr = program.lookup_global_first(path.names[0], scope, true, path)' \
   '      curr = program.lookup_type(path.names[0])' \
   -- check_port_fn global_path_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong

@@ -50,6 +50,10 @@ pub enum XOp
   LoadSym
   # [sym + imm] <- uses[0], rip-relative; size bits
   StoreSym
+  # dst <- %fs:[sym@TPOFF + imm]: a load from a local-exec thread-local of this thread; size bits, signed and fp as Load
+  LoadTpOff
+  # %fs:[sym@TPOFF + imm] <- uses[0]; size bits
+  StoreTpOff
   # gpr <- the thread pointer: mov r64, %fs:0 (the TCB's first word holds the thread pointer itself)
   LoadTp
   # gpr <- uses[0] + the local-exec offset of sym (lea with the TPOFF32 relocation)
@@ -231,6 +235,8 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::LoadGot if v == XOp::LoadGot.value.to_i32
   return XOp::LoadSym if v == XOp::LoadSym.value.to_i32
   return XOp::StoreSym if v == XOp::StoreSym.value.to_i32
+  return XOp::LoadTpOff if v == XOp::LoadTpOff.value.to_i32
+  return XOp::StoreTpOff if v == XOp::StoreTpOff.value.to_i32
   return XOp::Load if v == XOp::Load.value.to_i32
   return XOp::Store if v == XOp::Store.value.to_i32
   return XOp::LoadFrame if v == XOp::LoadFrame.value.to_i32
@@ -375,7 +381,7 @@ end
 # The instructions that produce a typed floating value in an xmm register, which is never a pointer's bits.
 pub def amd64_typed_fpr_value?(inst : MInst) : Bool
   op = amd64_op(inst.opcode)
-  return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx || op == XOp::LoadSym
+  return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx || op == XOp::LoadSym || op == XOp::LoadTpOff
   op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F
 end
 

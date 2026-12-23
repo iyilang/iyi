@@ -99,6 +99,9 @@ enum DeferredKind
   IntAddress
   # a trunc to 8, 16 or 32 bits whose one use is the store of it: the store writes the low bytes of the wider register
   Narrow
+  # a piece of a thread-local's address (the thread pointer, the variable's offset, their sum, the pointer made of it) that
+  # the loads and stores through the pointer fold into %fs:sym@TPOFF
+  TlsAddress
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
@@ -180,6 +183,7 @@ class X64Isel
     @deferred = Hash(Value, DeferredKind).new
     @rotates = Hash(Value, Inst).new
     @zero_loads = Hash(Value, Bool).new
+    @tls_addresses = Hash(Value, {Int32, Int64}).new
     @mem_uses = Hash(Value, Int32).new
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
@@ -904,6 +908,32 @@ class X64Isel
     d
   end
 
+  # A leaf of this thread's local-exec thread-local, `mov d, %fs:[sym@TPOFF + off]`.
+  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    d = @mf.new_vreg(leaf_class(lt))
+    @mf.mark_pointer(d) if lt.pointer?
+    m = xop(XOp::LoadTpOff)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = off
+    m.sym = sym
+    m.defs << vop(d)
+    emit(m)
+    return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
+    d
+  end
+
+  def store_leaf_tls(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
+    m = xop(XOp::StoreTpOff)
+    m.size = mem_bits(lt)
+    m.fp = lt.float?
+    m.imm = off
+    m.sym = sym
+    m.uses << vop(v)
+    emit(m)
+  end
+
   def store_leaf_sym(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
     m = xop(XOp::StoreSym)
     m.size = mem_bits(lt)
@@ -1431,6 +1461,19 @@ class X64Isel
   # A load. On x86_64 an aligned load of any ordering is a plain mov: the processor's ordering is stronger than
   # acquire.
   def lower_load(i : Inst) : Nil
+    tls = @tls_addresses[i.args[0]]?
+    unless tls.nil?
+      regs = [] of Int32
+      flatten_leaves(@layout, i.type).each do |l|
+        unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+          fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
+          return
+        end
+        regs << load_leaf_tls(tls[0], tls[1] + l[0], l[1], @zero_loads.has_key?(i)) # tpoff-load-fold
+      end
+      bind_result(i, regs)
+      return
+    end
     folded = folded_address(i.args[0])
     unless folded.nil?
       a = folded.as(FoldedAddress)
@@ -1470,6 +1513,24 @@ class X64Isel
     aux = i.aux.as(MemAux)
     if aux.ordering == Ordering::SeqCst
       lower_seq_cst_store(i)
+      return
+    end
+    tls = @tls_addresses[i.args[1]]?
+    unless tls.nil?
+      value = i.args[0]
+      value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+      vals = materialize(value)
+      flat = flatten_leaves(@layout, i.args[0].type)
+      k = 0
+      while k < flat.size
+        lt = flat[k][1]
+        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+          fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
+          return
+        end
+        store_leaf_tls(vals[k], tls[0], tls[1] + flat[k][0], lt) # tpoff-store-fold
+        k = k + 1
+      end
       return
     end
     sym = direct_global(i.args[1])
@@ -2999,10 +3060,52 @@ class X64Isel
     found = match_int_address(p.args[0], block, consumed)
     return if found.nil?
     address = found.as(IntAddress)
+    tls = tls_address(address, block)
+    unless tls.nil?
+      @deferred[p] = DeferredKind::TlsAddress
+      consumed.each { |c| @deferred[c] = DeferredKind::TlsAddress }
+      @tls_addresses[p] = {tls.as(Int32), address.disp}
+      return
+    end
     return unless single || address.index.nil?
     @deferred[p] = DeferredKind::IntAddress
     consumed.each { |c| @deferred[c] = DeferredKind::IntAddress }
     @int_addresses[p] = address
+  end
+
+  # The thread pointer read the way the hosted front end writes it: a load of %fs:0.
+  def thread_pointer_read?(v : Value) : Bool
+    return false unless v.is_a?(Inst) && v.as(Inst).op == Op::Load && v.type.int? && v.type.bits == 64
+    pointer = v.as(Inst).args[0]
+    pointer.type.address_space == 257 && pointer.is_a?(Inst) && pointer.as(Inst).op == Op::ConstNull
+  end
+
+  # A thread-local's offset from the thread pointer, the asm statement `movq $sym@TPOFF, %reg`.
+  def thread_offset_read?(v : Value) : Bool
+    return false unless v.is_a?(Inst) && v.as(Inst).op == Op::Call && v.as(Inst).args.size == 2
+    callee = v.as(Inst).args[0]
+    return false unless callee.is_a?(Inst) && callee.as(Inst).aux.is_a?(AsmAux)
+    aux = callee.as(Inst).aux.as(AsmAux)
+    target = v.as(Inst).args[1]
+    aux.template == "movq $$${1:P}@TPOFF, $0" && aux.constraints == "=r,s" && target.is_a?(Global) && target.as(Global).tls == TlsModel::LocalExec
+  end
+
+  # The symbol of a thread-local when `address` is the thread pointer plus its offset (and a constant): the access names
+  # %fs:sym@TPOFF itself. The two reads are deferred with the address, so neither is made.
+  def tls_address(address : IntAddress, block : Int32) : Int32?
+    return nil unless address.scale == 1 && !address.index.nil? && !win64? && @desc.tls == TlsForm::LocalExec
+    first = address.base
+    second = address.index.as(Value)
+    if thread_pointer_read?(second) && thread_offset_read?(first)
+      swapped = first
+      first = second
+      second = swapped
+    end
+    return nil unless thread_pointer_read?(first) && thread_offset_read?(second)
+    return nil unless single_local_use?(first, block) && single_local_use?(second, block)
+    @deferred[first.as(Inst)] = DeferredKind::TlsAddress
+    @deferred[second.as(Inst)] = DeferredKind::TlsAddress
+    symbol_index(second.as(Inst).args[1].as(Global).name)
   end
 
   # The address of a load or store through `pointer`, when the getelementptr that makes it was folded into the access.

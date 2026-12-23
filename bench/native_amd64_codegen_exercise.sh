@@ -1356,6 +1356,18 @@ prove_mutation "rip-relative: a leaf of a global is stored at the global's own a
   'inst.sym, inst.imm)) # rip-relative-store' \
   'inst.sym, 0_i64)) # rip-relative-store' \
   check_hazards
+prove_mutation "thread-locals: a load folded into %fs is made through %gs" "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  check_tls_hosted
+prove_mutation "thread-locals: a store folded into %fs lands one word past the variable" "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-store' \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm + 8_i64)) # tpoff-store' \
+  check_tls_hosted
+prove_mutation "thread-locals: an offset another instruction reads too is folded away with the address" "$ISEL" \
+  '    return nil unless single_local_use?(first, block) && single_local_use?(second, block)' \
+  '    return nil unless single_local_use?(first, block)' \
+  check_tls_hosted
 prove_mutation "jump table: a value outside the table is not sent to the default" "$ISEL" \
   '    branch_if(cc_a, default_dest) # table-range-check' \
   '    branch_if(cc_a, default_dest) if false # table-range-check' \
@@ -1723,11 +1735,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 123 ] || fail "the mutation inventory is not 123"
+[ "$mutation_total" -eq 126 ] || fail "the mutation inventory is not 126"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 123 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 126 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 123 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 126 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

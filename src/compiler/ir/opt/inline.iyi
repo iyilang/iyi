@@ -271,6 +271,13 @@ def dispatch_over_four?(target : Block) : Bool
   false
 end
 
+# Whether the function is little more than the call it makes: a straight block of at most a dozen instructions with one call. Its
+# callers pay for two frames where one does.
+def only_calls?(fn : Function) : Bool
+  return false unless fn.blocks.size == 1 && fn.blocks[0].insts.size <= 12 # wrapper-size
+  fn.blocks[0].insts.count { |inst| inst.op == Op::Call } == 1
+end
+
 def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, graph : CallGraph, budget : InlineBudget) : Bool
   return false unless call.aux.is_a?(CallAux)
   aux = call.aux.as(CallAux)
@@ -297,7 +304,7 @@ def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, 
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
   # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
   # still worth its copy there.
-  unless match_helper || cost <= 40 || (cost <= 120 && in_loop?(fn, block)) || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400) # loop-site-limit
+  unless match_helper || cost <= 40 || (cost <= 120 && (in_loop?(fn, block) || only_calls?(fn))) || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400) # loop-site-limit
     return false
   end
   # Removing the call and adding the entry branch cancel; cloning preserves

@@ -392,6 +392,8 @@ unroll_fixture_check inline budget_settled_across_callers inline
 unroll_fixture_check inline loop_site_midsize inline
 # Larger callees have a sixth of the budget: two of three calls in a loop are copied.
 unroll_fixture_check inline loop_site_large inline
+# A function that only makes one call takes the callee in place of it.
+unroll_fixture_check inline wrapper inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function called only from a raise path is still called.
@@ -1799,12 +1801,12 @@ prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/op
   -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
 mutation_result SW7
 prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 120 && in_loop?(fn, block))' \
+  '(cost <= 120 && (in_loop?(fn, block) || only_calls?(fn)))' \
   '(cost <= 120)' \
   -- mutation_check IL1 inline straight_site_midsize_keep || fail 'IL1 was not caught'
 mutation_result IL1
 prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 120 && in_loop?(fn, block))' \
+  '(cost <= 120 && (in_loop?(fn, block) || only_calls?(fn)))' \
   '(in_loop?(fn, block))' \
   -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
 mutation_result IL2
@@ -1813,6 +1815,16 @@ prove_mutation 'IL3: the copies of larger callees have the whole budget' src/com
   '    return false if budget.large_used + growth > budget.limit' \
   -- mutation_check IL3 inline loop_site_large || fail 'IL3 was not caught'
 mutation_result IL3
+prove_mutation 'IL4: a function of any size that makes one call takes a large callee' src/compiler/ir/opt/inline.iyi \
+  'fn.blocks[0].insts.size <= 12 # wrapper-size' \
+  'fn.blocks[0].insts.size <= 120 # wrapper-size' \
+  -- mutation_check IL4 inline wrapper || fail 'IL4 was not caught'
+mutation_result IL4
+prove_mutation 'IL5: a function that makes two calls takes both callees' src/compiler/ir/opt/inline.iyi \
+  '  fn.blocks[0].insts.count { |inst| inst.op == Op::Call } == 1' \
+  '  fn.blocks[0].insts.count { |inst| inst.op == Op::Call } >= 1' \
+  -- mutation_check IL5 inline wrapper || fail 'IL5 was not caught'
+mutation_result IL5
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
   '    return 2 # mutation CSE-class: an element is read as any memory' \
   '    return 0 # mutation CSE-class: an element is read as any memory' \

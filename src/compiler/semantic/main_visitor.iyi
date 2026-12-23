@@ -1231,6 +1231,10 @@ pub class MainVisitor < TypeNodeHost
   # The free variables of each instantiated def as its call's arguments bound them (hosted
   # MatchContext free_vars), kept per def: a macro site in the body names them (def_inline_bindings).
   property def_free_types : NodeMap(Hash(String, Type))
+  # The free variables of each instantiated def that a `T.class` restriction bound to a union the call wrote as a type argument list
+  # (`X?`, `Union(X, Nil)`): hosted holds that union of the plain classes, where one written `X | Nil`, or read from a variable,
+  # holds their virtual types, and the two list their members in another order (MacroBindings.union_member_order).
+  property def_written_unions : NodeMap(Set(String))
   # The declared locals a `defer` cleanup proc reads as their meta var's type, keyed by the cleanup's def
   # (visit(TypeDeclaration), hosted iyi_defer_read?).
   property defer_reads : NodeMap(Set(String))
@@ -1272,6 +1276,7 @@ pub class MainVisitor < TypeNodeHost
     @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
     @def_free_types = NodeMap(Hash(String, Type)).new
+    @def_written_unions = NodeMap(Set(String)).new
     @defer_reads = NodeMap(Set(String)).new
     @untyped_locals = Hash(String, String).new
     @current_def = nil
@@ -5168,7 +5173,13 @@ pub class MainVisitor < TypeNodeHost
         free = bound
       end
     end
-    MacroBindings.of(@scope, free)
+    written = Set(String).new
+    if cd = @current_def
+      if names = @def_written_unions[cd]?
+        written = names
+      end
+    end
+    MacroBindings.of(@scope, free, written)
   end
 
   # Whether a node is an inline macro site the splice expands.
@@ -9523,6 +9534,19 @@ pub class MainVisitor < TypeNodeHost
       if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
+      written_union_names = Set(String).new
+      args.each_with_index do |call_arg, index|
+        break if index >= target_def.args.size
+        meta_restriction = target_def.args[index].restriction
+        next unless meta_restriction.is_a?(Metaclass)
+        meta_name = meta_restriction.as(Metaclass).name
+        next unless meta_name.is_a?(Path) && meta_name.as(Path).names.size == 1
+        spelled_arg = call_arg
+        spelled_arg = spelled_arg.as(Expressions).expressions[0] if spelled_arg.is_a?(Expressions) && spelled_arg.as(Expressions).expressions.size == 1
+        next unless spelled_arg.is_a?(Generic) && spelled_arg.as(Generic).name.is_a?(Path) && spelled_arg.as(Generic).name.as(Path).names.last == "Union"
+        written_union_names.add(meta_name.as(Path).names[0])
+      end
+      @def_written_unions[target_def] = written_union_names unless written_union_names.empty?
     end
     # A `new` the class writes, called through its bare name: the instance typing inferred binds the class's type
     # variables, which the body reads as the free variables of the def (hosted binds them in the match context).

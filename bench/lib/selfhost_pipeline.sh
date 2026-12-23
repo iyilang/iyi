@@ -2354,10 +2354,13 @@ else
 fi
 
 # The order of `union_types` for a nilable hierarchy type (pipeline_macro_union_derive_order, a derive's field types;
-# pipeline_macro_union_nil_order_abstract and _subclass, `A?` passed as a type). Hosted lists Nil last for a generic
-# class instance whose generic is abstract or has a subclass declared before the derive, and for a class that is
-# abstract or has subclasses when it is a derive's field type; the same classes written as a type argument list Nil
-# first, which the port cannot tell from a variable's type, so it refuses those macro calls by name.
+# pipeline_macro_union_nil_order_abstract and _subclass, `A?` passed as a type; _pipe, `A | Nil` passed as a type; _array, the
+# element type of an array written `of Union(Nil, A)`). Hosted lists Nil last for a generic class instance whose generic is
+# abstract or has a subclass declared before the derive, and for a class that is abstract or has subclasses when it is a derive's
+# field type. The same classes written as a type argument list `X?` and `Union(X, Nil)` as [Nil, X] (the plain class), and `X | Nil`,
+# a variable's type, an array's element type and an instance variable's as [X, Nil] (the virtual type). The port holds the plain
+# class for most of them: it answers the order where the call wrote `X?` or `Union(X, Nil)` as the type argument, and where its
+# member is virtual (`X | Nil`), and refuses the macro method by name where it cannot tell (T19Macro2).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_derive_order; then
     echo "  pipeline_macro_union_derive_order runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_derive_order.runcheck.typed.out" | cut -c1-160)"
@@ -2372,25 +2375,29 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' \
     '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
     closure_run_mutation_check pipeline_macro_union_derive_order || status=1
-  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass; do
-    if [ ! -x "$WORK/$order_fixture.hosted$EXE" ] &&
-       ! gate_run "$IYI" build -o "$WORK_NATIVE/$order_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$order_fixture.iyi" > "$WORK/$order_fixture.hosted.log" 2>&1; then
-      echo "  FAIL: hosted did not build $order_fixture"
-      cat "$WORK/$order_fixture.hosted.log"
-      status=1
-    elif port_refuses_fixture "$WORK/tool$EXE" "$order_fixture" "macro method 'TypeNode#union_types' is not ported"; then
-      echo "  $order_fixture is refused by name"
+  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass pipeline_macro_union_nil_order_pipe; do
+    if closure_run_check "$WORK/tool$EXE" "$order_fixture"; then
+      echo "  $order_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$order_fixture.runcheck.typed.out" | cut -c1-160)"
     else
-      echo "  FAIL: the port did not refuse $order_fixture by name"
+      echo "  FAIL: $order_fixture does not run as hosted's"
       status=1
     fi
   done
-  prove_mutation "an abstract class with Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    return true if type.virtual? || type.abstract?' '    return false' -- \
-    after_typing_mutation_check pipeline_macro_union_nil_order_abstract "macro method 'TypeNode#union_types' is not ported" || status=1
-  prove_mutation "a class with a subclass and Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?' '    false' -- \
-    after_typing_mutation_check pipeline_macro_union_nil_order_subclass "macro method 'TypeNode#union_types' is not ported" || status=1
+  if refused_with "$WORK/tool$EXE" pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported"; then
+    echo "  pipeline_macro_union_nil_order_array is refused by name"
+  else
+    echo "  FAIL: the port did not refuse pipeline_macro_union_nil_order_array by name"
+    status=1
+  fi
+  prove_mutation "a union written as a type argument list lists Nil first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return [nil_member, other] of Type if written' '    return [other, nil_member] of Type if written' -- \
+    closure_run_mutation_check pipeline_macro_union_nil_order_abstract || status=1
+  prove_mutation "a union of a virtual hierarchy type lists Nil last now" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return [other, nil_member] of Type if other.virtual?' '    return [nil_member, other] of Type if other.virtual?' -- \
+    closure_run_mutation_check pipeline_macro_union_nil_order_pipe || status=1
+  prove_mutation "a hierarchy union of unknown order is answered as such" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    $'    return [nil_member, other] of Type if written\n    nil' $'    return [nil_member, other] of Type if written\n    [nil_member, other] of Type' -- \
+    after_typing_mutation_check pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_union_derive_order's run check needs a host that runs the programs it builds"
 fi

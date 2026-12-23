@@ -939,7 +939,7 @@ pub class Loader
           # A require that finds no file (hosted require_file): the text as written and the file that writes it.
           STDERR.puts "Error: can't find file '#{mod_path}' relative to '#{HostNames.of(clean_fn)}'"
         end
-        LibC.exit(1)
+        exit(1)
       end
       widths << found.size
       named = [] of String

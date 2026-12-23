@@ -48,8 +48,8 @@ while __iyi_monotonic_ns < deadline
   i += 1
 end
 case mode
-when "raise" then raise "ended under collections"
+when "raise"  then raise "ended under collections"
 when "return" then nil
-when "libc"  then LibC.exit(1)
-else              exit(1)
+when "libc"   then LibC.exit(1)
+else               exit(1)
 end

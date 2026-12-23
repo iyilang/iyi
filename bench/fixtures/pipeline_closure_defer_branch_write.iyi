@@ -31,6 +31,9 @@ def run
       i += 1
     end
     puts [v].class
+    v = 2.5
+    v = 'k' if v == 2.5
+    puts [v].class
   end
   defer puts typeof(v)
   raise "boom"
@@ -56,5 +59,27 @@ def narrowed
   run
 end
 
+# The value written after the first read widens it, so the cleanup is typed again: the read is again one of any value.
+def again
+  v = 1
+  defer begin
+    puts [v].class
+    v = 2.5
+    puts [v].class
+  end
+  v = "s"
+  narrowed
+end
+
+# What a `typeof` names is not closed over, so `v` is no closured variable and is read as a String.
+def named
+  v = 1
+  shown = -> { puts typeof(v) }
+  v = "s"
+  puts [v].class
+  shown.call
+end
+
 branch(1)
-narrowed
+named
+again

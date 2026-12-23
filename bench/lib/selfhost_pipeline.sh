@@ -3468,10 +3468,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a pass that types a cleanup again starts with the entries the last one left" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '          @cleanup_entries = pass.cleanup_entries
-' '' -- closure_run_refusal_check pipeline_closure_defer_narrow || status=1
-  prove_mutation "a typeof in a cleanup closes over the variable it names" "$REPO/src/compiler/semantic/closures.iyi" \
+' '' -- closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
+  prove_mutation "a typeof in a proc closes over the variable it names" "$REPO/src/compiler/semantic/closures.iyi" \
     '        return binding if @in_typeof' '        nil' -- \
-    closure_run_refusal_check pipeline_closure_defer_branch_write || status=1
+    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
 else
   host_limited "selfhost_pipeline: pipeline_closure_defer_narrow's run checks need a host that runs the programs it builds"
 fi
@@ -9332,7 +9332,7 @@ if pipeline_loader_if_check; then
   echo "    unmutated: pass"
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     prove_mutation "post-splice runtime code is dropped" "$COMPILER_SRC" \
-      'Loader.run_order(resolved, runtime_by_unit, top_level, placed)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode, placed)' -- pipeline_loader_if_check || status=1
+      'Loader.run_order(resolved, runtime_by_unit, top_level, placed, @config.release)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode, placed, @config.release)' -- pipeline_loader_if_check || status=1
   else
     host_limited "selfhost_pipeline: post-splice runtime mutation requires macOS arm64"
   fi

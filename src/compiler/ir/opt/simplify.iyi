@@ -210,6 +210,19 @@ class Simplifier
     @changed = true
   end
 
+  # A truncation of a mask that keeps every bit the truncation does: the mask says nothing.
+  def drop_mask(inst : Inst) : Nil
+    return unless inst.type.int? && inst.type.bits < 64 && inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::And
+    masked = inst.args[0].as(Inst)
+    kept = int_value(masked.args[1])
+    return if kept.nil?
+    low = 1_i64.unsafe_shl(inst.type.bits) &- 1_i64
+    return unless (kept.as(Int64) & low) == low # mask-keeps-all
+    narrow = new_inst(Op::Trunc, inst.type, [masked.args[0]] of Value)
+    insert_before(inst, narrow)
+    replace(inst, narrow)
+  end
+
   # `(x & 2^k) != 0` as an integer is bit k of x: `(x >> k) & 1`, and its complement for `== 0`.
   def extract_bit(inst : Inst) : Nil
     return unless inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::ICmp
@@ -540,6 +553,8 @@ class Simplifier
         replace(inst, value)
       elsif inst.op == Op::ZExt
         extract_bit(inst)
+      elsif inst.op == Op::Trunc
+        drop_mask(inst)
       end
     when Op::Gep
       # One index and it is zero: the address is the base, whatever the element type.

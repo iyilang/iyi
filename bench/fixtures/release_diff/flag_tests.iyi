@@ -1,0 +1,105 @@
+@[Unsafe("raw words read and written around the compare that is checked")]
+# A sum or a difference that is asked whether it is zero right after it is made, with a store, a load or another sum between
+# the two, and the questions its flags do not answer: less, greater, and one of a value that took the register since.
+
+@[NoInline]
+def down(p : Pointer(Int64)) : Int32
+  v = p.value &- 1_i64
+  p.value = v
+  v == 0_i64 ? 1 : 2
+end
+
+@[NoInline]
+def down_half(p : Pointer(Int32), by : Int32) : Int32
+  v = p.value &- by
+  p.value = v
+  v != 0 ? 1 : 2
+end
+
+# The other sum sets the flags last.
+@[NoInline]
+def two(p : Pointer(Int64), q : Pointer(Int64)) : Int32
+  a = p.value &- 1_i64
+  b = q.value &+ 3_i64
+  p.value = a
+  q.value = b
+  r = 0
+  r = r &+ 1 if a == 0_i64
+  r = r &+ 2 if b == 0_i64
+  r
+end
+
+# What is asked is the value loaded after the difference was stored.
+@[NoInline]
+def reloaded(p : Pointer(Int64), q : Pointer(Int64)) : Int32
+  p.value = p.value &- 1_i64
+  w = q.value
+  w == 0_i64 ? 1 : 2
+end
+
+# A sum that wraps is negative, or not, by its sign alone.
+@[NoInline]
+def sign(p : Pointer(Int64), by : Int64) : Int32
+  v = p.value &+ by
+  p.value = v
+  return 1 if v < 0_i64
+  return 2 if v == 0_i64
+  3
+end
+
+@[NoInline]
+def above(p : Pointer(Int64), by : Int64) : Int32
+  v = p.value &- by
+  p.value = v
+  v > 0_i64 ? 1 : 2
+end
+
+# Zero in the low half only.
+@[NoInline]
+def low_half(p : Pointer(Int64), by : Int64) : Int32
+  v = p.value &+ by
+  p.value = v
+  low = v.unsafe_to_i32
+  r = low == 0 ? 1 : 2
+  v == 0_i64 ? r &+ 4 : r
+end
+
+@[NoInline]
+def turns(n : Int64, p : Pointer(Int64)) : Int64
+  left = n
+  total = 0_i64
+  loop do
+    total = total &+ p.value
+    left = left &- 1_i64
+    p.value = total
+    break if left == 0_i64
+  end
+  total
+end
+
+words = [0_i64, 1_i64, -1_i64, 2_i64, 3_i64, -3_i64, 4294967296_i64, 4294967295_i64, -9223372036854775808_i64, 9223372036854775807_i64, -9223372036854775807_i64]
+p = Pointer(Int64).malloc(1_u64)
+q = Pointer(Int64).malloc(1_u64)
+h = Pointer(Int32).malloc(1_u64)
+words.each do |a|
+  p.value = a
+  puts "down #{a} #{down(p)} #{p.value}"
+  words.each do |b|
+    p.value = a
+    q.value = b
+    line = "#{a} #{b}: #{two(p, q)}"
+    p.value = a
+    q.value = b
+    line = "#{line} #{reloaded(p, q)}"
+    p.value = a
+    line = "#{line} #{sign(p, b)}"
+    p.value = a
+    line = "#{line} #{above(p, b)}"
+    p.value = a
+    line = "#{line} #{low_half(p, b)}"
+    h.value = a.unsafe_to_i32
+    puts "#{line} #{down_half(h, b.unsafe_to_i32)}"
+  end
+end
+p.value = 1_i64
+puts turns(20_i64, p)

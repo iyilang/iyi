@@ -248,7 +248,9 @@ pub def peephole_function(fn : MFunction) : Int32
 end
 
 # `and`, `or` and `xor` set the flags a test of their result sets (the zero, sign and parity flags of the result, the
-# carry and overflow flags clear), so a test of the register one has just written, at the same width, is dropped.
+# carry and overflow flags clear), so a test of the register one has written, at the same width, is dropped. `add` and `sub`
+# set the zero flag of the result as well, but the carry and overflow flags of the sum: behind one of them a test goes when
+# only equal or not equal is asked. What lies between the two may write neither the flags nor the register.
 def drop_flag_tests(block : MBlock) : Int32
   insts = block.insts
   return 0 if insts.size < 2
@@ -257,11 +259,16 @@ def drop_flag_tests(block : MBlock) : Int32
   k = 1
   while k < insts.size
     test = insts[k]
-    producer = insts[k - 1]
     if amd64_op(test.opcode) == XOp::Test && test.asm.nil? && test.uses.size == 2 && test.uses[0].kind == OperandKind::Physical && test.uses[1].kind == OperandKind::Physical && test.uses[0].reg == test.uses[1].reg
+      from = k - 1
+      while from > 0 && insts[from].asm.nil? && !writes_flags?(amd64_op(insts[from].opcode)) && (writes_of(insts[from]) & bit_of(test.uses[0].reg)) == 0_u64 # flags-kept
+        from = from - 1
+      end
+      producer = insts[from]
       pop = amd64_op(producer.opcode)
+      sum = (pop == XOp::Add || pop == XOp::AddImm || pop == XOp::Sub || pop == XOp::SubImm) && producer.size == test.size && zero_flag_only?(insts, k) # sum-sets-zero
       logical = pop == XOp::And || pop == XOp::AndImm || pop == XOp::Or || pop == XOp::OrImm || pop == XOp::Xor || pop == XOp::XorImm
-      if logical && producer.asm.nil? && producer.defs.size == 1 && producer.defs[0].kind == OperandKind::Physical && producer.defs[0].reg == test.uses[0].reg && (producer.size == 32) == (test.size == 32)
+      if (logical || sum) && producer.asm.nil? && producer.defs.size == 1 && producer.defs[0].kind == OperandKind::Physical && producer.defs[0].reg == test.uses[0].reg && (producer.size == 32) == (test.size == 32)
         gone[k] = true
         removed = removed + 1
       end

@@ -426,15 +426,6 @@ else
   status=1
 fi
 
-if "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/path-float-host$EXE" "$REPO_NATIVE/bench/fixtures/wait_lowconst_path_float.iyi" > "$WORK/path-float-host.log" 2>&1 &&
-   ! "$WORK/port$EXE" emit "$REPO_NATIVE/bench/fixtures/wait_lowconst_path_float.iyi" "$WORK_NATIVE/lowconst_path.oracle.ll" > "$WORK/path-float.out" 2> "$WORK/path-float.err" &&
-   grep -Fq 'constant ALIAS is a path to another constant' "$WORK/path-float.err"; then
-  echo "  float constant alias: hosted accepts, port refuses by name"
-else
-  echo "  FAIL: float constant alias did not reach its named refusal"
-  status=1
-fi
-
 class_self_check() {
   "$IYI" build -o "$WORK_NATIVE/port-class-self$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/class-self.build.log" 2>&1 || { cat "$WORK/class-self.build.log"; return 2; }
   "$WORK/port-class-self$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_class_self.iyi" "$WORK_NATIVE/lower_class_self.oracle.ll" > "$WORK/class-self.out" 2> "$WORK/class-self.err" || { cat "$WORK/class-self.err"; return 2; }

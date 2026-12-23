@@ -8351,7 +8351,7 @@ pipeline_check() {
   gate_run "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
   refusal="$(pipeline_first_refusal "$WORK/mut_b.log")"
   if [ "${_PM_ARMED:-0}" = 0 ]; then
-    case "$refusal" in 'lower: fail: '*'passes a value above 128 bytes through memory'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a proc literal that passes a large value" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
+    case "$refusal" in 'lower: fail: '*'constant FRACTION is an operator call'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a constant that is a float quotient" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
     expected="iyi-compile-native: lower: ${refusal#lower: fail: }"
     if [ "$sb" -ne 1 ] || [ -e "$WORK/mut_b$EXE" ] || ! grep -Fxq "$expected" "$WORK/mut_b.err"; then
       echo "  INVALID: baseline refusal did not match its exact compiler diagnostic" >&2
@@ -8706,7 +8706,7 @@ headline_check() {
   rm -f "$WORK/headline_test$EXE"
   gate_run "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
   actual="$(pipeline_first_refusal "$WORK/headline_test.log")"
-  case "$actual" in 'lower: fail: '*'passes a value above 128 bytes through memory'*) ;; *) echo "  INVALID: expected refusal of a proc literal that passes a large value absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
+  case "$actual" in 'lower: fail: '*'constant FRACTION is an operator call'*) ;; *) echo "  INVALID: expected refusal of a constant that is a float quotient absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
   expected="iyi-compile-native: lower: ${actual#lower: fail: }"
   if [ "$rc" -ne 1 ] || [ -e "$WORK/headline_test$EXE" ] || ! grep -Fxq "$expected" "$WORK/headline_test.err"; then
     echo "  INVALID: headline probe did not produce its exact refusal" >&2

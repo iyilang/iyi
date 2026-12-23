@@ -1655,7 +1655,6 @@ bench/fixtures/types_virtual.iyi
 bench/fixtures/unit_cvar_array_module.iyi
 bench/fixtures/wait_lowconst_call_operand.iyi
 bench/fixtures/wait_lowconst_float_fraction.iyi
-bench/fixtures/wait_lowconst_path_float.iyi
 bench/fixtures/wait_lower_gc_layout_table.iyi
 bench/fixtures/wait_lower_pointerof_lib_var.iyi
 bench/selfhost_abstract_requirement_probe.iyi

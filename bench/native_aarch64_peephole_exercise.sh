@@ -32,6 +32,7 @@ file=src/compiler/native/aarch64/peephole.iyi
 mutation 'flag branch condition' 'condition branch' "$file" 'following.cond = following.opcode == MOp::Cbz.value.to_i32 ? inst.cond ^ 1 : inst.cond' 'following.cond = inst.cond' || exit 1
 mutation 'bit branch index' 'bit branch' "$file" 'branch.imm = inst.imm' 'branch.imm = 0_i64' || exit 1
 mutation 'symbol field offset' 'address offset' "$file" 'inst.imm = inst.imm + offset' 'inst.imm = 0_i64' || exit 1
+mutation 'symbol offset sign' 'address offset subtract' "$file" 'offset = following.opcode == MOp::SubImm.value.to_i32 ? -following.imm : following.imm' 'offset = following.imm' || exit 1
 mutation 'constant reuse' 'constant reuse' "$file" 'constants[inst.imm]?' 'constants[0_i64]?' || exit 1
 mutation 'multiply identity' 'multiply identity' "$file" 'left == 1_i64 || right == 1_i64' 'left == 2_i64 || right == 2_i64' || exit 1
 mutation 'low word store' 'low-word store' "$file" 'following.size <= 32' 'following.size < 32' || exit 1

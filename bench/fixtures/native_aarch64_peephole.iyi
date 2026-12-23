@@ -59,6 +59,15 @@ def main : Nil
   fold_peepholes(shared)
   raise "shared flag value" unless shared_block.insts[0].opcode == MOp::Cset.value.to_i32
   raise "wide store sign extension" unless shared_block.insts[3].opcode == MOp::Sbfm.value.to_i32
+  below = MFunction.new("below")
+  below_block = MBlock.new(0, "entry")
+  below.blocks << below_block
+  below_address = test(MOp::AddrSym, [1], [] of Int32)
+  below_address.sym = 0
+  below_block.insts << below_address
+  below_block.insts << test(MOp::SubImm, [2], [1], 8_i64)
+  fold_peepholes(below)
+  raise "address offset subtract" unless below_block.insts.size == 1 && below_block.insts[0].imm == -8_i64 && below_block.insts[0].defs[0].reg == 2
   encoder = Encoder.new(FrameInfo.new)
   address.defs[0] = Operand.new(OperandKind::Physical, 0)
   encoder.emit(address)

@@ -87,6 +87,7 @@ enum DeferredKind
   OverflowFlag   # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
   Address        # a getelementptr with constant indices that the one load or store through it takes as its displacement
   IndexedAddress # a getelementptr with one index scaled by 1, 2, 4 or 8: the access names base, index and scale
+  Rotate         # a shl or lshr of one value by constants that add up to its width, whose one use is the or that joins them
 end
 
 # Where a load or a store goes once the getelementptr that makes its address is folded into it: base (a register, or a
@@ -155,6 +156,7 @@ class X64Isel
     @uses = Hash(Value, Int32).new
     @inst_blocks = Hash(Value, Int32).new
     @deferred = Hash(Value, DeferredKind).new
+    @rotates = Hash(Value, Inst).new
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
     @places = Hash(Value, Int32).new
@@ -283,10 +285,11 @@ class X64Isel
   end
 
   # A two-address operation with an immediate: AddImm and its kin, the shifts by a constant, Neg and Not.
-  def tied_imm(op : XOp, a : Int32, imm : Int64) : Int32
+  def tied_imm(op : XOp, a : Int32, imm : Int64, bits : Int32 = 64) : Int32
     d = gpr
     move(vop(d), vop(a), false)
     m = xop(op)
+    m.size = bits
     m.imm = imm
     m.defs << vop(d)
     m.uses << vop(d)
@@ -1882,6 +1885,10 @@ class X64Isel
   def lower_int_binop(i : Inst) : Nil
     t = i.type
     op = i.op
+    if op == Op::Or && @rotates.has_key?(i)
+      lower_rotate(i)
+      return
+    end
     if i128?(t)
       wide_binop(i)
       return
@@ -2673,6 +2680,8 @@ class X64Isel
       b.insts.each do |i|
         if i.op == Op::CondBr
           plan_branch(i, block)
+        elsif i.op == Op::Or
+          plan_rotate(i, block)
         elsif i.op == Op::Load && i.args[0].type.address_space == 0
           plan_address(i.args[0], block)
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst
@@ -2681,6 +2690,48 @@ class X64Isel
       end
       block = block + 1
     end
+  end
+
+  # `or (shl x, k), (lshr x, w - k)` over a value of w bits is a rotate left by k: one instruction where the two
+  # shifts and the or are three and a copy. Both shifts are read by that or alone, in its block.
+  def plan_rotate(o : Inst, block : Int32) : Nil
+    t = o.type
+    return unless t.int? && (t.bits == 32 || t.bits == 64) && o.args.size == 2
+    a = o.args[0]
+    b = o.args[1]
+    return unless a.is_a?(Inst) && b.is_a?(Inst)
+    left = a.as(Inst)
+    right = b.as(Inst)
+    if left.op == Op::LShr && right.op == Op::Shl
+      swap = left
+      left = right
+      right = swap
+    end
+    return unless left.op == Op::Shl && right.op == Op::LShr
+    return unless single_local_use?(left, block) && single_local_use?(right, block)
+    return unless left.type.bits == t.bits && right.type.bits == t.bits && left.args[0] == right.args[0]
+    k1 = int_const(left.args[1])
+    k2 = int_const(right.args[1])
+    return if k1.nil? || k2.nil?
+    return unless k1.as(Int64) > 0_i64 && k2.as(Int64) > 0_i64 && k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts
+    @deferred[left] = DeferredKind::Rotate
+    @deferred[right] = DeferredKind::Rotate
+    @rotates[o] = left
+  end
+
+  # The rotate an `or` of two such shifts is.
+  def lower_rotate(o : Inst) : Nil
+    shl = @rotates[o]
+    t = o.type
+    d = gpr
+    move(vop(d), vop(first_leaf(shl.args[0])), false)
+    m = xop(XOp::RolImm)
+    m.size = t.bits == 32 ? 32 : 64
+    m.imm = int_const(shl.args[1]).as(Int64)
+    m.defs << vop(d)
+    m.uses << vop(d)
+    emit(m)
+    bind_result(o, [t.bits == 32 ? canon(d, t) : d])
   end
 
   # A getelementptr read once, by the load or store that ends up using it, folds into that access when its indices
@@ -3948,24 +3999,40 @@ class X64Isel
       return
     end
     t = i.args[0].type
-    a = first_leaf(i.args[0])
-    b = first_leaf(i.args[1])
+    # A constant operand of a 32 or 64-bit add, subtract or signed multiply is the instruction's immediate (the
+    # constant of a commutative one may be on the left): it is not made in a register first.
+    immediate = nil.as(Int64?)
+    source = i.args[0]
+    if (t.bits == 32 || t.bits == 64) && !(form.mul && !form.signed)
+      constant = int_const(i.args[1])
+      swapped = false
+      if constant.nil? && !form.sub
+        constant = int_const(i.args[0])
+        swapped = !constant.nil?
+      end
+      fits = !constant.nil? && fits_simm32?(constant.as(Int64)) # overflow-immediate
+      immediate = constant if fits
+      source = i.args[1] if swapped && fits # overflow-swap: the constant moved to the right only when it is an immediate
+    end
+    a = first_leaf(source)
+    b = immediate.nil? ? first_leaf(i.args[1]) : 0
     # A 32-bit add, subtract or signed multiply reads only the low halves: no extension is needed first.
     narrow_ok = t.bits == 32 && !(form.mul && !form.signed)
     unless form.signed || narrow_ok
       a = zext(a, t)
-      b = zext(b, t)
+      b = zext(b, t) if immediate.nil?
     end
     if t.bits == 1 && form.signed && form.mul
       fail("intrinsic #{intrinsic_stem(id)} on i1 is not lowered for x86_64")
       return
     end
     kind = form.mul ? XOp::Imul : (form.sub ? XOp::Sub : XOp::Add)
+    imm_kind = form.mul ? XOp::ImulImm : (form.sub ? XOp::SubImm : XOp::AddImm)
     fused = @fused_overflow.has_key?(i)
     if narrow_ok
       # The 32-bit operation sets the flags of the 32-bit result, so the flag is the processor's own: the operands
       # are canonical, and their low halves are all the operation reads.
-      raw = tied(kind, a, b, 32)
+      raw = immediate.nil? ? tied(kind, a, b, 32) : tied_imm(imm_kind, a, immediate.as(Int64), 32)
       value = canon(raw, t)
       cc = form.signed ? cc_o : cc_b
       if fused
@@ -4009,7 +4076,7 @@ class X64Isel
       bind_result(i, [lo, flag])
       return
     end
-    value = tied(kind, a, b)
+    value = immediate.nil? ? tied(kind, a, b) : tied_imm(imm_kind, a, immediate.as(Int64))
     cc = form.signed ? cc_o : cc_b
     if fused
       @overflow_cc[i] = cc

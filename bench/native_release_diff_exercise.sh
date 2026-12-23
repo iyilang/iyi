@@ -69,7 +69,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap coalesce_spill"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates coalesce_spill imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -188,6 +188,36 @@ mutation 'isel: an inline fill steps eight bytes past a smaller final chunk, so 
 mutation 'isel: an inline zero fill writes ones' "$ISEL" \
   '        pattern = const_gpr(byte &* 72340172838076673_i64)' '        pattern = const_gpr(1_i64)' default,release memory_ops
 # memory-end
+
+# rotate-begin
+# Two shifts of one value by amounts that add up to its width are a rotate; any other pair is not.
+mutation 'isel: shifts whose amounts do not add up to the width are a rotate' "$ISEL" \
+  'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' \
+  'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' release rotates
+mutation 'isel: shifts of two different values are a rotate' "$ISEL" \
+  'left.args[0] == right.args[0]' \
+  'true' release rotates
+mutation 'isel: a 32-bit rotate is done in 64 bits' "$ISEL" \
+  '    m.size = t.bits == 32 ? 32 : 64' \
+  '    m.size = 64' release rotates
+# rotate-end
+
+# imm-begin
+# A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the
+# width's own, the constant of a subtract is never moved to the other side, and one that does not fit 32 bits is in a register.
+mutation 'isel: a 32-bit checked operation with an immediate is done in 64 bits, so its overflow is not seen' "$ISEL" \
+  'tied_imm(imm_kind, a, immediate.as(Int64), 32)' \
+  'tied_imm(imm_kind, a, immediate.as(Int64), 64)' default,release imm_add32 imm_sub32 imm_mul32 imm_uadd32 imm_usub32
+mutation 'isel: the constant on the left of a checked subtract is taken as the right operand' "$ISEL" \
+  '      if constant.nil? && !form.sub' \
+  '      if constant.nil?' default,release imm_sub32 imm_sub64
+mutation 'isel: every constant is an immediate of a checked operation, wide ones too' "$ISEL" \
+  'fits_simm32?(constant.as(Int64)) # overflow-immediate' \
+  'true # overflow-immediate' default,release imm_add64
+mutation 'isel: the operands of a commutative checked operation are exchanged when its left constant does not fit an immediate' "$ISEL" \
+  'source = i.args[1] if swapped && fits # overflow-swap' \
+  'source = i.args[1] if swapped # overflow-swap' default,release imm_add64
+# imm-end
 
 # spill-begin
 # The values of a function that has more of them than registers are copied between slots and registers; a copy of a value that

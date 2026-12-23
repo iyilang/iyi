@@ -203,6 +203,8 @@ pub enum XOp
   LeaIdx
   # tied: dst <- dst * imm (imm a signed 32-bit value)
   ImulImm
+  # gpr <- uses[0] rotated left by imm, in 32 or 64 bits (size): the flags other than carry and overflow are kept
+  RolImm
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -299,6 +301,7 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::StoreIdx if v == XOp::StoreIdx.value.to_i32
   return XOp::LeaIdx if v == XOp::LeaIdx.value.to_i32
   return XOp::ImulImm if v == XOp::ImulImm.value.to_i32
+  return XOp::RolImm if v == XOp::RolImm.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 

@@ -3887,7 +3887,47 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def prepare_allocation_initializers(real : Type) : Nil
+  # Hosted GenericClassType#instantiate types the initializers a generic class holds (its own, its superclasses' and its
+  # modules') in each instance it makes, whether or not anything allocates it (types.cr run_instance_vars_initializers), so an
+  # initializer that is wrong for an instance is an error where `sizeof(G(Int8))`, a type argument or a superclass only names the
+  # instance. The port types them where an instance is allocated; this types the ones left, once the body typer is done, in the
+  # order the instances were made, and again for the instances those initializers make. The prelude's own generics are left out:
+  # their initializers are typed where their instances are allocated, and no instance of them is wrong.
+  def type_unallocated_instance_initializers : Nil
+    declared = [] of GenericClassType
+    LateInstances.collect_generics(@program, Set(UInt64).new, declared)
+    prelude = @program.iyi_prelude_dir
+    generics = [] of GenericClassType
+    declared.each do |generic|
+      in_prelude = false
+      if dir = prelude
+        if locs = generic.locations
+          if first_loc = locs.first?
+            in_prelude = first_loc.filename.starts_with?("#{dir}/")
+          end
+        end
+      end
+      generics << generic unless in_prelude
+    end
+    seen = Set(UInt64).new
+    progress = true
+    while progress
+      progress = false
+      generics.each do |generic|
+        generic.instantiated_types.dup.each do |instance|
+          next unless instance.is_a?(GenericClassInstanceType)
+          next if seen.includes?(instance.object_id)
+          seen.add(instance.object_id)
+          progress = true
+          next if TypeQueries.unbound?(instance)
+          prepare_allocation_initializers(instance, true)
+        end
+      end
+    end
+    nil
+  end
+
+  def prepare_allocation_initializers(real : Type, lenient : Bool = false) : Nil
     allocation_initializer_chain(real).each do |type|
       next if @instance_var_initializer_lists[type.object_id]?
       entries = [] of InstanceVarInitializer
@@ -3930,6 +3970,7 @@ pub class MainVisitor < TypeNodeHost
             end
             text = value.to_s
             if hit = raw_names.find { |name| names[name]?.nil? && mentions_word?(text, name) }
+              next if lenient
               refuse(value, "the initializer of #{entry.name} in #{entry.owner.full_name} reads type parameter '#{hit}', which hosted resolves in #{type.full_name} through an argument that holds a type parameter, or as a splat's tuple (not ported)")
               next
             end
@@ -3948,7 +3989,7 @@ pub class MainVisitor < TypeNodeHost
           # looking at, so it refuses either by name.
           if @program.uninferable_ivars.includes?("#{entry.owner.full_name} #{entry.name}")
             refuse(value, "can't infer the type of instance variable '#{entry.name}' of #{entry.owner.full_name}")
-          else
+          elsif !lenient
             refuse(value, "the type of instance variable '#{entry.name}' of #{type.full_name} is guessed from its initializer, which this port's guess does not cover (not ported)")
           end
           next
@@ -3957,10 +3998,15 @@ pub class MainVisitor < TypeNodeHost
           declared = ivar.as(MetaTypeVar).type
           # A symbol literal is the enum member it names (check_automatic_cast); the allocation lowers it as that member.
           unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?
-            # Hosted names the declared type merged with the value's (a type is frozen against its union), except in an
-            # instance of a generic class, whose initializer is typed on its own: the value's type alone.
-            seen = type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(declared, val_type).full_name
-            refuse(value, "instance variable '#{entry.name}' of #{type.full_name} must be #{declared.full_name}, not #{seen}")
+            # A number literal takes the declared type where it fits (hosted run_instance_var_initializer: check_automatic_cast).
+            cast = assign_autocast(value, val_type, declared)
+            next if cast.nil?
+            unless cast.subtype_of?(declared)
+              # Hosted names the declared type merged with the value's (a type is frozen against its union), except in an
+              # instance of a generic class, whose initializer is typed on its own: the value's type alone.
+              seen = type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(declared, val_type).full_name
+              refuse(value, "instance variable '#{entry.name}' of #{type.full_name} must be #{declared.full_name}, not #{seen}")
+            end
           end
         end
         entries << InstanceVarInitializer.new(entry.owner, entry.name, value)
@@ -4006,6 +4052,12 @@ pub class MainVisitor < TypeNodeHost
     end
     if node.target.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? && !@current_type.is_a?(SemanticProgram)
       if @current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType)
+        # Hosted cannot guess the variable of a generic class either, and says so where the class is read, with an instance made
+        # or not (the instance's own initializers are typed with the instance).
+        name = node.target.as(InstanceVar).name
+        if @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")
+          return refuse(node, "can't infer the type of instance variable '#{name}' of #{@current_type}")
+        end
         set_type(node, @program.nil_type)
         return false
       end

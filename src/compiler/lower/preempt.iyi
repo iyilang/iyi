@@ -412,8 +412,28 @@ pub def run_checks(m : Module, flag : String) : Nil
       anchor = entry_value(m, builder, fn, flag, linux, aarch64, nil)
       sites.each { anchors << anchor }
     end
+    # Keep the original roots and thread inserted blocks after their anchors.
+    # Appending blocks while checking avoids rebuilding the function for every site.
+    roots = [] of Block
+    fn.blocks.each { |b| roots << b }
+    next_block = Hash(UInt64, Block).new
+    site_blocks = Hash(UInt64, Block).new
+    sites.each { |site| site_blocks[site[1].object_id] = site[0] }
     sites.each_with_index do |site, index|
-      check(m, builder, fn, block_of(fn, site[1]), site[1], flag, linux, aarch64, anchors[index])
+      block = site_blocks[site[1].object_id]
+      check(m, builder, fn, block, site[1], flag, linux, aarch64, anchors[index], site_blocks, next_block)
+    end
+    while !fn.blocks.empty?
+      fn.blocks.pop
+    end
+    roots.each do |root|
+      block = root
+      loop do
+        fn.blocks << block
+        following = next_block[block.object_id]?
+        break if following.nil?
+        block = following.as(Block)
+      end
     end
     fn.relink
   end
@@ -428,27 +448,27 @@ def entry_call?(i : Inst) : Bool
   callee.is_a?(Function) && callee.as(Function).name == entry_name
 end
 
-# The block *inst* is in now: a check before it may have moved it into a block of its own.
-def block_of(fn : Function, inst : Inst) : Block
-  fn.blocks.each do |b|
-    b.insts.each { |i| return b if i.object_id == inst.object_id }
-  end
-  raise "BUG: a preemption check's site is in no block of #{fn.name}"
-end
-
 # Hosted `check` (preempt_checks.cr:301-335): *first* and what follows it in *block* move into `preempt_resume`, the
 # successors' phis follow them there, and *block* ends in the word's test, with `preempt` calling the slow half.
-def check(m : Module, builder : Builder, fn : Function, block : Block, first : Inst, flag : String, linux : Bool, aarch64 : Bool, anchor : Value) : Nil
+def check(m : Module, builder : Builder, fn : Function, block : Block, first : Inst, flag : String, linux : Bool, aarch64 : Bool, anchor : Value, site_blocks : Hash(UInt64, Block), next_block : Hash(UInt64, Block)) : Nil
   resume = fn.append_basic_block("preempt_resume")
   slow = fn.append_basic_block("preempt")
-  move_after(fn, resume, block)
-  move_after(fn, slow, block)
-  k = block.insts.index(first).as(Int32)
-  moved = [] of Inst
-  while block.insts.size > k
-    moved.unshift(block.insts.pop)
+  if following = next_block[block.object_id]?
+    next_block[resume.object_id] = following
   end
-  moved.each { |i| resume.insts << i }
+  next_block[block.object_id] = slow
+  next_block[slow.object_id] = resume
+  k = block.insts.index(first).as(Int32)
+  at = k
+  while at < block.insts.size
+    inst = block.insts[at]
+    resume.insts << inst
+    site_blocks[inst.object_id] = resume if site_blocks.has_key?(inst.object_id)
+    at += 1
+  end
+  while block.insts.size > k
+    block.insts.pop
+  end
   terminator = resume.terminator
   seen = [] of Block
   terminator.targets.each do |successor|
@@ -465,19 +485,6 @@ def check(m : Module, builder : Builder, fn : Function, block : Block, first : I
   fn_type = m.types.func([] of IrType, m.types.void)
   builder.call(fn_type, preempt_slow(m, fn_type), [] of Value, "")
   builder.br(resume)
-end
-
-# Hosted `LLVMMoveBasicBlockAfter`.
-def move_after(fn : Function, moved : Block, after : Block) : Nil
-  blocks = fn.blocks
-  blocks.delete(moved)
-  at = blocks.index(after).as(Int32)
-  tail = [] of Block
-  while blocks.size > at + 1
-    tail.unshift(blocks.pop)
-  end
-  blocks << moved
-  tail.each { |b| blocks << b }
 end
 
 # Hosted `retarget_phis` (preempt_checks.cr:339-358): each phi of *block* naming *from* is remade, unnamed, naming *to*.

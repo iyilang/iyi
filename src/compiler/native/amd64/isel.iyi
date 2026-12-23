@@ -81,12 +81,18 @@ end
 # What a producer skipped at its own place is for: the instruction that consumes it emits it, in the form the
 # consumer wants. A producer is deferred only when its one use is that consumer, in the same block.
 enum DeferredKind
-  Compare        # an icmp read by the conditional branch that ends its block
-  FloatCompare   # an fcmp read by that branch, for the predicates one condition code answers
-  Hint           # the expect intrinsic between a producer and the branch
-  OverflowFlag   # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
-  Address        # a getelementptr with constant indices that the one load or store through it takes as its displacement
-  IndexedAddress # a getelementptr with one index scaled by 1, 2, 4 or 8: the access names base, index and scale
+  # an icmp read by the conditional branch that ends its block
+  Compare
+  # an fcmp read by that branch, for the predicates one condition code answers
+  FloatCompare
+  # the expect intrinsic between a producer and the branch
+  Hint
+  # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
+  OverflowFlag
+  # a getelementptr with constant indices that the one load or store through it takes as its displacement
+  Address
+  # a getelementptr with one index scaled by 1, 2, 4 or 8: the access names base, index and scale
+  IndexedAddress
 end
 
 # Where a load or a store goes once the getelementptr that makes its address is folded into it: base (a register, or a

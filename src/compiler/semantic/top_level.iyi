@@ -360,7 +360,7 @@ pub abstract class Type
   def ==(other : Type) : Bool
     return true if object_id == other.object_id
     # A type parameter is no class, module or alias of its name (hosted compares types by identity).
-    return false if is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
+    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
     full_name == other.full_name
   end
 

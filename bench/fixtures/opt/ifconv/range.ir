@@ -1,0 +1,46 @@
+; iyi-ir 1
+source_filename = "ifconv-range"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Two compares of one value, each with the same other way out, are one: signed and unsigned, from either end, and with the test
+; written the other way round.
+define external i32 @letter(i8 %c) {
+entry:
+  %low = icmp uge i8 %c, 65
+  br i1 %low, label %more, label %out
+more:
+  %high = icmp ule i8 %c, 90
+  br i1 %high, label %in, label %out
+in:
+  ret i32 1
+out:
+  ret i32 0
+}
+
+define external i32 @other_way(i32 %x) {
+entry:
+  %below = icmp slt i32 %x, -5
+  br i1 %below, label %out, label %more
+more:
+  %above = icmp sgt i32 %x, 9
+  br i1 %above, label %out, label %in
+in:
+  %r = phi i32 [ %x, label %more ]
+  ret i32 %r
+out:
+  %s = phi i32 [ 7, label %entry ], [ 7, label %more ]
+  ret i32 %s
+}
+
+define external i32 @top_first(i64 %x) {
+entry:
+  %high = icmp ult i64 %x, 100
+  br i1 %high, label %more, label %out
+more:
+  %low = icmp ugt i64 %x, 10
+  br i1 %low, label %in, label %out
+in:
+  ret i32 1
+out:
+  ret i32 0
+}

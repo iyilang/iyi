@@ -29,7 +29,7 @@ def signed_value(bits : Int32, value : Int64) : Int64
   value.unsafe_shl(padding).unsafe_shr(padding)
 end
 
-def unsigned_value(bits : Int32, value : Int64) : UInt64
+pub def unsigned_value(bits : Int32, value : Int64) : UInt64
   result = value.unsafe_to_u64
   result &= 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits) if bits < 64
   result

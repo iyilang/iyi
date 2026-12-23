@@ -612,6 +612,8 @@ fixture_check ifconv bit_test changed
 fixture_check ifconv callee changed
 fixture_check ifconv choice changed
 fixture_check ifconv choice_keep keep
+fixture_check ifconv range changed
+fixture_check ifconv range_keep keep
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
@@ -1409,6 +1411,54 @@ prove_mutation 'NR2: the predicates of the two compares are not looked at' src/c
   'return nil unless low.aux_int >= 0_i64' \
   -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
 mutation_result NR2
+prove_mutation 'RG1: work between the two compares is dropped' src/compiler/ir/opt/ifconv.iyi \
+  '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test' \
+  '      next if second.nil? || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test' \
+  -- mutation_check RG1 ifconv range_keep || fail 'RG1 was not caught'
+mutation_result RG1
+
+prove_mutation 'RG2: the way above the range is taken for the way below' src/compiler/ir/opt/ifconv.iyi \
+  '      next unless second.targets[1 - again] == out && second.targets[again] != out # range-one-way-out' \
+  '      nil # range-one-way-out' \
+  -- mutation_check RG2 ifconv range_keep || fail 'RG2 was not caught'
+mutation_result RG2
+
+prove_mutation 'RG3: two compares from the same end are a range' src/compiler/ir/opt/ifconv.iyi \
+  '      next if from.nil? || to.nil? || from[0] != to[0] || from[2] == to[2] || from[3] != to[3] # range-both-ends' \
+  '      next if from.nil? || to.nil? || from[0] != to[0] || from[3] != to[3] # range-both-ends' \
+  -- mutation_check RG3 ifconv range_keep || fail 'RG3 was not caught'
+mutation_result RG3
+
+prove_mutation 'RG4: a signed and an unsigned compare are a range' src/compiler/ir/opt/ifconv.iyi \
+  '      next if from.nil? || to.nil? || from[0] != to[0] || from[2] == to[2] || from[3] != to[3] # range-both-ends' \
+  '      next if from.nil? || to.nil? || from[0] != to[0] || from[2] == to[2] # range-both-ends' \
+  -- mutation_check RG4 ifconv range_keep || fail 'RG4 was not caught'
+mutation_result RG4
+
+prove_mutation 'RG5: a range of nothing is one' src/compiler/ir/opt/ifconv.iyi \
+  '      next unless from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64                                                                            # range-not-empty' \
+  '      nil # range-not-empty' \
+  -- mutation_check RG5 ifconv range_keep || fail 'RG5 was not caught'
+mutation_result RG5
+
+prove_mutation 'RG6: the way out loses which compare failed' src/compiler/ir/opt/ifconv.iyi \
+  '      next unless out.insts.all? { |phi| phi.op != Op::Phi || same_value?(phi.args[phi.targets.index(head).as(Int32)], phi.args[phi.targets.index(inside).as(Int32)]) } # range-same-values' \
+  '      nil # range-same-values' \
+  -- mutation_check RG6 ifconv range_keep || fail 'RG6 was not caught'
+mutation_result RG6
+
+prove_mutation 'RG7: a bound past the last value starts over' src/compiler/ir/opt/ifconv.iyi \
+  '    return nil if c == (signed ? 9223372036854775807_i64.unsafe_shr(64 - bits) : unsigned_value(bits, -1_i64).unsafe_to_i64) # range-bound-wraps' \
+  '    nil # range-bound-wraps' \
+  -- mutation_check RG7 ifconv range_keep || fail 'RG7 was not caught'
+mutation_result RG7
+
+prove_mutation 'RG8: a compare that failed says what one that held does' src/compiler/ir/opt/ifconv.iyi \
+  '  order = 3_i64 - order unless sense                                                                # range-sense' \
+  '  order = 3_i64 - order if sense                                                                # range-sense' \
+  -- mutation_check RG8 ifconv range || fail 'RG8 was not caught'
+mutation_result RG8
+
 prove_mutation 'ID1: a copy whose ranges meet is made by the call' src/compiler/ir/opt/idiom.iyi \
   '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
   '@builder.icmp(IntPredicate::UGE, @builder.sub(gap, bytes), room) # idiom-apart' \

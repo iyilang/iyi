@@ -1,5 +1,6 @@
 module compiler/ir/opt/ifconv
 
+import std/indexable
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -8,12 +9,14 @@ import compiler/ir/types::{IrType}
 import compiler/ir/module::{Module}
 import compiler/ir/opt/analysis::{Cfg, DefUse}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/fold::{canonical, int_value, unsigned_value}
 
 # Hoist a checked step of one by making its operand the condition, zero on the bypass edge. The overflow
 # intrinsic and its original exit remain together, including its expect hint.
 pub def run_ifconv(mod : Module, fn : Function) : Bool
   fn.relink
   changed = convert_choices(fn)
+  changed = join_range_tests(fn) || changed
   # Rebuild uses after every edit: moved definitions can feed the next diamond.
   loop do
     candidate = false
@@ -163,6 +166,99 @@ end
 
 def empty_arm?(arm : Block, head : Block) : Bool
   arm.insts.size == 1 && arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0 && arm.loop_id == 0 && arm.preds.size == 1 && arm.preds[0] == head
+end
+
+# `lo <= x` and then `x <= hi`, each with the same other way out, is one test: `x - lo` is at most `hi - lo`, unsigned.
+def join_range_tests(fn : Function) : Bool
+  gone = Hash(Block, Bool).new
+  fn.blocks.each do |head|
+    next if gone.has_key?(head)
+    first = plain_branch(head)
+    next if first.nil?
+    2.times do |side|
+      inside = first.targets[side]
+      out = first.targets[1 - side]
+      second = plain_branch(inside)
+      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || out == inside # range-only-test
+      again = second.targets[0] == out ? 1 : 0
+      next unless second.targets[1 - again] == out && second.targets[again] != out # range-one-way-out
+      from = range_bound(first.args[0], side == 0)
+      to = range_bound(second.args[0], again == 0)
+      next if from.nil? || to.nil? || from[0] != to[0] || from[2] == to[2] || from[3] != to[3] # range-both-ends
+      low = from[2] ? from[1] : to[1]
+      high = from[2] ? to[1] : from[1]
+      next unless from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64                                                                            # range-not-empty
+      next unless out.insts.all? { |phi| phi.op != Op::Phi || same_value?(phi.args[phi.targets.index(head).as(Int32)], phi.args[phi.targets.index(inside).as(Int32)]) } # range-same-values
+      x = from[0]
+      above = low == 0_i64 ? x : new_inst(Op::Add, x.type, [x, constant_of(x.type, 0_i64 &- low)])
+      test = new_inst(Op::ICmp, first.args[0].type, [above, constant_of(x.type, high &- low)], IntPredicate::ULE.value.to_i64)
+      head.insts.insert(head.insts.size - 1, above.as(Inst)) unless above == x
+      head.insts.insert(head.insts.size - 1, test)
+      into = second.targets[again]
+      into.insts.each do |phi|
+        next unless phi.op == Op::Phi
+        phi.targets[phi.targets.index(inside).as(Int32)] = head
+      end
+      out.insts.each { |phi| drop_incoming(phi, inside) if phi.op == Op::Phi }
+      first.args[0] = test
+      first.targets[0] = into
+      first.targets[1] = out
+      gone[inside] = true
+      break
+    end
+  end
+  return false if gone.empty?
+  kept = fn.blocks.reject { |block| gone.has_key?(block) }
+  fn.blocks[0, fn.blocks.size] = kept
+  fn.relink
+  true
+end
+
+def same_value?(a : Value, b : Value) : Bool
+  return true if a == b
+  known = int_value(a)
+  !known.nil? && known == int_value(b)
+end
+
+def constant_of(type : IrType, value : Int64) : Value
+  new_inst(Op::ConstInt, type, [] of Value, canonical(type.bits, value)).as(Value)
+end
+
+def drop_incoming(phi : Inst, from : Block) : Nil
+  n = phi.targets.index(from).as(Int32)
+  phi.targets.delete_at(n)
+  phi.args.delete_at(n)
+end
+
+# The branch a block ends in, when it takes one of two ways and nothing says which is the likelier.
+def plain_branch(block : Block) : Inst?
+  return nil unless block.terminated? && block.terminator.op == Op::CondBr
+  branch = block.terminator
+  branch.loop_mark == 0 && branch.args.size == 1 && branch.targets.size == 2 && branch.targets[0] != branch.targets[1] ? branch : nil
+end
+
+# What the test's being true (or, without `sense`, false) says of a value: the value, the least or greatest it is, whether that is
+# the least, and whether the order is the signed one. nil when it is not a compare with a constant, or one nothing passes.
+def range_bound(cond : Value, sense : Bool) : Tuple(Value, Int64, Bool, Bool)?
+  return nil unless cond.is_a?(Inst) && cond.as(Inst).op == Op::ICmp
+  test = cond.as(Inst)
+  x = test.args[0]
+  limit = int_value(test.args[1])
+  return nil if limit.nil? || !int_value(x).nil?
+  signed = test.aux_int >= IntPredicate::SGT.value.to_i64
+  return nil if test.aux_int < IntPredicate::UGT.value.to_i64
+  bits = x.type.bits
+  order = test.aux_int - (signed ? IntPredicate::SGT.value.to_i64 : IntPredicate::UGT.value.to_i64) # greater, or equal, less, or equal
+  order = 3_i64 - order unless sense                                                                # range-sense
+  c = signed ? limit : unsigned_value(bits, limit).unsafe_to_i64
+  if order == 0_i64
+    return nil if c == (signed ? 9223372036854775807_i64.unsafe_shr(64 - bits) : unsigned_value(bits, -1_i64).unsafe_to_i64) # range-bound-wraps
+    c = c + 1_i64
+  elsif order == 2_i64
+    return nil if c == (signed ? (-9223372036854775808_i64).unsafe_shr(64 - bits) : 0_i64)
+    c = c - 1_i64
+  end
+  {x, c, order < 2_i64, signed}
 end
 
 # A truth value an instruction made, so it is 0 or 1 whatever way the program goes.

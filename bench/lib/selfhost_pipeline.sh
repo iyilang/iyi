@@ -4318,6 +4318,26 @@ prove_mutation "a new on the bare generic's name is guessed" "$REPO/src/compiler
 prove_mutation "an unbound declared return of a class method of the bare generic is a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
   bare_variable_refusals || status=1
+# Programs hosted builds that the port refused, each run against hosted's:
+# - the words of a `%w`, a `%W` and a `%i` literal.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for stem in pipeline_percent_words; do
+    if closure_run_check "$WORK/tool$EXE" "$stem"; then
+      echo "  $stem runs as hosted's"
+    else
+      echo "  FAIL: $stem does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
+    '        pieces << StringLiteral.new(@token.value)
+      when' '        elements << StringLiteral.new(@token.value)
+      when' -- closure_run_mutation_check pipeline_percent_words || status=1
+  prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
+    'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
+else
+  host_limited "selfhost_pipeline: the run checks of the programs hosted builds need a host that runs the programs it builds"
+fi
 # An instance variable assigned a block parameter, an argument with no restriction or default, or a call that takes a block
 # has no guess in hosted, and one whose first assignment in an initialize is written in a block is refused
 # (type_guess_visitor.cr guess_type(Var), guess_type_from_method; main_visitor.cr type_assign in an initialize).

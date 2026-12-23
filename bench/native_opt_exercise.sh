@@ -2143,13 +2143,13 @@ prove_mutation 'S9R3b: assembly-named functions are address taken' src/compiler/
   -- mutation_check S9R3b escape asm_callback || fail 'S9R3b was not caught'
 mutation_result S9R3b
 prove_mutation 'S9R8: an asm template names a function only as a whole symbol' src/compiler/ir/opt/effects.iyi \
-  '      if whole_symbol_in?(templates[k], fn.name) || whole_symbol_in?(templates[k], "_" + fn.name)' \
-  '      if templates[k].includes?(fn.name)' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8) || b == 95_u8' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8)' \
   -- mutation_check S9R8 escape asm_substring_promote || fail 'S9R8 was not caught'
 mutation_result S9R8
 prove_mutation 'S9R8d: deadfn keeps only whole-symbol asm names' src/compiler/ir/opt/effects.iyi \
-  '      if whole_symbol_in?(templates[k], fn.name) || whole_symbol_in?(templates[k], "_" + fn.name)' \
-  '      if templates[k].includes?(fn.name)' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8) || b == 95_u8' \
+  '  (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8)' \
   -- mutation_check S9R8d deadfn asm_names || fail 'S9R8d was not caught'
 mutation_result S9R8d
 prove_mutation 'S9R4a: a first GEP index of i1 true is sign-extended' src/compiler/ir/opt/escape.iyi \

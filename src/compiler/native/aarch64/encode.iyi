@@ -186,9 +186,9 @@ pub class Encoder
     elsif op == MOp::AddrOutgoing
       add_base(inst.defs[0].reg, 31, inst.imm)
     elsif op == MOp::AddrSym
-      reloc(RelocKind::A64AdrpPage21, inst.sym)
+      reloc(RelocKind::A64AdrpPage21, inst.sym, inst.imm)
       word(0x90000000_i64 | field(inst.defs[0].reg))
-      reloc(RelocKind::A64AddLo12, inst.sym)
+      reloc(RelocKind::A64AddLo12, inst.sym, inst.imm)
       word(0x91000000_i64 | (field(inst.defs[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::AddrTable
       sym = inst.sym

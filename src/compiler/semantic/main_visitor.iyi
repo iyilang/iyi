@@ -2121,7 +2121,22 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : HashLiteral) : Bool
-    expand_literal(node)
+    expanded = expand_literal(node)
+    # The literal is `h[key] = value` calls hosted types before any cleanup: an entry that is a call with a NoReturn argument has no
+    # type there, so the whole statement panics with "can't execute `...`" when it is reached, and this port would run the entry.
+    # The expansion holds each such entry in a temporary of its own (a clone of the written call).
+    if expansion = @expansions[node]?
+      if expansion.is_a?(Expressions)
+        expansion.as(Expressions).expressions.each do |part|
+          next unless part.is_a?(Assign)
+          entry = part.as(Assign).value
+          if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
+            return refuse(node, "not ported: a hash literal entry that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
+          end
+        end
+      end
+    end
+    expanded
   end
 
   def visit(node : RangeLiteral) : Bool
@@ -2635,7 +2650,16 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : Not) : Bool
     @type_filters = nil
     node.exp.accept(self)
-    set_type(node, @program.bool_type)
+    # Hosted bindings.cr Not#update: the `!` of a NoReturn operand is NoReturn. A call with a NoReturn argument is untyped
+    # while hosted types it (call.cr:113-114 never looks it up) and NoReturn only after its cleanup, so the `!` of one has
+    # no type there, and what holds it panics with "can't execute" where this port would have it print the raise.
+    operand = node.exp
+    operand = operand.as(Expressions).expressions[0] if operand.is_a?(Expressions) && operand.as(Expressions).expressions.size == 1
+    if operand.is_a?(Call) && no_return_operand?(operand.as(Call))
+      return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`): hosted leaves the `!` untyped, and the program panics where it is reached with \"can't execute ...: has no type\"")
+    end
+    exp_type = type_of?(node.exp)
+    set_type(node, exp_type.is_a?(NoReturnType) ? @program.no_return_type : @program.bool_type)
     if needs_type_filters?
       @type_filters = TypeFilters.invert(@type_filters)
     end
@@ -11369,6 +11393,18 @@ pub class MainVisitor < TypeNodeHost
   def receives_no_return?(node : Call, rec_type : Type) : Bool
     return true if !node.obj.nil? && rec_type.is_a?(NoReturnType)
     return false if rec_type.is_a?(LibType)
+    return true if node.args.any? { |arg| type_of?(arg).is_a?(NoReturnType) }
+    if named = node.named_args
+      return true if named.any? { |arg| type_of?(arg.value).is_a?(NoReturnType) }
+    end
+    false
+  end
+
+  # Whether an operand of the call never returns, so hosted does not look the call up (call.cr:113-114) and leaves it untyped.
+  def no_return_operand?(node : Call) : Bool
+    if obj = node.obj
+      return true if type_of?(obj).is_a?(NoReturnType)
+    end
     return true if node.args.any? { |arg| type_of?(arg).is_a?(NoReturnType) }
     if named = node.named_args
       return true if named.any? { |arg| type_of?(arg.value).is_a?(NoReturnType) }

@@ -2033,6 +2033,19 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# closure_run_verifier_mutation_check FIXTURE [panic]: as closure_run_mutation_check for a mutant whose IR the verifier refuses
+# ("block entry has a terminator before its last instruction"): the refusal is the difference the proof looks for.
+closure_run_verifier_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'the IR verifier refused the module' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's IR fails the verifier: $(grep -m1 'the IR verifier refused the module' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
 # fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
 # refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
@@ -2542,6 +2555,23 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
 else
   host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
+fi
+
+# An operand that never returns ends the construct that holds it (T19Macro2; hosted cleanup_transformer.cr transform(If),
+# transform(While), transform(Call), transform(TupleLiteral)): pipeline_noreturn_operands. The port lowered the rest of the
+# construct after the `unreachable`, and the IR verifier refused the module.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_noreturn_operands panic; then
+    echo "  pipeline_noreturn_operands runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_noreturn_operands.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_noreturn_operands does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a condition that ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
+    '  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)' '  nil' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_operands panic || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi
 
 # What a macro reads of an interpolation (T19PrvMacro; hosted macros/methods.cr): an annotation's argument, a variable's or an

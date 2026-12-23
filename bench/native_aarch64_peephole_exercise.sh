@@ -99,8 +99,8 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
     'following.imm = following.imm + inst.imm' 'following.imm = 0_i64' -- check_synthetic_mutant || exit 1
   prove_mutation 'copy compaction changes runtime result' "$file" \
     'inst.defs[0] = following.defs[0]' \
-    'inst.defs[0] = Operand.new(OperandKind::Virtual, 5)' -- check_synthetic_mutant || exit 1
+    'inst.defs[0] = inst.defs[0]' -- check_synthetic_mutant || exit 1
   prove_mutation 'low-word store changes runtime result' "$file" \
     $'\n          following.uses[0] = inst.uses[0]\n          result << following' \
-    $'\n          following.uses[0] = Operand.new(OperandKind::Physical, 0)\n          result << following' -- check_synthetic_mutant || exit 1
+    $'\n          following.uses[0] = following.uses[1]\n          result << following' -- check_synthetic_mutant || exit 1
 fi

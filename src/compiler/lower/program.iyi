@@ -295,13 +295,20 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode
   # cannot be rewritten safely on Darwin, and rename must stay on this volume.
+  # The file holds its name until the rename, so no other build into this directory takes it. After the rename the
+  # name is free, and what is there next is another build's file: only a link that ended before that deletes its own.
+  # (`defer x if y` would run at once: the scope of a `defer` is the `if`.)
   temp = fresh_link_file(File.dirname(File.expand_path(output)))
-  defer File.delete(temp) if File.exists?(temp)
+  renamed = false
+  defer begin
+    File.delete(temp) if !renamed && File.exists?(temp)
+  end
   executable = String.new(image.executable)
   File.write(temp, executable)
   BuildInputs.emitted(executable)
   File.chmod(temp, 493)
   File.rename(temp, output)
+  renamed = true
   # What a backtrace reads beside the program (`<program>.dwarf`, the line tables a Mach-O executable holds none of).
   image.companions.each do |suffix, bytes|
     companion = suffix.starts_with?("~") ? replace_extension(output, suffix[1, suffix.bytesize - 1]) : output + suffix

@@ -5,7 +5,9 @@ import lib/dsl::*
 def page : String
   render 1
 end
+
 puts page
+
 def other : String
   ::Lib::Tpl::Tpl.page do |__b__|
     content_for "t" do
@@ -14,4 +16,5 @@ def other : String
     yield_content "t"
   end
 end
+
 puts other

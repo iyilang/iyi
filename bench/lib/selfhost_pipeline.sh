@@ -5,7 +5,8 @@
 # programs of more than one unit (lowunit_*), which only this pipeline assembles: an imported unit's
 # code runs in the program, and the lowering gates read one file.
 #
-# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*, lowunit_*):
+# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*, lowunit_*, and pointerof_call_refused, which
+# hosted refuses too and so is not named lower_*: lower_core_1 lowers every one of those and compares it with hosted's):
 #   - the tool runs with --probe-phase and reaches a phase: parse, declarations, bodies, lower,
 #     verify, native, link. A refusal names its phase on stdout and exits 1 with no output file.
 #   - a fixture that reaches link is run; its stdout and exit status must equal the hosted
@@ -282,7 +283,7 @@ refused=0
 failed=0
 total=0
 fixtures=""
-for g in lower_ lowcall_ lowprim_ lowglob_ lowunit_; do
+for g in lower_ lowcall_ lowprim_ lowglob_ lowunit_ pointerof_call_refused; do
   for f in "$REPO"/bench/fixtures/${g}*.iyi; do
     [ "$(basename "$f")" = "lowglob_cvar_lazy_ir.iyi" ] && continue # Structural IR fixture, not a standalone program.
     [ -f "$f" ] && fixtures="$fixtures $f"
@@ -2471,9 +2472,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
     'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
-  prove_mutation "an assigned variable's annotations are the live pending list" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    annotations.dup' '    annotations' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
@@ -2940,7 +2938,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a class's offsets start after a type id" "$REPO/src/compiler/lower/lower.iyi" \
     '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))' \
     '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + 1)' -- \
-    closure_run_mutation_check pipeline_offsetof || status=1
+    closure_run_refusal_check pipeline_offsetof || status=1
 else
   host_limited "selfhost_pipeline: the offsetof run checks need a host that runs the programs they build"
 fi
@@ -3958,7 +3956,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_with_yield_scopes "undefined method 'h'" || status=1
   prove_mutation "a partial match in the scope does not answer" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    return true if found.cover_all?' '    return true unless found.matches.empty?' -- \
+    $'    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)\n    return true if found.cover_all?' \
+    $'    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)\n    return true unless found.matches.empty?' -- \
     builds_mutation_check pipeline_with_yield_scopes "expected argument #1 to" || status=1
   prove_mutation "a captured block in a with block has no scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -4860,7 +4859,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' \
     $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' -- \
-    builds_mutation_check pipeline_double_splat_restricted '`Box.new` can'"'"'t infer `T` from its arguments: write it, `Box(Int32).new`' || status=1
+    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \

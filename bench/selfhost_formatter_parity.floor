@@ -574,7 +574,6 @@ bench/fixtures/lower_pointer_of.iyi
 bench/fixtures/lower_pointer_receiver_param.iyi
 bench/fixtures/lower_pointerof_arg.iyi
 bench/fixtures/lower_pointerof_ivar.iyi
-bench/fixtures/lower_pointerof_lib_fun_refused.iyi
 bench/fixtures/lower_pointerof_proc_arg.iyi
 bench/fixtures/lower_preempt_off.iyi
 bench/fixtures/lower_preempt_prelude/iyi/prelude.iyi
@@ -1037,6 +1036,7 @@ bench/fixtures/pipeline_unsafe_ivar_decl.iyi
 bench/fixtures/pipeline_virtual_ivar.iyi
 bench/fixtures/pipeline_with_yield_scopes.iyi
 bench/fixtures/pipeline_yield_probe.iyi
+bench/fixtures/pointerof_call_refused.iyi
 bench/fixtures/preempt_pool.iyi
 bench/fixtures/prim_refuse_union.iyi
 bench/fixtures/proc_defer_panic.iyi

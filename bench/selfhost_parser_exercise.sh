@@ -819,7 +819,8 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_string_keys.iyi \
   "$REPO"/bench/fixtures/syntax_macro_escaped_close.iyi \
   "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
-  "$REPO"/bench/fixtures/syntax_implicit_rescue.iyi; do
+  "$REPO"/bench/fixtures/syntax_implicit_rescue.iyi \
+  "$REPO"/bench/fixtures/syntax_dotted_import.iyi; do
   fixture_name="${fixture#"$REPO/"}"
   fixture_native="$(native_path "$fixture")"
   "$WORK/exercise-plain$EXE" "$fixture_native" > "$WORK/iyi.ast"
@@ -2114,7 +2115,8 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
     "$REPO"/bench/fixtures/syntax_call_spans.iyi \
     "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi \
-    "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi; do
+    "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
+    "$REPO"/bench/fixtures/syntax_dotted_import.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
       invalid_mutant "could not convert fixture path: $fixture"
       return $?
@@ -2191,6 +2193,10 @@ run_proof_in "mutation 19: index arguments refuse a tuple literal" "$PARSER" \
   "parse_call_args_space_consumed(true, true, true)" "parse_call_args_space_consumed(false, true)"
 run_proof_in "mutation 20: a keyword name followed by a colon is refused in call arguments" "$PARSER" \
   "        return nil unless next_comes_colon_space?" "        return nil"
+# T19Apps: a package path's host-shaped segment is read before the lexer moves past it (github.com/acme/lib).
+run_proof_in "mutation 20a: a dotted import segment is not joined" "$PARSER" \
+  "while (current_char == '.' || current_char == '-') && peek_next_char.ascii_lowercase?" \
+  "while false && (current_char == '.' || current_char == '-') && peek_next_char.ascii_lowercase?"
 # Mutations 21 and 30-32: where the type comes, not after `of`, `uninitialized` or in a type declaration
 # (whose list `->` ends decides alone, #321), but as a hash's key, the comma after it is refused by its
 # `=>`; a mutant that reads the next token as a type refuses it with another text.

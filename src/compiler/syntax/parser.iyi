@@ -5840,18 +5840,16 @@ pub class Parser < Lexer
   def parse_import_path_segment : String
     check(TokenKind::IDENT)
     segment = @token.value
-    suppress_regex
-    next_token
-    while (current_char == '.' || current_char == '-') && peek_next_char.letter?
+    while (current_char == '.' || current_char == '-') && peek_next_char.ascii_lowercase?
       segment = segment + current_char.to_s
       next_char
       next_token
       check(TokenKind::IDENT)
       segment = segment + @token.value
-      suppress_regex
-      next_token
     end
     check_module_path_segment(segment) unless segment.includes?(".") || segment.includes?("-")
+    suppress_regex
+    next_token
     segment
   end
 

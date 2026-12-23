@@ -53,6 +53,8 @@ pub class Function < Value
   property section : String?
   property alignment : Int32
   property subprogram : DebugSubprogram?
+  # The optimiser passes that find nothing more to change in this body, a bit each (compiler/ir/opt/pipeline).
+  property settled_passes : UInt32
   getter params : Array(Param)
   getter blocks : Array(Block)
 
@@ -69,6 +71,7 @@ pub class Function < Value
     @section = nil
     @alignment = 0
     @subprogram = nil
+    @settled_passes = 0_u32
     @params = [] of Param
     @blocks = [] of Block
     @symbols = SymbolTable.new

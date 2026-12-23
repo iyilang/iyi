@@ -1832,6 +1832,11 @@ prove_mutation 'LP1: the proof does not run after loop-invariant code motion' sr
   'PassId::Licm, PassId::Cse,' \
   -- mutation_check LP1 release late_prove || fail 'LP1 was not caught'
 mutation_result LP1
+prove_mutation 'SP1: a pass that has settled on a body stays settled when another changes it' src/compiler/ir/opt/pipeline.iyi \
+  '          fn.settled_passes = changed ? 0_u32 : fn.settled_passes | bit' \
+  '          fn.settled_passes = fn.settled_passes | (changed ? 0_u32 : bit)' \
+  -- mutation_check SP1 release late_prove || fail 'SP1 was not caught'
+mutation_result SP1
 prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on the right' src/compiler/ir/opt/fold.iyi \
   '  if swapped
     predicate = if' \

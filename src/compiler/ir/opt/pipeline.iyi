@@ -170,6 +170,17 @@ def run_scheduled_pass(mod : Module, fn : Function, id : PassId, graph : CallGra
   end
 end
 
+# The bit of a pass that reads the body of its own function and constants of the module, and no other body: run again on
+# the body it left alone, it leaves it alone again. 0 for any other.
+def settled_bit(id : PassId) : UInt32
+  case id
+  when PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::Cse, PassId::Prove, PassId::IfConv, PassId::Licm
+    1_u32 << id.value
+  else
+    0_u32
+  end
+end
+
 # Positions, rather than pass names, distinguish repeated passes in one pipeline.
 class PassTimings
   def initialize(count : Int32)
@@ -205,6 +216,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
   passes.each { |id| uses_s9 = true if id == PassId::Escape || id == PassId::Barrier || id == PassId::BarrierStack }
   release = uses_s9 && passes == tier_passes(OptTier::Release)
   partitioned = uses_s9 ? partitioned_heap?(mod) : false
+  mod.functions.each { |fn| fn.settled_passes = 0_u32 }
   begin_at = 0
   while begin_at < passes.size
     if passes[begin_at] == PassId::DeadFn
@@ -267,7 +279,10 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
         while k < end_at
           # The barrier pass runs after every escape pass; the cleanup after it runs when either rewrote the function.
           break if k > begin_at + 1 && selective_escape && !gate_changed && !barrier_changed # barrier-gate
-          if clock = timings
+          bit = settled_bit(passes[k])
+          if (fn.settled_passes & bit) != 0_u32
+            changed = false
+          elsif clock = timings
             started = Time.monotonic
             changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
             clock.add(k, (Time.monotonic - started).total_nanoseconds.to_i64, changed)
@@ -275,6 +290,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
             changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
           end
           group_changed = true if changed
+          fn.settled_passes = changed ? 0_u32 : fn.settled_passes | bit
           gate_changed = changed if k == begin_at && selective_escape
           barrier_changed = changed if k == begin_at + 1 && selective_escape
           if changed && options.verify_each

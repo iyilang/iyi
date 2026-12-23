@@ -180,6 +180,9 @@ pub class MacroMethods
       node.as(CharLiteral).value.to_s
     elsif node.is_a?(Var)
       node.as(Var).name
+    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"
+      # Hosted TypeNode#to_macro_id is `type.devirtualize.to_s`, which spells the program `main` (`to_s(io)`, what `stringify` prints, spells it `<Program>`).
+      "main"
     else
       sb = StringBuilder.new
       node.to_s(sb)
@@ -992,6 +995,8 @@ pub class MacroMethods
           end
         end
         name = rec.as(TypeNode).name
+        # The program is `<Program>` printed to an IO and `main` as a name (Program#to_s, and the name its type carries).
+        name = "main" if name == "<Program>"
         unless generic_args
           if known = tn.facts
             if bare = known.bare_name

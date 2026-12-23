@@ -1162,29 +1162,17 @@ pub class MacroInterpreter
     if node.is_a?(InstanceVar)
       iv = node.as(InstanceVar)
       if iv.name == "@type"
-        # Inside a class, `@type` is the class's TypeNode. At the top of a file it
-        # is the program, which prints as `<Program>` (pinned by the fixture
-        # macro_instance_vars); its methods are not answered, so a call on it is
-        # refused as an undefined method on MacroId.
-        if @scope_name == "<Program>"
-          return MacroId.new("<Program>")
-        end
+        # Inside a class, `@type` is the class's TypeNode. At the top of a file it is the program (hosted
+        # interpreter.cr:736-738: `TypeNode.new(@scope.instance_type)` of the Program, a module), which prints as
+        # `<Program>` and is named `main` (pinned by the fixtures macro_instance_vars and pipeline_macro_type_top_level).
+        return program_type_node if @scope_name == "<Program>"
         type_node = TypeNode.new(@scope_name)
         type_node.facts = @type_facts
         return type_node
       end
       if iv.name == "@top_level"
-        # Hosted interpreter.cr 739-740: a TypeNode of the program. Of its methods
-        # the port answers `has_constant?`, from the program's types table, when the
-        # embedder supplied it (a semantic program's expansions do).
-        if names = @top_level_names
-          program_node = TypeNode.new("<Program>")
-          program_facts = MacroTypeFacts.new
-          program_facts.has_type = names
-          program_node.facts = program_facts
-          return program_node
-        end
-        return MacroId.new("<Program>")
+        # Hosted interpreter.cr 739-740: a TypeNode of the program, the one `@type` is at the top level.
+        return program_type_node
       end
       if iv.name == "@def"
         if held = @macro_def
@@ -1491,6 +1479,18 @@ pub class MacroInterpreter
     return true if EXECUTABLE_CODE_KINDS.includes?(kind) || EXECUTABLE_FLOW_KINDS.includes?(kind)
     return true if EXECUTABLE_CALL_KINDS.includes?(kind) || EXECUTABLE_LITERAL_KINDS.includes?(kind)
     EXECUTABLE_SCALAR_KINDS.includes?(kind) || EXECUTABLE_NODE_KINDS.includes?(kind)
+  end
+
+  # The program as a type node, which `@type` is at the top level and `@top_level` anywhere. Of its methods the port answers
+  # `has_constant?`, from the program's types table, when the embedder supplied it (a semantic program's expansions do).
+  def program_type_node : TypeNode
+    program_node = TypeNode.new("<Program>")
+    if names = @top_level_names
+      program_facts = MacroTypeFacts.new
+      program_facts.has_type = names
+      program_node.facts = program_facts
+    end
+    program_node
   end
 
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,

@@ -2557,6 +2557,25 @@ else
   host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
 fi
 
+# `@type` at the top level is the program, `main` as a name (T19Macro2; hosted interpreter.cr:736-738, Type#to_s):
+# pipeline_macro_type_program reads it in a top-level call, def and macro and in a `with ... yield` block.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_type_program; then
+    echo "  pipeline_macro_type_program runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_type_program.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_type_program does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "the program's name is its printed form then" "$REPO/src/compiler/macros/methods.iyi" \
+    '        name = "main" if name == "<Program>"' '        nil' -- \
+    closure_run_mutation_check pipeline_macro_type_program || status=1
+  prove_mutation "the program's id is its printed form too" "$REPO/src/compiler/macros/methods.iyi" \
+    '    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"' '    elsif false' -- \
+    closure_run_mutation_check pipeline_macro_type_program || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_type_program's run check needs a host that runs the programs it builds"
+fi
+
 # An operand that never returns ends the construct that holds it (T19Macro2; hosted cleanup_transformer.cr transform(If),
 # transform(While), transform(Call), transform(TupleLiteral)): pipeline_noreturn_operands. The port lowered the rest of the
 # construct after the `unreachable`, and the IR verifier refused the module.

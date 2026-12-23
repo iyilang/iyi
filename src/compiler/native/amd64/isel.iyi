@@ -31,7 +31,7 @@ module compiler/native/amd64/isel
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect}
+import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
@@ -167,6 +167,7 @@ class X64Isel
   getter plan : EhPlan? # the function's exception funclets (amd64/win64_eh.iyi), when it has any
   property cur : MBlock
   property cur_ir_name : String
+  property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
 
   def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc)
     @module_ref = module_ref
@@ -196,6 +197,7 @@ class X64Isel
     @max_outgoing = 0_i64
     @cur = MBlock.new(0, "")
     @cur_ir_name = ""
+    @cur_loc = nil
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @plan = nil
@@ -243,6 +245,10 @@ class X64Isel
   end
 
   def emit(inst : MInst) : Nil
+    # A call, or inline asm, which may hold one: its return address lies in the asm.
+    if (inst.call || !inst.asm.nil?) && (loc = @cur_loc)
+      inst.loc = @mf.add_loc(loc)
+    end
     @cur.insts << inst
   end
 
@@ -1158,6 +1164,7 @@ class X64Isel
 
   def lower_inst(i : Inst) : Nil
     return if failed?
+    @cur_loc = i.loc
     if wide_unsupported?(i)
       fail("#{i.op} on an i128 is not lowered for x86_64")
       return
@@ -3577,6 +3584,9 @@ class X64Isel
         fail("a naked function holds one inline asm call and nothing else; #{i.op} is not allowed")
         return @mf
       end
+      # The asm carries its source place as any call does: hosted's line table has a row for a naked body (its debug location
+      # is the function's), and a frame whose address lies past it, a fiber's root, is named by the row before it.
+      @cur_loc = i.loc
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
     end
     @mf

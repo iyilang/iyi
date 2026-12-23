@@ -19,7 +19,8 @@ import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, Lowerer, MarkEvent, MarkRecord, MarkStep}
-import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark}
+import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
+import compiler/foundation/location::{Location}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
@@ -281,6 +282,12 @@ def path_chain_ends_in_type?(low : Lowerer, path : Path) : Bool
   true
 end
 
+# Whether *value*, a path to a constant, has an integer or enum type: the only constant values hosted interprets.
+def path_const_integer_or_enum?(low : Lowerer, value : ASTNode) : Bool
+  type = low.analysed.type_of?(value)
+  type.nil? || integer_or_enum?(type.as(Type))
+end
+
 # Refuses a value the hosted code may turn into a compile-time value. An integer or enum operator constant the fold
 # above did not settle is initialised at run time, as hosted `compile_time_value` (const.cr:220) leaves it, unless the
 # port's fold refused a form it has not ported. A primitive operator on constants is folded by LLVM's builder into the
@@ -290,7 +297,9 @@ pub def check_not_compile_time(low : Lowerer, const : Compiler::Semantic::TopLev
   value = const.value
   # A path to a type (`K = N::K`) is no compile-time value (the MathInterpreter reads a constant's literal): the constant is
   # the type's id, initialised as any other.
-  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path))
+  # Hosted interprets only a value of an integer or enum type (compile_time_value, types.cr:221-237): a path to a constant
+  # of any other type (`SESSION_KEY = OTHER_KEY` of strings) is initialised at run time.
+  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)
     refuse_port("lower: constant #{const.full_name} is a path to another constant: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
   end
   if value.is_a?(Call)
@@ -457,6 +466,7 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
   saved = low.enter_main
   fun_type = low.module.types.func([] of IrType, low.module.types.void)
   fn = low.begin_main_function(init_name, fun_type, true)
+  describe_internal_function(low, fn, const_place(const)) # hosted const.cr:337
   # The hosted initialiser is a `~` function, which the oracle prints with `iyicc` (the calling convention of
   # generated iyi code, src/compiler/backend/llvm/import.iyi convention_of). The port's call and definition agree on it.
   fn.call_convention = CallConv::Iyi
@@ -554,6 +564,7 @@ pub def initialize_const(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
     fn = make_const_init_function(low, const, init_name, global, st)
     st.init_fn = fn
   end
+  set_debug_place(low, const_place(const)) # hosted initialize_const (const.cr:171)
   if st.no_init_flag
     ft = low.module.types.func([] of IrType, low.module.types.void)
     low.builder.call(ft, fn.as(Function), [] of Value, "")
@@ -577,6 +588,7 @@ pub def const_read_function(low : Lowerer, const : Compiler::Semantic::TopLevel:
   ptr = low.module.types.ptr(0)
   fun_type = low.module.types.func([] of IrType, ptr)
   fn = low.begin_main_function("~" + name + ":const_read", fun_type, true)
+  describe_internal_function(low, fn, const_place(const)) # hosted const.cr:188
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
   st.read_fn = fn
@@ -590,9 +602,18 @@ end
 # The hosted `visit(Path)` for a constant (`read_const`): a literal is the constant's value itself. A constant whose
 # assignment was lowered before this read (`no_init_flag`) is a load of its global. One read before its assignment
 # is reached through `~NAME:const_read`, which initialises it and returns its address (hosted `read_const_pointer`).
+# The first place a constant was written at: where hosted's calls to its initialiser are said to be.
+def const_place(const : Compiler::Semantic::TopLevel::Const) : Location?
+  if places = const.locations
+    return places.first?
+  end
+  nil
+end
+
 pub def codegen_path(low : Lowerer, node : Path) : Nil
   const = path_const(low, node)
   if const.nil?
+    set_debug_location(low, node) # hosted visit(Path) (codegen.cr:2263)
     typ = low.analysed.type_of?(node)
     if typ.nil?
       refuse_port("lower: a type path has no analysed type (hosted codegen.cr: visit(Path))")
@@ -641,6 +662,7 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   fn = const_read_function(low, c, name, st)
   note_const_read(low, st, first)
   ft = low.module.types.func([] of IrType, low.module.types.ptr(0))
+  set_debug_place(low, const_place(c)) # hosted read_const_pointer (const.cr:171)
   addr = low.builder.call(ft, fn.as(Function), [] of Value, "")
   if ir.int? || ir.float? || ir.pointer?
     low.last = load_aligned(low, ir, addr)

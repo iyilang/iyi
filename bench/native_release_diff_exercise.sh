@@ -42,6 +42,8 @@ WORK="$(cd "$WORK" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+# Python starts it: on Windows bin/iyi is a shell script, which CreateProcess refuses (WinError 193).
+[ ! -x "$REPO/.build/iyi.exe" ] || IYI="${IYI_COMPILER:-$REPO_NATIVE/.build/iyi.exe}"
 FIX="$REPO/bench/fixtures/release_diff"
 DIFF="$REPO/bench/native_release_diff.py"
 TOOL="$WORK/tool$EXE"
@@ -122,7 +124,7 @@ mutation() {
       ;;
   esac
   # Shrink-wrapping is frame.iyi's lay_out; a Windows function is laid out by win64_lay_out (amd64/win64.iyi), which saves
-  # every callee-saved register in its prologue, so the rule never runs there and its mutants change nothing.
+  # the callee-saved registers it writes in its prologue (no shrink-wrapping), so the rule never runs there and its mutants change nothing.
   case "$file" in
     */native/frame.iyi)
       if [ "$HOST_OS" = windows ]; then
@@ -136,6 +138,12 @@ mutation() {
   # mutant builds the same code. The rule has its own fixtures in native_regalloc_exercise.sh.
   if [ "${X86_PRESSURE:-0}" = 1 ] && [ "$HOST_ARCH" != x86_64 ]; then
     host_limited "mutation $label: these programs only put x86_64's register file under that pressure"
+    return 0
+  fi
+  # The programs of this gate only put a copy's source in a register a System V call clobbers; the rule has its own
+  # fixture for both conventions in native_regalloc_exercise.sh (peephole_call_clobber).
+  if [ "${SYSV_REACH:-0}" = 1 ] && [ "$HOST_OS" = windows ]; then
+    host_limited "mutation $label: these programs reach it only under the System V clobber set; native_regalloc proves both"
     return 0
   fi
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -156,11 +164,15 @@ mutation 'isel: a multiply by 3 is an lea of the wrong scale' "$ISEL" \
 mutation 'isel: every narrow add, subtract and multiply is taken as one that cannot wrap' "$ISEL" \
   '(i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' \
   'true && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' default,release narrow_wrap
+mutation 'data: a global after a struct starts inside the padding of the struct' src/compiler/native/emit.iyi \
+  '  w.pad_to(layout.abi_align(g.value_type).to_i64) # global-trailing-padding' '' default global_padding
+mutation 'tbss: a thread-local after a struct starts inside the padding of the struct' src/compiler/native/thread_locals.iyi \
+  '    size = layout.alloc_size(g.value_type) # tbss-global-size' '    size = layout.store_size(g.value_type)' default global_padding
 mutation 'peephole: a test after an add is dropped, though an add leaves the overflow flag set' "$PEEP" \
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Add || pop == XOp::And ||' release isel_edges
 mutation 'peephole: a test after a subtract is dropped' "$PEEP" \
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Sub || pop == XOp::And ||' release isel_edges
-mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
+SYSV_REACH=1 mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
   '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
 mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \
   '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \
@@ -185,7 +197,7 @@ mutation 'frame: a save is placed in a loop, so it runs again over a register th
 mutation 'frame: a save is placed where a return can be reached without it' "$FRAME" \
   '          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns' '          nil # shrink-wrap-returns' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a return that the save does not dominate restores the register' "$FRAME" \
-  '        if wrap[i] == 0 || dominates?(idom, wrap[i], index)' '        if true' default,release shrink_wrap caller_save gc_loop
+  '  wrap[slot] == 0 || dominates?(idom, wrap[slot], index)' '  true' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: the save is placed in the last block that writes the register, not in their common dominator' "$FRAME" \
   $'        where = x\n      end\n    end\n    steps = 0' $'        where = k\n      end\n    end\n    steps = 0' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a wrapped save is never written' "$FRAME" \

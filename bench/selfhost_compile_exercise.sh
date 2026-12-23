@@ -677,9 +677,288 @@ free_block_output_port() {
 alias_imports_port() {
   prelude_port alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi
 }
+# A receiverless call the receiver's own defs do not take (another count of arguments) asks the imports next.
+scope_fallthrough_port() {
+  prelude_port scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthrough" main.iyi
+}
+# A tuple assigned to a union that holds only a compatible tuple is converted to it first.
+tuple_union_cast_port() {
+  prelude_port tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi
+}
+# A macro another module exports is called by the file that imports it.
+import_macro_port() {
+  prelude_port import_macro "$REPO/bench/fixtures/compile_import_macro" main.iyi
+}
+# A struct assigned where the trait it implements is the union's member keeps its tag and payload.
+struct_trait_union_port() {
+  prelude_port struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi
+}
+# A lib argument converted by its type's `to_unsafe` is that call's value.
+lib_to_unsafe_port() {
+  prelude_port lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi
+}
+# A constant that is a path to a constant of another type than an integer or enum is initialised at run time.
+const_path_value_port() {
+  prelude_port const_path_value "$REPO/bench/fixtures/compile_const_path_value" main.iyi
+}
+# A call on a virtual receiver typed before its generic subclass had an instance: the program is compiled again with the instances made first.
+late_branch_port() {
+  prelude_port late_branch "$REPO/bench/fixtures/compile_late_branch" main.iyi
+}
+# An `if` with a leaf call in one branch has the type of the other.
+leaf_branch_port() {
+  prelude_port leaf_branch "$REPO/bench/fixtures/compile_leaf_branch" main.iyi
+}
+# A macro one file imported is found by a call a macro's expansion wrote in another file.
+macro_program_wide_port() {
+  prelude_port macro_program_wide "$REPO/bench/fixtures/compile_macro_program_wide" main.iyi
+}
+# pointerof of a local of a SharedProc.of block.
+share_pointerof_port() {
+  prelude_port share_pointerof "$REPO/bench/fixtures/compile_share_pointerof" main.iyi
+}
+# A proc literal passed to a C function is its function pointer.
+proc_to_c_port() {
+  prelude_port proc_to_c "$REPO/bench/fixtures/compile_proc_to_c" main.iyi
+}
+# A value above 128 bytes through a proc literal and a proc call travels through memory, as a def's does.
+proc_indirect_port() {
+  prelude_port proc_indirect "$REPO/bench/fixtures/compile_proc_indirect" main.iyi
+}
+# What reads a parenthesised expression that ends in a leaf call is untyped, not refused.
+leaf_paren_port() {
+  prelude_port leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi
+}
+# So does a yield whose block ends in a leaf call.
+leaf_yield_port() {
+  prelude_port leaf_yield "$REPO/bench/fixtures/compile_leaf_yield" main.iyi
+}
+# A refused compile that runs again for each probe that stops at the same def leaves nothing of the earlier runs' typed programs behind: its
+# peak memory with thirty callers is near that of one run (a few hundred MB), where the leak held every run's program (about a GB).
+probe_loop_memory_port() {
+  local peak runs
+  rm -f "$WORK/probe_loop.peak" "$WORK/iyi_probe_loop$EXE"
+  # The probes one run at a time (thirty-two runs here), where a run that kept its typed program shows.
+  IYI_NO_PROBE_COLLECT=1 /usr/bin/time -f '%M' -o "$WORK/probe_loop.peak" "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_probe_loop.iyi" -o "$WORK_NATIVE/iyi_probe_loop$EXE" --target "$PORT_TARGET" --prelude > "$WORK/iyi_probe_loop.log" 2>&1
+  [ ! -e "$WORK/iyi_probe_loop$EXE" ] || { set_why "compile_probe_loop was built, hosted refuses it"; return 1; }
+  grep -q 'integer operands of different types' "$WORK/iyi_probe_loop.log" || { set_why "compile_probe_loop is not refused as hosted refuses it"; return 1; }
+  peak=$(tail -n 1 "$WORK/probe_loop.peak")
+  if [ "$peak" -gt 700000 ]; then
+    set_why "the compile of compile_probe_loop peaked at $peak KB"
+    return 1
+  fi
+  # The thirty callers stop at the one def that does not type: the probes are typed once with what each says kept, and once more
+  # without them (hosted types each probe once), not once for each caller.
+  rm -f "$WORK/iyi_probe_loop$EXE"
+  "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_probe_loop.iyi" -o "$WORK_NATIVE/iyi_probe_loop$EXE" --target "$PORT_TARGET" --prelude > "$WORK/iyi_probe_loop2.log" 2>&1
+  grep -q 'integer operands of different types' "$WORK/iyi_probe_loop2.log" || { set_why "compile_probe_loop is not refused as hosted refuses it with its probes collected"; return 1; }
+  runs=$(grep -c '^iyi: panic:' "$WORK/iyi_probe_loop2.log" || true)
+  if [ "$runs" -gt 6 ]; then
+    set_why "the compile of compile_probe_loop typed the program $runs times"
+    return 1
+  fi
+  return 0
+}
+# A proc literal in a class method of a generic class called on the generic itself calls a sibling class method.
+generic_meta_proc_port() {
+  prelude_port generic_meta_proc "$REPO/bench/fixtures/compile_generic_meta_proc" main.iyi
+}
+# A class with subclasses is its virtual type in a block's input and in a generic's arguments written under free variables.
+virtual_args_port() {
+  prelude_port virtual_args "$REPO/bench/fixtures/compile_virtual_args" main.iyi
+}
+# A free variable under `.class` is bound by a named argument.
+free_metaclass_named_port() {
+  prelude_port free_metaclass_named "$REPO/bench/fixtures/compile_free_metaclass_named" main.iyi
+}
 # A call on an abstract type no concrete class descends from is no error, and what reads it stays untyped.
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
+}
+# A `new` generated from an initialize a class inherits reads its restrictions in the class's own scope.
+inherited_new_scope_port() {
+  prelude_port inherited_new_scope "$REPO/bench/fixtures/compile_inherited_new_scope" main.iyi
+}
+inherited_new_program_port() {
+  prelude_port inherited_new_program "$REPO/bench/fixtures/compile_inherited_new_scope" open.iyi
+}
+# Overloads compared through an alias read the traits an impl gave a type as parents at the impl's arguments.
+# A lib names its types with aliases and typedefs: an alias is the type it names in a fun's types, and a typedef'd pointer's methods are the pointer's.
+lib_alias_port() {
+  prelude_port lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi
+}
+# `T.class` and `T.type_vars` of the type a def's free variable names.
+macro_type_class_port() {
+  prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
+}
+# A block's parameter types are the virtual types of the classes the proc type written for it names.
+block_input_virtual_port() {
+  prelude_port block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi
+}
+# A union written in a return type of a def with free variables holds the virtual type of each class.
+free_union_virtual_port() {
+  prelude_port free_union_virtual "$REPO/bench/fixtures/compile_free_union_virtual" main.iyi
+}
+alias_overload_trait_parent_port() {
+  prelude_port alias_overload_trait_parent "$REPO/bench/fixtures/compile_alias_overload_trait_parent" main.iyi
+}
+# A free variable only a nil argument's union restriction writes stays unbound, and no lookup of it is made.
+free_nil_default_port() {
+  prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
+}
+
+# compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
+# the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
+# package reads its own files and the standard library and nothing of the program's; MVS takes the highest minimum, and the
+# first build writes the `iyi.sum` a second one holds the checkouts to. The checkouts are in the module cache already
+# (IYI_CACHE_DIR), so no network or git is involved here; compile_mod_fetch below clones them.
+MP_FIX="$REPO/bench/fixtures/compile_mod_packages"
+MP_H="$WORK/mp_h"
+MP_P="$WORK/mp_p"
+# mod_seed DIR: a copy of the fixture with the checkouts of liba and libb in DIR's module cache.
+mod_seed() {
+  rm -rf "$1"
+  mkdir -p "$1/cache/mod/example.test/user" "$1/proj"
+  cp -R "$MP_FIX/app" "$MP_FIX/libc" "$1/proj/"
+  cp -R "$MP_FIX/liba_v1.0.0" "$1/cache/mod/example.test/user/liba@v1.0.0"
+  cp -R "$MP_FIX/liba_v1.1.0" "$1/cache/mod/example.test/user/liba@v1.1.0"
+  cp -R "$MP_FIX/libb" "$1/cache/mod/example.test/user/libb@v1.0.0"
+}
+# mod_shipped TAG DIR ENTRY: the shipped compiler builds ENTRY of DIR/proj/app against DIR's cache; it runs.
+mod_shipped() {
+  local tag=$1 dir=$2 entry=$3 rc=0
+  rm -f "$dir/out_cr$EXE"
+  (cd "$dir/proj/app" && IYI_CACHE_DIR="$(native_path "$dir")/cache" "$IYI" build -o "$(native_path "$dir")/out_cr$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  "$dir/out_cr$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null
+}
+# mod_port TAG DIR ENTRY: the pure compiler builds it; it prints what the shipped build printed, and iyi.sum is the same file.
+mod_port() {
+  local tag=$1 dir=$2 entry=$3 run_rc=0
+  rm -f "$dir/out_iyi$EXE"
+  (cd "$dir/proj/app" && IYI_CACHE_DIR="$(native_path "$dir")/cache" "$COMPILE" "$entry" -o "$(native_path "$dir")/out_iyi$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || {
+    printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
+    return 1
+  }
+  "$dir/out_iyi$EXE" > "$WORK/out_iyi_$tag.txt" 2> /dev/null || run_rc=$?
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$WORK/out_iyi_$tag.txt" "$WORK/out_cr_$tag.txt"; then
+    printf '%s\n' "$tag printed $(tr '\n' '|' < "$WORK/out_iyi_$tag.txt") (rc=$run_rc), the shipped build $(tr '\n' '|' < "$WORK/out_cr_$tag.txt")" > "$WORK/why"
+    return 1
+  fi
+  return 0
+}
+# mod_pair TAG ENTRY: both compilers, each in its own seeded copy with no iyi.sum; the sums they write are the same file, and
+# a second build of each holds the checkouts to it.
+mod_pair_shipped() {
+  mod_seed "$MP_H" && mod_shipped "$1" "$MP_H" "$2"
+}
+mod_pair_port() {
+  mod_seed "$MP_P" && mod_port "$1" "$MP_P" "$2" || return 1
+  if ! cmp -s "$MP_H/proj/app/iyi.sum" "$MP_P/proj/app/iyi.sum"; then
+    printf '%s\n' "$1 wrote another iyi.sum: $(tr '\n' '|' < "$MP_P/proj/app/iyi.sum") (the shipped compiler: $(tr '\n' '|' < "$MP_H/proj/app/iyi.sum"))" > "$WORK/why"
+    return 1
+  fi
+  # The second build reads the sum it wrote and builds the same program.
+  mod_port "$1" "$MP_P" "$2"
+}
+# mod_refusal TAG EDIT...: both compilers refuse the fixture as edited by the shell commands EDIT (run in a seeded copy's
+# proj directory), with the same first Error line.
+mod_refusal() {
+  local tag=$1 edit=$2 entry=${3:-main.iyi} rc_h=0 rc_p=0 dir
+  for dir in "$MP_H" "$MP_P"; do
+    mod_seed "$dir"
+    (cd "$dir/proj" && eval "$edit") > /dev/null 2>&1 || { printf '%s\n' "$tag: the edit failed" > "$WORK/why"; return 1; }
+  done
+  (cd "$MP_H/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_H")/cache" "$IYI" build -o "$(native_path "$MP_H")/out_cr$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc_h=$?
+  local expected got
+  expected="$(hosted_message "$WORK/cr_$tag.log" | sed "s#$(native_path "$MP_H")#DIR#g")"
+  if [ "$rc_h" -eq 0 ] || [ -z "$expected" ]; then
+    printf '%s\n' "$tag: the shipped compiler builds it (rc=$rc_h)" > "$WORK/why"
+    return 1
+  fi
+  rm -f "$MP_P/out_iyi$EXE"
+  (cd "$MP_P/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_P")/cache" "$COMPILE" "$entry" -o "$(native_path "$MP_P")/out_iyi$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || rc_p=$?
+  got="$(port_message "$WORK/iyi_$tag.log" | sed "s#$(native_path "$MP_P")#DIR#g")"
+  if [ "$rc_p" -ne 1 ] || [ -e "$MP_P/out_iyi$EXE" ] || [ "$got" != "$expected" ]; then
+    printf '%s\n' "$tag is refused (rc=$rc_p) with: $got (the shipped compiler: $expected)" > "$WORK/why"
+    return 1
+  fi
+  return 0
+}
+mod_refusals_port() {
+  mod_refusal uncovered "printf 'import github.com/x/y\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal uncovered_inside "printf 'import example.test/user/libz/deep\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal no_module "printf 'import example.test/user/liba/nope\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal no_short_module "printf 'import a/nope\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal package_no_module "printf 'module ext\nimport missing\n' > libc/ext.iyi" &&
+  mod_refusal short_and_directory "mkdir app/a && printf 'module a/x\npub def x : Int32\n  1\nend\n' > app/a/x.iyi && printf 'import a/x\nputs 1\n' > app/refuse.iyi" refuse.iyi &&
+  mod_refusal tampered_sum "cp \"$MP_FIX/iyi.sum.pinned\" app/iyi.sum && sed -i.bak 's/liba v1.1.0 h2:9f69/liba v1.1.0 h2:0000/' app/iyi.sum && rm -f app/iyi.sum.bak" &&
+  mod_refusal using_wall "printf 'import util\nimport a::{greeting}\nputs greeting\n' > app/wall.iyi" wall.iyi &&
+  mod_refusal bad_directive "printf 'module example.test/user/app\nbogus x\n' > app/iyi.mod" &&
+  mod_refusal bad_require "printf 'module example.test/user/app\nrequire example.test/user/liba\n' > app/iyi.mod" &&
+  mod_refusal replace_missing "printf 'module example.test/user/app\nrequire example.test/user/libc v1.0.0\nreplace example.test/user/libc => ../nowhere\n' > app/iyi.mod" &&
+  mod_refusal major_mismatch "printf 'module example.test/user/app\nrequire example.test/user/lib/v2 v1.0.0\n' > app/iyi.mod"
+}
+mod_packages_port() {
+  mod_pair_port mod_packages main.iyi && mod_refusals_port
+}
+
+# compile_mod_fetch: a requirement not in the module cache is fetched - git, from IYI_MOD_MIRROR, the offline hook, at the tag
+# `v<version>` - verified, written to iyi.sum and kept: the second build reads the cache and needs no mirror. What the pure
+# compiler fetches hashes to what the shipped compiler's fetch does (the sums are the same file), and the build prints the same.
+MM_ROOT="$WORK/mm"
+mod_mirror_setup() {
+  local name tag src
+  rm -rf "$MM_ROOT"
+  mkdir -p "$MM_ROOT/work" "$MM_ROOT/mirror/example.test/user"
+  printf '[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[user]\n\tname = t\n\temail = t@t\n' > "$MM_ROOT/gitconfig"
+  export GIT_CONFIG_GLOBAL="$(native_path "$MM_ROOT")/gitconfig" GIT_CONFIG_NOSYSTEM=1
+  git init -q "$MM_ROOT/work/liba" && git init -q "$MM_ROOT/work/libb" || return 1
+  for tag in 1.0.0 1.1.0; do
+    find "$MM_ROOT/work/liba" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    cp -R "$MP_FIX/liba_v$tag/." "$MM_ROOT/work/liba/"
+    git -C "$MM_ROOT/work/liba" add -A && git -C "$MM_ROOT/work/liba" commit -qm "v$tag" && git -C "$MM_ROOT/work/liba" tag "v$tag" || return 1
+  done
+  cp -R "$MP_FIX/libb/." "$MM_ROOT/work/libb/"
+  git -C "$MM_ROOT/work/libb" add -A && git -C "$MM_ROOT/work/libb" commit -qm v1.0.0 && git -C "$MM_ROOT/work/libb" tag v1.0.0 || return 1
+  for name in liba libb; do
+    git clone -q --bare "$MM_ROOT/work/$name" "$MM_ROOT/mirror/example.test/user/$name" || return 1
+  done
+}
+# mod_fetch_build WHO DIR: DIR gets the project and an empty cache, and WHO ("shipped" or "port") builds main.iyi in it against the mirror.
+mod_fetch_build() {
+  local who=$1 dir=$2 rc=0
+  rm -rf "$dir"
+  mkdir -p "$dir/proj" "$dir/cache"
+  cp -R "$MP_FIX/app" "$MP_FIX/libc" "$dir/proj/"
+  mod_fetch_again "$who" "$dir" "$(native_path "$MM_ROOT")/mirror"
+}
+# mod_fetch_again WHO DIR MIRROR: build again in DIR (a mirror that is not there is no mirror).
+mod_fetch_again() {
+  local who=$1 dir=$2 mirror=$3 rc=0
+  rm -f "$dir/out$EXE"
+  if [ "$who" = shipped ]; then
+    (cd "$dir/proj/app" && IYI_MOD_MIRROR="$mirror" IYI_CACHE_DIR="$(native_path "$dir")/cache" "$IYI" build -o "$(native_path "$dir")/out$EXE" main.iyi) > "$dir/build.log" 2>&1 || return 1
+  else
+    (cd "$dir/proj/app" && IYI_MOD_MIRROR="$mirror" IYI_CACHE_DIR="$(native_path "$dir")/cache" "$COMPILE" main.iyi -o "$(native_path "$dir")/out$EXE" --target "$PORT_TARGET" --prelude) > "$dir/build.log" 2>&1 || {
+      printf '%s\n' "the pure compiler's fetch is refused: $(port_message "$dir/build.log")" > "$WORK/why"
+      return 1
+    }
+  fi
+  "$dir/out$EXE" > "$dir/out.txt" 2> /dev/null
+}
+mod_fetch_port() {
+  mod_fetch_build port "$WORK/mm_p" || { [ -s "$WORK/why" ] || printf '%s\n' "the pure compiler's fetch did not build" > "$WORK/why"; return 1; }
+  if ! cmp -s "$WORK/mm_h/out.txt" "$WORK/mm_p/out.txt"; then
+    printf '%s\n' "the fetched program printed $(tr '\n' '|' < "$WORK/mm_p/out.txt"), the shipped compiler's $(tr '\n' '|' < "$WORK/mm_h/out.txt")" > "$WORK/why"
+    return 1
+  fi
+  if ! cmp -s "$WORK/mm_h/proj/app/iyi.sum" "$WORK/mm_p/proj/app/iyi.sum"; then
+    printf '%s\n' "the fetched tree sums differently: $(tr '\n' '|' < "$WORK/mm_p/proj/app/iyi.sum") (the shipped compiler: $(tr '\n' '|' < "$WORK/mm_h/proj/app/iyi.sum"))" > "$WORK/why"
+    return 1
+  fi
+  # The checkouts are kept: with no mirror the second build is the cache's.
+  mod_fetch_again port "$WORK/mm_p" "$(native_path "$WORK")/no-mirror" || { [ -s "$WORK/why" ] || printf '%s\n' "the second build did not read the cache" > "$WORK/why"; return 1; }
+  cmp -s "$WORK/mm_h/out.txt" "$WORK/mm_p/out.txt"
 }
 # A global path (`::Base`) reads the names the files without a module header import; a file with a header reaches one of them
 # only by importing it itself, and a macro's path meets no such wall.
@@ -753,11 +1032,175 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n7\nStd::Time::Time')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n2020\nStd::Time::Time')" ] \
    && alias_imports_port; then
   echo "  compile_alias_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_imports.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: an imported alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped scope_fallthrough "$REPO/bench/fixtures/compile_scope_fallthrough" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_scope_fallthrough.txt")" = "$(printf '6\nab...\n8\ntrue\n3\nown3\nquiet line 2\nLOUD LINE 2')" ] \
+   && scope_fallthrough_port; then
+  echo "  compile_scope_fallthrough: identical stdout ($(tr -d '\r' < "$WORK/out_cr_scope_fallthrough.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a receiverless call fell through to the imports differently: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped tuple_union_cast "$REPO/bench/fixtures/compile_tuple_union_cast" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt")" = "$(printf '"--a" nil\nnil "--b"\n"x" "y"\nnone\nNamedTuple(b: String, a: Int32)\nnil\n{1, 2}\n{nil, 3}\n"text"')" ] \
+   && tuple_union_cast_port; then
+  echo "  compile_tuple_union_cast: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_union_cast.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a tuple assigned into a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_metaclass_named "$REPO/bench/fixtures/compile_free_metaclass_named" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_metaclass_named.txt")" = "$(printf '/a Nil 200\n/b Int32 200\n/c String 404\n/d Nil 201\n/e Array(Int32) 201\nFloat64\n/f nil Bool 2\n/g 2 Nil v1\nNil/p\nInt32/q\nString/r\nNil/s7\nBool/t7')" ] \
+   && free_metaclass_named_port; then
+  echo "  compile_free_metaclass_named: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_metaclass_named.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a free metaclass named argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_macro "$REPO/bench/fixtures/compile_import_macro" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_macro.txt")" = "$(printf '<top>\n<page>\n<a><b>\nouter(inner)\n[<both>]')" ] \
+   && import_macro_port; then
+  echo "  compile_import_macro: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_macro.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an imported macro diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_struct_trait_union.txt")" = "$(printf 'error: cancelled\nerror: closed 3\nerror: closed 9\nerror: closed 1\ntext: five')" ] \
+   && struct_trait_union_port; then
+  echo "  compile_struct_trait_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_struct_trait_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a struct assigned into a union of its trait diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt")" = "$(printf '5\n0\n4096\n6\n12')" ] \
+   && lib_to_unsafe_port; then
+  echo "  compile_lib_to_unsafe: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a lib argument converted by to_unsafe diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped const_path_value "$REPO/bench/fixtures/compile_const_path_value" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_const_path_value.txt")" = "$(printf '_csrf_token\n_csrf_token\n[1, 2, 3]\n1.5\ntrue')" ] \
+   && const_path_value_port; then
+  echo "  compile_const_path_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_const_path_value.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a constant that is a path to a string constant diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped virtual_args "$REPO/bench/fixtures/compile_virtual_args" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_virtual_args.txt")" = "$(printf 'xBlank\nxBlank\nno\naOther\n\nBlank\nBlank')" ] \
+   && virtual_args_port; then
+  echo "  compile_virtual_args: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_args.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a class with subclasses written in a block's input or a generic's arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped late_branch "$REPO/bench/fixtures/compile_late_branch" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_late_branch.txt")" = "$(printf 'nil\nSession\nnil\n4')" ] \
+   && late_branch_port; then
+  echo "  compile_late_branch: identical stdout ($(tr -d '\r' < "$WORK/out_cr_late_branch.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_branch diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped leaf_branch "$REPO/bench/fixtures/compile_leaf_branch" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_branch.txt")" = "$(printf 'nil')" ] \
+   && leaf_branch_port; then
+  echo "  compile_leaf_branch: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_branch.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_leaf_branch diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_program_wide "$REPO/bench/fixtures/compile_macro_program_wide" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_program_wide.txt")" = "$(printf 'in\nt\nt\nin other\nt')" ] \
+   && macro_program_wide_port; then
+  echo "  compile_macro_program_wide: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_program_wide.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_program_wide diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped share_pointerof "$REPO/bench/fixtures/compile_share_pointerof" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_share_pointerof.txt")" = "$(printf '10\n22')" ] \
+   && share_pointerof_port; then
+  echo "  compile_share_pointerof: identical stdout ($(tr -d '\r' < "$WORK/out_cr_share_pointerof.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_share_pointerof diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped proc_indirect "$REPO/bench/fixtures/compile_proc_indirect" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_indirect.txt")" = "$(printf '171\n271\n261\n2007\n29\n369\n9\n315')" ] \
+   && proc_indirect_port; then
+  echo "  compile_proc_indirect: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_indirect.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_proc_indirect diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt")" = "ok" ] \
+   && leaf_paren_port; then
+  echo "  compile_leaf_paren: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_leaf_paren diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped leaf_yield "$REPO/bench/fixtures/compile_leaf_yield" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_yield.txt")" = "ok" ] \
+   && leaf_yield_port; then
+  echo "  compile_leaf_yield: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_yield.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_leaf_yield diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped proc_to_c "$REPO/bench/fixtures/compile_proc_to_c" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_to_c.txt")" = "$(printf '[1, 3, 5, 9]\n[9, 5, 3, 1]')" ] \
+   && proc_to_c_port; then
+  echo "  compile_proc_to_c: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_to_c.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_proc_to_c diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
+  if probe_loop_memory_port; then
+    echo "  compile_probe_loop: refused as hosted refuses it, in $(tail -n 1 "$WORK/probe_loop.peak") KB"
+  else
+    echo "  FAIL: compile_probe_loop: $(cat "$WORK/why" 2>/dev/null)"
+    status=1
+  fi
+  rm -f "$WORK/why"
+else
+  host_limited "selfhost_compile: the probe loop's peak memory is read where GNU time is (linux-x86_64)"
+fi
+if prelude_shipped generic_meta_proc "$REPO/bench/fixtures/compile_generic_meta_proc" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_meta_proc.txt")" = "$(printf 'big')" ] \
+   && generic_meta_proc_port; then
+  echo "  compile_generic_meta_proc: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_meta_proc.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_meta_proc diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -767,6 +1210,98 @@ if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" ma
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a call on an abstract leaf diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_scope "$REPO/bench/fixtures/compile_inherited_new_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_scope.txt")" = "$(printf 'InsCoreGlob::LinkLost\nInsErrors::StreamError\nNil\nInsErrors::StreamError\nArray(Int32)\nNil')" ] \
+   && inherited_new_scope_port; then
+  echo "  compile_inherited_new_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_program "$REPO/bench/fixtures/compile_inherited_new_scope" open.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_program.txt")" = "$(printf 'InsCoreOpen::WireLost\nInsErrors::DBError\nInsErrors::DBError\nNil\nInsCoreGlob::LinkLost\nNil')" ] \
+   && inherited_new_program_port; then
+  echo "  compile_inherited_new_program: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_program.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize read a name of the program's imports otherwise: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2')" ] \
+   && free_nil_default_port; then
+  echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_overload_trait_parent "$REPO/bench/fixtures/compile_alias_overload_trait_parent" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_overload_trait_parent.txt")" = "$(printf 'bytes\narray\nstring\narray\ndeque\npair\npair\narray')" ] \
+   && alias_overload_trait_parent_port; then
+  echo "  compile_alias_overload_trait_parent: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_overload_trait_parent.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: overloads compared through an alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_union_virtual "$REPO/bench/fixtures/compile_free_union_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt")" = "$(printf 'rows\ntrue\nrows\nempty\nderived\nderived\nNil\ntrue\ntrue')" ] \
+   && free_union_virtual_port; then
+  echo "  compile_free_union_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a union in the return type of a def with free variables diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_alias.txt")" = "$(printf 'true\nfalse\n7\n4\n6\nInt32')" ] \
+   && lib_alias_port; then
+  echo "  compile_lib_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_alias.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a lib's alias or typedef diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt")" = "$(printf 'rows\n4\nempty\nderived\nrows\ndone')" ] \
+   && block_input_virtual_port; then
+  echo "  compile_block_input_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a block parameter's class diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_class.txt")" = "$(printf 'builds\nplain\nplain\nplain\n0\n0\n1\n2\n3\nnone\nInt32\nString, Int32\nInt32, String\nArray(Int32)\ntuple of 2\nother\nother')" ] \
+   && macro_type_class_port; then
+  echo "  compile_macro_type_class: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_type_class.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: T.class or T.type_vars in a macro diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if mod_pair_shipped mod_packages main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_mod_packages.txt")" = "$(printf "hello from liba v1.1.0, util says liba's util\ngreen\nhello from liba v1.1.0, util says liba's util / green\next of libc, libc's util\nliba's util\nthe program's util")" ] \
+   && mod_packages_port; then
+  echo "  compile_mod_packages: identical stdout and iyi.sum ($(tr -d '\r' < "$WORK/out_cr_mod_packages.txt" | head -n 1)); the manifest's refusals are the shipped compiler's"
+else
+  echo "  FAIL: an iyi.mod's requirements diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_mod_packages.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if mod_mirror_setup && mod_fetch_build shipped "$WORK/mm_h" \
+   && [ "$(tr -d '\r' < "$WORK/mm_h/out.txt" | head -n 1)" = "hello from liba v1.1.0, util says liba's util" ] \
+   && mod_fetch_port; then
+  echo "  compile_mod_fetch: the requirements are cloned from the mirror at their tags, sum to the same iyi.sum, and the second build needs no mirror"
+else
+  echo "  FAIL: a fetch of requirements diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/mm_h/build.log" "$WORK/mm_p/build.log" 2>/dev/null | head -20
   status=1
 fi
 rm -f "$WORK/why"
@@ -985,6 +1520,10 @@ refusal_parity "a return type that is a union holding Object" bench/fixtures/com
 # 8g. Sentences that name the cause as hosted does: `next` in a proc literal, an initializer's joined types, a require that finds
 # no file, an ambiguous implicit cast of a value that is no literal.
 refusal_parity "next in a proc literal" bench/fixtures/compile_next_proc_refused.iyi --prelude=empty
+# A call with an argument that never returns is untyped for hosted, a string interpolation holding such a part is a String (T20Batch).
+refusal_parity "a block ending with a call that has an argument that never returns" bench/fixtures/compile_noreturn_block_refused.iyi
+refusal_parity "a call holding an interpolation with a part that never returns is typed" bench/fixtures/compile_noreturn_interp_refused.iyi
+refusal_parity "a method of NoReturn.class" bench/fixtures/compile_noreturn_class_refused.iyi
 refusal_parity "an initializer of another type, joined to the declared nilable" bench/fixtures/compile_ivar_union_refused.iyi --prelude=empty
 refusal_parity "a require that finds no file" bench/fixtures/compile_require_missing_refused.iyi --prelude=empty
 refusal_parity "an implicit cast of a value that is no literal matches several overloads" bench/fixtures/compile_ambiguous_value_refused.iyi --prelude=empty
@@ -1441,6 +1980,15 @@ check_refusal() {
     compile_next_proc_refused.iyi)
       expected="invalid next"
       ;;
+    compile_noreturn_block_refused.iyi)
+      expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
+      ;;
+    compile_noreturn_interp_refused.iyi)
+      expected="expected argument #1 to 'Int32#+' to be Float64, Int32, Int64, UInt64 or UInt8, not Bool"
+      ;;
+    compile_noreturn_class_refused.iyi)
+      expected="undefined method 'zork' for NoReturn.class"
+      ;;
     compile_ivar_union_refused.iyi)
       expected="instance variable '@a' of K must be (Int32 | Nil), not (Int32 | String | Nil)"
       ;;
@@ -1556,6 +2104,7 @@ rebuild_clean_compile() {
 }
 
 mutate_compiler_source() {
+  if [ -n "${MUTATION_ONLY:-}" ] && ! [[ "$1" =~ $MUTATION_ONLY ]]; then echo "    only leaves: $1"; return 0; fi
   rm -f "$WORK/why"
   prove_mutation "$@" || status=1
   if [ -s "$WORK/why" ]; then
@@ -2262,7 +2811,7 @@ mutate_compiler_source "a seed above the UInt64 range wraps" \
 # constant CZ is then declared twice.
 mutate_compiler_source "the declarations pass looks an import up again" \
   "$LOADER_SRC" \
-  '          @import_files[mod_path] = clean_res unless @import_files.has_key?(mod_path)' \
+  '          @resolutions[key] = ImportResolution.new(clean_res, chosen.canonical, chosen.expanded, using_segments(chosen.expanded, context)) unless @resolutions.has_key?(key)' \
   '          nil' \
   -- check_init_rank
 # A search root written `./lib` names its files as written (compile_init_dot_root): cleaned to `lib`, the file lib/pkg/z that
@@ -2349,12 +2898,29 @@ mutate_compiler_source "an initializer's refusal names the declared type joined 
   '          seen = target_type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(decl_type, val_type).full_name' \
   '          seen = "(#{decl_type.full_name} | #{val_type.full_name})"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_union_refused.iyi"
+mutate_compiler_source "a block ending with a call that has an argument that never returns binds its free output" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)' \
+  '    if false && block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_block_refused.iyi"
+mutate_compiler_source "an interpolation with a part that never returns is NoReturn, and so is the call that holds it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif type_of?(node).is_a?(NoReturnType)
+      set_type(node, @program.string_type)' \
+  '    elsif false
+      set_type(node, @program.string_type)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_interp_refused.iyi"
+mutate_compiler_source "a method called on NoReturn written as a type is a call on a value that never returns" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)' \
+  '    if false && (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_class_refused.iyi"
 mutate_compiler_source "a require that finds no file says module" \
   "$LOADER_SRC" \
-  '        if entry.is_import
-          STDERR.puts' \
-  '        if true
-          STDERR.puts' \
+  '        shown = target ? target.expanded : mod_path
+        if entry.is_import' \
+  '        shown = target ? target.expanded : mod_path
+        if true' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
 mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -2469,23 +3035,27 @@ check_probe_errors_rebuilt() {
 }
 mutate_compiler_source "only the first def that does not type is told" \
   "$REPO/src/compiler/compiler.iyi" \
-  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < PROBE_RUNS' \
-  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < 1' \
+  '    while !@refusal.nil? && !@config.keep_going && !@probe_failed.empty? && probe_runs < PROBE_RUNS' \
+  '    while !@refusal.nil? && !@config.keep_going && false && !@probe_failed.empty? && probe_runs < PROBE_RUNS' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
 mutate_compiler_source "the errors of several defs are not set after the first as Error lines" \
   "$REPO/src/compiler/compiler.iyi" \
   $'    rest = errors[1, errors.size - 1].map { |message| "\\nError: #{message}" }.join' \
   $'    rest = errors[1, errors.size - 1].map { |message| "\\n#{message}" }.join' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+# The probes one run at a time, each run leaving out the ones the runs before it found (original_probe).
+check_probe_errors_sequential() {
+  IYI_NO_PROBE_COLLECT=1 check_probe_errors_rebuilt "$@"
+}
 mutate_compiler_source "a probe's number among all the probes forgets the ones left out" \
   "$REPO/src/compiler/compiler.iyi" \
   '    skipped.sorted.each { |number| found += 1 if number <= found }' \
   '    skipped.sorted.each { |number| found += 0 if number <= found }' \
-  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+  -- check_probe_errors_sequential "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
 mutate_compiler_source "a def that did not type is told again by the def that calls it" \
   "$REPO/src/compiler/compiler.iyi" \
-  '      @probe_errors << @probe_said unless Compiler.said_before?(@probe_errors, @probe_said)' \
-  '      @probe_errors << @probe_said' \
+  '        unless Compiler.said_before?(@probe_errors, @probe_error_at, said, @probe_at[at])' \
+  '        unless false' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_once_refused.iyi"
 check_def_parens() {
   if ! rebuild_mutated_compile; then
@@ -2715,8 +3285,8 @@ mutate_compiler_source "a file with another header is told it has none" \
   -- check_port_fn header_names_port
 mutate_compiler_source "the module an import spells is looked up without camelcase" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }' \
-  '    segments = written.split("/")' \
+  '    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }' \
+  '    segments = (namespace || written.split("/"))' \
   -- check_port_fn header_names_port
 # A private top-level name is its file's own: another file's is no name, and the file's own is found.
 mutate_compiler_source "a private top-level name of another file is found" \
@@ -2768,9 +3338,214 @@ mutate_compiler_source "a captured block's output binds without the type system"
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
 mutate_compiler_source "a captured block's input keeps the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
-  '                inputs.each { |input| input_types << lookup_def_return(input, rec_type, target_def) }' \
+  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
+  '                inputs.each { |input| input_types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, target_def)) }' \
   -- check_port_fn alias_imports_port
+# An alias is read with the imports of the file that wrote it.
+mutate_compiler_source "an alias is read with the imports of the file that asks for it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if imports = @program.written_imports(@value)' \
+  '      if imports = nil.as(Hash(String, Type)?)' \
+  -- check_port_fn alias_imports_port
+# A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
+mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  '      if false && call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  -- check_port_fn scope_fallthrough_port
+mutate_compiler_source "an imported function called in a method of a virtual receiver is found once for each subtype" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '|| (match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }' \
+  '|| false }' \
+  -- check_port_fn scope_fallthrough_port
+# A tuple that is not a member of a union but implements one is converted to it.
+mutate_compiler_source "a tuple assigned into a union is not converted to its compatible member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '    compatible = target.union_types.find { |ut| value_type.implements?(ut) }' \
+  '    compatible = target.union_types.find { |ut| false && value_type.implements?(ut) }' \
+  -- check_port_fn tuple_union_cast_port
+mutate_compiler_source "a tuple member of a union assigned into a union is not converted" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  casts = value_type.union_types.select { |vt| needs_value_cast_inside_union?(vt, target) }' \
+  '  casts = [] of Type' \
+  -- check_port_fn tuple_union_cast_port
+# A macro another module exports and the file imported is found by its calls.
+mutate_compiler_source "an imported macro is not found by a call" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @program.lookup_imported_macro?(call)' \
+  '    nil' \
+  -- check_port_fn import_macro_port
+# A struct under a trait member of a union is copied as it is, from a union and as one value.
+mutate_compiler_source "a union's struct member under a trait member is not a member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+  '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+  -- check_port_fn struct_trait_union_port
+mutate_compiler_source "a struct value under a trait member is not a member" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+  '  if !member && TypeQueries.reference_like?(value_type)' \
+  -- check_port_fn struct_trait_union_port
+# A lib argument a `to_unsafe` converts is that call's value.
+mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        target.arg_nodes[position] = converted' \
+  '        target.arg_nodes[position] = original' \
+  -- check_port_fn lib_to_unsafe_port
+# A constant that is a path to a constant of a type other than an integer or enum is no compile-time value (hosted types.cr compile_time_value).
+mutate_compiler_source "a constant that is a path to a string constant is refused as a possible compile-time value" \
+  "$REPO/src/compiler/lower/const.iyi" \
+  '!path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)' \
+  '!path_chain_ends_in_type?(low, value.as(Path))' \
+  -- check_port_fn const_path_value_port
+# A branch typed with no concrete receiver for its call, whose receiver has one at the end, is typed again with the generic instances made first.
+mutate_compiler_source "a branch typed with no concrete receiver is not typed again when a subclass made after has an instance" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '  def check_leaf_branches : Nil' \
+  $'  def check_leaf_branches : Nil\n    return nil' \
+  -- check_port_fn late_branch_port
+mutate_compiler_source "a macro one file imported is not found by a call written in another file" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @file_import_macros.each_value do |each_table|' \
+  '    Hash(String, Hash(String, Array(ModuleType))).new.each_value do |each_table|' \
+  -- check_port_fn macro_program_wide_port
+mutate_compiler_source "pointerof is an unsupported path of a Share block" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(PointerOf)' \
+  '    elsif node.is_a?(PointerOf) && false' \
+  -- check_port_fn share_pointerof_port
+mutate_compiler_source "a proc passed to a C function is the proc, not its function pointer" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '            values << proc_function_for_c(low, v.as(Value))' \
+  '            values << v.as(Value)' \
+  -- check_port_fn proc_to_c_port
+mutate_compiler_source "a proc literal takes a value above 128 bytes by value" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '    params << def_param_type(low, at)' \
+  '    params << low.typer.llvm_type(at)' \
+  -- check_port_fn proc_indirect_port
+mutate_compiler_source "a proc call takes a result above 128 bytes by value" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  if low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result' \
+  '  if false && low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result' \
+  -- check_port_fn proc_indirect_port
+mutate_compiler_source "a parenthesised expression that ends in a leaf call is not untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      elsif leaf_call?(node.expressions[node.expressions.size - 1])' \
+  '      elsif false && leaf_call?(node.expressions[node.expressions.size - 1])' \
+  -- check_port_fn leaf_paren_port
+mutate_compiler_source "a yield whose block ends in a leaf call is not untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)' \
+  '        if false && type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)' \
+  -- check_port_fn leaf_yield_port
+if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
+  mutate_compiler_source "a probe that calls a def that did not type does not say what it said" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '              collect.note(said.reason, ProbeCollect.site_of(said))' \
+    '              nil' \
+    -- check_port_fn probe_loop_memory_port
+  mutate_compiler_source "the probes are typed one run at a time" \
+    "$REPO/src/compiler/compiler.iyi" \
+    '    typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering? || ENV["IYI_NO_PROBE_COLLECT"]? == "1"' \
+    '    typed.visitor.probe_collect = nil' \
+    -- check_port_fn probe_loop_memory_port
+fi
+# What a compile run keeps of its typed program by name is dropped when the next run starts, refused or not.
+if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
+  mutate_compiler_source "a run keeps the typed program of the one before it" \
+    "$REPO/src/compiler/compiler.iyi" \
+    '    MacroTypeKeys.reset
+    CallCover.reset
+    OwnerTables.reset
+    # The macros of this compile read' \
+    '    # The macros of this compile read' \
+    -- check_port_fn probe_loop_memory_port
+fi
+mutate_compiler_source "a proc literal in a class method of a generic class has no class owner" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?' \
+  '  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?' \
+  -- check_port_fn generic_meta_proc_port
+# A block's input and a generic's argument written under free variables are the virtual type of a class with subclasses.
+mutate_compiler_source "a captured block's input is the class written, not its virtual type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
+  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  -- check_port_fn virtual_args_port
+mutate_compiler_source "a generic's argument under a free variable is the class written, not its virtual type" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '          args << TypeQueries.virtual_type(arg.as(Type))' \
+  '          args << arg.as(Type)' \
+  -- check_port_fn virtual_args_port
+# A default's restriction binds the free variables it names for the body (`response : M.class = Nil`).
+mutate_compiler_source "a default's restriction binds no free variable for the body" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      bound.each { |name, type| recorded[name] = type unless recorded.has_key?(name) }' \
+  '      bound.each { |name, type| recorded[name] = type if false }' \
+  -- check_port_fn free_metaclass_named_port
+# A free variable under `.class` binds from a named argument.
+mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
+  '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
+  -- check_port_fn free_metaclass_named_port
+# The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
+# own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
+# replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it
+# imported.
+mutate_compiler_source "a package's import reads the program's own files" \
+  "$LOADER_SRC" \
+  '    relative = inside_package ? nil : @project_root' \
+  '    relative = @project_root' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a package's short name is the program's" \
+  "$LOADER_SRC" \
+  '      table = names.as(Array(Tuple(String, String)))' \
+  '      table = @mod_table' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "minimal version selection takes the lowest minimum" \
+  "$REPO/src/compiler/mod/resolver.iyi" \
+  '      elsif (requirement.version <=> chosen_versions[at]) > 0' \
+  '      elsif (requirement.version <=> chosen_versions[at]) < 0' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a package's modules live outside its package's name" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    return segments if package.nil? || (segments.size > 0 && segments[0] == package)' \
+  '    return segments' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "the tree hash lists its files without line ends" \
+  "$REPO/src/compiler/mod/sum.iyi" \
+  '      list.update("#{file.hexfinal} #{kind} #{relative}\n")' \
+  '      list.update("#{file.hexfinal} #{kind} #{relative}")' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a replaced module is fetched like any other" \
+  "$REPO/src/compiler/mod/installer.iyi" \
+  '      where = replaced[selection.path]?' \
+  '      where = nil.as(String?)' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "an import is resolved in no package" \
+  "$LOADER_SRC" \
+  '          key = ImportResolution.key(context ? context[0] : "", mod_path)' \
+  '          key = ImportResolution.key("", mod_path)' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a file reaches every module the program holds" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return unless registered' \
+  '    return' \
+  -- check_port_fn mod_packages_port
+mutate_compiler_source "a fetched checkout keeps its .git" \
+  "$REPO/src/compiler/mod/fetcher.iyi" \
+  '    FileUtils.rm_rf(File.join(staging, ".git"))' \
+  '    File.join(staging, ".git")' \
+  -- check_port_fn mod_fetch_port
+mutate_compiler_source "a fetch ignores the mirror" \
+  "$REPO/src/compiler/mod/fetcher.iyi" \
+  '    if mirror = Program.env("IYI_MOD_MIRROR")' \
+  '    if mirror = nil.as(String?)' \
+  -- check_port_fn mod_fetch_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -2787,6 +3562,83 @@ mutate_compiler_source "a generic class nothing instantiates is no leaf" \
   '      return instances.all? { |instance| abstract_leaf?(instance) }' \
   '      return false' \
   -- check_port_fn abstract_leaf_port
+# A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
+# without a header import.
+mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.is_a?(Def) && @program.typing_new?(node.as(Def))' \
+  '    if false && node.is_a?(Def) && @program.typing_new?(node.as(Def))' \
+  -- check_port_fn inherited_new_scope_port
+mutate_compiler_source "a path reads no name the program's files imported that its own file declares" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?' \
+  '      curr = nil if curr.nil?' \
+  -- check_port_fn inherited_new_program_port
+# A free variable only union restrictions write, which the argument met by another alternative, is not looked up.
+mutate_compiler_source "a union restriction's free variable the argument did not bind is looked up" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
+  '          deferred = true if false' \
+  -- check_port_fn free_nil_default_port
+mutate_compiler_source "a named argument's free variable restriction is looked up bound" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  -- check_port_fn free_nil_default_port
+# The classes of a union a def with free variables answers are virtual types.
+mutate_compiler_source "a union looked up with free variables holds plain classes" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
+      return member if member.is_a?(LookupError)
+      members << TypeQueries.virtual_type(member.as(Type))' \
+  '      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
+      return member if member.is_a?(LookupError)
+      members << member.as(Type)' \
+  -- check_port_fn free_union_virtual_port
+# What a macro reads of the type a free variable names: its metaclass and its type arguments.
+mutate_compiler_source "a free variable's type node reads no relatives" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))' \
+  '    nil' \
+  -- check_port_fn macro_type_class_port
+mutate_compiler_source "a free variable's type node has no type arguments" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '    if members = type_var_nodes(owner)' \
+  '    if members = (type_var_nodes(owner) if false)' \
+  -- check_port_fn macro_type_class_port
+# A block's input types are virtual types.
+mutate_compiler_source "a yielded block's input type is the plain class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      input_type = TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def)))' \
+  '      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))' \
+  -- check_port_fn block_input_virtual_port
+mutate_compiler_source "a captured block's input type is the plain class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
+  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  -- check_port_fn block_input_virtual_port
+# A lib's alias is the type it names in a fun's argument and return types; a typedef'd pointer is called as the pointer is.
+mutate_compiler_source "a lib fun's argument type keeps the alias written" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        f.arg_types[i] = remove_alias_if_simple(f.arg_types[i])' \
+  '        f.arg_types[i] = f.arg_types[i]' \
+  -- check_port_fn lib_alias_port
+mutate_compiler_source "a lib fun's return type keeps the alias written" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        f.resolved_return = remove_alias_if_simple(declared)' \
+  '        f.resolved_return = declared' \
+  -- check_port_fn lib_alias_port
+mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)' \
+  '        rec_type = rec_type' \
+  -- check_port_fn lib_alias_port
+# The traits an impl gave a type are its parents at the impl's arguments.
+mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if parent.is_a?(GenericTraitType)' \
+  '      if false && parent.is_a?(GenericTraitType)' \
+  -- check_port_fn alias_overload_trait_parent_port
 mutate_compiler_source "a global path is not looked up in the program's ancestors" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if found = lookup_path_item_in_parents(self, name)' \
@@ -3057,8 +3909,8 @@ mutate_compiler_source "an instance variable read in a class method is typed as 
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \
-  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
-  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil)' \
+  'resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil, entry.is_import ? target.as(ImportTarget).expanded : nil)' \
+  '# resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil, entry.is_import ? target.as(ImportTarget).expanded : nil)' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 
 # Each unit's top-level code is what the program runs: dropping it leaves compile_top_level's exit status at 0.

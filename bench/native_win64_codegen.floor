@@ -64,3 +64,4 @@ x86_asm_reloc run-equal
 x86_asm_tied run-equal
 x86_asm_yield run-equal
 x86_narrow_asm run-equal
+x86_overflow_order run-equal

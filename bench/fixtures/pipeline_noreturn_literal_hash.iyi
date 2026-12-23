@@ -1,0 +1,12 @@
+# The hash literal form of pipeline_noreturn_literal_array: `h[key] = value` with a value that is a call with an argument that
+# never returns.
+def foo(x)
+  true
+end
+
+def top : Nil
+  h = {1 => puts("ahead"), 2 => foo(raise "x")}
+  puts h.size
+end
+
+top

@@ -32,6 +32,7 @@ module compiler/native/link/pe_exe
 
 import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind}
 import compiler/native/obj/coff::{CoffConst}
+import compiler/native/obj/pdb::{PdbFunction, write_pdb}
 import compiler/native/link/pe_imports::{pe_floor_dlls, pe_floor_names}
 import std/slice::{Slice, Bytes}
 
@@ -48,7 +49,8 @@ class PeConst
   G_IDATA  =  8_i64
   G_TLS    =  9_i64
   G_RELOC  = 10_i64
-  G_COUNT  = 11_i64
+  G_DEBUG  = 11_i64
+  G_COUNT  = 12_i64
   # The image's sections, in address order.
   O_TEXT  = 0_i64
   O_RDATA = 1_i64
@@ -85,6 +87,7 @@ class PeConst
   DIRECTORIES        =          16_i64
   DIR_IMPORT         =           1_i64
   DIR_EXCEPTION      =           3_i64
+  DIR_DEBUG          =           6_i64
   DIR_BASERELOC      =           5_i64
   DIR_TLS            =           9_i64
   DIR_IAT            =          12_i64
@@ -92,6 +95,7 @@ class PeConst
   IMPORT_ENTRY       =          20_i64
   TLS_DIRECTORY      =          40_i64
   PDATA_ENTRY        =          12_i64
+  DEBUG_DIRECTORY    =          28_i64
   BASEREL_DIR64      =      0xa000_i64
   COMDAT_NODUPLICATE =           1_i64
   COMDAT_ANY         =           2_i64
@@ -156,7 +160,7 @@ end
 # The image section a group is written in.
 def pe_out_of(group : Int64) : Int64
   return PeConst::O_TEXT if group == PeConst::G_TEXT || group == PeConst::G_THUNK
-  return PeConst::O_RDATA if group == PeConst::G_RDATA || group == PeConst::G_XDATA || group == PeConst::G_TLSDIR
+  return PeConst::O_RDATA if group == PeConst::G_RDATA || group == PeConst::G_XDATA || group == PeConst::G_TLSDIR || group == PeConst::G_DEBUG
   return PeConst::O_DATA if group == PeConst::G_DATA || group == PeConst::G_BSS
   return PeConst::O_PDATA if group == PeConst::G_PDATA
   return PeConst::O_IDATA if group == PeConst::G_IDATA
@@ -251,8 +255,13 @@ class PeExe
   property headers_size : Int64
   property sites : Array(Int64)
   property reloc_blob : Array(UInt8)
+  # The program database's file name, which the image's debug directory records, and the database itself once the
+  # image is written; the name is empty for an image with none.
+  property pdb_name : String
+  property pdb : Bytes?
 
-  def initialize(@objects : Array(ObjectFile), @entry : String)
+  def initialize(@objects : Array(ObjectFile), @entry : String, @pdb_name : String = "")
+    @pdb = nil
     @failure = nil
     @sec_base = [] of Int64
     @sym_base = [] of Int64
@@ -567,6 +576,10 @@ class PeExe
     if @gsize[PeConst::G_TLS.to_i32] > 0_i64
       @gsize[PeConst::G_TLSDIR.to_i32] = PeConst::TLS_DIRECTORY
       @galign[PeConst::G_TLSDIR.to_i32] = 8_i64
+    end
+    if debug_wanted?
+      @gsize[PeConst::G_DEBUG.to_i32] = pe_align(PeConst::DEBUG_DIRECTORY + 24_i64 + @pdb_name.bytesize.to_i64 + 1_i64, 4_i64)
+      @galign[PeConst::G_DEBUG.to_i32] = 4_i64
     end
     if @gsize[PeConst::G_PDATA.to_i32] % PeConst::PDATA_ENTRY != 0_i64
       fail("the function table holds #{@gsize[PeConst::G_PDATA.to_i32]} bytes, which is not a whole number of 12-byte entries")
@@ -958,6 +971,7 @@ class PeExe
     write_imports(image)
     write_tls_directory(image)
     apply_relocations(image)
+    write_debug_directory(image)
     sort_function_table(image)
     at = @out_file[reloc]
     i = 0
@@ -1160,6 +1174,83 @@ class PeExe
     pe_put(image, at + 4_i64, size, 4)
   end
 
+  # Whether the image carries a debug directory: it has a database to name, and some function has lines or a name.
+  def debug_wanted? : Bool
+    return false if @pdb_name.empty?
+    @objects.any? { |obj| !obj.debug_funcs.empty? }
+  end
+
+  # The debug directory's one entry, a CodeView record (`RSDS`, the build's GUID, the age and the database's name)
+  # after it, and the database itself. The GUID is the hash of the code as linked, so the same program has the same
+  # one and a different build has another: the reader holds the database to its image by it.
+  def write_debug_directory(image : Bytes) : Nil
+    return unless debug_wanted?
+    text_at = @out_file[PeConst::O_TEXT.to_i32]
+    text_size = @out_fsize[PeConst::O_TEXT.to_i32]
+    guid = [] of UInt8
+    lane = 0
+    while lane < 2
+      h = lane == 0 ? 0xcbf29ce484222325_u64 : 0x84222325cbf29ce4_u64
+      i = 0_i64
+      while i < text_size
+        h = (h ^ image[(text_at + i).to_i32].to_u64) &* 0x100000001b3_u64
+        i = i + 1_i64
+      end
+      b = 0
+      while b < 8
+        guid << (h.unsafe_shr(b * 8) & 255_u64).to_u8
+        b = b + 1
+      end
+      lane = lane + 1
+    end
+    rva = @gaddr[PeConst::G_DEBUG.to_i32]
+    at = group_file(PeConst::G_DEBUG)
+    record = at + PeConst::DEBUG_DIRECTORY
+    pe_put(image, at + 12_i64, 2_i64, 4) # IMAGE_DEBUG_TYPE_CODEVIEW
+    pe_put(image, at + 16_i64, 24_i64 + @pdb_name.bytesize.to_i64 + 1_i64, 4)
+    pe_put(image, at + 20_i64, rva + PeConst::DEBUG_DIRECTORY, 4)
+    pe_put(image, at + 24_i64, record, 4)
+    pe_put(image, record, 0x53445352_i64, 4) # RSDS
+    k = 0
+    while k < 16
+      image[(record + 4_i64 + k.to_i64).to_i32] = guid[k]
+      k = k + 1
+    end
+    pe_put(image, record + 20_i64, 1_i64, 4)
+    pe_put_text(image, record + 24_i64, @pdb_name)
+    @pdb = build_pdb(guid)
+  end
+
+  # The program database: each function of every object with its place in the image's code section, and its calls' lines.
+  def build_pdb(guid : Array(UInt8)) : Bytes
+    files = [] of String
+    known = Hash(String, Int32).new
+    functions = [] of PdbFunction
+    text_rva = @out_addr[PeConst::O_TEXT.to_i32]
+    section = @out_number[PeConst::O_TEXT.to_i32].to_i32
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      obj.debug_funcs.each do |func|
+        rva = value_of(@sym_base[o] + func.symbol.to_i64)
+        rows = [] of {Int64, Int32, Int32}
+        func.rows.each do |row|
+          name = obj.debug_files[row.file]
+          index = known[name]?
+          if index.nil?
+            files << name
+            index = files.size - 1
+            known[name] = index.as(Int32)
+          end
+          rows << {row.offset.to_i64, index.as(Int32), row.line}
+        end
+        functions << PdbFunction.new(func.display_name, section, rva - text_rva, obj.symbols[func.symbol].size, rows)
+      end
+      o = o + 1
+    end
+    write_pdb(guid, functions, files, section, @out_vsize[PeConst::O_TEXT.to_i32])
+  end
+
   def write_headers(image : Bytes) : Nil
     winner = -1_i64
     f = 0
@@ -1237,6 +1328,9 @@ class PeExe
     if @gsize[PeConst::G_TLSDIR.to_i32] > 0_i64
       put_directory(image, PeConst::DIR_TLS, @gaddr[PeConst::G_TLSDIR.to_i32], PeConst::TLS_DIRECTORY)
     end
+    if @gsize[PeConst::G_DEBUG.to_i32] > 0_i64
+      put_directory(image, PeConst::DIR_DEBUG, @gaddr[PeConst::G_DEBUG.to_i32], PeConst::DEBUG_DIRECTORY)
+    end
     k = 0
     while k < @emitted.size
       osec = @emitted[k]
@@ -1257,20 +1351,21 @@ pub class PeImage
   getter bytes : Bytes
   getter imports : Int64
   getter dlls : Int64
+  getter pdb : Bytes?
 
-  def initialize(@bytes : Bytes, @imports : Int64, @dlls : Int64)
+  def initialize(@bytes : Bytes, @imports : Int64, @dlls : Int64, @pdb : Bytes? = nil)
   end
 end
 
 # Links COFF objects of x86_64 into a PE32+ console executable that starts at `entry`. Returns the image with the
 # linker's own count of its imports, or the reason the link stopped.
-pub def link_pe_image(objects : Array(ObjectFile), entry : String) : PeImage | String
-  exe = PeExe.new(objects, entry)
+pub def link_pe_image(objects : Array(ObjectFile), entry : String, pdb_name : String = "") : PeImage | String
+  exe = PeExe.new(objects, entry, pdb_name)
   result = exe.run
   if result.is_a?(String)
     return result.as(String)
   end
-  PeImage.new(result.as(Bytes), exe.import_keys.size.to_i64, exe.dll_first.size.to_i64)
+  PeImage.new(result.as(Bytes), exe.import_keys.size.to_i64, exe.dll_first.size.to_i64, exe.pdb)
 end
 
 # Links COFF objects of x86_64 into a PE32+ console executable that starts at `entry`. Returns the file bytes, or

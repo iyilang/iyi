@@ -49,6 +49,7 @@
 #   IYI_FP_SRC=<path>    the fixed source path, a symlink to this checkout (default <work>/src; not on Windows)
 #   IYI_FP_WORK=<dir>    where the stages and samples are written, emptied first and kept (default: a fresh temporary
 #                        directory, removed at exit)
+#   IYI_FP_SEED_OUT=<dir> keep stage two and seed.json in a fresh directory after the fixed point and its proof pass
 #   IYI_FP_SAMPLES=0     skip the samples comparison
 #   IYI_FP_PROOF=0       skip the mutation proof
 #
@@ -92,6 +93,19 @@ case "$HOST_ID" in
     host_limited "selfhost_fixed_point: stages two and three are darwin arm64, Linux x86_64 or Windows x86_64 executables; they build and run on those hosts only"
     exit 0 ;;
 esac
+# Resolve the destination before changing to the fixed source path. A skipped build must never reuse an old seed.
+seed_out="${IYI_FP_SEED_OUT:-}"
+if [ -n "$seed_out" ]; then
+  case "$seed_out" in /*|[A-Za-z]:*) ;; *) seed_out="$PWD/$seed_out" ;; esac
+  if [ -e "$seed_out" ] || [ -L "$seed_out" ]; then
+    echo "SEED NOT KEPT: $seed_out already exists" >&2
+    exit 2
+  fi
+  if [ -n "$SELF_SIZE" ] && [ "${IYI_FP_PROOF:-1}" = 0 ]; then
+    echo "SEED NOT KEPT: the mutation proof is disabled" >&2
+    exit 2
+  fi
+fi
 ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"
 HOST_GB="$(echo "$HOST_BYTES" | awk '{printf "%.0f", int($1 / 1073741824)}')"
 case "$HOST_GB:$ROOT_MIN_GB" in
@@ -110,8 +124,8 @@ setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
 [ "$HOST_OS" = windows ] || [ -n "${TIME[0]}" ] || setup_fail "Python is required to measure the stages' peak RSS and wall time"
 
 # The proof's patch: the source line it replaces and the line it writes (SELF_SIZE: the running compiler's size).
-PROOF_OLD='  File.write(temp, String.new(image.executable))'
-PROOF_NEW="  File.write(temp, String.new(image.executable) + $SELF_SIZE.to_s)"
+PROOF_OLD='  executable = String.new(image.executable)'
+PROOF_NEW="  executable = String.new(image.executable) + $SELF_SIZE.to_s"
 
 # A backup left by a run that was killed before it could restore the source. It is untracked, so it survives a
 # checkout or reset: restore it only while the source still carries the proof's patch, else it is stale.
@@ -344,6 +358,60 @@ if [ "${IYI_FP_SAMPLES:-1}" != 0 ]; then
     fi
   done
   echo "samples: stage one builds $built; stage two's executable is byte-identical for $same${differ:+; differ:$differ}"
+fi
+
+# A failed mutation proof changes the verdict even if the first comparison passed.
+# Only the shard that ran the stages can announce a seed to the upload step.
+if [ "$verdict" = 0 ] && [ -n "$seed_out" ]; then
+  [ -n "$PY" ] || setup_fail "Python is required to keep a seed"
+  "$PY" - "$(native "$WORK/s2/$NAME")" "$(native "$WORK/s3/$NAME")" "$(native "$seed_out")" \
+    "$HOST_ID" "$(native "$WORK/s1/$NAME")" "$ROOT" ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} <<'PY' || exit 2
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+stage2, stage3, output, host, tool, root, *target = sys.argv[1:]
+out = Path(output)
+
+def hashes(path, *algorithms):
+    digests = [hashlib.new(name) for name in algorithms]
+    with open(path, "rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            for digest in digests:
+                digest.update(chunk)
+    return [digest.hexdigest() for digest in digests]
+
+try:
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        binary = Path(tmp) / "iyi-compile-native"
+        shutil.copy(stage2, binary)
+        sha256, stage2_md5 = hashes(binary, "sha256", "md5")
+        (stage3_md5,) = hashes(stage3, "md5")
+        metadata = {
+            "host": host, "commit": commit, "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+            "sha256": sha256, "bytes": binary.stat().st_size,
+            "stage2_md5": stage2_md5, "stage3_md5": stage3_md5,
+            "command": shlex.join([tool, root, "-o", stage2] + target + ["--pipeline", "typed", "--prelude", "--probe-phase"]),
+            "iyi_path": os.environ["IYI_PATH"],
+        }
+        (Path(tmp) / "seed.json").write_text(json.dumps(metadata) + "\n", encoding="utf-8")
+        os.rename(tmp, out)
+    print(f"seed: stage two kept at {out}/iyi-compile-native (sha256 {sha256})")
+except (OSError, subprocess.CalledProcessError) as error:
+    sys.exit(f"SEED NOT KEPT: {error}")
+PY
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "fixed_point_seed=true" >> "$GITHUB_OUTPUT" || setup_fail "cannot report the seed"
+  fi
 fi
 
 exit $verdict

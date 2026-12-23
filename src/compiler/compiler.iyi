@@ -10,6 +10,7 @@
 
 module compiler/compiler
 
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
 import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
@@ -17,6 +18,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger}
 import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/late_instances::{LateInstances}
+import compiler/semantic/main_visitor::{ProbeCollect}
 import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
@@ -61,6 +63,9 @@ pub struct CompilerConfig
   # How this compiler's own entry is asked to build one program, for the `run` a macro makes (macros/runner.iyi). Nil: a
   # `run` is refused by name.
   property macro_run : MacroRunBuild? = nil
+  # A program that panics prints the frames it was in, by the unwind tables and the line tables it carries: the hosted
+  # default. `--no-debug` keeps the first and drops the second.
+  property debug_lines : Bool = true
 
   def initialize(
     @output_filename : String,
@@ -119,8 +124,10 @@ pub class Compiler
   # among the probes it had (-1 when it stopped elsewhere), with *probe_said* what it stopped with.
   @probe_errors : Array(String) = [] of String
   @skip_probes : Array(Int32) = [] of Int32
-  @probe_failed : Int32 = -1
-  @probe_said : String = ""
+  @probe_failed : Array(Int32) = [] of Int32
+  @probe_said : Array(String) = [] of String
+  @probe_at : Array(String) = [] of String
+  @probe_error_at : Array(String) = [] of String
 
   PROBE_RUNS = 64
 
@@ -143,18 +150,34 @@ pub class Compiler
   # instance is new or hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
     @probe_errors = [] of String
+    @probe_error_at = [] of String
     @skip_probes = [] of Int32
     result = compile_retrying(root_filename)
     probe_runs = 0
-    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < PROBE_RUNS
+    while !@refusal.nil? && !@config.keep_going && !@probe_failed.empty? && probe_runs < PROBE_RUNS
       probe_runs += 1
-      # A later probe that stops with what only the port says (a construct it does not port) is where hosted's probing stops
-      # too, for it keeps only a code error and stops at any other.
-      break if !@probe_errors.empty? && Compiler.port_refusal?(@probe_said)
-      # A def whose probe stopped is not typed again by the next probes that call it, so what it said is said once: the same
-      # message, or the same `method X must return T`, from another probe is that def typed again here, which hosted does not do.
-      @probe_errors << @probe_said unless Compiler.said_before?(@probe_errors, @probe_said)
-      @skip_probes << Compiler.original_probe(@probe_failed, @skip_probes)
+      # The run typed every probe and kept those that did not type (ProbeCollect), the one it stopped in last. They are left
+      # out of the next run, which finds what they hid.
+      found = [] of Int32
+      stop = false
+      @probe_failed.each_with_index do |number, at|
+        said = @probe_said[at]
+        # A later probe that stops with what only the port says (a construct it does not port) is where hosted's probing stops
+        # too, for it keeps only a code error and stops at any other.
+        if !@probe_errors.empty? && Compiler.port_refusal?(said)
+          stop = true
+          break
+        end
+        # A def whose probe stopped is not typed again by the next probes that call it, so what it said is said once: the same
+        # message, or the same `method X must return T`, from another probe is that def typed again here, which hosted does not do.
+        unless Compiler.said_before?(@probe_errors, @probe_error_at, said, @probe_at[at])
+          @probe_errors << said
+          @probe_error_at << @probe_at[at]
+        end
+        found << Compiler.original_probe(number, @skip_probes)
+      end
+      break if stop
+      found.each { |number| @skip_probes << number }
       @refusal = nil
       @typed_links = [] of LinkAnnotationRecord
       @typed_thread_call = nil
@@ -221,12 +244,17 @@ pub class Compiler
     found
   end
 
-  def self.said_before?(errors : Array(String), message : String) : Bool
-    return true if errors.includes?(message)
+  # A def typed again by the probe of another is said once: the same message from the same place (two defs that say the same
+  # in different places are two errors, as hosted's are).
+  def self.said_before?(errors : Array(String), places : Array(String), message : String, place : String) : Bool
     cut = message.index(" but it is returning ")
-    return false if cut.nil?
-    head = message[0, cut.as(Int32)]
-    errors.any? { |error| error.starts_with?(head + " but it is returning ") }
+    head = cut.nil? ? nil : message[0, cut.as(Int32)] + " but it is returning "
+    errors.each_with_index do |error, index|
+      next unless places[index] == place
+      return true if error == message
+      return true if head && error.starts_with?(head)
+    end
+    false
   end
 
   # Whether *message* is the port saying it does not port something, not an error hosted would report.
@@ -299,11 +327,20 @@ pub class Compiler
   def macro_confinement(root_filename : String) : MacroConfinement
     current = hosted_current_dir
     absolute = File.expand_path(root_filename, current)
+    BuildInputs.observe(absolute)
     read = File.read?(absolute)
     text = read.is_a?(String) ? read.as(String) : ""
+    BuildInputs.observed_bytes(absolute, text) if read.is_a?(String)
     package = IyiPath.header_root_of(absolute, text) || File.dirname(absolute)
+    BuildInputs.observe(File.join(package, "iyi.mod"))
     root = File.file?(File.join(package, "iyi.mod")) ? package : File.dirname(absolute)
-    MacroConfinement.new(root, MacroConfinement.library_roots_of(@loader.iyi_path.entries, current), current)
+    made = MacroConfinement.new(root, MacroConfinement.library_roots_of(@loader.iyi_path.entries, current), current)
+    # The directories the program's `iyi.mod` gives its requirements, each a package a macro may be written in.
+    @loader.read_manifest(root_filename)
+    @loader.mod_table.each do |row|
+      made.package_roots << row[1] unless row[0].starts_with?("@")
+    end
+    made
   end
 
   # The programs a `run` builds and starts in this compile. One runner for every run of the compile (the program is
@@ -340,6 +377,9 @@ pub class Compiler
     made.header_root = old.header_root
     made.project_root = old.project_root
     made.load_prelude = old.load_prelude
+    made.mod_table = old.mod_table
+    made.root_package = old.root_package
+    made.modules_read = old.modules_read
     made
   end
 
@@ -351,6 +391,12 @@ pub class Compiler
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
+    # A compile that was refused returned before the reset below, so what the last run kept of its typed program by name
+    # (the macro type keys, the cover's answers, the owners' tables) stayed until the process ended: every run of a probe
+    # loop added a typed program, and a program with a few dozen defs that do not type held gigabytes.
+    MacroTypeKeys.reset
+    CallCover.reset
+    OwnerTables.reset
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
     @loader.macro_engine = MacroEngine.new(flags)
@@ -429,7 +475,9 @@ pub class Compiler
   @[NoInline]
   def typed_module(root_filename : String, triple : String, flags : Array(String), resolved_modules : Array(ModuleInfo)) : Module?
     reached = "parse"
-    @probe_failed = -1
+    @probe_failed = [] of Int32
+    @probe_said = [] of String
+    @probe_at = [] of String
     typed_start("declarations")
 
     declared = group do |g|
@@ -441,6 +489,9 @@ pub class Compiler
       return nil
     end
     typed = declared
+    collect = ProbeCollect.new
+    # IYI_NO_PROBE_COLLECT=1 types the probes one run at a time, as before they were collected (the gate compares the two).
+    typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering? || ENV["IYI_NO_PROBE_COLLECT"]? == "1"
     if @config.keep_going || LateInstances.discovering?
       # The probe's table: the body typer records each refusal on its node and goes on (total mode).
       typed.visitor.total = true
@@ -471,8 +522,16 @@ pub class Compiler
       live.close
     end
     if bodies.is_a?(Panicked)
-      @probe_failed = typed.visitor.probe_index
-      @probe_said = bodies.message
+      collect.numbers.each_with_index do |number, at|
+        @probe_failed << number
+        @probe_said << collect.messages[at]
+        @probe_at << collect.sites[at]
+      end
+      if typed.visitor.probe_index >= 0
+        @probe_failed << typed.visitor.probe_index
+        @probe_said << bodies.message
+        @probe_at << ""
+      end
       typed_refusal_site(typed, bodies.message)
       typed_refuse("bodies", reached, bodies.message)
       return nil
@@ -553,7 +612,7 @@ pub class Compiler
     name = Compiler.module_name_from_path(root_filename)
     lower_context = [] of Lowerer
     lowered = group do |g|
-      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context) }
+      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines) }
       task.value
     end
     if lowered.is_a?(Panicked)
@@ -776,7 +835,16 @@ pub class Compiler
     prog.search_path = loader.iyi_path.entries
     prog.project_root = loader.header_root || dir_of(entry.filename)
     prog.entry_dir = dir_of(entry.filename)
-    prog.import_files = loader.import_files
+    prog.import_resolutions = loader.resolutions
+    loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }
+    resolved.each do |info|
+      edges = [] of String
+      info.user_imports.each { |file| edges << normalize_path(file) }
+      prog.module_edges[normalize_path(info.filename)] = edges
+      handed = [] of String
+      info.exported_imports.each { |file| handed << normalize_path(file) }
+      prog.exported_edges[normalize_path(info.filename)] = handed
+    end
     # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
     # prelude first, as the program's first require, then the entry, and every other file where the require or import
     # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a

@@ -333,6 +333,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
     source.insts.each do |inst|
       next if inst.op == Op::Ret
       copy = Inst.new(inst.op, inst.type, [] of Value, inst.aux_int, inst.aux, [] of Block, inst.cases[0, inst.cases.size], "")
+      copy.loc = inst.loc
       values[inst] = copy
       originals << inst
       clones << copy

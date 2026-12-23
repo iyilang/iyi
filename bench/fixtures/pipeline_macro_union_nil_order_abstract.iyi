@@ -1,6 +1,7 @@
-# `A?` passed as a type, with A an abstract class: hosted lists the union's members Nil first ([Nil, Animal]), while the
-# same union made from a variable's type lists Nil last. The port cannot tell the two apart, so it leaves the members of
-# such a union unanswered and refuses the macro method by name (never a silent wrong order). Hosted builds and runs it.
+# `A?` passed as a type, with A an abstract class: hosted lists the union's members Nil first ([Nil, Animal], the plain class), while
+# the same union made from a variable's type lists Nil last. The port answers the order where the call writes `A?` (or
+# `Union(A, Nil)`) as the type argument, and refuses the macro method by name where it cannot tell the two apart
+# (pipeline_macro_union_nil_order_array). Hosted builds and runs it.
 abstract class Animal
 end
 

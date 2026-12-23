@@ -426,6 +426,26 @@ run_gate() {
   return 0
 }
 
+# SELFHOST_MEMORY_LOG=<seconds>: the memory available and the largest processes, printed as they are read, whatever the
+# number of lanes: a runner that dies of memory leaves no log but the lines it had already sent.
+memory_line() {
+  local now top
+  now="$(awk '/^MemAvailable:/ { a = $2 } /^MemFree:/ { f = $2 } /^SwapFree:/ { s = $2 }
+    END { printf "available %d MB, swap free %d MB", (a != "" ? a : f) / 1024, s / 1024 }' /proc/meminfo)"
+  top="$(ps -A -o rss= -o comm= 2> /dev/null | sort -rn | awk 'NR <= 4 { printf "%s%s %d MB", (NR > 1 ? ", " : ""), $2, $1 / 1024 }')"
+  echo "memory: $(date -u +%T) $now; largest: ${top:-not known (no ps here)}"
+}
+memory_log_pid=""
+case "${SELFHOST_MEMORY_LOG:-}" in
+  "" | 0 | *[!0-9]*) ;;
+  *)
+    if [ -r /proc/meminfo ]; then
+      # $$ is this runner's pid in the subshell too: the lines end with it, however it ends.
+      (while kill -0 "$$" 2> /dev/null; do memory_line; sleep "$SELFHOST_MEMORY_LOG"; done) &
+      memory_log_pid=$!
+    fi ;;
+esac
+
 if [ "$ran" -gt 0 ] && [ "$LANES" -eq 1 ]; then
   for name in "${names[@]}"; do
     run_gate "$REPO" "$name"
@@ -563,6 +583,11 @@ elif [ "$ran" -gt 0 ]; then
     [ -s "$STATE/least-memory" ] && echo "lanes: the least memory available while they ran was $(awk 'NR == 1 { printf "%d MB of %d MB", $1 / 1024, $2 / 1024 }' "$STATE/least-memory")"
   fi
   lanes_gone
+fi
+
+if [ -n "$memory_log_pid" ]; then
+  kill "$memory_log_pid" 2> /dev/null
+  wait "$memory_log_pid" 2> /dev/null
 fi
 
 # A gate with no recorded verdict did not run: its lane ended before it.

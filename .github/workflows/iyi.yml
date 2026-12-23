@@ -6454,6 +6454,10 @@ jobs:
           # to 1, runs them one after another again.
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
+          # Two shards of run 51311758756 lost their runner and with it their logs: the memory is printed as the gates run,
+          # and each gate's largest process at the end, which is what bench/selfhost_gates.memory's rows are.
+          SELFHOST_MEMORY_LOG: "30"
+          SELFHOST_GATE_PEAKS: "1"
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12

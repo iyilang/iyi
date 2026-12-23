@@ -1092,6 +1092,24 @@ if ! check_memory_update "$DRV"; then
   fail "memory update fixture"
 fi
 
+# `test $mask, r` is as short as the mask allows, and no shorter: its sign flag is the wide value's.
+check_mask_width() {
+  local ignored=$1 exe="$WORK/mask-width-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mask_width.iyi")" >"$WORK/mask-width.log" 2>&1; then
+    cat "$WORK/mask-width.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "1 1 4 4 4 4w 4w 4w" ]; then
+    echo "masks: got $line, expected 1 1 4 4 4 4w 4w 4w"
+    return 1
+  fi
+  echo "encoder: a mask is tested at the narrowest width that keeps its flags"
+}
+if ! check_mask_width "$DRV"; then
+  fail "mask width fixture"
+fi
+
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
 # Without the edge, w takes v's register inside carry.
@@ -2289,6 +2307,14 @@ prove_mutation "peephole: a slot whose address is taken is updated in place past
   src/compiler/native/amd64/peephole.iyi check_memory_update \
   '!(spilled[slot.reg] || memory_free?(' \
   '!(true || memory_free?('
+prove_mutation "encoder: a mask with bit 7 is asked of the low byte, whose sign it is" \
+  src/compiler/native/amd64/encode.iyi check_mask_width \
+  '  if rm < 4 && imm >= 0 && imm <= 127' \
+  '  if rm < 4 && imm >= 0 && imm <= 255'
+prove_mutation "encoder: a mask with bit 31 is asked of the low half, whose sign it is" \
+  src/compiler/native/amd64/encode.iyi check_mask_width \
+  '  size = 32 if size == 64 && imm >= 0' \
+  '  size = 32 if size == 64'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

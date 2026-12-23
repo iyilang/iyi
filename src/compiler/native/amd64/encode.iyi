@@ -226,9 +226,9 @@ pub def test_rr(size : Int32, reg : Int32, rm : Int32) : XForm
   op_rr(size == 8 ? 0x84 : 0x85, size, reg, rm)
 end
 
-# test r/m, imm: the flags of rm and imm. A mask of the low seven bits asks the low byte, where the register has one without
+# test r, imm: the flags of rm and imm, in the shortest form that has them. A mask of the low seven bits asks the low byte, where the register has one without
 # a prefix; one of the low thirty-one asks the low half. The zero, sign and parity flags are those of the wider test.
-pub def test_imm(size : Int32, rm : Int32, imm : Int64) : XForm
+pub def test_mask(size : Int32, rm : Int32, imm : Int64) : XForm
   if rm < 4 && imm >= 0 && imm <= 127
     return with_imm(rm == 0 ? xf(0xA8, 8) : op_digit(0xF6, 8, 0, rm), imm, 1)
   end

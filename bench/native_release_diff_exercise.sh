@@ -154,7 +154,6 @@ echo '== 3. mutation proofs'
 ISEL=src/compiler/native/amd64/isel.iyi
 PEEP=src/compiler/native/amd64/peephole.iyi
 ENCODE=src/compiler/native/amd64/encode_fn.iyi
-ENCODE_FORMS=src/compiler/native/amd64/encode.iyi
 RA=src/compiler/native/regalloc_linear.iyi
 mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
   '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
@@ -179,10 +178,6 @@ mutation 'peephole: a sum answers whether it is less or greater' "$PEEP" \
   'producer.size == test.size && zero_flag_only?(insts, k) # sum-sets-zero' 'producer.size == test.size # sum-sets-zero' release flag_tests isel_edges
 mutation 'peephole: a mask that is read again is only a test' "$PEEP" \
   '(after[k] & bit_of(insts[k].defs[0].reg)) == 0_u64 && flags_wanted?(insts, k) # bit-test-dead' 'flags_wanted?(insts, k) # bit-test-dead' release flag_tests
-mutation 'encode: a mask with bit 7 is asked of the low byte, whose sign it is' "$ENCODE_FORMS" \
-  '  if rm < 4 && imm >= 0 && imm <= 127' '  if rm < 4 && imm >= -128 && imm <= 255' release flag_tests
-mutation 'encode: a mask with bit 31 is asked of the low half, whose sign it is' "$ENCODE_FORMS" \
-  '  size = 32 if size == 64 && imm >= 0' '  size = 32 if size == 64' release flag_tests
 SYSV_REACH=1 mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
   '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
 mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \

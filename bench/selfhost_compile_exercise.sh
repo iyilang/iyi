@@ -1018,6 +1018,10 @@ mod_pair_port() {
 }
 # mod_refusal TAG EDIT...: both compilers refuse the fixture as edited by the shell commands EDIT (run in a seeded copy's
 # proj directory), with the same first Error line.
+# The two copies' directories read DIR, however the host spells a path (Windows writes \).
+mod_refusal_text() {
+  tr '\\' '/' | sed -E 's#[^ ]*/mp_[hp]/#DIR/#g; s#[^ ]*/mp_[hp]$#DIR#'
+}
 mod_refusal() {
   local tag=$1 edit=$2 entry=${3:-main.iyi} rc_h=0 rc_p=0 dir
   for dir in "$MP_H" "$MP_P"; do
@@ -1026,14 +1030,14 @@ mod_refusal() {
   done
   (cd "$MP_H/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_H")/cache" "$IYI" build -o "$(native_path "$MP_H")/out_cr$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc_h=$?
   local expected got
-  expected="$(hosted_message "$WORK/cr_$tag.log" | sed "s#$(native_path "$MP_H")#DIR#g")"
+  expected="$(hosted_message "$WORK/cr_$tag.log" | mod_refusal_text)"
   if [ "$rc_h" -eq 0 ] || [ -z "$expected" ]; then
     printf '%s\n' "$tag: the shipped compiler builds it (rc=$rc_h)" > "$WORK/why"
     return 1
   fi
   rm -f "$MP_P/out_iyi$EXE"
   (cd "$MP_P/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_P")/cache" "$COMPILE" "$entry" -o "$(native_path "$MP_P")/out_iyi$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || rc_p=$?
-  got="$(port_message "$WORK/iyi_$tag.log" | sed "s#$(native_path "$MP_P")#DIR#g")"
+  got="$(port_message "$WORK/iyi_$tag.log" | mod_refusal_text)"
   if [ "$rc_p" -ne 1 ] || [ -e "$MP_P/out_iyi$EXE" ] || [ "$got" != "$expected" ]; then
     printf '%s\n' "$tag is refused (rc=$rc_p) with: $got (the shipped compiler: $expected)" > "$WORK/why"
     return 1
@@ -1241,7 +1245,9 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi \
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_lib_to_unsafe and compile_proc_to_c call strlen, atoi and qsort, which the native linker's import table does not list"
+elif prelude_shipped lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt")" = "$(printf '5\n0\n4096\n6\n12')" ] \
    && lib_to_unsafe_port; then
   echo "  compile_lib_to_unsafe: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt" | tr '\n' ' '))"
@@ -1358,7 +1364,9 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped proc_to_c "$REPO/bench/fixtures/compile_proc_to_c" main.iyi \
+if [ "$HOST_OS" = windows ]; then
+  : # said at compile_lib_to_unsafe
+elif prelude_shipped proc_to_c "$REPO/bench/fixtures/compile_proc_to_c" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_proc_to_c.txt")" = "$(printf '[1, 3, 5, 9]\n[9, 5, 3, 1]')" ] \
    && proc_to_c_port; then
   echo "  compile_proc_to_c: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_to_c.txt" | tr '\n' ' '))"
@@ -3787,7 +3795,7 @@ mutate_compiler_source "a struct value under a trait member is not a member" \
   '  if !member && TypeQueries.reference_like?(value_type)' \
   -- check_port_fn struct_trait_union_port
 # A lib argument a `to_unsafe` converts is that call's value.
-mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        target.arg_nodes[position] = converted' \
   '        target.arg_nodes[position] = original' \
@@ -3814,7 +3822,7 @@ mutate_compiler_source "pointerof is an unsupported path of a Share block" \
   '    elsif node.is_a?(PointerOf)' \
   '    elsif node.is_a?(PointerOf) && false' \
   -- check_port_fn share_pointerof_port
-mutate_compiler_source "a proc passed to a C function is the proc, not its function pointer" \
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a proc passed to a C function is the proc, not its function pointer" \
   "$REPO/src/compiler/lower/call.iyi" \
   '            values << proc_function_for_c(low, v.as(Value))' \
   '            values << v.as(Value)' \

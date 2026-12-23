@@ -66,7 +66,8 @@ elf_tables_equal() { # elf_tables_equal <arch> <triple>
     cat "$WORK/image-$1.log"
     return 1
   }
-  "$PY" "$(native_path "$REPO/bench/lib/elf_tables.py")" "$WORK_NATIVE/image-$1" > "$WORK/tables-$1.out" 2>&1
+  # A Windows Python ends its lines with \r\n.
+  "$PY" "$(native_path "$REPO/bench/lib/elf_tables.py")" "$WORK_NATIVE/image-$1" 2>&1 | tr -d '\r' > "$WORK/tables-$1.out"
   cmp -s "$WORK/tables-$1.out" "$FX/elf_tables_$1.expected" && return 0
   diff "$FX/elf_tables_$1.expected" "$WORK/tables-$1.out" | sed -n '1,8p'
   return 1
@@ -78,7 +79,7 @@ pdb_lines_equal() {
     cat "$WORK/tables-pdb.log"
     return 1
   }
-  "$PY" "$(native_path "$REPO/bench/lib/pdb_lines.py")" "$WORK_NATIVE/tables.pdb" $GUID 1 16 20 21 35 36 55 57 58 78 79 > "$WORK/pdb.out" 2>&1
+  "$PY" "$(native_path "$REPO/bench/lib/pdb_lines.py")" "$WORK_NATIVE/tables.pdb" $GUID 1 16 20 21 35 36 55 57 58 78 79 2>&1 | tr -d '\r' > "$WORK/pdb.out"
   cmp -s "$WORK/pdb.out" "$FX/pdb_tables.expected" && return 0
   diff "$FX/pdb_tables.expected" "$WORK/pdb.out" | sed -n '1,8p'
   return 1

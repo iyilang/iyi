@@ -71,6 +71,9 @@ probe_one() {
   local args=()
   if [ "$HOST_ID" != darwin-arm64 ]; then args=(--emit ir); fi
   local pid again=0
+  # Emptied here: the check below may read them before the new probe has opened them, and a proof probes one name twice.
+  : >"$log.out"
+  : >"$log.err"
   (cd "$WORK" && exec "$tool" "$(native_path "$target")" -o "$WORK_NATIVE/exe/$name$EXE" --probe-phase --prelude ${args[@]+"${args[@]}"} </dev/null >"$log.out" 2>"$log.err") &
   pid=$!
   # A refusal prints `reached: <phase>`; the port may then type the program again from its start, once for each def that

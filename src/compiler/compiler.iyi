@@ -32,7 +32,7 @@ import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, note_lowered_heap, pace_from_here}
+import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_garbage, note_lowered_heap, pace_from_here}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -349,6 +349,7 @@ pub class Compiler
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
     forget_typed_program
+    CollectorGrowth.optimizing = !tier_passes(@config.opt_tier).empty?
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
     @loader.macro_engine = MacroEngine.new(flags)
@@ -393,7 +394,7 @@ pub class Compiler
     forget_typed_program
     clear_dead_stack
     collect_garbage
-    pace_from_here(!tier_passes(@config.opt_tier).empty?)
+    pace_from_here
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
     reached = optimized.as(String)

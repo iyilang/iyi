@@ -47,6 +47,11 @@ pub class CollectorGrowth
 
   # The heap `note_lowered_heap` found, 0 before.
   @@heap : UInt64 = 0_u64
+  # Whether an optimizer runs in this compile. Its passes allocate several times the module, so a --release build is
+  # collected more often, for memory: that costs it a small part of the time the passes take. A build without them keeps
+  # the collector's own trigger, which marks on another thread: collecting iyi-web's cookies example the same way took
+  # 30% off its peak and added 6 to 14% to its time.
+  @@optimizing : Bool = false
   # Whether `pace_collector` runs the collections (`pace_from_here`).
   @@paced : Bool = false
 
@@ -60,6 +65,14 @@ pub class CollectorGrowth
 
   def self.large? : Bool
     @@heap >= LARGE_HEAP
+  end
+
+  def self.optimizing? : Bool
+    @@optimizing
+  end
+
+  def self.optimizing=(value : Bool) : Nil
+    @@optimizing = value
   end
 
   def self.paced? : Bool
@@ -123,12 +136,10 @@ pub def note_lowered_heap : Nil
   {% end %}
 end
 
-# Called when the program is lowered and its typed form dropped, with whether an optimizer runs: from here on
-# `pace_collector` runs the collections of a compile that is not over LARGE_HEAP. The native phase of a small program
-# (CollectorGrowth::SMALL_HEAP) allocates too little to be worth one of its own.
-pub def pace_from_here(optimized : Bool) : Nil
-  heap = CollectorGrowth.heap
-  CollectorGrowth.paced = !CollectorGrowth.asked && !CollectorGrowth.large? && (optimized || heap >= CollectorGrowth::SMALL_HEAP)
+# Called when the program is lowered and its typed form dropped: from here on `pace_collector` runs the collections of a
+# compile that optimizes and is not over LARGE_HEAP.
+pub def pace_from_here : Nil
+  CollectorGrowth.paced = CollectorGrowth.optimizing? && !CollectorGrowth.asked && !CollectorGrowth.large?
 end
 
 # Called where the compile takes up a function to optimize or to encode, a place where nothing it made for the function
@@ -153,11 +164,11 @@ pub def pace_collector : Nil
   {% end %}
 end
 
-# Called where the front end takes up a def to type or to lower. The growth of a small live set (800) was set when the
-# phase began, and a program that grows past SMALL_LIVE within the phase would get eight times its live set as the next
-# budget: its growth and the budget it was given come down to the larger live set's.
+# Called where the front end of a compile that optimizes takes up a def to type or to lower. The growth of a small live
+# set (800) was set when the phase began, and a program that grows past SMALL_LIVE within the phase would get eight times
+# its live set as the next budget: its growth and the budget it was given come down to the larger live set's.
 pub def settle_growth : Nil
-  return if CollectorGrowth.asked
+  return if !CollectorGrowth.optimizing? || CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     live = IyiStat.get(IyiStat::LAST_MARKED)
     return if live < CollectorGrowth::SMALL_LIVE

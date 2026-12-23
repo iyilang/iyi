@@ -40,9 +40,9 @@ src/compiler/backend/native.iyi 13
 src/compiler/codegen/codegen.iyi 291
 src/compiler/collector_growth.iyi 16
 src/compiler/command/daemon.iyi 87
-src/compiler/command/driver.iyi 292
+src/compiler/command/driver.iyi 297
 src/compiler/command/execute.iyi 39
-src/compiler/command/test_runner.iyi 32
+src/compiler/command/test_runner.iyi 35
 src/compiler/compiler.iyi 138
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
@@ -340,6 +340,7 @@ src/std/benchmark.iyi 74
 src/std/big.iyi 393
 src/std/bit_array.iyi 56
 src/std/bool.iyi 12
+src/std/budget.iyi 8
 src/std/box.iyi 9
 src/std/bzip2.iyi 104
 src/std/capsule.iyi 88
@@ -413,6 +414,7 @@ src/std/password.iyi 57
 src/std/path.iyi 89
 src/std/png.iyi 117
 src/std/process.iyi 99
+src/std/property.iyi 40
 src/std/qpack.iyi 77
 src/std/quic.iyi 341
 src/std/random.iyi 79

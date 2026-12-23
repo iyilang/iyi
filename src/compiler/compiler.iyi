@@ -816,6 +816,15 @@ pub class Compiler
       # (Loader.run_order): there is nothing of it to lower. Hosted generates the code a require loaded where it is
       # written, and nothing for one that loaded none.
       next if child.is_a?(Require)
+      # A body that is one inline macro site keeps the site (the declarations pass splices the sites of a list in place,
+      # and leaves the node of a one-statement body as written, which the main pass expands): its branch is not walked
+      # here, where it is the unexpanded macro text.
+      if child.is_a?(MacroIf)
+        declarations.concat(annotations)
+        declarations << child
+        annotations.clear
+        next
+      end
       classes.clear
       funs.clear
       defs.clear

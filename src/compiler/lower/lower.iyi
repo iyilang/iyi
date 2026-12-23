@@ -451,12 +451,14 @@ end
 # visit_instance_size_or_align_of) when the operand is a class (devirtualized), not a metaclass, not a struct and not a
 # `typeof`, to `Program#instance_size_of` / `instance_align_of` of `sizeof_type` (codegen.cr:187-203: the size or ABI
 # alignment of its `llvm_struct_type`). An unfolded one reaches hosted codegen's visit(InstanceSizeOf) /
-# visit(InstanceAlignOf) (codegen.cr:1330-1343) and is refused here by name.
+# visit(InstanceAlignOf) (codegen.cr:1330-1343), which measures `llvm_struct_type(type.sizeof_type)` itself: the same
+# number the fold gives, so an operand that is a class only a `typeof` kept from folding is measured the same way; any
+# other unfolded operand (a struct, a metaclass, a module, a union) is refused here by name.
 def codegen_instance_size_or_align_of(low : Lowerer, exp : ASTNode, kind : String, align : Bool) : Nil
   measured = low.analysed.type_of?(exp)
   raise "BUG: the analysed program has no type for the operand of #{kind} (hosted main_visitor.cr: visit(#{kind}))" if measured.nil?
   type = measured.as(Type)
-  unless folded_instance_layout_of?(low, exp)
+  unless folded_instance_layout_of?(low, exp) || (exp.is_a?(TypeOf) && type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct?)
     pending_visit_node("#{kind} of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(#{kind}))")
   end
   struct_type = low.typer.llvm_struct_type(type.devirtualize)

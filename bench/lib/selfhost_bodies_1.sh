@@ -299,7 +299,7 @@ alias_members_at_expected || status=1
 body_prove prove_mutation "qualified alias members resolve through their target" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          c = remove_alias(c)" "          remove_alias(c)" -- alias_members_at_expected || status=1
 body_prove prove_mutation "an alias expression has its target's metaclass" "$MAIN_VISITOR" \
-  "    t = @program.remove_alias(t) if t.is_a?(AliasType)" \
+  "    t = @program.remove_alias_if_simple(t) if t.is_a?(AliasType)" \
   "    nil" -- alias_members_at_expected || status=1
 const_owner_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/const_owner_mut_build.log" 2>&1 || {
@@ -616,9 +616,9 @@ dead_untyped_literals_at_expected() {
   fi
 }
 
-# A generic trait instance (`Enumerable(Int32)`) laid out as a stored value is refused by name: hosted builds the fixture (it
-# is the union of the types implementing the trait), and the port's refusal is the "not ported" sentence of its typer, not a
-# BUG: line.
+# A generic trait instance (`Enumerable(Int32)`) laid out as a stored value: hosted lays it out as the union of the types that
+# implement it with those arguments, or as the one implementer, and the port does the same (typer.iyi llvm_type): the fixture
+# builds and prints as hosted's.
 trait_instance_stored_at_expected() {
   local target=()
   case "$HOST_ID" in
@@ -637,12 +637,15 @@ trait_instance_stored_at_expected() {
     return 2
   fi
   rm -f "$WORK/trait_stored_port$EXE"
-  if "$WORK/trait_stored_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/trait_stored_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/trait_stored.port.err" 2>&1; then
-    echo "decisive: the port built a value of a generic trait instance, which it cannot lay out"
+  if ! "$WORK/trait_stored_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/trait_stored_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/trait_stored.port.err" 2>&1; then
+    echo "decisive: the port refused the generic trait instance fixture: $(grep -m1 '^iyi-compile-native' "$WORK/trait_stored.port.err")"
     return 1
   fi
-  if ! grep -Eq '^iyi-compile-native: lower: not ported: .*Enumerable\(Int32\), an instance of a generic trait, as the type of a stored value' "$WORK/trait_stored.port.err"; then
-    echo "decisive: the port refused the generic trait instance fixture otherwise: $(grep -m1 '^iyi-compile-native' "$WORK/trait_stored.port.err")"
+  [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = linux-x86_64 ] || [ "$HOST_ID" = windows-x86_64 ] || return 0
+  "$WORK/trait_stored_hosted$EXE" > "$WORK/trait_stored.hosted.out" 2>&1 || { echo "INVALID PROOF: the hosted build did not run" >&9; return 2; }
+  "$WORK/trait_stored_port$EXE" > "$WORK/trait_stored.port.out" 2>&1 || { echo "decisive: the port's build of the generic trait instance fixture failed to run"; return 1; }
+  if ! cmp -s "$WORK/trait_stored.hosted.out" "$WORK/trait_stored.port.out"; then
+    echo "decisive: the port's generic trait instance build prints otherwise than hosted's"
     return 1
   fi
 }
@@ -963,9 +966,11 @@ body_prove prove_mutation "class of a value typed as a module with one includer 
 body_prove prove_mutation "class of a value typed as a module with one includer is the includer's metaclass, not the module's" "$REPO/src/compiler/lower/primitives.iyi" \
   $'    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))' \
   $'    t1 = receiver_type(low, obj.as(ASTNode))' -- dead_untyped_literals_at_expected bodies_module_class || status=1
-body_prove prove_mutation "an instance of a generic trait laid out as a stored value is refused by name" "$REPO/src/compiler/lower/typer.iyi" \
-  $'      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"' \
-  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"' -- trait_instance_stored_at_expected || status=1
+body_prove prove_mutation "an instance of a generic trait is laid out as the union of its implementers" "$REPO/src/compiler/lower/typer.iyi" \
+  '    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
+      implementors = module_implementors(type)' \
+  '    if type.is_a?(GenericModuleInstanceType)
+      implementors = module_implementors(type)' -- trait_instance_stored_at_expected || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \
@@ -987,8 +992,10 @@ body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped 
   "    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0" \
   "    nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
-  "      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))" \
-  "      nil" -- dead_untyped_literals_at_expected || status=1
+  "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        merged_untyped[name] = reason" \
+  "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
   "        merged_untyped[name] = reason unless keys.includes?(name)" \
   "        nil" -- dead_untyped_literals_at_expected || status=1

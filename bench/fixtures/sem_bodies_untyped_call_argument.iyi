@@ -1,16 +1,29 @@
 # A local assigned only in a branch the narrowing empties (`unless node.is_a?(Leaf)`
 # on a `Leaf`): hosted still declares it and types the later read `Nil`, so the
 # program builds; the port leaves the read untyped, and with it `fresh` at both
-# consume sites, positional and named (CALLS_PARITY item 9).
+# consume sites, positional and named (CALLS_PARITY item 9). The branch that empties is the else of an `unless` or the then of
+# an `if`; the port types the read Nil in both, as hosted does.
 class Leaf
   def val : Int32
     7
   end
 end
 
+class Stranger
+end
+
 class CensusDerived
   def consume(value)
     value
+  end
+
+  def compute_then(node : Leaf)
+    if node.is_a?(Stranger)
+      found = node.val
+    end
+    fresh = found
+    self.consume(fresh)
+    self.consume(value: fresh)
   end
 
   def compute(node : Leaf)
@@ -27,4 +40,5 @@ class CensusLeaf < CensusDerived
 end
 
 CensusDerived.new.compute(Leaf.new)
+CensusDerived.new.compute_then(Leaf.new)
 CensusLeaf.new.compute(Leaf.new)

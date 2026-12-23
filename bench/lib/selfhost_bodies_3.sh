@@ -92,41 +92,50 @@ if ! atomic_free_at_floor; then
   echo "  ATOMIC: one of the instantiated atomic bodies was refused or not reached"
   status=1
 fi
+# A local assigned only in a branch the narrowing empties (`unless node.is_a?(Leaf)` on a `Leaf`) is declared and read as Nil
+# after the `if`, as hosted types it (merge_if_var), so a call that takes it positionally or by name is typed: the fixture builds,
+# and runs as hosted's.
 untyped_call_arguments_safe() {
   if ! "$IYI" build -o "$WORK_NATIVE/untyped_call_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/untyped_call_build.log" 2>&1; then
     body_build_failed "$WORK/untyped_call_build.log"
     return $?
   fi
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/untyped_call_tool$EXE"; then return 2; fi
-  body_table_probe "$WORK/untyped_call_tool$EXE" "$REPO_NATIVE/bench/fixtures/sem_bodies_untyped_call_argument.iyi" untyped_call || return 2
-  if [ -e "$WORK/untyped_call" ] || ! grep -Eq '^iyi-compile-native: lower: body typing recorded [1-9][0-9]* refusal\(s\); whole-program lowering is unavailable$' "$WORK/untyped_call.err"; then
-    echo "INVALID PROOF: untyped-call probe did not refuse whole-program lowering" >&9
-    cat "$WORK/untyped_call.log" "$WORK/untyped_call.err" >&9
-    return 2
-  fi
+  local rc=0 fixture="$REPO_NATIVE/bench/fixtures/sem_bodies_untyped_call_argument.iyi" target=() runs=1
+  case "$HOST_ID" in
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    darwin-arm64) ;;
+    *) runs=0 ;;
+  esac
+  rm -f "$WORK/untyped_call_port$EXE"
+  "$WORK/untyped_call_tool$EXE" "$fixture" -o "$WORK_NATIVE/untyped_call_port$EXE" --pipeline typed --prelude --probe-phase ${target[@]+"${target[@]}"} > "$WORK/untyped_call.log" 2> "$WORK/untyped_call.err" || rc=$?
   if grep -q 'BUG:' "$WORK/untyped_call.log" "$WORK/untyped_call.err"; then
     echo "INVALID PROOF: untyped-call probe reported a compiler BUG" >&9
     return 2
   fi
-  [ -f "$WORK/untyped_call.refusals" ] || { echo "INVALID PROOF: no untyped-call refusal table" >&9; return 2; }
-  grep -Fq '[phase] bodies: pass' "$WORK/untyped_call.log" || return 1
-  grep -Eq '^table: sem_bodies_untyped_call_argument refusal 4 owner=.* reason=an argument was not typed: fresh ' "$WORK/untyped_call.log" || return 1
-  awk -F '\t' '
-    $1 == "lowering" && $2 == "CensusDerived#compute" && $4 ~ /^(body typing|depends on )/ { derived = 1 }
-    $1 == "lowering" && $2 == "CensusLeaf#compute" && $4 ~ /^(body typing|depends on )/ { leaf = 1 }
-    END { exit !(derived && leaf) }
-  ' "$WORK/untyped_call.refusals"
+  if [ "$rc" -ne 0 ] || [ ! -f "$WORK/untyped_call_port$EXE" ] || ! grep -Fq '[phase] bodies: pass' "$WORK/untyped_call.log"; then
+    echo "decisive: the port refused the fixture hosted types: $(grep -m1 '^iyi-compile-native' "$WORK/untyped_call.err")"
+    return 1
+  fi
+  if [ "$runs" = 1 ]; then
+    "$WORK/untyped_call_port$EXE" > "$WORK/untyped_call.port.out" 2>&1 || { echo "decisive: the port's build of the fixture failed to run"; return 1; }
+    [ ! -s "$WORK/untyped_call.port.out" ] || { echo "decisive: the port's build prints $(head -c 100 "$WORK/untyped_call.port.out"), hosted's prints nothing"; return 1; }
+  fi
+  return 0
 }
 if ! untyped_call_arguments_safe; then
-  echo "  UNTYPED CALL: positional and named arguments must be refused without a bodies panic"
+  echo "  UNTYPED CALL: a local assigned only in an emptied branch must be Nil after it, as hosted types it"
   status=1
 fi
-body_prove prove_mutation "an untyped positional argument stops before call matching" "$MAIN_VISITOR" \
-  'return untyped(node, "an argument was not typed: #{arg}") if child_type(arg).nil?' \
-  'set_type(arg, @program.nil_type) if child_type(arg).nil?' -- untyped_call_arguments_safe || status=1
-body_prove prove_mutation "an untyped named argument stops before call matching" "$MAIN_VISITOR" \
-  'return untyped(node, "an argument was not typed: #{arg.value}") if child_type(arg.value).nil?' \
-  'set_type(arg.value, @program.nil_type) if child_type(arg.value).nil?' -- untyped_call_arguments_safe || status=1
+body_prove prove_mutation "a local assigned an untyped value in one branch only is Nil after the if" "$MAIN_VISITOR" \
+  '      if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)' \
+  '      if false && !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)' -- untyped_call_arguments_safe || status=1
+body_prove prove_mutation "a local assigned an untyped value in the else branch only is Nil after the if" "$MAIN_VISITOR" \
+  '    elsif !then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|' \
+  '    elsif false && !then_unreachable && !else_unreachable
+      else_untyped.each do |name, reason|' -- untyped_call_arguments_safe || status=1
 generic_alias_restriction_safe() {
   if ! "$IYI" build -o "$WORK_NATIVE/alias_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/alias_build.log" 2>&1; then
     body_build_failed "$WORK/alias_build.log"
@@ -156,9 +165,9 @@ body_prove prove_mutation "generic arguments resolve their aliases before instan
   "      return expand(target.as(Type))" \
   "      return type" -- generic_alias_lookup_matches || status=1
 body_prove prove_mutation "a resolved pointer restriction binds its free variable" "$MAIN_VISITOR" \
-  "      if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
+  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?" \
-  "      if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
+  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         nil" -- atomic_free_at_floor || status=1
 # Concrete static array annotations retain their element type and size.
 static_array_return_at_floor() {
@@ -597,7 +606,6 @@ TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
 bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
-bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
 bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
@@ -637,6 +645,7 @@ bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
 bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString
+bodies_with_yield_autocast_virtual.iyi	scope-i64\nown-h
 bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 bodies_with_yield_macro.iyi	7
 bodies_with_yield_macro_scope.iyi	2\n5\nB\n40\n3\n9\n1
@@ -995,9 +1004,9 @@ body_prove prove_mutation "a def of the name in the with scope does not end the 
 body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
   '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).full_name != scope_type.as(Type).full_name)' \
   '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1
-body_prove prove_mutation "an autocast-only scope match where self is virtual is refused by name" "$MAIN_VISITOR" \
-  '    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)' \
-  '    if false' -- typecheck_at_expected bodies_with_yield_autocast_virtual.iyi || status=1
+body_prove prove_mutation "a virtual self's own scope is looked up before the autocast is tried" "$MAIN_VISITOR" \
+  '      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)' \
+  '      return true' -- typecheck_at_expected bodies_with_yield_autocast_virtual.iyi || status=1
 body_prove prove_mutation "a literal's flags are Regex::Options of the same number" "$MAIN_VISITOR" \
   '    return Call.new(regex, "compile", [value] of ASTNode).at(at) if options.value == 0' \
   '    return Call.new(regex, "compile", [value] of ASTNode).at(at)' -- typecheck_at_expected bodies_regex_literal.iyi || status=1

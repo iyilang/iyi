@@ -387,12 +387,14 @@ pub class GenericClassInstanceType < GenericInstanceType
       plain = parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
       fresh << parent
-      next unless plain || parent.is_a?(GenericModuleInstanceType)
+      next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
       known = false
       @included_modules.each { |old| known = true if old.object_id == parent.object_id }
       next if known
       if parent.is_a?(GenericModuleInstanceType)
         parent.as(GenericModuleInstanceType).add_including_type(self)
+      elsif parent.is_a?(GenericTraitInstanceType)
+        parent.as(GenericTraitInstanceType).add_including_type(self)
       else
         parent.as(ModuleType).add_including_type(self)
       end
@@ -462,6 +464,8 @@ pub class GenericClassInstanceType < GenericInstanceType
     return true if self == other
     target = other.devirtualize
     return subtype_of?(target) unless target == other
+    # A recursive alias stays a type of its own; an instance is a subtype of it when it is one of the type it stands for.
+    return subtype_of?(@program.remove_alias(other)) if other.is_a?(AliasType)
     return super if other.is_a?(UnionType)
     if other.is_a?(GenericClassInstanceType)
       other_gi = other.as(GenericClassInstanceType)
@@ -673,9 +677,23 @@ pub class GenericModuleInstanceType < GenericInstanceType
   end
 end
 
+# An instance of a generic trait is a generic module instance in hosted (GenericTraitType < GenericModuleType): the types
+# that implement it with its arguments are its including types, so a value of it is laid out and dispatched as the union
+# of them.
 pub class GenericTraitInstanceType < GenericInstanceType
+  getter including_types : Array(Type)
+
   def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type))
     super(program, generic_type, type_vars, type_args)
+    @including_types = [] of Type
+  end
+
+  # Records a type that implements this instance (as GenericModuleInstanceType#add_including_type does).
+  def add_including_type(type : Type) : Nil
+    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
+    return nil if @including_types.any? { |known| known.object_id == type.object_id }
+    @including_types << type
+    nil
   end
 
   def trait? : Bool

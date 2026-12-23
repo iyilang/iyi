@@ -55,6 +55,10 @@ class Store
   def named(&block : Cursor -> String) : String
     block.call(Rows.new)
   end
+
+  def forwarded(&block : Cursor -> String) : String
+    named(&block)
+  end
 end
 
 def run(store : Store) : String | Failure
@@ -63,6 +67,7 @@ def run(store : Store) : String | Failure
   store.each_cursor { |cursor| puts cursor.label }
   store.each_base { |base| puts base.name }
   puts store.named { |cursor| cursor.label }
+  puts store.forwarded { |cursor| cursor.label }
   "done"
 end
 

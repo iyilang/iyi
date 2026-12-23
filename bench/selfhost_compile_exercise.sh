@@ -806,6 +806,10 @@ alias_overload_trait_parent_port() {
 free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
 }
+# A block handed to a lock that writes a class type (`Driver.class`) is walked as hosted's cleanup walks it: its Share boundary is settled.
+share_metaclass_port() {
+  prelude_port share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi
+}
 # A name only the file that wrote an inherited initialize imports reaches past a type of the class's own unit that file never imported.
 inherited_new_shadow_port() {
   prelude_port inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi
@@ -1253,6 +1257,15 @@ if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_defau
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_share_metaclass.txt")" = "$(printf 'fast\nslow\nnone')" ] \
+   && share_metaclass_port; then
+  echo "  compile_share_metaclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_share_metaclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a lock's block that writes a metaclass diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3662,6 +3675,13 @@ mutate_compiler_source "a recursive alias implements what its target does" \
     end
 ' \
   -- check_port_fn recursive_alias_overload_port
+mutate_compiler_source "a metaclass written in a spawn block names a type the walk meets" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(Metaclass)
+' \
+  '    elsif false && node.is_a?(Metaclass)
+' \
+  -- check_port_fn share_metaclass_port
 mutate_compiler_source "a call with a leaf call argument is untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && (leaf_call?(arg) || leaf_call_below?(arg)) }

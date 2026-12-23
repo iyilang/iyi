@@ -137,6 +137,49 @@ panics_with "minimum index write" set_index_min "index -2147483648 out of range 
 panics_with "index at end read" index_end "index 2 out of range for 2 elements" "[1, 2][2]"
 panics_with "index before start write" set_index_before "index -3 out of range for 2 elements" "[1, 2][-3] = 9"
 panics_with "index at end write" set_index_end "index 2 out of range for 2 elements" "[1, 2][2] = 9"
+
+# Exercise every small boundary against the former signed bounds predicate.
+# Each invalid read and write runs in a fresh process because a panic exits.
+cat > "$WORK/index-boundaries.iyi" <<'IYI'
+module main
+size = Program.args[0].to_i
+index = Program.args[1].to_i
+values = [] of Int32
+size.times { |i| values << i }
+if Program.args[2] == "read"
+  puts values[index]
+else
+  values[index] = 999
+  puts values[index]
+end
+IYI
+if ! "$IYI" build --release -o "$WORK/index-boundaries" "$WORK/index-boundaries.iyi" > "$WORK/index-boundaries.build" 2>&1; then
+  echo "  index boundaries: program did not build"
+  sed -n '1,12p' "$WORK/index-boundaries.build"
+  status=1
+else
+  for size in 0 1 2 3 4 5 6 7 8; do
+    for index in -2147483648 -10 -9 -8 -7 -6 -5 -4 -3 -2 -1 0 1 2 3 4 5 6 7 8 9 10 2147483647; do
+      at=$index
+      [ "$at" -ge 0 ] || at=$((size + at))
+      for action in read write; do
+        result=$("$WORK/index-boundaries" "$size" "$index" "$action" 2>&1)
+        code=$?
+        if [ "$at" -ge 0 ] && [ "$at" -lt "$size" ]; then
+          expected=$at
+          [ "$action" != write ] || expected=999
+          if [ "$code" -ne 0 ] || [ "$result" != "$expected" ]; then
+            echo "  index boundaries: $action size=$size index=$index returned $code: $result"
+            status=1
+          fi
+        elif [ "$code" -ne 1 ] || [[ "$result" != *"index $index out of range for $size elements"* ]]; then
+          echo "  index boundaries: $action size=$size index=$index returned $code: $result"
+          status=1
+        fi
+      done
+    done
+  done
+fi
 panics_with "a key nobody put in" missing_key "no such key" "({} of Int32 => Int32)[5]"
 panics_with "a negative count" negative_count "negative count" "[1, 2].first(-1).size"
 # A zip with a shorter array is refused, as the other library refuses it:

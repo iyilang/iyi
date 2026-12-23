@@ -38,7 +38,7 @@ end
 size = 0
 while size <= 16
   values = [] of Int32
-  size.times { |i| values << i &* 7 }
+  size.times { |i| values << (i &* 7) }
   index = -20
   while index <= 20
     at = index < 0 ? size &+ index : index

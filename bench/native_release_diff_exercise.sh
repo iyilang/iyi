@@ -71,7 +71,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -182,9 +182,9 @@ mutation 'peephole: a result move is folded into its producer while the producer
 X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
   '  scan.insert_call_saves
 ' '  nil
-' release caller_save gc_loop
+' release caller_save gc_loop cold_cross
 X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
-  'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release spill_rotate
+  'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release spill_rotate coalesce_spill memory_ops
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias
@@ -224,6 +224,110 @@ mutation 'isel: a 32-bit rotate is done in 64 bits' "$ISEL" \
   '    m.size = t.bits == 32 ? 32 : 64' \
   '    m.size = 64' release rotates
 # rotate-end
+
+# narrow-begin
+# A store of a cut value writes its low bytes only when the cut value has no other reader.
+mutation 'isel: a cut value with a second reader is still left out, so the reader sees a register nobody wrote' "$ISEL" \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc && single_local_use?(value, block)' \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc' release narrow_store
+# narrow-end
+
+# zero-begin
+# A load widened without sign is a zero-extending load only when nothing else reads the loaded value, and the load itself keeps
+# the sign when the extension is not zero.
+mutation 'isel: a loaded value with a second reader is loaded without sign' "$ISEL" \
+  '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0 && single_local_use?(load, block)' \
+  '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0' release zero_load
+mutation 'isel: a load asked to zero-extend is made with its sign' "$ISEL" \
+  '    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = frame ? 0_i64 : off' \
+  '    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1
+    m.imm = frame ? 0_i64 : off' default,release zero_load narrow_conv
+# zero-end
+
+# canon-begin
+# A zero extension of a canonical operand is a positive value of the wider type and a sign extension of one is the same
+# register: neither is canonicalised again, and neither is skipped.
+mutation 'isel: a zero extension leaves the register as it is' "$ISEL" \
+  'bind_result(i, [zext(src, src_type)]) # zext-canonical' \
+  'bind_result(i, [src]) # zext-canonical' release,O0 narrow_conv narrow_wrap isel_edges zero_load
+mutation 'isel: a sign extension is a zero extension' "$ISEL" \
+  'bind_result(i, [signed_value(src, src_type)]) # sext-canonical' \
+  'bind_result(i, [zext(src, src_type)]) # sext-canonical' release,O0 narrow_conv narrow_wrap isel_edges
+# canon-end
+
+# sym-begin
+# A global the program defines is named by its own symbol in the access, rip-relative, with the offset of the leaf as the addend:
+# a load of a narrow one keeps its sign, and neither the load nor the store is made at another offset.
+mutation 'encode: a load from a global is made eight bytes past it' "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-load' \
+  'inst.sym, inst.imm + 8_i64)) # rip-relative-load' release globals_addend
+mutation 'encode: a store to a global is made eight bytes past it' "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-store' \
+  'inst.sym, inst.imm + 8_i64)) # rip-relative-store' release globals_addend
+mutation 'isel: a narrow signed global is loaded without its sign' "$ISEL" \
+  '    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = off
+    m.sym = sym' \
+  '    m.signed = false
+    m.imm = off
+    m.sym = sym' release globals_addend
+# sym-end
+
+# tls-begin
+# A thread-local the hosted front end names by the thread pointer and its offset is read and written in the access itself, %fs
+# and the offset, and the sum is made again for each access.
+mutation 'encode: a thread-local load folded into %fs is made through %gs' "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' default,release tls_fold
+# A fiber that parks or is preempted may go on on another thread: the thread pointer is read in the access, not once in the function.
+mutation 'isel: a thread-local is read through the thread pointer the function was entered with' "$ISEL" \
+  '  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+' \
+  '  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    entered = gpr
+    first = xop(XOp::LoadTp)
+    first.defs << vop(entered)
+    @mf.blocks[0].insts.insert(0, first)
+    address = xop(XOp::LeaTpOff)
+    address.sym = sym
+    address.defs << vop(gpr)
+    address.uses << vop(entered)
+    emit(address)
+    return load_leaf(address.defs[0], off, lt, zero) if sym >= 0
+' release tls_migrate
+# tls-end
+
+# framealu-begin
+# A spilled value that is the second operand of an add, subtract, and, or, xor or compare is read by the instruction from its
+# slot, when nothing reads the register it passed through; the digit is the operation's own.
+X86_PRESSURE=1 mutation 'peephole: a slot read by a subtract is read by an add' "$PEEP" \
+  '  when XOp::Sub then 5
+  when XOp::Xor then 6' \
+  '  when XOp::Sub then 0
+  when XOp::Xor then 6' release pressure_frame
+X86_PRESSURE=1 mutation 'peephole: a slot is read by the operation though its register is read after' "$PEEP" \
+  ' && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0' \
+  ' && register_alu_digit(sop) >= 0' release pressure_frame
+# framealu-end
+
+# idiom-begin
+# A loop that copies or fills one element at a time is a call of memcpy or memset for a run of enough bytes (min_bytes): the
+# size of the call is the count of elements times their size, and a fill's byte is the one the word repeats.
+mutation 'idiom: the size of a copy of words is the count of them, in bytes' src/compiler/ir/opt/idiom.iyi \
+  '    bytes = size == 1_i64 ? count : @builder.mul(count, @builder.const_int(i64, size))' \
+  '    bytes = count' release idiom_loops idiom_overlap
+mutation 'idiom: a copy whose destination lies inside the source is made by the call' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
+  '@builder.icmp(IntPredicate::NE, gap, @builder.const_int(i64, 0_i64)) # idiom-apart' release idiom_overlap
+# References are copied with the collector's barrier, which keeps their loop a loop: a round of gc_idiom that lost the barrier
+# loses the payload it moved under a mark.
+mutation 'barrier: every barrier is taken for one of a stack address, so a copied reference is not shaded' src/compiler/ir/opt/barrier.iyi \
+  '    return stack if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
+  '    return true if stack_only # mutation S9B2: early pass must not remove a heap barrier' release gc_idiom
+# idiom-end
 
 # imm-begin
 # A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the

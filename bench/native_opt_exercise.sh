@@ -106,6 +106,9 @@ PY
     if [ "$label" = M3 ] && grep -Fq 'BUG: erase of a used value' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = FO4 ] && grep -Fq 'arithmetic overflow' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     echo "mutant $label could not be run (status $rc)" >&2
     cat "$WORK/mut-actual.err" >&2
     return 2
@@ -320,9 +323,19 @@ fixture_check simplify review_fold_xor_overlap changed
 fixture_check simplify fold_overflow_const changed
 fixture_check simplify fold_overflow_var_keep keep
 # An address of the base plus a first index of zero is the base: the integer arithmetic around a pointer reads back through one.
+# A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
+fixture_check simplify narrow_range changed
+fixture_check simplify narrow_range_keep keep
+# An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
+# extension) against a constant that settles it is that constant.
+fixture_check simplify fold_bounded changed
+fixture_check simplify fold_bounded_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
+# Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
+for name in copy_bytes copy_words copy_exit_phi copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones; do fixture_check idiom "$name" changed; done
+for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_unsigned_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep; do fixture_check idiom "$name" keep; done
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
@@ -686,7 +699,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nstack-share\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1369,6 +1382,114 @@ prove_mutation 'GZ1: any constant index is zero' src/compiler/ir/opt/simplify.iy
   'if inst.args.size == 2 && !int_value(inst.args[1]).nil? && inst.type == inst.args[0].type # gep-zero' \
   -- mutation_check GZ1 simplify gep_nonzero_keep || fail 'GZ1 was not caught'
 mutation_result GZ1
+prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
+  'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
+  'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \
+  -- mutation_check NR1 simplify narrow_range_keep || fail 'NR1 was not caught'
+mutation_result NR1
+prove_mutation 'NR2: the predicates of the two compares are not looked at' src/compiler/ir/opt/simplify.iyi \
+  'return nil unless low.aux_int == IntPredicate::SLT.value.to_i64 && high.aux_int == IntPredicate::SGT.value.to_i64' \
+  'return nil unless low.aux_int >= 0_i64' \
+  -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
+mutation_result NR2
+prove_mutation 'ID1: a copy whose ranges meet is made by the call' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
+  '@builder.icmp(IntPredicate::UGE, @builder.sub(gap, bytes), room) # idiom-apart' \
+  -- mutation_check ID1 idiom copy_bytes || fail 'ID1 was not caught'
+mutation_result ID1
+prove_mutation 'ID2: a volatile load is a copy' src/compiler/ir/opt/idiom.iyi \
+  '    !aux.volatile && aux.ordering == Ordering::NotAtomic' \
+  '    aux.ordering == Ordering::NotAtomic' \
+  -- mutation_check ID2 idiom copy_volatile_keep || fail 'ID2 was not caught'
+mutation_result ID2
+prove_mutation 'ID3: an atomic store is a copy' src/compiler/ir/opt/idiom.iyi \
+  '    !aux.volatile && aux.ordering == Ordering::NotAtomic' \
+  '    !aux.volatile' \
+  -- mutation_check ID3 idiom copy_atomic_keep || fail 'ID3 was not caught'
+mutation_result ID3
+prove_mutation 'ID4: a word of two different bytes is a fill' src/compiler/ir/opt/idiom.iyi \
+  '      return -1_i64 unless ((c.unsafe_shr((8 * k).to_u64)) & 255_i64) == low' \
+  '      return low unless ((c.unsafe_shr((8 * k).to_u64)) & 255_i64) == low' \
+  -- mutation_check ID4 idiom fill_nonuniform_keep || fail 'ID4 was not caught'
+mutation_result ID4
+prove_mutation 'ID5: the index read after the loop is no obstacle' src/compiler/ir/opt/idiom.iyi \
+  '            return false unless block == leave && inst.op == Op::Phi && inst.targets[k] == header && arg == phi' \
+  '            return true' \
+  -- mutation_check ID5 idiom copy_index_used_keep || fail 'ID5 was not caught'
+mutation_result ID5
+prove_mutation 'ID6: a loop that starts past zero is a copy from zero' src/compiler/ir/opt/idiom.iyi \
+  '    return unless int_value(from_pre) == 0_i64' \
+  '    return if int_value(from_pre).nil?' \
+  -- mutation_check ID6 idiom copy_start_keep || fail 'ID6 was not caught'
+mutation_result ID6
+prove_mutation 'ID7: an index that steps by two is a copy' src/compiler/ir/opt/idiom.iyi \
+  '        return unless increment.nil? && inst == from_body && inst.args[0] == phi && int_value(inst.args[1]) == 1_i64' \
+  '        return unless increment.nil? && inst == from_body && inst.args[0] == phi' \
+  -- mutation_check ID7 idiom copy_step_keep || fail 'ID7 was not caught'
+mutation_result ID7
+prove_mutation 'ID8: a run of one element is made by the call' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::SGE, bound, @builder.const_int(phi.type, elements)) # idiom-long-run' \
+  '@builder.icmp(IntPredicate::SGE, bound, @builder.const_int(phi.type, 1_i64)) # idiom-long-run' \
+  -- mutation_check ID8 idiom fill_zero_words || fail 'ID8 was not caught'
+mutation_result ID8
+prove_mutation 'ID9: every run goes to the test of the call' src/compiler/ir/opt/idiom.iyi \
+  '    elements = (min_bytes(size) + size - 1_i64) // size' \
+  '    elements = 0_i64' \
+  -- mutation_check ID9 idiom copy_words || fail 'ID9 was not caught'
+mutation_result ID9
+prove_mutation 'ID10: the loop of the memmove routine itself is a call of memmove' src/compiler/ir/opt/idiom.iyi \
+  '  return false if fn.name == "memcpy" || fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines' \
+  '  nil # idiom-skip-routines' \
+  -- mutation_check ID10 idiom copy_in_memmove_keep || fail 'ID10 was not caught'
+mutation_result ID10
+prove_mutation 'ID11: a copy of pointers is a copy of words' src/compiler/ir/opt/idiom.iyi \
+  '  def element_size(t : IrType) : Int64
+    if t.int?' \
+  '  def element_size(t : IrType) : Int64
+    return 8_i64 if t.pointer?
+    if t.int?' \
+  -- mutation_check ID11 idiom copy_pointer_keep || fail 'ID11 was not caught'
+mutation_result ID11
+prove_mutation 'ID12: a loop with a call in its body is a copy' src/compiler/ir/opt/idiom.iyi \
+  '      else
+        return
+      end
+    end
+    return if increment.nil? || store.nil? || element.nil?' \
+  '      else
+        nil
+      end
+    end
+    return if increment.nil? || store.nil? || element.nil?' \
+  -- mutation_check ID12 idiom copy_call_keep || fail 'ID12 was not caught'
+mutation_result ID12
+prove_mutation 'ID13: an unsigned loop bound is a signed one' src/compiler/ir/opt/idiom.iyi \
+  'cmp.aux_int == IntPredicate::SLT.value.to_i64 && cmp.args[0] == phi' \
+  'cmp.aux_int >= 0_i64 && cmp.args[0] == phi' \
+  -- mutation_check ID13 idiom copy_unsigned_keep || fail 'ID13 was not caught'
+mutation_result ID13
+prove_mutation 'ID14: a fill writes the byte one higher' src/compiler/ir/opt/idiom.iyi \
+  '@builder.const_int(types.int8, fill)' \
+  '@builder.const_int(types.int8, fill + 1_i64)' \
+  -- mutation_check ID14 idiom fill_ones || fail 'ID14 was not caught'
+mutation_result ID14
+prove_mutation 'BD1: the bound of a mask is one past the mask' src/compiler/ir/opt/simplify.iyi \
+  '      c.as(Int64).unsafe_to_u64 & all' \
+  '      (c.as(Int64).unsafe_to_u64 & all) + 1_u64' \
+  -- mutation_check BD1 simplify fold_bounded || fail 'BD1 was not caught'
+mutation_result BD1
+prove_mutation 'BD2: a compare at the bound itself is settled' src/compiler/ir/opt/simplify.iyi \
+  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)' \
+  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k + 1_u64 >= limit.as(UInt64)' \
+  -- mutation_check BD2 simplify fold_bounded_keep || fail 'BD2 was not caught'
+mutation_result BD2
+prove_mutation 'BD3: a signed compare is settled by the unsigned bound' src/compiler/ir/opt/simplify.iyi \
+  '    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)
+               false' \
+  '    result = if (inst.aux_int == IntPredicate::UGT.value.to_i64 || inst.aux_int == IntPredicate::SGT.value.to_i64) && k >= limit.as(UInt64)
+               false' \
+  -- mutation_check BD3 simplify fold_bounded_keep || fail 'BD3 was not caught'
+mutation_result BD3
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \
@@ -1379,6 +1500,11 @@ prove_mutation 'FO3: a narrow signed result that fits is taken to overflow' src/
   '  fits = signed ? false : unsigned_value(bits, stored).unsafe_to_i64 == exact' \
   -- mutation_check FO3 simplify fold_overflow_const || fail 'FO3 was not caught'
 mutation_result FO3
+prove_mutation 'FO4: the exact product of two unsigned 32-bit constants is made with an overflow check of its own' src/compiler/ir/opt/fold.iyi \
+  'a &* c) # overflow-exact-product' \
+  'a * c) # overflow-exact-product' \
+  -- mutation_check FO4 simplify fold_overflow_const || fail 'FO4 was not caught'
+mutation_result FO4
 prove_mutation 'SZ2: a length short of the slot' src/compiler/ir/opt/sroa.iyi \
   'address.base.nil? && address.offset == expected # mutation SZ-len' \
   'address.base.nil? && address.offset <= expected # mutation SZ-len' \

@@ -145,10 +145,11 @@ pub def fold_overflow(id : IntrinsicId, bits : Int32, lhs : Int64, rhs : Int64) 
     overflow = ua != 0_u64 && uv.unsafe_div(ua) != ub
     return {value, overflow}
   end
-  # Up to 32 bits the exact result fits a 64-bit word.
+  # Up to 32 bits the exact result fits a 64-bit word: a product of two unsigned 32-bit values all its 64 bits, so it is
+  # made without a check and compared as those bits.
   a = signed ? signed_value(bits, lhs) : unsigned_value(bits, lhs).unsafe_to_i64
   c = signed ? signed_value(bits, rhs) : unsigned_value(bits, rhs).unsafe_to_i64
-  exact = add ? a + c : (sub ? a - c : a * c)
+  exact = add ? a + c : (sub ? a - c : a &* c) # overflow-exact-product
   stored = canonical(bits, exact)
   fits = signed ? stored == exact : unsigned_value(bits, stored).unsafe_to_i64 == exact
   {stored, !fits}

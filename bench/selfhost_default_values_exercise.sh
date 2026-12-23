@@ -561,7 +561,7 @@ prove_mutation "a failed cast's place ends with the node's own line" "$REPO/src/
   '    place = "#{place}"' \
   -- names_mutant_check || names_status=1
 prove_mutation "a failed cast in a macro's text names the text's own column, not the site's" "$REPO/src/compiler/foundation/location.iyi" \
-  '    @macro_expansion && @site_line > 0 ? @site_column : @column_number' \
+  '    macro_expansion && site_line > 0 ? site_column : @column_number' \
   '    @column_number' \
   -- names_mutant_check || names_status=1
 prove_mutation "a default argument's __FILE__ names a pragma's file as hosted names a file" "$REPO/src/compiler/syntax/ast.iyi" \
@@ -624,8 +624,8 @@ prove_mutation "a require after a pragma is read from the file read" "$REPO/src/
   'found = @iyi_path.find_all(mod_path, relative_dir, @header_root)' \
   -- names_mutant_check || names_status=1
 prove_mutation "a file's imports are keyed by the name a pragma wrote" "$REPO/src/compiler/foundation/location.iyi" \
-  '    @pragma_file && !@macro_origin.empty? ? @macro_origin : @filename' \
-  '    @filename' \
+  '    file.pragma_file && !file.macro_origin.empty? ? file.macro_origin : file.filename' \
+  '    file.filename' \
   -- names_mutant_check || names_status=1
 prove_mutation "a pragma that names no file leaves a failed cast with no file" "$REPO/src/compiler/lower/helpers.iyi" \
   '  return "#{line}:#{column}" if filename.empty? && !pragma_file' \

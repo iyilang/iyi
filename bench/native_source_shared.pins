@@ -7,6 +7,8 @@
 # Nine rows for the refusal fixtures of t19-rest (sentences that name the cause as hosted does, the classes and enums that are no module, def parameters, C fields), measured on linux-x86_64 at 9adf59e62.
 # Eleven rows for the refusal fixtures that name the argument, the receiver, the typedef or the module as hosted does (t19-rest).
 # Two rows for the refusals of several defs that do not type (t19-rest): the first message of the port's errors.
+# Five rows for the refusals of defs that call one that does not type, of twenty such defs, of a def whose typing raises, and of a program typed once or
+# twice before it is refused (t20-refuse).
 cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
@@ -68,9 +70,14 @@ compile_named_overload_refused iyi-compile-native: bodies: expected argument 'bu
 compile_named_range_refused iyi-compile-native: bodies: expected argument 'second' to 'pair' to be Int32, not Int64
 compile_next_proc_refused iyi-compile-native: bodies: invalid next
 compile_previous_def_const_refused iyi-compile-native: bodies: there is no previous definition of 'const'
+compile_probe_errors_called_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
 compile_probe_errors_once_refused iyi-compile-native: bodies: method ::first_value must return Int32 but it is returning Nil
 compile_probe_errors_refused iyi-compile-native: bodies: method ::first_value must return Int32 but it is returning Nil
+compile_probe_many_refused iyi-compile-native: bodies: undefined method 'missing0' for Int32
+compile_probe_raise_refused iyi-compile-native: bodies: private constant Outer::Hidden referenced
 compile_raise_norescue iyi-compile-native: bodies: undefined method 'raise' for top-level
+compile_refusal_late_refused iyi-compile-native: bodies: undefined constant T
+compile_refusal_once_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
 compile_require_again_class_refused iyi-compile-native: declarations: can't require inside type declarations
 compile_require_again_module_refused iyi-compile-native: declarations: can't require inside type declarations
 compile_require_missing_refused Error: can't find file './compile_require_missing_nothing_here' relative to '<repo>/bench/fixtures/compile_require_missing_refused.iyi'

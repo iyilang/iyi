@@ -67,3 +67,15 @@ join:
   ret i64 %out
 }
 
+; A truth value that no compare made may be anything where the program does not ask for it.
+define external i1 @unknown_flag(i1 %c, i1 %x) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i1 [ true, label %yes ], [ %x, label %no ]
+  ret i1 %out
+}

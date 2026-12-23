@@ -1825,6 +1825,11 @@ prove_mutation 'IL5: a function that makes two calls takes both callees' src/com
   '  fn.blocks[0].insts.count { |inst| inst.op == Op::Call } >= 1' \
   -- mutation_check IL5 inline wrapper || fail 'IL5 was not caught'
 mutation_result IL5
+prove_mutation 'IL6: a function that makes one call keeps it when the callee leads back' src/compiler/ir/opt/inline.iyi \
+  '(graph.same_component?(fn, callee) && !only_calls?(fn))' \
+  'graph.same_component?(fn, callee)' \
+  -- mutation_check IL6 inline wrapper || fail 'IL6 was not caught'
+mutation_result IL6
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
   '    return 2 # mutation CSE-class: an element is read as any memory' \
   '    return 0 # mutation CSE-class: an element is read as any memory' \
@@ -1991,6 +1996,21 @@ prove_mutation 'CH6: an arm that does something is dropped' src/compiler/ir/opt/
   '  arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0' \
   -- mutation_check CH6 ifconv choice_keep || fail 'CH6 was not caught'
 mutation_result CH6
+prove_mutation 'CH7: a known truth value is taken on the other side' src/compiler/ir/opt/ifconv.iyi \
+  '  if constant != known # flag-side' \
+  '  if constant == known # flag-side' \
+  -- mutation_check CH7 ifconv choice || fail 'CH7 was not caught'
+mutation_result CH7
+prove_mutation 'CH8: a known false is a known true' src/compiler/ir/opt/ifconv.iyi \
+  'new_inst(known ? Op::Or : Op::And,' \
+  'new_inst(known ? Op::And : Op::Or,' \
+  -- mutation_check CH8 ifconv choice || fail 'CH8 was not caught'
+mutation_result CH8
+prove_mutation 'CH9: a truth value of any making is taken' src/compiler/ir/opt/ifconv.iyi \
+  'known == 1 && phi.args.any? { |arg| flag?(arg) })' \
+  'known == 1)' \
+  -- mutation_check CH9 ifconv choice_keep || fail 'CH9 was not caught'
+mutation_result CH9
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
@@ -2062,7 +2082,7 @@ prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/
   -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
 mutation_result R1S
 prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
-  '  return false if callee == fn || graph.same_component?(fn, callee)' \
+  '  return false if callee == fn || (graph.same_component?(fn, callee) && !only_calls?(fn))' \
   '  return false if callee == fn # mutation R1A: members of one group inline each other' \
   -- mutation_check R1A inline recursive_outside || fail 'R1A was not caught'
 mutation_result R1A

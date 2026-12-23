@@ -14,8 +14,8 @@ module compiler/native/aarch64/encode
 # assembler uses for the same purpose.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, FrameInfo, AsmBody}
-import compiler/native/obj/object::{Reloc, RelocKind}
-import compiler/native/emit::{EncodedFunction, EncodeError}
+import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
+import compiler/native/emit::{EncodedFunction, EncodeError, note_epilogue}
 import compiler/native/aarch64/regs::{cond_invert, reg_name}
 import compiler/native/aarch64/asm::{AsmAssembler}
 import compiler/native/aarch64/opcodes::{aarch64_op}
@@ -617,10 +617,30 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
       enc.table_syms << t.sym
     end
     offsets = [] of Int64
+    rows = [] of {Int32, Int32}
+    events = [] of FrameEvent
+    pop_end = -1_i64 # past the frame record's pop, until the return that follows it
+    push_code = MOp::StpFpLr.value.to_i32
+    set_code = MOp::MovFp.value.to_i32
+    pop_code = MOp::LdpFpLr.value.to_i32
+    ret_code = MOp::Ret.value.to_i32
     fn.blocks.each do |b|
       offsets << enc.here
       b.insts.each do |inst|
+        start = enc.here
         enc.emit(inst)
+        rows << {start.to_i32, inst.loc} if inst.loc >= 0
+        code = inst.opcode
+        if code == push_code
+          events << FrameEvent.new(enc.here.to_i32, FrameOp::PushFrameRecord, 0, 0_i64)
+        elsif code == set_code
+          events << FrameEvent.new(enc.here.to_i32, FrameOp::SetFramePointer, 0, 0_i64)
+        elsif code == pop_code
+          pop_end = enc.here
+        elsif code == ret_code
+          note_epilogue(events, start - 4_i64, start, enc.here) if pop_end >= 0_i64 && pop_end == start
+          pop_end = -1_i64
+        end
       end
     end
     if msg = enc.failure
@@ -637,7 +657,10 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
     if msg = enc.failure
       return EncodeError.new(msg)
     end
-    return EncodedFunction.new(enc.bytes, enc.relocs, offsets)
+    encoded = EncodedFunction.new(enc.bytes, enc.relocs, offsets)
+    encoded.rows = rows
+    encoded.frame_events = events
+    return encoded
   end
 end
 

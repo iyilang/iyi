@@ -44,7 +44,7 @@ import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/fun::{visit_node}
-import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name}
+import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
 import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
@@ -224,6 +224,7 @@ end
 
 # Lower a primitive from the already evaluated operands of a dispatch arm.
 pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, name : String, recv : Value, t1 : Type, values : Array(Value), arg_types : Array(Type)) : Nil
+  low.call_location = node.name_location # hosted codegen_primitive (primitives.cr:24)
   wants = low.needs_value
   obj = node.obj
   if name == "proc_call"
@@ -345,6 +346,7 @@ pub def primitive_metaclass_id(low : Lowerer, tid : Value) : Value
     ty = low.module.types.func([low.module.types.int32] of IrType, low.module.types.int32)
     saved = low.enter_main
     made = low.begin_main_function("~metaclass", ty, false)
+    describe_internal_function(low, made, nil) # hosted primitives.cr:1260
     made.call_convention = CallConv::Iyi
     made.linkage = Linkage::Internal
     entry = low.builder.insert_block
@@ -380,6 +382,7 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
     pending_visit_node("proc_call on #{receiver_type.full_name}, not a Proc")
   end
   proc_type = receiver_type.as(ProcInstanceType)
+  set_debug_place(low, low.call_location) # hosted codegen_primitive_proc_call (primitives.cr:1302)
   raise "BUG: proc_call argument count mismatch" unless arg_types.size == proc_type.arg_types.size
   if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)
     pending_visit_node("proc_call on #{proc_type.full_name}, which passes a value above 128 bytes through memory (hosted primitives.cr: codegen_primitive_proc_call)")
@@ -1411,6 +1414,7 @@ end
 # The hosted `codegen_raise_overflow`: look up the ABI's overflow function in the main module.
 # A def probe has its own module, so declare the program's function there when it exists.
 pub def raise_overflow(low : Lowerer) : Nil
+  set_debug_place(low, low.call_location) # hosted codegen_raise_overflow (primitives.cr:493)
   name = raise_overflow_name(low)
   fn = low.module.get_function?(name)
   if fn.nil?
@@ -1507,6 +1511,7 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   end
   from_name = cast_class_name(low, type_id)
   to_name = build_string_constant(low, cast_type_name(target), "str")
+  set_debug_location(low, node) # hosted codegen_raise_cast_failed (codegen.cr:2111)
   location : Value = low.builder.const_null(low.module.types.ptr(0))
   if loc = node.location
     # hosted codegen.cr:2115-2118: the expanded location as `file:line:column` (a macro expansion's node is where the
@@ -1830,6 +1835,7 @@ def msvc_fixint_fun(low : Lowerer, from : Type, to : Type) : Function
   implicit_bit = 1_i64 << (bytes == 4 ? 23 : 52)
   saved = low.enter_main
   f = low.begin_main_function(name, types.func([low.typer.llvm_type(from)] of IrType, wide), false)
+  describe_internal_function(low, f, nil)
   f.call_convention = CallConv::C
   f.linkage = Linkage::Internal
   b = low.builder

@@ -67,7 +67,7 @@ import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
-import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?}
+import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
@@ -1043,6 +1043,7 @@ end
 # Emit the call after its receiver, arguments and optional captured block are evaluated. A target that raises marks the
 # caller, and inside an MSVC handler's body it is invoked (hosted codegen_call_or_invoke with `target_def.raises?`).
 pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target : Def, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
+  set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
   mark = fun_raises(low, target, func.name)
   if def_raises?(low, target) || !low.stub_defs[func.name]?.nil?
     note_raises(low, mark)
@@ -1365,6 +1366,7 @@ end
 # With *address* (the call is a receiver whose storage is wanted: visit_address), the body is lowered for its address,
 # as hosted's inlined body leaves it, so `yb { b.t }.bump` changes the field the block reads.
 pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Call, block : Block, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, arg_types : Array(Type), values : Array(Value), class_owner : Type?, address : Bool = false) : Nil
+  set_debug_location(low, node) # hosted codegen_call_with_block (call.cr:353)
   set_ensure_exception_handler(low, node)
   # The yielding def's own mark goes to the caller once its body is lowered inline (as the hosted cleanup marks the
   # caller after transforming the def); its body's calls mark the caller as they are lowered.
@@ -1989,6 +1991,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
       # defined, not as the lib declares it.
       fn_type = func.as(Function).fn_type
     end
+    set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
     inst = call_or_invoke(low, CallAux.new(fn_type, func.as(Function).call_convention), func.as(Function), values, invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))
   end
   if ret.is_a?(NoReturnType)
@@ -2012,6 +2015,7 @@ def check_proc_is_not_closure(low : Lowerer, proc : Value) : Value
   if fn.nil?
     saved = low.enter_main
     made = low.begin_main_function(name, fn_type, false)
+    describe_internal_function(low, made, nil)
     made.call_convention = CallConv::Iyi
     made.linkage = Linkage::Internal
     param = made.param(0)

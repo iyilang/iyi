@@ -1527,8 +1527,8 @@ prove_mutation "linker: .text starts on a 16-byte boundary whatever its sections
   '    text = exe_align(hdr, 16_i64)' \
   check_link_align link_elf
 prove_mutation "linker: .eh_frame starts where .rodata ends, not on its 8-byte boundary" "$LINK" \
-  '    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))' \
-  '    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], 1_i64)' \
+  '    ehframe = exe_align(ehhdr + @gsize[ExeConst::G_EHHDR.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))' \
+  '    ehframe = exe_align(ehhdr + @gsize[ExeConst::G_EHHDR.to_i32], 1_i64)' \
   check_link_align link_elf
 prove_mutation "linker: the thread block's size is not rounded to its alignment" "$LINK" \
   '    @tls_total = total > 0_i64 ? exe_align(total, @tls_align) : 0_i64' \

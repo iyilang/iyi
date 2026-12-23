@@ -43,7 +43,8 @@ import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
-import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun}
+import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
+import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
@@ -193,6 +194,11 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal
+  # Hosted codegen.cr:351 and 395: the program's code is named after itself, and starts at the root file's line 1.
+  describe_internal_function(low, fn, nil)
+  if root_location = root.location
+    set_debug_place(low, Location.new(root_location.filename, 1, 1))
+  end
   # The hosted constructor gives an MSVC target's entry its personality when it makes it (codegen.cr:322-324).
   fn.personality = windows_personality_fun(low) if m.target.msvc?
   # Both program entries use the internal convention, including aggregate results.
@@ -639,6 +645,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Generic)
+    set_debug_location(low, node) # hosted visit(Generic) (codegen.cr:2277)
     typ = low.analysed.type_of?(node)
     raise "BUG: the analysed program has no type for a generic expression (hosted codegen.cr: visit(Generic))" if typ.nil?
     low.last = type_id_value(low, typ.as(Type))
@@ -647,6 +654,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   # Hosted visit(TypeOf) (codegen.cr:1317): the metaclass's type id, devirtualized, since only the non-virtual ids
   # are needed.
   if node.is_a?(TypeOf)
+    set_debug_location(low, node) # hosted visit(TypeOf) (codegen.cr:1320)
     typ = low.analysed.type_of?(node)
     raise "BUG: the analysed program has no type for a typeof expression (hosted codegen.cr: visit(TypeOf))" if typ.nil?
     low.last = type_id_value(low, typ.as(Type).devirtualize)
@@ -1196,6 +1204,7 @@ pub def codegen_class_var_store(low : Lowerer, node : Assign) : Nil
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
   value_type = low.analysed.type_of?(node.value)
   raise "BUG: the analysed program has no type for the assigned value (hosted codegen.cr: codegen_assign)" if value_type.nil?
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   store_class_var(low, target, value.as(Value), value_type.as(Type))
   low.last = value
 end
@@ -1249,6 +1258,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   raise "BUG: the analysed program has no type for the assigned value (hosted codegen.cr: codegen_assign)" if value_type.nil?
   vt = value_type.as(Type)
   return if vt.is_a?(NoReturnType)
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   if low.current_context.vars[target.name]?.nil?
     # The analysis gives the target no type: the variable takes the value's.
     declare_assign_var(low, target.name, vt)
@@ -1299,6 +1309,7 @@ pub def codegen_instance_var_assign(low : Lowerer, node : Assign, address : Bool
     value = low.last
   end
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   store_instance_var(low, target.name, value.as(Value), value_type.as(Type))
   low.last = value
 end
@@ -1403,6 +1414,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   # A branch's value is the address it lives at when the join's is wanted (codegen_part); asked before the condition,
   # whose calls clear `address_node`.
   join_address = low.address_node == node.object_id
+  set_debug_location(low, node) # hosted visit(If) (codegen.cr:1385)
   if calls_c_question?(low, cond_node)
     # Hosted's answer, Program#iyi_runs_c?: yes for a program whose own code calls C (MainVisitor#note_c_call). Only
     # the Linux runtime asks. Yes, a thread is `pthread_create` on the runtime's stack (IyiThread.start_by_libc): from
@@ -1751,6 +1763,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
   low.builder.br(while_block)
   low.builder.position_at_end(while_block)
   low.needs_value = true
+  set_debug_location(low, node.cond) # hosted visit(While) (codegen.cr:1439)
   codegen_node(low, node.cond)
   cond_value = cond_bool(low, node.cond, low.last.as(Value))
   low.builder.cond_br(cond_value, body_block, fail_block)
@@ -1774,6 +1787,7 @@ end
 
 # The hosted `visit(Break)` without a value: a branch to the loop's exit block, made at the first break.
 pub def codegen_break(low : Lowerer, node : Break) : Nil
+  set_debug_location(low, node) # hosted visit(Break) (codegen.cr:1477)
   if low.loop_next.nil?
     # A break outside a while leaves the block call it is written in: its value goes to the call's phi (hosted break_phi).
     block_phi = low.current_context.break_phi
@@ -1820,6 +1834,7 @@ end
 
 # Hosted visit(Next): a captured block returns; a loop or yielded block branches.
 pub def codegen_next(low : Lowerer, node : Next) : Nil
+  set_debug_location(low, node) # hosted visit(Next) (codegen.cr:1501)
   if node.target.is_a?(Def)
     codegen_return_node(low, node)
     return

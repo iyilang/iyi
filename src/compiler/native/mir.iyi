@@ -1,5 +1,6 @@
 module compiler/native/mir
 
+import compiler/ir/inst::{DebugLoc}
 import compiler/native/obj/object::{RelocKind}
 import std/slice::{Slice}
 
@@ -279,6 +280,7 @@ pub class MInst
   property terminator : Bool
   property asm : AsmBody?
   property eh_state : Int32 # an invoke's call: its state in the Windows C++ exception tables; -1 for any other
+  property loc : Int32      # a call's place in MFunction#locs (the source line a backtrace names), or -1
 
   def initialize(@opcode : Int32)
     @size = 64
@@ -297,6 +299,7 @@ pub class MInst
     @terminator = false
     @asm = nil
     @eh_state = -1
+    @loc = -1
   end
 end
 
@@ -422,6 +425,7 @@ pub class MFunction
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
   property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
   property eh : EhInfo?               # Windows exception funclets and their tables, or nil
+  property locs : Array(DebugLoc)     # the source places of this function's calls, by MInst#loc
 
   # Hoisted literals can be rebuilt at each use instead of occupying a spill slot.
   property vreg_remat : Array(Int64)
@@ -444,6 +448,12 @@ pub class MFunction
     @vreg_rematerializable = [] of Bool
     @spill_count = -1
     @eh = nil
+    @locs = [] of DebugLoc
+  end
+
+  def add_loc(loc : DebugLoc) : Int32
+    @locs << loc
+    @locs.size - 1
   end
 
   def new_vreg(cls : RegClass) : Int32

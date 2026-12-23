@@ -22,6 +22,8 @@ import compiler/native/link/macho_exe::{MachOExe, Executable, ExeSection, ExeSym
 import std/slice::{Slice, Bytes}
 import compiler/native/link/elf_exe::{link_elf}
 import compiler/native/link/pe_exe::{link_pe}
+import compiler/native/emit::{SectionWriter}
+import compiler/native/obj/dwarf::{build_line_table, macho_dwarf_file}
 
 class LinkConst
   # A relocation's target code: a symbol (code >= 0), an import (code < 0), or a
@@ -65,6 +67,8 @@ end
 
 # The linked executable, and the companion files (none on darwin in this slice:
 # the debug companion comes with the debug-information slice).
+# `companions` are the files a program's backtrace reads beside it: a key that starts with `~` replaces the extension of
+# the output's name by the rest of the key (`~.pdb`), any other is added to the name (`.dwarf`).
 pub class LinkedImage
   getter executable : Bytes
   getter companions : Hash(String, Bytes)
@@ -277,7 +281,35 @@ class Linker
     fill_metadata
     return LinkError.new(failure_text) unless @failure.nil?
     bytes = @exe.write
-    LinkedImage.new(bytes, Hash(String, Bytes).new)
+    companions = Hash(String, Bytes).new
+    if flat = debug_companion
+      companions[".dwarf"] = flat
+    end
+    LinkedImage.new(bytes, companions)
+  end
+
+  # The flat DWARF file beside the executable, whose line tables a backtrace reads (std/debug), with every function
+  # at the address it was given; nil when no object has any.
+  def debug_companion : Bytes?
+    line = SectionWriter.new
+    any = false
+    o = 0
+    while o < @objects.size
+      obj = @objects[o]
+      unless obj.debug_funcs.empty?
+        sizes = [] of Int64
+        addresses = [] of Int64
+        obj.debug_funcs.each do |func|
+          sizes << obj.symbols[func.symbol].size
+          addresses << addr_of(@sym_base[o] + func.symbol.to_i64)
+        end
+        build_line_table(line, obj.debug_funcs, obj.debug_files, sizes, addresses)
+        any = true
+      end
+      o = o + 1
+    end
+    return nil unless any
+    macho_dwarf_file(line.bytes)
   end
 
   def add_framework(name : String) : Nil

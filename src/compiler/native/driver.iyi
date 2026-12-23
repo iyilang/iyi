@@ -10,7 +10,8 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/platform/target::{Target}
-import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc, LineRow}
+import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
 import compiler/native/obj/macho::{write_object}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
@@ -219,7 +220,11 @@ def alignment_refusal(mod : Module, desc : TargetDesc) : String?
   nil
 end
 
-# Compiles the whole module. The object is returned, or the reason compilation stopped.
+# Compiles the whole module. The object is returned, or the reason compilation stopped. An ELF object of a module that
+# asks for it (Module#unwind_tables) carries the call frame information a backtrace walks the stack by (`.eh_frame`),
+# and with Module#debug_lines the debug tables that name each function and the source line of each of its calls
+# (obj/dwarf.iyi). The start code and the C subset ask for neither: where the walk reaches them it stops, as it does
+# at the C library's own frames.
 pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   target = mod.target
   chosen = target_desc(mod, darwin)
@@ -262,6 +267,10 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].value = base
     obj.symbols[index].size = enc.bytes.size.to_i64
     obj.symbols[index].section = 0
+    if mod.unwind_tables && !mf.as(MFunction).naked
+      obj.frame_descs << FrameDesc.new(index, enc.bytes.size, enc.frame_events) if desc.object_format == ObjFormat::Elf
+      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines
+    end
     if desc.object_format == ObjFormat::Coff && !mf.as(MFunction).naked
       placed = place_unwind_data(mf.as(MFunction), enc, index, syms["__CxxFrameHandler3"], xdata, unwind_rows)
       return "#{fn.name}: #{placed}" if placed
@@ -352,7 +361,27 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
   end
   drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
+  if desc.object_format == ObjFormat::Elf && mod.unwind_tables
+    add_eh_frame(obj)
+    add_debug_tables(obj, mod.files)
+  end
+  obj.debug_files = mod.files if mod.debug_lines
   obj
+end
+
+# The debug function of one encoded function: its name as a backtrace spells it and the place of each of its calls.
+def note_lines(obj : ObjectFile, fn : Function, mf : MFunction, enc : EncodedFunction, index : Int32) : Nil
+  name = ""
+  if sp = fn.subprogram
+    name = sp.display_name
+  end
+  return if name.empty? && enc.rows.empty?
+  rows = [] of LineRow
+  enc.rows.each do |row|
+    loc = mf.locs[row[1]]
+    rows << LineRow.new(row[0], loc.file, loc.line, loc.column)
+  end
+  obj.debug_funcs << DebugFunc.new(index, name, rows)
 end
 
 # The unwind data of one Windows function: its UNWIND_INFO and its row, and with exception funclets the C++

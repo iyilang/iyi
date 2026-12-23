@@ -61,6 +61,9 @@ pub struct CompilerConfig
   # How this compiler's own entry is asked to build one program, for the `run` a macro makes (macros/runner.iyi). Nil: a
   # `run` is refused by name.
   property macro_run : MacroRunBuild? = nil
+  # A program that panics prints the frames it was in, by the unwind tables and the line tables it carries: the hosted
+  # default. `--no-debug` keeps the first and drops the second.
+  property debug_lines : Bool = true
 
   def initialize(
     @output_filename : String,
@@ -476,7 +479,7 @@ pub class Compiler
     name = Compiler.module_name_from_path(root_filename)
     lower_context = [] of Lowerer
     lowered = group do |g|
-      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context) }
+      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines) }
       task.value
     end
     if lowered.is_a?(Panicked)

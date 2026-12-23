@@ -1958,6 +1958,42 @@ prove_mutation "assignment: a register is given to two values that are live toge
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
   '      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])' \
   '      nil'
+prove_mutation "loop reload: a value the loop writes is read from the register loaded ahead of it" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '    return false if @writers[v].any? { |b| inside?(b, h) } # loop-value-unwritten' \
+  '    nil # loop-value-unwritten'
+prove_mutation "loop reload: a register another value has in part of the loop is taken all through it" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      return p + 1 if (word >> 63) != 0_u64 # loop-register-free' \
+  '      return s if (word >> 63) != 0_u64 # loop-register-free'
+prove_mutation "loop reload: a register another value has at the end of a block is taken" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        return limit if spans[k + 1] == @scan.block_last[b] && (from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
+  '        nil # loop-register-at-end'
+prove_mutation "loop reload: the value is loaded again after the first branch of a block" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '(from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
+  'from > spans[k + 1] # loop-register-at-end'
+prove_mutation "loop reload: a register another value has at the end of a block without a branch is taken" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '(from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
+  'from > first_branch(b) # loop-register-at-end'
+prove_mutation "loop reload: the value is not loaded again after a call" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        next unless @block_at[c] == b && c >= i && member?(instruction(c).clobbers, r) # loop-reload-after-call' \
+  '        next unless false # loop-reload-after-call'
+prove_mutation "loop reload: the value is not loaded again after another had its register" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  'if from > spans[k] && from <= spans[k + 1] # loop-reload-after-use' \
+  'if false # loop-reload-after-use'
+prove_mutation "loop reload: the block ahead of the loop may go elsewhere" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone' \
+  '        if found >= 0 # loop-entry-alone'
+prove_mutation "loop reload: the load is in one of the blocks that enter the loop" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone' \
+  '        if @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone'
 prove_mutation "linear: liveness drops the fall-through successor" \
   src/compiler/native/regalloc_linear.iyi check_fallthrough_liveness \
   '  if falls && b + 1 < fn.blocks.size' \

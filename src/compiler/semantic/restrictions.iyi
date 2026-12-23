@@ -431,6 +431,9 @@ pub class ArgRestriction
         meta = bound_type.as(GenericClassInstanceType).metaclass
       elsif bound_type.is_a?(GenericModuleInstanceType)
         meta = bound_type.as(GenericModuleInstanceType).metaclass
+      elsif bound_type.is_a?(UnionType)
+        # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
+        meta = bound_type.as(UnionType).metaclass
       else
         meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
       end

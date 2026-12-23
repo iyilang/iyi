@@ -810,6 +810,10 @@ free_nil_default_port() {
 share_metaclass_port() {
   prelude_port share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi
 }
+# `T.class` of a union a macro reads is the union's metaclass.
+union_class_macro_port() {
+  prelude_port union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi
+}
 # A name only the file that wrote an inherited initialize imports reaches past a type of the class's own unit that file never imported.
 inherited_new_shadow_port() {
   prelude_port inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi
@@ -821,6 +825,10 @@ recursive_alias_overload_port() {
 # A receiverless call on a virtual self that one subclass answers is that subclass's def with it as self.
 virtual_self_single_port() {
   prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
+}
+# The metaclass of a union, written in a restriction or looked up through a bound free variable.
+union_metaclass_port() {
+  prelude_port union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi
 }
 # A def declared to answer an error type has it as a virtual type.
 error_contract_virtual_port() {
@@ -1269,6 +1277,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped union_class_macro "$REPO/bench/fixtures/compile_union_class_macro" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_class_macro.txt")" = "$(printf 'plain\nplain\nfrom_row\nplain\ntuple\nplain')" ] \
+   && union_class_macro_port; then
+  echo "  compile_union_class_macro: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_class_macro.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's `T.class` of a union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_shadow.txt")" = "$(printf 'Lib::Core::Child\nLib::Errors::Base')" ] \
    && inherited_new_shadow_port; then
@@ -1293,6 +1310,15 @@ if prelude_shipped virtual_self_single "$REPO/bench/fixtures/compile_virtual_sel
   echo "  compile_virtual_self_single: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_self_single.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a receiverless call on a virtual self one subclass answers diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_metaclass.txt")" = "$(printf 'string\nstring?\nint32?\nstring?\n(Int32 | Nil)\ntrue')" ] \
+   && union_metaclass_port; then
+  echo "  compile_union_metaclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_metaclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the metaclass of a union diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3682,6 +3708,19 @@ mutate_compiler_source "a metaclass written in a spawn block names a type the wa
   '    elsif false && node.is_a?(Metaclass)
 ' \
   -- check_port_fn share_metaclass_port
+mutate_compiler_source "a macro reads the metaclass of a union" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass
+' \
+  '' \
+  -- check_port_fn union_class_macro_port
+mutate_compiler_source "T.class of a T bound to a union" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      elsif bound_type.is_a?(UnionType)
+' \
+  '      elsif false && bound_type.is_a?(UnionType)
+' \
+  -- check_port_fn union_metaclass_port
 mutate_compiler_source "a call with a leaf call argument is untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && (leaf_call?(arg) || leaf_call_below?(arg)) }

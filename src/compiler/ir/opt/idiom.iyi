@@ -8,6 +8,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
 
 # Loop idioms: a loop that copies or fills elements one index at a time is a call of memcpy or memset.
 #
@@ -211,6 +212,33 @@ class Idiom
     end
   end
 
+  # The copy of `last` + 8 bytes between ranges that are apart and lie anywhere: whole words from the start while more than
+  # eight bytes are left, then the last eight, some of which the last word may have moved already. Leaves the builder at the
+  # end of the block it returns.
+  def copy_unaligned(before : Block, words : Block, dest : Value, source : Value, last : Value) : Block
+    i64 = @mod.types.int64
+    @builder.position_at_end(words)
+    at = @builder.phi(i64)
+    copy_word(words, dest, source, at)
+    following = @builder.add(at, @builder.const_int(i64, 8_i64))
+    at.add_incoming(@builder.const_int(i64, 0_i64), before)
+    at.add_incoming(following, words)
+    tail = @fn.append_basic_block("idiom.tail")
+    @builder.cond_br(@builder.icmp(IntPredicate::ULT, following, last), words, tail) # idiom-words-left
+    @builder.position_at_end(tail)
+    copy_word(tail, dest, source, last) # idiom-tail
+    tail
+  end
+
+  def copy_word(into : Block, dest : Value, source : Value, offset : Value) : Nil
+    byte = @mod.types.int8
+    from = @builder.gep(byte, source, [offset] of Value)
+    to = @builder.gep(byte, dest, [offset] of Value)
+    word = new_inst(Op::Load, @mod.types.int64, [from] of Value, 0_i64, MemAux.new(1))
+    into.insts << word
+    into.insts << new_inst(Op::Store, @mod.types.void, [word, to] of Value, 0_i64, MemAux.new(1))
+  end
+
   def rewrite(pre : Block, header : Block, leave : Block, phi : Inst, bound : Value, dest : Value, source : Value?, size : Int64, copy : Bool, fill_value : Value?, fill : Int64) : Nil
     types = @mod.types
     i64 = types.int64
@@ -231,13 +259,23 @@ class Idiom
       gap = @builder.sub(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
       room = @builder.sub(@builder.const_int(i64, 0_i64), @builder.shl(bytes, @builder.const_int(i64, 1_i64)))
       apart = @builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart
-      # Between addresses that are not both words' the call moves a byte at a time too, as slowly as the loop does.
+      # Between addresses that are not both words' the call moves a byte at a time too, as slowly as the loop does: such a
+      # run is copied here, a word at a time.
       if size < 8_i64
         either = @builder.build_or(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
         aligned = @builder.icmp(IntPredicate::EQ, @builder.build_and(either, @builder.const_int(i64, 7_i64)), @builder.const_int(i64, 0_i64)) # idiom-aligned
-        apart = @builder.build_and(apart, aligned)
+        way = @fn.append_basic_block("idiom.way")
+        @builder.cond_br(apart, way, header)
+        words = @fn.append_basic_block("idiom.words")
+        @builder.position_at_end(way)
+        last = @builder.sub(bytes, @builder.const_int(i64, 8_i64)) # idiom-last-word
+        @builder.cond_br(aligned, done, words)
+        tail = copy_unaligned(way, words, dest, source.as(Value), last)
+        @builder.br(leave)
+        patch_exit_phis(leave, header, tail, phi, bound)
+      else
+        @builder.cond_br(apart, done, header)
       end
-      @builder.cond_br(apart, done, header)
       @builder.position_at_end(done)
       @builder.intrinsic(IntrinsicId::Memcpy, [types.ptr, types.ptr, i64], [dest, source.as(Value), bytes, @builder.const_int(types.int1, 0_i64)] of Value)
       # The loop is entered from the test as well, with the index at its start.

@@ -180,6 +180,18 @@ pub class Parser < Lexer
     @iyi_module_headers = [] of ModuleHeader
   end
 
+  # The package this file is a module of, when it is one (hosted Parser#iyi_package_name): its modules live under the package's
+  # name (`ModFile.package_name`), so two packages' `util`s are `Pa::Util` and `Pb::Util` and not one type. A module whose path
+  # already begins with the name - `iyi_web/dsl` in `iyi-web` - is where it was.
+  property iyi_package_name : String? = nil
+
+  # The namespace a module of *package* whose in-package path is *segments* lives in, as path segments. The one rule: the
+  # header's parse and an import's `::*` ask here, so the package's own build and a consumer's cannot name a module two ways.
+  def self.iyi_package_segments(package : String?, segments : Array(String)) : Array(String)
+    return segments if package.nil? || (segments.size > 0 && segments[0] == package)
+    [package.as(String)] + segments
+  end
+
   def token_end_location : Location
     Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file, @macro_site_column)
   end
@@ -3345,7 +3357,7 @@ pub class Parser < Lexer
       end
     end
 
-    path = Path.new(header_node.path.map { |segment| iyi_camelcase(segment) })
+    path = Path.new(Parser.iyi_package_segments(@iyi_package_name, header_node.path).map { |segment| iyi_camelcase(segment) })
     path.at(header_node)
 
     # `extend self` so a module-level `pub def` is callable on the module.
@@ -5877,21 +5889,23 @@ pub class Parser < Lexer
     segments
   end
 
+  # A segment, and a package's dotted host or dashed name in it (`github.com/sdogruyol/iyi-web`): the `.` or `-` is
+  # read off the lexer's next character before the token moves on, as hosted reads it, and a lower-case letter follows it.
   def parse_import_path_segment : String
     check(TokenKind::IDENT)
     segment = @token.value
-    suppress_regex
-    next_token
-    while (current_char == '.' || current_char == '-') && peek_next_char.letter?
+    while current_char == '.' || current_char == '-'
+      following = peek_next_char
+      break unless following >= 'a' && following <= 'z'
       segment = segment + current_char.to_s
       next_char
       next_token
       check(TokenKind::IDENT)
       segment = segment + @token.value
-      suppress_regex
-      next_token
     end
     check_module_path_segment(segment) unless segment.includes?(".") || segment.includes?("-")
+    suppress_regex
+    next_token
     segment
   end
 

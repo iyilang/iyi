@@ -1,0 +1,320 @@
+module compiler/mod/modfile
+
+import std/text
+import std/semantic_version::{SemanticVersion}
+
+# `iyi.mod`, the manifest SPEC.md III.7 step 1 names: the module's own identity and the minimums it asks for. Ports the
+# parse and the path rules of hosted src/compiler/iyi/mod/modfile.cr, sentence for sentence. The port has no exceptions:
+# a refusal is `mod_fail`, which says what the hosted compiler's `Error: ...` line says and ends the process with status 1,
+# as the loader's own refusals do.
+
+# The refusal of a manifest, its cache or a fetch: `Error: <message>` on stderr, then status 1 (hosted Compiler turns a
+# Mod::ModError into exactly that line).
+pub def mod_fail(message : String) : NoReturn
+  STDERR.puts "Error: #{message}"
+  exit(1)
+end
+
+# One `require` line: the path that identifies a module and the minimum version this manifest is known to work with.
+# `reaches`, when written, is what the package may touch outside the language: std modules by path, `File`, and `C`;
+# empty is `reaches nothing`; nil is no limit.
+pub class Requirement
+  getter path : String
+  getter version : SemanticVersion
+  getter short_name : String?
+  getter reaches : Array(String)?
+
+  def initialize(@path : String, @version : SemanticVersion, @short_name : String? = nil, @reaches : Array(String)? = nil)
+  end
+end
+
+pub class ModFile
+  getter path : String
+  getter kind : String
+  getter requirements : Array(Requirement)
+  # Module path to the directory it builds from, as written, in the order the lines wrote them.
+  getter replacement_paths : Array(String)
+  getter replacement_targets : Array(String)
+
+  def initialize(@path : String, @requirements : Array(Requirement), @replacement_paths : Array(String), @replacement_targets : Array(String), @kind : String = "package")
+  end
+
+  # The directory *path* is replaced by, as written, or nil.
+  def replacement(path : String) : String?
+    i = 0
+    while i < @replacement_paths.size
+      return @replacement_targets[i] if @replacement_paths[i] == path
+      i += 1
+    end
+    nil
+  end
+
+  def requirement_for(path : String) : Requirement?
+    @requirements.each do |requirement|
+      return requirement if requirement.path == path
+    end
+    nil
+  end
+
+  # Parses manifest text. *source* names the file in errors, because a manifest three dependencies deep is not the one
+  # the person is editing.
+  def self.parse(text : String, source : String) : ModFile
+    module_path : String? = nil
+    kind : String? = nil
+    requirements = [] of Requirement
+    replacement_paths = [] of String
+    replacement_targets = [] of String
+
+    # A byte order mark is not part of the first directive (hosted reads the file past one).
+    body = text.starts_with?("\u{FEFF}") ? text[3, text.bytesize - 3] : text
+    line_number = 0
+    body.each_line do |raw|
+      line_number += 1
+      line = raw.strip
+      next if line.empty? || line.starts_with?('#')
+      fields = line.split
+      directive = fields[0]
+      if directive == "module"
+        unless fields.size == 2
+          mod_fail("#{source}:#{line_number}: `module` takes exactly one path")
+        end
+        if module_path
+          mod_fail("#{source}:#{line_number}: a manifest declares one module, and this one already did")
+        end
+        module_path = ModFile.check_path(fields[1], source, line_number)
+      elsif directive == "kind"
+        unless fields.size == 2 && (fields[1] == "package" || fields[1] == "application")
+          mod_fail("#{source}:#{line_number}: `kind` takes exactly one value, `package` or `application`")
+        end
+        if kind
+          mod_fail("#{source}:#{line_number}: a manifest declares `kind` at most once")
+        end
+        unless module_path && requirements.empty?
+          mod_fail("#{source}:#{line_number}: `kind` follows `module` and precedes `require`")
+        end
+        kind = fields[1]
+      elsif directive == "require"
+        usage = "`require` takes a path and a version, as `require <path> v1.2.3`, a short name after `as` " \
+                "if it wants one, and what the package may reach after `reaches` - `reaches std/file, C`"
+        mod_fail("#{source}:#{line_number}: #{usage}") if fields.size < 3
+        rest = fields[3, fields.size - 3]
+        short_word : String? = nil
+        if rest.size > 0 && rest[0] == "as"
+          mod_fail("#{source}:#{line_number}: #{usage}") if rest.size < 2
+          short_word = rest[1]
+          rest = rest[2, rest.size - 2]
+        end
+        reaches : Array(String)? = nil
+        if rest.size > 0 && rest[0] == "reaches"
+          reaches = ModFile.check_reaches(rest[1, rest.size - 1], source, line_number)
+          rest = [] of String
+        end
+        mod_fail("#{source}:#{line_number}: #{usage}") unless rest.empty?
+        path = ModFile.check_path(fields[1], source, line_number)
+        version = ModFile.check_version(fields[2], source, line_number)
+        # Two lines for one module asked for two minimums, and every reader took a different one: one line per module.
+        requirements.each do |other|
+          if other.path == path
+            mod_fail("#{source}:#{line_number}: #{path} is already required, at v#{other.version}; " \
+                     "a module is required once, at the one minimum this manifest asks for")
+          end
+        end
+        short_name : String? = nil
+        if word = short_word
+          checked = ModFile.check_short_name(word, source, line_number)
+          short_name = checked
+          requirements.each do |other|
+            if other.short_name == checked
+              mod_fail("#{source}:#{line_number}: `#{checked}` already names #{other.path}; a short name is one module's")
+            end
+          end
+        end
+        if problem = ModFile.major_problem(path, version)
+          mod_fail("#{source}:#{line_number}: #{problem}")
+        end
+        requirements << Requirement.new(path, version, short_name, reaches)
+      elsif directive == "replace"
+        # The directory is the rest of the line after `=>`, read from the line rather than its words, so one written in
+        # quotes may hold a space.
+        arrow_at = line.index("=>")
+        head = arrow_at ? line[0, arrow_at] : line
+        target = arrow_at ? line[arrow_at + 2, line.bytesize - arrow_at - 2].strip : ""
+        names = head.split
+        unless names.size == 2 && !arrow_at.nil? && !target.empty?
+          mod_fail("#{source}:#{line_number}: `replace` takes a path and a directory, as `replace <path> => ../dir`")
+        end
+        path = ModFile.check_path(names[1], source, line_number)
+        replacement_paths.each do |taken|
+          mod_fail("#{source}:#{line_number}: #{path} is already replaced; one directory builds it") if taken == path
+        end
+        replacement_paths << path
+        replacement_targets << ModFile.check_directory(target, source, line_number)
+      else
+        mod_fail("#{source}:#{line_number}: `#{directive}` is not a directive; use `module`, `kind`, `require` or `replace`")
+      end
+    end
+
+    unless module_path
+      mod_fail("#{source}: no `module` line; a manifest starts by saying whose it is")
+    end
+    ModFile.new(module_path.as(String), requirements, replacement_paths, replacement_targets, kind || "package")
+  end
+
+  # The name a package's modules live under: its path's last segment, a `/vN` suffix left off and `-` written `_` -
+  # `github.com/sdogruyol/iyi-web` is `iyi_web`, `example.com/lib/v2` is `lib`. Nil when that is not a module name.
+  def self.package_name(path : String) : String?
+    base = ModFile.split_major(path)[0]
+    slash = base.rindex('/')
+    last = slash ? base[slash + 1, base.bytesize - slash - 1] : base
+    name = last.gsub('-', '_')
+    return nil unless name.bytesize > 0
+    return nil unless name.byte_at(0) >= 97_u8 && name.byte_at(0) <= 122_u8
+    name.each_char do |c|
+      return nil unless c.ascii_lowercase? || c.ascii_number? || c == '_'
+    end
+    return nil if name.includes?("__") || name.ends_with?('_')
+    name
+  end
+
+  # The module a package's bare path names: `package_name`, or when that is no module name the last segment as it is
+  # written, which the resolver then refuses by name.
+  def self.root_module(path : String) : String
+    named = ModFile.package_name(path)
+    return named.as(String) if named
+    base = ModFile.split_major(path)[0]
+    slash = base.rindex('/')
+    slash ? base[slash + 1, base.bytesize - slash - 1] : base
+  end
+
+  # The repository a module path lives in, and the major version the path names: `example.com/lib/v2` is
+  # `{"example.com/lib", 2}`, and a path without a `vN` last segment names none (0 stands for none).
+  def self.split_major(path : String) : Tuple(String, Int32)
+    slash = path.rindex('/')
+    return {path, 0} if slash.nil?
+    last = path[slash + 1, path.bytesize - slash - 1]
+    return {path, 0} if last.bytesize < 2 || last.byte_at(0) != 118_u8
+    digits = last[1, last.bytesize - 1]
+    digits.each_char do |c|
+      return {path, 0} unless c.ascii_number?
+    end
+    return {path, 0} if digits.byte_at(0) == 48_u8
+    major = digits.to_i?
+    return {path, 0} if major.nil? || major.as(Int32) < 2
+    {path[0, slash], major.as(Int32)}
+  end
+
+  # Why *version* cannot be *path*'s, or nil: the major the suffix names, or 0 and 1 for a path with no suffix.
+  def self.major_problem(path : String, version : SemanticVersion) : String?
+    split = ModFile.split_major(path)
+    major = split[1]
+    if major > 0
+      return nil if version.major == major
+      owner = version.major <= 1 ? split[0] : "#{split[0]}/v#{version.major}"
+      return "#{path} is major version #{major}, and v#{version} is not; v#{version} is #{owner}'s"
+    end
+    return nil if version.major <= 1
+    "v#{version} of #{path} is #{path}/v#{version.major}: a major version past 1 is its own module path, and v0 and v1 are this one's"
+  end
+
+  # A module path is a URL's path half (III.7): host-shaped segments may carry `.` and `-` and retain case.
+  def self.check_path(path : String, source : String, line_number : Int32) : String
+    ok = !path.empty? && !path.starts_with?('/') && !path.ends_with?('/') && !path.includes?("//")
+    if ok
+      path.each_char do |c|
+        ok = false unless c.ascii_letter? || c.ascii_number? || c == '/' || c == '.' || c == '-' || c == '_'
+      end
+    end
+    if ok
+      path.split('/').each do |segment|
+        ok = false if segment.empty? || segment.starts_with?('.') || segment.ends_with?('.') || segment.includes?("..")
+      end
+    end
+    unless ok
+      mod_fail("#{source}:#{line_number}: '#{path}' is not a module path; a path is letter and digit segments joined by `/`, with `.`, `-` and `_` allowed inside a segment")
+    end
+    path
+  end
+
+  # What a `reaches` clause names: `std/...` modules, `File` and `C`, split on commas and spaces alike, or `nothing`
+  # alone for a package that touches nothing outside the language.
+  def self.check_reaches(words : Array(String), source : String, line_number : Int32) : Array(String)
+    items = [] of String
+    words.join(" ").split(',').each do |part|
+      part.split.each { |word| items << word unless word.empty? }
+    end
+    if items.empty?
+      mod_fail("#{source}:#{line_number}: `reaches` names what the package may touch - `std/socket`, `File`, `C` - or `nothing`")
+    end
+    return [] of String if items.size == 1 && items[0] == "nothing"
+    items.each do |item|
+      next if item == "File" || item == "C"
+      if item.starts_with?("std/")
+        ModFile.check_path(item, source, line_number)
+        next
+      end
+      mod_fail("#{source}:#{line_number}: `#{item}` is not something a package reaches; " \
+               "`reaches` takes std modules (`std/socket`), `File`, `C`, or `nothing` alone")
+    end
+    unique = [] of String
+    items.each { |item| unique << item unless unique.includes?(item) }
+    unique
+  end
+
+  # A short name: one lower-case segment, as a module path's first segment is spelled, and never `std`.
+  def self.check_short_name(name : String, source : String, line_number : Int32) : String
+    ok = !name.empty? && name.byte_at(0) >= 97_u8 && name.byte_at(0) <= 122_u8
+    if ok
+      name.each_char do |c|
+        ok = false unless c.ascii_lowercase? || c.ascii_number? || c == '_'
+      end
+    end
+    unless ok
+      mod_fail("#{source}:#{line_number}: '#{name}' is not a short name; one is a single lower-case word, as `web` or `json_x`")
+    end
+    if name == "std"
+      mod_fail("#{source}:#{line_number}: `std` is iyi's standard library in every file, and cannot name a requirement")
+    end
+    name
+  end
+
+  # A replacement's target: a directory, spelled so it cannot be read as a module path - `./x`, `../x`, `/abs`, `C:\x`,
+  # `C:/x`, and `.\x` and `..\x`. In double quotes when it holds a space; the quotes are not part of it.
+  def self.check_directory(written : String, source : String, line_number : Int32) : String
+    target = written
+    if written.starts_with?('"')
+      quotes = 0
+      written.each_char { |c| quotes += 1 if c == '"' }
+      unless written.size >= 2 && written.ends_with?('"') && quotes == 2
+        mod_fail("#{source}:#{line_number}: #{written} opens a quote it does not close; " \
+                 "a directory with a space is written whole in double quotes, `=> \"../my lib\"`")
+      end
+      target = written[1, written.bytesize - 2]
+    else
+      written.each_char do |c|
+        if c.ascii_whitespace?
+          mod_fail("#{source}:#{line_number}: '#{written}' holds a space; a directory with one is written " \
+                   "in double quotes, `=> \"#{written}\"`")
+        end
+      end
+    end
+    drive = target.bytesize >= 3 && target[0].ascii_letter? && target[1] == ':' && (target[2] == '/' || target[2] == '\\')
+    relative = target.starts_with?("./") || target.starts_with?("../") || target.starts_with?(".\\") || target.starts_with?("..\\")
+    unless relative || target.starts_with?('/') || target == "." || target == ".." || drive
+      mod_fail("#{source}:#{line_number}: '#{target}' is not spelled as a directory; a replacement is spelled " \
+               "`./dir`, `../dir` or an absolute path, so it is never a module path")
+    end
+    target
+  end
+
+  def self.check_version(spelling : String, source : String, line_number : Int32) : SemanticVersion
+    unless spelling.starts_with?('v')
+      mod_fail("#{source}:#{line_number}: '#{spelling}' does not start with `v`; a version is spelled the way its git tag is, `v1.2.3`")
+    end
+    text = spelling[1, spelling.bytesize - 1]
+    version = SemanticVersion.parse?(text)
+    if version.nil?
+      mod_fail("#{source}:#{line_number}: Not a semantic version: #{text.inspect}")
+    end
+    version.as(SemanticVersion)
+  end
+end

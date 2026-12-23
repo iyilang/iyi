@@ -176,7 +176,8 @@ def main():
             seeds = range(start, min(last, start + FILE_FUNCTIONS))
             source = HEADER + "\n".join(generate(random.Random(seed), f"f{seed}") for seed in seeds)
             path = Path(work) / "flow.ir"
-            path.write_text(source, encoding="utf-8", newline="\n")
+            with open(path, "w", encoding="utf-8", newline="\n") as out:
+                out.write(source)
             made = subprocess.run([tool, "run", "--verify-each", passes, str(path)], capture_output=True, text=True, encoding="utf-8")
             if made.returncode != 0:
                 print(f"seeds {start} to {seeds[-1]}: {made.stderr.strip()[:300]}")

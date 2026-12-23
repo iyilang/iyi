@@ -25,6 +25,7 @@ flow() { "$PY" bench/native_opt_flow.py "$(native_path "$1")" "$2" 0 4000; }
 code_flow() {
   "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FUNCTIONS" --known "$KNOWN" --passes "$3" --jobs 2
 }
+# The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
 echo '== 1. build iyi-opt and native_cg'

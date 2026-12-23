@@ -21,7 +21,8 @@
 #      from 1 to 100000 is refused by name with nothing written
 #   3. stage one builds the same fixtures: no flag and -O 0 are one executable, --release and -O 3 are one
 #      executable and a different one, and each exits as the fixture computes. With IYI_GC_GROWTH set stage one
-#      builds the same executable, and it refuses the value the tool refuses
+#      builds the same executable, and it refuses the value the tool refuses. On 1 and on 8 threads
+#      (IYI_COMPILER_THREADS) it builds the same executables too
 #   4. every samples/iyi/*.iyi program: stage one builds it plain and at --release, the release build verifying the
 #      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
 #      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
@@ -71,7 +72,7 @@ PLAIN_PHASES='parse declarations bodies lower verify'
 RELEASE_PHASES='parse declarations bodies lower verify opt'
 export IYI_PATH="$REPO/src"
 export IYI_CACHE_DIR="$WORK/cache"
-unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES IYI_GC_GROWTH
+unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES IYI_GC_GROWTH IYI_COMPILER_THREADS
 mkdir -p "$WORK/bin" "$WORK/ir" "$WORK/mutant" "$WORK/runs" "$WORK/samples/plain" "$WORK/samples/release" "$WORK/growth/exe"
 
 failures=0
@@ -410,6 +411,19 @@ if [ "$rc" -ne 1 ] || [ -e "$WORK/growth/exe/probe" ] || [ -s "$WORK/growth/exe/
 else
   echo '  stage one with IYI_GC_GROWTH=0: refused by name, nothing written'
 fi
+# The compile's own threads (IYI_COMPILER_THREADS, compiler/foundation/parallel) are not in what it writes.
+threads_failures="$failures"
+for spec in 1:plain: 8:plain: 1:release:--release 8:release:--release; do
+  IFS=: read -r threads tier flag <<<"$spec"
+  rm -f "$WORK/growth/exe/probe"
+  if ! IYI_COMPILER_THREADS="$threads" "$STAGE1" build --prelude empty $flag -o "$WORK/growth/exe/probe" "$FIX/tier.iyi" >"$WORK/growth/exe/build.log" 2>&1; then
+    cat "$WORK/growth/exe/build.log"
+    fail "stage one did not make the $tier build on $threads threads"
+  elif ! cmp -s "$WORK/growth/exe/probe" "$WORK/exe/tier/$tier/probe"; then
+    fail "stage one made another $tier executable on $threads threads"
+  fi
+done
+[ "$failures" -ne "$threads_failures" ] || echo '  stage one on 1 and on 8 threads: the plain and the release executable it builds with IYI_COMPILER_THREADS unset'
 
 echo '== 4. every sample: the plain and the release build agree'
 # The comparison is shown to tell two runs apart by each thing it reads, on shell scripts run as a sample is.

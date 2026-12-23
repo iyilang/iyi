@@ -83,6 +83,7 @@ native_mir_clean_exercise 744
 native_naked_source_exercise 2091
 native_obj_exercise 773
 native_opt_exercise 745
+native_parallel_exercise 800
 native_pe_exercise 791
 native_regalloc_exercise 695
 native_release_diff_exercise 2900

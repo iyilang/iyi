@@ -48,6 +48,11 @@ pub class DataLayout
     @leaves = Hash(UInt64, TypeLeaves).new
   end
 
+  # The same layout with nothing found yet. What a layout finds of a type it keeps, so a thread has one of its own.
+  def fresh : DataLayout
+    DataLayout.new(@family, @llvm_string)
+  end
+
   def self.for(target : Target) : DataLayout | LayoutError
     arch = target.architecture
     if arch == "aarch64" && target.darwin?

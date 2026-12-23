@@ -1355,6 +1355,22 @@
   callee-saved registers where they are first written; a peephole after
   allocation forwards copies and drops dead writes and tests.
 
+- **The self-hosted compiler makes native code on several threads, and does
+  less on one** (train 21). The verifier and the native phase take a module's
+  functions on up to eight threads, one for each 4,000 IR instructions of the
+  native phase, so a small module stays on one; what is written is the same
+  bytes at any number, and `IYI_COMPILER_THREADS` names another. Before that
+  phase, the lexer reads words, blanks and comments by the byte, a macro's
+  text is parsed once and not once for the loader and once for the
+  declarations, an `if` merges the variables its branches write and no
+  others, a struct's places, a type's LLVM form and whether a def yields are
+  found once, the register allocator's tables are made at their size, and the
+  first collection waits for 96 MiB. A program linked with libc is the same
+  bytes at every build. `bench/native_parallel_exercise.sh` compares the
+  objects of 1, 2, 8 and 24 threads for three targets, reads every shared
+  object before and after for a thread's write, and catches eleven broken
+  copies.
+
 - **The self-hosted compiler spends less time collecting and building its
   tables** (train 19). The first collection comes after 48 MiB, not 4 MiB, the
   collection before the native phase is skipped when the heap is small, and a

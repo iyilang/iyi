@@ -122,9 +122,8 @@ class Isel
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
   property sret_vreg : Int32
 
-  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @darwin : Bool, desc : TargetDesc?)
+  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @darwin : Bool, desc : TargetDesc?, @layout : DataLayout)
     @module_ref = module_ref
-    @layout = module_ref.layout
     @mf = MFunction.new(@fn.name)
     @values = [] of Value
     @leaves = [] of Array(Int32)
@@ -3571,8 +3570,8 @@ class Isel
 end
 
 # Selects the MIR of one function. Returns the reason when a construct is not lowered.
-pub def select_function(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, desc : TargetDesc? = nil) : MFunction | IselError
-  isel = Isel.new(mod, fn, syms, darwin, desc)
+pub def select_function(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, desc : TargetDesc? = nil, layout : DataLayout = mod.layout) : MFunction | IselError
+  isel = Isel.new(mod, fn, syms, darwin, desc, layout)
   mf = isel.run
   if msg = isel.failure
     return IselError.new(msg)

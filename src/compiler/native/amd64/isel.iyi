@@ -169,9 +169,8 @@ class X64Isel
   property cur_ir_name : String
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
 
-  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc)
+  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc, @layout : DataLayout)
     @module_ref = module_ref
-    @layout = module_ref.layout
     @mf = MFunction.new(@fn.name)
     @mf.isa = isa_amd64
     @mf.regs = @desc.regs
@@ -4529,8 +4528,8 @@ class X64Isel
 end
 
 # Selects the MIR of one function. Returns the reason when a construct is not lowered.
-pub def amd64_select_function(mod : Module, fn : Function, syms : Hash(String, Int32), desc : TargetDesc) : MFunction | String
-  isel = X64Isel.new(mod, fn, syms, desc)
+pub def amd64_select_function(mod : Module, fn : Function, syms : Hash(String, Int32), desc : TargetDesc, layout : DataLayout) : MFunction | String
+  isel = X64Isel.new(mod, fn, syms, desc, layout)
   mf = isel.run
   if msg = isel.failure
     return msg

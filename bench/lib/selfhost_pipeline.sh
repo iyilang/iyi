@@ -1739,6 +1739,34 @@ if [ "$generic_missed_ok" -eq 1 ]; then
     '    seen_at = typed_at; return nil unless notifier.is_a?(GenericClassType)' -- \
     refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
 fi
+# closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
+# hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
+closure_run_check() {
+  local out="$WORK/$2.runcheck$EXE" rc=0 target=()
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  rm -f "$out"
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+    ${target[@]+"${target[@]}"} > "$WORK/$2.runcheck.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
+    echo "  INVALID: the typed pipeline did not build $2 (exit $rc)" >&2
+    cat "$WORK/$2.runcheck.log" >&2
+    return 2
+  fi
+  if [ ! -x "$WORK/$2.runcheck.hosted$EXE" ] &&
+     ! gate_run "$IYI" build -o "$WORK_NATIVE/$2.runcheck.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$2.iyi" \
+       > "$WORK/$2.runcheck.hosted.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build $2" >&2
+    cat "$WORK/$2.runcheck.hosted.log" >&2
+    return 2
+  fi
+  if [ "${3:-}" = panic ]; then
+    own_run_equal_panic "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  else
+    own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  fi
+  echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
+  return 1
+}
 # A made-after type that an arm of the call on a virtual owner covers (a value narrowed by a module GB includes: the arm on
 # GB(Int32)+) is dispatched to that arm by hosted, which prints `gb` for GD(Int32). The call keeps its targets (the lowering's
 # cover check leaves it as typed) and the arms of the types hosted's lookup saw.
@@ -1990,34 +2018,6 @@ prove_mutation "a declared local a later proc literal writes is read at its decl
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
-# closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
-# hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
-closure_run_check() {
-  local out="$WORK/$2.runcheck$EXE" rc=0 target=()
-  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
-  rm -f "$out"
-  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
-    ${target[@]+"${target[@]}"} > "$WORK/$2.runcheck.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
-    echo "  INVALID: the typed pipeline did not build $2 (exit $rc)" >&2
-    cat "$WORK/$2.runcheck.log" >&2
-    return 2
-  fi
-  if [ ! -x "$WORK/$2.runcheck.hosted$EXE" ] &&
-     ! gate_run "$IYI" build -o "$WORK_NATIVE/$2.runcheck.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$2.iyi" \
-       > "$WORK/$2.runcheck.hosted.log" 2>&1; then
-    echo "  INVALID: the hosted compiler does not build $2" >&2
-    cat "$WORK/$2.runcheck.hosted.log" >&2
-    return 2
-  fi
-  if [ "${3:-}" = panic ]; then
-    own_run_equal_panic "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
-  else
-    own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
-  fi
-  echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
-  return 1
-}
 # closure_run_mutation_check FIXTURE: as closure_run_check with a tool built from the mutated tree. The unmutated tree
 # builds FIXTURE and runs it as hosted's (checked above), so a mutant the typed pipeline refuses to build as not ported
 # (a type the mutant gives that the lowering has no path for) is a divergence too, not an invalid proof.
@@ -6374,7 +6374,7 @@ fi
 # other, AliasType#restrict). Built and run as hosted's below, each decisive mutant refused or different.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for fixture in pipeline_recursive_alias pipeline_alias_recursive_overload; do
-    if closure_run_check gate_run "$WORK/tool$EXE" "$fixture"; then
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-100)"
     else
       echo "  FAIL: $fixture does not run as hosted's"

@@ -301,9 +301,10 @@ def register_of(fn : MFunction, op : Operand) : Int32
 end
 
 # A store of a register to a spill slot is no store when the register was loaded from that slot, or stored to it, and
-# neither has changed since: a loop's back edge reloads the values the iteration left alone and stores them back. A
-# register is forgotten when anything writes it, a call or an asm statement clobbers it, and a slot when anything but
-# a spill store names it (a read-modify-write instruction on the slot). Only the allocator's own slots are tracked.
+# neither has changed since: a loop's back edge reloads the values the iteration left alone and stores them back. A copy
+# of the register holds the slot as well. A register is forgotten when anything else writes it, a call or an asm statement
+# clobbers it, and a slot when anything but a spill store names it (a read-modify-write instruction on the slot). Only the
+# allocator's own slots are tracked.
 pub def drop_redundant_spill_stores(fn : MFunction) : Nil
   top = -1
   fn.vreg_slot.each do |slot|
@@ -342,6 +343,9 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
           equal[r].clear
           equal[r] << inst.uses[0].reg
         end
+      elsif is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && inst.defs.size == 1 && inst.uses.size == 1 && register_of(fn, inst.defs[0]) >= 0 && register_of(fn, inst.uses[0]) >= 0
+        d = register_of(fn, inst.defs[0])
+        equal[d] = equal[register_of(fn, inst.uses[0])].dup # copy-holds-slot
       else
         inst.defs.each do |op|
           r = register_of(fn, op)

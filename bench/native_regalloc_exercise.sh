@@ -925,7 +925,7 @@ check_spill_store_redundant() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 1 1 1 1 2 0 1 1 amd64 0 1 1 1 1 2 0 1 1" ]; then
+  if [ "$line" != "aarch64 0 1 1 1 1 2 0 1 1 0 1 amd64 0 1 1 1 1 2 0 1 1 0 1" ]; then
     echo "a spill store was dropped that stores something new, or one that stores what the slot holds was kept: $line"
     return 1
   fi
@@ -2105,6 +2105,14 @@ prove_mutation "redundant spill stores: a load of another slot keeps the registe
   '          equal[r].clear
           equal[r] << inst.uses[0].reg' \
   '          equal[r] << inst.uses[0].reg'
+prove_mutation "redundant spill stores: a copy of a register does not hold its slots" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '        equal[d] = equal[register_of(fn, inst.uses[0])].dup # copy-holds-slot' \
+  '        equal[d].clear # copy-holds-slot'
+prove_mutation "redundant spill stores: a register that takes a copy holds its old slots too" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '        equal[d] = equal[register_of(fn, inst.uses[0])].dup # copy-holds-slot' \
+  '        equal[d] = equal[d] + equal[register_of(fn, inst.uses[0])] # copy-holds-slot'
 prove_mutation "scratch registers: a function that spills nothing never gets them" \
   src/compiler/native/regalloc_linear.iyi check_scratch_free \
   '  if fn.isa == isa_amd64 && !names_scratch?(fn)' \

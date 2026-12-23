@@ -37,12 +37,11 @@ def wc(paths) -> int:
 
 
 def upstream_missing() -> int:
-    """How many sources under src/ that come unchanged from Crystal are not in this tree.
+    """How many sources under src/ that crystal-upstream.lock lists are not in this tree.
 
     git does not track them: `scripts/crystal-upstream.sh ensure`, which make
     runs, puts them there. In a worktree nobody has built, `bang_names` counted
-    17 names of Crystal's library against 50, and the check said README had
-    drifted.
+    17 names against 50, and the check said README had drifted.
     """
     rows = (REPO / "crystal-upstream.lock").read_text().splitlines()
     paths = [row.split("\t", 1)[1] for row in rows if "\tsrc/" in row and row.endswith(".cr")]

@@ -2602,8 +2602,9 @@
   hosted compiler and by the self-hosted one (7 in 3,000 by the C library's). A program of
   yours that declares the C library's `exit` in a `lib` and calls it keeps the
   hazard on Windows: call `exit` instead. `bench/selfhost_win_exit_exercise.sh`
-  runs the tool over refusals, the stress program, and the mutant that ends
-  with the C `exit`.
+  runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
+  a stress program (a fifth thread collecting back to back) whose control, the
+  C `exit`, hangs 88 runs in 1,500.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,

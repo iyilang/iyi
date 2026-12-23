@@ -392,6 +392,8 @@ unroll_fixture_check inline loop_site_midsize inline
 unroll_fixture_check inline loop_site_deep inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
+# A function named only by an expression or an array inside another constant is still named.
+fixture_check deadfn nested_constant_keep keep
 # A function called only from a raise path is still called.
 fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
@@ -1576,6 +1578,16 @@ prove_mutation 'M9: address-taken roots' src/compiler/ir/opt/deadfn.iyi \
   '            nil # mutation S6-address: keep address-taken functions' \
   -- mutation_check M9 deadfn roots || fail 'M9 was not caught'
 mutation_result M9
+prove_mutation 'M9E: a constant expression names its operand' src/compiler/ir/opt/effects.iyi \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  -- mutation_check M9E deadfn nested_constant_keep || fail 'M9E was not caught'
+mutation_result M9E
+prove_mutation 'M9A: a constant aggregate names its elements' src/compiler/ir/opt/effects.iyi \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr # mutation S6-names: the constants that hold names' \
+  -- mutation_check M9A deadfn nested_constant_keep || fail 'M9A was not caught'
+mutation_result M9A
 prove_mutation 'M10: callees before callers' src/compiler/ir/opt/callgraph.iyi \
   '          pending[own] = pending[own] + 1 # mutation S6-order: caller waits for callee' \
   '          pending[own] = pending[own] + 0 # mutation S6-order: caller waits for callee' \

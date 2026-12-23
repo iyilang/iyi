@@ -168,7 +168,7 @@ end
 pub def names_held?(value : Value) : Bool
   return false unless value.is_a?(Inst)
   case value.as(Inst).op
-  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate
+  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names
     true
   else
     false

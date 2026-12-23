@@ -18,7 +18,7 @@ module compiler/native/aarch64/isel
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect}
+import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
@@ -118,6 +118,7 @@ class Isel
   getter max_outgoing : Int64
   property cur : MBlock
   property cur_ir_name : String
+  property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
   property sret_vreg : Int32
 
   def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @darwin : Bool, desc : TargetDesc?)
@@ -140,6 +141,7 @@ class Isel
     @max_outgoing = 0_i64
     @cur = MBlock.new(0, "")
     @cur_ir_name = ""
+    @cur_loc = nil
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @desc = desc || aarch64_target(@darwin)
@@ -193,6 +195,10 @@ class Isel
   end
 
   def emit(inst : MInst) : Nil
+    # A call, or inline asm, which may hold one: its return address lies in the asm.
+    if (inst.call || !inst.asm.nil?) && (loc = @cur_loc)
+      inst.loc = @mf.add_loc(loc)
+    end
     @cur.insts << inst
   end
 
@@ -1160,6 +1166,7 @@ class Isel
 
   def lower_inst(i : Inst) : Nil
     return if failed?
+    @cur_loc = i.loc
     if first = @paired[i]?
       if @deferred[first]? == DeferredKind::PairedMemory
         lower_memory_pair(first, i)

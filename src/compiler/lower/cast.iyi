@@ -31,7 +31,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
-import compiler/lower/helpers::{at_terminator?, llvm_nil, load_aligned, store_aligned}
+import compiler/lower/helpers::{at_terminator?, llvm_nil, load_aligned, store_aligned, describe_internal_function}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/phi::{LowerPhi}
@@ -1067,6 +1067,7 @@ private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Va
     fn_type = low.module.types.func([low.module.types.int32] of IrType, low.module.types.int1)
     saved = low.enter_main
     created = low.begin_main_function(name, fn_type, false)
+    describe_internal_function(low, created, nil) # hosted match.cr:147
     created.call_convention = CallConv::Iyi
     created.linkage = Linkage::Internal
     param_tid = created.param(0)

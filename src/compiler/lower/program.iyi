@@ -194,10 +194,12 @@ private def iyi_object_layout?(prog : SemanticProgram) : Bool
 end
 
 # The lowering phase: the program's IR module for the target, with its entry and the rest of the program.
-pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil) : Module
+pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, unwind : Bool = false, lines : Bool = false) : Module
   made = Module.for_target(name, Target.new(triple))
   raise made.as(LayoutError).to_s if made.is_a?(LayoutError)
   m = made.as(Module)
+  m.unwind_tables = unwind
+  m.debug_lines = unwind && lines
   typer = LowerTyper.new(m.types, m.layout, iyi_object_layout?(typed.prog))
   codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out)
   m
@@ -282,7 +284,21 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   File.write(temp, String.new(image.executable))
   File.chmod(temp, 493)
   File.rename(temp, output)
+  # What a backtrace reads beside the program (`<program>.dwarf`, the line tables a Mach-O executable holds none of).
+  image.companions.each do |suffix, bytes|
+    File.write(suffix.starts_with?("~") ? replace_extension(output, suffix[1, suffix.bytesize - 1]) : output + suffix, String.new(bytes))
+  end
   nil
+end
+
+# `path` with its extension, when its last component has one, replaced by `extension` (which holds the dot).
+def replace_extension(path : String, extension : String) : String
+  at = path.bytesize - 1
+  while at >= 0 && path.byte_at(at) != 46_u8 && path.byte_at(at) != 47_u8 && path.byte_at(at) != 92_u8
+    at = at - 1
+  end
+  return path + extension if at < 0 || path.byte_at(at) != 46_u8
+  path[0, at] + extension
 end
 
 # The first of a `@[Link]` annotation's `ldflags:`, `pkg_config:`, `dll:` and `static:` it carries, as written, or nil.

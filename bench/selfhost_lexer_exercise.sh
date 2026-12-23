@@ -279,6 +279,88 @@ done
 echo "  Parity summary: $((fixture_count - diverged))/$fixture_count syntax fixtures match ($total_matched_tokens total tokens)"
 
 echo
+echo "== 3b. The place of every token, over runs of words, blanks and comments"
+# lexmode_byte_runs read as code and lexmode_byte_runs_macro as a macro's body, each token with its file, line and column.
+cat > "$WORK/places_hosted.cr" <<'HOSTED_PLACES'
+require "compiler/iyi/syntax"
+
+def show(token, indent = "")
+  type = token.type
+  text = type.ident? || type.const? || type.macro_literal? ? "#{type} #{token.value.to_s.inspect}" : "-"
+  puts "#{indent}#{text} #{token.filename}:#{token.line_number}:#{token.column_number}"
+end
+
+lexer = Iyi::Lexer.new(File.read(ARGV[1]))
+lexer.filename = "given.iyi"
+state = Iyi::Token::MacroState.default
+# The blanks after an expression are skipped, as `\}}` asks.
+skip = false
+while true
+  token = ARGV[0] == "macro" ? lexer.next_macro_token(state, skip) : lexer.next_token
+  skip = token.type.macro_expression_start?
+  show(token)
+  break if token.type.eof? || token.type.macro_end?
+  state = token.macro_state if ARGV[0] == "macro"
+  if token.type.macro_expression_start? || token.type.macro_control_start?
+    until token.type.op_rcurly? || token.type.op_percent_rcurly?
+      token = lexer.next_token
+      show(token, "  ")
+    end
+    lexer.next_token if token.type.op_rcurly?
+  end
+end
+HOSTED_PLACES
+cat > "$WORK/places_port.iyi" <<'PORT_PLACES'
+import compiler/syntax/token::{Token, TokenKind, MacroState}
+import compiler/syntax/lexer::{Lexer}
+
+def show(token : Token, indent : String = "") : Nil
+  type = token.type
+  named = type == TokenKind::IDENT || type == TokenKind::CONST || type == TokenKind::MACRO_LITERAL
+  text = named ? "#{type} #{token.value.inspect}" : "-"
+  puts "#{indent}#{text} #{token.filename}:#{token.line_number}:#{token.column_number}"
+end
+
+lexer = Lexer.new(File.read(Program.args[1]), "given.iyi")
+state = MacroState.default
+skip = false
+while true
+  token = Program.args[0] == "macro" ? lexer.next_macro_token(state, skip) : lexer.next_token
+  skip = token.type == TokenKind::MACRO_EXPRESSION_START
+  show(token)
+  break if token.type == TokenKind::EOF || token.type == TokenKind::MACRO_END
+  state = token.macro_state if Program.args[0] == "macro"
+  if token.type == TokenKind::MACRO_EXPRESSION_START || token.type == TokenKind::MACRO_CONTROL_START
+    until token.type == TokenKind::OP_RCURLY || token.type == TokenKind::OP_PERCENT_RCURLY
+      token = lexer.next_token
+      show(token, "  ")
+    end
+    lexer.next_token if token.type == TokenKind::OP_RCURLY
+  end
+end
+PORT_PLACES
+CRYSTAL_PATH="$REPO_NATIVE/src" "$HOSTED_COMPILER" build -o "$WORK_NATIVE/places_hosted$EXE" "$WORK_NATIVE/places_hosted.cr"
+check_places() {
+  local mode fixture
+  rm -f "$WORK/places_port$EXE"
+  if ! "$IYI" build -o "$WORK_NATIVE/places_port$EXE" "$WORK_NATIVE/places_port.iyi" > "$WORK/places.build.log" 2>&1; then
+    echo "INVALID MUTANT: the place dump failed to build"
+    cat "$WORK/places.build.log"
+    [ "${_PM_ARMED:-0}" = 1 ] && return 0
+    return 1
+  fi
+  for mode in code macro; do
+    fixture="lexmode_byte_runs.iyi"
+    [ "$mode" = macro ] && fixture="lexmode_byte_runs_macro.fixture"
+    "$WORK/places_hosted$EXE" "$mode" "$(native_path "$REPO/bench/fixtures/$fixture")" > "$WORK/places_hosted.txt" || return 2
+    "$WORK/places_port$EXE" "$mode" "$(native_path "$REPO/bench/fixtures/$fixture")" > "$WORK/places_port.txt" 2>&1
+    diff "$WORK/places_hosted.txt" "$WORK/places_port.txt" || return 1
+    echo "  $fixture: $(wc -l < "$WORK/places_port.txt" | tr -d ' ') tokens at hosted's places"
+  done
+}
+check_places || status=1
+
+echo
 echo "== 4. Malformed-input and boundary rejection checks"
 for bad in \
   "\"unterminated string" \
@@ -395,6 +477,37 @@ check_exercise_must_fail() {
   cat "$WORK/mut-run.log"
   return 0
 }
+
+prove_mutation "a question mark is passed over as part of a word" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  "|| b == 95_u8 || (b >= 48_u8 && b <= 57_u8)" \
+  "|| b == 95_u8 || b == 63_u8 || (b >= 48_u8 && b <= 57_u8)" \
+  -- check_places || status=1
+prove_mutation "the bytes passed over are not counted in the column" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  "    incr_column_number(pos - first)" \
+  "    incr_column_number(0)" \
+  -- check_places || status=1
+prove_mutation "a macro body's comment passes over a brace" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  "b != 10_u8 && b != 123_u8 && b != 92_u8" \
+  "b != 10_u8 && b != 92_u8" \
+  -- check_places || status=1
+prove_mutation "a token after a pragma keeps the file of the one before" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'    @pragma_file = true\n    sync_token_place' \
+  $'    @pragma_file = true' \
+  -- check_places || status=1
+prove_mutation "a line of a macro body starts in column 2" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'        incr_line_number(0)\n        whitespace = true' \
+  $'        incr_line_number(1)\n        whitespace = true' \
+  -- check_places || status=1
+prove_mutation "a line skipped after a macro expression starts in column 2" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  $'        incr_line_number(0)\n      end\n      next_char' \
+  $'        incr_line_number(1)\n      end\n      next_char' \
+  -- check_places || status=1
 
 prove_mutation "altering keyword 'pub' recognition in lexer" \
   "$REPO/src/compiler/syntax/lexer.iyi" \

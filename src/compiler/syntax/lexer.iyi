@@ -137,6 +137,7 @@ pub class Lexer
     @place_told = false
     @macro_site_line = value
   end
+
   # The column of that site: it holds for the whole expansion, so no push, pop or pragma saves or clears it.
   getter macro_site_column : Int32 = 0
 
@@ -144,6 +145,7 @@ pub class Lexer
     @place_told = false
     @macro_site_column = value
   end
+
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
   property line_origins : Hash(Int32, Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
@@ -2918,7 +2920,7 @@ pub class Lexer
   def skip_macro_whitespace : Nil
     while current_char.ascii_whitespace?
       if current_char == '\n'
-        incr_line_number(1)
+        incr_line_number(0)
       end
       next_char
     end
@@ -3288,7 +3290,7 @@ pub class Lexer
       end
       case char
       when '\n'
-        incr_line_number(1)
+        incr_line_number(0)
         whitespace = true
         beginning_of_line = true
         char = next_char

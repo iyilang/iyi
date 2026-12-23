@@ -85,6 +85,14 @@ if ! build_tool compile_tool || [ ! -x "$COMPILE" ]; then
   exit 1
 fi
 echo "  built iyi-compile-native from $TOOL_SRC, for $PORT_TARGET"
+# The clean tool is kept aside with the digest of the sources it was built from. A mutation proof rebuilds the tool from
+# its mutated source and puts the source back; the clean tool the later checks use is then this copy, when the sources
+# are what they were, and is built again from them when they are not.
+CLEAN_COMPILE="$WORK/compile_native.clean$EXE"
+CLEAN_TREE=""
+if cp "$COMPILE" "$CLEAN_COMPILE"; then
+  CLEAN_TREE="$(mutation_tree_digest "$REPO/src")"
+fi
 
 echo
 echo "== 2. Whole program execution parity: pure iyi compiler vs shipped compiler"
@@ -745,6 +753,14 @@ leaf_yield_port() {
 leaf_assign_port() {
   prelude_port leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi
 }
+# A struct in a tuple that is an instance variable or a getter's answer is changed inside the tuple.
+tuple_element_receiver_port() {
+  prelude_port tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi
+}
+# A cast that is truthy does not narrow the variable it casts.
+cast_no_narrow_port() {
+  prelude_port cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -856,19 +872,19 @@ macro_type_class_port() {
 }
 # The methods of a node in macro code (macros/collections.iyi, strings.iyi, nodes.iyi), each fixture's output against hosted's.
 macro_collections_port() {
-  prelude_port macro_collections "$REPO/bench/fixtures" compile_macro_collections.iyi
+  prelude_port macro_collections "$REPO/bench/fixtures/compile_macro_collections" main.iyi
 }
 macro_strings_port() {
-  prelude_port macro_strings "$REPO/bench/fixtures" compile_macro_strings.iyi
+  prelude_port macro_strings "$REPO/bench/fixtures/compile_macro_strings" main.iyi
 }
 macro_node_fields_port() {
-  prelude_port macro_node_fields "$REPO/bench/fixtures" compile_macro_node_fields.iyi
+  prelude_port macro_node_fields "$REPO/bench/fixtures/compile_macro_node_fields" main.iyi
 }
 macro_numbers_port() {
-  prelude_port macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi
+  prelude_port macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi
 }
 settled_returns_port() {
-  prelude_port settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi
+  prelude_port settled_returns "$REPO/bench/fixtures/compile_settled_returns" main.iyi
 }
 # A block's parameter types are the virtual types of the classes the proc type written for it names.
 block_input_virtual_port() {
@@ -1312,6 +1328,24 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt")" = "$(printf '%s' "12 bumped 10|1005 bumped 5 7|3 set 1|101|1025|1028 1025|7|1" | tr '|' '\n')" ] \
+   && tuple_element_receiver_port; then
+  echo "  compile_tuple_element_receiver: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_tuple_element_receiver diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_cast_no_narrow.txt")" = "$(printf 'number, int 1\nother, text a\nother, bool true\nother, nothing\nthen (Int32 | Nil)\nelse (Int32 | Nil)\nint 7\nbool false\n7\n8')" ] \
+   && cast_no_narrow_port; then
+  echo "  compile_cast_no_narrow: identical stdout ($(tr -d '\r' < "$WORK/out_cr_cast_no_narrow.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_cast_no_narrow diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5\nbranched\nasked\nset before')" ] \
    && leaf_assign_port; then
@@ -1575,7 +1609,7 @@ fi
 rm -f "$WORK/why"
 for methods in "macro_collections [3, 1, 2]" "macro_strings ['h', 'e', 'l', 'l', 'o', ',', ' ', 'w', 'o', 'r', 'l', 'd', '\\n', 'a', 'g', 'a', 'i', 'n', ':', 'x'] of ::Char" "macro_node_fields foo"; do
   stem="${methods%% *}"
-  if prelude_shipped "$stem" "$REPO/bench/fixtures" "compile_$stem.iyi" \
+  if prelude_shipped "$stem" "$REPO/bench/fixtures/compile_$stem" main.iyi \
      && [ "$(tr -d '\r' < "$WORK/out_cr_$stem.txt" | head -1)" = "${methods#* }" ] && "${stem}_port"; then
     echo "  compile_$stem: identical stdout ($(wc -l < "$WORK/out_cr_$stem.txt" | tr -d ' ') lines)"
   else
@@ -1585,7 +1619,7 @@ for methods in "macro_collections [3, 1, 2]" "macro_strings ['h', 'e', 'l', 'l',
   fi
   rm -f "$WORK/why"
 done
-if prelude_shipped macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi \
+if prelude_shipped macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | head -6 | tr '\n' ' ')" = "3.5 Float64 3.5 4.5 1.0 3.75 " ] \
    && macro_numbers_port; then
   echo "  compile_macro_numbers: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | tr '\n' ' '))"
@@ -1595,7 +1629,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi \
+if prelude_shipped settled_returns "$REPO/bench/fixtures/compile_settled_returns" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_settled_returns.txt")" = "$(printf '1\nfound\nmissing\nno names')" ] \
    && settled_returns_port; then
   echo "  compile_settled_returns: identical stdout ($(tr -d '\r' < "$WORK/out_cr_settled_returns.txt" | tr '\n' ' '))"
@@ -2337,6 +2371,9 @@ check_refusal() {
     compile_noreturn_class_refused.iyi)
       expected="undefined method 'zork' for NoReturn.class"
       ;;
+    compile_macro_number_zero_refused.iyi)
+      expected="Division by 0"
+      ;;
     compile_ivar_union_refused.iyi)
       expected="instance variable '@a' of K must be (Int32 | Nil), not (Int32 | String | Nil)"
       ;;
@@ -2447,6 +2484,10 @@ check_refusal_rebuilt() {
 # source before any later check uses it.
 rebuild_clean_compile() {
   rm -f "$COMPILE"
+  if [ -n "$CLEAN_TREE" ] && [ "$(mutation_tree_digest "$REPO/src")" = "$CLEAN_TREE" ] &&
+     mutation_copy "$CLEAN_COMPILE" "$COMPILE" && chmod +x "$COMPILE"; then
+    return 0
+  fi
   if ! build_tool clean_compiler; then
     echo "  ERROR: could not rebuild the clean compiler after a mutation"
     cat "$WORK/clean_compiler.build.log"
@@ -3811,6 +3852,18 @@ mutate_compiler_source "a variable assigned a leaf call before the && ends is no
   '          next if cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   '          next if true || cond_vars.has_key?(name) || cond_untyped.has_key?(name)' \
   -- check_port_fn leaf_assign_port
+# A struct in a tuple that is an instance variable or a getter's answer is changed inside the tuple.
+mutate_compiler_source "a tuple's element is read from a loaded copy of the tuple" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    visit_node_address(low, receiver)' \
+  '    visit_node(low, receiver)' \
+  -- check_port_fn tuple_element_receiver_port
+# `x.as?(T)` in a condition does not narrow x.
+mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @needs_type_filters = 0\n    result = visit_nilable_cast(self, node)' \
+  $'    result = visit_nilable_cast(self, node)' \
+  -- check_port_fn cast_no_narrow_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      from = collect.number + 1' \
@@ -3876,11 +3929,15 @@ mutate_compiler_source "a default's restriction binds no free variable for the b
   '      bound.each { |name, type| recorded[name] = type if false }' \
   -- check_port_fn free_metaclass_named_port
 # A free variable under `.class` binds from a named argument.
+# The matcher restricts a named argument by the written type, which reads the binding itself: the check switches that rule off.
 mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
   '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
-  -- check_port_fn free_metaclass_named_port
+  -- mutation_with_line "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  check_port_fn free_metaclass_named_port
 # The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
 # own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
 # replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it
@@ -3945,7 +4002,7 @@ mutate_compiler_source "an untyped call on an abstract leaf is a node with no ty
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return nil if reason == LEAF_CALL_REASON' \
   '        raise(reason) if reason == LEAF_CALL_REASON' \
-  -- check_port_fn abstract_leaf_port
+  -- check_port_fn leaf_branch_port
 mutate_compiler_source "a generic class nothing instantiates is no leaf" \
   "$REPO/src/compiler/types/types.iyi" \
   '      return instances.all? { |instance| abstract_leaf?(instance) }' \
@@ -4703,7 +4760,7 @@ mutate_compiler_source "a macro's remainder by zero is answered" \
   "$REPO/src/compiler/macros/numbers.iyi" \
   '    return result.as(MathError).message if result.is_a?(MathError)' \
   '    return NumberLiteral.new("0", NumberKind::I32) if result.is_a?(MathError)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi" --prelude
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

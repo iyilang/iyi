@@ -1371,7 +1371,7 @@
   5 GiB. On Linux x86_64 the compiler's own source peaks at 5.6 GB, from 9.0,
   in 112 s of CPU time, from 131. Two iyi-web programs peak at 1.0 and 1.2 GB,
   from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
-  in 11% and 13% fewer instructions. What the compiler writes is the same.
+  in 13% and 11% fewer instructions. What the compiler writes is the same.
 
 - **A program the self-hosted compiler refuses is typed once or twice, not up
   to 64 times.** Every def that does not type is found in one pass; a second
@@ -2710,12 +2710,32 @@
   `chr`, `kind`, `to_number` and `zero?` were refused by name. A result
   that does not fit its kind and a division by zero are refused with
   hosted's message.
+
+- **The self-hosted compiler changes a struct held in a tuple where the
+  tuple lives.** `@pair[1].bump(1)`, `pair[1].x = 1` through a getter and
+  `h.pair[1].bump(1)` changed a copy of the element, and the program went on
+  with the old value: a tuple or named tuple in an instance variable, in a
+  struct's or a generic's instance variable, or picked by a branch.
+
 - **The self-hosted compiler keeps what a block returns out of a method
   called in a loop's block.** Under a local declared with a type
   (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
   was typed as `find`'s last value alone: a value stored elsewhere in the
   same block read as nil, and most such programs were refused with
   "downcast Nil to (Int32 | Nil)".
+- **The self-hosted compiler types more of the programs that use the `db`
+  library and its drivers as hosted does.** An `Array(V)` of a recursive alias
+  compared with an array of one of its members answered false when another
+  file wrote the alias. A def declared to answer an error type has that type,
+  virtual, whatever its body answers; a call through a virtual receiver that
+  one def of a subclass answers takes that class as `self`; a call on an
+  abstract type with no concrete class leaves what reads it untyped instead
+  of refusing the program; the class of a union and of a generic instance is
+  read in macros and restrictions. Macro code can write
+  `hash[key] = value`, read a named tuple's type by key, write
+  `%name{exps}` and ask a path, a generic or a union to `resolve`, and an
+  import of a moved package gives hosted's warning. A method a lib's typedef
+  does not have is refused with the typedef's name.
 - **The self-hosted compiler types a variable a `defer` or a proc closes
   over once per instance of its method.** A generic method called with
   two argument lists was refused when a closure read a variable assigned
@@ -2830,8 +2850,10 @@
   (#409, Jason Waldrip).** The linked file's name
   is made beside the output by an exclusive create, the first of a hundred
   `.iyi-link_N` names that nothing is at, so a missing or cross-volume
-  temporary directory no longer panics with "Cannot resolve realpath" and a
-  file of that name a user keeps is left as it was.
+  temporary directory (an output on another Windows drive) no longer panics
+  with "Cannot resolve realpath" and a file of that name a user keeps is left
+  as it was. The stage-one gate checks a build with a nonexistent temporary
+  directory.
 
 - **An operand that never returns ends the construct that holds it, and a
   call with a part that never returns is typed as hosted types it.** A
@@ -2871,11 +2893,6 @@
   runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
   a stress program (a fifth thread collecting back to back) whose control, the
   C `exit`, hangs 88 runs in 1,500.
-
-- **Self-hosted builds can link to an output on a different Windows drive
-  from the temporary directory.** The linker creates its temporary file
-  beside the output before renaming it into place. The stage-one gate checks
-  a build with a nonexistent temporary directory.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,

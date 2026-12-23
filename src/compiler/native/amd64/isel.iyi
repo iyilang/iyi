@@ -178,6 +178,10 @@ class X64Isel
     @mf = MFunction.new(@fn.name)
     @mf.isa = isa_amd64
     @mf.regs = @desc.regs
+    if set = @desc.recordless
+      @mf.regs = set
+      @mf.no_frame_record = true
+    end
     @values = [] of Value
     @leaves = [] of Array(Int32)
     @index = Hash(Value, Int32).new
@@ -1058,6 +1062,14 @@ class X64Isel
     emit(m)
   end
 
+  # The base of the caller's outgoing area, less the 16 bytes of the saved rbp and the return address: a function that
+  # reads arguments from there keeps its frame record.
+  def incoming_base : Operand
+    @mf.regs = @desc.regs
+    @mf.no_frame_record = false # record-for-stack-arguments
+    phys(@desc.frame_pointer)
+  end
+
   # Parameters arrive by the convention: registers, or the caller's outgoing area above the return address
   # (rbp + 16, with the saved rbp and the return address below it).
   def lower_params : Nil
@@ -1085,7 +1097,7 @@ class X64Isel
       locs = call.args[i]
       t = params[i]
       if locs.size > 0 && locs[0].kind == loc_memory
-        incoming = phys(@desc.frame_pointer)
+        incoming = incoming_base
         if !iyi && i < byval[0].size && byval[0][i] > 0_i64
           # A byval parameter is the address of the caller's copy, which lies in the argument area.
           m = xop(XOp::Lea)
@@ -1112,7 +1124,7 @@ class X64Isel
           m.size = 64
           m.imm = 16_i64 + locs[0].offset
           m.defs << vop(p)
-          m.uses << phys(@desc.frame_pointer)
+          m.uses << incoming_base
           emit(m)
         end
         flat = flatten_leaves(@layout, t)
@@ -1155,7 +1167,7 @@ class X64Isel
             m.fp = loc.fp
             m.imm = 16_i64 + loc.offset
             m.defs << vop(dst)
-            m.uses << phys(@desc.frame_pointer)
+            m.uses << incoming_base
             emit(m)
           end
           if loc.leaf_type.int? && loc.leaf_type.bits < 64

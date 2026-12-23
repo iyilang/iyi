@@ -516,6 +516,7 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   set_code = XOp::MovFp.value.to_i32
   pop_code = XOp::PopFp.value.to_i32
   ret_code = XOp::Ret.value.to_i32
+  save_code = XOp::SpStore.value.to_i32
   adjust_code = XOp::SpAdjust.value.to_i32
   fn.blocks.each do |b|
     offsets << enc.here
@@ -544,6 +545,9 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
         end
         cfa = cfa - inst.imm
         events << FrameEvent.new(enc.here.to_i32, FrameOp::AllocStack, 0, cfa)
+      elsif code == save_code && inst.uses[0].kind == OperandKind::Physical && inst.uses[0].reg == rbp
+        # A frame of C's under this one may be measured from rbp: the walk needs the value this function found there.
+        events << FrameEvent.new(enc.here.to_i32, FrameOp::SaveReg, 0, cfa - inst.imm)
       elsif code == pop_code
         unless epilogue
           body_cfa = cfa

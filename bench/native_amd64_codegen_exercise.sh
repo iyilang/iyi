@@ -1240,10 +1240,19 @@ prove_mutation "variadic call: al says no xmm register carries an argument" "$IS
   '      count.imm = sse_used.to_i64 # variadic-al' \
   '      count.imm = 0_i64 # variadic-al' \
   check_abi
-prove_mutation "frame: the stack size is rounded to 8 bytes, so a call is made on a misaligned stack" \
+prove_mutation "frame: the stack size of a function with a record is rounded to 8 bytes, so a call is made on a misaligned stack" \
   src/compiler/native/frame.iyi \
   '  f.frame_size = round_up(offset, stack_align)' \
   '  f.frame_size = round_up(offset, 8_i64)' \
+  check_abi
+prove_mutation "frame: a function without a record leaves the return address out of its alignment" \
+  src/compiler/native/frame.iyi \
+  'round_up(bytes + 8_i64, stack_align) - 8_i64' \
+  'round_up(bytes, stack_align)' \
+  check_abi
+prove_mutation "frame: a function that reads stack arguments through rbp does not set it" "$ISEL" \
+  '    @mf.no_frame_record = false # record-for-stack-arguments' \
+  '    nil # record-for-stack-arguments' \
   check_abi
 prove_mutation "frame: callee-saved registers are not saved in the prologue" \
   src/compiler/native/frame.iyi \
@@ -1761,11 +1770,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 132 ] || fail "the mutation inventory is not 132"
+[ "$mutation_total" -eq 134 ] || fail "the mutation inventory is not 134"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 132 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 134 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 132 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 134 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

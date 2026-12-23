@@ -126,6 +126,9 @@ def frame_program(w : SectionWriter, desc : FrameDesc, x86 : Bool, align : Int64
     elsif op == FrameOp::AllocStack
       w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset
       put_uleb(w, e.value)
+    elsif op == FrameOp::SaveReg && x86
+      w.put_le(0x86_i64, 1) # DW_CFA_offset rbp, cfa-value
+      put_uleb(w, e.value // 8_i64)
     elsif op == FrameOp::EpilogueStart
       w.put_le(0x0a_i64, 1) # DW_CFA_remember_state
     elsif op == FrameOp::PopFrameRecord

@@ -757,6 +757,10 @@ leaf_assign_port() {
 tuple_element_receiver_port() {
   prelude_port tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_element_receiver" main.iyi
 }
+# A cast that is truthy does not narrow the variable it casts.
+cast_no_narrow_port() {
+  prelude_port cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" main.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1320,6 +1324,15 @@ if prelude_shipped tuple_element_receiver "$REPO/bench/fixtures/compile_tuple_el
   echo "  compile_tuple_element_receiver: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_element_receiver.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_tuple_element_receiver diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_cast_no_narrow.txt")" = "$(printf 'number, int 1\nother, text a\nother, bool true\nother, nothing\nthen (Int32 | Nil)\nelse (Int32 | Nil)\nint 7\nbool false\n7\n8')" ] \
+   && cast_no_narrow_port; then
+  echo "  compile_cast_no_narrow: identical stdout ($(tr -d '\r' < "$WORK/out_cr_cast_no_narrow.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_cast_no_narrow diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3837,6 +3850,12 @@ mutate_compiler_source "a tuple's element is read from a loaded copy of the tupl
   '    visit_node_address(low, receiver)' \
   '    visit_node(low, receiver)' \
   -- check_port_fn tuple_element_receiver_port
+# `x.as?(T)` in a condition does not narrow x.
+mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @needs_type_filters = 0\n    result = visit_nilable_cast(self, node)' \
+  $'    result = visit_nilable_cast(self, node)' \
+  -- check_port_fn cast_no_narrow_port
 mutate_compiler_source "the defs after one whose typing raised are not typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      from = collect.number + 1' \

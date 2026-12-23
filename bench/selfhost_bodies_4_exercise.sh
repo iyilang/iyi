@@ -250,7 +250,7 @@ body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$
   "    nil
     then_dead = @narrowed_out" -- bodies_at_floor || status=1
 body_prove prove_mutation "if x.nil?, unless x and !x narrow the else branch" "$MAIN_VISITOR" \
-  "    filter_vars(TypeFilters.invert(cond_type_filters))
+  "    filter_vars(else_filters)
     else_dead = @narrowed_out" \
   "    nil
     else_dead = @narrowed_out" -- bodies_at_floor || status=1
@@ -259,9 +259,16 @@ body_prove prove_mutation "while cond narrows its variable in the loop body" "$M
   "      nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "early exit in then branch narrows the rest of the body" "$MAIN_VISITOR" \
   "      elsif then_unreachable
-        merged_vars[name] = else_var" \
+        merged = else_var" \
   "      elsif false
-        merged_vars[name] = else_var" -- bodies_at_floor || status=1
+        merged = else_var" -- bodies_at_floor || status=1
+# An `if` with no else lends its else branch the locals from before it, unless the condition's filters write them.
+body_prove prove_mutation "the filters of an else branch that is not there write the locals from before the if" "$MAIN_VISITOR" \
+  "    @vars = node.else.is_a?(Nop) && !filters_local?(else_filters, cond_vars) ? cond_vars : cond_vars.dup" \
+  "    @vars = node.else.is_a?(Nop) ? cond_vars : cond_vars.dup" -- bodies_at_floor || status=1
+body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
+  "          merged_vars.delete(name)" \
+  "          nil" -- bodies_at_floor || status=1
 # A variable no branch of an `if` rebinds keeps its type from before the `if` (hosted merge_if_var): the union
 # `(GMeta | Ty+ | Nil)` a negated `&&` makes reaches ucol_sink_keep and ucol_sink_and whole, where merging the
 # branches' types folds it into `(Ty+ | Nil)`. An assignment, a loop, a call with a block and an inner `if` that

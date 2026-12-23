@@ -5957,6 +5957,13 @@ pub class MainVisitor < TypeNodeHost
     "variable '#{name}' cannot be typed"
   end
 
+  # Whether the filters name one of the locals: applying them to these may write the table.
+  def filters_local?(filters : TypeFilters?, locals : Hash(String, Type)) : Bool
+    return false if filters.nil?
+    filters.as(TypeFilters).pos.each_key { |name| return true if locals.has_key?(name) }
+    false
+  end
+
   # Applies a TypeFilters map to @vars for the current branch.
   def filter_vars(filters : TypeFilters?) : Nil
     return nil if filters.nil?
@@ -6345,12 +6352,14 @@ pub class MainVisitor < TypeNodeHost
     then_type_filters = @type_filters
     then_unreachable = @unreachable
 
-    @vars = cond_vars.dup
+    else_filters = TypeFilters.invert(cond_type_filters)
+    # Only the filters write a local in a branch that is not there, and the merge reads its table alone.
+    @vars = node.else.is_a?(Nop) && !filters_local?(else_filters, cond_vars) ? cond_vars : cond_vars.dup
     @untyped_locals = cond_untyped.dup
     @type_filters = nil
     @unreachable = false
     @narrowed_out = false
-    filter_vars(TypeFilters.invert(cond_type_filters))
+    filter_vars(else_filters)
     else_dead = @narrowed_out
     else_frame = open_branch_frame(cond_type_filters, true)
     node.else = splice_def_body(node.else)

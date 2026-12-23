@@ -867,10 +867,10 @@ macro_type_class_port() {
   prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
 }
 macro_numbers_port() {
-  prelude_port macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi
+  prelude_port macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi
 }
 settled_returns_port() {
-  prelude_port settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi
+  prelude_port settled_returns "$REPO/bench/fixtures/compile_settled_returns" main.iyi
 }
 # A block's parameter types are the virtual types of the classes the proc type written for it names.
 block_input_virtual_port() {
@@ -1584,7 +1584,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped macro_numbers "$REPO/bench/fixtures" compile_macro_numbers.iyi \
+if prelude_shipped macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | head -6 | tr '\n' ' ')" = "3.5 Float64 3.5 4.5 1.0 3.75 " ] \
    && macro_numbers_port; then
   echo "  compile_macro_numbers: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | tr '\n' ' '))"
@@ -1594,7 +1594,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped settled_returns "$REPO/bench/fixtures" compile_settled_returns.iyi \
+if prelude_shipped settled_returns "$REPO/bench/fixtures/compile_settled_returns" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_settled_returns.txt")" = "$(printf '1\nfound\nmissing\nno names')" ] \
    && settled_returns_port; then
   echo "  compile_settled_returns: identical stdout ($(tr -d '\r' < "$WORK/out_cr_settled_returns.txt" | tr '\n' ' '))"

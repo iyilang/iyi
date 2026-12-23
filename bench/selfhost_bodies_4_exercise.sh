@@ -135,7 +135,7 @@ forward_components_at_expected() {
     return $?
   fi
   local rc=0
-  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|69|71)' \
+  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(46|47|48|49|50|54|56|70|72)' \
     'argument type was omitted from a key|return type was omitted from a key|virtual argument type was erased|virtual return type was erased|same forwarded proc type did not share both keys|written blocks were merged|yielding blocks were merged|same-entry proc-only cache missed|proc-only cache accepted changed entry flow' \
     "$WORK/forward_components$EXE" || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"

@@ -2503,6 +2503,27 @@
 
 ### Fixed
 
+- **On Windows, the compiler's own tools end with the runtime's `exit`, not
+  the C library's.** `iyi-compile-native`, the loader's refusals, the stage-one
+  driver and the other tools under `src/compiler/tools/` ended with a declared
+  `LibC.exit`, which on Windows is `ExitProcess`: it ends every other thread
+  first, and a collection of the tool's phase threads that had just suspended
+  the main thread left it suspended with nobody to resume it, one thread in
+  Wait/Suspended, no CPU, and a process neither `taskkill` nor `Stop-Process`
+  could end. One refusal in about sixty hung (34 of 3,000 runs of
+  `lowprim_char_ord.iyi` here), and the pipeline gates, which run the tool
+  over hundreds of refusals, hung four Windows shards at the job's four hours.
+  The tools end with `exit(status)` now, which keeps the runtime lock and
+  ends the process with `TerminateProcess`: 0 in 1,500 of the refusals, and 0
+  in 3,000 of a program that allocates on four threads and ends at once by
+  `exit`, by an unhandled raise or by returning from `main`, built by the
+  hosted compiler and by the self-hosted one (7 in 3,000 by the C library's). A program of
+  yours that declares the C library's `exit` in a `lib` and calls it keeps the
+  hazard on Windows: call `exit` instead. `bench/selfhost_win_exit_exercise.sh`
+  runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
+  a stress program (a fifth thread collecting back to back) whose control, the
+  C `exit`, hangs 88 runs in 1,500.
+
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
   the CHANGELOG has said since 0.15.1 that a consumer's `import` reads that

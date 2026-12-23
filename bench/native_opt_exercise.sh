@@ -534,6 +534,14 @@ for file in "$FIXTURES/switch/"*.ir; do
   fixture_stats switch "$file"
 done
 
+echo '== 2b3. allocas that share a frame slot'
+for file in "$FIXTURES/stack-share/"*.ir; do
+  case "$file" in *.out.ir) continue ;; esac
+  name=$(basename "$file" .ir)
+  if [ -f "$FIXTURES/stack-share/$name.out.ir" ]; then fixture_check stack-share "$name" changed; else fixture_check stack-share "$name" keep; fi
+  fixture_stats stack-share "$file"
+done
+
 echo '== 2c. loop-invariant code motion'
 for file in "$FIXTURES/licm/"*.ir; do
   case "$file" in *.out.ir) continue ;; esac
@@ -603,7 +611,7 @@ else
 fi
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nstack-share\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1552,6 +1560,56 @@ prove_mutation 'SW7: the chain is made from any of its tests' src/compiler/ir/op
   '    next if false && continues_chain?(block, candidate.as(CompareLink)) #' \
   -- mutation_check SW7 switch chain_to_switch || fail 'SW7 was not caught'
 mutation_result SW7
+prove_mutation 'SS1: one write of a part ends the need for the whole' src/compiler/ir/opt/stack_share.iyi \
+  '        whole = parts[access.slot] == all_parts(size) # stack-share-whole' \
+  '        whole = true # stack-share-whole' \
+  -- mutation_check SS1 stack-share part_written_keep || fail 'SS1 was not caught'
+mutation_result SS1
+prove_mutation 'SS2: a read between two part writes does not count' src/compiler/ir/opt/stack_share.iyi \
+  '        parts[access.slot] = 0_u64 # stack-share-read-between' \
+  '        nil # stack-share-read-between' \
+  -- mutation_check SS2 stack-share part_written_keep || fail 'SS2 was not caught'
+mutation_result SS2
+prove_mutation 'SS3: an alloca whose address is not followed shares' src/compiler/ir/opt/stack_share.iyi \
+  '      order << k if @slots[k].private_use # stack-share-private' \
+  '      order << k # stack-share-private' \
+  -- mutation_check SS3 stack-share followed_keep || fail 'SS3 was not caught'
+mutation_result SS3
+prove_mutation 'SS4: allocas needed at the same time share' src/compiler/ir/opt/stack_share.iyi \
+  '        break unless set?(crowds[group], slot) || meets?(@rivals[slot], members[group]) # stack-share-rivals' \
+  '        break # stack-share-rivals' \
+  -- mutation_check SS4 stack-share both_live_keep || fail 'SS4 was not caught'
+mutation_result SS4
+prove_mutation 'SS5: the source of a copy is not read' src/compiler/ir/opt/stack_share.iyi \
+  '      note(b, at, address, k == 0, size) #' \
+  '      note(b, at, address, true, size) #' \
+  -- mutation_check SS5 stack-share one_instruction_keep || fail 'SS5 was not caught'
+mutation_result SS5
+prove_mutation 'SS6: the slot keeps the alignment of its first alloca' src/compiler/ir/opt/stack_share.iyi \
+  '        aligns[group] = @slots[slot].align if aligns[group] < @slots[slot].align # stack-share-align' \
+  '        nil # stack-share-align' \
+  -- mutation_check SS6 stack-share alignment || fail 'SS6 was not caught'
+mutation_result SS6
+prove_mutation 'SS7: a function a call returns to twice shares' src/compiler/ir/opt/stack_share.iyi \
+  '        return false if returns_twice_call?(inst) # stack-share-returns-twice' \
+  '        nil # stack-share-returns-twice' \
+  -- mutation_check SS7 stack-share returns_twice_keep || fail 'SS7 was not caught'
+mutation_result SS7
+prove_mutation 'SS8: a stored address counts as a write to the alloca' src/compiler/ir/opt/stack_share.iyi \
+  '            if k == 1 && plain?(inst) # stack-share-stored-address' \
+  '            if plain?(inst) # stack-share-stored-address' \
+  -- mutation_check SS8 stack-share followed_keep || fail 'SS8 was not caught'
+mutation_result SS8
+prove_mutation 'SS9: an alloca nothing has written yet is live' src/compiler/ir/opt/stack_share.iyi \
+  '            row[w] = row[w] | (live[w] & seen[w])' \
+  '            row[w] = row[w] | live[w]' \
+  -- mutation_check SS9 stack-share paths || fail 'SS9 was not caught'
+mutation_result SS9
+prove_mutation 'SS10: what an earlier block wrote is not known past the next block' src/compiler/ir/opt/stack_share.iyi \
+  '            now = begun[s][w] | begun[b][w] | touched[b][w]' \
+  '            now = begun[s][w] | touched[b][w]' \
+  -- mutation_check SS10 stack-share loop_carried_keep || fail 'SS10 was not caught'
+mutation_result SS10
 prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
   '(cost <= 64 && in_loop?(fn, block))' \
   '(cost <= 64)' \

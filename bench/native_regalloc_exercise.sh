@@ -894,6 +894,28 @@ else
   cat "$WORK/caller_saved_cross.pristine.log"
 fi
 
+# A store of a register to a spill slot is no store when the register was loaded from the slot or stored to it and neither
+# has changed since.
+check_spill_store_redundant() {
+  local ignored=$1 exe="$WORK/spill-store-redundant-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_store_redundant.iyi")" >"$WORK/spill-store-redundant.log" 2>&1; then
+    cat "$WORK/spill-store-redundant.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 1 1 1 1 2 0 1 1 amd64 0 1 1 1 1 2 0 1 1" ]; then
+    echo "a spill store was dropped that stores something new, or one that stores what the slot holds was kept: $line"
+    return 1
+  fi
+  echo "redundant spill stores: a store of what the slot holds is dropped and no other, on aarch64 and amd64"
+}
+if ! check_spill_store_redundant "$DRV" >"$WORK/spill_store_redundant.pristine.log" 2>&1; then
+  cat "$WORK/spill_store_redundant.pristine.log"
+  fail "redundant spill store fixture"
+else
+  cat "$WORK/spill_store_redundant.pristine.log"
+fi
+
 # A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
 check_spill_copy_slots() {
   local ignored=$1 exe="$WORK/spill-copy-slots-$RANDOM$EXE" line
@@ -1880,6 +1902,26 @@ prove_mutation "caller-saved crossing: the values a call crosses in caller-saved
   '  scan.insert_call_saves
 ' '  nil
 '
+prove_mutation "redundant spill stores: a register written after its load still holds the slot" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  $'          r = register_of(fn, op)\n          equal[r].clear if r >= 0 && r < 64\n' \
+  $'          r = register_of(fn, op)\n          nil\n'
+prove_mutation "redundant spill stores: a call leaves the registers holding their slots" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '        if inst.call || !inst.asm.nil?
+          equal.each { |slots| slots.clear }' \
+  '        if false
+          equal.each { |slots| slots.clear }'
+prove_mutation "redundant spill stores: a store to the slot leaves the other registers holding it" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '          forget_slot(equal, slot)
+          equal[r] << slot if r >= 0 && r < 64' \
+  '          equal[r] << slot if r >= 0 && r < 64'
+prove_mutation "redundant spill stores: a load of another slot keeps the register's first slot" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '          equal[r].clear
+          equal[r] << inst.uses[0].reg' \
+  '          equal[r] << inst.uses[0].reg'
 prove_mutation "spill stores: a load of the slot between the two stores does not keep the first" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
   '        pending[slot] = -1 if slot >= 0 && slot <= top' \

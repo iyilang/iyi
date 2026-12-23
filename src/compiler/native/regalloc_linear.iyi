@@ -279,6 +279,97 @@ pub def rewrite_spills(fn : MFunction) : Nil
   end
   drop_dead_spill_stores(fn)
   drop_overwritten_spill_stores(fn)
+  drop_redundant_spill_stores(fn)
+end
+
+# The physical register an operand is, once the homes are chosen: itself, or its value's home. -1 for a spilled value.
+def register_of(fn : MFunction, op : Operand) : Int32
+  return op.reg if op.kind == OperandKind::Physical
+  return fn.vreg_home[op.reg] if op.kind == OperandKind::Virtual && op.reg >= 0 && op.reg < fn.vreg_home.size
+  -1
+end
+
+# A store of a register to a spill slot is no store when the register was loaded from that slot, or stored to it, and
+# neither has changed since: a loop's back edge reloads the values the iteration left alone and stores them back. A
+# register is forgotten when anything writes it, a call or an asm statement clobbers it, and a slot when anything but
+# a spill store names it (a read-modify-write instruction on the slot). Only the allocator's own slots are tracked.
+pub def drop_redundant_spill_stores(fn : MFunction) : Nil
+  top = -1
+  fn.vreg_slot.each do |slot|
+    top = slot if slot > top
+  end
+  return nil if top < 0
+  spill = bool_row(top + 1)
+  fn.vreg_home.each_with_index do |home, v|
+    spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
+  end
+  fn.blocks.each do |block|
+    insts = block.insts
+    # The slots each register is known to equal.
+    equal = Array(Array(Int32)).new(64) { [] of Int32 }
+    gone = nil.as(Array(Bool)?)
+    k = 0
+    while k < insts.size
+      inst = insts[k]
+      if is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot && inst.uses[1].reg >= 0 && inst.uses[1].reg <= top && spill[inst.uses[1].reg]
+        r = register_of(fn, inst.uses[0])
+        slot = inst.uses[1].reg
+        if r >= 0 && r < 64 && member?(equal[r], slot) # redundant-spill-store
+          rows = gone
+          if rows.nil?
+            rows = Array(Bool).new(insts.size, false)
+            gone = rows
+          end
+          rows[k] = true
+        else
+          forget_slot(equal, slot)
+          equal[r] << slot if r >= 0 && r < 64
+        end
+      elsif is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot && inst.uses[0].reg >= 0 && inst.uses[0].reg <= top && spill[inst.uses[0].reg] && inst.defs.size == 1
+        r = register_of(fn, inst.defs[0])
+        if r >= 0 && r < 64
+          equal[r].clear
+          equal[r] << inst.uses[0].reg
+        end
+      else
+        inst.defs.each do |op|
+          r = register_of(fn, op)
+          equal[r].clear if r >= 0 && r < 64
+        end
+        inst.clobbers.each { |r| equal[r].clear if r >= 0 && r < 64 }
+        if inst.call || !inst.asm.nil?
+          equal.each { |slots| slots.clear }
+        end
+        inst.uses.each do |op|
+          forget_slot(equal, op.reg) if op.kind == OperandKind::FrameSlot
+        end
+      end
+      k = k + 1
+    end
+    rows = gone
+    unless rows.nil?
+      kept = Array(MInst).new(insts.size)
+      k = 0
+      while k < insts.size
+        kept << insts[k] unless rows[k]
+        k = k + 1
+      end
+      block.insts = kept
+    end
+  end
+  nil
+end
+
+# No register is known to equal the slot any more.
+def forget_slot(equal : Array(Array(Int32)), slot : Int32) : Nil
+  equal.each do |slots|
+    next unless member?(slots, slot)
+    kept = [] of Int32
+    slots.each { |s| kept << s if s != slot }
+    slots.clear
+    kept.each { |s| slots << s }
+  end
+  nil
 end
 
 # A store to a spill slot that the same block stores to again before anything reads it, and with no way out of the block

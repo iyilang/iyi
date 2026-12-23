@@ -10,13 +10,19 @@ export IYI_PATH="$(native_path "$REPO/src")"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/copy-run.XXXXXX") || exit 1
 trap 'rm -rf "$WORK"' EXIT
 tool="$WORK/compile-native$EXE"
+case "$HOST_ID" in
+  darwin-arm64) target=aarch64-apple-darwin ;;
+  linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) target=x86_64-pc-windows-msvc ;;
+  *) host_limited "native copy execution has no target for $HOST_ID"; exit 0 ;;
+esac
 if ! ./bin/iyi build -o "$(native_path "$tool")" "$(native_path "$REPO/src/compiler/tools/compile_native.iyi")" >"$WORK/tool.log" 2>&1; then
   cat "$WORK/tool.log"
   exit 2
 fi
 # The block copy is compiled into --release only, so both tiers are built and run; the default tier keeps the loop.
 check_tier() {
-  if ! "$tool" "$(native_path "$REPO/bench/fixtures/copy_run_parity.iyi")" -o "$(native_path "$WORK/copy$EXE")" --pipeline typed --prelude "$@" >"$WORK/build.log" 2>&1; then
+  if ! "$tool" "$(native_path "$REPO/bench/fixtures/copy_run_parity.iyi")" -o "$(native_path "$WORK/copy$EXE")" --target "$target" --pipeline typed --prelude "$@" >"$WORK/build.log" 2>&1; then
     cat "$WORK/build.log"
     return 2
   fi

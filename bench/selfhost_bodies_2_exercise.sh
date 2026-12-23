@@ -288,7 +288,7 @@ body_prove prove_mutation "written ensure is refused under the prelude" "$MAIN_V
 # The return targets its instantiated def (hosted main_visitor.cr 2096).
 ensure_targets_check() {
   "$IYI" build -o "$WORK_NATIVE/ensure_targets$EXE" "$REPO_NATIVE/bench/selfhost_ensure_targets.iyi" > "$WORK/ensure_targets_build.log" 2>&1 || { body_build_failed "$WORK/ensure_targets_build.log"; return 2; }
-  body_assertion_probe 'selfhost_ensure_targets\.iyi:(17|99|114|130|131)' \
+  body_assertion_probe 'selfhost_ensure_targets\.iyi:(17|99|114|128|132|133)' \
     'return targets a different def|return targets: .*|jump targets: .*|captured block target: .*|captured next targets another def' "$WORK/ensure_targets$EXE"
 }
 echo "== 4d. Return target identity"

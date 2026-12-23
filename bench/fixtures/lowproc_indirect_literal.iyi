@@ -1,5 +1,5 @@
-# A call of a proc that takes a value above 128 bytes, with no proc literal in the program: hosted
-# codegen_primitive_proc_call passes it through memory, which the port does not build, so it refuses by name.
+# A proc literal that takes a value above 128 bytes: hosted passes it through memory in the literal's function
+# (codegen_fun_signature_non_external, is_fun_literal), as the port does.
 struct Large
   @tag : Int8
   @a : Int64
@@ -59,16 +59,5 @@ fun __crystal_raise_overflow : NoReturn
   LibC.exit(99)
 end
 
-class K
-  @p : Proc(Large, Int64)? = nil
-
-  def run(l : Large) : Int64
-    if p = @p
-      p.call(l)
-    else
-      0_i64
-    end
-  end
-end
-
-LibC.exit(K.new.run(Large.new(1_i64)) == 0_i64 ? 7 : 1)
+f = ->(l : Large) { l.value }
+LibC.exit(7)

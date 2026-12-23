@@ -10,7 +10,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{DefUse, Use, local_value?}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast, fold_overflow}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -317,6 +317,32 @@ class Simplifier
     end
   end
 
+  # An overflow intrinsic of two constants is two constants: its result and whether it overflowed.
+  def fold_constant_overflow(inst : Inst, id : IntrinsicId) : Bool
+    return false unless inst.args.size == 2 && inst.args[0].type.int? && inst.args[0].type == inst.args[1].type
+    a = int_value(inst.args[0])
+    b = int_value(inst.args[1])
+    return false if a.nil? || b.nil?
+    folded = fold_overflow(id, inst.args[0].type.bits, a.as(Int64), b.as(Int64))
+    return false if folded.nil?
+    uses = [] of Use
+    @du.uses(inst).each { |use| uses << use }
+    uses.each do |use|
+      return false unless use.user.op == Op::ExtractValue && use.index == 0 && (use.user.aux_int == 0_i64 || use.user.aux_int == 1_i64)
+    end
+    pair = folded.as({Int64, Bool})
+    uses.each do |use|
+      extract = use.user
+      if extract.aux_int == 0_i64
+        replace(extract, @builder.const_int(inst.args[0].type, canonical(inst.args[0].type.bits, pair[0])))
+      else
+        replace(extract, @builder.const_int(extract.type, pair[1] ? 1_i64 : 0_i64))
+      end
+    end
+    erase_unused(inst)
+    true
+  end
+
   def lower_overflow(inst : Inst, op : Op) : Bool
     uses = [] of Use
     @du.uses(inst).each { |use| uses << use }
@@ -403,6 +429,11 @@ class Simplifier
       if value = fold_cast(@builder, inst.op, inst.args[0], inst.type)
         replace(inst, value)
       end
+    when Op::Gep
+      # One index and it is zero: the address is the base, whatever the element type.
+      if inst.args.size == 2 && int_value(inst.args[1]) == 0_i64 && inst.type == inst.args[0].type # gep-zero
+        replace(inst, inst.args[0])
+      end
     when Op::Select
       if same_value?(inst.args[1], inst.args[2]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
         replace(inst, inst.args[1])
@@ -435,7 +466,7 @@ class Simplifier
         if intrinsic.id == IntrinsicId::ExpectI1
           replace(inst, inst.args[0]) if int_value(inst.args[0])
         elsif op = overflow_op(intrinsic.id)
-          lower_overflow(inst, op)
+          lower_overflow(inst, op) unless fold_constant_overflow(inst, intrinsic.id)
         end
       end
     end

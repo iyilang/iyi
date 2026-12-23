@@ -19,10 +19,12 @@
 #   2. The program database: bench/lib/pdb_lines.py walks it as PdbReader does (the GUID, the DBI stream, the module's
 #      procedure records and line blocks) and answers for each address what a Windows backtrace would print.
 #   3. Six broken copies of the writers, each caught by the check above that reads what it wrote.
-#   4. On Linux x86_64: programs whose panic the hosted compiler and the native one print the same (stdout, stderr and
+#   4. On Linux x86_64 and macOS arm64 (the frames of a macOS one compared without the address and the binary's name
+#      libc's backtrace prints): programs whose panic the hosted compiler and the native one print the same (stdout, stderr and
 #      status), through nested calls, blocks, generics, macros, a required file, a task, primitives and procs,
-#      a class variable, and a C library's callback; and two broken copies of the compiler's own half (the offset a call's
-#      row is written at, and the place a call is given), each caught by those programs.
+#      a class variable, and a C library's callback; and broken copies of the compiler's own half (the offset a call's
+#      row is written at, and the place a call is given; on macOS also a naked body's row and the frame pointer of
+#      __iyi_main and of the initializers), each caught by those programs.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
@@ -115,10 +117,27 @@ prove_mutation 'a line block names the wrong line' "$REPO/src/compiler/native/ob
   'body.put_le(row[2].to_i64 & 0xffffff_i64 | 0x80000000_i64, 4)' 'body.put_le((row[2].to_i64 + 1_i64) & 0xffffff_i64 | 0x80000000_i64, 4)' -- check_tables_quiet || status=1
 
 # ── 4. programs, hosted against native (Linux x86_64, where the native build runs here)
-if [ "$HOST_ID" != linux-x86_64 ]; then
-  host_limited 'native backtraces are compared with hosted ones on Linux x86_64; Darwin and Windows have their own companions, measured on those hosts'
-  exit "$status"
-fi
+case "$HOST_ID" in
+  linux-x86_64)
+    TARGET_ARGS="--target x86_64-unknown-linux-gnu"
+    ;;
+  darwin-arm64)
+    # libc's backtrace_symbols_fd prints the binary's name and an address no two builds share; the rest of a frame is compared.
+    TARGET_ARGS=""
+    ;;
+  *)
+    host_limited 'native backtraces are compared with hosted ones on Linux x86_64 and macOS arm64; Windows has its companion (bench/lib/pdb_lines.py), measured on that host'
+    exit "$status"
+    ;;
+esac
+# The frames of a stderr, comparable between two builds: on macOS, the address and the binary's name of each frame are left out.
+frames_of() { # frames_of < stderr
+  if [ "$HOST_ID" = darwin-arm64 ]; then
+    sed -E 's/0x[0-9a-f]+/0xADDR/g; s/^([0-9]+ +)[^ ]+( +0xADDR)/\1BIN\2/'
+  else
+    cat
+  fi
+}
 
 echo '== 4. a panic prints the same frames, hosted and native'
 TOOL="$WORK/typed$EXE"
@@ -144,12 +163,14 @@ programs_equal() { # programs_equal <native tool>
   local tool="$1" name
   for name in $PROGRAMS; do
     "$IYI" build -o "$WORK_NATIVE/h-$name" "$FXN/$name.iyi" > "$WORK/h-$name.build" 2>&1 || { cat "$WORK/h-$name.build"; return 1; }
-    "$tool" "$FXN/$name.iyi" -o "$WORK_NATIVE/p-$name" --target x86_64-unknown-linux-gnu --pipeline typed --prelude > "$WORK/p-$name.build" 2>&1 || { cat "$WORK/p-$name.build"; return 1; }
+    "$tool" "$FXN/$name.iyi" -o "$WORK_NATIVE/p-$name" $TARGET_ARGS --pipeline typed --prelude > "$WORK/p-$name.build" 2>&1 || { cat "$WORK/p-$name.build"; return 1; }
     hs=$(run_status "$WORK/h-$name" "$WORK/h-$name.out" "$WORK/h-$name.err")
     ps=$(run_status "$WORK/p-$name" "$WORK/p-$name.out" "$WORK/p-$name.err")
-    if [ "$hs" != "$ps" ] || ! cmp -s "$WORK/h-$name.out" "$WORK/p-$name.out" || ! cmp -s "$WORK/h-$name.err" "$WORK/p-$name.err"; then
+    frames_of < "$WORK/h-$name.err" > "$WORK/h-$name.frames"
+    frames_of < "$WORK/p-$name.err" > "$WORK/p-$name.frames"
+    if [ "$hs" != "$ps" ] || ! cmp -s "$WORK/h-$name.out" "$WORK/p-$name.out" || ! cmp -s "$WORK/h-$name.frames" "$WORK/p-$name.frames"; then
       echo "  $name: hosted status $hs, native $ps"
-      diff "$WORK/h-$name.err" "$WORK/p-$name.err" | sed -n '1,8p'
+      diff "$WORK/h-$name.frames" "$WORK/p-$name.frames" | sed -n '1,8p'
       return 1
     fi
   done
@@ -177,8 +198,26 @@ check_mutant() { # 1 when the programs catch it, 2 when the broken compiler did 
     *) return 0 ;;
   esac
 }
+if [ "$HOST_ID" = linux-x86_64 ]; then
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
   'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
+else
+# macOS arm64 (T20Batch): the same two halves of the compiler's own, for its selector and encoder, and the three things that
+# make its frames the hosted ones: a naked body's row (a fiber's root frame is named by it), and __iyi_main's and the
+# initializers' frame pointer, which hosted leaves alone so libc's walk shows no frame for them.
+prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/aarch64/encode.iyi" \
+  'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
+prove_mutation 'a naked body is given no line row' "$REPO/src/compiler/native/driver.iyi" \
+  '      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines' '      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines && !mf.as(MFunction).naked' -- check_mutant || status=1
+prove_mutation 'the asm of a naked body carries no place' "$REPO/src/compiler/native/aarch64/isel.iyi" \
+  '      @cur_loc = i.loc
+      lower_asm(' '      @cur_loc = nil
+      lower_asm(' -- check_mutant || status=1
+prove_mutation '__iyi_main sets the frame pointer' "$REPO/src/compiler/native/aarch64/isel.iyi" \
+  '@mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" ||' '@mf.omit_frame_pointer = @darwin && (false ||' -- check_mutant || status=1
+prove_mutation 'an initializer sets the frame pointer' "$REPO/src/compiler/native/aarch64/isel.iyi" \
+  ' || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init"))' ')' -- check_mutant || status=1
+fi
 prove_mutation 'a def call is given no place' "$REPO/src/compiler/lower/call.iyi" \
   '  set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
   mark = fun_raises(low, target, func.name)' '  mark = fun_raises(low, target, func.name)' -- check_mutant || status=1

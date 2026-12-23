@@ -1,0 +1,14 @@
+; iyi-ir 1
+source_filename = "padding_volatile"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i64 @vol(i64 %b) {
+entry:
+  %slot = alloca { i32, i8, i64 }, align 8
+  %p = getelementptr i8, ptr %slot, i64 5
+  volatile store i8 0, ptr %p, align 1
+  %f2 = getelementptr { i32, i8, i64 }, ptr %slot, i64 0, i32 2
+  store i64 %b, ptr %f2, align 8
+  %v = load i64, ptr %f2, align 8
+  ret i64 %v
+}

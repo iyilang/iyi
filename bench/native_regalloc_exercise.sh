@@ -848,6 +848,29 @@ else
   cat "$WORK/copy_redefined.pristine.log"
 fi
 
+# A store to a spill slot that its own block stores to again, with no read of the slot and no way out of the block between
+# the two, is dropped (a call is no way out: a spill slot is the allocator's own); a load, a branch, another block, a
+# slot whose value has a register all keep it. For either instruction set whatever the host.
+check_spill_store_overwritten() {
+  local ignored=$1 exe="$WORK/spill-store-overwritten-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_store_overwritten.iyi")" >"$WORK/spill-store-overwritten.log" 2>&1; then
+    cat "$WORK/spill-store-overwritten.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 1 2 2 1 1 2 1 2 amd64 1 2 2 1 1 2 1 2" ]; then
+    echo "a spill store was dropped that something reads, or one that nothing reads was kept: $line"
+    return 1
+  fi
+  echo "spill stores: an overwritten store is dropped and no other, on aarch64 and amd64"
+}
+if ! check_spill_store_overwritten "$DRV" >"$WORK/spill_store_overwritten.pristine.log" 2>&1; then
+  cat "$WORK/spill_store_overwritten.pristine.log"
+  fail "spill store fixture"
+else
+  cat "$WORK/spill_store_overwritten.pristine.log"
+fi
+
 # Values that cross a call in caller-saved registers are saved before it and reloaded after it, for either instruction
 # set whatever the host: the fixture allocates MIR with more crossing values than callee-saved registers and walks the
 # result by the calling convention alone.
@@ -890,6 +913,29 @@ if ! check_spill_copy_slots "$DRV" >"$WORK/spill_copy_slots.pristine.log" 2>&1; 
   fail "spill copy slots fixture"
 else
   cat "$WORK/spill_copy_slots.pristine.log"
+fi
+
+# The peephole reads a copy through its source only while nothing has written the source: a call clobbers the caller-saved
+# registers of either convention, so a compare after it must still read the copy. The fixture builds the MIR and runs the
+# peephole under the System V and the Win64 clobber sets, on any host.
+check_peephole_call_clobber() {
+  local ignored=$1 exe="$WORK/peephole-call-clobber-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/peephole_call_clobber.iyi")" >"$WORK/peephole-call-clobber.log" 2>&1; then
+    cat "$WORK/peephole-call-clobber.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "sysv 3 win64 3 rbx 3" ]; then
+    echo "a copy was read through its source after a call clobbered the source: $line"
+    return 1
+  fi
+  echo "peephole: a copy is not read through a source a call clobbered, under the System V and the Win64 convention"
+}
+if ! check_peephole_call_clobber "$DRV" >"$WORK/peephole_call_clobber.pristine.log" 2>&1; then
+  cat "$WORK/peephole_call_clobber.pristine.log"
+  fail "peephole call clobber fixture"
+else
+  cat "$WORK/peephole_call_clobber.pristine.log"
 fi
 
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
@@ -1880,15 +1926,31 @@ prove_mutation "coalescing: merge a general value with a floating-point one" \
   '      nil'
 prove_mutation "coalescing: a destination redefined while its source lives is merged with it" \
   src/compiler/native/regalloc_linear.iyi check_copy_redefined \
-  '        d_k = dst_cand[op.reg]
-        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
-  '        d_k = dst_cand[op.reg]
-        conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])'
+  '        conflict[d_k] = true if d_k >= 0 && !own && bit?(live, cand_src[d_k])' \
+  '        conflict[d_k] = false if d_k >= 0 && !own && bit?(live, cand_src[d_k])'
 prove_mutation "caller-saved crossing: the values a call crosses in caller-saved registers are not saved" \
   src/compiler/native/regalloc_linear.iyi check_caller_saved_cross \
   '  scan.insert_call_saves
 ' '  nil
 '
+prove_mutation "spill stores: a load of the slot between the two stores does not keep the first" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
+  '        pending[slot] = -1 if slot >= 0 && slot <= top' \
+  '        nil'
+prove_mutation "spill stores: a branch between the two stores does not keep the first" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
+  '      elsif block_branch?(fn.isa, inst) || table_branch?(fn.isa, inst) || leaves_block?(fn.isa, inst) || inst.terminator || !inst.asm.nil? || (inst.call && !block.eh_succs.empty?)' \
+  '      elsif false'
+prove_mutation "spill stores: a call between the two stores keeps the first" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
+  ' || !inst.asm.nil? || (inst.call && !block.eh_succs.empty?)' \
+  ' || !inst.asm.nil? || inst.call'
+prove_mutation "spill stores: the store of a value that has a register is dropped" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
+  '        if slot >= 0 && slot <= top && spill[slot]
+          if pending[slot] >= 0' \
+  '        if slot >= 0 && slot <= top
+          if pending[slot] >= 0'
 prove_mutation "spill copies: a copy between two spilled values of different slots is dropped" \
   src/compiler/native/regalloc_linear.iyi check_spill_copy_slots \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' \
@@ -1897,6 +1959,10 @@ prove_mutation "spill copies: a copy between two spilled values of one slot is k
   src/compiler/native/regalloc_linear.iyi check_spill_copy_slots \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' \
   'false # copy-same-slot'
+prove_mutation "peephole: a copy is read through its source after a call has clobbered the source" \
+  src/compiler/native/amd64/peephole.iyi check_peephole_call_clobber \
+  '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' \
+  '      nil'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

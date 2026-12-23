@@ -267,8 +267,10 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].value = base
     obj.symbols[index].size = enc.bytes.size.to_i64
     obj.symbols[index].section = 0
-    if mod.unwind_tables && !mf.as(MFunction).naked
-      obj.frame_descs << FrameDesc.new(index, enc.bytes.size, enc.frame_events) if desc.object_format == ObjFormat::Elf
+    if mod.unwind_tables
+      # A naked body has no frame to describe, but hosted's line table has a row at its start (the asm carries the def's place),
+      # and a frame whose address lies just past it (a fiber's root) is named by that row.
+      obj.frame_descs << FrameDesc.new(index, enc.bytes.size, enc.frame_events) if desc.object_format == ObjFormat::Elf && !mf.as(MFunction).naked
       note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines
     end
     if desc.object_format == ObjFormat::Coff && !mf.as(MFunction).naked

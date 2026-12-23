@@ -146,7 +146,8 @@ while True: pass  # $MARK"
 FAKE
 printf '#!/usr/bin/env bash\necho "the gate after it ran"\n' > "$RUNNER/bench/selfhost_faketwo_exercise.sh"
 (cd "$RUNNER" && git init -q . && git add -A && git -c user.email=gate@limits -c user.name=gate commit -qm fake) > /dev/null 2>&1 || { echo "  FAIL: no git repository for the runner copy"; status=1; }
-(cd "$RUNNER" && SELFHOST_HOST="$HOST_ID" SELFHOST_GATE_LIMIT=6 GATE_HEARTBEAT=2 bash bench/selfhost_gates.sh) > "$WORK/runner.out" 2>&1
+# The temporary repository has a commit of its own: GitHub's revision check in selfhost_gates.sh is not for it.
+(cd "$RUNNER" && env -u GITHUB_ACTIONS SELFHOST_HOST="$HOST_ID" SELFHOST_GATE_LIMIT=6 GATE_HEARTBEAT=2 bash bench/selfhost_gates.sh) > "$WORK/runner.out" 2>&1
 expect "the gate past its limit is named" "FAIL: gate did not end within 6 s: selfhost_fakespin_exercise" "$WORK/runner.out"
 expect "the gate's last log line says where it was" "fixture one_done.iyi" "$WORK/runner.out"
 expect "a silent gate says where it is while it runs" "still running after" "$WORK/runner.out"

@@ -721,17 +721,40 @@ share_pointerof_port() {
 proc_to_c_port() {
   prelude_port proc_to_c "$REPO/bench/fixtures/compile_proc_to_c" main.iyi
 }
+# A value above 128 bytes through a proc literal and a proc call travels through memory, as a def's does.
+proc_indirect_port() {
+  prelude_port proc_indirect "$REPO/bench/fixtures/compile_proc_indirect" main.iyi
+}
+# What reads a parenthesised expression that ends in a leaf call is untyped, not refused.
+leaf_paren_port() {
+  prelude_port leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi
+}
+# So does a yield whose block ends in a leaf call.
+leaf_yield_port() {
+  prelude_port leaf_yield "$REPO/bench/fixtures/compile_leaf_yield" main.iyi
+}
 # A refused compile that runs again for each probe that stops at the same def leaves nothing of the earlier runs' typed programs behind: its
 # peak memory with thirty callers is near that of one run (a few hundred MB), where the leak held every run's program (about a GB).
 probe_loop_memory_port() {
-  local peak
+  local peak runs
   rm -f "$WORK/probe_loop.peak" "$WORK/iyi_probe_loop$EXE"
-  /usr/bin/time -f '%M' -o "$WORK/probe_loop.peak" "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_probe_loop.iyi" -o "$WORK_NATIVE/iyi_probe_loop$EXE" --target "$PORT_TARGET" --prelude > "$WORK/iyi_probe_loop.log" 2>&1
+  # The probes one run at a time (thirty-two runs here), where a run that kept its typed program shows.
+  IYI_NO_PROBE_COLLECT=1 /usr/bin/time -f '%M' -o "$WORK/probe_loop.peak" "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_probe_loop.iyi" -o "$WORK_NATIVE/iyi_probe_loop$EXE" --target "$PORT_TARGET" --prelude > "$WORK/iyi_probe_loop.log" 2>&1
   [ ! -e "$WORK/iyi_probe_loop$EXE" ] || { set_why "compile_probe_loop was built, hosted refuses it"; return 1; }
   grep -q 'integer operands of different types' "$WORK/iyi_probe_loop.log" || { set_why "compile_probe_loop is not refused as hosted refuses it"; return 1; }
   peak=$(tail -n 1 "$WORK/probe_loop.peak")
   if [ "$peak" -gt 700000 ]; then
     set_why "the compile of compile_probe_loop peaked at $peak KB"
+    return 1
+  fi
+  # The thirty callers stop at the one def that does not type: the probes are typed once with what each says kept, and once more
+  # without them (hosted types each probe once), not once for each caller.
+  rm -f "$WORK/iyi_probe_loop$EXE"
+  "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_probe_loop.iyi" -o "$WORK_NATIVE/iyi_probe_loop$EXE" --target "$PORT_TARGET" --prelude > "$WORK/iyi_probe_loop2.log" 2>&1
+  grep -q 'integer operands of different types' "$WORK/iyi_probe_loop2.log" || { set_why "compile_probe_loop is not refused as hosted refuses it with its probes collected"; return 1; }
+  runs=$(grep -c '^iyi: panic:' "$WORK/iyi_probe_loop2.log" || true)
+  if [ "$runs" -gt 6 ]; then
+    set_why "the compile of compile_probe_loop typed the program $runs times"
     return 1
   fi
   return 0
@@ -1009,7 +1032,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped alias_imports "$REPO/bench/fixtures/compile_alias_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n7\nStd::Time::Time')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_imports.txt")" = "$(printf 'Std::Time::Time\n1\nNil\nStd::Time::Time\n5\nStd::Time::Span\nAl::Box(Std::Time::Time)\n2020\nStd::Time::Time')" ] \
    && alias_imports_port; then
   echo "  compile_alias_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_imports.txt" | tr '\n' ' '))"
 else
@@ -1122,6 +1145,33 @@ if prelude_shipped share_pointerof "$REPO/bench/fixtures/compile_share_pointerof
   echo "  compile_share_pointerof: identical stdout ($(tr -d '\r' < "$WORK/out_cr_share_pointerof.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_share_pointerof diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped proc_indirect "$REPO/bench/fixtures/compile_proc_indirect" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_indirect.txt")" = "$(printf '171\n271\n261\n2007\n29\n369\n9\n315')" ] \
+   && proc_indirect_port; then
+  echo "  compile_proc_indirect: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_indirect.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_proc_indirect diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt")" = "ok" ] \
+   && leaf_paren_port; then
+  echo "  compile_leaf_paren: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_leaf_paren diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped leaf_yield "$REPO/bench/fixtures/compile_leaf_yield" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_yield.txt")" = "ok" ] \
+   && leaf_yield_port; then
+  echo "  compile_leaf_yield: identical stdout ($(tr -d '\r' < "$WORK/out_cr_leaf_yield.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_leaf_yield diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2985,23 +3035,27 @@ check_probe_errors_rebuilt() {
 }
 mutate_compiler_source "only the first def that does not type is told" \
   "$REPO/src/compiler/compiler.iyi" \
-  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < PROBE_RUNS' \
-  '    while !@refusal.nil? && !@config.keep_going && @probe_failed >= 0 && probe_runs < 1' \
+  '    while !@refusal.nil? && !@config.keep_going && !@probe_failed.empty? && probe_runs < PROBE_RUNS' \
+  '    while !@refusal.nil? && !@config.keep_going && false && !@probe_failed.empty? && probe_runs < PROBE_RUNS' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
 mutate_compiler_source "the errors of several defs are not set after the first as Error lines" \
   "$REPO/src/compiler/compiler.iyi" \
   $'    rest = errors[1, errors.size - 1].map { |message| "\\nError: #{message}" }.join' \
   $'    rest = errors[1, errors.size - 1].map { |message| "\\n#{message}" }.join' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+# The probes one run at a time, each run leaving out the ones the runs before it found (original_probe).
+check_probe_errors_sequential() {
+  IYI_NO_PROBE_COLLECT=1 check_probe_errors_rebuilt "$@"
+}
 mutate_compiler_source "a probe's number among all the probes forgets the ones left out" \
   "$REPO/src/compiler/compiler.iyi" \
   '    skipped.sorted.each { |number| found += 1 if number <= found }' \
   '    skipped.sorted.each { |number| found += 0 if number <= found }' \
-  -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
+  -- check_probe_errors_sequential "$REPO/bench/fixtures/compile_probe_errors_refused.iyi"
 mutate_compiler_source "a def that did not type is told again by the def that calls it" \
   "$REPO/src/compiler/compiler.iyi" \
-  '      @probe_errors << @probe_said unless Compiler.said_before?(@probe_errors, @probe_said)' \
-  '      @probe_errors << @probe_said' \
+  '        unless Compiler.said_before?(@probe_errors, @probe_error_at, said, @probe_at[at])' \
+  '        unless false' \
   -- check_probe_errors_rebuilt "$REPO/bench/fixtures/compile_probe_errors_once_refused.iyi"
 check_def_parens() {
   if ! rebuild_mutated_compile; then
@@ -3347,14 +3401,9 @@ mutate_compiler_source "a constant that is a path to a string constant is refuse
 # A branch typed with no concrete receiver for its call, whose receiver has one at the end, is typed again with the generic instances made first.
 mutate_compiler_source "a branch typed with no concrete receiver is not typed again when a subclass made after has an instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      next if leaf_call_below_live?(site.branch)' \
-  '      next' \
+  '  def check_leaf_branches : Nil' \
+  $'  def check_leaf_branches : Nil\n    return nil' \
   -- check_port_fn late_branch_port
-mutate_compiler_source "an if with a leaf call in one branch is not the type of its other branch" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    elsif then_type && else_type.nil? && leaf_call_below?(node.else)' \
-  '    elsif false && then_type && else_type.nil? && leaf_call_below?(node.else)' \
-  -- check_port_fn leaf_branch_port
 mutate_compiler_source "a macro one file imported is not found by a call written in another file" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    @file_import_macros.each_value do |each_table|' \
@@ -3370,6 +3419,40 @@ mutate_compiler_source "a proc passed to a C function is the proc, not its funct
   '            values << proc_function_for_c(low, v.as(Value))' \
   '            values << v.as(Value)' \
   -- check_port_fn proc_to_c_port
+mutate_compiler_source "a proc literal takes a value above 128 bytes by value" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '    params << def_param_type(low, at)' \
+  '    params << low.typer.llvm_type(at)' \
+  -- check_port_fn proc_indirect_port
+mutate_compiler_source "a proc call takes a result above 128 bytes by value" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  if low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result' \
+  '  if false && low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result' \
+  -- check_port_fn proc_indirect_port
+mutate_compiler_source "a parenthesised expression that ends in a leaf call is not untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      elsif leaf_call?(node.expressions[node.expressions.size - 1])' \
+  '      elsif false && leaf_call?(node.expressions[node.expressions.size - 1])' \
+  -- check_port_fn leaf_paren_port
+mutate_compiler_source "a yield whose block ends in a leaf call is not untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)' \
+  '        if false && type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)' \
+  -- check_port_fn leaf_yield_port
+if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
+  mutate_compiler_source "a probe that calls a def that did not type does not say what it said" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '              collect.note(said.reason, ProbeCollect.site_of(said))' \
+    '              nil' \
+    -- check_port_fn probe_loop_memory_port
+  mutate_compiler_source "the probes are typed one run at a time" \
+    "$REPO/src/compiler/compiler.iyi" \
+    '    typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering? || ENV["IYI_NO_PROBE_COLLECT"]? == "1"' \
+    '    typed.visitor.probe_collect = nil' \
+    -- check_port_fn probe_loop_memory_port
+fi
 # What a compile run keeps of its typed program by name is dropped when the next run starts, refused or not.
 if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
   mutate_compiler_source "a run keeps the typed program of the one before it" \

@@ -1794,7 +1794,7 @@ prove_mutation 'CSE-leaves: a store of a field leaves the fields as they were' s
   -- mutation_check CSE-leaves cse array_classes || fail 'CSE-leaves was not caught'
 mutation_result CSE-leaves
 prove_mutation 'LH1: a load of an array field leaves a loop whose header never touches the array' src/compiler/ir/opt/licm.iyi \
-  '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' \
   -- mutation_check LH1 licm array_field_stays || fail 'LH1 was not caught'
 mutation_result LH1
@@ -1808,6 +1808,11 @@ prove_mutation 'LH3: a store of an array field does not stop a field load leavin
   '    return 4 if cls == 1' \
   -- mutation_check LH3 licm array_field_stays || fail 'LH3 was not caught'
 mutation_result LH3
+prove_mutation 'LH4: the first turn of any counted loop runs its body' src/compiler/ir/opt/licm.iyi \
+  '    target = @cfg.index(holds.as(Bool) ? term.targets[0] : term.targets[1]) # licm-first-turn' \
+  '    target = @cfg.index(term.targets[0]) # licm-first-turn' \
+  -- mutation_check LH4 licm array_field_first_turn || fail 'LH4 was not caught'
+mutation_result LH4
 prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on the right' src/compiler/ir/opt/fold.iyi \
   '  if swapped
     predicate = if' \

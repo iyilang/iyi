@@ -1,13 +1,13 @@
 module compiler/ir/opt/licm
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, IntrinsicAux, GepAux}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, GepAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/opt/analysis::{Cfg, DomTree}
 import compiler/ir/opt/effects::{pure?, writes_memory?, opaque?}
 import compiler/ir/opt/cse::{memory_class}
-import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/fold::{int_value, icmp_holds?}
 
 # The effects classifier describes side effects, not whether integer division
 # can trap. A zero-trip loop must not execute division in its preheader.
@@ -77,6 +77,7 @@ class Licm
     @nearest = [] of Int32
     @writes = [] of Int32
     @jumps = [] of Array(Int32)
+    @first_turns = Hash(Int32, Int32).new
     k = 0
     while k < @cfg.size
       @inner << -1
@@ -310,10 +311,29 @@ class Licm
     true
   end
 
-  # Whether the header of the loop reads or writes the same object through the same type: the loop is not entered with
-  # that object unreadable, so a load of another of its fields may run before the header does.
-  def header_touches?(loop_id : Int32, gep : Inst) : Bool
-    @cfg.block(@headers[loop_id]).insts.each do |inst|
+  # Whether entering the loop reads or writes the same object through the same type before anything can leave it: the header
+  # does, or, when the header's test sends the first turn into the body whatever the program did, the first blocks of the
+  # body. The loop is then not entered with that object unreadable, so a load of another of its fields may run before it. No
+  # call stands before that touch: a loop with one keeps its loads (collect_writes).
+  def entry_touches?(loop_id : Int32, gep : Inst) : Bool
+    header = @headers[loop_id]
+    return true if block_touches?(@cfg.block(header), gep)
+    b = first_turn(loop_id)
+    steps = 0
+    while b >= 0 && steps < 4
+      return true if block_touches?(@cfg.block(b), gep)
+      term = @cfg.block(b).terminator
+      break unless term.op == Op::Br
+      following = @cfg.succs(b)[0]
+      break if following == header || @cfg.preds(following).size != 1
+      b = following
+      steps = steps + 1
+    end
+    false
+  end
+
+  def block_touches?(block : Block, gep : Inst) : Bool
+    block.insts.each do |inst|
       next unless inst.op == Op::Load || inst.op == Op::Store
       pointer = inst.op == Op::Load ? inst.args[0] : inst.args[1]
       next unless pointer.is_a?(Inst) && field_of?(pointer)
@@ -323,8 +343,54 @@ class Licm
     false
   end
 
+  # The block of the loop its header's test goes to on the first turn, when the values the loop starts with settle the test: a
+  # counter that starts at a constant against a constant. -1 when the test is not settled, or leaves the loop.
+  def first_turn(loop_id : Int32) : Int32
+    if known = @first_turns[loop_id]?
+      return known
+    end
+    found = settle_first_turn(loop_id)
+    @first_turns[loop_id] = found
+    found
+  end
+
+  def settle_first_turn(loop_id : Int32) : Int32
+    header = @headers[loop_id]
+    entry = @preheaders[loop_id]
+    term = @cfg.block(header).terminator
+    return -1 unless entry >= 0 && term.op == Op::CondBr && term.args[0].is_a?(Inst)
+    test = term.args[0].as(Inst)
+    return -1 unless test.op == Op::ICmp && test.args[0].type.int? && test.args[0].type.bits <= 64
+    a = entry_value(test.args[0], header, entry)
+    b = entry_value(test.args[1], header, entry)
+    return -1 if a.nil? || b.nil?
+    holds = icmp_holds?(test.aux_int, test.args[0].type.bits, a.as(Int64), b.as(Int64))
+    return -1 if holds.nil?
+    target = @cfg.index(holds.as(Bool) ? term.targets[0] : term.targets[1]) # licm-first-turn
+    target != header && inside?(target, loop_id) ? target : -1
+  end
+
+  # The constant a value of the header is on the first turn: its own, or what a phi of the header takes from the preheader.
+  def entry_value(v : Value, header : Int32, entry : Int32) : Int64?
+    return int_value(v) unless v.is_a?(Inst) && v.as(Inst).op == Op::Phi && @places[v.as(Inst)]? == header
+    phi = v.as(Inst)
+    phi.targets.each_with_index do |from, k|
+      return int_value(phi.args[k]) if @cfg.index(from) == entry
+    end
+    nil
+  end
+
+  def inside?(b : Int32, loop_id : Int32) : Bool
+    l = @inner[b]
+    while l >= 0
+      return true if l == loop_id
+      l = @parents[l]
+    end
+    false
+  end
+
   # The block a load of a field may be moved to: the preheader of the outermost loop that does not write what the load
-  # reads, whose header touches the same object, and in which the address is available. -1 when it stays.
+  # reads, whose entry touches the same object, and in which the address is available. -1 when it stays.
   def load_destination(inst : Inst, location : Int32, owner : Int32) : Int32
     return -1 if opaque?(inst) || !field_of?(inst.args[0])
     gep = inst.args[0].as(Inst)
@@ -334,7 +400,7 @@ class Licm
     loop_id = @nearest[owner]
     while loop_id >= 0
       break unless @preheaders[loop_id] >= 0 && available?(location, @preheaders[loop_id])
-      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard
+      break unless (@writes[loop_id] & blocked) == 0 && entry_touches?(loop_id, gep) # licm-load-guard
       best = @preheaders[loop_id]
       loop_id = @parents[loop_id]
       while loop_id >= 0 && @preheaders[loop_id] < 0

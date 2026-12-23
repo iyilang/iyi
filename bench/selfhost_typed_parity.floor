@@ -200,7 +200,7 @@ src/compiler/native/rt/start_linux_amd64_text.iyi 4
 src/compiler/native/rt/start_wasm32_text.iyi 4
 src/compiler/native/rt/start_windows_amd64_text.iyi 4
 # file shrank: the file holds 59 nodes and every one matches; this row was 60 while the file held more
-src/compiler/native/target.iyi 64
+src/compiler/native/target.iyi 65
 src/compiler/native/targets.iyi 28
 src/compiler/native/thread_locals.iyi 13
 src/compiler/native/wasm/codegen.iyi 94

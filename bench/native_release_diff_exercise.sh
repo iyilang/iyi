@@ -174,7 +174,7 @@ mutation 'frame: a save is placed in a loop, so it runs again over a register th
 mutation 'frame: a save is placed where a return can be reached without it' "$FRAME" \
   '          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns' '          nil # shrink-wrap-returns' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a return that the save does not dominate restores the register' "$FRAME" \
-  '        if wrap[i] == 0 || dominates?(idom, wrap[i], index)' '        if true' default,release shrink_wrap caller_save gc_loop
+  '  wrap[slot] == 0 || dominates?(idom, wrap[slot], index)' '  true' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: the save is placed in the last block that writes the register, not in their common dominator' "$FRAME" \
   $'        where = x\n      end\n    end\n    steps = 0' $'        where = k\n      end\n    end\n    steps = 0' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a wrapped save is never written' "$FRAME" \

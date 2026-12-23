@@ -150,7 +150,7 @@ src/compiler/macros/macro_parser.iyi 38
 # file shrank: the file holds 72 nodes and every one matches; this row was 73 while the file held more
 # t19-prv-macro: InterpolationProbe and the interpolation refusals deleted, the site order, index and visible-defs code added: measured 96 of 99 (the unmatched are class variable declarations, as before)
 src/compiler/macros/methods.iyi 98
-src/compiler/macros/numbers.iyi 38
+src/compiler/macros/numbers.iyi 41
 src/compiler/macros/runner.iyi 93
 src/compiler/macros/site_scan.iyi 46
 src/compiler/macros/target_flags.iyi 37
@@ -237,7 +237,7 @@ src/compiler/semantic/call.iyi 50
 src/compiler/semantic/call_error.iyi 36
 src/compiler/semantic/call_nodes.iyi 7
 src/compiler/semantic/cleanup.iyi 12
-src/compiler/semantic/closured_hints.iyi 61
+src/compiler/semantic/closured_hints.iyi 78
 src/compiler/semantic/closures.iyi 165
 src/compiler/semantic/cover.iyi 40
 src/compiler/semantic/default_arguments.iyi 25
@@ -254,7 +254,7 @@ src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 43
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
-src/compiler/semantic/main_visitor.iyi 1181
+src/compiler/semantic/main_visitor.iyi 1185
 src/compiler/semantic/match.iyi 113
 src/compiler/semantic/math_interpreter.iyi 70
 src/compiler/semantic/method_lookup.iyi 49
@@ -270,9 +270,9 @@ src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 295
 # t17 batch: 1244 of 1296 nodes with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one node, matched) = 1243 of 1295, measured
 src/compiler/semantic/top_level.iyi 1372
-src/compiler/semantic/type_node_host.iyi 28
+src/compiler/semantic/type_node_host.iyi 29
 # file shrank: the file holds 48 nodes and every one matches; this row was 49 while the file held more
-src/compiler/semantic/type_nodes.iyi 49
+src/compiler/semantic/type_nodes.iyi 52
 src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 81

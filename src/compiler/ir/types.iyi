@@ -246,8 +246,12 @@ pub class TypeTable
     @named = [] of IrType
   end
 
+  # The void type and the pointer of address space 0, once made: most instructions are of one or the other.
+  @void : IrType? = nil
+  @pointer : IrType? = nil
+
   def void : IrType
-    canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    @void ||= canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
   end
 
   def int(bits : Int32) : IrType
@@ -300,7 +304,12 @@ pub class TypeTable
   end
 
   def pointer(address_space : Int32 = 0) : IrType
-    canonical("p#{address_space}", TypeKind::Ptr, 0, address_space, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if address_space == 0 && (made = @pointer)
+      return made
+    end
+    made = canonical("p#{address_space}", TypeKind::Ptr, 0, address_space, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    @pointer = made if address_space == 0
+    made
   end
 
   def ptr(address_space : Int32 = 0) : IrType

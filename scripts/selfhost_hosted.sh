@@ -1,7 +1,8 @@
 #!/bin/sh
 # The release hosted compiler the self-host gates build their tools with, built once a run and handed to the shards.
 #
-#   sh scripts/selfhost_hosted.sh stamp     after the build job's `make ... release=1`: writes .build/selfhost-hosted.stamp
+#   sh scripts/selfhost_hosted.sh stamp     after the build job's `make ... release=1`: writes .build/selfhost-hosted.stamp and
+#                                           copies it and the files it names into ./selfhost-hosted, the artifact
 #   sh scripts/selfhost_hosted.sh verify    in a shard after the artifact is downloaded: takes the artifact or fails
 #
 # Every self-host gate builds a dozen to hundreds of tools with `bin/iyi build`, and a release hosted compiler does each
@@ -70,6 +71,11 @@ case "${1:-}" in
       echo "version $(.build/iyi$exe --version 2>&1 | head -n 1)"
     } > "$stamp"
     cat "$stamp"
+    # The artifact is this directory: one flat level, which a shard downloads into .build. (A list of paths with a glob
+    # in it made upload-artifact find none of them on Windows, run 51312131050.)
+    rm -rf selfhost-hosted
+    mkdir selfhost-hosted
+    for b in $binaries "$stamp"; do cp "$b" selfhost-hosted/; done
     ;;
   verify)
     [ -f "$stamp" ] || { echo "selfhost_hosted: no $stamp in the artifact" >&2; exit 1; }

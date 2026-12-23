@@ -118,6 +118,11 @@ _prove_mutation_arm() {
 
 # mutation_leaves <label>: 0 when MUTATION_PART is set and deals <label> to another part, 1 otherwise.
 mutation_leaves() {
+  # MUTATION_MATCH='<ERE>': only the proofs whose label matches it (grep -E), to run one proof or a few by themselves.
+  if [ -n "${MUTATION_MATCH:-}" ] && ! printf '%s\n' "$1" | grep -Eq -- "$MUTATION_MATCH"; then
+    MUTATION_LEFT_BY="match"
+    return 0
+  fi
   # MUTATION_LANE=K/N (scripts/gate_lanes.sh): lane K of N takes the proofs whose label's checksum, divided by 1000, is K-1
   # modulo N, whichever part is run. The N lanes make every proof of the part once between them, as the parts do.
   if [ -n "${MUTATION_LANE:-}" ]; then

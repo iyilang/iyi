@@ -6330,10 +6330,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selfhost-hosted-linux
-          path: |
-            .build/iyi
-            .build/iyi-daemon
-            .build/selfhost-hosted.stamp
+          path: selfhost-hosted
           if-no-files-found: error
           retention-days: 1
 
@@ -6658,11 +6655,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selfhost-hosted-windows
-          path: |
-            .build/iyi.exe
-            .build/crystal.exe
-            .build/*.dll
-            .build/selfhost-hosted.stamp
+          path: selfhost-hosted
           if-no-files-found: error
           retention-days: 1
 

@@ -683,6 +683,10 @@ tuple_union_cast_port() {
 struct_trait_union_port() {
   prelude_port struct_trait_union "$REPO/bench/fixtures/compile_struct_trait_union" main.iyi
 }
+# A lib argument converted by its type's `to_unsafe` is that call's value.
+lib_to_unsafe_port() {
+  prelude_port lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi
+}
 # A free variable under `.class` is bound by a named argument.
 free_metaclass_named_port() {
   prelude_port free_metaclass_named "$REPO/bench/fixtures/compile_free_metaclass_named" main.iyi
@@ -813,6 +817,15 @@ if prelude_shipped struct_trait_union "$REPO/bench/fixtures/compile_struct_trait
   echo "  compile_struct_trait_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_struct_trait_union.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a struct assigned into a union of its trait diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt")" = "$(printf '5\n0\n4096\n6\n12')" ] \
+   && lib_to_unsafe_port; then
+  echo "  compile_lib_to_unsafe: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a lib argument converted by to_unsafe diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2629,6 +2642,12 @@ mutate_compiler_source "a struct value under a trait member is not a member" \
   '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
   '  if !member && TypeQueries.reference_like?(value_type)' \
   -- check_port_fn struct_trait_union_port
+# A lib argument a `to_unsafe` converts is that call's value.
+mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        target.arg_nodes[position] = converted' \
+  '        target.arg_nodes[position] = original' \
+  -- check_port_fn lib_to_unsafe_port
 # A default's restriction binds the free variables it names for the body (`response : M.class = Nil`).
 mutate_compiler_source "a default's restriction binds no free variable for the body" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

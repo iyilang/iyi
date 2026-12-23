@@ -10770,6 +10770,18 @@ pub class MainVisitor < TypeNodeHost
       return refuse(node, "can't deduce argument type") unless @dead_depth > 0
     else
       @lib_call_targets[node] = target
+      # Hosted lib.cr (check_fun_arg_type_matches): an argument a `to_unsafe` method converts is replaced by a typed call
+      # of it, made on a clone of the argument, and that call is what the C function gets.
+      u = 0
+      while u < target.to_unsafe_index.size
+        position = target.to_unsafe_index[u]
+        original = target.arg_nodes[position]
+        converted = Call.new(original.clone, "to_unsafe").at(original)
+        converted.accept(self)
+        return false if child_type(converted).nil?
+        target.arg_nodes[position] = converted
+        u += 1
+      end
       i = 0
       while i < target.out_index.size
         out_node = target.arg_nodes[target.out_index[i]].as(Out)
@@ -12139,6 +12151,15 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
+  # A receiverless call that took the def of an enclosing module or an import (`request_log_line` in a method of an abstract
+  # class): hosted's lookup falls back to the scopes, and the def found is not one of the receiver's, so it is no
+  # dispatch over the receiver's subtypes.
+  def scope_function_call?(node : Call, matches : Array(Match)) : Bool
+    return false unless node.obj.nil? && matches.size == 1
+    owner = matches[0].owner
+    owner.is_a?(ModuleType) && (owner.as(ModuleType).iyi_unit || owner.is_a?(SemanticProgram))
+  end
+
   # The reason a call left untyped because its receiver is an abstract type no concrete class descends from. Hosted
   # call.cr:861-881 raises nothing for a call that finds no def there (the owner answers abstract_leaf?, the name is not
   # `new` and the owner is no metaclass): "small code comments without giving compile errors". The call keeps no type,
@@ -12151,15 +12172,6 @@ pub class MainVisitor < TypeNodeHost
     return false unless TypeQueries.abstract_leaf?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
-  # A receiverless call that took the def of an enclosing module or an import (`request_log_line` in a method of an abstract
-  # class): hosted's lookup falls back to the scopes, and the def found is not one of the receiver's, so it is no
-  # dispatch over the receiver's subtypes.
-  def scope_function_call?(node : Call, matches : Array(Match)) : Bool
-    return false unless node.obj.nil? && matches.size == 1
-    owner = matches[0].owner
-    owner.is_a?(ModuleType) && (owner.as(ModuleType).iyi_unit || owner.is_a?(SemanticProgram))
-  end
-
     true
   end
 

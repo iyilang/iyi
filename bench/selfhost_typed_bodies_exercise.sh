@@ -375,9 +375,9 @@ prove_mutation 'revert lazy logical expansion and lose nested OR types' \
 mutations=$((mutations + 1))
 prove_mutation 'an assignment that has no type keeps the type the local had' \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        name = node.target.as(Var).name
-        @vars.delete(name)' \
-  '        name = node.target.as(Var).name' \
+  '  def leave_untyped_local(name : String, value : ASTNode) : Nil
+    @vars.delete(name)' \
+  '  def leave_untyped_local(name : String, value : ASTNode) : Nil' \
   -- check_body_mutation 'check_dead_arm(' 'Var Leaf' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
 prove_mutation 'an assignment that has no type in the then branch makes the merged local nilable' \

@@ -1,0 +1,71 @@
+# A def that does not type is kept as it was left: a later def that calls it reads its declared return type, or no type when
+# it declares none, and is refused only for what it says itself. A def an error kept from being reached is typed by the next
+# one that calls it (bench/selfhost_compile_exercise.sh).
+def declared(x) : Int32
+  x.nope
+end
+
+def undeclared(x)
+  x.gone
+end
+
+def reached_after(x)
+  x.first_error
+  hidden(x)
+end
+
+def hidden(x)
+  x.second_error
+end
+
+def a1 : Int32
+  declared(1)
+end
+
+def a2 : Int64
+  declared(1)
+end
+
+def a3 : Int32
+  declared(1).after
+end
+
+def b1 : Int32
+  undeclared(1)
+end
+
+def b2 : Int32
+  undeclared(1)
+end
+
+def b3 : Int32
+  y = undeclared(1)
+  y.quiet
+  1.said
+end
+
+def b4 : Nil
+  undeclared(1_i64)
+end
+
+def c1 : Nil
+  reached_after(1)
+end
+
+def c2 : Int64
+  hidden(1)
+  1
+end
+
+def c3 : Int64
+  hidden(1)
+  1
+end
+
+def d1 : Int32
+  Missing.new
+end
+
+def d2 : Int32
+  Missing.new
+end

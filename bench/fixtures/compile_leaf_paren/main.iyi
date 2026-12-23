@@ -17,4 +17,14 @@ def centre(r : Rect, c : Canvas) : Nil
   puts ty
 end
 
+# The code runs, and only the branch that holds the call does not.
+def below(r : Rect, c : Canvas?) : Float32
+  if c
+    return r.y + (r.h - c.line_height) / 2
+  end
+  r.y
+end
+
 puts "ok"
+below(Rect.new(1.5_f32, 2_f32), nil)
+puts "below"

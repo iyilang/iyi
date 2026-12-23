@@ -4597,7 +4597,7 @@ pub class MainVisitor < TypeNodeHost
     if key = ClosuredHints.key(node, node.name)
       # A read inside a `defer` cleanup's proc is hinted by its own key, the scope's inline copy of the cleanup by the
       # plain one (ClosuredHints.cleanup_key).
-      key = ClosuredHints.cleanup_key(key) if cleanup
+      key = ClosuredHints.cleanup_key(key, @cleanup_entries.includes?(node.name)) if cleanup
       return hints.read_type(key, flow, @program, typing_def, param_type?(node.name))
     end
     nil
@@ -5967,13 +5967,10 @@ pub class MainVisitor < TypeNodeHost
 
   # Records for the closure analysis whether a read in a cleanup is one of the cleanup's own entries (ClosuredHints#own_reads).
   def note_cleanup_read(node : Var) : Nil
-    if key = ClosuredHints.key(node, node.name)
-      key = ClosuredHints.cleanup_key(key)
-      if @cleanup_entries.includes?(node.name)
-        ClosuredHints.active.own_reads[key] = true
-      else
-        ClosuredHints.active.own_reads.delete(key)
-      end
+    if @cleanup_entries.includes?(node.name)
+      ClosuredHints.active.own_reads[node] = true
+    else
+      ClosuredHints.active.own_reads.delete(node)
     end
     nil
   end
@@ -16045,7 +16042,7 @@ class ClosuredHintScan < Visitor
     if node.is_a?(Var)
       name = node.as(Var).name
       if key = ClosuredHints.key(node, name)
-        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key)) || @hints.assigns.has_key?(key)
+        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, false)) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, true)) || @hints.assigns.has_key?(key)
       end
     end
     true

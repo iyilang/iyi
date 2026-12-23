@@ -662,7 +662,7 @@ pub class ClosureWalk < Visitor
   # variable from outside it is the cleanup's own read (iyi_defer_read?), bound to the MetaVar, unless the cleanup had
   # narrowed or assigned the variable (*own*, iyi_defer_entries): that one is an entry as any scope's.
   def hosted_read(binding : ClosureBinding, node : Var, own : Bool) : Bool
-    key = read_key(node, binding)
+    key = read_key(node, binding, own)
     if key.nil?
       binding.unsure = true
       return false
@@ -679,11 +679,7 @@ pub class ClosureWalk < Visitor
 
   # A read in a `defer` cleanup's proc of a variable the cleanup has narrowed or assigned (MainVisitor#note_cleanup_read).
   def own_cleanup_read?(node : Var) : Bool
-    return false unless cleanup?(closure_context(@frame))
-    if key = ClosuredHints.key(node, node.name)
-      return ClosuredHints.active.own_reads.has_key?(ClosuredHints.cleanup_key(key))
-    end
-    false
+    cleanup?(closure_context(@frame)) && ClosuredHints.active.own_reads.has_key?(node)
   end
 
   # The read is inside a `defer` cleanup's proc, of a variable from outside it (hosted iyi_defer_read?).
@@ -693,10 +689,10 @@ pub class ClosureWalk < Visitor
 
   # The position key of a read of `binding`'s variable: a cleanup proc's reads have keys of their own
   # (ClosuredHints.cleanup_key).
-  def read_key(node : Var, binding : ClosureBinding) : String?
+  def read_key(node : Var, binding : ClosureBinding, own : Bool) : String?
     key = ClosuredHints.key(node, binding.variable.name)
     return nil if key.nil?
-    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String)) : key
+    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String), own) : key
   end
 
   # The variable belongs to this closure context.
@@ -775,7 +771,7 @@ pub class ClosureWalk < Visitor
         if counted && (type = read_type)
           reader = closure_context(@frame)
           unless bound_cleanup_read?(reader, node.name)
-            if key = read_key(node, binding)
+            if key = read_key(node, binding, own)
               binding.reads_seen << {key, type, cleanup_read?(binding) && !own}
             end
           end

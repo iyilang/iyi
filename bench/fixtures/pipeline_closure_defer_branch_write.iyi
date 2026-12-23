@@ -46,6 +46,12 @@ def narrowed
       puts [v].class
     end
     puts typeof(v)
+    v = 2.5 unless v.nil?
+    case v
+    when Nil   then puts "nil"
+    when Int32 then puts [v].class
+    else            puts [v].class
+    end
   end
   run
 end

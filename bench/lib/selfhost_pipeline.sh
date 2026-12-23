@@ -3353,11 +3353,11 @@ else
 fi
 prove_mutation "a defer cleanup proc's reads are hinted by the key of the scope's inline copy" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String)) : key' '    key' -- \
+  '    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String), own) : key' '    key' -- \
   closure_run_mutation_check pipeline_closure_defer_union || status=1
 prove_mutation "a read in a defer cleanup's proc is typed with the key of the scope's inline copy" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      key = ClosuredHints.cleanup_key(key) if cleanup' '      nil' -- \
+  '      key = ClosuredHints.cleanup_key(key, @cleanup_entries.includes?(node.name)) if cleanup' '      nil' -- \
   builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
 prove_mutation "a cleanup's reads of a variable it narrows are all bound to the union" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -3455,6 +3455,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a variable a cleanup writes in a branch stays the cleanup's own entry" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    entries.reject { |name| renewed.includes?(name) }' '    entries' -- \
+    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
+  prove_mutation "the conditions of a case in a cleanup all read its subject as the cleanup's own entry" \
+    "$REPO/src/compiler/semantic/closured_hints.iyi" \
+    '    own ? "#{key}~own" : "#{key}~cleanup"' '    "#{key}~cleanup"' -- \
     closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
   prove_mutation "a loop or a block in a cleanup leaves the cleanup's own entries" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

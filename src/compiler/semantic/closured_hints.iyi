@@ -64,8 +64,9 @@ pub class ClosuredHints
   # from the MetaVar, every value the scope assigns, whatever the flow holds at the `defer` (filter_vars).
   getter narrows : Hash(String, String)
   # The reads in a `defer` cleanup's proc this run typed of a variable the cleanup had narrowed or assigned itself (hosted
-  # iyi_defer_entries), by their cleanup_key: entries of the cleanup's own, which are not bound as its other reads are.
-  getter own_reads : Hash(String, Bool) = Hash(String, Bool).new
+  # iyi_defer_entries): entries of the cleanup's own, which are not bound as its other reads are. By node: the conditions of
+  # a `case` read its subject at one position, the first as any value and the later ones as what the first left.
+  getter own_reads : NodeMap(Bool) = NodeMap(Bool).new
   # The assignments whose entry hosted binds to the MetaVar: the reads after them see the union.
   getter bound_assigns : Hash(String, Bool)
   # Typing state of one run: the union each instance of a group's def gives the variable (hosted types every instance with
@@ -183,9 +184,10 @@ pub class ClosuredHints
 
   # The key of a read inside a `defer` cleanup's proc of a variable from outside it. The cleanup's text is typed twice,
   # as the proc the runtime holds and as the scope's own inline run (Normalizer#apply_defers), at one position: hosted
-  # binds only the proc's reads to the variable's MetaVar, so the proc's entries are told apart.
-  def self.cleanup_key(key : String) : String
-    "#{key}~cleanup"
+  # binds only the proc's reads to the variable's MetaVar, so the proc's entries are told apart, and so are the reads of what
+  # the cleanup has narrowed or assigned itself (*own*).
+  def self.cleanup_key(key : String, own : Bool) : String
+    own ? "#{key}~own" : "#{key}~cleanup"
   end
 
   # The group of the variable *name* of the scope *owner* (a def or a block) writes; nil in a macro's expansion.

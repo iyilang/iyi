@@ -5717,9 +5717,6 @@ pub class MainVisitor < TypeNodeHost
       last_type = @program.no_return_type if dead_here && last_type.nil?
       if lt = last_type
         set_type(node, lt)
-      elsif leaf_call?(node.expressions[node.expressions.size - 1])
-        # `(a - leaf.call) / 2`: what a list ends with and left untyped for want of a concrete class is untyped for what reads it.
-        @untyped_reasons[node] = LEAF_CALL_REASON
       end
     end
     false

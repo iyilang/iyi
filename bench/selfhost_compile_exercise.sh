@@ -3519,11 +3519,6 @@ mutate_compiler_source "a proc call takes a result above 128 bytes by value" \
   '  if false && low.typer.passed_indirectly?(proc_type.return_type)
     codegen_proc_call_indirect_result' \
   -- check_port_fn proc_indirect_port
-mutate_compiler_source "a parenthesised expression that ends in a leaf call is not untyped" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      elsif leaf_call?(node.expressions[node.expressions.size - 1])' \
-  '      elsif false && leaf_call?(node.expressions[node.expressions.size - 1])' \
-  -- check_port_fn leaf_paren_port
 mutate_compiler_source "a variable an && assigns a leaf call to is not filtered" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        @type_filters = TypeFilters.assign_var(value_type_filters, name) if needs_type_filters?' \

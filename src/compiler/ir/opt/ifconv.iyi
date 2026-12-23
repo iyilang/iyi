@@ -8,7 +8,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/opt/analysis::{Cfg, DefUse}
 import compiler/ir/opt/edit::{new_inst}
 
-# Hoist a checked operation by selecting zero on the bypass edge. The overflow
+# Hoist a checked step of one by making its operand the condition, zero on the bypass edge. The overflow
 # intrinsic and its original exit remain together, including its expect hint.
 pub def run_ifconv(mod : Module, fn : Function) : Bool
   fn.relink
@@ -140,25 +140,18 @@ def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Ins
   return false unless phi.targets[normal_index] == normal && phi.args[normal_index] == result && phi.targets[bypass_index] == bypass && phi.args[bypass_index] == x
   return false unless du.use_count(result) == 1
 
-  # A branch observes undef once. Both selects must observe that same choice.
-  choice = new_inst(Op::Freeze, cond.type, [cond] of Value)
-  zero = new_inst(Op::ConstInt, x.type, [] of Value)
-  yes = taken_on_true ? k : zero
-  no = taken_on_true ? zero : k
-  selected = new_inst(Op::Select, x.type, [choice, yes, no] of Value)
-  calc.args[1] = selected
-  no_overflow = new_inst(Op::ConstInt, overflow.type, [] of Value)
-  flag_yes = taken_on_true ? overflow : no_overflow
-  flag_no = taken_on_true ? no_overflow : overflow
-  safe_flag = new_inst(Op::Select, overflow.type, [choice, flag_yes, flag_no] of Value)
-  hint.args[0] = safe_flag # mutation ifconv-unconditional: discard both conditions
+  # The operation runs on both ways with the condition as its operand: a step of zero gives x back and overflows for no
+  # x, so the overflow flag stays what the untaken way never raised.
+  step = cond
   head.insts.pop
-  head.insts << choice
-  head.insts << selected
-  arm.insts.each do |inst|
-    head.insts << inst
-    head.insts << safe_flag if inst == overflow
+  unless taken_on_true
+    step = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value) # ifconv-inverted
+    head.insts << step.as(Inst)
   end
+  step = new_inst(Op::ZExt, x.type, [step] of Value)
+  head.insts << step.as(Inst)
+  calc.args[1] = step # mutation ifconv-unconditional: the step is the condition
+  arm.insts.each { |inst| head.insts << inst }
   du.uses(phi).each { |use| use.user.args[use.index] = result }
   join.insts.shift
   kept = [] of Block

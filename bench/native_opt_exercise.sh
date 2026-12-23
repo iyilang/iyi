@@ -1858,9 +1858,9 @@ prove_mutation 'R5h: a repeated branch takes the opposite edge fact' src/compile
   'record_known(term.args[0], !truth, 0)' \
   -- mutation_check R5h prove repeat_flag || fail 'R5h was not caught'
 mutation_result R5h
-prove_mutation 'IFCONV: the bypass cannot raise for the untaken operation' src/compiler/ir/opt/ifconv.iyi \
-  '  hint.args[0] = safe_flag # mutation ifconv-unconditional: discard both conditions' \
-  '  calc.args[1] = k; hint.args[0] = overflow # mutation ifconv-unconditional: discard both conditions' \
+prove_mutation 'IFCONV: the bypass takes the step too' src/compiler/ir/opt/ifconv.iyi \
+  '  calc.args[1] = step # mutation ifconv-unconditional: the step is the condition' \
+  '  nil # mutation ifconv-unconditional: the step is the condition' \
   -- mutation_check IFCONV ifconv checked || fail 'IFCONV was not caught'
 mutation_result IFCONV
 prove_mutation 'IC1: the bypass edge may bring another value' src/compiler/ir/opt/ifconv.iyi \
@@ -1883,9 +1883,11 @@ prove_mutation 'IC4: the failure block may have a phi' src/compiler/ir/opt/ifcon
   '  return false if false' \
   -- mutation_check IC4 ifconv shape || fail 'IC4 was not caught'
 mutation_result IC4
-prove_mutation 'IC5: the condition is read twice without a freeze' src/compiler/ir/opt/ifconv.iyi \
-  'new_inst(Op::Freeze, cond.type, [cond] of Value)' \
-  'new_inst(Op::Or, cond.type, [cond, cond] of Value)' \
+prove_mutation 'IC5: a step on the false edge is made on the true one' src/compiler/ir/opt/ifconv.iyi \
+  '  unless taken_on_true
+    step = new_inst(Op::Xor' \
+  '  if false
+    step = new_inst(Op::Xor' \
   -- mutation_check IC5 ifconv checked || fail 'IC5 was not caught'
 mutation_result IC5
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \

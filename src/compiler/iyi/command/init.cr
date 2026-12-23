@@ -6,6 +6,9 @@
 #     iyi init kemal          # iyi.mod (module kemal) and kemal.iyi
 #     iyi run kemal.iyi
 #
+# Beside them goes the `.gitattributes` line that has GitHub read `.iyi`:
+# without it a pushed project is unhighlighted and has no language.
+#
 # The file is the project's root module - `module kemal`, which is what a
 # consumer's `import kemal` of the package reads - and it runs as it lands.
 # It wrote four files before: an entry, a `greet.iyi` it imported and a
@@ -123,6 +126,7 @@ class Iyi::Command
       File.write(File.join(directory, name), "#{text}\n")
       puts "wrote #{Iyi.relative_filename(File.join(directory, name))}"
     end
+    iyi_init_gitattributes(directory)
 
     # Two lines, not one joined with `&&`: Windows PowerShell 5.1 refuses
     # `&&` ("not a valid statement separator"), and no one separator means
@@ -154,7 +158,21 @@ class Iyi::Command
     {% end %}
   end
 
-  # The two files, in the order they are written.
+  # GitHub has no iyi language, so `.iyi` is read as Crystal, whose grammar
+  # it shares. A `.gitattributes` is often there before the project is (a
+  # repository's `text=auto`), so it is added to rather than refused, and
+  # one that already says something about `*.iyi`'s language is left alone.
+  private def iyi_init_gitattributes(directory : String) : Nil
+    path = File.join(directory, ".gitattributes")
+    old = File.file?(path) ? File.read(path) : ""
+    return if old.each_line.any? { |line| line.starts_with?("*.iyi ") && line.includes?("linguist-language") }
+
+    separator = old.empty? || old.ends_with?('\n') ? "" : "\n"
+    File.write(path, "#{old}#{separator}*.iyi linguist-language=Crystal\n")
+    puts "#{old.empty? ? "wrote" : "added *.iyi to"} #{Iyi.relative_filename(path)}"
+  end
+
+  # The project's two files, in the order they are written.
   private def iyi_init_files(module_path : String, name : String) : Hash(String, String)
     {
       "iyi.mod" => <<-MOD,
@@ -178,7 +196,8 @@ class Iyi::Command
     module, where NAME is MODULE's last segment (`-` written `_`) - `iyi
     init kemal` writes iyi.mod and kemal.iyi. DIR is where, and the current
     directory when it is left out. Nothing that is already there is
-    overwritten.
+    overwritten. A `.gitattributes` line has GitHub show `.iyi` files as
+    Crystal; it is added to a `.gitattributes` that is already there.
 
     MODULE is the path other projects would import this one by — a URL's
     path half, `example.com/me/hello` — or a bare name like `hello` for a

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# `iyi init` writes a project that runs - two files, the manifest and the
-# root module its name promises - and refuses to write over one.
+# `iyi init` writes a project that runs - the manifest and the root module
+# its name promises, and a `.gitattributes` so GitHub reads them - and
+# refuses to write over one.
 #
 #     bash bench/init_project.sh
 #
@@ -45,8 +46,10 @@ cd "$WORK" || exit 1
 "$IYI" init example.com/me/hello app > init.txt 2>&1
 say "init writes a project and says what it wrote" \
   "$([ $? -eq 0 ] && grep -qE 'wrote app[/\\]hello.iyi' init.txt && grep -q 'run hello.iyi' init.txt; echo $?)"
-say "two files and no more: iyi.mod and hello.iyi" \
-  "$([ "$(ls app | sort | tr '\n' ' ')" = "hello.iyi iyi.mod " ]; echo $?)"
+say "three files and no more: .gitattributes, iyi.mod and hello.iyi" \
+  "$([ "$(ls -A app | LC_ALL=C sort | tr '\n' ' ')" = ".gitattributes hello.iyi iyi.mod " ]; echo $?)"
+grep -qx '\*\.iyi linguist-language=Crystal' app/.gitattributes
+say "GitHub is told how to read .iyi" $?
 grep -q '^module example.com/me/hello$' app/iyi.mod
 say "the manifest names the module" $?
 grep -q '^module hello$' app/hello.iyi
@@ -63,13 +66,24 @@ printf 'import example.com/me/hello\n' > user/main.iyi
 say "a consumer's import of the package reads it" "$([ "$(tail -1 use.txt)" = "hello from hello" ]; echo $?)"
 
 # ── nothing written twice ────────────────────────────────────────────────
-before="$(cat app/iyi.mod app/hello.iyi | cksum)"
+before="$(cat app/.gitattributes app/iyi.mod app/hello.iyi | cksum)"
 "$IYI" init example.com/me/hello app > again.txt 2>&1
 rc=$?
-after="$(cat app/iyi.mod app/hello.iyi | cksum)"
+after="$(cat app/.gitattributes app/iyi.mod app/hello.iyi | cksum)"
 say "a second init is refused by name" \
   "$([ $rc -ne 0 ] && grep -q 'already has `iyi.mod`' again.txt; echo $?)"
 say "and changes not one byte" "$([ "$before" = "$after" ]; echo $?)"
+
+# A repository often has a `.gitattributes` before it has a project: what it
+# says is kept, and a rule it already has for `.iyi` wins.
+mkdir -p kept && printf '* text=auto' > kept/.gitattributes
+"$IYI" init example.com/me/kept kept > kept.txt 2>&1
+say "a .gitattributes already there is added to, not refused" \
+  "$([ $? -eq 0 ] && [ "$(cat kept/.gitattributes)" = "$(printf '* text=auto\n*.iyi linguist-language=Crystal')" ]; echo $?)"
+mkdir -p ruled && printf '*.iyi text linguist-language=Ruby\n' > ruled/.gitattributes
+"$IYI" init example.com/me/ruled ruled > ruled.txt 2>&1
+say "and its own rule for .iyi is left alone" \
+  "$([ $? -eq 0 ] && [ "$(cat ruled/.gitattributes)" = '*.iyi text linguist-language=Ruby' ]; echo $?)"
 
 # The next step, as lines any shell takes: a `cd` of its own, quoted
 # when the directory has a space, and none into the directory it is in.
@@ -91,7 +105,7 @@ say "a directory with ; or \$ in its name is one word to cd" \
 # ── the name, the current directory, and the refusals ────────────────────
 mkdir -p here && (cd here && "$IYI" init kemal) > here.txt 2>&1
 say "init kemal writes iyi.mod and kemal.iyi into the current directory" \
-  "$([ "$(ls here | sort | tr '\n' ' ')" = "iyi.mod kemal.iyi " ] && grep -q '^module kemal$' here/iyi.mod; echo $?)"
+  "$([ "$(ls -A here | LC_ALL=C sort | tr '\n' ' ')" = ".gitattributes iyi.mod kemal.iyi " ] && grep -q '^module kemal$' here/iyi.mod; echo $?)"
 "$IYI" init github.com/me/iyi-web dash > dash.txt 2>&1
 say "a repository name with - is a module name with _" \
   "$([ -f dash/iyi_web.iyi ] && grep -q '^module iyi_web$' dash/iyi_web.iyi; echo $?)"
@@ -140,13 +154,13 @@ say "no module path is the directory's name, and init says so" \
   "$([ $? -eq 0 ] && grep -q '^module my-project$' my-project/iyi.mod && grep -q '^module my_project$' my-project/my_project.iyi && grep -q 'using my-project, this directory' inferred.txt; echo $?)"
 mkdir -p MyProject && (cd MyProject && "$IYI" init) > upper.txt 2>&1
 say "a path whose last segment cannot name a module is refused, and nothing written" \
-  "$([ $? -ne 0 ] && grep -q "'MyProject'.*cannot name a module" upper.txt && [ -z "$(ls MyProject)" ]; echo $?)"
+  "$([ $? -ne 0 ] && grep -q "'MyProject'.*cannot name a module" upper.txt && [ -z "$(ls -A MyProject)" ]; echo $?)"
 mkdir -p 'bad name' && (cd 'bad name' && "$IYI" init) > invalid.txt 2>&1
 say "a directory name that is not a module path is refused, and nothing written" \
-  "$([ $? -ne 0 ] && grep -q "this directory's name, 'bad name', is not one" invalid.txt && grep -q 'example.com/me/hello' invalid.txt && [ -z "$(ls 'bad name')" ]; echo $?)"
+  "$([ $? -ne 0 ] && grep -q "this directory's name, 'bad name', is not one" invalid.txt && grep -q 'example.com/me/hello' invalid.txt && [ -z "$(ls -A 'bad name')" ]; echo $?)"
 mkdir -p dot && (cd dot && "$IYI" init .) > dot.txt 2>&1
 say "init . is refused, pointing at init with no arguments" \
-  "$([ $? -ne 0 ] && grep -q 'with no arguments' dot.txt && [ -z "$(ls dot)" ]; echo $?)"
+  "$([ $? -ne 0 ] && grep -q 'with no arguments' dot.txt && [ -z "$(ls -A dot)" ]; echo $?)"
 "$IYI" init --help > help.txt 2>&1
 say "--help is init's own usage" "$(head -1 help.txt | grep -q '^Usage: .* init MODULE'; echo $?)"
 # The top-level help describes the verb too, and it kept describing the

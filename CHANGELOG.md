@@ -15,6 +15,12 @@
 
 ### Added
 
+- **`iyi init` writes a `.gitattributes` so GitHub reads `.iyi` files.**
+  GitHub has no iyi language yet (github-linguist/linguist#8424), so a
+  pushed project's `.iyi` files were unhighlighted and left out of the
+  language bar. The line is `*.iyi linguist-language=Crystal`. A
+  `.gitattributes` already in the directory is added to, and one that
+  already sets `*.iyi`'s language is left as it is.
 - **The self-hosted compiler's own collector takes its growth from `IYI_GC_GROWTH`.**
   Growth is what the compiler may allocate before its next collection, in
   hundredths of what survived the last one: 200 when the variable is unset,

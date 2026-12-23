@@ -16,6 +16,18 @@ class CollectorGrowth
   # collected seven times for a heap that peaks at 125 MB, each collection a fixed price of stopping and sweeping.
   SMALL_LIVE = 33554432_u64
 
+  # The heap (what the last collection kept plus what was allocated since) below which a collection the compile asks for
+  # is not worth its price: hello reaches the native phase with 15 MB kept and 87 MB allocated since, and the collection
+  # there costs 6% of the compile's instructions (and the marker threads' time) for a native phase that allocates under
+  # 80 MB. Above it a collection pays: it frees the typed program, the largest part of the heap, before the phase that
+  # peaks; heap_drain-sized programs (51 MB kept) ran 70% longer without it.
+  SMALL_HEAP = 167772160_u64
+
+  # What the compile may allocate before its first collection. The collector's own first budget is 4 MB, and the
+  # parse that follows keeps nearly all it allocates (the syntax trees of the prelude, 25 to 60 MB), so the collections
+  # it starts there mark everything and free nothing.
+  FIRST_BUDGET = 50331648_u64
+
   @@asked : Bool = false
 
   def self.asked : Bool
@@ -37,10 +49,18 @@ pub def adapt_collector_growth : Nil
   {% end %}
 end
 
+# The budget of the first collection (CollectorGrowth::FIRST_BUDGET), when the environment names no growth.
+def first_collection_budget : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    IyiStat.set(IyiStat::BUDGET, CollectorGrowth::FIRST_BUDGET)
+  {% end %}
+end
+
 # Sets the growth IYI_GC_GROWTH names and answers nil, or answers the refusal for a value that is not a whole
 # percentage from 1 to 100000. Unset and empty leave the default.
 pub def set_collector_growth : String?
   text = Program.env("IYI_GC_GROWTH")
+  first_collection_budget if text.nil? || text.empty?
   return nil unless text
   return nil if text.empty?
   percent = 0_u64
@@ -78,10 +98,12 @@ pub def clear_dead_stack : Nil
   {% end %}
 end
 
-# Runs one collection now. The compile calls it where a large part of the heap has just become garbage: the budget of
-# the next collection is a percentage of what survived the last one, and the last one ran while that part still lived.
+# Runs one collection now, unless the heap is small (CollectorGrowth::SMALL_HEAP). The compile calls it where a large
+# part of the heap has just become garbage: the budget of the next collection is a percentage of what survived the last
+# one, and the last one ran while that part still lived.
 pub def collect_garbage : Nil
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    return if IyiMark.bytes_marked < CollectorGrowth::SMALL_LIVE && IyiMark.bytes_marked + IyiMark.allocated_since < CollectorGrowth::SMALL_HEAP
     IyiMark.collect
   {% end %}
 end

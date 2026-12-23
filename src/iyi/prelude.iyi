@@ -11358,7 +11358,7 @@ require "./file"
 # and a join of 1,000,000 strings took 6.6 ms against 5.1.
 struct Pointer(T)
   def copy_run(source : Pointer(T), count : Int32) : Nil
-    # Release only: the default tier compiles the check and the call with no optimizer pass, which cost `append` 13%.
+    # Release only (the default tier lost 13% on `append`), and up to 64 KiB: longer copies keep the checked loop.
     {% if flag?(:release) && (!flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (!flag?(:gc_none) && (flag?(:darwin) || flag?(:win32))))) && (T == Int8 || T == UInt8 || T == Int16 || T == UInt16 || T == Int32 || T == UInt32 || T == Int64 || T == UInt64 || T == Int128 || T == UInt128 || T == Float32 || T == Float64 || T == Bool || T == Char) %}
       if count > 0
         bytes = count.to_u64 * sizeof(T).to_u64
@@ -11366,8 +11366,6 @@ struct Pointer(T)
         from = source.address
         # Subtraction after ordering avoids overflowing either address range.
         separate = to < from ? from - to >= bytes : to - from >= bytes
-        # Large runs retain the loop in copy_from, whose back-edge checks
-        # for preemption; a single memcpy may otherwise absorb the loop.
         if separate && bytes <= 65536_u64
           memcpy(self.as(Void*), source.as(Void*), bytes)
           return

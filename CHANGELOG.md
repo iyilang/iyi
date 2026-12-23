@@ -42,6 +42,24 @@
   what a file may reach. `bench/selfhost_compile_exercise.sh` builds the
   package fixtures and the fetch against hosted, with ten broken copies.
 
+- **The self-hosted AArch64 backend selects shorter code** (#399, #405 and
+  #407, Jason Waldrip). Immediate arithmetic, signed loads, some branches
+  and multiplication by a power of two take the shorter forms (#399); bit and
+  flag branches, symbol offsets, repeated constants, low-word stores and
+  multiplication by one are folded before register allocation, and a value
+  used once is retargeted across the copies that match, with literals not
+  reused across a call or inline assembly (#405); callee-saved register
+  saves and restores are paired where the frame layout permits, the
+  epilogue kept on each return path (#407). Each has encoder and selection
+  fixtures, native runtime parity programs and mutation proofs in
+  `native_isel_fold_exercise.sh`, `native_regalloc_exercise.sh` and
+  `native_encode_exercise.sh`.
+
+- **CI keeps the fixed-point compiler as a seed artifact (#402, Jason
+  Waldrip).** When the fixed-point gate builds the compiler by itself, the
+  shard that built it uploads the binary per host (`iyi-seed-<host>`, 30
+  days) with its host and revision. Nothing consumes the seed yet.
+
 - **The self-hosted native backend optimises and allocates better.**
   A callee-saved register is saved at the one block that dominates every
   write of it and restored only on the returns that block dominates

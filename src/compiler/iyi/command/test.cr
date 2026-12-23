@@ -91,7 +91,9 @@ class Iyi::Command
       File.each_line(path) do |line|
         line = line.lstrip.lchop("pub ").lstrip
         next unless line.starts_with?("import ")
-        written = line.lchop("import ").lstrip.partition(/::|[\s;#]/)[0]
+        # No regex: the compiler links no pcre2 (bench/dependency_floor.sh).
+        written = line.lchop("import ").lstrip
+        written = written.each_char.take_while { |char| !char.whitespace? && !char.in?(':', ';', '#') }.join
         return true if written == "std/budget"
         target = File.join(root, "#{written}.iyi")
         target = File.join(File.dirname(entry), "#{written}.iyi") unless File.file?(target)

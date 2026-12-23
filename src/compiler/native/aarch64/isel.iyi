@@ -2647,6 +2647,9 @@ class Isel
         fail("a naked function holds one inline asm call and nothing else; #{i.op} is not allowed")
         return @mf
       end
+      # The asm carries its source place as any call does: hosted's line table has a row for a naked body (its debug location
+      # is the function's), and a frame whose address lies past it, a fiber's root, is named by the row before it.
+      @cur_loc = i.loc
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
     end
     @mf

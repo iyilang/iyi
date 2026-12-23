@@ -4,32 +4,34 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst}
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/module::{Module}
-import compiler/ir/opt/effects::{runtime_entry?, asm_named_functions}
+import compiler/ir/opt/effects::{runtime_entry?, asm_named_functions, names_held?}
 
 # A function value in a constant expression is an address-taken root. Follow
 # constants only: walking a local instruction would turn its direct calls into
 # spurious address-taken roots.
 def note_address(value : Value, live : Hash(Function, Bool), work : Array(Function), seen : Hash(Value, Bool)) : Nil
+  if value.is_a?(Function)
+    note_function(value.as(Function), live, work)
+    return nil
+  end
+  return nil unless names_held?(value)
   values = [value] of Value
   while !values.empty?
     current = values.pop
     if current.is_a?(Function)
-      fn = current.as(Function)
-      unless live.has_key?(fn)
-        live[fn] = true
-        work << fn
-      end
-    elsif current.is_a?(Inst)
-      inst = current.as(Inst)
-      case inst.op
-      when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate, Op::ConstBytes
-        unless seen.has_key?(current)
-          seen[current] = true
-          inst.args.each { |arg| values << arg }
-        end
-      end
+      note_function(current.as(Function), live, work)
+    elsif names_held?(current) && !seen.has_key?(current)
+      seen[current] = true
+      current.as(Inst).each_arg { |arg| values << arg }
     end
   end
+  nil
+end
+
+def note_function(fn : Function, live : Hash(Function, Bool), work : Array(Function)) : Nil
+  return nil if live.has_key?(fn)
+  live[fn] = true
+  work << fn
   nil
 end
 

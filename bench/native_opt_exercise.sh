@@ -2097,8 +2097,8 @@ prove_mutation 'S9E6: headed objects receive a header store' src/compiler/ir/opt
   -- mutation_check S9E6 escape headed || fail 'S9E6 was not caught'
 mutation_result S9E6
 prove_mutation 'S9E7: partition entry uses disable promotion' src/compiler/ir/opt/escape.iyi \
-  '      return true if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
-  '      return false if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
+  '    value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
+  '    false # mutation S9-partition: return false here' \
   -- mutation_check S9E7 escape partition_shared_call || fail 'S9E7 was not caught'
 mutation_result S9E7
 prove_mutation 'S9E8: heap pointer slots remain aligned on stack' src/compiler/ir/opt/escape.iyi \

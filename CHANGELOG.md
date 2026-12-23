@@ -73,7 +73,7 @@
 
 - **`--release` builds in the self-hosted compiler look assembly symbols up
   once (#420, Jason Waldrip)** instead of searching every template for
-  every function: compiling `hello` runs 9% fewer instructions.
+  every function: compiling `hello` runs 8% fewer instructions.
 
 - **CI keeps the fixed-point compiler as a seed artifact (#402, Jason
   Waldrip).** When the fixed-point gate builds the compiler by itself, the

@@ -19,6 +19,7 @@ calls run-equal-libc
 constexpr run-equal
 constexpr_mul run-equal
 control run-equal
+escape_reentry run-equal
 fp run-equal
 frame64k run-equal
 globals run-equal

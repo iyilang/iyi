@@ -806,6 +806,10 @@ alias_overload_trait_parent_port() {
 free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
 }
+# A name only the file that wrote an inherited initialize imports reaches past a type of the class's own unit that file never imported.
+inherited_new_shadow_port() {
+  prelude_port inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi
+}
 # A receiverless call on a virtual self that one subclass answers is that subclass's def with it as self.
 virtual_self_single_port() {
   prelude_port virtual_self_single "$REPO/bench/fixtures/compile_virtual_self_single" main.iyi
@@ -1245,6 +1249,15 @@ if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_defau
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_shadow "$REPO/bench/fixtures/compile_inherited_new_shadow" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_shadow.txt")" = "$(printf 'Lib::Core::Child\nLib::Errors::Base')" ] \
+   && inherited_new_shadow_port; then
+  echo "  compile_inherited_new_shadow: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_shadow.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize read a name of a unit its file never imported: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3610,6 +3623,20 @@ mutate_compiler_source "a def declared to answer an error type has it virtual" \
   '    return contract if error_contract?(contract)
 ' \
   -- check_port_fn error_contract_virtual_port
+mutate_compiler_source "a type lookup skips the unit the file that wrote the path does not reach" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
+' \
+  '      if false && found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
+' \
+  -- check_port_fn inherited_new_shadow_port
+mutate_compiler_source "a type walk past a walled type ends at the program's imports" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    program.headerless_import_past_wall(name) || walled
+' \
+  '    walled
+' \
+  -- check_port_fn inherited_new_shadow_port
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \

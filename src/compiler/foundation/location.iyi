@@ -304,6 +304,7 @@ pub class LocMark
     first = LocMark.lines_started_by(starts, positions[0], 0)
     positions.each_with_index do |position, index|
       last = starts.size
+      after = 0
       if index + 1 < positions.size
         after = LocMark.lines_started_by(starts, positions[index + 1], positions[index + 1] < position ? 0 : first)
         last = after - 1

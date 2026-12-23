@@ -916,6 +916,28 @@ else
   cat "$WORK/spill_store_redundant.pristine.log"
 fi
 
+# A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
+# the function saves no callee-saved register; across a call every run makes, or one in a loop, it takes a callee-saved one.
+check_cold_cross() {
+  local ignored=$1 exe="$WORK/cold-cross-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
+    cat "$WORK/cold-cross.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 saved 1 none 1 none amd64 0 saved 1 none 1 none" ]; then
+    echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
+    return 1
+  fi
+  echo "cold crossing: a value across a call behind a branch is saved around it; across a call every run makes, or in a loop, it takes a callee-saved register, on aarch64 and amd64"
+}
+if ! check_cold_cross "$DRV" >"$WORK/cold_cross.pristine.log" 2>&1; then
+  cat "$WORK/cold_cross.pristine.log"
+  fail "cold crossing fixture"
+else
+  cat "$WORK/cold_cross.pristine.log"
+fi
+
 # A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
 check_spill_copy_slots() {
   local ignored=$1 exe="$WORK/spill-copy-slots-$RANDOM$EXE" line
@@ -1922,6 +1944,14 @@ prove_mutation "redundant spill stores: a load of another slot keeps the registe
   '          equal[r].clear
           equal[r] << inst.uses[0].reg' \
   '          equal[r] << inst.uses[0].reg'
+prove_mutation "cold crossing: a block a branch guards runs as often as the block that guards it" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '        cold[s] = cold[b] + step if cold[b] + step < cold[s]' \
+  '        cold[s] = cold[b] if cold[b] < cold[s]'
+prove_mutation "cold crossing: a value takes a caller-saved register across calls that run as often as the function" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '@cross_cost[iv] < entry_frequency # cheap-caller-save' \
+  '@cross_cost[iv] < 64_i64 * entry_frequency # cheap-caller-save'
 prove_mutation "spill stores: a load of the slot between the two stores does not keep the first" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
   '        pending[slot] = -1 if slot >= 0 && slot <= top' \

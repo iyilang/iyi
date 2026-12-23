@@ -85,6 +85,14 @@ if ! build_tool compile_tool || [ ! -x "$COMPILE" ]; then
   exit 1
 fi
 echo "  built iyi-compile-native from $TOOL_SRC, for $PORT_TARGET"
+# The clean tool is kept aside with the digest of the sources it was built from. A mutation proof rebuilds the tool from
+# its mutated source and puts the source back; the clean tool the later checks use is then this copy, when the sources
+# are what they were, and is built again from them when they are not.
+CLEAN_COMPILE="$WORK/compile_native.clean$EXE"
+CLEAN_TREE=""
+if cp "$COMPILE" "$CLEAN_COMPILE"; then
+  CLEAN_TREE="$(mutation_tree_digest "$REPO/src")"
+fi
 
 echo
 echo "== 2. Whole program execution parity: pure iyi compiler vs shipped compiler"
@@ -2222,6 +2230,10 @@ check_refusal_rebuilt() {
 # source before any later check uses it.
 rebuild_clean_compile() {
   rm -f "$COMPILE"
+  if [ -n "$CLEAN_TREE" ] && [ "$(mutation_tree_digest "$REPO/src")" = "$CLEAN_TREE" ] &&
+     mutation_copy "$CLEAN_COMPILE" "$COMPILE" && chmod +x "$COMPILE"; then
+    return 0
+  fi
   if ! build_tool clean_compiler; then
     echo "  ERROR: could not rebuild the clean compiler after a mutation"
     cat "$WORK/clean_compiler.build.log"

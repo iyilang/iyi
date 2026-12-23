@@ -129,6 +129,7 @@ bench/fixtures/syntax_macro_control_grammar.iyi
 bench/fixtures/syntax_macro_text_splits.iyi
 bench/fixtures/syntax_named_forward_block.iyi
 bench/fixtures/syntax_op_assign_targets.iyi
+bench/fixtures/syntax_short_block.iyi
 bench/fixtures/syntax_string_concat_and_magic.iyi
 bench/fixtures/syntax_string_keys.iyi
 bench/fixtures/types_tuples.iyi

@@ -392,6 +392,13 @@ mutation 'idiom: the size of a copy of words is the count of them, in bytes' src
 mutation 'idiom: a copy whose destination lies inside the source is made by the call' src/compiler/ir/opt/idiom.iyi \
   '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
   '@builder.icmp(IntPredicate::NE, gap, @builder.const_int(i64, 0_i64)) # idiom-apart' release idiom_overlap
+# A copy of narrow elements between addresses of no word moves words from the start and the last eight bytes from the end.
+mutation 'idiom: an unaligned copy is one word and the last one' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::ULT, following, last), words, tail) # idiom-words-left' \
+  '@builder.icmp(IntPredicate::UGT, following, last), words, tail) # idiom-words-left' release idiom_overlap
+mutation 'idiom: an unaligned copy leaves out its last bytes' src/compiler/ir/opt/idiom.iyi \
+  '    copy_word(tail, dest, source, last) # idiom-tail' \
+  '    nil # idiom-tail' release idiom_overlap
 # References are copied with the collector's barrier, which keeps their loop a loop: a round of gc_idiom that lost the barrier
 # loses the payload it moved under a mark.
 mutation 'barrier: every barrier is taken for one of a stack address, so a copied reference is not shaded' src/compiler/ir/opt/barrier.iyi \

@@ -1482,6 +1482,18 @@ prove_mutation 'ID15: a copy of bytes between addresses of no word is a call' sr
         either' \
   -- mutation_check ID15 idiom copy_bytes || fail 'ID15 was not caught'
 mutation_result ID15
+
+prove_mutation 'ID16: the last word of an unaligned copy ends one byte early' src/compiler/ir/opt/idiom.iyi \
+  '@builder.sub(bytes, @builder.const_int(i64, 8_i64)) # idiom-last-word' \
+  '@builder.sub(bytes, @builder.const_int(i64, 9_i64)) # idiom-last-word' \
+  -- mutation_check ID16 idiom copy_bytes || fail 'ID16 was not caught'
+mutation_result ID16
+
+prove_mutation 'ID17: the index after an unaligned copy is not the count' src/compiler/ir/opt/idiom.iyi \
+  '        patch_exit_phis(leave, header, tail, phi, bound)' \
+  '        patch_exit_phis(leave, header, tail, phi, last)' \
+  -- mutation_check ID17 idiom copy_exit_phi || fail 'ID17 was not caught'
+mutation_result ID17
 prove_mutation 'BD1: the bound of a constant is one past the constant' src/compiler/ir/opt/fold.iyi \
   '  when Op::ConstInt
     unsigned_value(bits, inst.aux_int)

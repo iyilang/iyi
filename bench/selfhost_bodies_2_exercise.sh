@@ -121,6 +121,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
             end
           end
         end
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
         @needs_type_filters = saved_call_ntf
         @type_filters = nil
         return false
@@ -174,6 +175,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
             end
           end
         end
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
         @needs_type_filters = saved_call_ntf
         @type_filters = nil
         return false
@@ -421,10 +423,10 @@ free_types_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a callee's free types are unavailable to body and return lookup" "$MAIN_VISITOR" \
-  "    if cd = @current_def
+  "    if cd = (@current_def || @literal_enclosing)
       free = @def_free_types[cd]?
     end" \
-  "    if cd = @current_def
+  "    if cd = (@current_def || @literal_enclosing)
       free = nil
     end" -- free_types_at_floor || status=1
 block_free_output_at_floor() {
@@ -451,9 +453,9 @@ captured_free_output_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "captured block output binds its callee's free variable" "$MAIN_VISITOR" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound)
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))
                         @def_free_types[target_def] = bound unless bound.empty?" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound)
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))
                         nil" -- captured_free_output_at_floor || status=1
 captured_wildcard_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }

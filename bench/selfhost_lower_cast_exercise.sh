@@ -463,7 +463,7 @@ prove_mutation "plain union loses mixed specialization" "$REPO/src/compiler/lowe
 cast_fixture=compatible_virtual
 new_cast_check || { echo "  baseline: compatible virtual union differs"; status=1; }
 prove_mutation "compatible virtual union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
-  '  if !member && TypeQueries.reference_like?(value_type)' '  if false' -- cast_refusal_check compatible_virtual 'lower: visit(assign Sub to (Base+ | Other): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
+  '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' '  if false' -- cast_refusal_check compatible_virtual 'lower: visit(assign Sub to (Base+ | Other): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
 cast_fixture=tuple_upcast
 new_cast_check || { echo "  baseline: tuple widening differs"; status=1; }
 prove_mutation "tuple widening is refused" "$REPO/src/compiler/lower/cast.iyi" \

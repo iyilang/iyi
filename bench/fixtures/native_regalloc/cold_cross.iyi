@@ -54,6 +54,7 @@ def crossing(amd64 : Bool, shape : Int32) : String
   read.imm = 1_i64
   read.uses << Operand.new(OperandKind::Virtual, v)
   last.insts << read
+  last.insts << MInst.new(amd64 ? XOp::Ret.value.to_i32 : MOp::Ret.value.to_i32)
   allocate_linear(fn)
   saved = false
   fn.blocks.each do |block|

@@ -772,7 +772,7 @@ if not text.startswith("function pick\n"):
     print("invalid MIR for coalescing")
     sys.exit(2)
 identity = re.search(r"^  (?:Mov|FMov)/64f? (x\d+|d\d+), \1$", text, re.M)
-shared = re.search(r"^  AddImm/64 (x\d+), \1 #imm=1$", text, re.M)
+shared = re.search(r"^  AddImm/64 (x\d+), \1 #imm=5$", text, re.M)
 then = re.search(r"^block 1 then\n(.*?)(?=^block )", text, re.M | re.S)
 join = re.search(r"^block 3 join\n(.*)", text, re.M | re.S)
 if then is None or join is None:
@@ -799,8 +799,8 @@ check_copy_hint() {
     echo "copy hint fixture could not run"
     return 2
   fi
-  if [ "$line" != 4 ]; then
-    echo "copy preference did not coalesce the links the rounds of coalescing leave: $line instructions remain, 4 expected"
+  if [ "$line" != 11 ]; then
+    echo "copy preference did not coalesce the links the rounds of coalescing leave: $line instructions remain, 11 expected"
     return 1
   fi
   echo "copy preference: the links left after the rounds of coalescing share their source's register"
@@ -958,6 +958,32 @@ if ! check_cold_cross "$DRV" >"$WORK/cold_cross.pristine.log" 2>&1; then
   fail "cold crossing fixture"
 else
   cat "$WORK/cold_cross.pristine.log"
+fi
+
+# Random functions, allocated and walked: every read finds in its register the write its value holds.
+check_allocation_walk() {
+  local ignored=$1 exe="$WORK/allocation-walk-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/allocation_walk.iyi")" >"$WORK/allocation-walk.log" 2>&1; then
+    cat "$WORK/allocation-walk.log"
+    return 2
+  fi
+  if ! line=$("$exe" 2>&1); then
+    printf '%s\n' "$line" | head -n 3
+    echo "the allocation of a random function did not finish"
+    return 1
+  fi
+  printf '%s\n' "$line" | head -n 4
+  case "$line" in
+    "reads 3761787 wrong 0"*) echo "allocation walk: 1003 random functions keep every value, on aarch64 and amd64" ;;
+    *" wrong 0"*) echo "the walk is not the one this gate knows"; return 2 ;;
+    *) return 1 ;;
+  esac
+}
+if ! check_allocation_walk "$DRV" >"$WORK/allocation_walk.pristine.log" 2>&1; then
+  cat "$WORK/allocation_walk.pristine.log"
+  fail "allocation walk fixture"
+else
+  cat "$WORK/allocation_walk.pristine.log"
 fi
 
 # A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
@@ -1916,10 +1942,10 @@ prove_mutation "reload reuse: discard unrelated cached values after a redefiniti
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   '          cache[r] = -1 if r != reg && cache[r] == v' \
   '          cache[r] = -1 if r != reg'
-prove_mutation "spill weights: evict by furthest end instead of weight" \
+prove_mutation "spill weights: the values take registers in the order they were made" \
   src/compiler/native/regalloc_linear.iyi check_spill_weights \
-  '      cheaper = @weights[a] < @weights[iv] || (@weights[a] == @weights[iv] && @ends[a] > @ends[iv])' \
-  '      cheaper = @ends[a] > @ends[iv]'
+  '        keys[v] = density(v)' \
+  '        keys[v] = 0_i64'
 prove_mutation "spill weights: discard nesting depth" \
   src/compiler/native/regalloc_linear.iyi check_spill_weights \
   '    depth[v] = (owner[v] >= 0 ? depth[owner[v]] : 0) + (header[v] ? 1 : 0)' \
@@ -1928,18 +1954,22 @@ prove_mutation "spill weights: mistake irreducible edges for natural backedges" 
   src/compiler/native/regalloc_linear.iyi check_spill_weights \
   '      if dfs_ancestor?(number, last, s, b) && dfs_ancestor?(dom[0], dom[1], s, b)' \
   '      if dfs_ancestor?(number, last, s, b)'
+prove_mutation "assignment: a register is given to two values that are live together" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])' \
+  '      nil'
 prove_mutation "linear: liveness drops the fall-through successor" \
   src/compiler/native/regalloc_linear.iyi check_fallthrough_liveness \
   '  if falls && b + 1 < fn.blocks.size' \
   '  if false && falls && b + 1 < fn.blocks.size'
 prove_mutation "intervals: a value live into a block laid out before its definition starts at the block's end" \
   src/compiler/native/regalloc_linear.iyi check_live_row_bits \
-  '        extend_row(@live_in[b], @block_first[b])' \
+  '        close_segment(v, first, open_end[v])' \
   '        nil'
 prove_mutation "intervals: the row walk drops bit 63 of every word" \
   src/compiler/native/regalloc_linear.iyi check_live_row_bits \
-  '      bits = row[w]' \
-  '      bits = row[w] & 9223372036854775807_u64'
+  '      word = row[w]' \
+  '      word = row[w] & 9223372036854775807_u64'
 prove_mutation "linear slots: keep uses live through every definition (more spills than the table allows)" \
   src/compiler/native/regalloc_linear.iyi check_slot_mutant \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -1984,8 +2014,8 @@ prove_mutation "floating-point frame: omit callee-saved FPR restores" \
         i = i + 1'
 prove_mutation "coalescing: ignore virtual-register copy hints" \
   src/compiler/native/regalloc_linear.iyi check_copy_hint \
-  '    preferred = @homes[other] if other >= 0 && @homes[other] >= 0' \
-  '    preferred = -1 if other >= 0 && @homes[other] >= 0'
+  '      reg = @hint_is_reg[k] ? @hint_to[k] : @homes[@hint_to[k]]' \
+  '      reg = @hint_is_reg[k] ? @hint_to[k] : -1'
 prove_mutation "coalescing: merge a general value with a floating-point one" \
   src/compiler/native/regalloc_linear.iyi check_copy_class \
   '      next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too' \
@@ -2037,8 +2067,8 @@ prove_mutation "cold crossing: a block a branch guards runs as often as the bloc
   '        cold[s] = cold[b] if cold[b] < cold[s]'
 prove_mutation "cold crossing: a value takes a caller-saved register across calls that run as often as the function" \
   src/compiler/native/regalloc_linear.iyi check_cold_cross \
-  '@cross_cost[iv] < entry_frequency # cheap-caller-save' \
-  '@cross_cost[iv] < 64_i64 * entry_frequency # cheap-caller-save'
+  '      if reg < 0 && saves < @weights[iv] && saves < fresh # cheap-caller-save' \
+  '      if reg < 0 && savable # cheap-caller-save'
 prove_mutation "spill stores: a load of the slot between the two stores does not keep the first" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
   '        pending[slot] = -1 if slot >= 0 && slot <= top' \
@@ -2094,24 +2124,26 @@ prove_mutation "exclusive store: the status register may be the value's or the a
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "linear: a register is given to an interval that overlaps an active one" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      return reg unless held?(reg) || reserved?(reg, @starts[iv], @ends[iv])' \
-    '      return reg unless reserved?(reg, @starts[iv], @ends[iv])'
+    '      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])' \
+    '      return false if @seg_hi[k] < 0 && span_taken?(row, @seg_lo[k], @seg_hi[k])'
   prove_mutation "rewrite: a spilled operand is read without its reload" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '          reloads << reload_inst(fn, v, reg)' \
     '        # the reload is dropped'
   prove_mutation "linear: a value that crosses a call may take a caller-saved register" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      return @callee_pool' \
-    '      return @caller_pool + @callee_pool'
+    '    callee = fp ? @callee_fpr_pool : @callee_pool' \
+    '    callee = fp ? @callee_fpr_pool : @caller_pool + @callee_pool'
   prove_mutation "floating-point call: assign a caller-saved register across the call" \
     src/compiler/native/regalloc_linear.iyi check_fpr_output \
-    '        return @callee_fpr_pool' \
-    '        return @fpr_pool'
+    '    callee = fp ? @callee_fpr_pool : @callee_pool' \
+    '    callee = fp ? fp_allocatable_pool(regs_of(@fn)) : @callee_pool'
   prove_mutation "collector: a floating-point value across a call may take an fp register, and the assertion is off" \
     src/compiler/native/regalloc_linear.iyi check_pointer_output \
-    '        return [] of Int32 if @pointer[iv]' \
-    '        return @fpr_pool if @pointer[iv]' \
+    '    callee = fp ? @callee_fpr_pool : @callee_pool' \
+    '    callee = fp ? fp_allocatable_pool(regs_of(@fn)) : @callee_pool' \
+    '      return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]' \
+    '      return if !fp && @fn.vreg_rematerializable[iv]' \
     '        if fp && @crossing[v] && @pointer[v]' \
     '        if false && fp && @crossing[v] && @pointer[v]'
 else
@@ -2122,12 +2154,12 @@ else
 fi
 prove_mutation "collector: a floating-point value across a call may take an fp register; the assertion catches it" \
   src/compiler/native/regalloc_linear.iyi check_pointer_collector \
-  '        return [] of Int32 if @pointer[iv]' \
-  '        return @callee_fpr_pool if @pointer[iv]'
+  '      return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]' \
+  '      return if !fp && @fn.vreg_rematerializable[iv]'
 prove_mutation "collector: a flagged value may take a floating-point register across a call; the assertion catches it" \
   src/compiler/native/regalloc_linear.iyi check_pointer_flag_collector \
-  '        return [] of Int32 if @pointer[iv]' \
-  '        return @callee_fpr_pool if @pointer[iv]'
+  '      return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]' \
+  '      return if !fp && @fn.vreg_rematerializable[iv]'
 prove_mutation "rewrite: the definition of a rematerializable constant with a register home is dropped" \
   src/compiler/native/regalloc_linear.iyi check_remat_home \
   '      if fn.vreg_home[v] < 0 && fn.vreg_rematerializable[v]' \
@@ -2155,11 +2187,11 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       unwind = unwind_live(b)'
   prove_mutation "intervals: a value live out of a block ends before the block does" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '        extend_row(@live_out[b], @block_last[b])' \
-    '        nil'
+    '      each_bit(live) { |v| open_end[v] = last }' \
+    '      each_bit(live) { |v| open_end[v] = @block_first[b] }'
   prove_mutation "intervals: a value live into a block laid out before its definition starts at the block's end (runtime)" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '        extend_row(@live_in[b], @block_first[b])' \
+    '        close_segment(v, first, open_end[v])' \
     '        nil'
   prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
     src/compiler/native/frame.iyi check_linear_outputs \

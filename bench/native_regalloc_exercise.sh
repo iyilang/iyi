@@ -826,6 +826,28 @@ else
   cat "$WORK/copy_class.pristine.log"
 fi
 
+# A copy whose source dies at it and whose destination is redefined while the source's next value lives must not merge,
+# for either instruction set whatever the host: the fixture builds the MIR for both and counts the merges.
+check_copy_redefined() {
+  local ignored=$1 exe="$WORK/copy-redefined-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_redefined.iyi")" >"$WORK/copy-redefined.log" 2>&1; then
+    cat "$WORK/copy-redefined.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "merged aarch64 1 amd64 1" ]; then
+    echo "a copy whose destination is redefined while its source lives was merged, or the other copy was not: $line"
+    return 1
+  fi
+  echo "copy redefined: a destination redefined while its source lives keeps its own register, on aarch64 and amd64"
+}
+if ! check_copy_redefined "$DRV" >"$WORK/copy_redefined.pristine.log" 2>&1; then
+  cat "$WORK/copy_redefined.pristine.log"
+  fail "copy redefined fixture"
+else
+  cat "$WORK/copy_redefined.pristine.log"
+fi
+
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
 # Without the edge, w takes v's register inside carry.
@@ -1782,6 +1804,12 @@ prove_mutation "coalescing: merge a general value with a floating-point one" \
   src/compiler/native/regalloc_linear.iyi check_copy_class \
   '      next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too' \
   '      nil'
+prove_mutation "coalescing: a destination redefined while its source lives is merged with it" \
+  src/compiler/native/regalloc_linear.iyi check_copy_redefined \
+  '        d_k = dst_cand[op.reg]
+        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])' \
+  '        d_k = dst_cand[op.reg]
+        conflict[d_k] = false if d_k >= 0 && bit?(live, cand_src[d_k])'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

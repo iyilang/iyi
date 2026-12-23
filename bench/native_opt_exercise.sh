@@ -601,6 +601,8 @@ echo '== 2b1. checked conditional arithmetic'
 fixture_check ifconv checked changed
 fixture_check ifconv bit_test changed
 fixture_check ifconv callee changed
+fixture_check ifconv choice changed
+fixture_check ifconv choice_keep keep
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
@@ -1945,6 +1947,38 @@ prove_mutation 'IC5: a step on the false edge is made on the true one' src/compi
     step = new_inst(Op::Xor' \
   -- mutation_check IC5 ifconv checked || fail 'IC5 was not caught'
 mutation_result IC5
+prove_mutation 'CH1: a choice takes the constants the wrong way round' src/compiler/ir/opt/ifconv.iyi \
+  '  phi.targets[0] == (arm == join ? head : arm) ? 0 : 1' \
+  '  phi.targets[0] == (arm == join ? head : arm) ? 1 : 0' \
+  -- mutation_check CH1 ifconv choice || fail 'CH1 was not caught'
+mutation_result CH1
+prove_mutation 'CH2: the complement of a flag is the flag' src/compiler/ir/opt/ifconv.iyi \
+  '    head.insts << inverted
+    return flag_at(head, inverted, type, shift)' \
+  '    head.insts << inverted
+    return flag_at(head, cond, type, shift)' \
+  -- mutation_check CH2 ifconv choice || fail 'CH2 was not caught'
+mutation_result CH2
+prove_mutation 'CH3: a choice with a third way in is made on two' src/compiler/ir/opt/ifconv.iyi \
+  'join.loop_id != 0 || join.preds.size != 2 || join.insts.empty?' \
+  'join.loop_id != 0 || join.insts.empty?' \
+  -- mutation_check CH3 ifconv choice_keep || fail 'CH3 was not caught'
+mutation_result CH3
+prove_mutation 'CH4: one of two chosen values is lost' src/compiler/ir/opt/ifconv.iyi \
+  '  return nil if join.insts.size > 1 && join.insts[1].op == Op::Phi # choice-one-phi' \
+  '  nil # choice-one-phi' \
+  -- mutation_check CH4 ifconv choice_keep || fail 'CH4 was not caught'
+mutation_result CH4
+prove_mutation 'CH5: an expected way is made a select' src/compiler/ir/opt/ifconv.iyi \
+  '  if cond.is_a?(Inst) # choice-expected' \
+  '  if false && cond.is_a?(Inst) # choice-expected' \
+  -- mutation_check CH5 ifconv choice_keep || fail 'CH5 was not caught'
+mutation_result CH5
+prove_mutation 'CH6: an arm that does something is dropped' src/compiler/ir/opt/ifconv.iyi \
+  '  arm.insts.size == 1 && arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0' \
+  '  arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0' \
+  -- mutation_check CH6 ifconv choice_keep || fail 'CH6 was not caught'
+mutation_result CH6
 prove_mutation 'M16: trapping division stays in the loop' src/compiler/ir/opt/licm.iyi \
   '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \
   '  return false if inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # mutation M16: never speculate integer division' \

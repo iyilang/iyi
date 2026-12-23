@@ -4,6 +4,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/function::{Function}
+import compiler/ir/types::{IrType}
 import compiler/ir/module::{Module}
 import compiler/ir/opt/analysis::{Cfg, DefUse}
 import compiler/ir/opt/edit::{new_inst}
@@ -12,7 +13,7 @@ import compiler/ir/opt/edit::{new_inst}
 # intrinsic and its original exit remain together, including its expect hint.
 pub def run_ifconv(mod : Module, fn : Function) : Bool
   fn.relink
-  changed = false
+  changed = convert_choices(fn)
   # Rebuild uses after every edit: moved definitions can feed the next diamond.
   loop do
     candidate = false
@@ -97,6 +98,105 @@ def bit_test?(value : Value) : Bool
   end
   right.is_a?(Inst) && right.as(Inst).op == Op::ConstInt && right.as(Inst).aux_int == 0_i64 &&
     left.is_a?(Inst) && left.as(Inst).op == Op::And
+end
+
+# A branch over empty blocks that only picks one of two integer constants is a select: neither way does anything, and the
+# choice costs a compare, where the branch costs a jump and often a wrong guess. The value of a flag shifted into place needs no
+# select either.
+def convert_choices(fn : Function) : Bool
+  changed = false
+  loop do
+    found = fn.blocks.select { |head| choice?(head) }
+    break if found.empty?
+    du = DefUse.new(fn)
+    gone = Hash(Block, Bool).new
+    found.each do |head|
+      branch = head.terminator
+      join = choice_join(head).as(Block)
+      phi = join.insts[0]
+      yes = phi.args[incoming(phi, branch.targets[0], join, head)]
+      no = phi.args[incoming(phi, branch.targets[1], join, head)]
+      head.insts.pop
+      value = choose(head, branch.args[0], yes.as(Inst), no.as(Inst))
+      head.insts << new_inst(Op::Br, branch.type, [] of Value, 0_i64, nil, [join] of Block)
+      du.uses(phi).each { |use| use.user.args[use.index] = value }
+      join.insts.shift
+      branch.targets.each { |arm| gone[arm] = true if arm != join }
+    end
+    kept = fn.blocks.reject { |block| gone.has_key?(block) }
+    fn.blocks[0, fn.blocks.size] = kept
+    fn.relink
+    changed = true
+  end
+  changed
+end
+
+def incoming(phi : Inst, arm : Block, join : Block, head : Block) : Int32
+  phi.targets[0] == (arm == join ? head : arm) ? 0 : 1
+end
+
+def choice?(head : Block) : Bool
+  !choice_join(head).nil?
+end
+
+# The block where the two ways of a choice of constants meet again, or nil: each way is that block or an empty one.
+def choice_join(head : Block) : Block?
+  return nil unless head.terminated? && head.terminator.op == Op::CondBr
+  branch = head.terminator
+  return nil unless branch.loop_mark == 0 && branch.args.size == 1 && branch.targets.size == 2 && branch.targets[0] != branch.targets[1]
+  cond = branch.args[0]
+  if cond.is_a?(Inst) # choice-expected
+    return nil if cond.as(Inst).op == Op::Intrinsic && cond.as(Inst).aux.is_a?(IntrinsicAux) && cond.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+  end
+  first = empty_arm?(branch.targets[0], head) ? branch.targets[0].terminator.targets[0] : branch.targets[0]
+  second = empty_arm?(branch.targets[1], head) ? branch.targets[1].terminator.targets[0] : branch.targets[1]
+  join = first == branch.targets[1] ? first : (second == branch.targets[0] ? second : first)
+  return nil unless branch.targets.all? { |arm| arm == join || (empty_arm?(arm, head) && arm.terminator.targets[0] == join) } # choice-meets
+  return nil if join == head || join.loop_id != 0 || join.preds.size != 2 || join.insts.empty?                                # choice-only-ways
+  phi = join.insts[0]
+  return nil unless phi.op == Op::Phi && phi.args.size == 2 && phi.type.int? && phi.type.bits > 1 && phi.type.bits <= 64
+  return nil if join.insts.size > 1 && join.insts[1].op == Op::Phi # choice-one-phi
+  return nil unless phi.args.all? { |arg| arg.is_a?(Inst) && arg.as(Inst).op == Op::ConstInt }
+  join
+end
+
+def empty_arm?(arm : Block, head : Block) : Bool
+  arm.insts.size == 1 && arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0 && arm.loop_id == 0 && arm.preds.size == 1 && arm.preds[0] == head
+end
+
+def choose(head : Block, cond : Value, yes : Inst, no : Inst) : Value
+  type = yes.type
+  if no.aux_int == 0_i64 && (shift = single_bit(yes))
+    return flag_at(head, cond, type, shift)
+  end
+  if yes.aux_int == 0_i64 && (shift = single_bit(no))
+    inverted = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value) # choice-inverted
+    head.insts << inverted
+    return flag_at(head, inverted, type, shift)
+  end
+  value = new_inst(Op::Select, type, [cond, yes, no] of Value) # choice-select
+  head.insts << value
+  value
+end
+
+def flag_at(head : Block, cond : Value, type : IrType, shift : Int32) : Value
+  value = new_inst(Op::ZExt, type, [cond] of Value)
+  head.insts << value
+  return value if shift == 0
+  value = new_inst(Op::Shl, type, [value, new_inst(Op::ConstInt, type, [] of Value, shift.to_i64)] of Value) # choice-shift
+  head.insts << value
+  value
+end
+
+# The bit a positive power of two sets, or nil.
+def single_bit(c : Inst) : Int32?
+  v = c.aux_int
+  return nil if v <= 0_i64 || (v & (v - 1_i64)) != 0_i64
+  k = 0
+  while (v >> k) != 1_i64
+    k = k + 1
+  end
+  k < c.type.bits ? k : nil
 end
 
 def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Inst, cond : Value, arm : Block, bypass : Block, taken_on_true : Bool) : Bool

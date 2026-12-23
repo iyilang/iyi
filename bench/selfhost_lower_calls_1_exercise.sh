@@ -1391,8 +1391,8 @@ if symbol_check; then
   prove_mutation "a class-variable value a later one replaced is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if @program.replaced_initializers.has_key?(node.value.object_id)' '      if false' -- symbol_check || status=1
   prove_mutation "a declared class variable whose value a later one replaced is left with no initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))' \
-    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, nil))' -- symbol_check || status=1
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, kept))' \
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, nil))' -- symbol_check || status=1
   prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
     ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- symbol_check || status=1
   prove_mutation "a def a macro pastes from its argument (\`{{ definition }}\`) is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \

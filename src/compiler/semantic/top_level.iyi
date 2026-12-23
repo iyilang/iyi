@@ -814,19 +814,29 @@ pub abstract class ModuleType < NamedType
     if self.is_a?(ClassType)
       superclass = self.as(ClassType).superclass
       if sc = superclass
-        if sc.is_a?(ModuleType)
-          if cv = sc.as(ModuleType).lookup_class_var?(var_name)
-            return cv
-          end
+        if cv = inherited_class_var?(sc, var_name)
+          return cv
         end
       end
     end
     @parents.each do |p|
       next if walked_superclass?(superclass, p)
-      if p.is_a?(ModuleType)
-        if cv = p.as(ModuleType).lookup_class_var?(var_name)
-          return cv
-        end
+      if cv = inherited_class_var?(p, var_name)
+        return cv
+      end
+    end
+    nil
+  end
+
+  # The class variable *parent* gives. An instance of a generic (`Kid < Box(Int32)`) holds none of its own, as in hosted
+  # (`@@v` of `Box(T)` is not found from `Kid`), and gives what the generic's own ancestors have.
+  private def inherited_class_var?(parent : Type, var_name : String) : MetaTypeVar?
+    return parent.as(ModuleType).lookup_class_var?(var_name) if parent.is_a?(ModuleType)
+    generic = parent.generic_base
+    return nil unless generic.is_a?(ModuleType)
+    generic.as(ModuleType).parents.each do |ancestor|
+      if cv = inherited_class_var?(ancestor, var_name)
+        return cv
       end
     end
     nil

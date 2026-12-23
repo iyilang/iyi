@@ -367,7 +367,7 @@ prove_mutation "a generic class's variable is named by its bare name, not its ll
   "  spelled = TypeRenderer.render(owner, codegen: true)" \
   "  spelled = owner.full_name" -- lowglob_check || status=1
 prove_mutation "a class variable read through a generic instance is looked up on the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    # Hosted class_var_owner (types.cr:2386-2388): a generic instance\'s class variables are its generic type\'s.\n    target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)' \
+  $'    # Hosted class_var_owner (types.cr:2386-2388): a generic instance\'s class variables are its generic type\'s.\n    scope = scope.as(GenericInstanceType).generic_type if scope.is_a?(GenericInstanceType)' \
   $'    # Hosted class_var_owner (types.cr:2386-2388): a generic instance\'s class variables are its generic type\'s.' \
   -- lowglob_check lowglob_cvar_generic_instance "^can't infer the type of class variable '@@g' of G\(Int32\)$" src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a generic instance's class method looks its class variable up on the instance's metaclass" "$REPO/src/compiler/lower/class_var.iyi" \

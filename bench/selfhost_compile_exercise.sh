@@ -2531,6 +2531,12 @@ mutate_compiler_source "a captured block's input keeps the alias written" \
   '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
   '                inputs.each { |input| input_types << lookup_def_return(input, rec_type, target_def) }' \
   -- check_port_fn alias_imports_port
+# An alias is read with the imports of the file that wrote it.
+mutate_compiler_source "an alias is read with the imports of the file that asks for it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      @program.current_imports = imports unless imports.nil?' \
+  '      @program.current_imports = saved' \
+  -- check_port_fn alias_imports_port
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

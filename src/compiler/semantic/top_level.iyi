@@ -3430,7 +3430,21 @@ pub class AliasType < NamedType
   end
 
   def process_value : Type
+  # Hosted reads a path with the imports of the file that wrote it (AliasType#process_value looks the value up in the alias's
+  # own scope, which is its file's): the alias's value is read with that file's table, not the table of whichever file asks
+  # for the alias first.
     if @resolving_value
+    return process_value_here if @aliased_type
+    saved = @program.current_imports
+    if location = @value.location
+      imports = @program.file_imports[location.import_file]? || @program.file_imports[normalize_path(location.import_file)]?
+      @program.current_imports = imports unless imports.nil?
+    end
+    defer @program.current_imports = saved
+    process_value_here
+  end
+
+  def process_value_here : Type
       refuse_port("infinite recursive definition of alias #{@name}")
     end
     @resolving_value = true

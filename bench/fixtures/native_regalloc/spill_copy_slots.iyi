@@ -1,0 +1,34 @@
+module spill_copy_slots
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{rewrite_spills}
+
+# A copy between two spilled values moves nothing when they share one slot, and a load and a store when they do not.
+# Counts what is left of the copy after the spills are rewritten, for each instruction set.
+def left(amd64 : Bool, shared : Bool) : Int32
+  fn = MFunction.new("slots")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  source = fn.new_vreg(RegClass::Gpr)
+  destination = fn.new_vreg(RegClass::Gpr)
+  slot = fn.frame.add_slot(8_i64, 8)
+  fn.vreg_home << -1
+  fn.vreg_slot << slot
+  fn.vreg_home << -1
+  fn.vreg_slot << (shared ? slot : fn.frame.add_slot(8_i64, 8))
+  copy = MInst.new(amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32)
+  copy.defs << Operand.new(OperandKind::Virtual, destination)
+  copy.uses << Operand.new(OperandKind::Virtual, source)
+  block.insts << copy
+  rewrite_spills(fn)
+  block.insts.size
+end
+
+puts "aarch64 #{left(false, false)} #{left(false, true)} amd64 #{left(true, false)} #{left(true, true)}"

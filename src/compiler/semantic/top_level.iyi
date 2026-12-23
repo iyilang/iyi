@@ -6559,6 +6559,23 @@ pub class SemanticProgram < NonGenericModuleType
     found
   end
 
+  # A name the files without a `module` header import, read from a scope of a file with one that does not import it:
+  # hosted's walk ends at the program, whose imports those are, and the wall (R-1) lets a path through to a type its own
+  # file declares. `ConnectionLost.new(c)` of `class ConnectionLost < Lost(Connection)` reads the `cause : DBError? = nil`
+  # of `Lost` in ConnectionLost's scope, and `DBError` is the program's name when the program's own file imports it.
+  def headerless_declared_first?(name : String, path : Path) : Type?
+    found = imported_type_in(headerless_imports, name)
+    return nil if found.nil?
+    written = path.location
+    return nil if written.nil?
+    if declared = found.locations
+      declared.each do |location|
+        return found if location.filename == written.filename
+      end
+    end
+    nil
+  end
+
   # Whether *scope* is written in a file that has a `module` header: its unit module is somewhere around it.
   def in_unit_file?(scope : ModuleType) : Bool
     curr : ModuleType? = scope

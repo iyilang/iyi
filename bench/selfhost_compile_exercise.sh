@@ -681,6 +681,13 @@ alias_imports_port() {
 abstract_leaf_port() {
   prelude_port abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi
 }
+# A `new` generated from an initialize a class inherits reads its restrictions in the class's own scope.
+inherited_new_scope_port() {
+  prelude_port inherited_new_scope "$REPO/bench/fixtures/compile_inherited_new_scope" main.iyi
+}
+inherited_new_program_port() {
+  prelude_port inherited_new_program "$REPO/bench/fixtures/compile_inherited_new_scope" open.iyi
+}
 
 # compile_mod_packages: an `iyi.mod` makes the requirements' modules importable (SPEC.md III.7): by path, by the short name
 # the line gives (`as a`), a major version and a package's own short names; a replaced module builds from its directory; a
@@ -921,6 +928,24 @@ if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" ma
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a call on an abstract leaf diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_scope "$REPO/bench/fixtures/compile_inherited_new_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_scope.txt")" = "$(printf 'InsCoreGlob::LinkLost\nInsErrors::StreamError\nNil\nInsErrors::StreamError\nArray(Int32)\nNil')" ] \
+   && inherited_new_scope_port; then
+  echo "  compile_inherited_new_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped inherited_new_program "$REPO/bench/fixtures/compile_inherited_new_scope" open.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_inherited_new_program.txt")" = "$(printf 'InsCoreOpen::WireLost\nInsErrors::DBError\nInsErrors::DBError\nNil\nInsCoreGlob::LinkLost\nNil')" ] \
+   && inherited_new_program_port; then
+  echo "  compile_inherited_new_program: identical stdout ($(tr -d '\r' < "$WORK/out_cr_inherited_new_program.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a new generated from an inherited initialize read a name of the program's imports otherwise: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3017,6 +3042,18 @@ mutate_compiler_source "a generic class nothing instantiates is no leaf" \
   '      return instances.all? { |instance| abstract_leaf?(instance) }' \
   '      return false' \
   -- check_port_fn abstract_leaf_port
+# A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
+# without a header import.
+mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.is_a?(Def) && @program.typing_new?(node.as(Def))' \
+  '    if false && node.is_a?(Def) && @program.typing_new?(node.as(Def))' \
+  -- check_port_fn inherited_new_scope_port
+mutate_compiler_source "a path reads no name the program's files imported that its own file declares" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?' \
+  '      curr = nil if curr.nil?' \
+  -- check_port_fn inherited_new_program_port
 mutate_compiler_source "a global path is not looked up in the program's ancestors" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if found = lookup_path_item_in_parents(self, name)' \

@@ -1,0 +1,17 @@
+module ins_core_glob
+
+import ins_errors::*
+
+pub abstract class Link
+  abstract def id : Int32
+end
+
+# `new` is generated for this class from the initialize of Lost: its restrictions are read where this class is written.
+pub class LinkLost < Lost(Link)
+  def link : Link
+    resource
+  end
+end
+
+pub class Named < Tagged(String)
+end

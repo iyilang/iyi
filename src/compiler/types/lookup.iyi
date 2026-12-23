@@ -134,6 +134,7 @@ pub class TypeLookup
       curr = program.lookup_global_first(path.names[0], scope)
     else
       curr = find_first(root, path.names[0])
+      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?
     end
     i = 1
     while i < path.names.size

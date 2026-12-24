@@ -1874,13 +1874,13 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     program.current_imports = body.imports
     body.body.accept(TopLevelDefScan.new)
   end
-  # A guess looks a name up with the imports of the file that wrote it (GuessVisitor#written_type?).
-  program.current_imports = saved_imports
   program.type_bodies.each do |body|
+    program.current_imports = body.imports
     owner = owner_guesses_for(owners, body.type)
     visitor = GuessVisitor.new(program, owner)
     body.body.accept(visitor)
   end
+  program.current_imports = saved_imports
   owners.each do |og|
     og.class_guesses.each do |name, var|
       next if og.owner.class_vars[name]?

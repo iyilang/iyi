@@ -1223,7 +1223,7 @@ pub class MainVisitor < TypeNodeHost
   property refusal_stream : IyiIO? = nil
   property speculation : SpeculationLedger
   # The writes the passes of visit(Expressions) being typed made (SettleUndo), and how many such lists are typing.
-  # Shared with a fun body's visitor, so a discarded pass takes back what a proc literal's body wrote.
+  # A proc literal's body keeps its own: a discarded pass takes the literal's type back, and the next types it anew.
   property settle_undo : Array(SettleUndo)
   property settle_depth : Int32
   # How many of those lists belong to the def body being typed (an instance's body starts at none).
@@ -6196,7 +6196,6 @@ pub class MainVisitor < TypeNodeHost
     inner.current_type = @program
     inner.scope = nil
     inner.total = false
-    inner.settle_undo = [] of SettleUndo
     inner.settle_depth = 0
     inner.own_settle_depth = 0
     inner.typing_stack = [] of String
@@ -16283,7 +16282,6 @@ pub class MainVisitor < TypeNodeHost
     inner.call_receivers = @call_receivers
     inner.total = @total
     inner.probe_collect = @probe_collect
-    inner.settle_undo = @settle_undo
     inner.settle_depth = @settle_depth
     inner.own_settle_depth = @own_settle_depth
     # A closure in the closure is typed again with it (typed_in_passes?).

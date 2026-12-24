@@ -1,0 +1,7 @@
+# A valid `@[Effect(:file_write, :create)]` still says where the def has to be: refused as a user's def.
+@[Effect(:file_write, :create)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

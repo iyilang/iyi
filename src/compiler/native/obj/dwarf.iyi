@@ -1,0 +1,433 @@
+module compiler/native/obj/dwarf
+
+# The unwind and line tables of a native object, written as the sections an ELF linker (ours, or the host's) knows:
+# `.eh_frame` from the frame descriptions (FrameDesc), and from the debug functions (DebugFunc) a `.debug_line` table,
+# the `.debug_info` and `.debug_abbrev` that name each function, and the `.debug_str` those names live in. A panic's
+# backtrace (std/debug) reads exactly these: it walks the stack by `.eh_frame`, names a function by its DWARF
+# subprogram (else by `.symtab`) and the line of a call by `.debug_line`.
+#
+# Only calls have rows. A backtrace asks for the line of the call each frame is at, which is a return address less
+# one, so a row at the first byte of every call that has a place, lasting until the next such call, answers every
+# question the reader asks, and the table is a fraction of the size of one that names every instruction. The code is
+# the same bytes with or without it.
+#
+# Every address is a relocation against its function's symbol, and every offset into another section a relocation
+# against that section's symbol, so the objects of a link can be put end to end in each section.
+
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, DebugFunc, FrameDesc, FrameEvent, FrameOp, LineRow}
+import compiler/native/emit::{SectionWriter, to_bytes}
+import std/slice::{Bytes}
+
+# The line table's fixed parameters, as LLVM writes them: the line a special opcode can move by is -5 .. 8, and the
+# opcodes from 13 are special.
+class DwLine
+  BASE   = -5
+  RANGE  = 14
+  OPCODE = 13
+end
+
+def put_uleb(w : SectionWriter, value : Int64) : Nil
+  v = value
+  while true
+    byte = (v & 127_i64).to_i32
+    v = v.unsafe_shr(7_i64)
+    if v == 0_i64
+      w.put_le(byte.to_i64, 1)
+      return
+    end
+    w.put_le((byte | 128).to_i64, 1)
+  end
+end
+
+def put_sleb(w : SectionWriter, value : Int64) : Nil
+  v = value
+  while true
+    byte = (v & 127_i64).to_i32
+    v = v >> 7_i64
+    done = (v == 0_i64 && (byte & 64) == 0) || (v == -1_i64 && (byte & 64) != 0)
+    if done
+      w.put_le(byte.to_i64, 1)
+      return
+    end
+    w.put_le((byte | 128).to_i64, 1)
+  end
+end
+
+def put_string(w : SectionWriter, text : String) : Nil
+  i = 0
+  while i < text.bytesize
+    w.put_le(text.byte_at(i).to_i64, 1)
+    i = i + 1
+  end
+  w.put_le(0_i64, 1)
+end
+
+# Writes `value` at `at` in the section's bytes, over what is there.
+def patch32(w : SectionWriter, at : Int64, value : Int64) : Nil
+  i = 0
+  while i < 4
+    w.bytes[(at + i.to_i64).to_i32] = ((value >> (i * 8)) & 255_i64).to_u8
+    i = i + 1
+  end
+end
+
+# A section symbol for the section about to be added at index `index`, so a relocation in another section can name it.
+def section_symbol(obj : ObjectFile, name : String, index : Int32) : Int32
+  obj.symbols << Symbol.new(name, SymbolKind::Section, SymbolBinding::Local, index, 0_i64)
+  obj.symbols.size - 1
+end
+
+# Moves `delta` bytes of code forward in a call frame program, in code-alignment units.
+def cfa_advance(w : SectionWriter, delta : Int64, align : Int64) : Nil
+  units = delta // align
+  return if units <= 0_i64
+  if units < 64_i64
+    w.put_le(0x40_i64 | units, 1)
+  elsif units < 256_i64
+    w.put_le(0x02_i64, 1)
+    w.put_le(units, 1)
+  elsif units < 65536_i64
+    w.put_le(0x03_i64, 1)
+    w.put_le(units, 2)
+  else
+    w.put_le(0x04_i64, 1)
+    w.put_le(units, 4)
+  end
+end
+
+# The call frame program of one function: the frame record pushed (CFA = sp + 16, the frame pointer and the return
+# address saved under it), the frame pointer set (CFA = fp + 16), and at each return the epilogue that undoes both,
+# after which the rest of the function is the body again.
+def frame_program(w : SectionWriter, desc : FrameDesc, x86 : Bool, align : Int64) : Nil
+  at = 0_i64
+  desc.events.each do |e|
+    op = e.op
+    next if op == FrameOp::EpilogueEnd && e.offset >= desc.size
+    cfa_advance(w, e.offset.to_i64 - at, align)
+    at = e.offset.to_i64 if e.offset.to_i64 > at
+    if op == FrameOp::PushFrameRecord
+      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset 16
+      put_uleb(w, 16_i64)
+      if x86
+        w.put_le(0x86_i64, 1) # DW_CFA_offset rbp, cfa-16
+        put_uleb(w, 2_i64)
+      else
+        w.put_le(0x9d_i64, 1) # x29 at cfa-16, x30 at cfa-8
+        put_uleb(w, 2_i64)
+        w.put_le(0x9e_i64, 1)
+        put_uleb(w, 1_i64)
+      end
+    elsif op == FrameOp::SetFramePointer
+      # An x86_64 frame stays measured from the stack pointer (AllocStack); an aarch64 one is measured from x29.
+      unless x86
+        w.put_le(0x0d_i64, 1) # DW_CFA_def_cfa_register
+        put_uleb(w, 29_i64)
+      end
+    elsif op == FrameOp::AllocStack
+      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset
+      put_uleb(w, e.value)
+    elsif op == FrameOp::EpilogueStart
+      w.put_le(0x0a_i64, 1) # DW_CFA_remember_state
+    elsif op == FrameOp::PopFrameRecord
+      w.put_le(0x0c_i64, 1) # DW_CFA_def_cfa sp, the return address's offset
+      put_uleb(w, x86 ? 7_i64 : 31_i64)
+      put_uleb(w, x86 ? 8_i64 : 0_i64)
+      unless x86
+        w.put_le(0xdd_i64, 1) # DW_CFA_restore x29, x30
+        w.put_le(0xde_i64, 1)
+      end
+    elsif op == FrameOp::EpilogueEnd
+      w.put_le(0x0b_i64, 1) # DW_CFA_restore_state
+    end
+  end
+end
+
+# `.eh_frame`: one CIE, then one FDE per described function. Appends the section to `obj`.
+pub def add_eh_frame(obj : ObjectFile) : Nil
+  return if obj.frame_descs.empty?
+  x86 = obj.target.architecture == "x86_64"
+  align = x86 ? 1_i64 : 4_i64
+  w = SectionWriter.new
+  # The CIE: version 1, augmentation "zR" (FDE addresses are pc-relative signed 32-bit), code alignment, data
+  # alignment -8, the return address column, and the rules every function starts with.
+  w.put_le(0_i64, 4) # length, patched below
+  w.put_le(0_i64, 4) # CIE id
+  w.put_le(1_i64, 1)
+  put_string(w, "zR")
+  put_uleb(w, align)
+  put_sleb(w, -8_i64)
+  w.put_le(x86 ? 16_i64 : 30_i64, 1)
+  put_uleb(w, 1_i64)
+  w.put_le(0x1b_i64, 1)
+  w.put_le(0x0c_i64, 1) # DW_CFA_def_cfa
+  put_uleb(w, x86 ? 7_i64 : 31_i64)
+  put_uleb(w, x86 ? 8_i64 : 0_i64)
+  if x86
+    w.put_le(0x90_i64, 1) # DW_CFA_offset rip, cfa-8
+    put_uleb(w, 1_i64)
+  end
+  while (w.offset % 8_i64) != 0_i64
+    w.put_le(0_i64, 1)
+  end
+  patch32(w, 0_i64, w.offset - 4_i64)
+  obj.frame_descs.each do |desc|
+    start = w.offset
+    w.put_le(0_i64, 4)            # length, patched below
+    w.put_le(w.offset - 0_i64, 4) # CIE pointer: back to the CIE at 0
+    w.reloc(RelocKind::PcRel32, desc.symbol, 0_i64)
+    w.put_le(0_i64, 4)
+    w.put_le(desc.size.to_i64, 4)
+    put_uleb(w, 0_i64)
+    frame_program(w, desc, x86, align)
+    while ((w.offset - start) % 8_i64) != 0_i64
+      w.put_le(0_i64, 1)
+    end
+    patch32(w, start, w.offset - start - 4_i64)
+  end
+  obj.sections << Section.new(".eh_frame", SectionKind::Unwind, 8, to_bytes(w.bytes), w.bytes.size.to_i64, w.relocs)
+end
+
+# Where a path splits into its directory and its file, as the reader joins them again with a `/`.
+def split_path(path : String) : {String, String}
+  at = path.bytesize - 1
+  while at >= 0 && path.byte_at(at) != 47_u8
+    at = at - 1
+  end
+  return {".", path} if at < 0
+  return {"/", path[1, path.bytesize - 1]} if at == 0
+  {path[0, at], path[at + 1, path.bytesize - at - 1]}
+end
+
+# The line table's program for one function: its sequence of rows, each at the first byte of a call. The sequence starts
+# at `address` when the function's place is known (a linked image's), else at the function's symbol, by a relocation.
+def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : Array(Int32), rows : Array(LineRow), address : Int64?) : Nil
+  w.put_le(0_i64, 1) # DW_LNE_set_address
+  put_uleb(w, 9_i64)
+  w.put_le(2_i64, 1)
+  if known = address
+    w.put_le(known, 8)
+  else
+    w.reloc(RelocKind::Abs64, func.symbol, 0_i64)
+    w.put_le(0_i64, 8)
+  end
+  addr = 0_i64
+  file = 1
+  line = 1
+  column = 0
+  rows.each do |row|
+    number = numbers[row.file]
+    if number != file
+      w.put_le(4_i64, 1) # DW_LNS_set_file
+      put_uleb(w, number.to_i64)
+      file = number
+    end
+    if row.column != column
+      w.put_le(5_i64, 1) # DW_LNS_set_column
+      put_uleb(w, row.column.to_i64)
+      column = row.column
+    end
+    advance = row.offset.to_i64 - addr
+    delta = row.line - line
+    adjusted = delta - DwLine::BASE
+    special = adjusted + DwLine::RANGE * advance.to_i32 + DwLine::OPCODE
+    if adjusted >= 0 && adjusted < DwLine::RANGE && advance < 18_i64 && special <= 255
+      w.put_le(special.to_i64, 1)
+    else
+      if advance > 0_i64
+        w.put_le(2_i64, 1) # DW_LNS_advance_pc
+        put_uleb(w, advance)
+      end
+      if delta != 0
+        w.put_le(3_i64, 1) # DW_LNS_advance_line
+        put_sleb(w, delta.to_i64)
+      end
+      w.put_le(1_i64, 1) # DW_LNS_copy
+    end
+    addr = row.offset.to_i64
+    line = row.line
+  end
+  w.put_le(2_i64, 1)
+  put_uleb(w, size - addr)
+  w.put_le(0_i64, 1) # DW_LNE_end_sequence
+  put_uleb(w, 1_i64)
+  w.put_le(1_i64, 1)
+end
+
+# The line table of `funcs` as one unit: its header with the files its rows name (`files` is the file table they index),
+# then a sequence for each function that has rows. A function's size is `sizes[k]` and, for an image whose functions
+# have their places, its address is `addresses[k]`; with no addresses each sequence starts at its function's symbol by
+# a relocation, in the object that holds them.
+pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files : Array(String), sizes : Array(Int64), addresses : Array(Int64)?) : Nil
+  # The file table of the line program: a file is numbered the first time a row names it, from 1, and its directory
+  # likewise.
+  numbers = Array(Int32).new(files.size, 0)
+  order = [] of Int32
+  dirs = [] of String
+  dir_of = [] of Int32
+  names = [] of String
+  funcs.each do |func|
+    func.rows.each do |row|
+      next if numbers[row.file] != 0
+      order << row.file
+      numbers[row.file] = order.size
+      split = split_path(files[row.file])
+      at = dirs.index(split[0])
+      if at.nil?
+        dirs << split[0]
+        at = dirs.size - 1
+      end
+      dir_of << at.as(Int32) + 1
+      names << split[1]
+    end
+  end
+  start = line.offset
+  line.put_le(0_i64, 4) # unit length
+  line.put_le(4_i64, 2) # version
+  line.put_le(0_i64, 4) # header length
+  line.put_le(1_i64, 1) # minimum instruction length
+  line.put_le(1_i64, 1) # maximum operations per instruction
+  line.put_le(1_i64, 1) # default is_stmt
+  line.put_le(DwLine::BASE.to_i64 & 255_i64, 1)
+  line.put_le(DwLine::RANGE.to_i64, 1)
+  line.put_le(DwLine::OPCODE.to_i64, 1)
+  [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1].each { |n| line.put_le(n.to_i64, 1) }
+  dirs.each { |d| put_string(line, d) }
+  line.put_le(0_i64, 1)
+  k = 0
+  while k < names.size
+    put_string(line, names[k])
+    put_uleb(line, dir_of[k].to_i64)
+    put_uleb(line, 0_i64)
+    put_uleb(line, 0_i64)
+    k = k + 1
+  end
+  line.put_le(0_i64, 1)
+  patch32(line, start + 6_i64, line.offset - start - 10_i64)
+  funcs.each_with_index do |func, at|
+    next if func.rows.empty?
+    line_sequence(line, func, sizes[at], numbers, func.rows, addresses ? addresses.as(Array(Int64))[at] : nil)
+  end
+  patch32(line, start, line.offset - start - 4_i64)
+end
+
+# `.debug_line`, `.debug_abbrev`, `.debug_str` and `.debug_info`. `files` is the module's file table, which a row's
+# file indexes; a function's size is its symbol's. Appends the four sections to `obj`.
+pub def add_debug_tables(obj : ObjectFile, files : Array(String)) : Nil
+  return if obj.debug_funcs.empty?
+  sizes = [] of Int64
+  obj.debug_funcs.each { |func| sizes << obj.symbols[func.symbol].size }
+  line = SectionWriter.new
+  build_line_table(line, obj.debug_funcs, files, sizes, nil)
+
+  # The abbreviations: 1 a compile unit with children (its line table), 2 a subprogram (name, low pc, length).
+  abbrev = SectionWriter.new
+  put_uleb(abbrev, 1_i64)
+  put_uleb(abbrev, 0x11_i64)
+  abbrev.put_le(1_i64, 1)
+  put_uleb(abbrev, 0x10_i64) # DW_AT_stmt_list, DW_FORM_sec_offset
+  put_uleb(abbrev, 0x17_i64)
+  put_uleb(abbrev, 0_i64)
+  put_uleb(abbrev, 0_i64)
+  put_uleb(abbrev, 2_i64)
+  put_uleb(abbrev, 0x2e_i64)
+  abbrev.put_le(0_i64, 1)
+  put_uleb(abbrev, 0x03_i64) # DW_AT_name, DW_FORM_strp
+  put_uleb(abbrev, 0x0e_i64)
+  put_uleb(abbrev, 0x11_i64) # DW_AT_low_pc, DW_FORM_addr
+  put_uleb(abbrev, 0x01_i64)
+  put_uleb(abbrev, 0x12_i64) # DW_AT_high_pc, DW_FORM_data4 (a length)
+  put_uleb(abbrev, 0x06_i64)
+  put_uleb(abbrev, 0_i64)
+  put_uleb(abbrev, 0_i64)
+  put_uleb(abbrev, 0_i64)
+
+  # The sections are appended in this order, so their indexes are known now.
+  first = obj.sections.size
+  line_symbol = section_symbol(obj, ".debug_line", first)
+  abbrev_symbol = section_symbol(obj, ".debug_abbrev", first + 1)
+  str_symbol = section_symbol(obj, ".debug_str", first + 2)
+
+  str = SectionWriter.new
+  str.put_le(0_i64, 1)
+  known = Hash(String, Int64).new
+  info = SectionWriter.new
+  info.put_le(0_i64, 4) # unit length
+  info.put_le(4_i64, 2) # version
+  info.reloc(RelocKind::Abs32, abbrev_symbol, 0_i64)
+  info.put_le(0_i64, 4)
+  info.put_le(8_i64, 1) # address size
+  put_uleb(info, 1_i64)
+  info.reloc(RelocKind::Abs32, line_symbol, 0_i64)
+  info.put_le(0_i64, 4)
+  obj.debug_funcs.each do |func|
+    next if func.display_name.empty?
+    at = known[func.display_name]?
+    if at.nil?
+      at = str.offset
+      known[func.display_name] = at
+      put_string(str, func.display_name)
+    end
+    put_uleb(info, 2_i64)
+    info.reloc(RelocKind::Abs32, str_symbol, at.as(Int64))
+    info.put_le(0_i64, 4)
+    info.reloc(RelocKind::Abs64, func.symbol, 0_i64)
+    info.put_le(0_i64, 8)
+    info.put_le(obj.symbols[func.symbol].size, 4)
+  end
+  info.put_le(0_i64, 1) # the end of the unit's children
+  patch32(info, 0_i64, info.offset - 4_i64)
+
+  obj.sections << Section.new(".debug_line", SectionKind::Other, 1, to_bytes(line.bytes), line.bytes.size.to_i64, line.relocs)
+  obj.sections << Section.new(".debug_abbrev", SectionKind::Other, 1, to_bytes(abbrev.bytes), abbrev.bytes.size.to_i64, abbrev.relocs)
+  obj.sections << Section.new(".debug_str", SectionKind::Other, 1, to_bytes(str.bytes), str.bytes.size.to_i64, str.relocs)
+  obj.sections << Section.new(".debug_info", SectionKind::Other, 1, to_bytes(info.bytes), info.bytes.size.to_i64, info.relocs)
+end
+
+# The flat DWARF file a Mach-O program's backtrace reads beside it (`<program>.dwarf`, what `dsymutil --flat` writes):
+# a Mach-O header and one `__DWARF` segment holding the `__debug_line` section, which is `line`.
+pub def macho_dwarf_file(line : Array(UInt8)) : Bytes
+  w = SectionWriter.new
+  data = 32_i64 + 72_i64 + 80_i64
+  w.put_le(0xfeedfacf_i64, 4) # MH_MAGIC_64
+  w.put_le(0x0100000c_i64, 4) # CPU_TYPE_ARM64
+  w.put_le(0_i64, 4)
+  w.put_le(10_i64, 4) # MH_DSYM
+  w.put_le(1_i64, 4)  # one load command
+  w.put_le(72_i64 + 80_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0x19_i64, 4) # LC_SEGMENT_64
+  w.put_le(72_i64 + 80_i64, 4)
+  put_fixed(w, "__DWARF", 16)
+  w.put_le(0_i64, 8)            # vmaddr
+  w.put_le(line.size.to_i64, 8) # vmsize
+  w.put_le(data, 8)             # fileoff
+  w.put_le(line.size.to_i64, 8) # filesize
+  w.put_le(7_i64, 4)            # maxprot
+  w.put_le(3_i64, 4)            # initprot
+  w.put_le(1_i64, 4)            # nsects
+  w.put_le(0_i64, 4)
+  put_fixed(w, "__debug_line", 16)
+  put_fixed(w, "__DWARF", 16)
+  w.put_le(0_i64, 8)            # addr
+  w.put_le(line.size.to_i64, 8) # size
+  w.put_le(data, 4)             # offset
+  w.put_le(0_i64, 4)            # align
+  w.put_le(0_i64, 4)            # reloff
+  w.put_le(0_i64, 4)            # nreloc
+  w.put_le(0x02000000_i64, 4)   # S_ATTR_DEBUG
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  line.each { |b| w.put_le(b.to_i64, 1) }
+  to_bytes(w.bytes)
+end
+
+# `text` in a field of `width` bytes, NUL-padded.
+def put_fixed(w : SectionWriter, text : String, width : Int32) : Nil
+  i = 0
+  while i < width
+    w.put_le(i < text.bytesize ? text.byte_at(i).to_i64 : 0_i64, 1)
+    i = i + 1
+  end
+end

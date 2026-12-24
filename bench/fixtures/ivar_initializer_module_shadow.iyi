@@ -23,8 +23,9 @@ module Mark(T)
 end
 
 # The hosted compiler currently binds T.new to Holder's Second and rejects
-# this field as First, rather than using Mark(First)'s T. The port must use
-# the module's binding and produce First.
+# this field as First, rather than using Mark(First)'s T, and the port reads
+# the name the same way and refuses it. Once hosted uses the module's binding
+# the program builds and prints value=7.
 class Holder(T)
   include Mark(First)
   @other : T? = nil

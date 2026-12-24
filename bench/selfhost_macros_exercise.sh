@@ -58,6 +58,7 @@ fi
 IYI="$REPO/bin/iyi"
 HOSTED_COMPILER="$REPO/bin/crystal"
 INTERP="$REPO/src/compiler/macros/interpreter.iyi"
+LEXER="$REPO/src/compiler/syntax/lexer.iyi"
 PARSER="$REPO/src/compiler/macros/macro_parser.iyi"
 SYNTAX_PARSER="$REPO/src/compiler/syntax/parser.iyi"
 ENGINE="$REPO/src/compiler/macros/engine.iyi"
@@ -110,7 +111,8 @@ for phrase in \
   "testing @type as the enclosing class's TypeNode... ok" \
   "testing that an expansion's nodes are in the calling file... ok" \
   "testing macro search path separators... ok" \
-  "testing macro run quoting, pragmas and refusals... ok" \
+  "testing macro run quoting and refusals... ok" \
+  "testing location pragmas read by the lexer... ok" \
   "testing macro expansion shares normalizer counters and prelude flag... ok" \
   "ALL SELFHOST MACRO CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
@@ -1676,13 +1678,13 @@ prove_mutation "a range iterated by for keeps an end hosted cannot execute" "$IN
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a range iterated by map keeps an end hosted cannot execute" "$INTERP" \
-  "      unless range_ends_read(range)" \
-  "      if false" \
+  "    unless range_ends_read(range)" \
+  "    if false" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a failure while map reads its range is reported at the end, not the call" "$INTERP" \
-  "          fail_at(call, failure.message)" \
-  "          @failure = failure" \
+  "        fail_at(call, failure.message)" \
+  "        @failure = failure" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a for collection is located in its own text, not the file" "$REPO/src/compiler/macros/macro_parser.iyi" \
@@ -1849,6 +1851,35 @@ prove_mutation "ArrayLiteral#find never matches" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# ArrayLiteral#select keeps the elements whose block is truthy and #reject those whose is not
+# (macro_array_select_reject.iyi, hosted filter methods.cr:3893-3905). Swapping the test makes each keep what
+# the other does, so the sizes and elements printed change.
+prove_mutation "ArrayLiteral#select and #reject keep the opposite elements" "$INTERP" \
+  '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
+  '        results << elements[i] if MacroMethods.truthy?(value) != (method == "select")' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A block parameter stays bound to the last element the block saw (hosted define_var, macro_array_block_scope.iyi):
+# `{% x = 5 %}{% [1, 2].select { |x| x > 1 } %}{{ x }}` prints 2. Forgetting it after the walk prints 5 (select,
+# reject, any?, tuple) or leaves the name undefined (map), and after a find the same.
+prove_mutation "a block parameter is forgotten after the walk" "$INTERP" \
+  '    return BoolLiteral.new(any) if method == "any?"' \
+  '    @vars.delete(name) unless name == ""
+    return BoolLiteral.new(any) if method == "any?"' -- \
+  check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a block parameter is forgotten after a find" "$INTERP" \
+  '      if MacroMethods.truthy?(val)
+        return elem
+      end' \
+  '      if MacroMethods.truthy?(val)
+        @vars.delete(arg_name) unless arg_name == ""
+        return elem
+      end' -- \
+  check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # HashLiteral#[] returns the value of the matching key (macro_hash_index.iyi).
 # Always nil makes the expansion nil instead of the limit string.
 prove_mutation "HashLiteral#[] ignores the key" "$METHODS" \
@@ -1902,8 +1933,9 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The sort_by block parameter stays bound to the last element after the call (hosted define_var;
 # macro_array_sort_by.iyi prints 2, not the 5 bound before).
 prove_mutation "ArrayLiteral#sort_by restores its block parameter" "$INTERP" \
-  '    unless name == "" || keep' \
-  '    unless name == ""' \
+  '    return BoolLiteral.new(any) if method == "any?"' \
+  '    @vars.delete(name) unless name == ""
+    return BoolLiteral.new(any) if method == "any?"' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1991,9 +2023,9 @@ prove_mutation "hash size counts one entry too many" "$METHODS" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "symbols print bare whatever their text" "$METHODS" \
-  "plain = false" \
-  "plain = true" \
+prove_mutation "symbols print bare whatever their text" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    needs_quotes?(value) ? ":" + value.inspect : ":" + value' \
+  '    ":" + value' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2305,9 +2337,33 @@ prove_mutation "@caller holds nothing" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a place pragma sets no place" "$INTERP" \
-  "        @str.add_mark(LocMark.set(@str.bytesize, pragma.as(MacroLocation).place))" \
-  "        @str.add_mark(LocMark.push(@str.bytesize))" \
+prove_mutation "a place pragma sets no place" "$LEXER" \
+  '    @line_number = line
+    @column_number = column
+    @origin = @reads_expansion ? "" : @source_name' \
+  '    @origin = @reads_expansion ? "" : @source_name' \
+  -- check_plain_exercise_passes || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a pragma's file is not marked as one a pragma wrote" "$LEXER" \
+  '    @pragma_file = true
+    sync_token_place' \
+  '    sync_token_place' \
+  -- check_plain_exercise_passes || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a pop does not restore the column a push saved" "$LEXER" \
+  '    @column_number = @stacked_column_number
+    @macro_expansion = @stacked_macro_expansion
+    @macro_site_line = @stacked_site_line
+    @pragma_file = @stacked_pragma_file
+    @origin = @stacked_origin
+    sync_token_place' \
+  '    @macro_expansion = @stacked_macro_expansion
+    @macro_site_line = @stacked_site_line
+    @pragma_file = @stacked_pragma_file
+    @origin = @stacked_origin
+    sync_token_place' \
   -- check_plain_exercise_passes || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

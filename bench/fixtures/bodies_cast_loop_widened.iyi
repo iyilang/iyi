@@ -1,0 +1,11 @@
+# A local a block assigns again is nil where the loop starts and the block's value after: hosted types the cast of it
+# with the union the loop carries and builds the program. The port types the read before the assignment too.
+previous = nil
+started = false
+sum = 0
+[1, 2, 3].each do |e|
+  sum += previous.as(Int32) if started
+  previous = e
+  started = true
+end
+puts sum

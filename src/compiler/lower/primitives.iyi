@@ -33,7 +33,7 @@ module compiler/lower/primitives
 # The lowering of the receiver and the arguments is the hosted prepare_call_args order:
 # the receiver first, then each argument, each requested as a value.
 
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
@@ -43,12 +43,12 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
-import compiler/lower/fun::{visit_node}
-import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name}
-import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
+import compiler/lower/fun::{visit_node, visit_node_address}
+import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
+import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -63,6 +63,8 @@ import compiler/lower/context::{BodyVisit, LowerContext}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/instance_var::{instance_var_pointer, instance_var_type}
 import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/const::{symbol_enum_member_value}
+import compiler/semantic/top_level::{symbol_enum_target}
 
 # An integer operand as the hosted codegen reads it: its width in bytes, its signedness and
 # its IR type. A mixed-signedness operation biases one operand to the other signedness at the
@@ -94,7 +96,7 @@ end
 # The hosted `visit(Call)` for a call whose target def is a primitive: the receiver and
 # the arguments are lowered in order, then `codegen_primitive` emits the instruction. The
 # value of the call is left in `low.last`.
-pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
+pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_class_receiver : Type? = nil) : Nil
   name = primitive_name(target.body)
   raise "BUG: lower_primitive_call on a def that is not a primitive (hosted call.cr)" if name.nil?
   if name == "load_atomic"
@@ -123,12 +125,32 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
   end
   if name == "enum_new"
     # Hosted primitives.cr 68-69 returns call_args[0]; the metaclass is not an operand.
-    raise "BUG: enum_new needs one argument" unless node.args.size == 1
+    # `E.new(value: 1)` is the resolved list, as hosted's cleanup rewrites the call to its positional arguments.
+    given = low.analysed.call_arguments[node]? || node.args
+    raise "BUG: enum_new needs one argument" unless given.size == 1
+    # The def's one parameter is restricted to the enum's base type, so an argument of another integer type is cast to it
+    # (hosted prepare_call_args): a number literal is retyped (check_automatic_cast), whatever the literal's own type
+    # (`E.new(1)` with `enum E : Int8` passes an i8), and a typed integer whose range fits is widened
+    # (`E.new(x)` with `x : Int32` and `enum E : Int64`).
+    arg = given[0]
+    enum_type = low.analysed.type_of?(node)
+    arg_type = low.analysed.type_of?(arg)
+    base : Type? = nil
+    if enum_type.is_a?(EnumType) && !arg_type.nil? && arg_type.as(Type).full_name != enum_type.as(EnumType).base_type.full_name
+      base = enum_type.as(EnumType).base_type
+    end
+    if base && numeric_literal_autocast?(arg, arg_type.as(Type), base.as(Type))
+      low.last = lib_number_value(low, arg.as(NumberLiteral), base.as(Type))
+      return
+    end
     wants = low.needs_value
     low.needs_value = true
-    visit_node(low, node.args[0])
+    visit_node(low, arg)
     low.needs_value = wants
     raise "BUG: enum_new argument left no value" if low.last.nil?
+    if base
+      low.last = downcast(low, low.last.as(Value), base.as(Type), arg_type.as(Type), true)
+    end
     return
   end
   if name == "pointer_malloc" || name == "pointer_new" || name == "pointer_realloc" || name == "pointer_diff" || name == "pointer_get" || name == "pointer_set" || name == "pointer_add" || name == "pointer_address"
@@ -183,7 +205,7 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
     got = low.last
     raise "BUG: the receiver of a primitive left no value (hosted call.cr: prepare_call_args)" if got.nil?
     recv = got.as(Value)
-    t1 = receiver_type(low, obj.as(ASTNode))
+    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))
   end
   values = [recv] of Value
   arg_types = [] of Type
@@ -202,6 +224,7 @@ end
 
 # Lower a primitive from the already evaluated operands of a dispatch arm.
 pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, name : String, recv : Value, t1 : Type, values : Array(Value), arg_types : Array(Type)) : Nil
+  low.call_location = node.name_location # hosted codegen_primitive (primitives.cr:24)
   wants = low.needs_value
   obj = node.obj
   if name == "proc_call"
@@ -309,6 +332,11 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     codegen_symbol_to_s(low, values[0])
     return
   end
+  if name == "class_crystal_instance_type_id" && t1.is_a?(MetaclassType)
+    # Hosted codegen_primitive_class_crystal_instance_type_id (primitives.cr 1226-1228): `type_id(context.type.instance_type)`.
+    low.last = type_id_value(low, t1.as(MetaclassType).instance_type)
+    return
+  end
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")
 end
 
@@ -318,6 +346,7 @@ pub def primitive_metaclass_id(low : Lowerer, tid : Value) : Value
     ty = low.module.types.func([low.module.types.int32] of IrType, low.module.types.int32)
     saved = low.enter_main
     made = low.begin_main_function("~metaclass", ty, false)
+    describe_internal_function(low, made, nil) # hosted primitives.cr:1260
     made.call_convention = CallConv::Iyi
     made.linkage = Linkage::Internal
     entry = low.builder.insert_block
@@ -353,20 +382,31 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
     pending_visit_node("proc_call on #{receiver_type.full_name}, not a Proc")
   end
   proc_type = receiver_type.as(ProcInstanceType)
+  set_debug_place(low, low.call_location) # hosted codegen_primitive_proc_call (primitives.cr:1302)
   raise "BUG: proc_call argument count mismatch" unless arg_types.size == proc_type.arg_types.size
-  if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)
-    pending_visit_node("proc_call on #{proc_type.full_name}, which passes a value above 128 bytes through memory (hosted primitives.cr: codegen_primitive_proc_call)")
-  end
   args = [] of Value
   params = [] of IrType
   arg_types.each_with_index do |arg_type, index|
     expected = proc_type.arg_types[index]
     arg = upcast(low, values[index + 1], arg_type, expected)
-    args << (arg.type.pointer? ? to_rhs(low, arg, expected) : arg)
-    params << low.typer.llvm_type(expected)
+    if low.typer.passed_indirectly?(expected)
+      # Hosted: an indirect argument is passed as the storage holding it.
+      unless arg.type.pointer?
+        pending_visit_node("an indirectly passed #{expected.full_name} proc argument held as a value, not in memory (hosted primitives.cr: codegen_primitive_proc_call)")
+      end
+      args << arg
+      params << low.module.types.ptr(0)
+    else
+      args << (arg.type.pointer? ? to_rhs(low, arg, expected) : arg)
+      params << low.typer.llvm_type(expected)
+    end
   end
   fun_ptr = low.builder.extract_value(values[0], 0)
   ctx = low.builder.extract_value(values[0], 1)
+  if low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result(low, proc_type, fun_ptr, ctx, args, params, wants)
+    return
+  end
   null_block = low.new_block("ctx_is_null")
   context_block = low.new_block("ctx_is_not_null")
   is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
@@ -411,6 +451,39 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
     low.builder.unreachable
     low.last = llvm_nil(low)
   end
+end
+
+# A proc call whose result is passed indirectly (hosted codegen_call_or_invoke): the callee writes it into a slot of this
+# frame, passed last, and returns void. Each branch (a plain function, a closure) calls with a slot of its own, and the value is
+# the one of the branch taken.
+def codegen_proc_call_indirect_result(low : Lowerer, proc_type : ProcInstanceType, fun_ptr : Value, ctx : Value, args : Array(Value), params : Array(IrType), wants : Bool) : Nil
+  result_type = proc_type.return_type
+  slot_ptr = low.module.types.ptr(0)
+  plain_slot = low.alloca(low.typer.llvm_type(result_type), "")
+  closure_slot = low.alloca(low.typer.llvm_type(result_type), "")
+  plain_args = args.dup
+  plain_args << plain_slot
+  plain_params = params.dup
+  plain_params << slot_ptr
+  null_block = low.new_block("ctx_is_null")
+  context_block = low.new_block("ctx_is_not_null")
+  is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
+  low.builder.cond_br(is_null, null_block, context_block)
+  phi = LowerPhi.new(wants, slot_ptr, result_type)
+  low.builder.position_at_end(null_block)
+  plain_type = low.module.types.func(plain_params, low.module.types.void)
+  call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, plain_args, true)
+  phi.add(low, plain_slot, false)
+  low.builder.position_at_end(context_block)
+  closure_params = [low.module.types.ptr] of IrType
+  plain_params.each { |param| closure_params << param }
+  closure_args = [ctx] of Value
+  args.each { |arg| closure_args << arg }
+  closure_args << closure_slot
+  closure_type = low.module.types.func(closure_params, low.module.types.void)
+  call_or_invoke(low, CallAux.new(closure_type, CallConv::Iyi), fun_ptr, closure_args, true)
+  phi.add(low, closure_slot, true)
+  phi.close(low)
 end
 
 # Hosted primitives.cr 1272-1317: a literal tuple index names a field; a
@@ -469,7 +542,9 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
     if receiver.is_a?(Call)
       low.receiver_unused = receiver.as(Call).object_id
     end
-    visit_node(low, receiver)
+    # Hosted reads the element where the tuple lives: `@pair[1].bump`, `pair[1].x = 1` through a getter and `h.pair[1].bump`
+    # change the element inside the tuple, not one of a loaded copy.
+    visit_node_address(low, receiver)
     low.receiver_unused = prev_unused
     if receiver.is_a?(Call) && low.spill_node == receiver.as(Call).object_id
       if slot = low.spill_slot
@@ -811,7 +886,9 @@ pub def store_pointer_value(low : Lowerer, dest : Value, value : Value, type : T
 end
 
 # The element type of a pointer's analysed type (`Pointer(T)` gives `T`).
-pub def pointer_element_of(t : Type) : Type
+pub def pointer_element_of(type : Type) : Type
+  # A lib's `type H = Void*` is the pointer it names (hosted remove_typedef).
+  t = type.remove_typedef
   if t.is_a?(PointerInstanceType)
     return t.as(PointerInstanceType).element_type
   end
@@ -1384,6 +1461,7 @@ end
 # The hosted `codegen_raise_overflow`: look up the ABI's overflow function in the main module.
 # A def probe has its own module, so declare the program's function there when it exists.
 pub def raise_overflow(low : Lowerer) : Nil
+  set_debug_place(low, low.call_location) # hosted codegen_raise_overflow (primitives.cr:493)
   name = raise_overflow_name(low)
   fn = low.module.get_function?(name)
   if fn.nil?
@@ -1480,13 +1558,48 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   end
   from_name = cast_class_name(low, type_id)
   to_name = build_string_constant(low, cast_type_name(target), "str")
+  set_debug_location(low, node) # hosted codegen_raise_cast_failed (codegen.cr:2111)
   location : Value = low.builder.const_null(low.module.types.ptr(0))
   if loc = node.location
-    location = build_string_constant(low, host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?), "str")
+    # hosted codegen.cr:2115-2118: the expanded location as `file:line:column` (a macro expansion's node is where the
+    # outermost site that wrote it is), and under the iyi ABI the node's own line after it (`file:3:6:3`).
+    place = host_location_text(loc.filename, loc.expanded_line, loc.expanded_column, windows_host?, loc.pragma_file)
+    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")
+    location = build_string_constant(low, place, "str")
   end
   raise_fn = fn.as(Function)
   call_raise(low, raise_fn, [from_name, to_name, location] of Value)
   low.builder.unreachable
+end
+
+# The hosted `check_proc_is_not_closure` (codegen.cr:2401-2447) for a proc passed to a C fun: the function pointer of a proc
+# whose context is null, and the program's `__iyi_raise_closure_to_c` (the iyi ABI; a prelude-free program has only the
+# hosted AST fallback) for one that closes over something.
+pub def proc_function_for_c(low : Lowerer, value : Value) : Value
+  name = abi_name(low, "raise_closure_to_c")
+  fn = low.module.get_function?(name)
+  if fn.nil?
+    found = false
+    low.analysed.program.global_funs.each do |record|
+      found = true if record.real_name == name
+    end
+    unless found
+      pending_visit_node("a proc passed to a C fun with no #{name} in the program (hosted check_proc_is_not_closure)")
+      return value
+    end
+    fn = low.module.add_function(name, low.module.types.func([] of IrType, low.module.types.void), CallConv::C)
+  end
+  fun_ptr = low.builder.extract_value(value, 0)
+  ctx = low.builder.extract_value(value, 1)
+  null_block = low.new_block("ctx_is_null")
+  context_block = low.new_block("ctx_is_not_null")
+  is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
+  low.builder.cond_br(is_null, null_block, context_block)
+  low.builder.position_at_end(context_block)
+  call_raise(low, fn.as(Function), [] of Value)
+  low.builder.unreachable
+  low.builder.position_at_end(null_block)
+  fun_ptr
 end
 
 # The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed) pass `raises = true`: inside an MSVC
@@ -1651,7 +1764,14 @@ pub def codegen_primitive_convert(low : Lowerer, from : Type, to : Type, value :
     end
     if primitive_bytes(from) > primitive_bytes(to)
       if checked
-        pending_visit_node("checked float narrowing #{from.full_name} to #{to.full_name} (hosted codegen_out_of_range)")
+        # Hosted codegen_out_of_range(FloatType, FloatType) (primitives.cr 478-489): out of the target's range and not
+        # an infinity: `(arg < -MAX || arg > MAX) && arg != 2 * arg`. The only narrowing is Float64 to Float32.
+        maximum = 3.4028234663852886e+38
+        below = low.builder.fcmp(RealPredicate::OLT, value, low.builder.const_float(value.type, -maximum))
+        above = low.builder.fcmp(RealPredicate::OGT, value, low.builder.const_float(value.type, maximum))
+        doubled = low.builder.fmul(low.builder.const_float(value.type, 2.0), value)
+        finite = low.builder.fcmp(RealPredicate::ONE, value, doubled)
+        raise_overflow_cond(low, low.builder.build_and(low.builder.build_or(below, above), finite))
       end
       return low.builder.fp_trunc(value, low.typer.llvm_type(to))
     end
@@ -1793,6 +1913,7 @@ def msvc_fixint_fun(low : Lowerer, from : Type, to : Type) : Function
   implicit_bit = 1_i64 << (bytes == 4 ? 23 : 52)
   saved = low.enter_main
   f = low.begin_main_function(name, types.func([low.typer.llvm_type(from)] of IrType, wide), false)
+  describe_internal_function(low, f, nil)
   f.call_convention = CallConv::C
   f.linkage = Linkage::Internal
   b = low.builder
@@ -2024,7 +2145,14 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       raise "BUG: instance variable initializer #{init.name} left no value" if value.nil?
       value_type = low.analysed.type_of?(init.value)
       raise "BUG: instance variable initializer #{init.name} has no type" if value_type.nil?
-      assign(low, instance_var_pointer(low, real, init.name, ptr), instance_var_type(real, init.name), value_type.as(Type), value.as(Value))
+      declared = instance_var_type(real, init.name)
+      # A symbol literal initializes a variable of an enum type with the member it names (hosted
+      # instance_vars_initializer_visitor check_automatic_cast).
+      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))
+        value = member
+        value_type = enum_type
+      end
+      assign(low, instance_var_pointer(low, real, init.name, ptr), declared, value_type.as(Type), value.as(Value))
       low.last = saved_last
     end
   end

@@ -33,9 +33,25 @@ pub class TypeNodeHost < Visitor
     raise("TypeNodeHost#in_type_args? is implemented by MainVisitor")
   end
 
+  # Whether the node being visited is the type of an `is_a?` (hosted `@inside_is_a`).
+  def inside_is_a? : Bool
+    raise("TypeNodeHost#inside_is_a? is implemented by MainVisitor")
+  end
+
   # The local variables in scope (hosted `@vars`). A typeof puts them back.
   def vars : Hash(String, Type)
     raise("TypeNodeHost#vars is implemented by MainVisitor")
+  end
+
+  # A typeof's locals are its own (hosted visit(TypeOf) restores @vars and @meta_vars, main_visitor.cr 3190-3216):
+  # typeof_begin notes what the scope holds, typeof_end forgets the locals typed since. A local the scope already
+  # had keeps what the typeof did to it, as the shared MetaVar does.
+  def typeof_begin : Nil
+    raise("TypeNodeHost#typeof_begin is implemented by MainVisitor")
+  end
+
+  def typeof_end : Nil
+    raise("TypeNodeHost#typeof_end is implemented by MainVisitor")
   end
 
   # How deep the node is inside type-argument brackets (hosted `@in_type_args`).

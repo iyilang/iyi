@@ -1,0 +1,7 @@
+# `@[Effect]` names no kind: hosted validates the annotation before it asks where the def is, in a user's file too, and refuses it, and so does the port.
+@[Effect]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

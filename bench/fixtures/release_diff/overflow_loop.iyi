@@ -1,0 +1,14 @@
+# A checked add that overflows inside a loop: the panic comes at the same iteration, after the same output.
+def run(start : Int32) : Int32
+  x = start
+  i = 0
+  while i < 100
+    x = x + x
+    puts x if i % 4 == 0
+    i += 1
+  end
+  x
+end
+
+puts run(0)
+puts run(3)

@@ -545,15 +545,28 @@ else
   status=1
 fi
 
-# Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
-# and refuses by name rather than with the mismatch text hosted never gives.
-SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
+# Every variable of ivarinit_valid_nilable.iyi is assigned by an initialize, left to another one (`super`, `initialize`,
+# `previous_def`), written nilable, or given a value in the body, or its initialize is one a later def replaced: hosted
+# accepts it, so the port must.
+ivarinit_nilable_hosted_err=$("$WORK/dump_hosted$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_nilable.iyi" --expr 2>&1 | grep "^ERROR:" | head -1)
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_nilable.iyi" --expr > "$WORK/ivarinit_nilable.out" 2>&1
+ivarinit_nilable_rc=$?
+if [ -z "$ivarinit_nilable_hosted_err" ] && [ "$ivarinit_nilable_rc" -eq 0 ]; then
+  echo "  bench/fixtures/ivarinit_valid_nilable.iyi: accepted, as hosted accepts it"
+else
+  echo "  bench/fixtures/ivarinit_valid_nilable.iyi: NOT ACCEPTED AS HOSTED ACCEPTS IT (hosted: ${ivarinit_nilable_hosted_err:-accepts}; port exit $ivarinit_nilable_rc: $(grep 'iyi: panic:' "$WORK/ivarinit_nilable.out" | head -1))"
+  status=1
+fi
+
+# Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member, and the port does too
+# (t18-prv). Hosted's own dump types the declaration node (Color | Symbol), a typing hosted's code generator then fails on,
+# so the typed trees cannot be compared and the fixture is not a sem_expr_ one: the port must accept it.
 "$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_symbol_enum.iyi" --expr > "$WORK/symbol_enum.out" 2>&1
 symbol_enum_err=$(grep "iyi: panic:" "$WORK/symbol_enum.out" | head -1 | sed 's/.*iyi: panic: //')
-if [ "$symbol_enum_err" = "$SYMBOL_ENUM_REFUSAL" ]; then
-  echo "  bench/fixtures/sem_local_symbol_enum.iyi: refused by name ($symbol_enum_err)"
+if [ -z "$symbol_enum_err" ]; then
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: accepted, the symbol is the member"
 else
-  echo "  bench/fixtures/sem_local_symbol_enum.iyi: NOT REFUSED BY NAME: ${symbol_enum_err:-accepted}"
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: NOT ACCEPTED: $symbol_enum_err"
   status=1
 fi
 
@@ -659,6 +672,20 @@ check_wrong_arity_diverge() {
 # check_err_text_diverge NAME [TEXT]: decisive (1) when the mutant does not refuse bench/fixtures/NAME(.iyi) with TEXT,
 # by default hosted's error of the fixture, read as section 4 reads both (expression mode first, then declarations);
 # a mutant that accepts the fixture is caught too.
+# sem_local_symbol_enum.iyi is accepted by the driver; a mutant that refuses it with the mismatch hosted never gives is caught.
+check_symbol_enum_refused() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-symbol-enum$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  "$WORK/mut-symbol-enum$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_symbol_enum.iyi" --expr > "$WORK/mut-symbol-enum.out" 2>&1
+  local refused
+  refused=$(grep "iyi: panic:" "$WORK/mut-symbol-enum.out" | head -1 | sed 's/.*iyi: panic: //')
+  [ -n "$refused" ] || return 0
+  echo "decisive: sem_local_symbol_enum: refused with \"$refused\""
+  return 1
+}
+
 check_err_text_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-error$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -695,6 +722,25 @@ check_ivarinit_valid_refused() {
     "instance variable '@"*"' of "*" was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported."|\
     "instance variable '@"*"' of "*" is already declared as "*|"can't declare instance variables in "*" because "*" extends it")
       echo "decisive: ivarinit_valid_ancestors: refused with \"$actual\", which hosted accepts"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+# ivarinit_valid_nilable.iyi is valid for hosted, so a mutant that refuses it with an uninitialized-variable sentence is
+# caught (returns 1).
+check_ivarinit_nilable_valid_refused() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-nilable$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local actual
+  "$WORK/mut-nilable$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_nilable.iyi" --expr > "$WORK/mut-nilable.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/mut-nilable.out" | head -1 | sed 's/.*iyi: panic: //')
+  case "$actual" in
+    "this 'initialize' doesn't "*|"instance variable "*" was inferred to be Nil"*)
+      echo "decisive: ivarinit_valid_nilable: refused with \"$actual\", which hosted accepts"
       return 1
       ;;
   esac
@@ -1352,15 +1398,17 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "instance variable lookup returns nil instead of inferred type" "$SEM_MAIN" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, ivar.type)" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, @program.nil_type)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "class variable non-nilable initializer check is bypassed" "$SEM_MAIN" \
-  "if cvar.initializer.nil? && !cvar.type.nilable?" \
-  "if false && cvar.initializer.nil?" \
+  "if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\")) && !cvar.type.nilable?" \
+  "if false && (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\"))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1447,6 +1495,102 @@ prove_mutation "the uninitialized instance variable refusal words hosted's sente
   -- check_err_text_diverge sem_err_ivar_uninitialized_struct || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_err_ivar_nilable_*: an `initialize` that leaves a variable unassigned that another initializer, the class or an
+# ancestor gives a value (hosted check_nilable_instance_vars), and the variable only ever assigned nil.
+INST="$REPO/src/compiler/semantic/instance_vars.iyi"
+prove_mutation "an initialize that leaves out what the first ancestor assigns is not refused" "$INST" \
+  "        next if info.delegates? || info.macro_def
+        ancestor_names.each do |name|" \
+  "        next if true
+        ancestor_names.each do |name|" \
+  -- check_err_text_diverge sem_err_ivar_nilable_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an initialize that leaves out what another one assigns is not refused" "$INST" \
+  "        unless info.ivars.includes?(name)
+          og.nilable_infos[name] = info
+          break" \
+  "        unless true
+          og.nilable_infos[name] = info
+          break" \
+  -- check_err_text_diverge sem_err_ivar_nilable_overload || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declared variable no initialize assigns is left out of the checked names" "$INST" \
+  "    declared.each do |name|
+      names << name unless names.includes?(name)
+    end
+    names.each do |name|" \
+  "    names.each do |name|" \
+  -- check_err_text_diverge sem_err_ivar_nilable_declared || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an assignment after self was used still counts for the initialize" "$INST" \
+  "    if !@found_self && (info = @initialize_info)" \
+  "    if (info = @initialize_info)" \
+  -- check_err_text_diverge sem_err_ivar_nilable_self_passed || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a def a later def calls previous_def of is dropped from the initializers" "$INST" \
+  "    if (replacement = node.next) && !replacement.calls_previous_def?" \
+  "    if (replacement = node.next)" \
+  -- check_err_text_diverge sem_err_ivar_nilable_previous_def || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a def a later def replaced still counts among the initializers" "$INST" \
+  "    if (replacement = node.next) && !replacement.calls_previous_def?" \
+  "    if false && (replacement = node.next) && !replacement.calls_previous_def?" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an initialize that calls another initialize is not taken to assign what it does not" "$INST" \
+  "        next if d && d.calls_initialize?" \
+  "        next if false" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the variables a runtime type carries are taken as the program's declarations" "$INST" \
+  "    program.declared_ivars.each do |di|
+      declared << di.name if di.owner.object_id == og.owner.object_id && !declared.includes?(di.name)
+    end" \
+  "    og.owner.instance_vars.each_key { |name| declared << name unless declared.includes?(name) }" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the variable an initialize parameter makes is a written declaration of the owner" "$INST" \
+  "      next if pi.virtual && !pi.explicit
+      declared << pi.name" \
+  "      declared << pi.name" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an ancestor that is a generic's instance is named without its arguments" "$INST" \
+  "        label = holder_label(og.owner, holder.as(ModuleType))" \
+  "        label = holder.as(ModuleType).full_name" \
+  -- check_err_text_diverge sem_err_ivar_nilable_generic_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the setter sentence is worded otherwise" "$INST" \
+  "calls a setter, and does not assign the field, so this 'initialize' leaves" \
+  "calls a setter, and does not assign the field, so this 'initialize' keeps" \
+  -- check_err_text_diverge sem_err_ivar_nilable_self_setter || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a variable only ever assigned nil is accepted" "$INST" \
+  "      raise \"instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information\"" \
+  "      next" \
+  -- check_err_text_diverge sem_err_ivar_nil_only || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a struct's initializers are not checked" "$INST" \
+  "  hosted_owner_order(owners).each do |og|
+    og.nilable_infos.each do |name, info|" \
+  "  hosted_owner_order(owners).each do |og|
+    next if og.owner.struct?
+    og.nilable_infos.each do |name, info|" \
+  -- check_err_text_diverge sem_err_ivar_nilable_struct || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # The refusals are made in the order hosted reaches them: modules first, then by depth, then by name, and before the
 # class variable check.
 prove_mutation "owners of one depth are declared in the order of the file, not of their names" "$REPO/src/compiler/semantic/instance_vars.iyi" \
@@ -1462,9 +1606,9 @@ prove_mutation "a module's copy is declared with the classes, not before them" "
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "the class variable check comes before the declarations of instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  compute_all_nonnil(owners, pending_by_owner)" \
+  "  compute_all_nonnil(program, owners, pending_by_owner)" \
   "  check_class_var_conflicts(program, owners)
-  compute_all_nonnil(owners, pending_by_owner)" \
+  compute_all_nonnil(program, owners, pending_by_owner)" \
   -- check_err_text_diverge sem_err_ivar_uninitialized_before_cvar || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1806,20 +1950,33 @@ prove_mutation "a generic return type that names a bound parameter is written ba
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The port compares a free variable's stand-in by name where hosted compares it by identity, so a stand-in whose
-# name another type shares is refused by name: an implementation's own U beside the requirement's U
-# (abstract_free_var_impl_shared), and a requirement's U beside a class U (abstract_free_var_base_shared).
+# A free variable's stand-in is compared by identity: a type parameter is no class of its name (Type#==). An implementation's own
+# U beside the requirement's U (abstract_free_var_impl_shared) is refused by name where the port keeps no identity of its own
+# for two stand-ins; a requirement's U beside a class U is hosted's: accepted when the class is not what the implementation
+# answers (abstract_free_var_base_shared), refused with hosted's sentence when it is (abstract_free_var_base_class_return).
 FREE_VAR_SHARED="whose name another type shares (hosted AbstractDefChecker#check_return_type)"
 check_free_var_shared() {
-  local fixture actual
-  for fixture in abstract_free_var_impl_shared abstract_free_var_base_shared; do
-    "$1" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" --expr > "$WORK/free-var-shared.out" 2>&1
-    actual=$(grep "iyi: panic:" "$WORK/free-var-shared.out" | head -1)
-    case "$actual" in
-      *"$FREE_VAR_SHARED"*) ;;
-      *) echo "decisive: $fixture: expected a refusal naming the shared stand-in, got '${actual:-no refusal}'"; return 1 ;;
-    esac
-  done
+  local fixture actual expected
+  "$1" "$REPO_NATIVE/bench/fixtures/abstract_free_var_impl_shared.iyi" --expr > "$WORK/free-var-shared.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/free-var-shared.out" | head -1)
+  case "$actual" in
+    *"$FREE_VAR_SHARED"*) ;;
+    *) echo "decisive: abstract_free_var_impl_shared: expected a refusal naming the shared stand-in, got '${actual:-no refusal}'"; return 1 ;;
+  esac
+  "$1" "$REPO_NATIVE/bench/fixtures/abstract_free_var_base_shared.iyi" --expr > "$WORK/free-var-shared.out" 2>&1
+  if grep -q "iyi: panic:" "$WORK/free-var-shared.out"; then
+    echo "decisive: abstract_free_var_base_shared, which hosted accepts, is refused: $(grep -m1 'iyi: panic:' "$WORK/free-var-shared.out")"
+    return 1
+  fi
+  fixture=abstract_free_var_base_class_return
+  expected=$("$WORK/dump_hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+  [ -n "$expected" ] || { echo "INVALID: hosted accepts $fixture"; return 2; }
+  "$1" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" --expr > "$WORK/free-var-shared.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/free-var-shared.out" | head -1 | sed 's/.*iyi: panic: //')
+  if [ "$actual" != "$expected" ]; then
+    echo "decisive: $fixture: expected '$expected', got '${actual:-no refusal}'"
+    return 1
+  fi
   return 0
 }
 check_free_var_shared_diverge() {
@@ -1830,9 +1987,9 @@ check_free_var_shared_diverge() {
   check_free_var_shared "$WORK/mut-freevar$EXE"
 }
 if check_free_var_shared "$WORK/exercise$EXE"; then
-  echo "  abstract_free_var_impl_shared and abstract_free_var_base_shared refused by name"
+  echo "  abstract_free_var_impl_shared refused by name, abstract_free_var_base_shared accepted and abstract_free_var_base_class_return refused as hosted does"
 else
-  echo "  FAIL: a free variable stand-in whose name another type shares is not refused by name"
+  echo "  FAIL: a free variable stand-in whose name a class shares is not told from the class"
   status=1
 fi
 prove_mutation "an implementation's unmapped free variable may share the requirement's name" "$SEM_ABS" \
@@ -1841,9 +1998,15 @@ prove_mutation "an implementation's unmapped free variable may share the require
   -- check_free_var_shared_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a requirement's free variable may share a type's name" "$SEM_ABS" \
+prove_mutation "a requirement's free variable a class of its name shares is refused whatever the return type writes" "$SEM_ABS" \
+  "      if (written_type?(name, base) || written_type?(name, holder)) && (written_within?(base_method.return_type, name) || written_within?(method.return_type, name))" \
   "      if written_type?(name, base) || written_type?(name, holder)" \
-  "      if false" \
+  -- check_free_var_shared_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a type parameter is equal to a class of its name" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)" \
+  "    nil" \
   -- check_free_var_shared_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1944,8 +2107,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # An included module is among the ancestors a path macro is found in (sem_err_included_path_macro,
 # pathmacro_included_in_def): looked up only through superclasses, `Host.mm` names no macro.
 prove_mutation "a path macro is not looked up in included modules" "$SEM" \
-  "        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)" \
-  "        found = parent.is_a?(ClassType) ? parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen) : nil" \
+  "        found = walked.lookup_path_macro_in_scope?(call, seen)" \
+  "        found = walked.is_a?(ClassType) ? walked.lookup_path_macro_in_scope?(call, seen) : nil" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1975,13 +2138,28 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Both written sizes of a StaticArray, a literal and a constant, meet in static_array_size; without its check a
 # negative size is instantiated and the program writes outside its storage.
 prove_mutation "a StaticArray of a negative size is accepted" "$REPO/src/compiler/types/lookup.iyi" \
-  "    if size < 0 # static-array-negative-size" \
+  "    if size.value < 0 # static-array-negative-size" \
   "    if false # static-array-negative-size" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# Hosted reads the size with `n.value.to_i?`, an Int32: a size past it, or one that is no integer, is refused where the
+# type is written (sem_err_static_array_big, _big_suffix, _fraction; the constant's, _big_const), even for an alias
+# nothing uses. sem_expr_static_array_sizes holds the sizes it takes, up to the largest Int32.
+prove_mutation "a StaticArray of a size past an Int32 is accepted" "$REPO/src/compiler/types/lookup.iyi" \
+  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a StaticArray sized by a big constant is accepted" "$REPO/src/compiler/types/lookup.iyi" \
+  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
+  "          nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # Locals with a written type (hosted MetaVar#freeze_type): sem_err_local_* carry hosted's refusals,
-# sem_expr_declared_locals what hosted types, sem_local_symbol_enum the refusal by name.
+# sem_expr_declared_locals what hosted types, sem_local_symbol_enum the symbol hosted check_automatic_cast turns into an enum local's member (accepted by the port).
 prove_mutation "an assignment to a declared local is not held to its written type" "$SEM_MAIN" \
   "    unless merged.subtype_of?(frozen)" \
   "    unless true || merged.subtype_of?(frozen)" \
@@ -1989,7 +2167,7 @@ prove_mutation "an assignment to a declared local is not held to its written typ
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a number literal written to a declared local keeps its own type" "$SEM_MAIN" \
-  "    cast = assign_autocast(value, val_type, frozen)" \
+  "    cast = assign_autocast(value, val_type, frozen, assign)" \
   "    cast = val_type" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2045,15 +2223,15 @@ prove_mutation "an uninitialized local takes any later value" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a declaration's value of another type is refused without hosted's text" "$SEM_MAIN" \
-  "        return refuse(node.var, \"type must be #{decl_type.full_name}, not #{val_type.full_name}\") if node.var.is_a?(Var)" \
+  "        return refuse(node.var, \"type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}\") if node.var.is_a?(Var)" \
   "        nil" \
   -- check_err_text_diverge sem_err_local_value.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a symbol declared to an enum local is refused with a mismatch hosted never gives" "$SEM_MAIN" \
-  "    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
-  "    return nil unless false && value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
-  -- check_err_text_diverge sem_local_symbol_enum.iyi "$SYMBOL_ENUM_REFUSAL" || status=1
+prove_mutation "a symbol declared to an enum local is the member, not a mismatch hosted never gives" "$SEM_MAIN" \
+  "        elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))" \
+  "        elsif false && node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))" \
+  -- check_symbol_enum_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A local declared without a value is in no flow until written; a yielded block's first write must still reach its
@@ -2107,8 +2285,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
 # (sem_err_local_declared_ivar).
 prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
-  "must be #{ivar.type.full_name}, not #{val_type.full_name}\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
-  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
   -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2197,8 +2375,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # given, whose flow widens: when the clone is typed again in place, the instance holds only for the entry of that block
 # (sem_expr_declared_forward: every level's call and yield are (Int32 | String), as hosted's).
 prove_mutation "a forwarding block's instance holds whatever the block its yields run reads" "$SEM_MAIN" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types)" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types, reads)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types, reads)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

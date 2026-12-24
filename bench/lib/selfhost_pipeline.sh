@@ -5,7 +5,8 @@
 # programs of more than one unit (lowunit_*), which only this pipeline assembles: an imported unit's
 # code runs in the program, and the lowering gates read one file.
 #
-# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*, lowunit_*):
+# For each fixture (bench/fixtures/lower_*, lowcall_*, lowprim_*, lowglob_*, lowunit_*, and pointerof_call_refused, which
+# hosted refuses too and so is not named lower_*: lower_core_1 lowers every one of those and compares it with hosted's):
 #   - the tool runs with --probe-phase and reaches a phase: parse, declarations, bodies, lower,
 #     verify, native, link. A refusal names its phase on stdout and exits 1 with no output file.
 #   - a fixture that reaches link is run; its stdout and exit status must equal the hosted
@@ -55,7 +56,7 @@ fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 . "$REPO/bench/floor_base.sh" || exit 1
-IYI="$REPO/bin/iyi"
+IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
 . "$REPO/bench/lib/mutation.sh"
 # The six parts' deal of the proofs (bench/lib/mutation.sh MUTATION_DEAL): the checksums modulo 50, which part holds each.
 # By checksum modulo 5 alone, as five parts, the parts took in run 50611946162 3,489 to 6,799 s on Linux (part 4 the
@@ -66,7 +67,11 @@ case "${MUTATION_PART:-}" in
   */6) MUTATION_DEAL="6 6 6 6 6 1 2 3 4 6 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 4 5 1 2 3 2 5 1 2 3 2 5 5 5 5 1 5" ;;
 esac
 . "$REPO/bench/lib/pipeline_report.sh"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline.XXXXXX")" || exit 1
+# macOS's TMPDIR ends with a `/`; a work directory spelled with `//` is a path hosted names collapsed (the R-3 sentence through a
+# linked working directory prints it so), so the directory is made under the name without the trailing separator.
+WORK_ROOT="${TMPDIR:-/tmp}"
+WORK_ROOT="${WORK_ROOT%/}"
+WORK="$(mktemp -d "${WORK_ROOT:-/}/iyi-pipeline.XXXXXX")" || exit 1
 ARTIFACT_DIR="${PIPELINE_ARTIFACT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/iyi-pipeline-artifacts.XXXXXX")}"
 mkdir -p "$ARTIFACT_DIR"
 echo "  table sidecars: $ARTIFACT_DIR"
@@ -155,11 +160,36 @@ probe_phase() {
 # Builds the host executable at $2$EXE. A failed hosted build is never a
 # caught mutation; keep the actual compiler diagnostics.
 build_tool() {
-  if ! "$IYI" build -o "$(native_path "$2$EXE")" "$(native_path "$1")" > "$2.build.log" 2>&1; then
+  if ! gate_run "$IYI" build -o "$(native_path "$2$EXE")" "$(native_path "$1")" > "$2.build.log" 2>&1; then
     echo "  INVALID: hosted build failed for $1" >&2
     cat "$2.build.log" >&2
     return 2
   fi
+}
+
+# site_build OUT: the tool, for a check of a macro's place. A `{{ }}` in a top-level expression is expanded where the
+# declarations pass reads it, before anything after it is declared. Sites the body typer expands (LATE_SITES=1, for the proofs
+# of the rules that hide what stands after a site) are expanded with the whole program declared, and only there the rules show.
+site_build() {
+  if [ "${LATE_SITES:-0}" = 1 ]; then
+    mutation_with_line "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '    @program.nested_site_expansions[node.object_id]?' '    nil' \
+      build_tool "$TOOL_SRC" "$1"
+  else
+    build_tool "$TOOL_SRC" "$1"
+  fi
+}
+
+# cast_members_check <check...>: runs a check with the lowering's rule that takes any value but a tuple under a union member
+# it implements switched back to references alone. That rule also takes what the rules proved with this check take.
+cast_members_check() {
+  mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+    '  if !member && TypeQueries.reference_like?(value_type)' \
+    mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+    '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+    "$@"
 }
 
 # A shell status alone cannot distinguish exit 145 from signal 17 or a
@@ -278,7 +308,7 @@ refused=0
 failed=0
 total=0
 fixtures=""
-for g in lower_ lowcall_ lowprim_ lowglob_ lowunit_; do
+for g in lower_ lowcall_ lowprim_ lowglob_ lowunit_ pointerof_call_refused; do
   for f in "$REPO"/bench/fixtures/${g}*.iyi; do
     [ "$(basename "$f")" = "lowglob_cvar_lazy_ir.iyi" ] && continue # Structural IR fixture, not a standalone program.
     [ -f "$f" ] && fixtures="$fixtures $f"
@@ -289,7 +319,7 @@ for fixture in $fixtures; do
   rel="bench/fixtures/$name.iyi"
   total=$((total + 1))
   out="$WORK/$name$EXE"
-  "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name$EXE" --pipeline typed --probe-phase > "$WORK/$name.probe" 2> "$WORK/$name.err"
+  gate_run "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name$EXE" --pipeline typed --probe-phase > "$WORK/$name.probe" 2> "$WORK/$name.err"
   ts=$?
   reached="$(probe_phase "$WORK/$name.probe")"
   if [ "$ts" -eq 0 ] && [ "$reached" = "link" ] && [ -f "$out" ]; then
@@ -308,7 +338,7 @@ for fixture in $fixtures; do
       [ "$HOST_OS" = windows ] && path_sep=';'
       hosted_path="$REPO_NATIVE/bench/fixtures/lowglob_abi$path_sep$hosted_path"
     fi
-    if ! IYI_PATH="$hosted_path" "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1; then
+    if ! IYI_PATH="$hosted_path" gate_run "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1; then
       echo "  $name: FAILED, the hosted compiler does not build the fixture"
       cat "$WORK/$name.hosted.log"
       failed=$((failed + 1)); record_phase "$rel" link; continue
@@ -358,12 +388,12 @@ echo "== 2b. A float to a 128-bit integer: the hosted build's answers are compil
 # (codegen/primitives.cr, iyi_fixint_fun), so on Windows this is what holds that copy to compiler-rt.
 fixint_check() {
   local fixint_status
-  if ! IYI_PATH="$REPO_NATIVE/src" "$IYI" build --prelude empty -o "$WORK_NATIVE/fixint128$EXE" "$(native_path "$REPO/bench/fixtures/fixint128/values.iyi")" > "$WORK/fixint128.log" 2>&1; then
+  if ! IYI_PATH="$REPO_NATIVE/src" gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/fixint128$EXE" "$(native_path "$REPO/bench/fixtures/fixint128/values.iyi")" > "$WORK/fixint128.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build bench/fixtures/fixint128/values.iyi"
     cat "$WORK/fixint128.log"
     return 2
   fi
-  "$WORK/fixint128$EXE" > /dev/null 2>&1
+  gate_run "$WORK/fixint128$EXE" > /dev/null 2>&1
   fixint_status=$?
   if [ "$fixint_status" -ne 0 ]; then
     echo "  conversion $fixint_status of bench/fixtures/fixint128/values.iyi is not compiler-rt's answer"
@@ -389,14 +419,14 @@ for root in $ROOTS; do
   fi
   rel="$root"
   name="$(basename "$root" .iyi)"
-  "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$WORK_NATIVE/$name.root$EXE" --pipeline typed --prelude --probe-phase > "$WORK/$name.root.probe" 2> "$WORK/$name.root.err"
+  gate_run "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$WORK_NATIVE/$name.root$EXE" --pipeline typed --prelude --probe-phase > "$WORK/$name.root.probe" 2> "$WORK/$name.root.err"
   root_status=$?
   rphase="$(probe_phase "$WORK/$name.root.probe")"
   refusal="$(pipeline_first_refusal "$WORK/$name.root.probe")"
   [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.root.err")"
   echo "  $name strict: reached ${rphase:-none}: ${refusal:-no refusal}"
   if [ "$root_status" -eq 0 ] && [ "$rphase" = "link" ] && [ -e "$WORK/$name.root$EXE" ]; then
-    if ! "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
+    if ! gate_run "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
       echo "  $root: FAILED, the hosted compiler does not build the root"
       cat "$WORK/$name.root.hosted.log"
       failed=$((failed + 1))
@@ -439,7 +469,7 @@ hosted_fixture() {
     prelude=iyi/prelude
     hosted_path="$REPO_NATIVE/bench/fixtures/lowglob_abi:$hosted_path"
   fi
-  IYI_PATH="$hosted_path" "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1
+  IYI_PATH="$hosted_path" gate_run "$IYI" build --prelude "$prelude" -o "$WORK_NATIVE/$name.hosted$EXE" "$(native_path "$fixture")" > "$WORK/$name.hosted.log" 2>&1
 }
 # elf_static FILE: an x86_64 ELF executable with no interpreter and no dynamic section, so it loads nothing.
 elf_static() {
@@ -495,7 +525,7 @@ else
     rel="bench/fixtures/$name.iyi$OWN_ROWS"
     own_total=$((own_total + 1))
     out="$WORK/$name.own$EXE"
-    "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$(native_path "$out")" --pipeline typed --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.probe" 2> "$WORK/$name.own.err"
+    gate_run "$WORK/tool$EXE" "$(native_path "$fixture")" -o "$(native_path "$out")" --pipeline typed --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.probe" 2> "$WORK/$name.own.err"
     ts=$?
     reached="$(probe_phase "$WORK/$name.own.probe")"
     if [ "$ts" -eq 0 ] && [ "$reached" = "link" ] && [ -f "$out" ]; then
@@ -536,14 +566,14 @@ else
   for root in samples/iyi/hello.iyi src/compiler/tools/parse.iyi; do
     name="$(basename "$root" .iyi)"
     out="$WORK/$name.own.root$EXE"
-    "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$(native_path "$out")" --pipeline typed --prelude --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.root.probe" 2> "$WORK/$name.own.root.err"
+    gate_run "$WORK/tool$EXE" "$REPO_NATIVE/$root" -o "$(native_path "$out")" --pipeline typed --prelude --probe-phase --target "$OWN_TARGET" > "$WORK/$name.own.root.probe" 2> "$WORK/$name.own.root.err"
     root_status=$?
     rphase="$(probe_phase "$WORK/$name.own.root.probe")"
     refusal="$(pipeline_first_refusal "$WORK/$name.own.root.probe")"
     [ -n "$refusal" ] || refusal="$(awk 'NR==1 { print; exit }' "$WORK/$name.own.root.err")"
     echo "  $name for $OWN_TARGET: reached ${rphase:-none}: ${refusal:-no refusal}"
     if [ "$root_status" -eq 0 ] && [ "$rphase" = "link" ] && [ -e "$out" ]; then
-      if [ ! -x "$WORK/$name.root.hosted$EXE" ] && ! "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
+      if [ ! -x "$WORK/$name.root.hosted$EXE" ] && ! gate_run "$IYI" build -o "$WORK_NATIVE/$name.root.hosted$EXE" "$REPO_NATIVE/$root" > "$WORK/$name.root.hosted.log" 2>&1; then
         echo "  $root: FAILED, the hosted compiler does not build the root"
         cat "$WORK/$name.root.hosted.log"
         own_failed=$((own_failed + 1))
@@ -744,7 +774,7 @@ echo "== 4b. Imported unit class-variable array"
 target_fixture_check() {
   local tool="$1" fixture="$2" stem="$3" expected_site="${4:-}" expected_refusal_message="${5:-}" rc=0
   rm -f "$WORK/$stem$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase >"$WORK/$stem.log" 2>"$WORK/$stem.build.err" || rc=$?
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase >"$WORK/$stem.log" 2>"$WORK/$stem.build.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "${_PM_ARMED:-0}" = 1 ] && [ -n "$expected_site" ] && [ -n "$expected_refusal_message" ] && [ ! -e "$WORK/$stem$EXE" ] &&
        expected_refusal "$rc" "$WORK/$stem.build.err" "$expected_site" "$expected_refusal_message"; then
@@ -838,7 +868,7 @@ twice_met_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/twice_met_tool" || return 2
   local rc=0
   rm -f "$WORK/twice_met$EXE"
-  "$WORK/twice_met_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/twice_met$EXE" --pipeline typed --prelude --probe-phase --keep-going \
+  gate_run "$WORK/twice_met_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/twice_met$EXE" --pipeline typed --prelude --probe-phase --keep-going \
     > "$WORK/twice_met.log" 2>&1 || rc=$?
   if [ "$rc" -eq 1 ] && grep -Fq -- "$2" "$WORK/twice_met.log"; then
     echo "decisive: the twice-met class is refused as dispatch on an argument in keep-going mode"
@@ -953,7 +983,7 @@ else
   status=1
 fi
 
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_ivar.iyi" > "$WORK/virtual_ivar.hosted" 2>&1 && virtual_ivar_check "$WORK/tool$EXE"; then
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_ivar.iyi" > "$WORK/virtual_ivar.hosted" 2>&1 && virtual_ivar_check "$WORK/tool$EXE"; then
   virtual_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  virtual instance-variable declarations run on hosted and native"; else echo "  hosted virtual instance variables run; native target emitted"; fi
 else
@@ -963,7 +993,7 @@ else
 fi
 
 echo "== 4c. Imported digest's atomic class variable"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_digest.iyi" > "$WORK/digest.hosted" 2>&1 &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_digest.iyi" > "$WORK/digest.hosted" 2>&1 &&
    target_fixture_check "$WORK/tool$EXE" pipeline_import_digest digest; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  imported digest initializer runs on hosted and native"; else echo "  hosted digest runs; native target emitted"; fi
 else
@@ -973,7 +1003,7 @@ else
 fi
 
 echo "== 4d. Nested imports preserve dependency initialization"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_nested.iyi" > "$WORK/nested_import.hosted" 2>&1 && nested_import_check "$WORK/tool$EXE"; then
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_import_nested.iyi" > "$WORK/nested_import.hosted" 2>&1 && nested_import_check "$WORK/tool$EXE"; then
   nested_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  nested class and module imports initialize their shared dependency"; else echo "  hosted nested imports run; native target emitted"; fi
 else
@@ -983,7 +1013,7 @@ else
 fi
 
 echo "== 4e. Calls in a branch a type filter emptied"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_emptied_branch_call.iyi" > "$WORK/emptied_branch.hosted" 2>&1 && emptied_branch_check "$WORK/tool$EXE"; then
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_emptied_branch_call.iyi" > "$WORK/emptied_branch.hosted" 2>&1 && emptied_branch_check "$WORK/tool$EXE"; then
   emptied_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  calls that cannot run are lowered, and the program runs on hosted and native"; else echo "  hosted runs the program; native target emitted"; fi
 else
@@ -995,7 +1025,7 @@ fi
 echo "== 4f. Calls through a trait value or on a virtual receiver reach implementers and subclasses made after the call was typed"
 # Run-equal on macOS arm64: the native stdout must equal the hosted run's stdout (the hosted link
 # writes its warnings to stderr).
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_trait_late_implementer.iyi" > "$WORK/trait_late.hosted" 2> "$WORK/trait_late.hosted.err" && trait_late_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_trait_late_implementer.iyi" > "$WORK/trait_late.hosted" 2> "$WORK/trait_late.hosted.err" && trait_late_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/trait_late.hosted" "$WORK/trait_late.run.out"; }; then
   trait_late_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call dispatches over every implementer, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1005,7 +1035,7 @@ else
   [ -f "$WORK/trait_late.run.out" ] && { echo "  native:"; cat "$WORK/trait_late.run.out"; }
   status=1
 fi
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_subclass.iyi" > "$WORK/virtual_late.hosted" 2> "$WORK/virtual_late.hosted.err" && virtual_late_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_subclass.iyi" > "$WORK/virtual_late.hosted" 2> "$WORK/virtual_late.hosted.err" && virtual_late_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_late.hosted" "$WORK/virtual_late.run.out"; }; then
   virtual_late_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each virtual call dispatches over every subclass, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1018,7 +1048,7 @@ fi
 # A late subclass's new lookup meets BoxKid (a subclass of Box(Int32) and of the generic Box) twice with the same def:
 # one class met twice, which hosted's dispatch also tests twice. Counted as two defs it is refused as dispatch on an
 # argument.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$WORK/virtual_twice.hosted" 2> "$WORK/virtual_twice.hosted.err" && virtual_twice_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$WORK/virtual_twice.hosted" 2> "$WORK/virtual_twice.hosted.err" && virtual_twice_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a class met twice dispatches once, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a class met twice with the same def is dispatch on an argument" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1031,7 +1061,7 @@ else
   status=1
 fi
 echo "== 4f3. A call through a module-typed value dispatches over its includers"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_dispatch.iyi" > "$WORK/module_dispatch.hosted" 2> "$WORK/module_dispatch.hosted.err" && module_dispatch_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_dispatch.iyi" > "$WORK/module_dispatch.hosted" 2> "$WORK/module_dispatch.hosted.err" && module_dispatch_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_dispatch.hosted" "$WORK/module_dispatch.run.out"; }; then
   module_dispatch_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call through a module-typed value dispatches over its includers, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1046,7 +1076,7 @@ else
   status=1
 fi
 echo "== 4f4. A diamond of modules over an abstract def builds in the sizes of the types, not the paths"
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK/module_diamond.hosted" 2> "$WORK/module_diamond.hosted.err" && module_diamond_check "$WORK/tool$EXE" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK/module_diamond.hosted" 2> "$WORK/module_diamond.hosted.err" && module_diamond_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_diamond.hosted" "$WORK/module_diamond.run.out"; }; then
   module_diamond_baseline=1
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each leaf answers through the diamond, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1060,6 +1090,9 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK
     '      next if seen.includes?(subtype.object_id)' '      next if false && seen.includes?(subtype.object_id)' -- module_diamond_mutation_check || status=1
   prove_mutation "a type's instance-variable table is rebuilt per path to it" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    memo[object_id] = all_ivars' '    nil' -- module_diamond_mutation_check || status=1
+  prove_mutation "the ancestors a name is looked up in are searched once per path to them" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    memo = Set(UInt64).new if memo.nil? && parents.size > 1\n    parents.each do |parent|\n      if answer = parent.type_var?(name)' \
+    $'    parents.each do |parent|\n      if answer = parent.type_var?(name)' -- module_diamond_mutation_check || status=1
 else
   echo "  FAIL: a call through a diamond of modules over an abstract def"
   echo "  hosted:"; cat "$WORK/module_diamond.hosted" "$WORK/module_diamond.hosted.err"
@@ -1069,7 +1102,7 @@ fi
 echo "== 4f2. Folded branch values keep their joined type"
 for name in folded_branch_value folded_branch_store folded_branch_paths; do
   fixture="pipeline_$name"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$name.hosted" 2> "$WORK/$name.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$name" &&
      { [ "$CAN_RUN_MACHO" -ne 1 ] || cmp -s "$WORK/$name.hosted" "$WORK/$name.run.out"; }; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  $name: hosted and native outputs match"; else echo "  $name: hosted runs; native target emitted"; fi
@@ -1081,7 +1114,7 @@ for name in folded_branch_value folded_branch_store folded_branch_paths; do
 done
 for bad in pipeline_import_cycle pipeline_import_missing; do
   rm -f "$WORK/$bad$EXE"
-  "$IYI" run "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
   # Bounded, as every fixture run is: a loader that misses the cycle re-parses the import chain without end.
   if ! RUN_FIXTURE_TIMEOUT=300 run_fixture "$WORK/tool$EXE" "$bad.native-run" "$REPO_NATIVE/bench/fixtures/$bad.iyi" \
        -o "$WORK_NATIVE/$bad$EXE" --pipeline typed --prelude --probe-phase; then
@@ -1106,7 +1139,7 @@ done
 
 echo "== 4g. Equally strict overloads: the one written last runs"
 # As in 4f, the hosted run's stdout is compared; its link writes warnings to stderr on macOS.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2> "$WORK/overload_equivalent.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_overload_equivalent.iyi" > "$WORK/overload_equivalent.hosted" 2> "$WORK/overload_equivalent.hosted.err" &&
    target_fixture_check "$WORK/tool$EXE" pipeline_overload_equivalent overload_equivalent; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     if cmp -s "$WORK/overload_equivalent.hosted" "$WORK/overload_equivalent.run.out"; then
@@ -1131,7 +1164,7 @@ echo "== 4h. Names a file imports, read in a \`&.\` block and in an implementati
 for pair in pipeline_import_shorthand:import_shorthand pipeline_import_return:import_return; do
   fixture="${pair%%:*}"
   stem="${pair##*:}"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
@@ -1159,7 +1192,7 @@ extern_union_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/extern_union_tool" || return 2
   extern_union_check "$WORK/extern_union_tool$EXE" "${1:-}" "${2:-}"
 }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_extern_union.iyi" > "$WORK/extern_union.hosted" 2> "$WORK/extern_union.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_extern_union.iyi" > "$WORK/extern_union.hosted" 2> "$WORK/extern_union.hosted.err" &&
    extern_union_check "$WORK/tool$EXE"; then
   if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/extern_union.hosted" "$WORK/extern_union.run.out"; then
     echo "  FAIL: pipeline_extern_union prints differently"
@@ -1189,7 +1222,7 @@ class_order_check() {
   local tool="$1" name="$2" out="$WORK/$2.order$EXE" rc=0 target=()
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   rm -f "$out"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$(native_path "$out")" --pipeline typed ${target[@]+"${target[@]}"} > "$WORK/$name.order.log" 2> "$WORK/$name.order.err" || rc=$?
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$(native_path "$out")" --pipeline typed ${target[@]+"${target[@]}"} > "$WORK/$name.order.log" 2> "$WORK/$name.order.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "  INVALID: the typed pipeline did not build $name (exit $rc)" >&2
     cat "$WORK/$name.order.log" "$WORK/$name.order.err" >&2
@@ -1265,7 +1298,7 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
   rest="${triple#*:}"
   stem="${rest%%:*}"
   expected="${rest#*:}"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
@@ -1285,7 +1318,7 @@ for triple in "pipeline_self_receiver:self_receiver:Array(Child)" \
   fi
   bad="${fixture}_broken"
   rm -f "$WORK/$bad$EXE"
-  "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
   if ! run_fixture "$WORK/tool$EXE" "$bad.native-run" "$REPO_NATIVE/bench/fixtures/$bad.iyi" \
        -o "$WORK_NATIVE/$bad$EXE" --pipeline typed --prelude --probe-phase; then
     echo "  FAIL: $bad: the native tool could not be run"
@@ -1329,7 +1362,7 @@ after_typing_mutation_check() {
   port_refuses_fixture "$WORK/after_typing_tool$EXE" "$@"
 }
 plain_abstract="can't instantiate abstract class Plain"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_abstract_new_plain_broken.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_abstract_new_plain_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_abstract_new_plain_broken.iyi" > "$WORK/pipeline_abstract_new_plain_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$plain_abstract" "$WORK/pipeline_abstract_new_plain_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_abstract_new_plain_broken with '$plain_abstract'"
@@ -1367,7 +1400,7 @@ dynamic_decl_rows_refused() {
 for row in $DYNAMIC_DECL_ROWS; do
   fixture="pipeline_dynamic_decl_${row%%:*}_broken"
   text="can't declare ${row#*:} dynamically"
-  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
      ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
     echo "  FAIL: hosted did not refuse $fixture with '$text'"
     status=1
@@ -1404,7 +1437,7 @@ for fixture in pipeline_cast_impossible_broken pipeline_cast_unread_block_broken
     pipeline_cast_impossible_broken) text="can't cast Int32 to Float64" ;;
     *) text="can't cast Int32 to String" ;;
   esac
-  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
      ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
     echo "  FAIL: hosted did not refuse $fixture with '$text'"
     status=1
@@ -1415,23 +1448,22 @@ for fixture in pipeline_cast_impossible_broken pipeline_cast_unread_block_broken
     status=1
   fi
 done
-prove_mutation "a cast of a number to another number type is lowered" "$REPO/src/compiler/lower/lower.iyi" \
-  '  if refusal = low.analysed.program.impossible_casts[node.object_id]?
-    refuse_port(refusal)
-  end' \
-  '  nil' -- \
+prove_mutation "a cast of a number to another number type is refused where it is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    refuse_impossible_cast(node)' \
+  '    nil' -- \
   cast_impossible_mutation_check "pipeline_cast_impossible_broken:can't cast Int32 to Float64" || status=1
 prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil if @program.impossible_casts.empty?
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)' \
+  '    message = impossible_cast_message(node, @typeof_nest > 0)
+    message = nil if message && loop_assigned_object?(node)' \
   '    return nil
-    finder = ImpossibleCastFinder.new(@program.impossible_casts)' -- \
+    message = impossible_cast_message(node, @typeof_nest > 0)
+    message = nil if message && loop_assigned_object?(node)' -- \
   cast_impossible_mutation_check "pipeline_cast_unread_block_broken:can't cast Int32 to String" || status=1
 # The other shapes of an assignment with no effect, each refused by both: a parameter, an instance and a class
 # variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.
 for shape in param ivar cvar or_assign block_arg dead_then_live; do
   bad="pipeline_self_assign_${shape}_broken"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "expression has no effect" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with 'expression has no effect'"
     status=1
@@ -1458,12 +1490,12 @@ port_builds_fixture() {
   return 2
 }
 builds_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/builds_tool" || return 2
+  site_build "$WORK/builds_tool" || return 2
   port_builds_fixture "$WORK/builds_tool$EXE" "$@"
 }
 # A class variable's initializer that assigns it to itself builds on both (pipeline_self_assign_type_body reads the
 # variable while initializing it, so neither runs it).
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_self_assign_type_body.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_self_assign_type_body.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_self_assign_type_body.iyi" > "$WORK/pipeline_self_assign_type_body.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_self_assign_type_body"
   cat "$WORK/pipeline_self_assign_type_body.hosted"
@@ -1490,7 +1522,7 @@ echo "== 4i-b2. Checks hosted makes of code nothing uses, and an instance variab
 # The port refuses each with the same sentence. Each mutation below accepts one again.
 while IFS='|' read -r bad text; do
   [ -n "$bad" ] || continue
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$text" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$text'"
     head -8 "$WORK/$bad.hosted"
@@ -1516,6 +1548,15 @@ pipeline_hook_arity_broken|wrong number of parameters for macro 'inherited' (giv
 pipeline_hook_method_added_arity_broken|wrong number of parameters for macro 'method_added' (given 0, expected 1)
 pipeline_hook_effect_class_broken|@[Effect] is only permitted on defs in runtime library files
 pipeline_hook_effect_enum_broken|@[Effect] is only permitted on defs in runtime library files
+pipeline_cvar_subclass_broken|can't infer the type of class variable '@@n' of B
+pipeline_enum_flags_all_broken|flags enum can't redefine All member. None and All are autogenerated
+pipeline_enum_flags_none_broken|flags enum can't redefine None member to non-0
+pipeline_cvar_subclass_macro_broken|can't infer the type of class variable '@@n' of Q
+pipeline_cvar_subclass_begin_broken|can't infer the type of class variable '@@n' of Q
+pipeline_macro_first_arity_broken|wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)
+pipeline_decl_path_alias_instance_broken|Real(Int32) can't be used as a namespace
+pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer
+pipeline_inherited_recursion_broken|macro expansion nested more than 64 deep
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
@@ -1527,14 +1568,14 @@ prove_mutation "an annotation its module does not export is reached by a qualifi
   '        kind.visibility = Visibility::Private' '        nil' -- \
   after_typing_mutation_check pipeline_macro_annotation_hidden 'does not export' || status=1
 prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return if unexported.empty?' '    return' -- \
+  '    return if declared_unexported.empty? && absent.empty?' '    return' -- \
   after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`, `Util`.' || status=1
 prove_mutation "\`!\` and \`.or\` on a value with no error member are typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      verb = construct == "!" ? "propagate" : "recover"' '      return nil' -- \
   after_typing_mutation_check pipeline_check_bang_no_error '`!` has no error to propagate' || status=1
 # A type its unit writes `pub` once and reopens without `pub` stays exported (hosted's add-only exported names,
 # types.cr 1121-1136): the selective import of pipeline_import_reopened_pub builds on both.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_import_reopened_pub.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_import_reopened_pub.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_import_reopened_pub.iyi" > "$WORK/pipeline_import_reopened_pub.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_import_reopened_pub"
   cat "$WORK/pipeline_import_reopened_pub.hosted"
@@ -1554,7 +1595,7 @@ prove_mutation "a \`pub\` reopening makes a private type public again" "$REPO/sr
 # Instance and class variables declared with a Pointer type and never read or written hold no value the unsafe check
 # refuses (hosted types the declaration Nil and leaves its `@p` or `@@p` untyped, main_visitor.cr 474-492): both
 # build pipeline_unsafe_ivar_decl. Each mutation reads one of the two declarations as a value again.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_unsafe_ivar_decl.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_unsafe_ivar_decl.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_unsafe_ivar_decl.iyi" > "$WORK/pipeline_unsafe_ivar_decl.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_unsafe_ivar_decl"
   cat "$WORK/pipeline_unsafe_ivar_decl.hosted"
@@ -1602,7 +1643,7 @@ for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "block_forward_new:expected block to return Int32, not String"; do
   bad="pipeline_${pair%%:*}_broken"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     status=1
@@ -1655,13 +1696,15 @@ prove_mutation "a block given to a def that takes none never names the def's _by
 # including types, and hosted looks it up again only when GB gets a new instance. GD(Int32) (`GD(T) < GB(T)`) made
 # after the call was typed, under the GB(Int32) that K (`K < GB(Int32)`) made before, gets no arm there:
 # pipeline_virtual_late_generic_twice (late) and pipeline_virtual_generic_pick (pick) print nothing for it (`no`,
-# `no k`), and pipeline_virtual_generic_module_narrow sends it to the arm on GB(Int32)+ (`no k gb`; NEEDS.md). With
-# (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
-# `no k oth oth2`). The port refuses all four by name rather than print `gd`. The first mutation drops the refusal,
-# and all four build; the second lets a call observing a non-generic class see every later instance, and the
-# union one builds.
+# `no k`). With (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
+# `no k oth oth2`). Hosted's output for those three differs between its default and its --release build (the dispatch ends
+# in an unreachable: `no` / `no k` against `no k` / `no k k`), so it is not defined, and the port refuses all three by name
+# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose value the call narrows by a module GB includes, has
+# an arm on GB(Int32)+ for the missed type, which hosted runs for it (`no k gb`): the port keeps that arm and runs it as
+# hosted does (below). The first mutation drops the refusal, and all three build; the second lets a call observing a
+# non-generic class see every later instance, and the union one builds.
 GENERIC_MISSED_REFUSAL="is made after the call was typed and after the generic class hosted's lookup observes got its last instance"
-GENERIC_MISSED_FIXTURES="pipeline_virtual_late_generic_twice pipeline_virtual_generic_pick pipeline_virtual_generic_module_narrow pipeline_virtual_generic_union_virtual"
+GENERIC_MISSED_FIXTURES="pipeline_virtual_late_generic_twice pipeline_virtual_generic_pick pipeline_virtual_generic_union_virtual"
 generic_missed_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/generic_missed_tool" || return 2
   local fixture rc built=0
@@ -1671,17 +1714,17 @@ generic_missed_mutation_check() {
     [ "$rc" -eq 2 ] && return 2
     [ "$rc" -eq 1 ] && built=$((built + 1))
   done
-  if [ "$built" -eq 4 ]; then
+  if [ "$built" -eq 3 ]; then
     echo "decisive: no generic-notice fixture is refused"
     return 1
   fi
-  echo "  the mutant still refuses $((4 - built)) of the generic-notice fixtures"
+  echo "  the mutant still refuses $((3 - built)) of the generic-notice fixtures"
   return 0
 }
 generic_missed_ok=1
-for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_module_narrow|no\nk\ngb' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
+for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
   fixture=${pair%%|*} hosted_out=${pair#*|}
-  "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
+  gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
   # Hosted's dispatch has no arm for the missed value (GD(Int32)): on Linux it falls through and prints the
   # remaining values; on darwin the unreachable arm traps, so stdout is the expected output up to the missed
   # value and the run dies by trap. Either proves the miss (printing `gd` there would fail both forms).
@@ -1711,14 +1754,81 @@ done
 if [ "$generic_missed_ok" -eq 1 ]; then
   prove_mutation "a call on a generic class runs with a type hosted's lookup never saw" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' \
-    '    if false && notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' -- \
+    '      unless missed.empty?
+        known = @call_dispatch_targets[node]? || [] of DispatchTarget' \
+    '      unless true
+        known = @call_dispatch_targets[node]? || [] of DispatchTarget' -- \
     generic_missed_mutation_check || status=1
   prove_mutation "a call observing a non-generic class sees a generic instance made outside it" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    seen_at = typed_at' \
-    '    seen_at = typed_at; return nil unless notifier.is_a?(GenericClassType)' -- \
+    $'    seen_at = typed_at\n    if notifier.is_a?(GenericClassType)' \
+    $'    seen_at = typed_at\n    return missed unless notifier.is_a?(GenericClassType)\n    if notifier.is_a?(GenericClassType)' -- \
     refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
+fi
+# closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
+# hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
+closure_run_check() {
+  local out="$WORK/$2.runcheck$EXE" rc=0 target=()
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  rm -f "$out"
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+    ${target[@]+"${target[@]}"} > "$WORK/$2.runcheck.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
+    echo "  INVALID: the typed pipeline did not build $2 (exit $rc)" >&2
+    cat "$WORK/$2.runcheck.log" >&2
+    return 2
+  fi
+  if [ ! -x "$WORK/$2.runcheck.hosted$EXE" ] &&
+     ! gate_run "$IYI" build -o "$WORK_NATIVE/$2.runcheck.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$2.iyi" \
+       > "$WORK/$2.runcheck.hosted.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build $2" >&2
+    cat "$WORK/$2.runcheck.hosted.log" >&2
+    return 2
+  fi
+  if [ "${3:-}" = panic ]; then
+    own_run_equal_panic "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  else
+    own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  fi
+  echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
+  return 1
+}
+# closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
+# fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
+# refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
+closure_run_refusal_check() {
+  site_build "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
+# A made-after type that an arm of the call on a virtual owner covers (a value narrowed by a module GB includes: the arm on
+# GB(Int32)+) is dispatched to that arm by hosted, which prints `gb` for GD(Int32). The call keeps its targets (the lowering's
+# cover check leaves it as typed) and the arms of the types hosted's lookup saw.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_virtual_generic_module_narrow; then
+    echo "  pipeline_virtual_generic_module_narrow runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_virtual_generic_module_narrow.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_virtual_generic_module_narrow does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a type made after a call is refused though an arm on a virtual owner covers it" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          covered = known.any? { |target| target.receiver.is_a?(VirtualType) && type.implements?(target.receiver.as(VirtualType).base_type) }' \
+    '          covered = false' -- \
+    closure_run_refusal_check pipeline_virtual_generic_module_narrow || status=1
+  prove_mutation "a call that keeps an arm for a made-after type is checked for cover" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '  return if low.analysed.missed_notice_calls.includes?(node.object_id)' '  nil' -- \
+    closure_run_refusal_check pipeline_virtual_generic_module_narrow || status=1
+else
+  host_limited "selfhost_pipeline: the run check of pipeline_virtual_generic_module_narrow needs a host that runs the programs it builds"
 fi
 # The same narrowed call when GD(String) makes GB(String) after GD(Int32) exists
 # (pipeline_virtual_generic_two_instances): GB's new instance makes hosted look the call up again, it dispatches every
@@ -1729,7 +1839,7 @@ generic_two_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/generic_two_tool" || return 2
   generic_two_check "$WORK/generic_two_tool$EXE" "${1:-}" "${2:-}"
 }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_two_instances.iyi" > "$WORK/generic_two.hosted" 2> "$WORK/generic_two.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_two_instances.iyi" > "$WORK/generic_two.hosted" 2> "$WORK/generic_two.hosted.err" &&
    [ "$(cat "$WORK/generic_two.hosted")" = "$(printf 'no\nk\ngd\ngd')" ] && generic_two_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_two.hosted" "$WORK/generic_two.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call that hosted looks up again runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1751,7 +1861,7 @@ generic_concrete_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/generic_concrete_tool" || return 2
   generic_concrete_check "$WORK/generic_concrete_tool$EXE" "${1:-}" "${2:-}"
 }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_concrete_calls.iyi" > "$WORK/generic_concrete.hosted" 2> "$WORK/generic_concrete.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_concrete_calls.iyi" > "$WORK/generic_concrete.hosted" 2> "$WORK/generic_concrete.hosted.err" &&
    [ "$(cat "$WORK/generic_concrete.hosted")" = "$(printf 'no\nk\ngd')" ] && generic_concrete_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_concrete.hosted" "$WORK/generic_concrete.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call typed only in a definition probe runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1770,7 +1880,7 @@ fi
 # Base, hosted dispatches it right (`gd`, `sub`) and the port runs it equal. The mutation counts SubGB, met twice
 # with one def, as dispatch on an argument (train7's refusal of the shape).
 generic_plain_check() { target_fixture_check "$1" pipeline_virtual_late_generic_plain generic_plain "${2:-}" "${3:-}"; }
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
    [ "$(cat "$WORK/generic_plain.hosted")" = "$(printf 'gd\nsub')" ] && generic_plain_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_plain.hosted" "$WORK/generic_plain.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a plain late dispatch next to a generic sibling runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
@@ -1794,7 +1904,7 @@ generic_widen_mutation_check() {
 }
 # The last line is Class.crystal_type_id: its value differs by host (312 on Linux, 294 on darwin), so only the
 # lines above it are pinned; the run-equal comparison below holds the native run to this host's own value.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_widen.iyi" > "$WORK/generic_widen.hosted" 2> "$WORK/generic_widen.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_widen.iyi" > "$WORK/generic_widen.hosted" 2> "$WORK/generic_widen.hosted.err" &&
    [ "$(sed '$d' "$WORK/generic_widen.hosted")" = "$(printf 'no\nno\ngb\nGB(Int32)\nno\ngb\nGB(Int32)\ngd\nGD(String)\nno\ngb\nGB(Int32)\ngd\nGD(String)\ngb\nGB(Float64)')" ] &&
    case "$(sed -n '$p' "$WORK/generic_widen.hosted")" in ''|*[!0-9]*) false ;; *) true ;; esac && generic_widen_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_widen.hosted" "$WORK/generic_widen.run.out"; }; then
@@ -1859,9 +1969,13 @@ prove_mutation "an unread block's splat parameter takes one input, not a tuple o
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          spread.insert(splat_index, tuple_type_of(@program, packed))' '          spread.insert(splat_index, packed[0])' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_splat_broken "expected block to return Int32, not String" || status=1
+# Two guards leave a generated new's variable only its initialize's block output names to the call: the generated-new one
+# (the generated def carries no block parameter) and the one for a variable no text of the def names (hosted
+# FreeNameFinder), which covers it as well. The mutation drops both, so the variable is undefined.
 prove_mutation "a generated new's free variable only its initialize's block output names is undefined" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)' '          if false' -- \
+  $'          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)\n            named = false\n            definition.args.each do |arg|\n              if arg_restriction = arg.restriction\n                named = true if FreeBindings.mentions?(arg_restriction, [free_names[j]])\n              end\n            end\n            deferred = true unless named\n          end\n          deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])' \
+  $'' -- \
   builds_mutation_check pipeline_block_forward "undefined constant T" || status=1
 prove_mutation "a yielded block's output is named as written, not by the free variable's binding" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1877,13 +1991,14 @@ echo "== 4i-d. Variables a proc literal or captured block captures and assigns a
 # pipeline_closure_reassigned and pipeline_closure_fold hold shapes where it does not (a proc or captured block writes
 # a new type, a write after the capture, a loop, a declared local, a path that leaves the variable unassigned, a
 # parameter, a virtual union, a fold of `(GMeta | Ty+ | Nil)` into `(Ty+ | Nil)`), built by both and run below.
-# pipeline_closure_widen_refused holds a read hosted leaves unbound (a block's write makes the variable mutably
-# closured and marks nothing), typed narrower than the closure's slot, which the port refuses by name.
+# pipeline_closure_widen_unbound holds a read hosted leaves unbound (a block's write makes the variable mutably
+# closured and marks nothing): it is typed by the flow, narrower than the closure's slot, as hosted types it, and the
+# lowering reads the slot as that member of its union (run below).
 # pipeline_closure_widen also holds a union assigned one of its own members in a closure (refused while the port
 # compared an unmerged `((Int32 | Nil) | Int32)` with its reads), declared locals a proc writes (the proc wrote a
 # local of its own, and the program printed the first value), and `+=` in a proc literal (its body was never
 # normalized). The run check builds it for a target this host runs and compares its output with hosted's.
-if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" > "$WORK/closure_widen.hosted" 2> "$WORK/closure_widen.hosted.err" &&
+if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" > "$WORK/closure_widen.hosted" 2> "$WORK/closure_widen.hosted.err" &&
    target_fixture_check "$WORK/tool$EXE" pipeline_closure_widen closure_widen; then
   if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/closure_widen.hosted" "$WORK/closure_widen.run.out"; then
     echo "  FAIL: pipeline_closure_widen prints differently"
@@ -1897,26 +2012,7 @@ else
   cat "$WORK/closure_widen.hosted" "$WORK/closure_widen.hosted.err"
   status=1
 fi
-CLOSURE_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again"
 CLOSURE_ANY="is captured by a proc literal or captured block and assigned again"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_widen_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen_refused.iyi" > "$WORK/closure_widen_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_widen_refused"
-  cat "$WORK/closure_widen_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_widen_refused "$CLOSURE_REFUSED"; then
-  echo "  pipeline_closure_widen_refused built by hosted, refused by native: $CLOSURE_REFUSED"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
-  status=1
-fi
-prove_mutation "a block's write marks a closured variable as a closure's write does" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
-  refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
-prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if binding = capture(node.name, false, read_type)' '      if binding = capture(node.name, false)' -- \
-  refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
 prove_mutation "a closured variable assigned before its capture is refused as if assigned after" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        if binding.variable.mutably' '        if true' -- \
@@ -1963,39 +2059,11 @@ prove_mutation "a declared local a later proc literal writes is read at its decl
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
-# closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
-# hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
-closure_run_check() {
-  local out="$WORK/$2.runcheck$EXE" rc=0 target=()
-  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
-  rm -f "$out"
-  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
-    ${target[@]+"${target[@]}"} > "$WORK/$2.runcheck.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
-    echo "  INVALID: the typed pipeline did not build $2 (exit $rc)" >&2
-    cat "$WORK/$2.runcheck.log" >&2
-    return 2
-  fi
-  if [ ! -x "$WORK/$2.runcheck.hosted$EXE" ] &&
-     ! "$IYI" build -o "$WORK_NATIVE/$2.runcheck.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$2.iyi" \
-       > "$WORK/$2.runcheck.hosted.log" 2>&1; then
-    echo "  INVALID: the hosted compiler does not build $2" >&2
-    cat "$WORK/$2.runcheck.hosted.log" >&2
-    return 2
-  fi
-  if [ "${3:-}" = panic ]; then
-    own_run_equal_panic "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
-  else
-    own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
-  fi
-  echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
-  return 1
-}
 # closure_run_mutation_check FIXTURE: as closure_run_check with a tool built from the mutated tree. The unmutated tree
 # builds FIXTURE and runs it as hosted's (checked above), so a mutant the typed pipeline refuses to build as not ported
 # (a type the mutant gives that the lowering has no path for) is a divergence too, not an invalid proof.
 closure_run_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  site_build "$WORK/closure_run_tool" || return 2
   local rc=0
   closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
@@ -2006,16 +2074,28 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
-# closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
-# fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
-# refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
-closure_run_refusal_check() {
+# closure_run_verifier_mutation_check FIXTURE [panic]: as closure_run_mutation_check for a mutant whose IR the verifier refuses
+# ("block entry has a terminator before its last instruction"): the refusal is the difference the proof looks for.
+closure_run_verifier_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
   local rc=0
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'the IR verifier refused the module' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's IR fails the verifier: $(grep -m1 'the IR verifier refused the module' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
+# closure_run_bug_mutation_check FIXTURE [panic]: as closure_run_mutation_check for a mutant the lowering stops on with one of
+# its own checks ("BUG: a never-made call has no NoReturn operand"): the crash is the difference the proof looks for.
+closure_run_bug_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
-     ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
-    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
+     grep -q 'BUG: ' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's lowering stops: $(grep -m1 'BUG: ' "$WORK/$1.runcheck.log" | cut -c1-160)"
     return 1
   fi
   cat "$WORK/$1.runcheck.mutant.err" >&2
@@ -2043,11 +2123,11 @@ refused_with() {
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   rm -f "$out"
   if [ ! -x "$WORK/$fixture.rw.hosted$EXE" ] &&
-     ! "$IYI" build -o "$WORK_NATIVE/$fixture.rw.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.rw.hosted.log" 2>&1; then
+     ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.rw.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.rw.hosted.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build $fixture" >&2
     return 2
   fi
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
     ${target[@]+"${target[@]}"} > "$WORK/$fixture.rw.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ] && [ ! -f "$out" ] && ! grep -q 'BUG:' "$WORK/$fixture.rw.log" && grep -Fq -- "$words" "$WORK/$fixture.rw.log"; then
     return 0
@@ -2067,7 +2147,7 @@ refusal_words_mutation() {
   local target=()
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   build_tool "$TOOL_SRC" "$WORK/words_tool" || return 2
-  "$WORK/words_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/$1.words$EXE" --pipeline typed --prelude \
+  gate_run "$WORK/words_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/$1.words$EXE" --pipeline typed --prelude \
     ${target[@]+"${target[@]}"} > "$WORK/$1.words.log" 2>&1
   grep -Fq -- "$2" "$WORK/$1.words.log" && return 0
   return 1
@@ -2100,7 +2180,7 @@ closure_panic_check() {
     return 2
   fi
   rm -f "$WORK/closure_panic.hosted$EXE"
-  if ! "$IYI" build -o "$WORK_NATIVE/closure_panic.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/closure_panic.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
        > "$WORK/closure_panic.hosted.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build $stem" >&2
     cat "$WORK/closure_panic.hosted.log" >&2
@@ -2142,6 +2222,28 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_declared does not run as hosted's"
     status=1
   fi
+  # A read hosted leaves unbound: a proc closes over `x`, `[x].class` is read, and a block (not a closure) then assigns it
+  # again, so hosted marks the variable mutably closured without binding that read, and prints Int32 for it, not the
+  # union its slot holds. The walk tells the reads hosted binds from the ones it leaves unbound; the program was refused by
+  # name while the port typed every read narrower than the union as odd.
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_widen_unbound; then
+    echo "  pipeline_closure_widen_unbound runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_widen_unbound.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_widen_unbound does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a block's write marks a closured variable as a closure's write does" \
+    "$REPO/src/compiler/semantic/closures.iyi" \
+    '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
+    closure_run_mutation_check pipeline_closure_widen_unbound || status=1
+  prove_mutation "a read the walk knows hosted leaves unbound is typed by the flow, not refused" \
+    "$REPO/src/compiler/semantic/closures.iyi" \
+    '            if !decided || binding.bound_odd_read?(whole)' '            if true' -- \
+    block_entry_run_mutation_check pipeline_closure_widen_unbound || status=1
+  # A closured variable's reads are recorded with their types (capture): the hints a later typing takes come from them.
+  prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
+    '      if binding = capture(node.name, false, read_type)' '      if binding = capture(node.name, false)' -- \
+    closure_run_mutation_check pipeline_closure_reassigned || status=1
   # A yielded block that reads a variable it widens later, and one that assigns it from a variable it widens later: hosted
   # binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)), so the port types the block
   # again with the joined type at its start and the program, which the port refused by name before, runs as hosted's.
@@ -2154,7 +2256,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
     prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start ($fixture)" \
       "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      "            revisit = true unless after.subtype_of?(entry)" "            revisit = false" -- \
+      "          revisit = true unless after.subtype_of?(entry)" "          revisit = false" -- \
       block_entry_run_mutation_check "$fixture" || status=1
   done
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
@@ -2162,7 +2264,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
-  for fixture in pipeline_closure_reassigned pipeline_closure_fold; do
+  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested pipeline_closure_capture_sibling; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
     else
@@ -2170,6 +2272,36 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  # A block is its writer's code: typed while the callee's `defer` handler was live, what it read or wrote by a name the
+  # callee's local shares joined the callee's handler variables (std_http_parallel's `group` against the program's
+  # `early`), and the cleanup's read was typed with the block's types, refused by name.
+  if closure_run_check "$WORK/tool$EXE" pipeline_yield_handler_scope; then
+    echo "  pipeline_yield_handler_scope runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_yield_handler_scope.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_yield_handler_scope does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a block typed at a yield stands in the callee's handler" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    @handler_vars = [] of Hash(String, Type)\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
+    closure_run_refusal_check pipeline_yield_handler_scope || status=1
+  prove_mutation "a captured block checks its entry types when reused" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          if before != now' '          if before != now && false' -- \
+    closure_run_mutation_check pipeline_closure_capture_indirect || status=1
+  # Two more broken copies of #415 (T20Batch): a captured block that is never typed again when what it captured widened, and one
+  # typed again that keeps the function literal of its first typing. Both print `Array(Nil)` where hosted prints
+  # `Array(String | Nil)` on the same fixture.
+  prove_mutation "a captured block is never refreshed when a variable it captured widened" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    return if @settle_depth == 0\n    if b = block' \
+    $'    return\n    if b = block' -- \
+    closure_run_mutation_check pipeline_closure_capture_indirect || status=1
+  prove_mutation "a captured block typed again keeps its first function literal" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'          made.generation = made.generation + 1\n          b.fun_literal = nil' \
+    $'          made.generation = made.generation + 1' -- \
+    closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
   # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
   # parameter `x` is read as Nil alone.
@@ -2177,7 +2309,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/closured_hints.iyi" '    if seen = flow' '    if seen = nil.as(Type?)' -- \
     builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 else
-  host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_widen_unbound, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
 fi
 
 # TypeNode#<, <=, >, >= and nilable? on a def's free variable, a generic owner's parameter, a path and `@type`
@@ -2220,6 +2352,120 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_typenode's run check needs a host that runs the programs it builds"
 fi
 
+# TypeNode#union_types and ArrayLiteral#select / #reject (pipeline_macro_union_types; hosted macros/methods.cr:2409-2410,
+# 2739-2747, 3577-3584, 3893-3905), and a typeof's own locals (hosted main_visitor.cr:3190-3216): a union's members are
+# nodes of their own types, a type that is no union lists itself, a derive's union lists Nil first with a nilable
+# reference type, and the same local declared in two typeofs is no redeclaration. std_json's `read_union` reads
+# `T.union_types` (corpus 2072).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_types; then
+    echo "  pipeline_macro_union_types runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_types.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_union_types does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "TypeNode#union_types of a type that is no union lists nothing" "$REPO/src/compiler/macros/methods.iyi" \
+    '            return ArrayLiteral.new([tn] of ASTNode)' '            return ArrayLiteral.new([] of ASTNode)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a union's member nodes carry no type of their own" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'shape.facts.as(MacroTypeFacts), shape.member_facts)' 'MacroTypeFacts.new, shape.member_facts)' -- \
+    builds_mutation_check pipeline_macro_union_types "macro method 'TypeNode#<' is not ported" || status=1
+  prove_mutation "a tuple member of a union is not a tuple node" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts' 'false, shape.facts' -- \
+    builds_mutation_check pipeline_macro_union_types "undefined method 'size' for TypeNode of type Tuple(Int32)" || status=1
+  prove_mutation "a type bound to a macro variable prints its virtual type with the +" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
+    'MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a derive's union lists Nil last whatever the other member is" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return members unless derive_nil_first?(other)' '    return members' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a derive's union lists the members it was written with" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      derive_union_order(members).each do |member|' '      members.each do |member|' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a typeof keeps the locals it declared" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '  visitor.typeof_end' '  visitor.typeof_begin' -- \
+    builds_mutation_check pipeline_macro_union_types "variable 'member' already declared with type NoReturn" || status=1
+  prove_mutation "ArrayLiteral#reject keeps what the block answers true for" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
+    '        results << elements[i] if MacroMethods.truthy?(value)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_union_types's run check needs a host that runs the programs it builds"
+fi
+
+# A union type written in a spawned block (pipeline_spawn_union_type): the witness walk meets the Union node of
+# `{} of Int32 | String => Bool` and walks the types it joins, as hosted's walks do (std_json_exercise, corpus 2072).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_spawn_union_type; then
+    echo "  pipeline_spawn_union_type runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_spawn_union_type.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_spawn_union_type does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "the spawn witness walk does not know a union type written in the block" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+    '    elsif node.is_a?(Union)' '    elsif node.is_a?(Union) && false' -- \
+    closure_run_mutation_check pipeline_spawn_union_type || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_spawn_union_type's run check needs a host that runs the programs it builds"
+fi
+
+# The order of `union_types` for a nilable hierarchy type (pipeline_macro_union_derive_order, a derive's field types;
+# pipeline_macro_union_nil_order_abstract and _subclass, `A?` passed as a type; _pipe, `A | Nil` passed as a type; _array, the
+# element type of an array written `of Union(Nil, A)`). Hosted lists Nil last for a generic class instance whose generic is
+# abstract or has a subclass declared before the derive, and for a class that is abstract or has subclasses when it is a derive's
+# field type. The same classes written as a type argument list `X?` and `Union(X, Nil)` as [Nil, X] (the plain class), and `X | Nil`,
+# a variable's type, an array's element type and an instance variable's as [X, Nil] (the virtual type). The port holds the plain
+# class for most of them: it answers the order where the call wrote `X?` or `Union(X, Nil)` as the type argument, and where its
+# member is virtual (`X | Nil`), and refuses the macro method by name where it cannot tell (T19Macro2).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_derive_order; then
+    echo "  pipeline_macro_union_derive_order runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_derive_order.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_union_derive_order does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a derive's union of an abstract generic class instance lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return false if generic.abstract?' '      return false if generic.abstract? && false' -- \
+    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
+  prove_mutation "a derive's union of a generic class instance with a subclass lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' \
+    '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
+    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
+  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass pipeline_macro_union_nil_order_pipe \
+    pipeline_macro_union_nil_order_array; do
+    if closure_run_check "$WORK/tool$EXE" "$order_fixture"; then
+      echo "  $order_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$order_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $order_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  if refused_with "$WORK/tool$EXE" pipeline_macro_union_nil_order_ivar "macro method 'TypeNode#union_types' is not ported"; then
+    echo "  pipeline_macro_union_nil_order_ivar is refused by name"
+  else
+    echo "  FAIL: the port did not refuse pipeline_macro_union_nil_order_ivar by name"
+    status=1
+  fi
+  prove_mutation "a union written as a type argument list lists Nil first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return [nil_member, other] of Type if written' '    return [other, nil_member] of Type if written' -- \
+    closure_run_mutation_check pipeline_macro_union_nil_order_abstract || status=1
+  prove_mutation "a union of a virtual hierarchy type lists Nil last now" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return [other, nil_member] of Type if other.virtual?' '    return [nil_member, other] of Type if other.virtual?' -- \
+    closure_run_mutation_check pipeline_macro_union_nil_order_pipe || status=1
+  # A container's union is virtual (TypeQueries.virtual_type), so its order is known; with that rule switched off it is not.
+  unknown_order_check() {
+    mutation_with_line "$REPO/src/compiler/types/types.iyi" \
+      '      if members.any? { |member| virtual_type(member) != member }' '      if false' \
+      after_typing_mutation_check pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported"
+  }
+  prove_mutation "a hierarchy union of unknown order is answered as such" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    $'    return [nil_member, other] of Type if written\n    nil' $'    return [nil_member, other] of Type if written\n    [nil_member, other] of Type' -- \
+    unknown_order_check || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_union_derive_order's run check needs a host that runs the programs it builds"
+fi
+
 # TypeNode#union?, TypeNode#annotation (a class, an enum, a lib), Def#annotation and MetaMacroVar#annotation
 # (pipeline_macro_annotations; hosted macros/methods.cr:2399, 2453, 2023, 1593): each answers from the type, def or
 # instance variable the annotations were written on. The port refused each by name (std_json, std_annotations).
@@ -2234,21 +2480,21 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    facts.is_union = mine.macro_union?' '    facts.is_union = false' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "TypeNode#annotation finds no annotation" "$REPO/src/compiler/macros/methods.iyi" \
-    '              return carried.last? || NilLiteral.new' '              return NilLiteral.new' -- \
+    '              return seen_annotation || NilLiteral.new' '              return NilLiteral.new' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a def keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?' \
     '    node.annotations = nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an instance variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))' \
+    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations), true)' \
     '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a lib keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        lib_type.add_annotation(kind, ann)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an annotation imported through an alias is no annotation type" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        found = target if target.is_a?(AnnotationType)' '        nil' -- \
+    '        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a variable's default value is read from its own class only" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
@@ -2258,14 +2504,13 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
     'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
-  prove_mutation "an assigned variable's annotations are the live pending list" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    annotations.dup' '    annotations' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+  LATE_SITES=1
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        next if top_site && struct? && @program.generated_initialize?(method)' '        nil' -- \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
+  LATE_SITES=0
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
+    '    class_chain(owner).reverse_each do |step|' '    class_chain(owner).each do |step|' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        type.add_annotation(kind, written)' '        nil' -- \
@@ -2274,7 +2519,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    if generic = mine.generic_base\n      mine = generic' $'    if generic = mine.generic_base\n      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an assigned variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))' '      nil' -- \
+    '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations), false)' '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an empty named tuple prints as braces" "$REPO/src/compiler/syntax/ast.iyi" \
     '      sb << "::NamedTuple.new"' '      sb << "{}"' -- \
@@ -2314,10 +2559,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     cp "$REPO/bench/fixtures/$sl.fixture" "$REPO/bench/fixtures/$sl.iyi"
   done
-  if refused_with "$WORK/tool$EXE" pipeline_macro_methods_sameline "a def is written after this top-level site"; then
-    echo "  pipeline_macro_methods_sameline is refused by name"
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_methods_sameline; then
+    echo "  pipeline_macro_methods_sameline runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_methods_sameline.runcheck.typed.out")"
   else
-    echo "  FAIL: pipeline_macro_methods_sameline is not refused by name"
+    echo "  FAIL: pipeline_macro_methods_sameline does not run as hosted's"
     status=1
   fi
   if closure_run_check "$WORK/tool$EXE" pipeline_macro_sameline_before; then
@@ -2326,12 +2571,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_macro_sameline_before does not run as hosted's"
     status=1
   fi
+  LATE_SITES=1
   prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return false' -- \
-    refused_mutation pipeline_macro_methods_sameline "a def is written after this top-level site" || status=1
+    closure_run_mutation_check pipeline_macro_methods_sameline || status=1
   prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
     '      return at.column_number > site.column_number' '      return true' -- \
-    closure_run_refusal_check pipeline_macro_sameline_before || status=1
+    closure_run_mutation_check pipeline_macro_sameline_before || status=1
+  LATE_SITES=0
   for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
     rm -f "$REPO/bench/fixtures/$sl.iyi"
   done
@@ -2357,82 +2604,391 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"
 fi
 
-# What the port cannot match to hosted is refused by name, never run differently (pipeline_macro_push_*, _methods_later,
-# _ivar_generic; hosted builds each): `<<` on an array a `for` or `map` is walking (hosted's `for` visits what is appended,
-# its `map` does not), on a constant's array (hosted runs a top-level site in source order), `methods` of a type with a
-# def after the site, and a generic instance's variable defaults and annotations.
+# A `{{ }}` written inside a top-level expression is expanded where the declarations pass reads it, in source order, so a `<<` on a
+# constant's array that a later site makes is not seen by it (T19Macro2; hosted top_level_visitor.cr): pipeline_macro_push_const
+# (a call's argument) and pipeline_macro_push_positions (each place a top-level expression holds one). The port expanded it where the
+# body typer reached it, after the later top-level sites, and refused a `<<` on a constant's array by name.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  RW_ROWS=(
-    "pipeline_macro_push_for|on a collection a loop or block is walking"
-    "pipeline_macro_push_map|on a collection a loop or block is walking"
-    "pipeline_macro_push_const|on the value of a constant"
-    "pipeline_macro_methods_later|a def is written after this top-level site"
-    "pipeline_macro_ivar_generic|a variable of a generic instance"
-    "pipeline_macro_annotation_index|only a small integer index is ported"
-    "pipeline_macro_interp_ann|holds a string interpolation"
-    "pipeline_macro_interp_args|holds a string interpolation"
-    "pipeline_macro_interp_default|holds a string interpolation"
-    "pipeline_macro_interp_arg|holds a string interpolation"
-    "pipeline_macro_ann_later|an annotation is written after this top-level site"
-    "pipeline_macro_std_later|a def is written after this top-level site"
-    "pipeline_macro_default_first|MetaMacroVar#annotation on x"
-    "pipeline_macro_cross_file|in another file, whose order against it the port does not know"
-  )
-  rw_ok=1
-  for row in "${RW_ROWS[@]}"; do
-    if refused_with "$WORK/tool$EXE" "${row%%|*}" "${row#*|}"; then
-      echo "  ${row%%|*} is refused by name"
+  for push_fixture in pipeline_macro_push_const pipeline_macro_push_positions; do
+    if closure_run_check "$WORK/tool$EXE" "$push_fixture"; then
+      echo "  $push_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$push_fixture.runcheck.typed.out" | cut -c1-160)"
     else
-      echo "  FAIL: ${row%%|*} is not refused by name"
-      rw_ok=0; status=1
+      echo "  FAIL: $push_fixture does not run as hosted's"
+      status=1
     fi
   done
-  if [ "$rw_ok" -eq 1 ]; then
-    prove_mutation "a loop's array may take a push" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '    if @iterating.has_key?(receiver.object_id)' '    if false' -- \
-      refused_mutation pipeline_macro_push_for "on a collection a loop or block is walking" || status=1
-    prove_mutation "a walk marks no array" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1' '      nil' -- \
-      refused_mutation pipeline_macro_push_map "on a collection a loop or block is walking" || status=1
-    prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '          mark_shared(constant)' '          nil' -- \
-      refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
-    prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '            if declared_after_site?(item.location)' '            if false' -- \
-      refused_mutation pipeline_macro_methods_later "a def is written after this top-level site" || status=1
-    prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-      'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
-      refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
-    prove_mutation "an annotation's collection holding an interpolation is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)' '            nil' -- \
-      refused_mutation pipeline_macro_interp_ann "holds a string interpolation" || status=1
-    prove_mutation "an annotation's interpolated arguments are read" "$REPO/src/compiler/macros/methods.iyi" \
-      '        return refuse_interpolation("Annotation##{method} on #{written.path}") if held' '        nil' -- \
-      refused_mutation pipeline_macro_interp_args "holds a string interpolation" || status=1
-    prove_mutation "a variable's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '      if (held = initial) && folds_interpolation?(held)' '      if false' -- \
-      refused_mutation pipeline_macro_interp_default "holds a string interpolation" || status=1
-    prove_mutation "an argument's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)' '          nil' -- \
-      refused_mutation pipeline_macro_interp_arg "holds a string interpolation" || status=1
-    prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '                if declared_after_site?(written.location)' '                if false' -- \
-      refused_mutation pipeline_macro_ann_later "an annotation is written after this top-level site" || status=1
-    prove_mutation "a std file is loaded before every site" "$REPO/src/compiler/macros/methods.iyi" \
-      'File.basename(root) == "iyi" && MacroConfinement.under?' 'MacroConfinement.under?' -- \
-      refused_mutation pipeline_macro_std_later "a def is written after this top-level site" || status=1
-    prove_mutation "an annotation index is any number" "$REPO/src/compiler/macros/methods.iyi" \
-      '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
-      refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1
-    prove_mutation "another file's declarations are read" "$REPO/src/compiler/macros/methods.iyi" \
-      '    !library_file?(at.filename)' '    false' -- \
-      refused_mutation pipeline_macro_cross_file "in another file, whose order against it the port does not know" || status=1
-    prove_mutation "an uncertain variable answers its default value" "$REPO/src/compiler/macros/methods.iyi" \
-      'rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain &&' 'rec.is_a?(MetaMacroVar) && false &&' -- \
-      refused_mutation pipeline_macro_ivar_generic "a variable of a generic instance" || status=1
-  fi
+  prove_mutation "a site inside a top-level expression is expanded again where it is typed anywhere" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @program.nested_site_expansions[node.object_id] = pieces.empty? ? Nop.new : (pieces.size == 1 ? pieces[0] : Expressions.new(pieces))' \
+    '    nil' -- \
+    closure_run_mutation_check pipeline_macro_push_const || status=1
 else
-  host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the macro push run checks need a host that runs the programs they build"
+fi
+
+# `@type` at the top level is the program, `main` as a name (T19Macro2; hosted interpreter.cr:736-738, Type#to_s):
+# pipeline_macro_type_program reads it in a top-level call, def and macro and in a `with ... yield` block.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_type_program; then
+    echo "  pipeline_macro_type_program runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_type_program.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_type_program does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "the program's name is its printed form then" "$REPO/src/compiler/macros/methods.iyi" \
+    '        name = "main" if name == "<Program>"' '        nil' -- \
+    closure_run_mutation_check pipeline_macro_type_program || status=1
+  prove_mutation "the program's id is its printed form too" "$REPO/src/compiler/macros/methods.iyi" \
+    '    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"' '    elsif false' -- \
+    closure_run_mutation_check pipeline_macro_type_program || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_type_program's run check needs a host that runs the programs it builds"
+fi
+
+# An operand that never returns ends the construct that holds it (T19Macro2; hosted cleanup_transformer.cr transform(If),
+# transform(While), transform(Call), transform(TupleLiteral)): pipeline_noreturn_operands. The port lowered the rest of the
+# construct after the `unreachable`, and the IR verifier refused the module.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_noreturn_operands panic; then
+    echo "  pipeline_noreturn_operands runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_noreturn_operands.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_noreturn_operands does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a condition that ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
+    '  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)' '  nil' -- \
+    closure_run_bug_mutation_check pipeline_noreturn_operands panic || status=1
+  # The loop, tuple and interpolation forms of the same rule (T20Batch): each fixture is built and run as hosted's, and the
+  # statements that no other path covers are proved one by one.
+  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp; do
+    if closure_run_check "$WORK/tool$EXE" "$noreturn_fixture" panic; then
+      echo "  $noreturn_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$noreturn_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $noreturn_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a loop whose condition ended the block is branched on here" "$REPO/src/compiler/lower/lower.iyi" \
+    '  # As in codegen_branch: a condition that never returns is the whole loop (transform(While)).
+  if block_ended?(low)' '  # As in codegen_branch: a condition that never returns is the whole loop (transform(While)).
+  if false' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_loops panic || status=1
+  prove_mutation "a tuple literal goes on after an element that never returns" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_node(low, element)
+    if tuple_literal_ends?(low, element)' '    codegen_node(low, element)
+    if false' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_tuples panic || status=1
+  prove_mutation "a named tuple literal goes on after an entry that never returns" "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_node(low, entry.value)
+    if tuple_literal_ends?(low, entry.value)' '    codegen_node(low, entry.value)
+    if false' -- \
+    closure_run_verifier_mutation_check pipeline_noreturn_tuples panic || status=1
+  prove_mutation "a call whose receiver never returns is made" "$REPO/src/compiler/lower/call.iyi" \
+    '    return true if low.analysed.type_of?(obj).is_a?(NoReturnType)' '    nil' -- \
+    closure_run_bug_mutation_check pipeline_noreturn_calls panic || status=1
+  prove_mutation "a call whose named argument never returns is made" "$REPO/src/compiler/lower/call.iyi" \
+    '    return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }' '    nil' -- \
+    closure_run_bug_mutation_check pipeline_noreturn_calls panic || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
+fi
+
+# An array or hash literal element that is a call with an argument that never returns (T20Batch; hosted cleanup_transformer.cr
+# transform(Expressions), transform(Assign)): hosted leaves the stores of the literal untyped, so the statement holding it
+# panics with "can't execute ..." before the elements written ahead of it run. The port would run those and raise the
+# argument's own panic, so it refuses both literals by name (18 programs of the NoReturn battery printed the wrong panic).
+# Each mutation drops one refusal: that literal builds.
+NORETURN_LITERAL_REFUSAL="that is a call with a NoReturn argument"
+for literal_fixture in pipeline_noreturn_literal_array pipeline_noreturn_literal_hash; do
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$literal_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$literal_fixture.iyi" > "$WORK/$literal_fixture.hosted" 2>&1; then
+    if port_refuses_with "$WORK/tool$EXE" "$literal_fixture" "$NORETURN_LITERAL_REFUSAL"; then
+      echo "  $literal_fixture built by hosted, refused by the port: $NORETURN_LITERAL_REFUSAL"
+    else
+      echo "  FAIL: the port did not refuse $literal_fixture with '$NORETURN_LITERAL_REFUSAL'"
+      status=1
+    fi
+  else
+    echo "  FAIL: hosted did not build $literal_fixture"
+    status=1
+  fi
+done
+prove_mutation "an array literal element that is a call with a NoReturn argument is typed as written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    refuse_noreturn_entry(node, "an array literal element")' '    nil' -- \
+  refuses_with_mutation_check pipeline_noreturn_literal_array "$NORETURN_LITERAL_REFUSAL" || status=1
+prove_mutation "a hash literal entry that is a call with a NoReturn argument is typed as written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    refuse_noreturn_entry(node, "a hash literal entry")' '    nil' -- \
+  refuses_with_mutation_check pipeline_noreturn_literal_hash "$NORETURN_LITERAL_REFUSAL" || status=1
+
+# An interpolation is String whatever its parts, so an element that is one is no such call (pipeline_noreturn_interp, above).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prove_mutation "an interpolation with a part that never returns is a literal's untyped element" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?' '        nil' -- \
+    closure_run_refusal_check pipeline_noreturn_interp panic || status=1
+fi
+
+# A range's `to_a` is the array its `map` walks (T19PrvMacro; hosted macros/methods.cr:1667-1670): pipeline_macro_range_to_a, the
+# loop of defs iyi-web's router writes per method and mask. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_range_to_a; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a range's to_a is the elements reversed" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    ArrayLiteral.new(found)' \
+    '    ArrayLiteral.new(found.reversed)' -- \
+    closure_run_mutation_check pipeline_macro_range_to_a || status=1
+else
+  host_limited "selfhost_pipeline: the range to_a run checks need a host that runs the programs they build"
+fi
+
+# `&`, `|` and `^` of two integer literals (T19Apps; hosted macros/methods.cr:773-778): iyi-web's router keeps a route's arguments by
+# a bit mask. The port refused each by name. A primitive's `instance_vars` is empty (pipeline_macro_primitive_ivars): the typed routes
+# of iyi-web (`path: Int32`) list it.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_int_bitops pipeline_macro_primitive_ivars; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an integer literal's & is its |" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+    '      wrap(left.bits & right.bits, kind)' \
+    '      wrap(left.bits | right.bits, kind)' -- \
+    closure_run_mutation_check pipeline_macro_int_bitops || status=1
+  prove_mutation "a primitive has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return true if type.is_a?(NonGenericClassType)' \
+    '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
+    closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
+  prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
+    '    elsif false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
+    closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
+else
+  host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
+fi
+
+# An array's and a tuple's `sort` orders the elements by hosted's interpret_compare (T19PrvMacro; macros/methods.cr:3610-3611), and a
+# negated number is its negation (NumberLiteral#-): pipeline_macro_array_sort. The port refused `sort` by name and read `-e` as `e`.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_array_sort; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a sort compares nothing" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    return order.as(Int32) unless order.nil?' \
+    '    return 0 unless order.nil?' -- \
+    closure_run_mutation_check pipeline_macro_array_sort || status=1
+  prove_mutation "a negated number keeps its sign" "$REPO/src/compiler/macros/numbers.iyi" \
+    '      return literal(MathInterpreter.classify(number.kind, MathInterpreter.negate(MathInterpreter.exact_of(value_of(number)))))' \
+    '      return literal(MathInterpreter.classify(number.kind, MathInterpreter.exact_of(value_of(number))))' -- \
+    closure_run_mutation_check pipeline_macro_array_sort || status=1
+else
+  host_limited "selfhost_pipeline: the array sort run checks need a host that runs the programs they build"
+fi
+
+# What a macro reads of an interpolation (T19PrvMacro; hosted macros/methods.cr): an annotation's argument, a variable's or an
+# argument's default value that holds one is printed as written, not folded (pipeline_macro_interp_ann, _interp_args,
+# _interp_default, _interp_arg). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_interp_ann pipeline_macro_interp_args pipeline_macro_interp_default pipeline_macro_interp_arg; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an annotation's argument is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    $'            item = written.args[written_index]\n            return item' \
+    $'            item = written.args[written_index]\n            return StringLiteral.new(node_stringify(item))' -- \
+    closure_run_mutation_check pipeline_macro_interp_ann || status=1
+  prove_mutation "an annotation's arguments are an array" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return TupleLiteral.new(positional)' '        return ArrayLiteral.new(positional)' -- \
+    closure_run_mutation_check pipeline_macro_interp_args || status=1
+  prove_mutation "a variable's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return initial.as(ASTNode) unless initial.nil?' \
+    '      return StringLiteral.new(node_stringify(initial.as(ASTNode))) unless initial.nil?' -- \
+    closure_run_mutation_check pipeline_macro_interp_default || status=1
+  prove_mutation "an argument's default value is read as its text" "$REPO/src/compiler/macros/methods.iyi" \
+    $'        if dv = arg_node.default_value\n          return dv' \
+    $'        if dv = arg_node.default_value\n          return StringLiteral.new(node_stringify(dv))' -- \
+    closure_run_mutation_check pipeline_macro_interp_arg || status=1
+else
+  host_limited "selfhost_pipeline: the interpolation run checks need a host that runs the programs they build"
+fi
+
+# What a macro's `<<` on an array a loop walks does (T19PrvMacro; hosted macros/interpreter.cr visit_macro_for_array_like, the
+# ArrayLiteral map): `for` visits what the body appends, a `map` walks the size the literal had when it began
+# (pipeline_macro_push_for, _push_map). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_push_for pipeline_macro_push_map; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a loop's walk reads the size it started with" "$REPO/src/compiler/macros/interpreter.iyi" \
+    $'      i = 0\n      while i < elems.size && !halted?\n        @vars[mf.vars[0].name] = elems[i]' \
+    $'      i = 0\n      stop = elems.size\n      while i < stop && !halted?\n        @vars[mf.vars[0].name] = elems[i]' -- \
+    closure_run_mutation_check pipeline_macro_push_for || status=1
+  prove_mutation "a map reads the array live" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    limit = method == "map" ? elements.size : -1' '    limit = -1' -- \
+    closure_run_mutation_check pipeline_macro_push_map || status=1
+else
+  host_limited "selfhost_pipeline: the push run checks need a host that runs the programs they build"
+fi
+
+# An annotation's index is a number cut to an Int32 (T19PrvMacro; hosted Annotation#[], methods.cr:3203-3205): a float is cut toward
+# zero, an index of more digits is hosted's overflow (pipeline_macro_annotation_index). The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_annotation_index; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a float index is rounded" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return found.to_i32' '      return (found + 0.5).to_i32' -- \
+    closure_run_mutation_check pipeline_macro_annotation_index || status=1
+else
+  host_limited "selfhost_pipeline: the annotation index run checks need a host that runs the programs they build"
+fi
+
+# What a top-level site reads of the declarations (T19PrvMacro; hosted semantic_visitor.cr visit(Require), visit(ImportDecl)): the
+# ones hosted has read where the site stands. A def or an annotation written after it in its file, or in a file a require or
+# import loads after it, is not there (pipeline_macro_methods_later, _ann_later, _cross_file, _std_later), and a def that
+# took the place of an earlier one is read as the earlier (_methods_replaced). The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_methods_later pipeline_macro_ann_later pipeline_macro_cross_file pipeline_macro_std_later pipeline_macro_methods_replaced; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  LATE_SITES=1
+  prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+    '          seen_methods = visible_defs(lookup.call(!@@site.nil?), "TypeNode#methods on #{tn.name}")' \
+    '          seen_methods = lookup.call(!@@site.nil?)' -- \
+    closure_run_mutation_check pipeline_macro_methods_later || status=1
+  prove_mutation "a def that took an earlier one's place is not read as the earlier" "$REPO/src/compiler/macros/methods.iyi" \
+    '        held = held.as(Def).previous' '        held = nil' -- \
+    closure_run_mutation_check pipeline_macro_methods_replaced || status=1
+  prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+    $'                when 0\n                  seen_annotation = written' \
+    $'                when 0, 1\n                  seen_annotation = written' -- \
+    closure_run_mutation_check pipeline_macro_ann_later || status=1
+  prove_mutation "a file loaded after the site is read before it" "$REPO/src/compiler/macros/type_facts.iyi" \
+    '      return 1 if a[i] > b[i]' '      return 0 if a[i] > b[i]' -- \
+    closure_run_mutation_check pipeline_macro_cross_file || status=1
+  prove_mutation "no file is placed by its require" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @program.load_order.loaded(file, here.as(String), at, nth)' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_std_later || status=1
+  LATE_SITES=0
+else
+  host_limited "selfhost_pipeline: the site order run checks need a host that runs the programs they build"
+fi
+
+# A generic module's includers are the types that include its instances, in the order written (T19PrvMacro; hosted
+# GenericModuleInstanceType#add_including_type): pipeline_macro_includers_generic, _includers_order. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_includers_generic pipeline_macro_includers_order; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a generic module's includes are not logged" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)\n      end\n    end\n    run_module_hooks(node.name, type, "included", node)' \
+    $'      end\n    end\n    run_module_hooks(node.name, type, "included", node)' -- \
+    closure_run_mutation_check pipeline_macro_includers_generic || status=1
+  LATE_SITES=1
+  prove_mutation "an include written after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        case MacroMethods.site_order(written.location)' '        case 0' -- \
+    closure_run_mutation_check pipeline_macro_includers_order || status=1
+  LATE_SITES=0
+else
+  host_limited "selfhost_pipeline: the generic includers run checks need a host that runs the programs they build"
+fi
+
+# A variable's annotations and default value are the ones hosted gives it (T19PrvMacro; hosted get_instance_var_initializer, the
+# first typed declaration's annotations): pipeline_macro_ivar_annotations, _default_first, _ivar_generic. The port refused each by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_macro_ivar_annotations pipeline_macro_default_first pipeline_macro_ivar_generic; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a variable's annotations are its first explicit declaration's" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @ivar_explicit[key] = annotations' '      @ivar_explicit[key] ||= annotations' -- \
+    closure_run_mutation_check pipeline_macro_ivar_annotations || status=1
+  prove_mutation "an assignment's annotations answer before an explicit declaration's" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @ivar_explicit[key]? || @ivar_guessed[key]?' '    @ivar_guessed[key]? || @ivar_explicit[key]?' -- \
+    closure_run_mutation_check pipeline_macro_default_first || status=1
+  prove_mutation "a variable written once in a generic is not certain" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return IvarInitial.new(written.empty? ? nil : written[0].value, true) if written.size <= 1' \
+    '    nil' -- \
+    closure_run_refusal_check pipeline_macro_ivar_generic || status=1
+else
+  host_limited "selfhost_pipeline: the variable annotation run checks need a host that runs the programs they build"
+fi
+
+# An annotation a macro writes as a call's argument makes the call a raise (T19PrvMacro; hosted cleanup_transformer.cr:711-720,
+# untyped_call_raise): pipeline_macro_ann_value builds and panics where the call is reached, as hosted's does. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_ann_value panic; then
+    echo "  pipeline_macro_ann_value panics as hosted's does: $(head -n 1 "$WORK/pipeline_macro_ann_value.runcheck.typed.err" | cut -c1-120)"
+  else
+    echo "  FAIL: pipeline_macro_ann_value does not panic as hosted's does"
+    status=1
+  fi
+  prove_mutation "an annotation written as a call's argument has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no type"' \
+    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no value"' -- \
+    closure_run_mutation_check pipeline_macro_ann_value panic || status=1
+else
+  host_limited "selfhost_pipeline: the annotation as an argument run checks need a host that runs the programs they build"
+fi
+
+# `offsetof(T, @x)` and `offsetof(Tuple, i)` are an Int32 of the layout (T19PrvMacro; hosted main_visitor.cr:3316-3365):
+# pipeline_offsetof. The port refused it by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reads_fixture in pipeline_offsetof; do
+    if closure_run_check "$WORK/tool$EXE" "$reads_fixture"; then
+      echo "  $reads_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reads_fixture.runcheck.typed.out" | cut -c1-160)"
+    else
+      echo "  FAIL: $reads_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a class's offsets start after a type id" "$REPO/src/compiler/lower/lower.iyi" \
+    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))' \
+    '      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + 1)' -- \
+    closure_run_refusal_check pipeline_offsetof || status=1
+else
+  host_limited "selfhost_pipeline: the offsetof run checks need a host that runs the programs they build"
 fi
 
 # An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).
@@ -2479,7 +3035,7 @@ fi
 # after the program's own code. The port refused each by name, or never ran it. The program prints as hosted's build does.
 # A hook macro with another parameter count, an annotation before an instance variable that names no type, a second
 # argument to `env` are refused by both (UNUSED_CHECKS above); an annotation a macro writes where a value is read
-# (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the port refuses by name.
+# (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the reads section above compares.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for hook_fixture in pipeline_hook_inherited pipeline_hook_module pipeline_hook_method_added pipeline_hook_finished pipeline_hook_finished_nested pipeline_hook_finished_import; do
     if closure_run_check "$WORK/tool$EXE" "$hook_fixture"; then
@@ -2528,18 +3084,175 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      accept_type_body(node.body)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' \
     $'      node.body.accept(self)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' -- \
     closure_run_refusal_check pipeline_hook_finished_import || status=1
-  if refused_with "$WORK/tool$EXE" pipeline_macro_ann_value "written where a value is read"; then
-    echo "  pipeline_macro_ann_value is refused by name"
-  else
-    echo "  FAIL: pipeline_macro_ann_value is not refused by name"
-    status=1
-  fi
-  prove_mutation "an annotation read as a value is typed no value" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    refuse(node, "not ported: the annotation #{node} written where a value is read' \
-    '    false && refuse(node, "not ported: the annotation #{node} written where a value is read' -- \
-    refused_mutation pipeline_macro_ann_value "written where a value is read" || status=1
 else
   host_limited "selfhost_pipeline: the macro hooks' run checks need a host that runs the programs they build"
+fi
+# What a macro reads of a type besides its name (pipeline_macro_links; hosted macros/methods.cr TypeNode#superclass,
+# #abstract?, #subclasses, #all_subclasses, #includers, #constants, #constant, #has_constant?, #has_method?,
+# #all_methods, #class, #instance and Def#visibility): at a top-level site, in a type body (where a class whose body holds
+# the site is not yet its superclass's subclass) and in a def. The port refused each by name. A site that would read a
+# type, constant or def declared after it is refused by name, as methods already was.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for links_fixture in pipeline_macro_links pipeline_macro_links2 pipeline_macro_text pipeline_cvar_subclass_flow; do
+    if closure_run_check "$WORK/tool$EXE" "$links_fixture"; then
+      echo "  $links_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$links_fixture.runcheck.typed.out" | cut -c1-240)"
+    else
+      echo "  FAIL: $links_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  LATE_SITES=1
+  prove_mutation "TypeNode#abstract? answers false" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    facts.abstract = type.abstract?' \
+    '    facts.abstract = false' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a superclass is no superclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      return node(sc, scope)\n' \
+    $'      return NilLiteral.new\n' -- \
+    closure_run_refusal_check pipeline_macro_links || status=1
+  prove_mutation "a subclass whose body holds the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      next if open.any? { |held| held.object_id == sub.object_id }' \
+    '      nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "all_subclasses stops at the direct ones" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      collect_subclasses(sub, all, found, open) if all' \
+    '      collect_subclasses(sub, false, found, open) if all' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a module has no includers" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    return [] of Type if self.is_a?(ClassType) || self.is_a?(EnumType)\n    @including_types' \
+    '    [] of Type' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "constants lists none of the table" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      when 0\n        names << name\n' \
+    $'      when 0\n        nil\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a constant reads as nil" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return entry.as(Const).value if entry.is_a?(Const)' \
+    '    return NilLiteral.new if entry.is_a?(Const)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "has_constant? answers false" "$REPO/src/compiler/macros/methods.iyi" \
+    '          return BoolLiteral.new(names_has_constant.includes?(to_macro_id(args[0])))' \
+    '          return BoolLiteral.new(false)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "has_method? answers the opposite" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return BoolLiteral.new(!seen_has_method.empty?)' \
+    '        return BoolLiteral.new(seen_has_method.empty?)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \
+    '      nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a type's class is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    node(type.as(ModuleType).metaclass, scope)' \
+    '    node(type, scope)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "the defs typing adds are listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' \
+    '        nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "has_method? finds the defs typing adds at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.typing_new?(held)) }' \
+    '      found' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a primitive's metaclass has an allocate" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        next if method.name == "allocate" && method.body.is_a?(Primitive) && macro_primitive_metaclass?' \
+    '        nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "Def#visibility is always public" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return SymbolLiteral.new("private") if shown == Visibility::Private' \
+    '        nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a metaclass's instance is the metaclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return node(type.as(MetaclassType).instance_type, scope) if type.is_a?(MetaclassType)' \
+    '    return node(type, scope) if type.is_a?(MetaclassType)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a subclass declared after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      when 0\n        seen << member\n' \
+    $'      else\n        seen << member\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a constant declared after the site is read" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    when 1\n      return NilLiteral.new\n' \
+    $'    when 1\n      nil\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a constant declared after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      when 0\n        names << name\n' \
+    $'      else\n        names << name\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a hook's site is the macro's own place" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)' \
+    '  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, nil, finished)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a symbol that is not a plain name is written bare" "$REPO/src/compiler/syntax/ast.iyi" \
+    $'    return true if value.bytesize == 0\n' \
+    $'    return false if value.bytesize == 0\n' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "an operator symbol is quoted" "$REPO/src/compiler/syntax/ast.iyi" \
+    '    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "[]", "<=>", "===", "[]?", "[]=", "_"' \
+    '    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "<=>", "===", "[]?", "[]=", "_"' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "a string value is interpolated unquoted" "$REPO/src/compiler/macros/interpreter.iyi" \
+    $'          if ev.is_a?(MacroId)\n            interp_sb << ev.as(MacroId).value\n' \
+    $'          if ev.is_a?(StringLiteral)\n            interp_sb << ev.as(StringLiteral).value\n          elsif ev.is_a?(MacroId)\n            interp_sb << ev.as(MacroId).value\n' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "a tuple whose first element is written with braces has no space inside its own" "$REPO/src/compiler/syntax/ast.iyi" \
+    '    space = first.is_a?(TupleLiteral) || first.is_a?(NamedTupleLiteral) || first.is_a?(HashLiteral)' \
+    '    space = false' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "a finished hook leaves out the type whose body holds it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return [] of Type if scope.nil? || !MacroMethods.top_site? || MacroMethods.all_declared?' \
+    '    return [] of Type if scope.nil? || !MacroMethods.top_site?' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "a subclass written under a generic is left out of its own body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      next unless written_generic?(held)\n' \
+    $'      next if true\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "the new a written initialize makes is not listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))' \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.generated_new?(method))' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "the new a subclass of a generic instance inherits is listed at a top-level site" "$REPO/src/compiler/semantic/new.iyi" \
+    $'    program.record_generated_new(made)\n    program.record_typing_new(made)\n' \
+    $'    program.record_generated_new(made)\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "has_method? misses the new a written initialize makes" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '(type.program.generated_initialize?(held) || type.program.typing_new?(held))' \
+    '(type.program.generated_initialize?(held) || type.program.generated_new?(held))' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "initialize reads protected at a top-level site" "$REPO/src/compiler/macros/methods.iyi" \
+    '        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
+    '        shown = Visibility::Public if false' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "initialize reads public in a def" "$REPO/src/compiler/macros/methods.iyi" \
+    '        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)' \
+    '        shown = Visibility::Public if @@defaulted_public.includes?(def_node.node_id)' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "an enum's predicates are listed before its defs" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        if place = @predicate_name_places[held.name]\n' \
+    $'        if false && (place = @predicate_name_places[held.name])\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "none? of a flags enum is listed with the members" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        else\n          group = 3\n' \
+    $'        else\n          group = 1\n' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  prove_mutation "an enum's methods at a def's site are listed unsorted" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    owner.macro_methods(false).each { |method| methods << method }' \
+    '    owner.defs.each_value { |overloads| overloads.each { |method| methods << method } }' -- \
+    closure_run_mutation_check pipeline_macro_links2 || status=1
+  LATE_SITES=0
+  prove_mutation "a class variable assignment in an if is read as the body's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)' \
+    '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier) || node.is_a?(If)' -- \
+    closure_run_refusal_check pipeline_cvar_subclass_flow || status=1
+  prove_mutation "a symbol operator &- is lexed as &--" "$REPO/src/compiler/syntax/lexer.iyi" \
+    '      when '\''-'\'' then next_char_and_symbol("&-")' \
+    '      when '\''-'\'' then next_char_and_symbol("&--")' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "an enum's predicate is declared to return a relative Bool" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))' \
+    '        predicate = Def.new(pname, body: body, return_type: Path.new("Bool"))' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+else
+  host_limited "selfhost_pipeline: the macro type relatives' run checks need a host that runs the programs they build"
 fi
 prove_mutation "a hook macro takes any parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if given != expected' '    if false' -- \
@@ -2548,17 +3261,49 @@ prove_mutation "a method_added hook takes any parameters" "$REPO/src/compiler/se
   '    if given != expected' '    if false' -- \
   after_typing_mutation_check pipeline_hook_method_added_arity_broken "wrong number of parameters for macro 'method_added' (given 0, expected 1)" || status=1
 prove_mutation "@[Effect] is read on a class" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      refuse_effect_annotation if annotation_type.object_id == @program.types["Effect"].object_id' '      nil' -- \
+  '      refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id' '      nil' -- \
   after_typing_mutation_check pipeline_hook_effect_class_broken "@[Effect] is only permitted on defs in runtime library files" || status=1
 prove_mutation "@[Effect] is read on an enum" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      refuse_effect_annotation if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' '      nil' -- \
+  '      refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' '      nil' -- \
   after_typing_mutation_check pipeline_hook_effect_enum_broken "@[Effect] is only permitted on defs in runtime library files" || status=1
+prove_mutation "@[Effect] on a class is refused before its arguments are validated" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id' \
+  '      raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)") if annotation_type.object_id == @program.types["Effect"].object_id' -- \
+  refuses_with_mutation_check pipeline_effect_class_noargs_refused "@[Effect] requires at least one argument specifying the effect kind" || status=1
+prove_mutation "@[Effect] on an enum is refused before its arguments are validated" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' \
+  '      raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)") if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' -- \
+  refuses_with_mutation_check pipeline_effect_enum_kind_refused "unknown or disallowed effect kind :nope" || status=1
 prove_mutation "an annotation before an instance variable names any type" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    check_pending_annotations(!node.target.is_a?(Path)) if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)' '    nil' -- \
   after_typing_mutation_check pipeline_macro_ann_unknown_broken "undefined constant Nope" || status=1
 prove_mutation "env takes any number of arguments" "$REPO/src/compiler/macros/interpreter.iyi" \
   '    if node.args.size != count' '    if false' -- \
   after_typing_mutation_check pipeline_macro_env_arity_broken "wrong number of arguments for macro '::env' (given 2, expected 1)" || status=1
+prove_mutation "an array's first takes a count" "$REPO/src/compiler/macros/methods.iyi" \
+  $'      when "first"\n        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 0, 0)' \
+  '      when "first"' -- \
+  after_typing_mutation_check pipeline_macro_first_arity_broken "wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)" || status=1
+prove_mutation "a class body's value no guess reads is assigned to a class variable only the superclass declares" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")' \
+  '          if false' -- \
+  after_typing_mutation_check pipeline_cvar_subclass_broken "can't infer the type of class variable '@@n' of B" || status=1
+prove_mutation "a flags enum may write All" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          elsif mname == "All"' \
+  '          elsif false' -- \
+  after_typing_mutation_check pipeline_enum_flags_all_broken "flags enum can't redefine All member. None and All are autogenerated" || status=1
+prove_mutation "a flags enum may write None as a non-zero member" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          if mname == "None" && value.decimal != "0"' \
+  '          if false' -- \
+  after_typing_mutation_check pipeline_enum_flags_none_broken "flags enum can't redefine None member to non-0" || status=1
+prove_mutation "a macro site's expansion is not read as the body's own" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil unless @body_cvar_sites.includes?(node.object_id)' \
+  '    return nil' -- \
+  after_typing_mutation_check pipeline_cvar_subclass_macro_broken "can't infer the type of class variable '@@n' of Q" || status=1
+prove_mutation "a class body of several statements, a begin among them, is not read" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    node.is_a?(Expressions) || node.is_a?(Call) || node.is_a?(VisibilityModifier)' \
+  '    node.is_a?(Call) || node.is_a?(VisibilityModifier)' -- \
+  after_typing_mutation_check pipeline_cvar_subclass_begin_broken "can't infer the type of class variable '@@n' of Q" || status=1
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
 # variable only cleanups close over keeps the scope's narrowing, since a cleanup runs as the scope is left, and a
@@ -2573,7 +3318,7 @@ for pair in "closure_defer:undefined method 'size' for Int32 (compile-time type 
             "proc_redeclare:variable 'x' already declared"; do
   bad="pipeline_${pair%%:*}_broken"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     status=1
@@ -2590,16 +3335,11 @@ else
   echo "  FAIL: the port did not build pipeline_closure_defer"
   status=1
 fi
-CLOSURE_DEFER_REFUSED="not ported: variable 'd' is captured"
-prove_mutation "a variable only defer cleanups close over loses the scope's narrowing" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if odd.nil? && binding.ordinary' '          if odd.nil?' -- \
-  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
 prove_mutation "a defer cleanup closes over a variable as an ordinary proc does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   'binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)' \
   'binding.ordinary = true if part.kind == FrameKind::Proc' -- \
-  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
+  builds_mutation_check pipeline_closure_defer "is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var" || status=1
 # A declared local a proc writes, narrowed in one cleanup and read in another: hosted builds it, and so does the port (a
 # cleanup's reads of a declared local are the meta var's, bound_cleanup_read?); a mutant that types them from the flow
 # refuses it as an undeclared narrowed local.
@@ -2665,15 +3405,11 @@ prove_mutation "a read in a defer cleanup's proc is typed with the key of the sc
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if (literal = @literal_def) && literal.iyi_defer?' '      if (literal = @literal_def) && false' -- \
   builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
-prove_mutation "a cleanup's narrowed read is taken for one of the proc's reads that must have the union" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '        next if first.full_name == whole && (frame.narrowed.includes?(name) || frame.cleanup_written.includes?(name))' '        next if false' -- \
-  builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
 prove_mutation "a cleanup's reads of a variable it narrows are all bound to the union" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
   '      binding.first_cleanup_read?(reader) if false' -- \
-  builds_mutation_check pipeline_closure_defer_union "expected argument #1 to 'String#+' to be String, not Int32" || status=1
+  builds_mutation_check pipeline_closure_defer_union "undefined method 'size' for Int32 (compile-time type is (Int32 | String))" || status=1
 # The proof runs the executable the mutant's pipeline builds, so it needs a host that runs what the tool builds without
 # a target (a Windows host builds an ELF there).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -2733,15 +3469,21 @@ prove_mutation "a block's write the flow after the call already holds is the han
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return if held_now && @program.type_merge(held_now, type) == held_now' '      return' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
-prove_mutation "a block a cleanup runs writes the variable of the flow after the handler" \
+# A block a cleanup runs writes a variable of the scope after the `defer` (block_in_cleanup): the flow there holds the type it
+# has, so nothing is left out of it and a read of the value is hosted's. Marked as a write the flow lacks, it would refuse
+# pipeline_closure_defer_later_write's reads.
+prove_mutation "a block a cleanup runs writes a type the flow after the handler already holds without a mark" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }' '    writes.each { |written| written.add(name) }' -- \
-  builds_mutation_check pipeline_closure_defer_later_write 'is written in a defer cleanup after an `if`, `while`, `typeof`' || status=1
+  '      next if flow.nil? || @program.type_merge(flow, type) == flow
+      @misread_vars[name] = "variable '"'"'#{name}'"'"' is read after a `defer` whose cleanup runs a block' \
+  '      next if flow.nil?
+      @misread_vars[name] = "variable '"'"'#{name}'"'"' is read after a `defer` whose cleanup runs a block' -- \
+  builds_mutation_check pipeline_closure_defer_later_write 'is read after a `defer` whose cleanup runs a block that wrote it as' || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at
 # the `defer`, so it refuses by name.
 CLOSURE_NARROW="is narrowed in a defer cleanup, which hosted narrows from every type assigned to it"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_refused.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_refused.iyi" > "$WORK/closure_defer_narrow.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_defer_narrow_refused"
   cat "$WORK/closure_defer_narrow.hosted"
@@ -2761,7 +3503,7 @@ prove_mutation "a defer cleanup's narrowing of a variable is typed from the flow
 # for Float64, from the type of every value assigned), the port narrowed its flow's type to nothing and built it, so it
 # refuses by name.
 CLOSURE_NARROW_PROC="is narrowed in a defer cleanup and captured by a proc literal"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_proc_refused.iyi" > "$WORK/closure_defer_narrow_proc.hosted" 2>&1 ||
    ! grep -Fq -- "undefined method 'size' for Float64" "$WORK/closure_defer_narrow_proc.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_closure_defer_narrow_proc_refused with undefined method 'size'"
@@ -2781,7 +3523,7 @@ prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is t
 # hinted variable of such a def is refused by name (pipeline_closure_defer_shared_refused printed the first instance's Nil
 # in the second).
 CLOSURE_SHARED="in a def typed for more than one argument list"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_shared_refused.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_shared_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_shared_refused.iyi" > "$WORK/closure_defer_shared.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_defer_shared_refused"
   cat "$WORK/closure_defer_shared.hosted"
@@ -2815,18 +3557,24 @@ prove_mutation "instances that assign a hinted variable the same types are refus
 
 # A `defer` cleanup writes a variable of the scope after an `if`, a `while` or a `typeof` (the expansion of an array or hash
 # literal with elements and no `of`) of the same cleanup: hosted carries the cleanup's writes into the flow after the `defer`
-# from the variables hash it began typing the cleanup with, which those constructs replace, so the write is lost there
-# (pipeline_closure_defer_swap_refused prints `false` for the Array it holds). The port refuses it by name, unless the
-# `defer` is one nothing follows in its def (pipeline_closure_defer_swap builds and runs as hosted's).
-CLOSURE_SWAP='is written in a defer cleanup after an `if`, `while`, `typeof`'
-for swap_fixture in pipeline_closure_defer_swap_refused pipeline_closure_defer_swap_if_refused; do
-  if ! "$IYI" build -o "$WORK_NATIVE/$swap_fixture.hosted$EXE" \
+# from the variables hash it began typing the cleanup with, which those constructs replace, so the write is lost there. The
+# flow after the `defer` is typed as hosted types it (pipeline_closure_defer_swap_if prints `Bool` for a variable the cleanup
+# wrote an Int32), and a read of the value there reads the slot as that type, as hosted does: pipeline_closure_defer_swap_refused
+# prints `false` for the Array it holds, and as an Int32 it would print the pointer's low bits. The port refuses that read by
+# name, unless the `defer` is one nothing follows in its def (pipeline_closure_defer_swap builds and runs as hosted's). A
+# write before and after such a construct in one cleanup stores into a slot of the wrong type (pipeline_closure_defer_swap_twice_refused).
+CLOSURE_SWAP='is read after a `defer` whose cleanup wrote it as'
+CLOSURE_SWAP_TWICE='is written in a defer cleanup before and after an `if`, `while`, `typeof`'
+for pair in "pipeline_closure_defer_swap_refused:$CLOSURE_SWAP" "pipeline_closure_defer_swap_twice_refused:$CLOSURE_SWAP_TWICE"; do
+  swap_fixture="${pair%%:*}"
+  swap_words="${pair#*:}"
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$swap_fixture.hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/$swap_fixture.iyi" > "$WORK/$swap_fixture.hosted" 2>&1; then
     echo "  FAIL: hosted did not build $swap_fixture"
     cat "$WORK/$swap_fixture.hosted"
     status=1
-  elif port_refuses_with "$WORK/tool$EXE" "$swap_fixture" "$CLOSURE_SWAP"; then
-    echo "  $swap_fixture built by hosted, refused by native: $CLOSURE_SWAP"
+  elif port_refuses_with "$WORK/tool$EXE" "$swap_fixture" "$swap_words"; then
+    echo "  $swap_fixture built by hosted, refused by native: $swap_words"
   else
     echo "  FAIL: the port did not refuse $swap_fixture"
     status=1
@@ -2842,39 +3590,60 @@ prove_mutation "a cleanup's write after the swap is typed as the port's flow has
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      next if actual.nil? || expected.nil? || expected == actual' '      next' -- \
   refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
-prove_mutation "a typeof does not put another flow in place of the cleanup's" \
+prove_mutation "a write before and after a swap in one cleanup is typed as the port's flow has it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    note_cleanup_swap\n    visit_type_of(self, node)' '    visit_type_of(self, node)' -- \
-  refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
-prove_mutation "an if does not put another flow in place of the cleanup's" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    note_cleanup_swap\n    @vars = cond_vars.dup\n    @untyped_locals = cond_untyped.dup\n    @type_filters = nil\n    @unreachable = false\n    @narrowed_out = false\n    filter_vars(cond_type_filters)' \
-  $'    @vars = cond_vars.dup\n    @untyped_locals = cond_untyped.dup\n    @type_filters = nil\n    @unreachable = false\n    @narrowed_out = false\n    filter_vars(cond_type_filters)' -- \
-  refuses_with_mutation_check pipeline_closure_defer_swap_if_refused "$CLOSURE_SWAP" || status=1
+  '      if swapped.includes?(name)
+        # Hosted stores' '      if false && swapped.includes?(name)
+        # Hosted stores' -- \
+  refuses_with_mutation_check pipeline_closure_defer_swap_twice_refused "$CLOSURE_SWAP_TWICE" || status=1
 prove_mutation "a cleanup nothing follows in its def is refused too" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      unless tail_handler?(node)' '      if true' -- \
-  builds_mutation_check pipeline_closure_defer_swap "$CLOSURE_SWAP" || status=1
+  builds_mutation_check pipeline_closure_defer_swap 'is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal' || status=1
 
 # A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: hosted
-# keeps the body's variable there (pipeline_closure_defer_block_write_refused prints Float64 for a Nil), the port refuses it
-# by name; pipeline_closure_defer_later_write's block_in_cleanup, whose write the flow holds, is built.
-CLOSURE_CLEANUP_BLOCK='is written by a block a defer cleanup runs'
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_block_write_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_block_write_refused.iyi" > "$WORK/closure_defer_block_write.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_defer_block_write_refused"
-  cat "$WORK/closure_defer_block_write.hosted"
+# keeps the body's variable there (pipeline_closure_defer_block_write prints Float64 for a Nil), and the port types the flow
+# as hosted does. A read of the value there reads the slot as the flow's type (pipeline_closure_defer_block_misread_refused),
+# which the port refuses by name; pipeline_closure_defer_later_write's block_in_cleanup, whose write the flow holds, is built.
+CLOSURE_CLEANUP_BLOCK='is read after a `defer` whose cleanup runs a block that wrote it as'
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_block_misread_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_block_misread_refused.iyi" > "$WORK/closure_defer_block_misread.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_defer_block_misread_refused"
+  cat "$WORK/closure_defer_block_misread.hosted"
   status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_block_write_refused "$CLOSURE_CLEANUP_BLOCK"; then
-  echo "  pipeline_closure_defer_block_write_refused built by hosted, refused by native: $CLOSURE_CLEANUP_BLOCK"
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_block_misread_refused "$CLOSURE_CLEANUP_BLOCK"; then
+  echo "  pipeline_closure_defer_block_misread_refused built by hosted, refused by native: $CLOSURE_CLEANUP_BLOCK"
 else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_block_write_refused"
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_block_misread_refused"
   status=1
 fi
-prove_mutation "a block a cleanup runs writes a type the flow after the defer lacks, unrefused" \
+prove_mutation "a block a cleanup runs writes a type the flow after the defer lacks, unmarked" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      next if flow.nil? || @program.type_merge(flow, type) == flow' '      next' -- \
-  refuses_with_mutation_check pipeline_closure_defer_block_write_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
+  refuses_with_mutation_check pipeline_closure_defer_block_misread_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
+
+# The flow after a `defer` is hosted's, which keeps the body's variable where the cleanup's write follows an `if` (swap_if) or
+# comes from a block the cleanup runs (block_write): `typeof` of the variable is typed and run as hosted's.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for fixture in pipeline_closure_defer_swap_if pipeline_closure_defer_block_write; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a cleanup's write after an if is the flow after the defer" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?' '        if type = after_cleanup[name]?' -- \
+    closure_run_mutation_check pipeline_closure_defer_swap_if || status=1
+  prove_mutation "the flow after a defer is the cleanup's, not the body's" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'      @vars = after_body\n      unless tail_handler?(node)' $'      @vars = after_cleanup\n      unless tail_handler?(node)' -- \
+    closure_run_mutation_check pipeline_closure_defer_block_write || status=1
+else
+  host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_swap_if and pipeline_closure_defer_block_write need a host that runs the programs they build"
+fi
 
 # A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing
 # driver, which types once): hosted types the reads the declaration reaches with every value written to the local, the
@@ -2914,7 +3683,7 @@ fi
 # pipeline_yield_cond runs as hosted's; its broken copy is refused by both; the mutation keeps the filter.
 YIELD_COND_SIZE="undefined method 'size' for Nil"
 YIELD_COND_FILTER=$'Var left behind must not reach an enclosing if/unless/while).\n    @type_filters = nil'
-if "$IYI" build -o "$WORK_NATIVE/pipeline_yield_cond_broken.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_yield_cond_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_yield_cond_broken.iyi" > "$WORK/pipeline_yield_cond_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$YIELD_COND_SIZE" "$WORK/pipeline_yield_cond_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_yield_cond_broken with '$YIELD_COND_SIZE'"
@@ -3001,7 +3770,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     metaclass_arm_run "$WORK/metaclass_arm_tool$EXE"
   }
   mkdir -p "$WORK/metaclass_arm_h"
-  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/metaclass_arm_h/hosted$EXE" \
+  if gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/metaclass_arm_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/pipeline_metaclass_proc_union.iyi" > "$WORK/metaclass_arm.hosted.log" 2>&1 &&
      metaclass_arm_defs "$WORK/metaclass_arm_h/hosted.ll" > "$WORK/metaclass_arm.hosted.defs" &&
      [ "$(wc -l < "$WORK/metaclass_arm.hosted.defs")" -eq 2 ]; then
@@ -3066,7 +3835,7 @@ PY
     type_names_ir_run "$WORK/type_names_tool$EXE"
   }
   mkdir -p "$WORK/type_names_h"
-  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/type_names_h/hosted$EXE" \
+  if gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/type_names_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/pipeline_type_names.iyi" > "$WORK/type_names.hosted.log" 2>&1 &&
      type_names_symbols "$WORK/type_names_h/hosted.ll" > "$WORK/type_names.hosted.names" &&
      grep -Fq 'TnA+^Object::==' "$WORK/type_names.hosted.names" && grep -Fq 'TnMod:Module' "$WORK/type_names.hosted.names"; then
@@ -3130,11 +3899,15 @@ prove_mutation "a narrowed-out lib call whose argument has no type is refused" \
   "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
   "      return refuse(node, \"can't deduce argument type\")" -- \
   builds_mutation_check pipeline_dead_lib_call "$DEAD_LIB_REFUSED" || status=1
-prove_mutation "a narrowed-out lib call whose argument has no type has no type either" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
-  "      return untyped(node, \"can't deduce argument type\")" -- \
-  builds_mutation_check pipeline_dead_lib_call "read before assignment to local variable 'length'" || status=1
+# The call has no type either: the mutant types it as the live call is, and the local it assigns is Nil where hosted's
+# is UInt64 (`Array(Nil)` for `Array(UInt64 | Nil)`); only a host that runs the program sees the difference.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prove_mutation "a narrowed-out lib call whose argument has no type has no type either" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
+    "      return untyped(node, \"can't deduce argument type\")" -- \
+    closure_run_mutation_check pipeline_dead_lib_call || status=1
+fi
 prove_mutation "a narrowed-out lib call whose argument has no type uses its lib" \
   "$REPO/src/compiler/semantic/lib_call.iyi" \
   '    if target.error.nil? && !target.untyped_args' '    if target.error.nil?' -- \
@@ -3233,11 +4006,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_with_yield_scopes "undefined method 'h'" || status=1
   prove_mutation "a partial match in the scope does not answer" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    return true if found.cover_all?' '    return true unless found.matches.empty?' -- \
+    $'    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)\n    return true if found.cover_all?' \
+    $'    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)\n    return true unless found.matches.empty?' -- \
     builds_mutation_check pipeline_with_yield_scopes "expected argument #1 to" || status=1
   prove_mutation "a captured block in a with block has no scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'                @with_scope = nil\n                blk.body.accept(self)' '                blk.body.accept(self)' -- \
+    $'                @with_scope = nil\n                saved_init_found_self = @init_found_self' '                saved_init_found_self = @init_found_self' -- \
     builds_mutation_check pipeline_with_yield_scopes "variable %scope is read before it is assigned" || status=1
   prove_mutation "a def's body starts with no with scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -3328,7 +4102,6 @@ prove_mutation "an alias of a virtual type names its base's metaclass in an expr
 for refused in "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
-               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported" \
                "pipeline_bare_class_method_self_refused:whose return type names self" \
                "pipeline_bare_class_method_self_class_refused:whose return type names self" \
                "pipeline_bare_class_method_allocate_refused:can't create instance of generic class Box(T) without specifying its type vars" \
@@ -3350,7 +4123,7 @@ done
 for broken in pipeline_typeof_union_new_broken:"can't create instance of a union type" \
               pipeline_nil_new_broken:"undefined method 'new' for Nil.class"; do
   stem=${broken%%:*} text=${broken#*:}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
      ! grep -Fq -- "$text" "$WORK/$stem.hosted"; then
     echo "  FAIL: hosted did not refuse $stem with '$text'"
     status=1
@@ -3364,7 +4137,7 @@ done
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for fixture in pipeline_union_metaclass_value pipeline_module_metaclass pipeline_metaclass_downcast \
                  pipeline_union_type_var pipeline_union_metaclass_restrict pipeline_union_metaclass_holder \
-                 pipeline_typeof_union_isa pipeline_typeof_union_restriction; do
+                 pipeline_typeof_union_isa pipeline_typeof_union_restriction pipeline_union_metaclass_leaf_store; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-90)"
     else
@@ -3442,39 +4215,82 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/type_nodes.iyi" \
     '    return type.as(UnionType).metaclass' '    return nil' -- \
     builds_mutation_check pipeline_union_type_var "(Int32 | String) doesn't have a metaclass" || status=1
+  prove_mutation "a union's metaclass over a class with no subclass is held as virtual" \
+    "$REPO/src/compiler/types/types.iyi" \
+    '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }' \
+    '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| true }' -- \
+    closure_run_refusal_check pipeline_union_metaclass_leaf_store || status=1
+  prove_mutation "a generic class's instance metaclass is held as a virtual one though it has no subclass" \
+    "$REPO/src/compiler/types/types.iyi" \
+    '      return virtual_type(instance).object_id != instance.object_id' '      return true' -- \
+    closure_run_refusal_check pipeline_union_metaclass_leaf_store || status=1
 else
   host_limited "selfhost_pipeline: the union metaclass run checks need a host that runs the program it builds"
 fi
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_typeof_union_named_restriction.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_typeof_union_named_restriction.iyi" > "$WORK/pipeline_typeof_union_named_restriction.hosted" 2>&1; then
-  echo "  FAIL: hosted does not build pipeline_typeof_union_named_restriction"
-  status=1
-elif port_refuses_fixture "$WORK/tool$EXE" pipeline_typeof_union_named_restriction "against the restriction Object.class is not ported"; then
-  echo "  pipeline_typeof_union_named_restriction refused by name, where hosted builds it"
+# A metaclass whose instance has a virtual type of its own (a class with subclasses, a generic class that has any) is held by
+# hosted as the virtual metaclass, so a type variable naming it, `Array(T)`'s and `Hash`'s and `Pointer(T)`'s, restricts
+# nothing to it: `[t, 1, t]` for a union's metaclass `t` over such a class is "expected (Foo | Nil).class, not
+# (Foo | Nil).class", and `[GB(Int32)]` for a generic with a subclass is the same. The port refused neither and built
+# a program hosted refuses. The leaf shapes hosted takes are the run check pipeline_union_metaclass_leaf_store above.
+for pair in "union_metaclass_virtual_store:expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]=' to be ((Foo | Nil).class | Int32), not (Foo | Nil).class" \
+            "union_metaclass_virtual_union:expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]=' to be ((Foo | Nil).class | Int32), not ((Foo | Nil).class | Int32)" \
+            "generic_metaclass_virtual_store:expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]=' to be (GB(Int32).class | Int32), not GB(Int32).class" \
+            "generic_metaclass_virtual_single:expected argument #2 to 'Pointer(GB(Int32).class)#[]=' to be GB(Int32).class, not GB(Int32).class"; do
+  bad="pipeline_${pair%%:*}_broken"
+  expected="${pair#*:}"
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+prove_mutation "a union's metaclass held by a type variable is taken though hosted holds it virtual" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      if TypeQueries.virtualizing_metaclass?(arg_type) && TypeRestrictions.names_metaclass?(arg_type, allowed.as(Type))' \
+  '      if false' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a union holding a union's metaclass takes it member by member" \
+  "$REPO/src/compiler/types/restrictions.iyi" \
+  '    return nil if TypeQueries.virtualizing_metaclass?(type) && names_metaclass?(type, restriction) && !restriction.is_a?(UnionType)' '    nil' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a generic instance's metaclass is restricted to itself though hosted holds it virtual" \
+  "$REPO/src/compiler/types/restrictions.iyi" \
+  '    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(type)' '    if false' -- \
+  refuses_with_mutation_check pipeline_generic_metaclass_virtual_store_broken "expected argument #2 to 'Pointer(GB(Int32).class | Int32)#[]='" || status=1
+prove_mutation "a virtual metaclass is taken for the metaclass of the generic instance it stands for" \
+  "$REPO/src/compiler/types/restrictions.iyi" \
+  '    if restriction.is_a?(VirtualMetaclassType) && type.is_a?(GenericClassInstanceMetaclassType)' '    if false' -- \
+  refuses_with_mutation_check pipeline_generic_metaclass_virtual_single_broken "expected argument #2 to 'Pointer(GB(Int32).class)#[]='" || status=1
+prove_mutation "a store of such a metaclass is refused as no overload taking the argument" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)' '          virtual_gap = false' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a union metaclass over a class that has a subclass is held as a plain one" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return type.as(UnionMetaclassType).instance_type.as(UnionType).union_types.any? { |member| virtual_type(member).object_id != member.object_id }' \
+  '      return false' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+# A union's metaclass passed as a named argument to a parameter written as a metaclass is restricted by the written metaclass's own
+# rule, as a positional argument is (method_lookup.cr:372): `Object.class` takes it, and the fallback overload is never reached.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_typeof_union_named_restriction; then
+    echo "  pipeline_typeof_union_named_restriction runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_typeof_union_named_restriction.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_typeof_union_named_restriction does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '        if union_written && named_arg.type.is_a?(UnionMetaclassType)' '        if false && union_written && named_arg.type.is_a?(UnionMetaclassType)' -- \
+    closure_run_refusal_check pipeline_typeof_union_named_restriction || status=1
 else
-  echo "  FAIL: the port did not refuse pipeline_typeof_union_named_restriction by name"
-  status=1
+  host_limited "selfhost_pipeline: the run check of pipeline_typeof_union_named_restriction needs a host that runs the programs it builds"
 fi
-# Without the refusal the named argument is restricted as a plain metaclass and no overload takes it (hosted's takes it).
-named_restriction_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/named_restriction_tool" || return 2
-  local rc=0
-  port_refuses_fixture "$WORK/named_restriction_tool$EXE" pipeline_typeof_union_named_restriction \
-    "against the restriction Object.class is not ported" > /dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] && return 0
-  [ "$rc" -eq 1 ] && return 1
-  grep -Fq "no overload matches 'f'" "$WORK/pipeline_typeof_union_named_restriction.refused.log" && return 1
-  return 2
-}
-prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    return nil unless holds && writes_metaclass?(written)' '    return nil' -- \
-  named_restriction_mutation_check || status=1
-prove_mutation "a union metaclass refused in a named argument only fails the def, so the fallback overload answers" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.refused(refusal)' \
-  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.failed(refusal)' -- \
-  named_restriction_mutation_check || status=1
 prove_mutation "a union's metaclass stored in a slot of another type is refused" \
   "$REPO/src/compiler/lower/cast.iyi" \
   '  return unless from.is_a?(UnionMetaclassType)' '  return' -- \
@@ -3491,7 +4307,7 @@ prove_mutation "new on Nil is refused" \
 # refuses a declared `self` return and an `allocate`, which the instance the call infers would otherwise satisfy).
 for stem in pipeline_bare_class_method_self_refused pipeline_bare_class_method_self_class_refused \
             pipeline_bare_class_method_allocate_refused pipeline_bare_class_method_self_allocate_refused; do
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1; then
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1; then
     echo "  FAIL: hosted builds $stem"
     status=1
   fi
@@ -3508,7 +4324,7 @@ bare_class_method_refusals() {
 # A variable assigned only a call through the uninstantiated generic's name has no guess in hosted, which refuses it.
 for stem in pipeline_ivar_bare_call_refused pipeline_ivar_bare_call_annotated_refused pipeline_ivar_bare_new_refused \
             pipeline_cvar_bare_call_refused pipeline_ivar_bare_array_refused pipeline_ivar_bare_var_refused; do
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
      ! grep -Fq -- "can't infer the type of" "$WORK/$stem.hosted"; then
     echo "  FAIL: hosted did not refuse $stem with \"can't infer the type of\""
     status=1
@@ -3526,10 +4342,12 @@ bare_variable_refusals() {
   return $rc
 }
 prove_mutation "an instance variable assigned only a call no guess reads is declared by the assignment" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
+  '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
+      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      # local); hosted'"'"'s guess_type(Var) reads the def'"'"'s arguments only.
+      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
   bare_variable_refusals || status=1
 prove_mutation "a name that is no argument of the scanned def is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return !@args.has_key?(node.as(Var).name)' '      return false' -- \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' '      return true if @args_plain.includes?(name)' -- \
   bare_variable_refusals || status=1
 prove_mutation "an array literal of unguessed elements is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }' '    false' -- \
@@ -3543,6 +4361,26 @@ prove_mutation "a new on the bare generic's name is guessed" "$REPO/src/compiler
 prove_mutation "an unbound declared return of a class method of the bare generic is a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
   bare_variable_refusals || status=1
+# Programs hosted builds that the port refused, each run against hosted's:
+# - the words of a `%w`, a `%W` and a `%i` literal.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for stem in pipeline_percent_words; do
+    if closure_run_check "$WORK/tool$EXE" "$stem"; then
+      echo "  $stem runs as hosted's"
+    else
+      echo "  FAIL: $stem does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
+    '        pieces << StringLiteral.new(@token.value)
+      when' '        elements << StringLiteral.new(@token.value)
+      when' -- closure_run_refusal_check pipeline_percent_words || status=1
+  prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
+    'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
+else
+  host_limited "selfhost_pipeline: the run checks of the programs hosted builds need a host that runs the programs it builds"
+fi
 # An instance variable assigned a block parameter, an argument with no restriction or default, or a call that takes a block
 # has no guess in hosted, and one whose first assignment in an initialize is written in a block is refused
 # (type_guess_visitor.cr guess_type(Var), guess_type_from_method; main_visitor.cr type_assign in an initialize).
@@ -3559,7 +4397,7 @@ IVAR_GUESS_ROWS=(
 )
 for row in "${IVAR_GUESS_ROWS[@]}"; do
   stem=${row%%:*} text=${row#*:}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
      ! grep -Fq -- "Error: $text" "$WORK/$stem.hosted"; then
     echo "  FAIL: hosted did not refuse $stem with \"$text\""
     status=1
@@ -3578,34 +4416,40 @@ ivar_guess_refusals() {
   done
   return $rc
 }
-prove_mutation "a block parameter assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral) || value.is_a?(Var)) && hosted_guess_nil?(value, [] of UInt64)' \
-  '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral)) && hosted_guess_nil?(value, [] of UInt64)' -- \
-  ivar_guess_refusals "pipeline_ivar_block_param_refused:can't infer the type of instance variable '@v' of K" || status=1
+# Two rules refuse a variable an initialize leaves without a value on some path: the first-assignment rule the proofs below
+# mutate (block_first_ivar_assign?) and the flow rule (check_initialize_assign / check_initialize_end, hosted's own), whose
+# refusal is refuse_ivar_nil. They refuse the same fixtures, so a mutant of the first one alone changes no verdict: this
+# check switches the flow rule's refusal off in the mutated copy first (prove_mutation restores the proof's own copy).
+ivar_first_refusals() {
+  local file="$REPO/src/compiler/semantic/main_visitor.iyi"
+  local rule='    refuse(node, "instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.full_name}, not Nil")'
+  grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the flow rule's refusal is not where the check switches it off" >&2; return 2; }
+  mutation_with_line "$file" "$rule" "    nil" ivar_guess_refusals "$@"
+}
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
-  '      return !@args.has_key?(node.as(Var).name)' -- \
+  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
+  '      return true if !@args.has_key?(name)' -- \
   ivar_guess_refusals "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "a call on an expression that takes a block is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \
   '      nil' -- \
   ivar_guess_refusals "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K" || status=1
-prove_mutation "an instance variable first assigned in a block of its initialize is read as a path of the body" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @jump_block.nil? && @literal_def.nil?' \
-  '    if true' -- \
-  ivar_guess_refusals "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
-prove_mutation "an instance variable first assigned in a proc literal of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    d = @literal_def.nil? ? @current_def : @literal_enclosing' \
-  '    d = @current_def' -- \
-  ivar_guess_refusals "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an instance variable written only in a branch of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)' \
   '    return false' -- \
-  ivar_guess_refusals "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+  ivar_first_refusals "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable first assigned in a block of its initialize is read as a path of the body" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @jump_block.nil? && @literal_def.nil?' \
+  '    if true' -- \
+  ivar_first_refusals "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable first assigned in a proc literal of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    d = @literal_def.nil? ? @current_def : @literal_enclosing' \
+  '    d = @current_def' -- \
+  ivar_first_refusals "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an instance variable written only in the right operand of && takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return !ivar_scan_exits?(visitor, right, name)' \
   '    return false' -- \
-  ivar_guess_refusals "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+  ivar_first_refusals "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an unrestricted double splat assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    if (double = node.double_splat) && !double.restriction.nil?' \
   '    if (double = node.double_splat)' -- \
@@ -3613,9 +4457,9 @@ prove_mutation "an unrestricted double splat assigned to an instance variable is
 prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return !ivar_scan_found?(visitor, cond, name) && !cond.is_a?(BoolLiteral)' \
   '    return false' -- \
-  ivar_guess_refusals "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil" || status=1
+  ivar_first_refusals "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil" || status=1
 # What every path of an initialize assigns takes no Nil: hosted builds it, and so does the port.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_flow_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_flow_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_flow_accepted.iyi" > "$WORK/pipeline_ivar_flow_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_flow_accepted"
   cat "$WORK/pipeline_ivar_flow_accepted.hosted"
@@ -3627,7 +4471,7 @@ else
   status=1
 fi
 # A variable assigned a proc literal that holds `self` is nilable to hosted, and takes no refusal.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_self_met_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_self_met_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_self_met_accepted.iyi" > "$WORK/pipeline_ivar_self_met_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_self_met_accepted"
   cat "$WORK/pipeline_ivar_self_met_accepted.hosted"
@@ -3638,12 +4482,8 @@ else
   echo "  FAIL: the port did not build pipeline_ivar_self_met_accepted"
   status=1
 fi
-prove_mutation "a variable assigned after hosted met self in the initialize takes a refusal" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil if self_met_before?(d.body, assign)' \
-  '    nil' -- \
-  builds_mutation_check pipeline_ivar_self_met_accepted "must be K, not Nil" || status=1
 # A block parameter stored in an instance variable has a guess in hosted, a written or an unrestricted one.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_block_arg_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_block_arg_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_block_arg_accepted.iyi" > "$WORK/pipeline_ivar_block_arg_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_block_arg_accepted"
   cat "$WORK/pipeline_ivar_block_arg_accepted.hosted"
@@ -3659,7 +4499,7 @@ prove_mutation "a block parameter assigned to an instance variable is no argumen
   '      nil' -- \
   builds_mutation_check pipeline_ivar_block_arg_accepted "can't infer the type of instance variable" || status=1
 # A class-body initializer keeps a variable from being bound Nil.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_initializer_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_initializer_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_initializer_accepted.iyi" > "$WORK/pipeline_ivar_initializer_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_initializer_accepted"
   cat "$WORK/pipeline_ivar_initializer_accepted.hosted"
@@ -3679,7 +4519,7 @@ prove_mutation "a generic's instance takes no initializer of the variable it cop
   'mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars))' -- \
   builds_mutation_check pipeline_ivar_initializer_accepted "must be Int32, not Nil" || status=1
 # A previous_def in an initialize assigns the instance variables.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_previous_def_accepted.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_previous_def_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_previous_def_accepted.iyi" > "$WORK/pipeline_ivar_previous_def_accepted.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_ivar_previous_def_accepted"
   cat "$WORK/pipeline_ivar_previous_def_accepted.hosted"
@@ -3702,13 +4542,8 @@ prove_mutation "a declared self of a bare-called class method is typed as the in
   '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
   bare_class_method_refusals || status=1
 prove_mutation "an allocate on a bare generic scope allocates an instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '"class"} #{instance.to_s} without specifying its type vars") if instance.is_a?(GenericClassType)' '"class"} #{instance.to_s} without specifying its type vars") if false' -- \
+  $'          if instance.is_a?(GenericClassType)\n            # Hosted call.cr bubbling_exception' $'          if false\n            # Hosted call.cr bubbling_exception' -- \
   bare_class_method_refusals || status=1
-prove_mutation "a recursive alias named as a type after it is resolved is refused" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '  def refuse_recursive_alias(alias_type : AliasType) : Nil' \
-  $'  def refuse_recursive_alias(alias_type : AliasType) : Nil\n    return' -- \
-  after_typing_mutation_check pipeline_recursive_alias_refused "the recursive alias Rec named as a type is not ported" || status=1
 # Proc literals inside proc literals (hosted codegen_fun's closure_parent_context, fun.cr:508-517; malloc_closure's
 # parent slot, codegen.cr:2715-2730) and a closure over a primitive self (malloc_closure stores the value, setup_closure_vars
 # loads it): pipeline_nested_proc reads and writes an outer literal's and the def's locals and arguments through each
@@ -3781,7 +4616,7 @@ if [ "$CAN_RUN_ELF" -eq 1 ]; then
       cat "$WORK/$2.maincall.log" >&2
       return 2
     fi
-    if [ ! -x "$hosted" ] && ! "$IYI" build -o "$(native_path "$hosted")" "$REPO_NATIVE/bench/fixtures/$2.iyi" > "$WORK/$2.maincall.hosted.log" 2>&1; then
+    if [ ! -x "$hosted" ] && ! gate_run "$IYI" build -o "$(native_path "$hosted")" "$REPO_NATIVE/bench/fixtures/$2.iyi" > "$WORK/$2.maincall.hosted.log" 2>&1; then
       echo "  INVALID: the hosted compiler does not build $2" >&2
       cat "$WORK/$2.maincall.hosted.log" >&2
       return 2
@@ -3846,7 +4681,7 @@ if [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
   # Hosted links with mold or lld when one is on PATH (compiler.cr modern_linker_flag), and lld names the symbol its own way
   # (`undefined symbol: iyi_no_such_c_function`), where GNU ld says `undefined reference to`: either is the linker refusing it.
-  if "$IYI" build -o "$WORK_NATIVE/pipeline_link_undefined.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_link_undefined.iyi" \
+  if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_link_undefined.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_link_undefined.iyi" \
        > "$WORK/pipeline_link_undefined.hosted.log" 2>&1 ||
      ! grep -Fq -e "$LINK_UNDEFINED" -e "undefined symbol: iyi_no_such_c_function" "$WORK/pipeline_link_undefined.hosted.log"; then
     echo "  FAIL: hosted does not fail pipeline_link_undefined at its link with: $LINK_UNDEFINED"
@@ -3931,7 +4766,7 @@ fi
 PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
 for stem in pipeline_private_restriction_refused pipeline_private_default_refused pipeline_private_splat_refused \
   pipeline_private_generic_parent_refused; do
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
     cat "$WORK/$stem.hosted.log"
@@ -3948,7 +4783,7 @@ done
 # `Hash(String, Int32)`), and an instance reached only through a plain module is skipped (pipeline_private_generic_
 # nongeneric_module: `Gm(Shelf::Inn)` against a `Gm(Int32)` a plain module includes). Both build and print `U`.
 for stem in pipeline_private_generic_prefix_mismatch pipeline_private_generic_nongeneric_module; do
-  if ! "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
     echo "  FAIL: hosted did not build $stem"
     cat "$WORK/$stem.hosted.log"
     status=1
@@ -3999,7 +4834,7 @@ BLOCK_CONFLICT_REFUSAL="expected block to return Tuple(R, R) | ::Nil, not Tuple(
 for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$refusal" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $refusal"
     cat "$WORK/$stem.hosted.log"
@@ -4092,8 +4927,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a named parameter binds no free variable of the class it constructs" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
-    $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
+    $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' \
+    $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)' -- \
     builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -4155,7 +4990,7 @@ for pair in \
   "pipeline_named_tail_missing|missing argument: k"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
-  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$refusal" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $refusal"
     cat "$WORK/$stem.hosted.log"
@@ -4208,7 +5043,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a later path item is looked up in an alias's target" \
     "$REPO/src/compiler/types/lookup.iyi" \
     '      if owner.is_a?(AliasType)' '      if false' -- \
-    builds_mutation_check pipeline_std_tail "undefined constant File::Info" || status=1
+    closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "super in a default-argument expansion looks up the written def's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \
@@ -4243,7 +5078,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a StaticArray restriction matches its size" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
-    builds_mutation_check pipeline_std_tail "no overload matches 'StaticArray(Int32, 4)#tag'" || status=1
+    builds_mutation_check pipeline_static_array_free_size_use "no overload matches 'f01'" || status=1
   prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \
@@ -4257,10 +5092,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/top_level.iyi" \
     '    found = @program.remove_alias(found) if found.is_a?(AliasType)' '    nil' -- \
     builds_mutation_check pipeline_std_tail "Experimental is not an annotation" || status=1
+  LATE_SITES=1
   prove_mutation "a top-level macro expansion is read in its site's file" \
     "$REPO/src/compiler/semantic/inline_macros.iyi" \
-    '      parse_file = at.filename' '      parse_file = ""' -- \
+    '    parse_file = at.filename if parse_file.empty? || at.pragma_file' '    parse_file = "" if parse_file.empty? || at.pragma_file' -- \
     builds_mutation_check pipeline_macro_site_file "undefined constant Signal::TERM" || status=1
+  LATE_SITES=0
 else
   host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
 fi
@@ -4268,7 +5105,7 @@ fi
 # id, no dispatch arm matches it and its dispatch ends in `unreachable` (hosted's output is whatever the -O0 block layout
 # falls into); the port's dispatch matched no arm either (rc=132). Refused by name at the primitive.
 NARROW_TYPE_ID_REFUSAL="whose not-nil type is a generic class or union (hosted defect, undefined behaviour there: codegen/type_id.cr NilableType answers the static id of the generic class, which no dispatch arm matches, and the dispatch ends in unreachable; 2274-co-v2d)"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_type_id.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_type_id.iyi" > "$WORK/pipeline_generic_narrow_type_id.hosted.log" 2>&1; then
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_type_id.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_type_id.iyi" > "$WORK/pipeline_generic_narrow_type_id.hosted.log" 2>&1; then
   echo "  FAIL: hosted does not build pipeline_generic_narrow_type_id"
   cat "$WORK/pipeline_generic_narrow_type_id.hosted.log"
   status=1
@@ -4293,13 +5130,13 @@ prove_mutation "a call that leaves one parameter out is not told which" \
   refuses_with_mutation_check pipeline_named_missing "missing argument: b" || status=1
 prove_mutation "a named argument for a parameter the positional ones fill is not told so" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
-  $'            already << entry.name if found < given' \
-  $'            nil' -- \
+  $'        already << entry.name if found < given' \
+  $'        nil' -- \
   refuses_with_mutation_check pipeline_named_already "argument for parameter 'a' already specified" || status=1
 prove_mutation "a named argument no parameter takes is not told so" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
-  $'          elsif d.double_splat.nil?\n            extra << entry.name' \
-  $'          elsif false\n            extra << entry.name' -- \
+  $'      elsif d.double_splat.nil?\n        extra << entry.name' \
+  $'      elsif false\n        extra << entry.name' -- \
   refuses_with_mutation_check pipeline_named_extra "no parameter named 'c'" || status=1
 prove_mutation "a parameter after a splat is missing from a call that gives the splat's arguments" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
@@ -4405,7 +5242,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a splat restricted by a free variable binds nothing" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      elsif splat_restriction && !ts.nil?' '      elsif splat_restriction && ts.nil?' -- \
-    closure_run_mutation_check pipeline_free_bound_splat || status=1
+    closure_run_refusal_check pipeline_free_bound_splat || status=1
   prove_mutation "an element a splat restriction narrows is an exact match" \
     "$REPO/src/compiler/semantic/match.iyi" \
     '            exact = false if restricted.as(Type) != element' '            exact = true if false' -- \
@@ -4423,7 +5260,7 @@ else
   host_limited "selfhost_pipeline: pipeline_free_bound_union's run checks need a host that runs the programs it builds"
 fi
 SPLAT_COVER_REFUSAL="no overload matches 'ints' with types Int32, (Int32 | String)"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_bound_splat_broken.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_free_bound_splat_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_free_bound_splat_broken.iyi" > "$WORK/pipeline_free_bound_splat_broken.hosted" 2>&1 &&
    grep -Fq -- "$SPLAT_COVER_REFUSAL" "$WORK/pipeline_free_bound_splat_broken.hosted"; then
   if port_refuses_with "$WORK/tool$EXE" pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL"; then
@@ -4445,7 +5282,7 @@ prove_mutation "an element a splat restriction narrows is an exact match, so the
   '            exact = false if restricted.as(Type) != element' '            exact = true if false' -- \
   refuses_with_mutation_check pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL" || status=1
 TWO_FREE_REFUSAL="can't specify more than one free var in union restriction"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_union_two_broken.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_free_union_two_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_free_union_two_broken.iyi" > "$WORK/pipeline_free_union_two_broken.hosted" 2>&1 &&
    grep -Fq -- "$TWO_FREE_REFUSAL" "$WORK/pipeline_free_union_two_broken.hosted"; then
   if port_refuses_with "$WORK/tool$EXE" pipeline_free_union_two_broken "$TWO_FREE_REFUSAL"; then
@@ -4463,7 +5300,7 @@ prove_mutation "a union restriction that writes two unbound free variables is ta
   '        if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)' '        if false' -- \
   refuses_with_mutation_check pipeline_free_union_two_broken "$TWO_FREE_REFUSAL" || status=1
 DEFAULT_RESTRICT_REFUSAL="can't restrict Nil to T"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_default_restricted_broken.hosted$EXE" \
+if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_default_restricted_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_default_restricted_broken.iyi" > "$WORK/pipeline_default_restricted_broken.hosted" 2>&1 &&
    grep -Fq -- "$DEFAULT_RESTRICT_REFUSAL" "$WORK/pipeline_default_restricted_broken.hosted"; then
   if port_refuses_with "$WORK/tool$EXE" pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL"; then
@@ -4486,26 +5323,32 @@ prove_mutation "a default's assignment does not carry its parameter's restrictio
   '      assign.restriction = restriction.clone' '      assign.restriction = nil' -- \
   refuses_with_mutation_check pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL" || status=1
 
-WIDEN_REFUSED="not ported: Int32 against a free variable bound to Nil in 'first'"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_widen_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_free_widen_refused.iyi" > "$WORK/pipeline_free_widen_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_free_widen_refused"
-  cat "$WORK/pipeline_free_widen_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_free_widen_refused "$WIDEN_REFUSED"; then
-  echo "  pipeline_free_widen_refused built by hosted, refused by native: $WIDEN_REFUSED"
+# A call no overload matches in the written order is retried by hosted with the arguments restricted from another one (the
+# free names an argument meets bound to another type): pipeline_free_widen_retry runs as hosted's, `first(nil, n)` binding T to
+# Int32 and the nil taking the other alternative of `T?`.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_free_widen_retry; then
+    echo "  pipeline_free_widen_retry runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_free_widen_retry.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_free_widen_retry does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a retry that binds the free names in another order reads the names it bound in the def's body" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      rotated = call_node ? @rotated_free_bound[call_node]? : nil' '      rotated = nil' -- \
+    closure_run_refusal_check pipeline_free_widen_retry || status=1
+  prove_mutation "a call is retried in another order though no argument was cast" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '    return nil unless changed || rotation > 0' '    return nil unless changed' -- \
+    closure_run_refusal_check pipeline_free_widen_retry || status=1
+  prove_mutation "a retry restricts the arguments as the written order did, binding the names again" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '        retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type, cast.as(FreeCast).bound)' \
+    '        retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type)' -- \
+    closure_run_refusal_check pipeline_free_widen_retry || status=1
 else
-  echo "  FAIL: the port did not refuse pipeline_free_widen_refused with '$WIDEN_REFUSED'"
-  status=1
+  host_limited "selfhost_pipeline: the run check of pipeline_free_widen_retry needs a host that runs the programs it builds"
 fi
-prove_mutation "a call that hosted retries with a widened argument is reported as a type error" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if (widened = widen_expected) && widen_index == chosen' '      if (widened = widen_expected) && widen_index < 0' -- \
-  refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
-prove_mutation "an integer is not taken as hosted's widening of a bound integer" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    return false unless bound_type.nil_type?' '    return false' -- \
-  refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
@@ -4536,7 +5379,7 @@ unsafe_native_refusal() {
 while IFS='|' read -r fixture what tail; do
   [ -n "$fixture" ] || continue
   [ "$tail" = std ] && tail="$UNSAFE_TAIL"
-  "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
   if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || ! grep -Fq -- "$what" "$WORK/$fixture.hosted" ||
      { [ -n "$tail" ] && ! grep -Fq -- "$tail" "$WORK/$fixture.hosted"; }; then
     echo "  FAIL: hosted did not refuse $fixture with: $what"
@@ -4574,7 +5417,7 @@ UNSAFE_REFUSALS
 for pair in pipeline_unsafe_marked:unsafe_marked pipeline_unsafe_borrowed:unsafe_borrowed; do
   fixture="${pair%%:*}"
   stem="${pair##*:}"
-  if "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
+  if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$stem.hosted" 2> "$WORK/$stem.hosted.err" &&
      target_fixture_check "$WORK/tool$EXE" "$fixture" "$stem"; then
     if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       if cmp -s "$WORK/$stem.hosted" "$WORK/$stem.run.out"; then
@@ -4624,7 +5467,7 @@ pipeline_link_fun_raises|loads|"
 link_case_check() {
   local tool="$1" fixture="$2" kind="$3" detail="$4" exe="$WORK/$2$EXE" rc=0 first fw
   rm -f "$exe"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase \
     >"$WORK/$fixture.log" 2>"$WORK/$fixture.build.err" || rc=$?
   first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.build.err")"
   if [ "$kind" = bothrefuse ]; then
@@ -4709,18 +5552,18 @@ link_baseline=1
 while IFS='|' read -r fixture kind detail; do
   case "$CAN_RUN_MACHO:$kind" in
     1:loads)
-      if ! "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err"; then
+      if ! gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err"; then
         echo "  FAIL: hosted does not run $fixture"
         cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
         link_baseline=0
       fi ;;
     1:unlinked)
-      if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; then
+      if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; then
         echo "  FAIL: hosted links $fixture, whose framework its link line does not name"
         link_baseline=0
       fi ;;
     *:bothrefuse)
-      if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+      if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
          ! grep -Fq -- "$detail" "$WORK/$fixture.hosted"; then
         echo "  FAIL: hosted does not refuse $fixture with '$detail'"
         cat "$WORK/$fixture.hosted"
@@ -4781,7 +5624,7 @@ msvc_link_cases_check() {
   while IFS='|' read -r fixture kind detail; do
     r=0 rc=0 exe="$WORK/$fixture.msvc.exe"
     rm -f "$exe"
-    "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.msvc.exe" --pipeline typed --prelude --probe-phase \
+    gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.msvc.exe" --pipeline typed --prelude --probe-phase \
       --target x86_64-pc-windows-msvc >"$WORK/$fixture.msvc.log" 2>"$WORK/$fixture.msvc.err" || rc=$?
     first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.msvc.err")"
     case "$rc:$first" in
@@ -4849,7 +5692,7 @@ DECL_TARGET=()
 decl_run() {
   local tool="$1" fixture="$2" want="$3" rc=0
   rm -f "$WORK/$fixture.decl$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.decl$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.decl$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --probe-phase > "$WORK/$fixture.decl.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     # A refusal by name: the driver's `iyi-compile-native:` line, or a type error the port reports as hosted does
@@ -4877,7 +5720,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $DECL_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.decl.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.decl.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.decl.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.decl.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.decl.hosted$EXE" "$fixture.decl.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
       cat "$WORK/$fixture.decl.hosted.log"
@@ -4904,7 +5747,7 @@ fi
 prelude_ids_run() {
   local tool="$1" rc=0
   rm -f "$WORK/prelude_ids$EXE"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_ids$EXE" \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_ids$EXE" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/prelude_ids.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/prelude_ids$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/prelude_ids.log"; then
@@ -4933,7 +5776,7 @@ prelude_class_loads() { grep -o 'load i32, ptr @"[^"]*Tuple[^"]*\.class:type_id"
 prelude_class_run() {
   local tool="$1"
   rm -f "$WORK/prelude_class.ll"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_class.ll" \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_class.ll" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir) > "$WORK/prelude_class.log" 2>&1 || return 2
   prelude_class_loads "$WORK/prelude_class.ll" > "$WORK/prelude_class.port.loads"
   cmp -s "$WORK/prelude_class.port.loads" "$WORK/prelude_class.hosted.loads" && return 0
@@ -4946,7 +5789,7 @@ prelude_class_mutation() {
 }
 prelude_ids_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/prelude_ids.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") \
+  if (cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/prelude_ids.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") \
        > "$WORK/prelude_ids.hosted.log" 2>&1 && run_fixture "$WORK/prelude_ids.hosted$EXE" prelude_ids.hosted &&
      [ "$RUN_KIND" = exit ] && [ "$RUN_STATUS" = 0 ]; then
     rc=0; prelude_ids_run "$WORK/tool$EXE" || rc=$?
@@ -4967,7 +5810,7 @@ fi
 prelude_class_baseline=0
 if [ "$prelude_ids_baseline" -eq 1 ]; then
   mkdir -p "$WORK/prelude_class_h"
-  if (cd "$REPO" && "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/prelude_class_h/hosted$EXE" \
+  if (cd "$REPO" && gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/prelude_class_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") > "$WORK/prelude_class.hosted.log" 2>&1 &&
      prelude_class_loads "$WORK/prelude_class_h/hosted.ll" > "$WORK/prelude_class.hosted.loads" &&
      grep -Fq '@"NamedTuple(a: Int32, b: Char).class:type_id"' "$WORK/prelude_class.hosted.loads"; then
@@ -5019,13 +5862,16 @@ fi
 # A macro's `run` builds the program it names, starts it with the arguments and splices what it prints
 # (pipeline_macro_run: a program that runs another, `@caller`, the value as code, text and a condition; the compile
 # builds the programs with the tool itself, `--prelude --release` as hosted builds them).
-# A program that requires the prelude itself runs it first, as a build's own load does (pipeline_prelude_explicit_require).
-PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+# A program that requires the prelude itself runs it first, as a build's own load does (pipeline_prelude_explicit_require),
+# and objects built in `ReferenceStorage(T)`, storage the size of an instance of T, with `T.instance_vars` and `class?` /
+# `struct?` of each variable's type asked by macro (pipeline_reference_storage, pipeline_reference_storage_param,
+# pipeline_macro_type_instance_vars).
+PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
-pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require"
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -5033,7 +5879,7 @@ prelude_run() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.prelude$EXE"
   rm -f "$WORK/$fixture.counter"
-  (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
+  (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.prelude.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.prelude$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.prelude.log"; then
@@ -5045,6 +5891,10 @@ prelude_run() {
   run_fixture "$WORK/$fixture.prelude$EXE" "$fixture.prelude" || return 2
   if [ "$RUN_KIND" = signal ]; then
     echo "decisive: $fixture ends by signal $RUN_STATUS, hosted's exits 0"
+    return 1
+  fi
+  if [ "$RUN_KIND" = timeout ]; then
+    echo "decisive: $fixture does not finish, hosted's exits 0"
     return 1
   fi
   [ "$RUN_KIND" = exit ] || return 2
@@ -5073,12 +5923,41 @@ prelude_mutation_no_binds() {
   local rule="    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })"
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the binds rule is not where the check switches it off" >&2; return 2; }
   # A clean baseline may call this too: the file is put back as it was found.
-  local keep rc=0
-  keep=$(mktemp) && cp "$file" "$keep" || return 2
-  awk -v old="$rule" '$0 == old { $0 = "    binds = true" } { print }' "$keep" > "$file" || { cp "$keep" "$file"; rm -f "$keep"; return 2; }
-  prelude_mutation "$@" || rc=$?
-  cp "$keep" "$file"; rm -f "$keep"
-  return "$rc"
+  mutation_with_line "$file" "$rule" "    binds = true" prelude_mutation "$@"
+}
+# Fixtures whose hosted output is undefined behaviour (hosted frees what a ReferenceStorage field's object points at): the
+# port is memory-safe, so each prints bench/fixtures/NAME.expected, never hosted's output.
+EXPECTED_RUNS="pipeline_reference_storage_holder"
+# expected_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE exits 0 printing bench/fixtures/FIXTURE.expected; 1 when TOOL
+# refuses it by name, its executable ends by a signal or prints otherwise; 2 when either fails another way.
+expected_run() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.expected$EXE"
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.expected$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.expected.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.expected$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.expected.log"; then
+      echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.expected.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.expected$EXE" "$fixture.expected" || return 2
+  if [ "$RUN_KIND" = signal ]; then
+    echo "decisive: $fixture ends by signal $RUN_STATUS"
+    return 1
+  fi
+  [ "$RUN_KIND" = exit ] || return 2
+  if [ "$RUN_STATUS" = 0 ] && cmp -s "$WORK/$fixture.expected.out" "$REPO/bench/fixtures/$fixture.expected"; then
+    return 0
+  fi
+  echo "decisive: $fixture prints $(tr '\n' ' ' < "$WORK/$fixture.expected.out" | cut -c1-160)"
+  return 1
+}
+# expected_mutation FIXTURE: expected_run with the tool rebuilt from the patched source.
+expected_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_tool" || return 2
+  expected_run "$WORK/prelude_tool$EXE" "$1"
 }
 prelude_runs_baseline=0
 allocate_abstract_baseline=0
@@ -5086,7 +5965,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prelude_runs_baseline=1
   for fixture in $PRELUDE_RUNS; do
     rm -f "$WORK/$fixture.counter"
-    if ! (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+    if ! (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
          > "$WORK/$fixture.prelude.hosted.log" 2>&1 || ! run_fixture "$WORK/$fixture.prelude.hosted$EXE" "$fixture.prelude.hosted" ||
        [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != 0 ]; then
       echo "  FAIL: the hosted build of $fixture does not run ($RUN_KIND $RUN_STATUS)"
@@ -5101,6 +5980,16 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     else
       echo "  FAIL: $fixture does not print what hosted prints (rc $rc)"
       cat "$WORK/$fixture.prelude.log"
+      status=1; prelude_runs_baseline=0
+    fi
+  done
+  for fixture in $EXPECTED_RUNS; do
+    rc=0; expected_run "$WORK/tool$EXE" "$fixture" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture prints what its .expected file says"
+    else
+      echo "  FAIL: $fixture does not print what its .expected file says (rc $rc)"
+      cat "$WORK/$fixture.expected.log"
       status=1; prelude_runs_baseline=0
     fi
   done
@@ -5120,13 +6009,13 @@ fi
 # with no name, an argument that is undefined, and one outside the macro's package (macro_run_missing, macro_run_noargs,
 # macro_run_undefined, macro_run_outside). Hosted's text is its first `Error:` to the end of its output and the port's the
 # refusal (its phase and `macro control expansion` words dropped) to the end of its.
-MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_dep/app/dep_spoof macro_run_dep/app/dep_escape pipeline_macro_run_derive"
+MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_dep/app/dep_spoof macro_run_dep/app/dep_escape macro_run_dep/app/dep_two_env macro_run_dep/app/dep_two_read pipeline_macro_run_derive"
 # macro_run_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with hosted's sentence ($WORK/FIXTURE.mrr.hosted.log) and writes
 # nothing; 1 when it builds it or says another sentence; 2 otherwise.
 macro_run_refusal() {
   local tool="$1" fixture="$2" rc=0 stem="${2//\//_}"
   rm -f "$WORK/$stem.mrr$EXE"
-  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem.mrr$EXE" \
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem.mrr$EXE" \
      --pipeline typed --prelude --probe-phase) > "$WORK/$stem.mrr.log" 2>&1 || rc=$?
   if [ -e "$WORK/$stem.mrr$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -5151,7 +6040,7 @@ macro_run_baseline=1
 for fixture in $MACRO_RUN_REFUSALS; do
   stem="${fixture//\//_}"
   hs=0
-  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$IYI" build -o "$WORK_NATIVE/$stem.mrr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" gate_run "$IYI" build -o "$WORK_NATIVE/$stem.mrr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
     > "$WORK/$stem.mrr.hosted.log" 2>&1 || hs=$?
   if [ "$hs" -ne 1 ]; then
     echo "  FAIL: hosted does not refuse $fixture"
@@ -5199,12 +6088,12 @@ macro_run_cache() {
       fi
       rm -f "$WORK/mrc_$kind$EXE"
       if [ "$kind" = hosted ]; then
-        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
       else
-        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$tool" "$dn/app/m.iyi" -o "$exe" \
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$tool" "$dn/app/m.iyi" -o "$exe" \
            ${own_target[@]+"${own_target[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || return 2
       fi
-      answers="$answers$("$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
+      answers="$answers$(gate_run "$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
     done
     if [ "$kind" = hosted ]; then want="$answers"; else got="$answers"; fi
     rm -rf "$d/A/sel.iyi"
@@ -5241,7 +6130,7 @@ R3_REFUSALS="pipeline_r3_method pipeline_r3_macro pipeline_r3_prelude pipeline_r
 r3_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.r3$EXE"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.r3$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.r3$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/$fixture.r3.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.r3$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -5257,7 +6146,7 @@ r3_refusal() {
 # r3_own TOOL: 0 when TOOL declares pipeline_r3_own, 1 when it refuses it in its declarations, 2 otherwise.
 r3_own() {
   local tool="$1"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" -o "$WORK_NATIVE/pipeline_r3_own.r3$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$REPO" && gate_run "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" -o "$WORK_NATIVE/pipeline_r3_own.r3$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/pipeline_r3_own.r3.log" 2>&1
   grep -q '^\[phase\] declarations: pass$' "$WORK/pipeline_r3_own.r3.log" && return 0
   if grep -q '^declarations: fail: ' "$WORK/pipeline_r3_own.r3.log"; then
@@ -5273,7 +6162,7 @@ r3_mutation() {
 r3_baseline=1
 for fixture in $R3_REFUSALS; do
   hs=0
-  (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.r3.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") > "$WORK/$fixture.r3.hosted.log" 2>&1 || hs=$?
+  (cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.r3.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") > "$WORK/$fixture.r3.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/$fixture.r3.hosted.log" | head -1 > "$WORK/$fixture.r3.hosted"
   if [ "$hs" -ne 1 ] || ! grep -q '(SPEC.md R-3)$' "$WORK/$fixture.r3.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture by R-3"
@@ -5290,7 +6179,7 @@ for fixture in $R3_REFUSALS; do
     status=1; r3_baseline=0
   fi
 done
-if "$IYI" build -o "$WORK_NATIVE/pipeline_r3_own.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" > "$WORK/pipeline_r3_own.hosted.log" 2>&1 &&
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_r3_own.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_r3_own.iyi" > "$WORK/pipeline_r3_own.hosted.log" 2>&1 &&
    r3_own "$WORK/tool$EXE"; then
   echo "  pipeline_r3_own declared by hosted and native: a file replaces its own definitions, and private ones replace none"
 else
@@ -5302,11 +6191,11 @@ fi
 # A private top-level def is its file's: pipeline_private_other calls the one its required file wrote, which hosted
 # refuses as undefined, and the port refuses in its bodies with hosted's sentence and writes nothing.
 private_hs=0
-(cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/pipeline_private_other.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi") \
+(cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_private_other.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi") \
   > "$WORK/pipeline_private_other.hosted.log" 2>&1 || private_hs=$?
 grep '^Error: ' "$WORK/pipeline_private_other.hosted.log" | head -1 > "$WORK/pipeline_private_other.hosted"
 rm -f "$WORK/pipeline_private_other.pv$EXE"
-(cd "$REPO" && "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi" -o "$WORK_NATIVE/pipeline_private_other.pv$EXE" \
+(cd "$REPO" && gate_run "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_other.iyi" -o "$WORK_NATIVE/pipeline_private_other.pv$EXE" \
   --pipeline typed --prelude --probe-phase) > "$WORK/pipeline_private_other.pv.log" 2>&1
 sed -n 's/^iyi-compile-native: bodies: /Error: /p' "$WORK/pipeline_private_other.pv.log" | head -1 > "$WORK/pipeline_private_other.native"
 if [ "$private_hs" -eq 1 ] && grep -qx "Error: undefined local variable or method 'hidden' for top-level" "$WORK/pipeline_private_other.hosted" &&
@@ -5336,7 +6225,7 @@ pointer_mutation() {
   private_pointer "$WORK/pointer_tool$EXE"
 }
 pointer_baseline=0
-if "$IYI" build -o "$WORK_NATIVE/pipeline_private_proc_pointer.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_private_proc_pointer.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_private_proc_pointer.iyi" \
      > "$WORK/pipeline_private_proc_pointer.hosted.log" 2>&1 && private_pointer "$WORK/tool$EXE"; then
   pointer_baseline=1
   echo "  pipeline_private_proc_pointer built by hosted and typed by native"
@@ -5391,7 +6280,7 @@ private_expand_ok=""
 for fixture in $PRIVATE_EXPANDS; do
   mkdir -p "$WORK/$fixture.expand_h"
   hosted_ok=0
-  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/$fixture.expand_h/hosted$EXE" \
+  if gate_run "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/$fixture.expand_h/hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.expand.hosted.log" 2>&1 &&
      private_expand_names "$WORK/$fixture.expand_h/hosted.ll" > "$WORK/$fixture.expand.hosted.names"; then
     private_expand_expected "$fixture" > "$WORK/$fixture.expand.expected"
@@ -5463,7 +6352,7 @@ LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_la
 late_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.late$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.late$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.late$EXE" --pipeline typed --prelude --probe-phase \
     > "$WORK/$fixture.late.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.late$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -5483,7 +6372,7 @@ late_mutation() {
 late_baseline=1
 for fixture in $LATE_MACROS; do
   hs=0
-  "$IYI" build -o "$WORK_NATIVE/$fixture.late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.late.hosted.log" 2>&1 || hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.late.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/$fixture.late.hosted.log" | head -1 > "$WORK/$fixture.late.hosted"
   if [ "$hs" -ne 1 ] || ! grep -qx "Error: macro 'pm' must be defined before this point but is defined later" "$WORK/$fixture.late.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture as a macro defined later"
@@ -5597,8 +6486,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      return true if parent.subtype_of?(target)' '      next if parent.subtype_of?(target)' \
     -- decl_mutation lower_generic_module_is_a 33 || status=1
   prove_mutation "a virtual type narrowed by an uninstantiated generic module meets none of its subclasses" "$REPO/src/compiler/types/intersect.iyi" \
-    '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType) || t2.is_a?(GenericModuleType)' \
-    '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType)' \
+    '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
+    '    if module_like?(t2) || t2.is_a?(GenericTraitType)' \
     -- decl_mutation lower_generic_module_is_a 33 || status=1
   # A Base+ narrowed by a module a generic class includes holds Gb itself; a call looks each member up on its own (hosted
   # call.cr lookup_matches_in(UnionType), Gb over its including types in Gb's place, Hb(Int8) alone too), and a later
@@ -5612,7 +6501,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     build_tool "$TOOL_SRC" "$WORK/union_merge_tool" || return 2
     local rc=0
     rm -f "$WORK/union_merge$EXE"
-    "$WORK/union_merge_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_module_late_instance.iyi" -o "$WORK_NATIVE/union_merge$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    gate_run "$WORK/union_merge_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_module_late_instance.iyi" -o "$WORK_NATIVE/union_merge$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
       --pipeline typed --probe-phase --keep-going > "$WORK/union_merge.log" 2>&1 || rc=$?
     if [ "$rc" -eq 1 ] && grep -Fq "undefined method 'nm' for Base" "$WORK/union_merge.log"; then
       echo "decisive: the merged receiver refuses nm in keep-going mode"
@@ -5701,7 +6590,7 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
     '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \
     '  false' \
-    -- decl_mutation pipeline_metaclass_virtual_union 147 || status=1
+    -- cast_members_check decl_mutation pipeline_metaclass_virtual_union 147 || status=1
   # A restriction naming an alias of a generic instance (`alias NI = Named(Int32)`) compares as that instance, more
   # specific than the bare generic (restrictions.cr, Path against Path through lookup_path); taking it as the bare
   # generic, as the alias reads before the type system is installed, lets the later def replace the earlier.
@@ -5756,40 +6645,132 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1
 fi
-# Two recursive aliases as overload restrictions: hosted builds the program; the port's calls don't match such a
-# restriction as hosted does, so the overload comparison refuses it by name instead of building it with the wrong def.
-ALIAS_CYCLE_REFUSED="the recursive alias S as a restriction next to another overload"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_alias_recursive_overload_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_alias_recursive_overload_refused.iyi" > "$WORK/alias_cycle_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_alias_recursive_overload_refused"
-  cat "$WORK/alias_cycle_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED"; then
-  echo "  pipeline_alias_recursive_overload_refused built by hosted, refused by native: $ALIAS_CYCLE_REFUSED"
+# Recursive aliases and what hosted keeps of them. Hosted keeps a recursive alias as the type wherever it is named after it is
+# resolved (`[] of Rec` is `Array(Rec)`, a value of it is typed `Rec`, `typeof` of one prints `Rec`), looks a call on such a
+# value up in the type the alias stands for, takes an argument of any member of it where a proc or a generic argument is
+# written with it, and keeps two different recursive aliases apart as overload restrictions (neither is a restriction of the
+# other, AliasType#restrict). Built and run as hosted's below, each decisive mutant refused or different.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for fixture in pipeline_recursive_alias pipeline_alias_recursive_overload; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-100)"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a recursive alias named as a type after it is resolved is removed" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return type unless resolved.simple?' '    nil' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "the metaclass of a recursive alias's value is its own" \
+    "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '  if type.is_a?(AliasType) && !type.as(AliasType).simple?' '  if false' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "a generic argument written with a recursive alias keeps it" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '              type_args << remove_alias_if_simple(arg)' '              type_args << remove_alias(arg)' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "an instance is a subtype of the recursive alias it is a member of" \
+    "$REPO/src/compiler/types/types.iyi" \
+    $'    return subtype_of?(@program.remove_alias(other)) if other.is_a?(AliasType)\n' '' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "a call on a value typed as a recursive alias looks the union up" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot' '        rec_type = ot' -- \
+    closure_run_refusal_check pipeline_recursive_alias || status=1
+  prove_mutation "two different recursive aliases are unrelated restrictions" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return false unless pair = cycle_expanded(a, b)' '      return true unless pair = cycle_expanded(a, b)' -- \
+    closure_run_mutation_check pipeline_alias_recursive_overload || status=1
 else
-  echo "  FAIL: the port did not refuse pipeline_alias_recursive_overload_refused"
-  status=1
+  host_limited "selfhost_pipeline: the run checks of pipeline_recursive_alias and pipeline_alias_recursive_overload need a host that runs the programs they build"
 fi
-prove_mutation "an overload comparison that rests on a recursive alias is answered" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if recursive = cycle_in(a) || cycle_in(b)' '    if (recursive = cycle_in(a) || cycle_in(b)) && false' -- \
-  refuses_with_mutation_check pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED" || status=1
-# `ReferenceStorage(T)` is laid out as the size of an instance of T in hosted; the port's empty struct would be a value of no
-# bytes under a silently wrong object, so its layout is refused by name.
-REFSTORE_REFUSED="the size of the instance) is not ported yet"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_reference_storage_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_reference_storage_refused.iyi" > "$WORK/refstore_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_reference_storage_refused"
-  cat "$WORK/refstore_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_reference_storage_refused "$REFSTORE_REFUSED"; then
-  echo "  pipeline_reference_storage_refused built by hosted, refused by native: $REFSTORE_REFUSED"
-else
-  echo "  FAIL: the port did not refuse pipeline_reference_storage_refused"
-  status=1
-fi
-prove_mutation "a ReferenceStorage value is laid out as the empty struct it is declared as" "$REPO/src/compiler/lower/typer.iyi" \
-  '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorage"' '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorageNot"' -- \
-  refuses_with_mutation_check pipeline_reference_storage_refused "$REFSTORE_REFUSED" || status=1
+# `ReferenceStorage(T)` holds an instance of a class: hosted refuses a value type or a struct as T when the type is written
+# (GenericReferenceStorageType#new_generic_instance), and a malformed `@[Primitive(:ReferenceStorageType)]` declaration with
+# its own sentences (top_level_visitor.cr visit(ClassDef)). The port refuses each with hosted's sentence.
+for pair in "reference_storage_value_refused:Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" \
+            "reference_storage_struct_refused:Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageStructRefused::Pt (T must be a reference type)" \
+            "reference_storage_ivar_refused:Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" \
+            "reference_storage_metaclass_refused:Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageMetaclassRefused::Plain.class (T must be a reference type)" \
+            "reference_storage_virtual_refused:Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageVirtualRefused::Animal+ (T must be a reference type)" \
+            "primitive_unknown_refused:BUG: Unknown primitive type \"Nothing\"" \
+            "primitive_args_refused:expected Primitive annotation to have one argument" \
+            "primitive_symbol_refused:expected Primitive argument to be a symbol literal" \
+            "primitive_class_refused:BUG: Expected ReferenceStorageType to be a struct type" \
+            "primitive_abstract_refused:BUG: Expected ReferenceStorageType to be a non-abstract type" \
+            "primitive_plain_refused:BUG: Expected ReferenceStorageType to be a generic type" \
+            "primitive_pair_refused:BUG: Expected ReferenceStorageType to have a single generic type parameter" \
+            "primitive_splat_refused:BUG: Expected ReferenceStorageType to have no splat parameter" \
+            "primitive_parent_refused:BUG: Expected reference_storage_type to inherit from Value"; do
+  bad="pipeline_${pair%%:*}"
+  expected="${pair#*:}"
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+TOP_LEVEL="$REPO/src/compiler/semantic/top_level.iyi"
+prove_mutation "a ReferenceStorage of a value type is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || true' -- \
+  refuses_with_mutation_check pipeline_reference_storage_value_refused "Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" || status=1
+prove_mutation "a ReferenceStorage of a struct is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.is_a?(GenericClassType))' -- \
+  refuses_with_mutation_check pipeline_reference_storage_struct_refused "Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageStructRefused::Pt (T must be a reference type)" || status=1
+prove_mutation "a ReferenceStorage of a metaclass is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || (t.class? && !t.struct? && !t.is_a?(GenericClassType))' -- \
+  refuses_with_mutation_check pipeline_reference_storage_metaclass_refused "Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageMetaclassRefused::Plain.class (T must be a reference type)" || status=1
+prove_mutation "a ReferenceStorage of a virtual type is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || t.virtual? || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' -- \
+  refuses_with_mutation_check pipeline_reference_storage_virtual_refused "Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageVirtualRefused::Animal+ (T must be a reference type)" || status=1
+prove_mutation "a primitive annotation with other than one argument is accepted" "$TOP_LEVEL" \
+  '      if ann.args.size != 1
+        raise("expected Primitive annotation to have one argument")' '      if false
+        raise("expected Primitive annotation to have one argument")' -- \
+  refuses_with_mutation_check pipeline_primitive_args_refused "expected Primitive annotation to have one argument" || status=1
+prove_mutation "a primitive annotation's argument need not be a symbol" "$TOP_LEVEL" \
+  '      unless arg.is_a?(SymbolLiteral)
+        raise("expected Primitive argument to be a symbol literal")' '      if false
+        raise("expected Primitive argument to be a symbol literal")' -- \
+  refuses_with_mutation_check pipeline_primitive_symbol_refused "expected Primitive argument to be a symbol literal" || status=1
+prove_mutation "an unknown primitive type is accepted" "$TOP_LEVEL" \
+  '      unless value == "ReferenceStorageType"' '      unless value == "ReferenceStorageType" || true' -- \
+  refuses_with_mutation_check pipeline_primitive_unknown_refused 'BUG: Unknown primitive type "Nothing"' || status=1
+prove_mutation "a ReferenceStorage declared as a class is accepted" "$TOP_LEVEL" \
+  '        if !node.struct
+          raise("BUG: Expected ReferenceStorageType to be a struct type")' '        if false
+          raise("BUG: Expected ReferenceStorageType to be a struct type")' -- \
+  refuses_with_mutation_check pipeline_primitive_class_refused "BUG: Expected ReferenceStorageType to be a struct type" || status=1
+prove_mutation "an abstract ReferenceStorage is accepted" "$TOP_LEVEL" \
+  '        elsif node.abstract
+          raise("BUG: Expected ReferenceStorageType to be a non-abstract type")' '        elsif false
+          raise("BUG: Expected ReferenceStorageType to be a non-abstract type")' -- \
+  refuses_with_mutation_check pipeline_primitive_abstract_refused "BUG: Expected ReferenceStorageType to be a non-abstract type" || status=1
+prove_mutation "a ReferenceStorage with no type variable is refused with another sentence" "$TOP_LEVEL" \
+  'raise("BUG: Expected ReferenceStorageType to be a generic type")' 'raise("BUG: Expected a ReferenceStorageType to be a generic type")' -- \
+  refuses_with_mutation_check pipeline_primitive_plain_refused "BUG: Expected ReferenceStorageType to be a generic type" || status=1
+prove_mutation "a ReferenceStorage with two type variables is accepted" "$TOP_LEVEL" \
+  '        elsif tvs.size != 1' '        elsif false' -- \
+  refuses_with_mutation_check pipeline_primitive_pair_refused "BUG: Expected ReferenceStorageType to have a single generic type parameter" || status=1
+prove_mutation "a ReferenceStorage with a splat type variable is accepted" "$TOP_LEVEL" \
+  '        elsif node.splat_index
+          raise("BUG: Expected ReferenceStorageType to have no splat parameter")' '        elsif false
+          raise("BUG: Expected ReferenceStorageType to have no splat parameter")' -- \
+  refuses_with_mutation_check pipeline_primitive_splat_refused "BUG: Expected ReferenceStorageType to have no splat parameter" || status=1
+prove_mutation "a ReferenceStorage that is not a Value is accepted" "$TOP_LEVEL" \
+  '      if created_new_type && reference_storage && sc_cls.object_id != @program.value_type.object_id' '      if false && created_new_type && reference_storage && sc_cls.object_id != @program.value_type.object_id' -- \
+  refuses_with_mutation_check pipeline_primitive_parent_refused "BUG: Expected reference_storage_type to inherit from Value" || status=1
 # A recursion whose type arguments grow one level per call is stopped by hosted at the nesting bound of 300 (a tuple, a
 # named tuple or a generic instance nested deeper is "too nested"), and by the port at the same bound, with hosted's
 # sentence, in the time of 300 calls. A type nested exactly 300 deep builds in both (pipeline_nest_300_builds).
@@ -5816,7 +6797,7 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_runaway_mixed_refused:type too nested"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
-  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
      ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
     echo "  FAIL: hosted did not refuse $bad with '$expected'"
     cat "$WORK/$bad.hosted"
@@ -5876,8 +6857,8 @@ prove_mutation "a pointer type's nesting is not checked where it is made" "$REPO
   $'    inst = PointerInstanceType.new(program, element_type)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_pointer_refused "generic type too nested" || status=1
 prove_mutation "a static array type's nesting is not checked where it is made" "$REPO/src/compiler/types/types.iyi" \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size)\n    refuse_too_nested(inst)' \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size)' -- \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)\n    refuse_too_nested(inst)' \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_static_array_refused "generic type too nested" || status=1
 # Hosted's two other bounds on an expansion that never ends (Call#raise_if_block_too_nested, check_recursive_splat_call).
 prove_mutation "the nesting of a def's bodies typed for a block is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5898,10 +6879,220 @@ prove_mutation "a splat def's recursion with growing types is not bounded" "$REP
 prove_mutation "a splat def's recursion is bounded whatever its types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false unless TypeQueries.has_in_type_vars?(expansions[i], expansions[i - 1])' '      return false if false' -- \
   prelude_mutation pipeline_splat_nest_builds || status=1
+# Hosted bounds the tuples a program builds (TupleLiteral#update, NamedTupleLiteral#update): at most 300 elements, in a
+# literal and in the splat parameter a call's arguments make (hosted expands the parameter into a literal), so `def f(*a); f(*a, 1); end` is refused
+# at its 301st argument in a second (it ran for minutes, and gigabytes, before the port counted). The type a program writes
+# (`Tuple(Int32, ..., Int32)`) is not bounded, only the nesting of one is (pipeline_tuple_type_301_builds). The sentences are
+# hosted's, with the size in them; 300 elements build in both (pipeline_tuple_size_300_builds).
+for pair in "tuple_size_301_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_return_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_grow_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_double_refused:tuple size cannot be greater than 300 (size is 512)" \
+            "named_tuple_size_301_refused:named tuple size cannot be greater than 300 (size is 301)" \
+            "named_tuple_size_dsplat_refused:named tuple size cannot be greater than 300 (size is 301)"; do
+  bad="pipeline_${pair%%:*}"
+  expected="${pair#*:}"
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+prove_mutation "a tuple's size is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300' \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if false' -- \
+  refuses_with_mutation_check pipeline_tuple_size_301_refused "tuple size cannot be greater than 300 (size is 301)" || status=1
+prove_mutation "a tuple of 300 elements is too big" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300' \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 299' -- \
+  prelude_mutation pipeline_tuple_size_300_builds || status=1
+prove_mutation "a named tuple's size is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300' \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if false' -- \
+  refuses_with_mutation_check pipeline_named_tuple_size_301_refused "named tuple size cannot be greater than 300 (size is 301)" || status=1
+prove_mutation "a named tuple of 300 keys is too big" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300' \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 299' -- \
+  prelude_mutation pipeline_tuple_size_300_builds || status=1
+# `@[Effect]` belongs to the runtime library (hosted Effects.in_runtime_library_file?): a def carries it only in a file the runtime
+# owns, and the annotation's own arguments are validated before that question is asked, in a user's file too. Each refusal
+# has hosted's sentence (pipeline_effect_*_refused); an annotation a program declares under the name is its own
+# (pipeline_effect_own_builds).
+EFFECT_ONLY="@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)"
+for pair in "user:$EFFECT_ONLY" \
+            "macro:$EFFECT_ONLY" \
+            "file_write_ok:$EFFECT_ONLY" \
+            "noargs:@[Effect] requires at least one argument specifying the effect kind" \
+            "class_noargs:@[Effect] requires at least one argument specifying the effect kind" \
+            "enum_kind:unknown or disallowed effect kind :nope" \
+            "named:@[Effect] takes no named arguments" \
+            "nosymbol:expected first argument of @[Effect] to be a Symbol literal" \
+            "kind:unknown or disallowed effect kind :clocks" \
+            "shared_write:unknown or disallowed effect kind :shared_write" \
+            "many:too many arguments for @[Effect(:clock)] (expected 1)" \
+            "file_write_noop:@[Effect(:file_write)] requires an operation argument (create, delete, rename, mkdir, link, symlink, touch, chmod)" \
+            "file_write_many:too many arguments for @[Effect(:file_write)] (expected 2)" \
+            "file_write_symbol:expected second argument of @[Effect(:file_write)] to be a Symbol literal" \
+            "file_write_op:unknown file_write operation :truncate (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)"; do
+  bad="pipeline_effect_${pair%%:*}_refused"
+  expected="${pair#*:}"
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+# Which files are the runtime's: five rules, each a tree of its own under $WORK/effect_rules (a toolchain is a directory with
+# `iyi/prelude.iyi` and `std/`; a fake prelude file is enough for the rules that look for one beside a file). A case is a program
+# in that tree built by hosted and by the tool, which must agree: both build it, or both refuse it with the sentence.
+# The tree is built under the resolved name of the work directory: hosted compares a file's path as spelled with the
+# prelude's directory as resolved (Effects.real_posix), so under a symlinked temporary directory (macOS: /var is
+# /private/var) rules 1 and 2 would test the symlink, not the rule.
+EFFECT_DIR="$(cd "$WORK" && pwd -P)/effect_rules"
+EFFECT_SEP=":"
+[ "$HOST_OS" = windows ] && EFFECT_SEP=";"
+effect_rules_setup() {
+  local d="$EFFECT_DIR" def="@[Effect(:clock)]
+def stamp : Int32
+  1
+end
+puts stamp"
+  rm -rf "$d"; mkdir -p "$d/e/u" "$d/e/t3/std" "$d/e/t3n/std/a/std" "$d/e/t3n/iyi" "$d/e/t3/iyi" "$d/e/t3d/std" "$d/e/t3d/iyi/prelude.iyi" \
+    "$d/e/t4/iyi" "$d/ov/std" "$d/tc/iyi" "$d/tc/std/r2/std"
+  cp -R "$REPO/src/iyi/." "$d/tc/iyi/" || return 1
+  mkdir -p "$d/tc/iyi/r1/iyi"
+  printf '%s\n' "$def" > "$d/e/u/m.iyi"
+  printf 'require "./u/m"\n' > "$d/e/main_user.iyi"
+  printf '%s\n' "$def" > "$d/e/t3/std/x.iyi"; echo "# a prelude beside" > "$d/e/t3/iyi/prelude.iyi"
+  printf 'require "./t3/std/x"\n' > "$d/e/main_rule3_std.iyi"
+  printf '%s\n' "$def" > "$d/e/t3n/std/a/std/b.iyi"; echo "# a prelude beside the first std only" > "$d/e/t3n/iyi/prelude.iyi"
+  printf 'require "./t3n/std/a/std/b"\n' > "$d/e/main_rule3_last.iyi"
+  printf '%s\n' "$def" > "$d/e/t3d/std/b.iyi"
+  printf 'require "./t3d/std/b"\n' > "$d/e/main_rule3_dir.iyi"
+  printf '%s\n' "$def" > "$d/e/t4/iyi/y.iyi"; echo "# a prelude in the directory" > "$d/e/t4/iyi/prelude.iyi"
+  printf 'require "./t4/iyi/y"\n' > "$d/e/main_rule4_iyi.iyi"
+  { cat "$REPO/src/std/mutex.iyi"; printf '\n@[Effect(:clock)]\npub def ov_extra : Int32\n  1\nend\n'; } > "$d/ov/std/mutex.iyi"
+  printf 'module std/ghost\n\n@[Effect(:clock)]\npub def ghost_f : Int32\n  1\nend\n' > "$d/ov/std/ghost.iyi"
+  printf 'import std/mutex::{ov_extra}\nputs ov_extra\n' > "$d/e/main_rule4b_overlay.iyi"
+  printf 'import std/ghost::{ghost_f}\nputs ghost_f\n' > "$d/e/main_rule4b_ghost.iyi"
+  printf 'module iyi/r1/iyi/f\n\n@[Effect(:clock)]\npub def rf : Int32\n  1\nend\n' > "$d/tc/iyi/r1/iyi/f.iyi"
+  printf 'import iyi/r1/iyi/f::{rf}\nputs rf\n' > "$d/e/main_rule1_prelude.iyi"
+  printf 'module std/r2/std/g\n\n@[Effect(:clock)]\npub def rg : Int32\n  1\nend\n' > "$d/tc/std/r2/std/g.iyi"
+  printf 'import std/r2/std/g::{rg}\nputs rg\n' > "$d/e/main_rule2_std.iyi"
+  printf '%s\n' "$def" > "$d/tc/std/r2/entry.iyi"
+}
+# effect_rule_case TOOL NAME: 0 when hosted and TOOL agree on main_NAME.iyi, and with what the case expects.
+effect_rule_case() {
+  local tool="$1" name="$2" ip="$REPO_NATIVE/src" cwd="$EFFECT_DIR/e" entry="main_$2.iyi" expect=builds hrc=0 prc=0
+  case "$name" in
+    user|rule3_last|rule3_dir) expect="$EFFECT_ONLY" ;;
+    rule4b_ghost) expect="$EFFECT_ONLY"; ip="$(native_path "$EFFECT_DIR/ov")$EFFECT_SEP$REPO_NATIVE/src" ;;
+    rule4b_overlay) ip="$(native_path "$EFFECT_DIR/ov")$EFFECT_SEP$REPO_NATIVE/src" ;;
+    rule1_prelude|rule2_std) ip="$(native_path "$EFFECT_DIR/tc")" ;;
+    rule2_relative) ip="$(native_path "$EFFECT_DIR/tc")"; cwd="$EFFECT_DIR/tc/std/r2"; entry="entry.iyi" ;;
+  esac
+  (cd "$cwd" && IYI_PATH="$ip" gate_run "$IYI" build -o "$WORK_NATIVE/effect.$name.hosted$EXE" "$entry") > "$WORK/effect.$name.hosted.log" 2>&1 || hrc=$?
+  (cd "$cwd" && IYI_PATH="$ip" gate_run "$tool" "$entry" -o "$WORK_NATIVE/effect.$name.port$EXE" --pipeline typed --prelude --probe-phase) \
+    > "$WORK/effect.$name.port.log" 2>&1 || prc=$?
+  if [ "$expect" = builds ]; then
+    [ "$hrc" -eq 0 ] && [ "$prc" -eq 0 ] && return 0
+  else
+    [ "$hrc" -ne 0 ] && grep -Fq -- "$expect" "$WORK/effect.$name.hosted.log" && [ "$prc" -eq 1 ] &&
+      grep -Fq -- "$expect" "$WORK/effect.$name.port.log" && return 0
+  fi
+  if [ "$hrc" -le 1 ] && [ "$prc" -le 1 ]; then
+    echo "decisive: effect rule case $name: hosted exits $hrc, the tool exits $prc (the case expects: $expect)"
+    return 1
+  fi
+  cat "$WORK/effect.$name.hosted.log" "$WORK/effect.$name.port.log"
+  return 2
+}
+EFFECT_CASES="user rule3_std rule3_last rule3_dir rule4_iyi rule4b_overlay rule4b_ghost rule1_prelude rule2_std rule2_relative"
+effect_rules_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/effect_tool" || return 2
+  local name rc
+  for name in "$@"; do
+    rc=0; effect_rule_case "$WORK/effect_tool$EXE" "$name" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  done
+  return 0
+}
+if effect_rules_setup; then
+  for name in $EFFECT_CASES; do
+    if effect_rule_case "$WORK/tool$EXE" "$name"; then
+      echo "  effect rule case $name: hosted and native agree"
+    else
+      echo "  FAIL: effect rule case $name"
+      status=1
+    fi
+  done
+else
+  echo "  FAIL: the effect rule trees could not be made"
+  status=1
+fi
+EFFECT_FILE="$REPO/src/compiler/semantic/top_level.iyi"
+prove_mutation "an @[Effect] in a user's file is accepted" "$EFFECT_FILE" \
+  '          unless location && runtime_library_file?(location.filename)' '          unless location' -- \
+  refuses_with_mutation_check pipeline_effect_user_refused "$EFFECT_ONLY" || status=1
+prove_mutation "an @[Effect]'s arguments are not validated" "$EFFECT_FILE" \
+  '          validate_effect_annotation(ann)' '          nil' -- \
+  refuses_with_mutation_check pipeline_effect_noargs_refused "@[Effect] requires at least one argument specifying the effect kind" || status=1
+prove_mutation "an @[Effect] takes named arguments" "$EFFECT_FILE" \
+  '    if (named = ann.named_args) && !named.empty?' '    if false && (named = ann.named_args) && !named.empty?' -- \
+  refuses_with_mutation_check pipeline_effect_named_refused "@[Effect] takes no named arguments" || status=1
+prove_mutation "an unknown effect kind is accepted" "$EFFECT_FILE" \
+  '    unless EFFECT_KINDS.includes?(kind)' '    unless EFFECT_KINDS.includes?(kind) || kind == "clocks"' -- \
+  refuses_with_mutation_check pipeline_effect_kind_refused "unknown or disallowed effect kind :clocks" || status=1
+prove_mutation "shared_write is an effect kind an annotation may name" "$EFFECT_FILE" \
+  '"observation_channel", "primitive"]' '"observation_channel", "primitive", "shared_write"]' -- \
+  refuses_with_mutation_check pipeline_effect_shared_write_refused "unknown or disallowed effect kind :shared_write" || status=1
+prove_mutation "file_write is a kind like any other" "$EFFECT_FILE" \
+  '    if kind == "file_write"' '    if kind == "file_writes"' -- \
+  refuses_with_mutation_check pipeline_effect_file_write_many_refused "too many arguments for @[Effect(:file_write)] (expected 2)" || status=1
+prove_mutation "a kind other than file_write takes any number of arguments" "$EFFECT_FILE" \
+  '    elsif ann.args.size > 1' '    elsif ann.args.size > 5' -- \
+  refuses_with_mutation_check pipeline_effect_many_refused "too many arguments for @[Effect(:clock)] (expected 1)" || status=1
+prove_mutation "a file under the prelude's directory is not the runtime's" "$EFFECT_FILE" \
+  '      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(dir)}/")' '      return true if false' -- \
+  effect_rules_mutation rule1_prelude || status=1
+prove_mutation "a file under std beside the prelude's directory is not the runtime's" "$EFFECT_FILE" \
+  '      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(Loader.dirname(dir))}/std/")' '      return true if false' -- \
+  effect_rules_mutation rule2_std || status=1
+prove_mutation "a file under a std with a prelude beside it is not the runtime's" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")' '      return true if false' -- \
+  effect_rules_mutation rule3_std || status=1
+prove_mutation "a prelude directory is a prelude file" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")' '      return true if File.exists?("#{posix[0, std_at]}/iyi/prelude.iyi")' -- \
+  effect_rules_mutation rule3_dir || status=1
+prove_mutation "a file under an iyi with a prelude beside it is not the runtime's" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, iyi_at]}/iyi/prelude.iyi")' '      return true if false' -- \
+  effect_rules_mutation rule4_iyi || status=1
+prove_mutation "an overlay of a runtime module is not the runtime's" "$EFFECT_FILE" \
+  '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return false' -- \
+  effect_rules_mutation rule4b_overlay || status=1
+prove_mutation "a std file no toolchain has a module for is the runtime's" "$EFFECT_FILE" \
+  '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return true' -- \
+  effect_rules_mutation rule4b_ghost || status=1
+prove_mutation "the file of a def is read as written, not as expanded" "$EFFECT_FILE" \
+  '    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(filename))' '    posix = TopLevelVisitor.posix_spelling(filename)' -- \
+  effect_rules_mutation rule2_relative || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"
-if "$IYI" build -o "$WORK_NATIVE/pipeline_block_generic_input_broken.hosted$EXE" \
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_block_generic_input_broken.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_block_generic_input_broken.iyi" > "$WORK/block_generic_broken.hosted" 2>&1 ||
    ! grep -Fq -- "$BLOCK_GENERIC_REFUSED" "$WORK/block_generic_broken.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_block_generic_input_broken with: $BLOCK_GENERIC_REFUSED"
@@ -5984,6 +7175,83 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     set_type(node, instance)' '    end
     set_type(node, instance)' \
     -- prelude_mutation pipeline_pre_initialize || status=1
+  # `ReferenceStorage(T)` is declared a storage of T (`@type_id` its one variable, `reference_storage` on its generic), laid out as
+  # the instance struct of T, and holds what an instance of T holds (the collector scans a `Pointer(ReferenceStorage(T)).malloc`
+  # block). `==` and `hash` read each variable's type through the macro (`class?`: a class by identity, any other by `==`).
+  prove_mutation "a ReferenceStorage value is laid out as the one variable it is declared with" "$REPO/src/compiler/lower/typer.iyi" \
+    '    if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage?' \
+    '    if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage? && false' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  prove_mutation "a ReferenceStorage declares no @type_id" "$TOP_LEVEL" \
+    '        storage.instance_vars["@type_id"] = MetaTypeVar.new("@type_id", @program.int32_type)' \
+    '        storage.instance_vars["@type_id_none"] = MetaTypeVar.new("@type_id_none", @program.int32_type)' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  prove_mutation "a ReferenceStorage generic is not marked" "$TOP_LEVEL" \
+    '        storage.reference_storage = true' '        storage.reference_storage = false' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  prove_mutation "a ReferenceStorage holds no inner pointers" "$REPO/src/compiler/lower/layouts.iyi" \
+    '    reference = type.as(GenericClassInstanceType).reference_type' \
+    '    return false
+    reference = type.as(GenericClassInstanceType).reference_type' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  # A holder's `ReferenceStorage(T)` field is the whole instance of T: its pointer words are the holder's to scan.
+  prove_mutation "a ReferenceStorage field's pointers are not scanned" "$REPO/src/compiler/lower/layouts.iyi" \
+    '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage?' \
+    '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage? && false' \
+    -- expected_mutation pipeline_reference_storage_holder || status=1
+  prove_mutation "a ReferenceStorage of a type parameter is refused when written" "$TOP_LEVEL" \
+    '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+    '    (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+    -- prelude_mutation pipeline_reference_storage_param || status=1
+  # An uncalled def's restriction, or one a call does not match, is never instantiated.
+  prove_mutation "a restriction of a ReferenceStorage of an integer is refused where its def is declared" "$TOP_LEVEL" \
+    '            if !@strict_instantiation && base_type.is_a?(GenericClassType)' \
+    '            if false && !@strict_instantiation && base_type.is_a?(GenericClassType)' \
+    -- prelude_mutation pipeline_reference_storage_dead_restriction || status=1
+  prove_mutation "a restriction of a ReferenceStorage of a class with subclasses is refused where its def is declared" "$TOP_LEVEL" \
+    'reference_storage_argument?(hook.virtual_of(type_args[0]))' 'reference_storage_argument?(type_args[0])' \
+    -- prelude_mutation pipeline_reference_storage_dead_restriction || status=1
+  prove_mutation "a restriction of a ReferenceStorage of an integer is refused where a call is matched" "$REPO/src/compiler/types/lookup.iyi" \
+    '    if base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(type_args[0])' \
+    '    if false && base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(type_args[0])' \
+    -- prelude_mutation pipeline_reference_storage_dead_restriction || status=1
+  prove_mutation "a variable's ReferenceStorage of an integer is no longer refused" "$TOP_LEVEL" \
+    '    @strict_instantiation = true' '    @strict_instantiation = false' \
+    -- refuses_with_mutation_check pipeline_reference_storage_ivar_refused "Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" || status=1
+  prove_mutation "T.instance_vars is not answered for a parameter's class" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    if has_instance_vars?(owner)' '    if false && has_instance_vars?(owner)' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a macro's T.instance_vars is read from the facts of a keyed type" "$REPO/src/compiler/macros/methods.iyi" \
+    '        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?' \
+    '        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars!" && args.empty?' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "class? and struct? of a type node are not answered" "$REPO/src/compiler/macros/methods.iyi" \
+    '      if method == "class?" || method == "struct?"' '      if method == "class?!" || method == "struct?!"' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "the type of an instance variable carries no facts" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    fact.type_facts = MacroTypeKeys.keyed(var_type.as(Type), MacroTypeFacts.new) unless var_type.nil?' \
+    '    fact.type_facts = MacroTypeKeys.keyed(var_type.as(Type), MacroTypeFacts.new) if false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "the type of an instance variable is printed virtual" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'var_type ? var_type.devirtualize.to_s : nil' 'var_type ? var_type.to_s : nil' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a virtual type is a class for class?" "$TOP_LEVEL" \
+    '    if type.virtual?
+      # Hosted TypeNode#class?' '    if false && type.virtual?
+      # Hosted TypeNode#class?' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a class type is no class for class?" "$TOP_LEVEL" \
+    '      facts.is_class = class_like.as(Bool) && !is_value' '      facts.is_class = false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a struct type is no struct for struct?" "$TOP_LEVEL" \
+    '      facts.is_struct = is_value' '      facts.is_struct = false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a primitive type is a class for class? and struct?" "$TOP_LEVEL" \
+    '    return true unless primitives.includes?(name)' '    return true' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a class that shares a primitive's name is no class for class?" "$TOP_LEVEL" \
+    '    found.nil? || found.object_id != object_id' '    false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   # A literal class variable of a top-level enum is left to the declarations pass; read as a member the unit assembly
   # makes a constant of it and the lowering refuses "an assignment to a path that names a type or a module".
   prove_mutation "an enum's class variable assignment is converted as a member" "$REPO/src/compiler/compiler.iyi" \
@@ -6034,10 +7302,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '                size_literal = NumberLiteral.new(bound.as(NumberValueType).value.to_s).at(node)' '                size_literal = NumberLiteral.new((bound.as(NumberValueType).value + 1_i64).to_s).at(node)' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray written in the body with a free size has another size" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-    '      counted = free_size.as(Int64)' '      counted = free_size.as(Int64) + 1_i64' \
+    '      counted = StaticSize.new(free_size.as(Int64), NumberLiteral.new(free_size.as(Int64).to_s))' '      counted = StaticSize.new(free_size.as(Int64) + 1_i64, NumberLiteral.new((free_size.as(Int64) + 1_i64).to_s))' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray return type with a free size has another size" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'number.as(NumberValueType).value)' 'number.as(NumberValueType).value + 1_i64)' \
+    'size = number.as(NumberValueType).value if number.is_a?(NumberValueType)' 'size = number.as(NumberValueType).value + 1_i64 if number.is_a?(NumberValueType)' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a macro reads a free StaticArray size as a type, not a number" "$REPO/src/compiler/macros/interpreter.iyi" \
     '    return NumberLiteral.new(binding.printed) if binding.kind == "number"' '    return NumberLiteral.new(binding.printed) if false && binding.kind == "number"' \
@@ -6053,8 +7321,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # Two calls with the same argument types and different matched types are two instances: keyed by the argument
   # types alone, `g(4, 6_i64)` after `g(4, wide)` reads the Int64 instance.
   prove_mutation "an instance is keyed by the argument types before the numeric cast" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
-    '      if false && cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
+    '      if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+    '      if false && cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
     -- prelude_mutation pipeline_autocast_free_var || status=1
   # The program a `run` names is built by the tool as hosted builds it, with the iyi prelude; asked without, the program
   # cannot be built and the compile that runs it is refused.
@@ -6070,21 +7338,30 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
       -- macro_run_mutation macro_run_dep/app/dep_env || status=1
     # A macro a derive calls is the derive's code; `run` is available to it when only the derive's own expansion is.
     prove_mutation "a macro a derive calls may run a program" "$REPO/src/compiler/semantic/top_level.iyi" \
-      'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
-      'scope.macro_name_facts, @program.top_level_locals, in_derive: false)' \
+      'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' \
+      'scope.macro_name_facts, @program.top_level_locals, in_derive: false, inside_type: @current_type.macro_scope_name != "<Program>")' \
       -- macro_run_mutation pipeline_macro_run_derive || status=1
     # A location pragma in a program's output names a file for display only: the dependency's text is still its own.
     prove_mutation "a location pragma gives a macro's text the file it names" "$REPO/src/compiler/macros/engine.iyi" \
       '      if loc.macro_origin.empty?' '      if loc.macro_expansion && loc.macro_origin.empty?' \
       -- macro_run_mutation macro_run_dep/app/dep_spoof || status=1
-    # The file name in a location pragma is a string literal: `\a` and `\b` are control characters, and a backslash before
-    # any other character drops (Windows paths printed into a pragma read as hosted reads them).
-    prove_mutation "a location pragma's file name reads the control escapes of a string literal" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '        elsif escaped == 97_u8' '        elsif false' \
+    # The file name in a location pragma is a string literal (the lexer reads it as one): `\a` and `\b` are control characters,
+    # and a backslash before any other character drops (Windows paths printed into a pragma read as hosted reads them).
+    prove_mutation "a location pragma's file name reads the control escapes of a string literal" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'          when \'a\'\n            string_token_escape_value("\\a")' $'          when \'A\'\n            string_token_escape_value("\\a")' \
       -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
-    prove_mutation "a location pragma's file name drops a backslash before a character with no escape" "$REPO/src/compiler/macros/interpreter.iyi" \
-      $'          step = 1\n        end\n        i = i + step' $'          return nil\n        end\n        i = i + step' \
+    prove_mutation "a location pragma's file name drops a backslash before a character with no escape" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'            @token.value = current_char.to_s\n            unless delimiter_state.kind.array? && char.ascii_whitespace?' $'            @token.value = "\\\\" + current_char.to_s\n            unless delimiter_state.kind.array? && char.ascii_whitespace?' \
       -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
+    # Every place of a dependency macro's text is the macro's, however many location pragmas the text holds: a second pragma
+    # found the lexer out of the expansion's place and gave what followed the calling file as its owner.
+    prove_mutation "a second location pragma gives a macro's text the calling file as its owner" "$REPO/src/compiler/syntax/lexer.iyi" \
+      '    @origin = @reads_expansion ? "" : @source_name' '    @origin = @macro_expansion ? "" : @source_name' \
+      -- macro_run_mutation macro_run_dep/app/dep_two_env || status=1
+    # Two sites a pragma gives one place are two sites, each running its program.
+    prove_mutation "a site's runs are answered from the site at the same place" "$REPO/src/compiler/macros/engine.iyi" \
+      '|#{site.object_id}"' '"' \
+      -- prelude_mutation pipeline_macro_run_pragma || status=1
     # One evaluation that runs a program three times runs it three times.
     prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
       '    return known[index] if index < known.size' '    return known[0] if known.size > 0' \
@@ -6105,11 +7382,9 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
       '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \
       -- prelude_mutation pipeline_macro_run_class || status=1
-    # A location pragma in a string of a program's code is text.
-    prove_mutation "a location pragma in a string of a macro's code is read" "$REPO/src/compiler/macros/interpreter.iyi" \
-      '      elsif byte == 34_u8
-        in_string = true' '      elsif byte == 34_u8
-        in_string = false' \
+    # A location pragma in the text a program writes is read where the lexer reads a comment's start, not inside a comment.
+    prove_mutation "a location pragma inside a comment of a macro's code is read" "$REPO/src/compiler/syntax/lexer.iyi" \
+      $'    size = @source.bytesize\n    ptr = @source.to_unsafe\n    pos = @pos\n    while pos < size\n      b = ptr[pos].to_i\n      break if b >= 0x80 || b == 10 || b == 0\n      pos = pos + 1\n    end\n    @pos = pos\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
       -- prelude_mutation pipeline_macro_pragma_text || status=1
   fi
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
@@ -6211,10 +7486,13 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, TypeIndirection.remove_indirection(const_t.as(Type)))' \
     -- prelude_mutation pipeline_class_metaclass || status=1
+  # The cast falls back to the written type when what it filtered is not the type the typing found: the check switches that off.
   prove_mutation "as? filters by the target's including types" "$REPO/src/compiler/lower/lower.iyi" \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_raw.as(Type))' \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_type)' \
-    -- prelude_mutation pipeline_generic_match || status=1
+    -- mutation_with_line "$REPO/src/compiler/lower/lower.iyi" \
+    '    result_t = to_raw.as(Type) if found.as(Type).full_name != res_t.as(Type).full_name' '' \
+    prelude_mutation pipeline_generic_match || status=1
   # `o.as?(GB)` is a nilable GB laid out and identified as GB's including union: the id numbers that union before
   # Class; as a nilable reference union it numbers nothing, and laid out as GB itself it is an i1.
   prove_mutation "a generic class with Nil is a nilable reference union" "$REPO/src/compiler/types/unification.iyi" \
@@ -6281,10 +7559,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # reading a field at the type id word, the port refuses or prints what hosted does not.
   prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
     '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' \
-    -- prelude_mutation pipeline_virtual_struct_union || status=1
+    -- cast_members_check prelude_mutation pipeline_virtual_struct_union || status=1
   prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
     '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' \
-    -- prelude_mutation pipeline_virtual_struct_union || status=1
+    -- cast_members_check prelude_mutation pipeline_virtual_struct_union || status=1
   prove_mutation "a virtual struct's method takes its self by value" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)' '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)' \
     -- prelude_mutation pipeline_virtual_struct_union || status=1
@@ -6394,17 +7672,18 @@ else
 fi
 # A require a macro writes in a body. Hosted refuses both fixtures (can't require inside type declarations; can't
 # require inside def). pipeline_require_again_impl requires r in an impl body and again at the top level: the port
-# has no place for a require in a body (loader.iyi body_loads), and placing r at the second require built abrZ, so
-# it refuses r by name. pipeline_require_in_def has the require in a def body: the port parses the expansion as the
-# def's body, as hosted does, and its parser refuses the require there with hosted's sentence at the expansion's
-# line and column (inline_macros.iyi expand_inline_macro); without that it reached lower and failed there on the
-# Require.
+# parses the expansion as hosted does, inside a type (type_nest = 1, inline_macros.iyi expand_inline_macro), and its
+# parser refuses the require with hosted's bare sentence; without that it read the
+# require, found r no place, and refused it by another sentence (the loader's, for a file whose code has none).
+# pipeline_require_in_def has the require in a def body: the port parses the expansion as the def's body, as hosted
+# does, and its parser refuses the require there with hosted's bare sentence (a macro text's syntax error carries no
+# place of its own: its site is named on a line after it); without that it reached lower and failed there on the Require.
 # require_body_refusal TOOL FIXTURE PATTERN: 0 when TOOL refuses FIXTURE, writes nothing and says PATTERN (an ERE);
 # 1 when it writes the executable or refuses with another sentence; 2 otherwise.
 require_body_refusal() {
   local tool="$1" fixture="$2" pattern="$3" rc=0
   rm -f "$WORK/$fixture.req$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.req$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.req$EXE" --pipeline typed --prelude --probe-phase \
     > "$WORK/$fixture.req.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.req$EXE" ]; then
     echo "decisive: $fixture is not refused: the tool writes its executable"
@@ -6419,14 +7698,14 @@ require_body_mutation() {
   build_tool "$TOOL_SRC" "$WORK/req_tool" || return 2
   require_body_refusal "$WORK/req_tool$EXE" "$@"
 }
-REQ_IMPL_PATTERN="^iyi-compile-native: declarations: can't run .*pipeline_require_again/r\.iyi's top-level code where hosted runs it: .*pipeline_require_again_impl\.iyi requires \"\./pipeline_require_again/r\" inside a class or module body"
-REQ_DEF_PATTERN="^iyi-compile-native: bodies: Syntax error in .*pipeline_require_in_def\.iyi:2:5: can't require inside def$"
+REQ_IMPL_PATTERN="^iyi-compile-native: declarations: can't require inside type declarations$"
+REQ_DEF_PATTERN="^iyi-compile-native: bodies: can't require inside def$"
 req_baseline=1
 for spec in "pipeline_require_again_impl|can't require inside type declarations|$REQ_IMPL_PATTERN" \
   "pipeline_require_in_def|can't require inside def|$REQ_DEF_PATTERN"; do
   fixture="${spec%%|*}"; rest="${spec#*|}"; hosted_sentence="${rest%%|*}"; pattern="${rest#*|}"
   hs=0
-  "$IYI" build -o "$WORK_NATIVE/$fixture.req.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.req.hosted.log" 2>&1 || hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.req.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.req.hosted.log" 2>&1 || hs=$?
   if [ "$hs" -ne 1 ] || ! grep -qx "Error: $hosted_sentence" "$WORK/$fixture.req.hosted.log"; then
     echo "  FAIL: hosted does not refuse $fixture: $hosted_sentence"
     head -8 "$WORK/$fixture.req.hosted.log"
@@ -6442,9 +7721,8 @@ for spec in "pipeline_require_again_impl|can't require inside type declarations|
   fi
 done
 if [ "$req_baseline" -eq 1 ]; then
-  prove_mutation "a file first required in a body runs at a later top-level require" "$LOADER_SRC" \
-    '          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)' \
-    '          unless placed.has_key?(fn) || imported.has_key?(fn)' \
+  prove_mutation "a require a macro writes in a type is read as one at the top level" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '  parser.type_nest = 1 if in_type' '  nil' \
     -- require_body_mutation pipeline_require_again_impl "$REQ_IMPL_PATTERN" || status=1
   prove_mutation "a require a macro writes in a def body is placed" "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '  parser.def_nest = 1 if in_def' '  nil' \
@@ -6489,7 +7767,7 @@ refusal_position() {
 macro_local_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.ml$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.ml$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.ml$EXE" --pipeline typed --prelude --probe-phase \
     > "$WORK/$fixture.ml.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.ml$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -6513,7 +7791,7 @@ macro_local_run() {
   local tool="$1" fixture="$2" rc=0 target=""
   [ "$CAN_RUN_OWN" -eq 1 ] && target="$OWN_TARGET"
   rm -f "$WORK/$fixture.mlr$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.mlr$EXE" --pipeline typed --prelude --probe-phase \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.mlr$EXE" --pipeline typed --prelude --probe-phase \
     ${target:+--target "$target"} > "$WORK/$fixture.mlr.log" 2>&1 || rc=$?
   if [ ! -e "$WORK/$fixture.mlr$EXE" ]; then
     if [ "$rc" -eq 1 ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.mlr.log"; then
@@ -6539,7 +7817,7 @@ macro_local_run_mutation() {
 macro_local_baseline=1
 for fixture in $MACRO_LOCAL_REFUSED; do
   hs=0
-  "$IYI" build -o "$WORK_NATIVE/$fixture.ml.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.ml.hosted.log" 2>&1 || hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.ml.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.ml.hosted.log" 2>&1 || hs=$?
   { refusal_position "$WORK/$fixture.ml.hosted.log" "In "; grep '^Error: ' "$WORK/$fixture.ml.hosted.log" | head -1; } > "$WORK/$fixture.ml.hosted"
   if [ "$hs" -ne 1 ] || ! grep -q "^Error: \(undefined \(local variable or \)\{0,1\}method '[a-z]*' for \|read before assignment to local variable '[a-z]*'$\)" "$WORK/$fixture.ml.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture as an undefined method"
@@ -6556,7 +7834,7 @@ for fixture in $MACRO_LOCAL_REFUSED; do
   fi
 done
 for fixture in $MACRO_LOCAL_RUNS; do
-  if ! "$IYI" build -o "$WORK_NATIVE/$fixture.mlh$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.mlh.log" 2>&1 ||
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.mlh$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.mlh.log" 2>&1 ||
      ! run_fixture "$WORK/$fixture.mlh$EXE" "$fixture.mlh" || [ "$RUN_KIND $RUN_STATUS" != "exit 0" ]; then
     echo "  FAIL: hosted does not build and run $fixture"
     head -8 "$WORK/$fixture.mlh.log"
@@ -6597,8 +7875,8 @@ if [ "$macro_local_baseline" -eq 1 ]; then
     '    parser = Parser.new(rep.output, file, nil, scopes)' '    parser = Parser.new(rep.output, file)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level macro's expansion is parsed without the top-level locals" "$TOP_LEVEL_SRC" \
-    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
-    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, in_derive: InlineMacroLedger.expanding_derive?)' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level block's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
     '      block.args.each { |arg| declare_local(arg) }' '      nil' \
@@ -6708,7 +7986,7 @@ USER_MAIN_REFUSALS="pipeline_user_main_signature pipeline_user_main_argv pipelin
 user_main_run() {
   local tool="$1" fixture="$2" want="$3" rc=0
   rm -f "$WORK/$fixture.um$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --prelude --probe-phase > "$WORK/$fixture.um.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.um$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.um.log"; then
@@ -6730,7 +8008,7 @@ user_main_run() {
 user_main_refusal() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.um$EXE"
-  (cd "$REPO" && "$tool" "bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" --pipeline typed --prelude --probe-phase) \
+  (cd "$REPO" && gate_run "$tool" "bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.um$EXE" --pipeline typed --prelude --probe-phase) \
     > "$WORK/$fixture.um.log" 2>&1 || rc=$?
   if [ -e "$WORK/$fixture.um$EXE" ]; then
     echo "decisive: $fixture is not refused"
@@ -6754,7 +8032,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $USER_MAIN_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.um.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.um.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.um.hosted$EXE" "$fixture.um.hosted" one two || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ] ||
        [ -s "$WORK/$fixture.um.hosted.out" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want printing nothing ($RUN_KIND $RUN_STATUS)"
@@ -6776,7 +8054,7 @@ fi
 um_refusals=1
 for fixture in $USER_MAIN_REFUSALS; do
   hs=0
-  (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "bench/fixtures/$fixture.iyi") > "$WORK/$fixture.um.hosted.log" 2>&1 || hs=$?
+  (cd "$REPO" && gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.um.hosted$EXE" "bench/fixtures/$fixture.iyi") > "$WORK/$fixture.um.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/$fixture.um.hosted.log" | head -1 > "$WORK/$fixture.um.hosted"
   if [ "$hs" -ne 1 ] || ! grep -q '^Error: fun redefinition with different signature (was `' "$WORK/$fixture.um.hosted"; then
     echo "  FAIL: hosted does not refuse $fixture as a fun redefined with another signature"
@@ -6860,7 +8138,7 @@ macro_refusal_check() {
 macro_hosted_ok=1
 while IFS='|' read -r fixture hosted words; do
   [ -n "$hosted" ] || continue
-  "$IYI" build --prelude=empty -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build --prelude=empty -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1; hs=$?
   if [ "$hs" -eq 0 ] || [ "$hs" -ge 126 ] || ! grep -Fq -- "$hosted" "$WORK/$fixture.hosted"; then
     echo "  FAIL: hosted did not refuse $fixture with: $hosted"
     head -8 "$WORK/$fixture.hosted"
@@ -6896,7 +8174,7 @@ GENERIC_PARENT_REFUSALS="gparent_undefined gparent_undefined_proc"
 generic_parent_run() {
   local tool="$1" fixture="$2" want="$3" rc=0 said
   rm -f "$WORK/$fixture.gp$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gp$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gp$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --probe-phase > "$WORK/$fixture.gp.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     said=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gp.log")
@@ -6921,10 +8199,10 @@ generic_parent_mutation() {
 # builds it or words the refusal otherwise; 2 when hosted builds it.
 generic_parent_refused() {
   local tool="$1" fixture="$2" expected actual
-  expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gpr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+  expected=$(gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gpr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
   [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $fixture"; return 2; }
   rm -f "$WORK/$fixture.gpr$EXE"
-  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gpr$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gpr$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --probe-phase > "$WORK/$fixture.gpr.log" 2>&1
   actual=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gpr.log" | sed -E 's/^Error: //; s/^iyi-compile-native: [a-z_]+: //')
   if [ -e "$WORK/$fixture.gpr$EXE" ] || [ "$actual" != "$expected" ]; then
@@ -6943,7 +8221,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $GENERIC_PARENT_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
       cat "$WORK/$fixture.gp.hosted.log"
@@ -7042,7 +8320,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for pair in $GENERIC_MERGE_RUNS; do
     fixture="${pair%%:*}"
     want="${pair##*:}"
-    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+    if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
        ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
       echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
       cat "$WORK/$fixture.gp.hosted.log"
@@ -7061,6 +8339,54 @@ else
   host_limited "selfhost_pipeline: the generic-merge programs run on macOS arm64 and Linux x86_64 only"
 fi
 
+# instance_sizeof of a class an unfolded `typeof` names (hosted folds it only when the operand is no `typeof`, and codegen
+# measures `llvm_struct_type(type.sizeof_type)` itself otherwise: the number the fold gives): the program builds and runs as
+# hosted's. Any other unfolded operand (a struct, a metaclass, a module, a union) is an error of hosted's own.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" lower_instance_sizeof; then
+    echo "  lower_instance_sizeof runs as hosted's: $(tr '\n' ' ' < "$WORK/lower_instance_sizeof.runcheck.typed.out" | cut -c1-100)"
+  else
+    echo "  FAIL: lower_instance_sizeof does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "an instance_sizeof of a typeof of a class is measured as the fold measures it" \
+    "$REPO/src/compiler/lower/lower.iyi" \
+    '  unless folded_instance_layout_of?(low, exp) || (exp.is_a?(TypeOf) && type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct?)' \
+    '  unless folded_instance_layout_of?(low, exp)' -- \
+    closure_run_refusal_check lower_instance_sizeof || status=1
+else
+  host_limited "selfhost_pipeline: the run check of lower_instance_sizeof needs a host that runs the programs it builds"
+fi
+
+# A module whose body is one inline macro site (`{% if %}`, `{% for %}`) is split into what is declared and what runs with the site
+# kept as written, which the main pass expands: it builds and runs as hosted's. A mutant that walks the unexpanded branch fails
+# to build (the main pass types the macro text), which is a divergence too.
+module_site_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err"; then
+    echo "  $1: the mutant's typed pipeline fails on it: $(grep -m1 -E '^(iyi-compile-native|iyi: panic): ' "$WORK/$1.runcheck.log" | cut -c1-160)"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_module_single_macro_body; then
+    echo "  pipeline_module_single_macro_body runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_module_single_macro_body.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_module_single_macro_body does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a module body that is one macro site is walked as unexpanded macro text" \
+    "$REPO/src/compiler/compiler.iyi" \
+    $'      if child.is_a?(MacroIf)\n        declarations.concat(annotations)' $'      if false && child.is_a?(MacroIf)\n        declarations.concat(annotations)' -- \
+    module_site_mutation_check pipeline_module_single_macro_body || status=1
+else
+  host_limited "selfhost_pipeline: the run check of pipeline_module_single_macro_body needs a host that runs the programs it builds"
+fi
+
 echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a
@@ -7070,7 +8396,7 @@ pipeline_check() {
   build_tool "$TOOL_SRC" "$WORK/mut_tool" || return 2
   local sa=0 sb=0 run_status=0 refusal expected
   rm -f "$WORK/mut_a$EXE" "$WORK/mut_b$EXE"
-  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/mut_a$EXE" --pipeline typed --probe-phase >"$WORK/mut_a.log" 2>"$WORK/mut_a.err" || sa=$?
+  gate_run "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/mut_a$EXE" --pipeline typed --probe-phase >"$WORK/mut_a.log" 2>"$WORK/mut_a.err" || sa=$?
   if [ "$sa" -ne 0 ]; then
     echo "  INVALID: compiler failed to build lower_exit (exit $sa)" >&2
     cat "$WORK/mut_a.log" "$WORK/mut_a.err" >&2
@@ -7097,13 +8423,13 @@ pipeline_check() {
       return 1
     fi
   fi
-  "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_instance_sizeof.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
+  gate_run "$WORK/mut_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/mut_b$EXE" --pipeline typed --probe-phase >"$WORK/mut_b.log" 2>"$WORK/mut_b.err" || sb=$?
   refusal="$(pipeline_first_refusal "$WORK/mut_b.log")"
   if [ "${_PM_ARMED:-0}" = 0 ]; then
-    case "$refusal" in 'lower: fail: '*InstanceSizeOf*) ;; *) echo "  INVALID: baseline did not reach the expected InstanceSizeOf refusal" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
+    case "$refusal" in 'lower: fail: '*'constant FRACTION is an operator call'*) ;; *) echo "  INVALID: baseline did not reach the expected refusal of a constant that is a float quotient" >&2; cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2; return 2 ;; esac
     expected="iyi-compile-native: lower: ${refusal#lower: fail: }"
     if [ "$sb" -ne 1 ] || [ -e "$WORK/mut_b$EXE" ] || ! grep -Fxq "$expected" "$WORK/mut_b.err"; then
-      echo "  INVALID: baseline InstanceSizeOf refusal did not match its exact compiler diagnostic" >&2
+      echo "  INVALID: baseline refusal did not match its exact compiler diagnostic" >&2
       cat "$WORK/mut_b.log" "$WORK/mut_b.err" >&2
       return 2
     fi
@@ -7117,7 +8443,7 @@ pipeline_check() {
     return 0
   fi
   if [ "$sb" -eq 0 ] && { [ -e "$WORK/mut_b$EXE" ] || [ "$refusal" = "$(cat "$WORK/pipeline.expected-phase")" ]; }; then
-    echo "decisive: InstanceSizeOf refusal exited successfully or produced an executable"
+    echo "decisive: the refusal of a proc literal that passes a large value exited successfully or produced an executable"
     return 1
   fi
   echo "  INVALID: mutated refusal did not match the baseline (exit $sb)" >&2
@@ -7204,14 +8530,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     echo "  INVALID: late virtual subclass mutation has no passing baseline" >&2; status=1
   fi
   if [ "$nested_baseline" -eq 1 ]; then
+    # The declarations pass refuses an import whose file the loader left out, before the lowering meets it without its unit.
     prove_mutation "the loader omits class-scoped imports" "$REPO/src/compiler/loader.iyi" \
       'collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, [] of String, true)' \
       'nil' -- nested_import_mutation_check \
-      src/compiler/lower/pending.iyi '^lower: visit\(import pipeline_import_leaf_b without its resolved unit\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+      src/compiler/semantic/top_level.iyi '^`import pipeline_import_leaf_b` names a module this file does not reach ' || status=1
     prove_mutation "the loader omits module-scoped imports" "$REPO/src/compiler/loader.iyi" \
       'collect_import_paths(node.as(ModuleDef).body, into, engine, filename, user_imports, [] of String, true)' \
       'nil' -- nested_import_mutation_check \
-      src/compiler/lower/pending.iyi '^lower: visit\(import pipeline_import_leaf without its resolved unit\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+      src/compiler/semantic/top_level.iyi '^`import pipeline_import_leaf` names a module this file does not reach ' || status=1
   else
     echo "  INVALID: nested import mutations have no passing baseline" >&2; status=1
   fi
@@ -7269,9 +8596,9 @@ run_table_probe() {
   local tool="$1" input="$2" stem="$3" with_prelude="$4" rc=0
   rm -f "$WORK/$stem$EXE" "$WORK/$stem$EXE.refusals" "$WORK/$stem$EXE.names"
   if [ "$with_prelude" = yes ]; then
-    "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
+    gate_run "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --prelude --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
   else
-    "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
+    gate_run "$tool" "$input" -o "$WORK_NATIVE/$stem$EXE" --pipeline typed --probe-phase --keep-going >"$WORK/$stem.log" 2>"$WORK/$stem.err" || rc=$?
   fi
   if grep -q 'BUG:' "$WORK/$stem.log" "$WORK/$stem.err"; then
     echo "  INVALID: $stem table probe reported a compiler BUG" >&2
@@ -7395,11 +8722,11 @@ fi
 root_comparison_check() {
   local ts=0 hs=0
   build_tool "$TOOL_SRC" "$WORK/root_tool" || return 2
-  if ! "$WORK/root_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/root_test$EXE" --pipeline typed --probe-phase > "$WORK/root_test.log" 2>&1; then
+  if ! gate_run "$WORK/root_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/root_test$EXE" --pipeline typed --probe-phase > "$WORK/root_test.log" 2>&1; then
     echo "  INVALID: native root did not build" >&2; cat "$WORK/root_test.log" >&2; return 2
   fi
   [ "$(probe_phase "$WORK/root_test.log")" = "link" ] || { echo "  INVALID: native root did not reach link" >&2; return 2; }
-  if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/root_hosted$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" > "$WORK/root_hosted.log" 2>&1; then
+  if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/root_hosted$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" > "$WORK/root_hosted.log" 2>&1; then
     echo "  INVALID: hosted root did not build" >&2; cat "$WORK/root_hosted.log" >&2; return 2
   fi
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
@@ -7453,9 +8780,9 @@ headline_check() {
   local line actual rc=0 expected
   build_tool "$TOOL_SRC" "$WORK/headline_tool" || return 2
   rm -f "$WORK/headline_test$EXE"
-  "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_instance_sizeof.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
+  gate_run "$WORK/headline_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_probe_reuse.iyi" -o "$WORK_NATIVE/headline_test$EXE" --pipeline typed --probe-phase >"$WORK/headline_test.log" 2>"$WORK/headline_test.err" || rc=$?
   actual="$(pipeline_first_refusal "$WORK/headline_test.log")"
-  case "$actual" in 'lower: fail: '*InstanceSizeOf*) ;; *) echo "  INVALID: expected InstanceSizeOf refusal absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
+  case "$actual" in 'lower: fail: '*'constant FRACTION is an operator call'*) ;; *) echo "  INVALID: expected refusal of a constant that is a float quotient absent" >&2; cat "$WORK/headline_test.log" "$WORK/headline_test.err" >&2; return 2 ;; esac
   expected="iyi-compile-native: lower: ${actual#lower: fail: }"
   if [ "$rc" -ne 1 ] || [ -e "$WORK/headline_test$EXE" ] || ! grep -Fxq "$expected" "$WORK/headline_test.err"; then
     echo "  INVALID: headline probe did not produce its exact refusal" >&2
@@ -7481,11 +8808,11 @@ prove_mutation "the headline reports a pass instead of a refusal" "$REPO/bench/l
 entry_check() {
   build_tool "$TOOL_SRC" "$WORK/entry_tool" || return 2
   rm -f "$WORK/entry_exit.ll" "$WORK/entry_fm.ll"
-  if ! "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/entry_exit.ll" --pipeline typed --emit ir >"$WORK/entry_exit.log" 2>&1; then
+  if ! gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/entry_exit.ll" --pipeline typed --emit ir >"$WORK/entry_exit.log" 2>&1; then
     echo "  INVALID: entry exit IR did not compile" >&2; cat "$WORK/entry_exit.log" >&2; return 2
   fi
   local rc=0
-  "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_fun_main.iyi" -o "$WORK_NATIVE/entry_fm.ll" --pipeline typed --emit ir >"$WORK/entry_fm.log" 2>"$WORK/entry_fm.err" || rc=$?
+  gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_fun_main.iyi" -o "$WORK_NATIVE/entry_fm.ll" --pipeline typed --emit ir >"$WORK/entry_fm.log" 2>"$WORK/entry_fm.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "${_PM_ARMED:-0}" = 1 ] && [ ! -e "$WORK/entry_fm.ll" ] &&
        expected_refusal "$rc" "$WORK/entry_fm.err" src/compiler/ir/module.iyi '^a function or global named main already exists$'; then
@@ -7551,10 +8878,10 @@ fi
 layout_check() {
   build_tool "$TOOL_SRC" "$WORK/layout_tool" || return 2
   rm -f "$WORK/layout_box.ll" "$WORK/layout_str.ll"
-  if ! "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_class_new.iyi" -o "$WORK_NATIVE/layout_box.ll" --pipeline typed --emit ir >"$WORK/layout_box.log" 2>&1; then
+  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_class_new.iyi" -o "$WORK_NATIVE/layout_box.ll" --pipeline typed --emit ir >"$WORK/layout_box.log" 2>&1; then
     echo "  INVALID: class layout IR did not compile" >&2; cat "$WORK/layout_box.log" >&2; return 2
   fi
-  if ! "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_string_fields.iyi" -o "$WORK_NATIVE/layout_str.ll" --pipeline typed --emit ir >"$WORK/layout_str.log" 2>&1; then
+  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_string_fields.iyi" -o "$WORK_NATIVE/layout_str.ll" --pipeline typed --emit ir >"$WORK/layout_str.log" 2>&1; then
     echo "  INVALID: string layout IR did not compile" >&2; cat "$WORK/layout_str.log" >&2; return 2
   fi
   [ -f "$WORK/layout_box.ll" ] && [ -f "$WORK/layout_str.ll" ] || { echo "  INVALID: layout IR was not written" >&2; return 2; }
@@ -7579,7 +8906,7 @@ fi
 loader_if_check() {
   local rc=0
   build_tool "$REPO/bench/selfhost_loader_if_exercise.iyi" "$WORK/loader_if_drv" || return 2
-  "$WORK/loader_if_drv$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" > "$WORK/loader_if.out" 2> "$WORK/loader_if.err" || rc=$?
+  gate_run "$WORK/loader_if_drv$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" > "$WORK/loader_if.out" 2> "$WORK/loader_if.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "  INVALID: loader driver exited $rc" >&2
     cat "$WORK/loader_if.out" "$WORK/loader_if.err" >&2
@@ -7659,7 +8986,7 @@ fi
 init_edge_hosted() {
   local seed out
   for seed in 0 1 2 3 4 5 6 7; do
-    if ! IYI_INIT_SEED=$seed "$IYI" build -o "$WORK_NATIVE/init_edge_hosted$EXE" "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge_hosted.log" 2>&1; then
+    if ! IYI_INIT_SEED=$seed gate_run "$IYI" build -o "$WORK_NATIVE/init_edge_hosted$EXE" "$REPO_NATIVE/bench/fixtures/init_require_edge.iyi" > "$WORK/init_edge_hosted.log" 2>&1; then
       cat "$WORK/init_edge_hosted.log"
       return 1
     fi
@@ -7686,7 +9013,7 @@ echo "  an imported module runs after the modules the files it requires import, 
 if init_edge_hosted && init_edge_check; then
   echo "    unmutated: pass"
   prove_mutation "a module's ordering edges leave out the imports of the files it requires" "$LOADER_SRC" \
-    '        group.each { |member| deps.concat(member.imports) }' \
+    '        group.each { |member| deps.concat(member.edge_imports) }' \
     '        group.each { |member| deps.concat([] of String) }' -- init_edge_check || status=1
 else
   echo "    unmutated: FAIL (the initialiser order cannot prove anything)"
@@ -7748,7 +9075,7 @@ fi
 cwd_run() {
   local tool="$1" dir="$2" pwd="$3" entry="$4"
   rm -f "$WORK/cwd.hosted$EXE" "$WORK/cwd.native$EXE"
-  if ! (cd "$dir" && PWD="$pwd" IYI_PATH="$entry:$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/cwd.hosted$EXE" loader_cwd_link.iyi) \
+  if ! (cd "$dir" && PWD="$pwd" IYI_PATH="$entry:$REPO_NATIVE/src" gate_run "$IYI" build -o "$WORK_NATIVE/cwd.hosted$EXE" loader_cwd_link.iyi) \
     > "$WORK/cwd.hosted.log" 2>&1 || ! run_fixture "$WORK/cwd.hosted$EXE" cwd.hosted || [ "$RUN_KIND" != exit ]; then
     echo "  INVALID: hosted's loader_cwd_link in $dir (PWD $pwd) did not build and run" >&2
     cat "$WORK/cwd.hosted.log" >&2
@@ -7812,9 +9139,9 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   ln -s "$REPO/bench/fixtures" "$WORK/fxlink"
   ln -s "$REPO" "$WORK/repolink"
   hs=0; hs2=0
-  (cd "$WORK/repolink" && "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_link.hosted.log" 2>&1 || hs=$?
+  (cd "$WORK/repolink" && gate_run "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_link.hosted.log" 2>&1 || hs=$?
   grep '^Error: ' "$WORK/r3_link.hosted.log" | head -1 > "$WORK/r3_link.link.hosted"
-  (cd "$WORK/repolink" && PWD="$WORK/repolink/" "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_slash.hosted.log" 2>&1 || hs2=$?
+  (cd "$WORK/repolink" && PWD="$WORK/repolink/" gate_run "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_slash.hosted.log" 2>&1 || hs2=$?
   grep '^Error: ' "$WORK/r3_slash.hosted.log" | head -1 > "$WORK/r3_link.slash.hosted"
   rc=0; cwd_check "$WORK/tool$EXE" || rc=$?
   rc3=0; r3_link_check "$WORK/tool$EXE" || rc3=$?
@@ -7845,11 +9172,11 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       '    Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
       '    Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes getcwd off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    return spelled unless cwd = hosted_working_dir' \
-      '    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir' \
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes the collapsed working directory off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), ' \
-      '    relative_to(spelled, TopLevelVisitor.host_spelling(Loader.collapse(cwd)), ' -- r3_link_mutation || status=1
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir\n    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), ' \
+      $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir\n    relative_to(spelled, TopLevelVisitor.host_spelling(Loader.collapse(cwd)), ' -- r3_link_mutation || status=1
   fi
 else
   host_limited "selfhost_pipeline: the working-directory programs run on macOS arm64 and Linux x86_64 only"
@@ -7880,7 +9207,7 @@ late_mutation() {
 }
 echo "  a file required below code, and the module it imports, run where hosted runs them:"
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if ! "$IYI" build -o "$WORK_NATIVE/late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" > "$WORK/late.hosted.log" 2>&1 ||
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" > "$WORK/late.hosted.log" 2>&1 ||
      ! run_fixture "$WORK/late.hosted$EXE" late.hosted || [ "$RUN_KIND" != exit ] ||
      [ "$(tr '\n' ' ' < "$WORK/late.hosted.out")" != "A X 1 L Z " ]; then
     echo "    FAIL: hosted's loader_late_import does not print A X 1 L Z"
@@ -7889,8 +9216,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   elif late_run "$WORK/tool$EXE"; then
     echo "    unmutated: pass (A X 1 L Z, as hosted)"
     prove_mutation "an import's path is read from the directory of the file that writes it" "$LOADER_SRC" \
-      'if one = @iyi_path.find(mod_path, @project_root, @header_root, false)' \
-      'if one = @iyi_path.find(mod_path, relative_dir, @header_root, false)' -- late_mutation || status=1
+      '    relative = inside_package ? nil : @project_root' \
+      '    relative = inside_package ? nil : Loader.dirname(@import_stack.last)' -- late_mutation || status=1
     prove_mutation "only the entry's imports run as initialisers" "$LOADER_SRC" \
       $'    modules.each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' \
       $'    modules[modules.size - 1, 1].each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' -- late_mutation || status=1
@@ -7923,9 +9250,9 @@ if single_check; then
   echo "    unmutated: pass"
   prove_mutation "a single-file root keeps its . and .." "$LOADER_SRC" \
     '    cleaned_root = Loader.collapse(Loader.clean_path(root_file))
-    source = File.read(cleaned_root)' \
+    BuildInputs.observe(cleaned_root)' \
     '    cleaned_root = Loader.clean_path(root_file)
-    source = File.read(cleaned_root)' -- single_check || status=1
+    BuildInputs.observe(cleaned_root)' -- single_check || status=1
 else
   echo "    unmutated: FAIL (the single-file root cannot prove anything)"
   status=1
@@ -7936,7 +9263,7 @@ pipeline_loader_if_check() {
   local rc=0
   build_tool "$TOOL_SRC" "$WORK/loader_pipeline_tool" || return 2
   rm -f "$WORK/loader_entry$EXE"
-  if ! "$WORK/loader_pipeline_tool$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" -o "$WORK_NATIVE/loader_entry$EXE" --pipeline typed > "$WORK/loader_entry.build" 2>&1; then
+  if ! gate_run "$WORK/loader_pipeline_tool$EXE" "$REPO_NATIVE/bench/fixtures/loader_if_entry.iyi" -o "$WORK_NATIVE/loader_entry$EXE" --pipeline typed > "$WORK/loader_entry.build" 2>&1; then
     echo "  INVALID: loader entry did not compile" >&2
     cat "$WORK/loader_entry.build" >&2
     return 2
@@ -7958,7 +9285,7 @@ if pipeline_loader_if_check; then
   echo "    unmutated: pass"
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     prove_mutation "post-splice runtime code is dropped" "$COMPILER_SRC" \
-      'Loader.run_order(resolved, runtime_by_unit, top_level)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode)' -- pipeline_loader_if_check || status=1
+      'Loader.run_order(resolved, runtime_by_unit, top_level, placed)' 'Loader.run_order(resolved, runtime_by_unit, [] of ASTNode, placed)' -- pipeline_loader_if_check || status=1
   else
     host_limited "selfhost_pipeline: post-splice runtime mutation requires macOS arm64"
   fi
@@ -7976,7 +9303,7 @@ macro_statement_mutation_check() {
   local stem="$1" sentence="${2:-undefined macro variable 'foo'}" rc=0
   build_tool "$TOOL_SRC" "$WORK/macro_statement_tool" || return 2
   rm -f "$WORK/macro_statement_mut$EXE"
-  "$WORK/macro_statement_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+  gate_run "$WORK/macro_statement_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
     -o "$WORK_NATIVE/macro_statement_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/macro_statement_mut.log" 2>&1 || rc=$?
   if [ -e "$WORK/macro_statement_mut$EXE" ]; then
     echo "decisive: $stem is built"
@@ -8016,7 +9343,7 @@ type_path_mutation_check() {
   local rc=0
   build_tool "$TOOL_SRC" "$WORK/type_path_tool" || return 2
   rm -f "$WORK/type_path_mut$EXE"
-  "$WORK/type_path_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_type_path.iyi" \
+  gate_run "$WORK/type_path_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_macro_type_path.iyi" \
     -o "$WORK_NATIVE/type_path_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/type_path_mut.log" 2>&1 || rc=$?
   [ -e "$WORK/type_path_mut$EXE" ] && return 0
   if [ "$rc" -eq 1 ] && grep -Eq "panic: |^iyi-compile-native: " "$WORK/type_path_mut.log"; then
@@ -8055,7 +9382,7 @@ lone_site_mutation_check() {
   for stem in pipeline_macro_lone_if_broken pipeline_macro_lone_for_broken; do
     rc=0
     rm -f "$WORK/lone_site_mut$EXE"
-    "$WORK/lone_site_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+    gate_run "$WORK/lone_site_tool$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
       -o "$WORK_NATIVE/lone_site_mut$EXE" --pipeline typed --prelude --probe-phase > "$WORK/lone_site_mut.log" 2>&1 || rc=$?
     if [ -e "$WORK/lone_site_mut$EXE" ]; then
       echo "decisive: $stem is built"
@@ -8139,7 +9466,7 @@ loop_port_refuses() {
 }
 for bad in pipeline_loop_refusal_until_broken pipeline_loop_refusal_block_broken \
            pipeline_loop_refusal_nested_broken pipeline_loop_refusal_inner_broken; do
-  "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
+  gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1; hs=$?
   if [ "$hs" -eq 1 ] && grep -Fq -- "$LOOP_REFUSAL" "$WORK/$bad.hosted" &&
      loop_port_refuses "$WORK/tool$EXE" "$bad" > "$WORK/$bad.port" 2>&1; then
     echo "  $bad refused by hosted and native: $LOOP_REFUSAL"
@@ -8167,6 +9494,434 @@ loop_refusal_mutation_check() {
 prove_mutation "a while loop drops the refusals of the passes it discards" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }' \
   '        nil' -- loop_refusal_mutation_check || status=1
+
+# decl_path_crash_mutation_check FIXTURE TEXT: 1 when the tool rebuilt from the patched source stops on FIXTURE with a BUG
+# that carries TEXT (a body left untyped, a pending include missing: the pipeline's own check of itself, which
+# closure_run_refusal_check does not take for a refusal), 0 when it builds the fixture and runs it as hosted's, 2
+# otherwise.
+decl_path_crash_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/decl_path_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/decl_path_tool$EXE" "$1" 2> "$WORK/decl_path.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/decl_path.mutant.err" &&
+     grep -Fq -- "$2" "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant stops on: $2"
+    return 1
+  fi
+  cat "$WORK/decl_path.mutant.err" >&2
+  return "$rc"
+}
+echo "== 4n. A declaration's path prefix"
+# `class Inner::Extra` is declared in the type its prefix names, found as hosted's lookup_type_def_name_creating_modules
+# finds it (top_level_visitor.cr 3284-3314, path_lookup.cr lookup_path_item without the namespaces): the current type's
+# own types, its own name, its ancestors (the superclass chain, the included modules, a generic superclass through its
+# generic), the file's imports; a later name in the type before it; a name no type holds is made a module. The port
+# looked the prefix up in the current type's own types only, so `class Inner::Extra` under `class Derived < Base` made
+# Derived::Inner and the declaration never reached Base::Inner (pipeline_decl_path_prefix, which hosted runs). Each
+# mutation below puts one rule of the lookup back to the old reading, and the pipeline refuses the fixture.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for decl_path_fixture in pipeline_decl_path_prefix pipeline_decl_path_macro_site pipeline_decl_path_ancestors; do
+    if closure_run_check "$WORK/tool$EXE" "$decl_path_fixture"; then
+      echo "  $decl_path_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$decl_path_fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $decl_path_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "the ancestors of the current type are not searched for a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' \
+    $'      next if true\n      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a prefix is searched one ancestor level only" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' \
+    '      if match = (parent.is_a?(NamedType) ? parent.as(NamedType).lookup_type(name) : nil)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a prefix does not find the current type's own name" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name' \
+    '    if false && lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a prefix is searched in the namespaces around the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    imports ? imported_type?(name) : nil\n  end' \
+    $'    if ns = scope.namespace\n      if match = lookup_type_def_path_item(ns, name, false, include_private, false)\n        return match\n      end\n    end\n    imports ? imported_type?(name) : nil\n  end' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a private type is not found as the first name of a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      return nil if found.private? && !include_private\n      return imports' \
+    $'      return nil if found.private?\n      return imports' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a private type is found as a later name of a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      item = lookup_type_def_path_item(curr, prefix.names[i], first, first, first && imports)' \
+    '      item = lookup_type_def_path_item(curr, prefix.names[i], first, true, first && imports)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "the loop that makes the missing modules finds the first name's own name" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        found = @program.lookup_type_def_path_item(base_type, name, false, true, i == 0 && imports)' \
+    '        found = @program.lookup_type_def_path_item(base_type, name, i == 0, true, i == 0 && imports)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a type variable of a generic is a name a prefix finds" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    if vars = scope.generic_type_vars\n      return nil if vars.includes?(name)\n    end\n    if found = scope.lookup_type(name)' \
+    '    if found = scope.lookup_type(name)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "an alias in a prefix is not followed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    if owner.is_a?(AliasType)\n      aliased = remove_alias_if_simple(owner)' \
+    $'    if false && owner.is_a?(AliasType)\n      aliased = remove_alias_if_simple(owner)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "an alias that is the whole prefix is not removed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    target = @program.remove_alias_if_simple(target.as(Type)) if target' \
+    '    target = target ? target.as(Type) : nil' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
+    $'    t = @program.lookup_type_path_any?(node.name, @current_type)\n    # Unit assembly uses' -- \
+    decl_path_crash_mutation_check pipeline_decl_path_prefix 'BUG: the analysed program has no type for the call to puts' || status=1
+  prove_mutation "a generic superclass's types are not found through a later name of a path" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \
+    $'      holder = parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a first name is not looked up through the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        found = lookup_path_item_in_parents(scope, first_name)' \
+    '        found = own ? nil : lookup_path_item_in_parents(scope, first_name)' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a generic superclass's types are not found by a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
+    $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' \
+    $'      holder = parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  # The lookup as the file that wrote the definition sees names (declared_scope_in_file): without it the definitions of the
+  # imported files, a site's expansion among them, name no declared type and the typed pipeline refuses the program.
+  prove_mutation "a definition an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    found = @program.declared_type_of?(name, owner)' \
+    '    found = nil' -- \
+    closure_run_refusal_check pipeline_decl_path_macro_site || status=1
+  prove_mutation "a definition with a prefix an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \
+    $'      scope = nil\n    end\n    return nil unless scope.is_a?(ModuleType)' -- \
+    closure_run_refusal_check pipeline_decl_path_macro_site || status=1
+  prove_mutation "the wrapper the compiler makes of an enum under a prefix names a type where it is typed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if path.names.size == 1 && path.names[0].includes?("::")' \
+    '    if false && path.names.size == 1 && path.names[0].includes?("::")' -- \
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a type variable of a generic parent is no name to a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        if written && index\n          if solved = generic_parent_argument(scope, written, index)\n            return solved\n          end\n        end\n        next' \
+    '        next' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a type variable of a parent's generic parent is the parent's parameter, not the argument written for it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        if held && written && match.is_a?(TypeParameterType)' \
+    '        if false && held && written && match.is_a?(TypeParameterType)' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a module an include repeats moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' \
+    '    return nil if false && @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a name is not looked up in the ancestors of the namespaces around the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        found = lookup_path_item_in_parents(scope, first_name)' \
+    '        found = own ? lookup_path_item_in_parents(scope, first_name) : nil' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a generic parent's answer in its own parameters is not the instance's argument (type position)" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'          if match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' \
+    $'          if false && match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a generic parent's answer in its own parameters is not the instance's argument (restriction)" "$REPO/src/compiler/types/lookup.iyi" \
+    $'          if match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' \
+    $'          if false && match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a scope a superclass argument is looked up in is the subclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        return cls.superclass_scope || owner if node.object_id == written.object_id' \
+    '        return owner if node.object_id == written.object_id' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a scope the argument of an include that names no path is looked up in is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    owner.namespace || owner\n  end' \
+    $'    owner\n  end' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an instance of a generic is the generic a type already includes" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)\n      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }\n    end' \
+    '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
+    decl_path_crash_mutation_check pipeline_decl_path_ancestors 'BUG: pending generic include is missing from Twice' || status=1
+  prove_mutation "an instance of a generic a type includes again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)' \
+    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a generic superclass's argument is looked up in the subclass when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        args = node.type_vars.map { |arg| remove_alias_if_simple(parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node))) }' \
+    '        args = node.type_vars.map { |arg| remove_alias_if_simple(lookup_type_node(arg, owner)) }' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an include's argument is not looked up in the ancestors the type had at the include" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      entry.ancestors.each do |ancestor|' \
+    '      ([] of Type).each do |ancestor|' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an include's argument names a type the including type declares after the include" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if (vars && vars.includes?(first)) || entry.own_names.includes?(first)' \
+    '    if (vars && vars.includes?(first)) || owner.types.has_key?(first)' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "the first of two instances of one generic answers for it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    @pending_generic_includes.reversed.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' \
+    $'    @pending_generic_includes.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an instance written the same twice is the same instance, whatever its names are" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          same = false unless now && before && now.macro_same?(before)' \
+    '          same = false unless argument.to_s == other.to_s' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an include's argument is looked up in the namespace when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        args = node.type_vars.map { |arg| remove_alias_if_simple(parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node))) }' \
+    '        args = node.type_vars.map { |arg| remove_alias_if_simple(lookup_type_node(arg, parent_argument_scope(arg, owner, node))) }' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a generic subclass's argument that names no parameter of it is looked up in the subclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return owner unless argument.is_a?(Path) && !argument.as(Path).global && !vars.includes?(argument.as(Path).names[0])' \
+    '      return owner' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an alias of a generic instance is a namespace a prefix declares in" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' \
+    '    if false && target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' -- \
+    after_typing_mutation_check pipeline_decl_path_alias_instance_broken "Real(Int32) can't be used as a namespace" || status=1
+  prove_mutation "a class variable without an initializer in a class an inline macro site declares is not read" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
+    '    t = @program.declared_scopes[node.name]?' -- \
+    after_typing_mutation_check pipeline_decl_path_site_cvar_broken "class variable '"'"'@@cv'"'"' of Sub::A is not nilable (it's Int32) so it must have an initializer" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_decl_path_prefix's run check needs a host that runs the programs it builds"
+fi
+echo "== 4o. A name in a body is looked up through the ancestors around it"
+# Hosted looks a type name up in Type#lookup_path_item: the type's own types, its own name, its ancestors (each through its
+# own), then the same at each namespace around it, outward (path_lookup.cr 118-176). The port took a namespace's own types
+# only, so `Marker` in `class Base < Up; class Slot` bound the top-level Marker where hosted binds `Up::Marker` (and a
+# parent's parent was not searched). A module a type includes again keeps its place among the ancestors (types.cr
+# ModuleType#include). A generic instance among the ancestors answers with its generic's types, for a body and for a type
+# restriction. pipeline_lookup_ancestors prints each lookup's answer, which hosted runs. The names a file imports are looked
+# up where hosted keeps them, after the types and ancestors between the code and the program or the unit module
+# (pipeline_lookup_imports): the port looked an import up before any namespace around the code. A generic class written as a
+# superclass with no type arguments is refused (pipeline_bare_generic_superclass_broken). Each mutation puts one rule back.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for lookup_fixture in pipeline_lookup_ancestors pipeline_lookup_imports; do
+    if closure_run_check "$WORK/tool$EXE" "$lookup_fixture"; then
+      echo "  $lookup_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$lookup_fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $lookup_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a file's imports are looked up before the namespaces around the code, for a body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      if found.nil? && hosts && imports_open' \
+    '      if found.nil? && imports_open' -- \
+    closure_run_refusal_check pipeline_lookup_imports || status=1
+  prove_mutation "a file's imports are looked up before the namespaces around the code, for a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
+    '      elsif hosts && imports_open' \
+    '      elsif imports_open' -- \
+    closure_run_refusal_check pipeline_lookup_imports || status=1
+  prove_mutation "a unit module does not keep the imports of its file" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit' \
+    '      hosts = scope.is_a?(SemanticProgram)' -- \
+    closure_run_refusal_check pipeline_lookup_imports || status=1
+  prove_mutation "the ancestors of the namespaces around a type are not searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        found = lookup_path_item_in_parents(scope, first_name)' \
+    '        found = own ? lookup_path_item_in_parents(scope, first_name) : nil' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "the ancestors of the type itself are not searched for a first name" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        found = lookup_path_item_in_parents(scope, first_name)' \
+    '        found = own ? nil : lookup_path_item_in_parents(scope, first_name)' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "an ancestor's own ancestors are not searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        if match = lookup_path_item_in_parents(scope, name, memo)' \
+    '        if false && (match = lookup_path_item_in_parents(scope, name, memo))' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a module included again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' \
+    '      nil' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a generic instance a generic module includes twice is included twice" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?' \
+    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a generic instance's types are not found among the ancestors of a body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \
+    $'      holder = parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a generic instance's types are not found among the ancestors of a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
+    $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' \
+    $'      holder = parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
+fi
+bare_generic="generic type arguments must be specified when inheriting Box(T)"
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_bare_generic_superclass_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_bare_generic_superclass_broken.iyi" > "$WORK/pipeline_bare_generic_superclass_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$bare_generic" "$WORK/pipeline_bare_generic_superclass_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_bare_generic_superclass_broken with '$bare_generic'"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_bare_generic_superclass_broken "$bare_generic"; then
+  echo "  pipeline_bare_generic_superclass_broken refused by hosted and native: $bare_generic"
+else
+  echo "  FAIL: the port did not refuse pipeline_bare_generic_superclass_broken with '$bare_generic'"
+  status=1
+fi
+prove_mutation "a generic class with no type arguments is a superclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if superclass.is_a?(GenericClassType)' \
+  '        if false && superclass.is_a?(GenericClassType)' -- \
+  after_typing_mutation_check pipeline_bare_generic_superclass_broken "$bare_generic" || status=1
+bare_module="generic type arguments must be specified when including Tagged(T)"
+for bare_fixture in pipeline_bare_generic_include_broken pipeline_bare_generic_extend_broken; do
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$bare_fixture.hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/$bare_fixture.iyi" > "$WORK/$bare_fixture.hosted" 2>&1 ||
+     ! grep -Fq -- "$bare_module" "$WORK/$bare_fixture.hosted"; then
+    echo "  FAIL: hosted did not refuse $bare_fixture with '$bare_module'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bare_fixture" "$bare_module"; then
+    echo "  $bare_fixture refused by hosted and native: $bare_module"
+  else
+    echo "  FAIL: the port did not refuse $bare_fixture with '$bare_module'"
+    status=1
+  fi
+done
+prove_mutation "a generic module with no type arguments is included" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil unless name.is_a?(Path) && type.is_a?(GenericModuleType)' \
+  '    return nil' -- \
+  after_typing_mutation_check pipeline_bare_generic_include_broken "$bare_module" || status=1
+prove_mutation "a generic module with no type arguments is extended" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil unless name.is_a?(Path) && type.is_a?(GenericModuleType)' \
+  '    return nil' -- \
+  after_typing_mutation_check pipeline_bare_generic_extend_broken "$bare_module" || status=1
+
+echo "== 4o. R-3: a declaration under a prefix naming a type declared elsewhere"
+# Hosted iyi_check_not_reopening (top_level_visitor.cr 3190-3262): a `.iyi` file does not declare under a path whose
+# prefix names a type none of whose locations is this file, found as a type position finds it (the current type's
+# own types, its name, its ancestors, the file's imports, then each namespace around it; a generic's type variable ends
+# the search; later names in the type before them, not through a private one), and then from the program. A `.cr` file,
+# a declaration a macro wrote, a `module app/x` header, an alias this file declares, and a private type of another file
+# are not reopening. The port made a module of its own beside the type (`Int32::Zed`) and went on. Each mutation puts one
+# rule back to the old reading: the fixtures the rule refuses are built, or the ones it allows are refused.
+mkdir -p "$WORK/pipeline_reopen_unit"
+while IFS='|' read -r reopen_bad reopen_text; do
+  [ -n "$reopen_bad" ] || continue
+  if gate_run "$IYI" build -o "$WORK_NATIVE/$reopen_bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$reopen_bad.iyi" > "$WORK/$reopen_bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$reopen_text" "$WORK/$reopen_bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $reopen_bad with '$reopen_text'"
+    head -8 "$WORK/$reopen_bad.hosted"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$reopen_bad" "$reopen_text"; then
+    echo "  $reopen_bad refused by hosted and native: $reopen_text"
+  else
+    echo "  FAIL: the port did not refuse $reopen_bad with '$reopen_text'"
+    status=1
+  fi
+done <<'REOPEN_CHECKS'
+pipeline_reopen_std_broken|`Value::Zed` already exists, and this file cannot add to it
+pipeline_reopen_nested_std_broken|`Array::Zed` already exists (declared in `
+pipeline_reopen_type_var_broken|`Array::Deep` already exists (declared in `
+pipeline_reopen_generic_arg_broken|`T::X` already exists, and this file cannot add to it
+pipeline_reopen_unit/imported_broken|`Base::Extra` already exists (declared in `
+pipeline_reopen_unit/ancestor_broken|`Slot::In` already exists (declared in `
+pipeline_reopen_unit/namespace_broken|`Slot::In` already exists (declared in `
+pipeline_reopen_unit/headerless_broken|`Base::Extra` already exists (declared in `
+REOPEN_CHECKS
+reopen_text_std='`Value::Zed` already exists, and this file cannot add to it'
+reopen_text_array='`Array::Deep` already exists (declared in `'
+reopen_text_slot='`Slot::In` already exists (declared in `'
+reopen_text_base='`Base::Extra` already exists (declared in `'
+reopen_text_nested='`Array::Zed` already exists (declared in `'
+reopen_text_arg='`T::X` already exists, and this file cannot add to it'
+# reopen_text_check FIXTURE TEXT: the mutant still refuses FIXTURE but not with TEXT (decisive, 1); with TEXT, 0.
+reopen_text_check() {
+  build_tool "$TOOL_SRC" "$WORK/after_typing_tool" || return 2
+  local rc=0
+  port_refuses_fixture "$WORK/after_typing_tool$EXE" "$1" "$2" || rc=$?
+  [ "$rc" -eq 2 ] && [ ! -e "$WORK/$1.refused$EXE" ] && grep -Fq 'already exists' "$WORK/$1.refused.log" && return 1
+  return "$rc"
+}
+# reopen_two_refusals_check FIXTURE TEXT FIXTURE TEXT: the mutant builds both fixtures (decisive, 1); otherwise what
+# port_refuses_fixture answered of the worse one.
+reopen_two_refusals_check() {
+  build_tool "$TOOL_SRC" "$WORK/after_typing_tool" || return 2
+  local first=0 second=0
+  port_refuses_fixture "$WORK/after_typing_tool$EXE" "$1" "$2" || first=$?
+  port_refuses_fixture "$WORK/after_typing_tool$EXE" "$3" "$4" || second=$?
+  [ "$first" -eq 1 ] && [ "$second" -eq 1 ] && return 1
+  [ "$first" -eq 2 ] || [ "$second" -eq 2 ] && return 2
+  return 0
+}
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reopen_fixture in pipeline_reopen_allowed pipeline_reopen_unit/allowed; do
+    if closure_run_check "$WORK/tool$EXE" "$reopen_fixture"; then
+      echo "  $reopen_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reopen_fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $reopen_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a .cr file's qualified declaration is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return unless filename.ends_with?(".iyi")' '    return if false' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+  prove_mutation "a declaration a macro wrote is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return if location.nil? || path.iyi_synthetic || location.macro_expansion' \
+    '    return if location.nil? || path.iyi_synthetic' -- \
+    closure_run_refusal_check pipeline_reopen_allowed || status=1
+  prove_mutation "a type this file declares is reopened by this file" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return if @program.declared_in_file?(existing, written_in)' '      return if false' -- \
+    closure_run_refusal_check pipeline_reopen_allowed || status=1
+  prove_mutation "an alias this file declares is the type it names" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    return if existing.nil?\n' $'    return if existing.nil?\n    existing = @program.remove_alias_if_simple(existing.as(Type))\n' -- \
+    closure_run_refusal_check pipeline_reopen_allowed || status=1
+  prove_mutation "a module header's qualified name is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return if node.is_a?(ModuleDef) && node.as(ModuleDef).iyi_unit' '    return if false' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+  prove_mutation "a private type of another file is a type here" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        return nil unless declared_in_file?(item, written_in)' \
+    '        nil' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+  prove_mutation "a type nested in a public type that shares a private type's name belongs to the other file" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)' \
+    '        if false' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+else
+  host_limited "selfhost_pipeline: the run checks of R-3 need a host that runs the programs it builds"
+fi
+prove_mutation "a type without a location is not declared elsewhere" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return if existing.nil?' '    return if existing.nil? || existing.locations.nil?' -- \
+  after_typing_mutation_check pipeline_reopen_std_broken "$reopen_text_std" || status=1
+prove_mutation "the program is asked after the current type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      found = @program.lookup_reopen_path(candidate, @current_type, written_in) || @program.lookup_reopen_path(candidate, @program, written_in)' \
+  '      found = @program.lookup_reopen_path(candidate, @current_type, written_in)' -- \
+  after_typing_mutation_check pipeline_reopen_type_var_broken "$reopen_text_array" || status=1
+prove_mutation "a generic's type variable ends the search" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return nil if vars && vars.includes?(name)' '        nil' -- \
+  after_typing_mutation_check pipeline_reopen_type_var_broken "$reopen_text_array" || status=1
+prove_mutation "the namespaces around the type are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return nil if outer.nil?' '      return nil if outer.nil? || curr.is_a?(ModuleType)' -- \
+  after_typing_mutation_check pipeline_reopen_unit/namespace_broken "$reopen_text_slot" || status=1
+prove_mutation "the ancestors of a type are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      found = lookup_type_def_path_item(curr, name, own, true, holds_imports)' \
+  '      found = ((curr.is_a?(NamedType) ? curr.as(NamedType).lookup_type(name) : nil) || (holds_imports ? imported_type?(name) : nil))' -- \
+  reopen_two_refusals_check pipeline_reopen_unit/ancestor_broken "$reopen_text_slot" pipeline_reopen_generic_arg_broken "$reopen_text_arg" || status=1
+prove_mutation "the imports of every file with no module header are the program's" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      @reopen_imports = headerless_imports if curr.is_a?(SemanticProgram)' '      nil' -- \
+  after_typing_mutation_check pipeline_reopen_unit/headerless_broken "$reopen_text_base" || status=1
+prove_mutation "the names a file imports are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      holds_imports = curr.is_a?(SemanticProgram) || (curr.is_a?(ModuleType) && curr.as(ModuleType).iyi_unit)' \
+  '      holds_imports = false' -- \
+  after_typing_mutation_check pipeline_reopen_unit/imported_broken "$reopen_text_base" || status=1
+prove_mutation "the refusal names the file that declares the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '}`)" unless first.macro_expansion' '}`)" unless true' -- \
+  reopen_text_check pipeline_reopen_nested_std_broken "$reopen_text_nested" || status=1
+
+echo "== 4p. A call's argument unions are covered by a search over sets of arms, and copies are merged by what names them"
+# pipeline_cover_union_args: calls whose arguments are unions, in two and three positions, over a restricted and an
+# unrestricted one and a module's includers, are covered (hosted Cover) and run as hosted's; pipeline_cover_union_args_broken
+# has a combination of an Int32 and a String no overload takes, which hosted refuses.
+cover_refusal="expected argument #1 to 'pick' to be Int32, not (Int32 | String)"
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_cover_union_args_broken.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_cover_union_args_broken.iyi" > "$WORK/pipeline_cover_union_args_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$cover_refusal" "$WORK/pipeline_cover_union_args_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_cover_union_args_broken with '$cover_refusal'"
+  head -8 "$WORK/pipeline_cover_union_args_broken.hosted"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_cover_union_args_broken "$cover_refusal"; then
+  echo "  pipeline_cover_union_args_broken refused by hosted and native: $cover_refusal"
+else
+  echo "  FAIL: the port did not refuse pipeline_cover_union_args_broken with '$cover_refusal'"
+  status=1
+fi
+prove_mutation "a combination no arm accepts is not found" "$REPO/src/compiler/semantic/cover.iyi" \
+  '    return true if none' '    return false if none' -- \
+  refuses_with_mutation_check pipeline_cover_union_args_broken "$cover_refusal" || status=1
+prove_mutation "a search that ends on a combination some arm accepts ends uncovered" "$REPO/src/compiler/semantic/cover.iyi" \
+  '    return false if depth == positions.size' '    return true if depth == positions.size' -- \
+  prelude_mutation pipeline_cover_union_args || status=1
+# pipeline_regalloc_copies runs as a program above (the numbers it prints change when two values share a register); the
+# allocator rule for a destination redefined while its source lives has its proof in native_regalloc_exercise.sh
+# (copy_redefined), which checks the merge itself for both instruction sets whatever the host.
 
 echo
 if [ "$status" -eq 0 ]; then

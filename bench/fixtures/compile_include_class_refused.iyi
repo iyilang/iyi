@@ -1,0 +1,7 @@
+# A class is no module: `include` of one is refused as hosted refuses it (bench/selfhost_compile_exercise.sh).
+class Base
+end
+
+class Child
+  include Base
+end

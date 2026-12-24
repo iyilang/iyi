@@ -1,0 +1,17 @@
+# A macro call written in a class body whose macro writes a `require`: hosted reads the expansion inside the type and refuses
+# it (can't require inside type declarations), as it refuses a `{% begin %}` there (compile_require_again_class_refused). The
+# port reads a call's expansion the same way (macros/engine.iyi expand_or_failure inside_type), with hosted's sentence at the
+# expansion's own line and column (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+macro rq
+  require "./compile_require_again/r"
+end
+
+class Foo
+  rq
+end
+
+LibC.putchar(90)

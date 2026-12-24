@@ -1,0 +1,5 @@
+# A file an `import` finds beside the entry (the entry's directory is a search root) is named by its absolute path, as hosted
+# names it, however the entry was spelled (bench/selfhost_default_values_exercise.sh, "file names").
+import entrydir/e::{e_names}
+
+e_names

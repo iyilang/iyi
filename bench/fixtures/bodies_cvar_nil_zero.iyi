@@ -1,0 +1,35 @@
+# A class variable of type Nil declared without a value is the zero of its type (hosted get_global_var gives every global
+# `llvm_type.null`), and a def that assigns it stores the nil.
+class K
+  @@a : Nil
+  @@n : Int32?
+
+  def self.set
+    @@a = nil
+    @@n = 4
+  end
+
+  def self.a
+    @@a
+  end
+
+  def self.n
+    @@n
+  end
+end
+
+module M
+  @@z : Nil
+
+  def self.touch
+    @@z = nil
+    @@z
+  end
+end
+
+puts K.a.inspect
+puts K.n.inspect
+K.set
+puts K.a.inspect
+puts K.n
+puts M.touch.inspect

@@ -128,6 +128,7 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     (r"CRYSTAL_LOAD_DEBUG_INFO", "the runtime's own environment variable, read once by the first exception a process raises on Windows; the compiler keeps it out of a build's recorded inputs and names it in the comment that says so"),
     (r"CRYSTAL_LIBRARY_PATH", "the bootstrap Crystal package's own library-path variable: on Windows the RG8 def-body mutant is built by that toolchain, whose `.lib` files are in it, and the compiler prefers IYI_LIBRARY_PATH to it"),
     (r"crystal eval", "the other toolchain's `crystal eval` command, which the shared launcher runs"),
+    (r"\$p\.Name -match .*\|crystal", "the process names a gate's kill-time stack dump looks for on Windows: the bootstrap toolchain's compiler runs as crystal.exe"),
     (r"category.*['\"]crystal['\"]", "stale testing refusal category for crystal compatibility mode"),
     # `bench/std_dependency_floor.sh` fails when a standard library module
     # reaches an ancestor dependency, and the failure has to say where the

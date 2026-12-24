@@ -1,17 +1,19 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/location::{Location, LocMark}
-import compiler/macros/ast::{MacroId, MacroRunText, TypeNode}
+import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
+import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunResult, MacroRunProblem}
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import std/file::{File}
 import std/unicode::{Unicode}
@@ -56,15 +58,6 @@ pub class MacroFreeBinding
   end
 end
 
-# A place a textual location pragma sets, and where the text goes on after the pragma.
-class MacroLocation
-  getter place : Location
-  getter next_at : Int32
-
-  def initialize(@place : Location, @next_at : Int32)
-  end
-end
-
 pub class MacroInterpreter
   property vars : Hash(String, ASTNode)
   property str : StringBuilder
@@ -103,6 +96,11 @@ pub class MacroInterpreter
   property macro_file : String = ""
   # A site in top-level code, not a def body (see MacroMethods.site).
   property top_site : Bool = false
+  # Where the declarations hosted has read end for this site, when the site's own place is not it (a hook's body is written
+  # in its macro, and runs where the class or def that set it off is). Nil: the site's own place.
+  property site_at : Location? = nil
+  # Whether every declaration is read when the site expands (a `finished` hook).
+  property all_declared : Bool = false
   # The file shown for the macro's place (a generated expansion's is the file that called): what a `run` looks its program up
   # beside, as hosted's `@location.original_filename`. `macro_file` is the file that wrote the macro, which judges its package.
   property location_file : String = ""
@@ -132,8 +130,6 @@ pub class MacroInterpreter
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
     @unread_ends = Set(UInt64).new
-    @iterating = Hash(UInt64, Int32).new
-    @shared = Set(UInt64).new
   end
 
   def host_flags_now : Array(String)
@@ -192,94 +188,58 @@ pub class MacroInterpreter
     node
   end
 
-  # ArrayLiteral#sort_by and TupleLiteral#sort_by (hosted methods.cr:3612-3615, sort_by 3943-3963): the
-  # elements ordered by the block's value for each, compared as hosted interpret_compare compares them (a
-  # number with a number, a string or identifier with either; anything else "can't compare"). The order is
-  # Crystal's stable Slice.merge_sort! (sort_merge below), comparison for comparison, so a pair that cannot
-  # be compared is the one hosted names.
-  # The array and tuple literals a `for`, `map`, `any?`, `find` or `sort_by` is walking now. Hosted's `for` visits
-  # what the body appends and its `map` walks a snapshot, and the port does the opposite, so `<<` and `push` on a
-  # literal under a walk are refused by name (refuse_push).
-  def begin_walk(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
-      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1
-    end
-    nil
-  end
-
-  def end_walk(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
-      left = (@iterating[node.object_id]? || 1) - 1
-      if left <= 0
-        @iterating.delete(node.object_id)
-      else
-        @iterating[node.object_id] = left
-      end
-    end
-    nil
-  end
-
-  # A constant's array or tuple literal (and the ones inside it): hosted runs a `<<` on it where the site is reached,
-  # in source order, and the port expands a top-level expression's `{{ }}` after the later top-level sites.
-  def mark_shared(node : ASTNode) : Nil
-    if node.is_a?(ArrayLiteral)
-      return nil if @shared.includes?(node.object_id)
-      @shared.add(node.object_id)
-      node.as(ArrayLiteral).elements.each { |element| mark_shared(element) }
-    elsif node.is_a?(TupleLiteral)
-      return nil if @shared.includes?(node.object_id)
-      @shared.add(node.object_id)
-      node.as(TupleLiteral).elements.each { |element| mark_shared(element) }
-    end
-    nil
-  end
-
-  # Whether `<<` or `push` on *receiver* is one the port cannot match to hosted; the refusal is recorded at *call*.
-  def refuse_push(receiver : ASTNode, call : Call) : Bool
-    return false unless call.name == "<<" || call.name == "push"
-    return false unless receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral)
+  # Hosted interpret_check_args on a method of no arguments (methods.cr:3731-3790): the arguments are evaluated first
+  # (interpreter.cr visit(Call)), then a block is required or refused, then a named argument and a positional one.
+  # False once one failed, at the call.
+  def checked_no_args?(receiver : ASTNode, call : Call, uses_block : Bool) : Bool
     class_name = MacroMethods.node_class_name(receiver)
-    if @iterating.has_key?(receiver.object_id)
-      fail_at(call, "macro method '#{class_name}##{call.name}' on a collection a loop or block is walking is not ported: hosted's `for` visits what is appended and its `map` does not")
-      return true
-    end
-    if @shared.includes?(receiver.object_id)
-      fail_at(call, "macro method '#{class_name}##{call.name}' on the value of a constant is not ported: hosted runs it where the site is reached, in source order")
-      return true
-    end
-    false
-  end
-
-  def sort_by_call(receiver : ASTNode, call : Call) : ASTNode
-    class_name = MacroMethods.node_class_name(receiver)
-    # Hosted evaluates the arguments before it checks them (interpreter.cr visit(Call)).
     call.args.each { |arg| evaluate(arg) }
     if named = call.named_args
       named.each { |arg| evaluate(arg.value) }
     end
-    return Nop.new if halted?
-    block = call.block
-    if block.nil?
-      fail_at(call, "macro '#{class_name}#sort_by' is expected to be invoked with a block, but no block was given")
-      return Nop.new
+    return false if halted?
+    if uses_block && call.block.nil?
+      fail_at(call, "macro '#{class_name}##{call.name}' is expected to be invoked with a block, but no block was given")
+      return false
+    end
+    if !uses_block && call.block
+      fail_at(call, "macro '#{class_name}##{call.name}' is not expected to be invoked with a block, but a block was given")
+      return false
     end
     if named = call.named_args
       unless named.empty?
         fail_at(call, "no parameter named '#{named[0].name}'")
-        return Nop.new
+        return false
       end
     end
     unless call.args.empty?
-      fail_at(call, "wrong number of arguments for macro '#{class_name}#sort_by' (given #{call.args.size}, expected 0)")
-      return Nop.new
+      fail_at(call, "wrong number of arguments for macro '#{class_name}##{call.name}' (given #{call.args.size}, expected 0)")
+      return false
     end
+    true
+  end
+
+  # Hosted RangeLiteral#to_a (methods.cr:1667-1670), the elements `map` would walk.
+  def range_to_a_call(receiver : ASTNode, call : Call) : ASTNode
+    return Nop.new unless checked_no_args?(receiver, call, false)
+    found = range_values(receiver.as(RangeLiteral), call)
+    return Nop.new if found.nil? || halted?
+    ArrayLiteral.new(found)
+  end
+
+  # Hosted `sort_by` and `sort` of an array or a tuple (methods.cr:3610-3614): the elements ordered by the key the block
+  # gives each (`sort`: by themselves), with Crystal's merge sort over the nodes' interpret_compare.
+  def sort_by_call(receiver : ASTNode, call : Call) : ASTNode
+    by_block = call.name == "sort_by"
+    return Nop.new unless checked_no_args?(receiver, call, by_block)
     tuple = receiver.is_a?(TupleLiteral)
     elements = tuple ? receiver.as(TupleLiteral).elements : receiver.as(ArrayLiteral).elements
     # Hosted binds the block parameter with define_var and leaves the last element bound after the call.
-    keys = collection_block(elements, block.as(Block), "map", false, true).as(ArrayLiteral).elements
+    keys = by_block ? collection_block(elements, call.block.as(Block), "map", false).as(ArrayLiteral).elements : elements.dup
     return Nop.new if halted?
     order = [] of Int32
-    elements.size.times { |index| order << index }
+    # Hosted `sort_by` keys the elements the literal held when it began (a block that appends to it adds none).
+    keys.size.times { |index| order << index }
     @sort_keys = keys
     @sort_call = call
     @sort_failed = false
@@ -462,28 +422,25 @@ pub class MacroInterpreter
       end
       val = eval_block_body(block.body)
       if MacroMethods.truthy?(val)
-        if arg_name != ""
-          @vars.delete(arg_name)
-        end
         return elem
       end
       i = i + 1
-    end
-    if arg_name != ""
-      @vars.delete(arg_name)
     end
     NilLiteral.new
   end
 
   # Higher-order methods must evaluate the block in this interpreter's scope.
-  # *keep* leaves the block parameter bound to the last element, as hosted's define_var does.
-  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool, keep : Bool = false) : ASTNode
+  # The block parameter stays bound to the last element it saw, as hosted's define_var leaves it.
+  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool) : ASTNode
     name = block.args.empty? ? "" : block.args[0].name
-    previous = name == "" ? nil : @vars[name]?
     results = [] of ASTNode
     any = false
     i = 0
-    while i < elements.size && !halted?
+    # Hosted `map` (ArrayLiteral.map over Array#map) makes an array of the size the literal had when it began, and
+    # `any?`, `select` and `reject` walk it with `each`, which reads the size at every step: a block that appends to the
+    # literal is visited by those and not by `map`.
+    limit = method == "map" ? elements.size : -1
+    while i < elements.size && (limit < 0 || i < limit) && !halted?
       @vars[name] = elements[i] unless name == ""
       value = eval_block_body(block.body)
       if method == "any?"
@@ -491,17 +448,13 @@ pub class MacroInterpreter
           any = true
           break
         end
+      elsif method == "select" || method == "reject"
+        # Hosted filter (methods.cr:3893-3905): the elements whose block value is truthy (select) or not (reject).
+        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")
       else
         results << value
       end
       i = i + 1
-    end
-    unless name == "" || keep
-      if old = previous
-        @vars[name] = old
-      else
-        @vars.delete(name)
-      end
     end
     return BoolLiteral.new(any) if method == "any?"
     return TupleLiteral.new(results) if tuple
@@ -517,41 +470,50 @@ pub class MacroInterpreter
       elements = receiver.as(TupleLiteral).elements
       tuple = true
     elsif receiver.is_a?(RangeLiteral)
-      range = receiver.as(RangeLiteral)
-      unless range_ends_read(range)
-        # Hosted reports a failure while `map` reads the range at the call (its dump: `map`, 4:22 in
-        # macro_range_read_map.iyi), with the end's message.
-        if failure = @failure
-          @failure = nil
-          fail_at(call, failure.message)
-        end
-        return Nop.new
-      end
-      first = range.from
-      last = range.to
-      if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral) && (float = range_float_message(first.as(NumberLiteral)))
-        fail_at(call, float)
-      elsif first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
-        current = MacroMethods.eval_int(first)
-        kind = range_walk_kind(first.as(NumberLiteral), last.as(NumberLiteral))
-        limit = range_walk_limit(last.as(NumberLiteral), range.exclusive)
-        while current < limit
-          elements << NumberLiteral.new(current.to_s, kind)
-          current = current + 1
-        end
-      elsif first.is_a?(CharLiteral) && last.is_a?(CharLiteral)
-        current = first.as(CharLiteral).value.ord
-        finish = last.as(CharLiteral).value.ord
-        while current < finish || (current == finish && !range.exclusive)
-          elements << CharLiteral.new(current.chr)
-          break if current == finish
-          current = current + 1
-        end
-      else
-        fail_at(call, range_kinds_message(first, last))
-      end
+      found = range_values(receiver.as(RangeLiteral), call)
+      return Nop.new if found.nil?
+      elements = found
     end
     collection_block(elements, block, call.name, tuple)
+  end
+
+  # The nodes a range yields where `map` or `to_a` walks it, or nil after the failure of an end that is read there
+  # (hosted reports it at the call, with the end's message); a range that cannot be walked fails with the elements empty.
+  def range_values(range : RangeLiteral, call : Call) : Array(ASTNode)?
+    elements = [] of ASTNode
+    unless range_ends_read(range)
+      # Hosted reports a failure while `map` reads the range at the call (its dump: `map`, 4:22 in
+      # macro_range_read_map.iyi), with the end's message.
+      if failure = @failure
+        @failure = nil
+        fail_at(call, failure.message)
+      end
+      return nil
+    end
+    first = range.from
+    last = range.to
+    if first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral) && (float = range_float_message(first.as(NumberLiteral)))
+      fail_at(call, float)
+    elsif first.is_a?(NumberLiteral) && last.is_a?(NumberLiteral)
+      current = MacroMethods.eval_int(first)
+      kind = range_walk_kind(first.as(NumberLiteral), last.as(NumberLiteral))
+      limit = range_walk_limit(last.as(NumberLiteral), range.exclusive)
+      while current < limit
+        elements << NumberLiteral.new(current.to_s, kind)
+        current = current + 1
+      end
+    elsif first.is_a?(CharLiteral) && last.is_a?(CharLiteral)
+      current = first.as(CharLiteral).value.ord
+      finish = last.as(CharLiteral).value.ord
+      while current < finish || (current == finish && !range.exclusive)
+        elements << CharLiteral.new(current.chr)
+        break if current == finish
+        current = current + 1
+      end
+    else
+      fail_at(call, range_kinds_message(first, last))
+    end
+    elements
   end
 
   def eval_block_body(body : ASTNode) : ASTNode
@@ -685,6 +647,15 @@ pub class MacroInterpreter
     @vars.has_key?(name)
   end
 
+  # A default that is a magic constant is the call's own (hosted interpreter.cr: `default_value.expand_node(call.location,
+  # call.end_location)`): `__LINE__` and `__END_LINE__` name the lines of the macro call, `__FILE__` and `__DIR__` its file.
+  def default_binding(default : ASTNode, call : Call) : ASTNode
+    if default.is_a?(MagicConstant)
+      return default.as(MagicConstant).expand_node(call.location, call.end_location)
+    end
+    default.clone
+  end
+
   def bind_args(a_macro : Macro, call : Call) : Nil
     @call = call
     splat_idx = a_macro.splat_index
@@ -712,7 +683,7 @@ pub class MacroInterpreter
             @vars[macro_arg.name] = call.args[call_idx]
             call_idx = call_idx + 1
           elsif def_val = macro_arg.default_value
-            @vars[macro_arg.name] = def_val.clone
+            @vars[macro_arg.name] = default_binding(def_val, call)
           end
         end
       else
@@ -720,7 +691,7 @@ pub class MacroInterpreter
           @vars[macro_arg.name] = call.args[call_idx]
           call_idx = call_idx + 1
         elsif def_val = macro_arg.default_value
-          @vars[macro_arg.name] = def_val.clone
+          @vars[macro_arg.name] = default_binding(def_val, call)
         end
       end
       arg_idx = arg_idx + 1
@@ -756,7 +727,7 @@ pub class MacroInterpreter
 
     a_macro.args.each do |ma|
       if !@vars.has_key?(ma.name) && (dv = ma.default_value)
-        @vars[ma.name] = dv.clone
+        @vars[ma.name] = default_binding(dv, call)
       end
     end
 
@@ -803,13 +774,18 @@ pub class MacroInterpreter
     line = 0
     shown = @location_file.empty? ? @macro_file : @location_file
     origin = @macro_file
+    written = false
     if loc = node.location
       line = loc.expanded_line
-      shown = loc.filename unless loc.filename.empty?
+      unless loc.filename.empty?
+        shown = loc.filename
+        # A pragma's file is named as it was written.
+        written = loc.pragma_file
+      end
       origin = loc.macro_origin unless loc.macro_origin.empty?
     end
     return "an unknown location" if shown.empty? && line == 0
-    shown = MacroInterpreter.absolute_name(shown)
+    shown = MacroInterpreter.absolute_name(shown) unless written
     origin = MacroInterpreter.absolute_name(origin)
     # Hosted `iyi_macro_site`: a generated expansion belongs to the macro that wrote it, and is reported where it was called.
     return "#{origin} (reported at #{shown}:#{line})" if !origin.empty? && origin != shown
@@ -820,13 +796,16 @@ pub class MacroInterpreter
   # system gave is already absolute, and one the command line gave with `/` is spelled the way hosted spells it.
   def self.absolute_name(file : String) : String
     return file if file.empty?
+    if named = HostNames.recorded(file)
+      return named
+    end
     if MacroRunner.rooted?(file) || MacroInterpreter.windows_rooted?(file)
       {% if flag?(:win32) %}
         return file.split("/").join("\\")
       {% end %}
       return file
     end
-    File.expand_path(file)
+    File.expand_path(file, hosted_current_dir)
   end
 
   # The package root of the macro being expanded (hosted `iyi_macro_root`,
@@ -955,9 +934,13 @@ pub class MacroInterpreter
         fail_at(node.args[0], "expected argument to '#{name}' to be a StringLiteral, SymbolLiteral or MacroId, not #{MacroMethods.node_class_name(path_node)}")
         return Nop.new
       end
+      # File existence and read failures depend on permissions and the precise
+      # result of the operation, so they are not reusable observations here.
+      BuildInputs.cannot
       path = MacroMethods.to_macro_id(path_node)
       resolved = confined_path(node, name, path, true)
       return Nop.new if resolved.empty?
+      BuildInputs.observe(resolved)
       if name == "file_exists?"
         return BoolLiteral.new(File.exists?(resolved))
       end
@@ -1006,6 +989,7 @@ pub class MacroInterpreter
     end
 
     if name == "debug"
+      BuildInputs.cannot
       format = true
       if node.args.size > 0
         format = MacroMethods.truthy?(evaluate(node.args[0]))
@@ -1027,6 +1011,7 @@ pub class MacroInterpreter
       return Nop.new
     end
     if name == "puts" || name == "print"
+      BuildInputs.cannot
       node.args.each do |arg|
         v = evaluate(arg)
         text = v.is_a?(StringLiteral) ? v.as(StringLiteral).value : MacroMethods.node_stringify(v)
@@ -1055,6 +1040,7 @@ pub class MacroInterpreter
     end
 
     if name == "run"
+      BuildInputs.cannot
       return run_program(node)
     end
 
@@ -1107,7 +1093,7 @@ pub class MacroInterpreter
     end
     result = ran.as(MacroRunResult)
     if result.success?
-      return MacroRunText.new(result.stdout)
+      return MacroId.new(result.stdout)
     end
     fail_at(node, MacroRunner.failure_message(original, run_args, result))
     Nop.new
@@ -1152,7 +1138,6 @@ pub class MacroInterpreter
       end
       if lookup = @path_lookup
         if constant = lookup.call(path)
-          mark_shared(constant)
           return constant
         end
       end
@@ -1181,29 +1166,17 @@ pub class MacroInterpreter
     if node.is_a?(InstanceVar)
       iv = node.as(InstanceVar)
       if iv.name == "@type"
-        # Inside a class, `@type` is the class's TypeNode. At the top of a file it
-        # is the program, which prints as `<Program>` (pinned by the fixture
-        # macro_instance_vars); its methods are not answered, so a call on it is
-        # refused as an undefined method on MacroId.
-        if @scope_name == "<Program>"
-          return MacroId.new("<Program>")
-        end
+        # Inside a class, `@type` is the class's TypeNode. At the top of a file it is the program (hosted
+        # interpreter.cr:736-738: `TypeNode.new(@scope.instance_type)` of the Program, a module), which prints as
+        # `<Program>` and is named `main` (pinned by the fixtures macro_instance_vars and pipeline_macro_type_top_level).
+        return program_type_node if @scope_name == "<Program>"
         type_node = TypeNode.new(@scope_name)
         type_node.facts = @type_facts
         return type_node
       end
       if iv.name == "@top_level"
-        # Hosted interpreter.cr 739-740: a TypeNode of the program. Of its methods
-        # the port answers `has_constant?`, from the program's types table, when the
-        # embedder supplied it (a semantic program's expansions do).
-        if names = @top_level_names
-          program_node = TypeNode.new("<Program>")
-          program_facts = MacroTypeFacts.new
-          program_facts.has_type = names
-          program_node.facts = program_facts
-          return program_node
-        end
-        return MacroId.new("<Program>")
+        # Hosted interpreter.cr 739-740: a TypeNode of the program, the one `@type` is at the top level.
+        return program_type_node
       end
       if iv.name == "@def"
         if held = @macro_def
@@ -1293,28 +1266,25 @@ pub class MacroInterpreter
         return Nop.new
       end
       if cl.name == "find" && receiver.is_a?(ArrayLiteral) && cl.block
-        begin_walk(receiver)
-        found = find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
-        end_walk(receiver)
-        return found
+        return find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
       end
-      if (cl.name == "map" || cl.name == "any?") && cl.args.empty? && cl.named_args.nil?
+      # Hosted Path#resolve and Generic#resolve: the type a written type names, for a macro that reads the types it was given.
+      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+        return resolve_written_type(receiver, cl.name == "resolve?")
+      end
+      if (cl.name == "map" || cl.name == "any?" || cl.name == "select" || cl.name == "reject") && cl.args.empty? && cl.named_args.nil?
         if block = cl.block
           if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || (cl.name == "map" && receiver.is_a?(RangeLiteral))
-            begin_walk(receiver)
-            walked = collection_call(receiver, cl, block)
-            end_walk(receiver)
-            return walked
+            return collection_call(receiver, cl, block)
           end
         end
       end
-      if cl.name == "sort_by" && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
-        begin_walk(receiver)
-        sorted = sort_by_call(receiver, cl)
-        end_walk(receiver)
-        return sorted
+      if (cl.name == "sort_by" || cl.name == "sort") && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
+        return sort_by_call(receiver, cl)
       end
-      return Nop.new if refuse_push(receiver, cl)
+      if cl.name == "to_a" && receiver.is_a?(RangeLiteral)
+        return range_to_a_call(receiver, cl)
+      end
       eval_args = cl.args.map { |a| evaluate(a) }
       eval_named : Hash(String, ASTNode)? = nil
       if named = cl.named_args
@@ -1324,9 +1294,13 @@ pub class MacroInterpreter
         end
         eval_named = values
       end
-      MacroMethods.site = @top_site ? cl.location : nil
+      MacroMethods.site = @top_site ? (@site_at || cl.location) : nil
+      MacroMethods.all_declared = @all_declared
+      MacroMethods.in_derive = @in_derive
       value = MacroMethods.interpret_method(@flags, receiver, cl.name, eval_args, eval_named, cl.block)
       MacroMethods.site = nil
+      MacroMethods.all_declared = false
+      MacroMethods.in_derive = false
       if value
         return value
       end
@@ -1391,10 +1365,10 @@ pub class MacroInterpreter
         if e.is_a?(StringLiteral)
           interp_sb << e.as(StringLiteral).value
         else
+          # Hosted interpreter.cr visit(StringInterpolation): every piece that is not written text is its node's `to_s`,
+          # so a string value is quoted (`"#{ann[0]}"` is `"a"` with its quotes) and a name is bare.
           ev = evaluate(e)
-          if ev.is_a?(StringLiteral)
-            interp_sb << ev.as(StringLiteral).value
-          elsif ev.is_a?(MacroId)
+          if ev.is_a?(MacroId)
             interp_sb << ev.as(MacroId).value
           else
             ev.to_s(interp_sb)
@@ -1517,11 +1491,42 @@ pub class MacroInterpreter
     EXECUTABLE_SCALAR_KINDS.includes?(kind) || EXECUTABLE_NODE_KINDS.includes?(kind)
   end
 
+  # The program as a type node, which `@type` is at the top level and `@top_level` anywhere. Of its methods the port answers
+  # `has_constant?`, from the program's types table, when the embedder supplied it (a semantic program's expansions do).
+  def program_type_node : TypeNode
+    program_node = TypeNode.new("<Program>")
+    if names = @top_level_names
+      program_facts = MacroTypeFacts.new
+      program_facts.has_type = names
+      program_node.facts = program_facts
+    end
+    program_node
+  end
+
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,
   # `Union(Int32, Bool)`) becomes the TypeNode the hosted interpreter would
   # resolve. Tuple and named tuple instances keep their arguments so `size`
   # can count them. A union prints with its members sorted, and `size` is
   # refused on it, as the hosted interpreter refuses it.
+  # `resolve` of a written type; `resolve?` answers nil when the name is no type here.
+  def resolve_written_type(node : ASTNode, soft : Bool) : ASTNode
+    if soft
+      if node.is_a?(Path)
+        path = node.as(Path)
+        known = path.names.size == 1 && (@free_bindings.has_key?(path.names[0]) || MacroAnswers.builtin_type?(path.names[0]))
+        if !known
+          lookup = @path_lookup
+          known = !lookup.nil? && !lookup.call(path).nil?
+        end
+        return NilLiteral.new unless known
+      else
+        base = generic_base_name(node.as(Generic).name)
+        return NilLiteral.new if base.nil? || !MacroAnswers.builtin_type?(base)
+      end
+    end
+    evaluate(node)
+  end
+
   def evaluate_generic_type(g : Generic) : ASTNode
     base = generic_base_name(g.name)
     if base.nil? || !MacroAnswers.builtin_type?(base)
@@ -1608,10 +1613,7 @@ pub class MacroInterpreter
     if halted?
       return Nop.new
     end
-    begin_walk(exp_val)
-    walked = interpret_for_over(mf, exp_val)
-    end_walk(exp_val)
-    walked
+    interpret_for_over(mf, exp_val)
   end
 
   def interpret_for_over(mf : MacroFor, exp_val : ASTNode) : ASTNode
@@ -1620,14 +1622,19 @@ pub class MacroInterpreter
     thirds = [] of ASTNode
 
     if exp_val.is_a?(ArrayLiteral) || exp_val.is_a?(TupleLiteral)
+      # Hosted visit_macro_for_array_like (interpreter.cr:309-327) walks the literal's own elements with each_with_index,
+      # which reads its size at every step: what the body appends is visited.
       elems = exp_val.is_a?(ArrayLiteral) ? exp_val.as(ArrayLiteral).elements : exp_val.as(TupleLiteral).elements
       i = 0
-      while i < elems.size
-        firsts << elems[i]
-        seconds << NumberLiteral.new(i.to_s, NumberKind::I32)
+      while i < elems.size && !halted?
+        @vars[mf.vars[0].name] = elems[i]
+        if mf.vars.size > 1
+          @vars[mf.vars[1].name] = NumberLiteral.new(i.to_s, NumberKind::I32)
+        end
+        interpret(mf.body)
         i = i + 1
       end
-      run_for_body(mf, firsts, seconds, thirds)
+      mf.vars.each { |v| @vars.delete(v.name) }
     elsif exp_val.is_a?(HashLiteral)
       entries = exp_val.as(HashLiteral).entries
       i = 0
@@ -1693,180 +1700,12 @@ pub class MacroInterpreter
     Nop.new
   end
 
-  # Writes the text of an identifier value into the expansion. A program `run` makes may write hosted's textual location
-  # pragmas into it (`#<loc:push>`, `#<loc:pop>`, `#<loc:"file",line,col>`: std/eiy's helper writes one before each piece
-  # of a template, so the code it makes reports the template's lines); hosted's lexer reads them where they stand. They
-  # are taken out of the text here and become the marks the expansion's other places are (LocMark), at the byte they
-  # stood at. A pragma that is none of the three forms is what hosted's lexer refuses.
-  def emit_macro_text(node : ASTNode, text : String) : Nil
-    unless text.includes?("#<loc:")
-      @str << text
-      return nil
-    end
-    from = 0
-    i = 0
-    in_string = false
-    comment = false
-    size = text.bytesize
-    while i < size
-      byte = text.byte_at(i)
-      if comment
-        comment = false if byte == 10_u8
-        i = i + 1
-      elsif in_string
-        if byte == 92_u8
-          i = i + 2
-        else
-          in_string = false if byte == 34_u8
-          i = i + 1
-        end
-      elsif byte == 34_u8
-        in_string = true
-        i = i + 1
-      elsif byte == 39_u8
-        if i + 2 < size && text.byte_at(i + 2) == 39_u8
-          i = i + 3
-        elsif i + 3 < size && text.byte_at(i + 1) == 92_u8 && text.byte_at(i + 3) == 39_u8
-          i = i + 4
-        else
-          i = i + 1
-        end
-      elsif byte == 35_u8
-        if text.byte_index("#<loc:", i) == i
-          @str << text[from, i - from] if i > from
-          at = i + 6
-          if text.byte_index("push>", at) == at
-            @str.add_mark(LocMark.push(@str.bytesize))
-            from = at + 5
-          elsif text.byte_index("pop>", at) == at
-            @str.add_mark(LocMark.pop(@str.bytesize))
-            from = at + 4
-          else
-            pragma = MacroInterpreter.read_location_pragma(text, at)
-            if pragma.nil?
-              fail_at(node, "expected #<loc:push>, #<loc:pop> or #<loc:\"...\">")
-              return nil
-            end
-            @str.add_mark(LocMark.set(@str.bytesize, pragma.as(MacroLocation).place))
-            from = pragma.as(MacroLocation).next_at
-          end
-          i = from
-        else
-          comment = true
-          i = i + 1
-        end
-      else
-        i = i + 1
-      end
-    end
-    @str << text[from, size - from] if from < size
-    nil
-  end
-
-  # The `"file",line,column>` after `#<loc:` that starts at byte *at* of *text* (hosted Lexer#consume_loc_pragma): the
-  # place, and where the text goes on. The file is written as a string literal with its escapes. Nil when it is not that.
-  def self.read_location_pragma(text : String, at : Int32) : MacroLocation?
-    return nil unless at < text.bytesize && text.byte_at(at) == 34_u8
-    i = at + 1
-    file = ""
-    closed = false
-    while i < text.bytesize && !closed
-      byte = text.byte_at(i)
-      if byte == 34_u8
-        closed = true
-        i = i + 1
-      elsif byte == 92_u8
-        return nil if i + 1 >= text.bytesize
-        escaped = text.byte_at(i + 1)
-        step = 2
-        if escaped == 110_u8
-          file = file + "\n"
-        elsif escaped == 114_u8
-          file = file + "\r"
-        elsif escaped == 116_u8
-          file = file + "\t"
-        elsif escaped == 97_u8
-          file = file + 7_u8.unsafe_chr.to_s
-        elsif escaped == 98_u8
-          file = file + 8_u8.unsafe_chr.to_s
-        elsif escaped == 118_u8
-          file = file + 11_u8.unsafe_chr.to_s
-        elsif escaped == 102_u8
-          file = file + 12_u8.unsafe_chr.to_s
-        elsif escaped == 101_u8
-          file = file + 27_u8.unsafe_chr.to_s
-        elsif escaped == 120_u8
-          return nil if i + 3 >= text.bytesize
-          high = MacroInterpreter.hex_digit(text.byte_at(i + 2))
-          low = MacroInterpreter.hex_digit(text.byte_at(i + 3))
-          return nil if high < 0 || low < 0 || high * 16 + low >= 128
-          file = file + (high * 16 + low).to_u8.unsafe_chr.to_s
-          step = 4
-        elsif escaped >= 48_u8 && escaped <= 55_u8
-          # An octal escape: up to three digits (hosted consume_octal_escape).
-          code = (escaped - 48_u8).to_i32
-          taken = 1
-          while taken < 3 && i + 1 + taken < text.bytesize && text.byte_at(i + 1 + taken) >= 48_u8 && text.byte_at(i + 1 + taken) <= 55_u8
-            code = code * 8 + (text.byte_at(i + 1 + taken) - 48_u8).to_i32
-            taken = taken + 1
-          end
-          return nil if code >= 128
-          file = file + code.to_u8.unsafe_chr.to_s
-          step = 1 + taken
-        elsif escaped == 34_u8 || escaped == 92_u8 || escaped == 35_u8
-          file = file + escaped.unsafe_chr.to_s
-        elsif escaped == 117_u8 || escaped == 10_u8 || escaped == 13_u8
-          return nil
-        else
-          # Any other character stands for itself (`\U` in a Windows path is `U`), as hosted's string reader takes it: the
-          # backslash drops and the character is read where it stands.
-          step = 1
-        end
-        i = i + step
-      else
-        start = i
-        while i < text.bytesize && text.byte_at(i) != 34_u8 && text.byte_at(i) != 92_u8
-          i = i + 1
-        end
-        file = file + text[start, i - start]
-      end
-    end
-    return nil unless closed
-    return nil unless i < text.bytesize && text.byte_at(i) == 44_u8
-    i = i + 1
-    line = 0
-    digits = 0
-    while i < text.bytesize && text.byte_at(i) >= 48_u8 && text.byte_at(i) <= 57_u8
-      line = line * 10 + (text.byte_at(i) - 48_u8).to_i32
-      digits = digits + 1
-      i = i + 1
-    end
-    return nil unless digits > 0 && i < text.bytesize && text.byte_at(i) == 44_u8
-    i = i + 1
-    column = 0
-    digits = 0
-    while i < text.bytesize && text.byte_at(i) >= 48_u8 && text.byte_at(i) <= 57_u8
-      column = column * 10 + (text.byte_at(i) - 48_u8).to_i32
-      digits = digits + 1
-      i = i + 1
-    end
-    return nil unless digits > 0 && i < text.bytesize && text.byte_at(i) == 62_u8
-    MacroLocation.new(Location.new(file, line, column), i + 1)
-  end
-
   # A drive path or a path from a root, whichever host this runs on: a name a Windows file system gave is already absolute.
   def self.windows_rooted?(path : String) : Bool
     return true if path.starts_with?("\\")
     return false if path.bytesize < 2 || path.byte_at(1) != 58_u8
     first = path.byte_at(0)
     (first >= 65_u8 && first <= 90_u8) || (first >= 97_u8 && first <= 122_u8)
-  end
-
-  def self.hex_digit(byte : UInt8) : Int32
-    return (byte - 48_u8).to_i32 if byte >= 48_u8 && byte <= 57_u8
-    return (byte - 97_u8).to_i32 + 10 if byte >= 97_u8 && byte <= 102_u8
-    return (byte - 65_u8).to_i32 + 10 if byte >= 65_u8 && byte <= 70_u8
-    -1
   end
 
   def interpret(node : ASTNode) : ASTNode
@@ -1908,10 +1747,7 @@ pub class MacroInterpreter
           @str.add_mark(LocMark.push(@str.bytesize))
           @str.recording = true
         end
-        if val.is_a?(MacroRunText)
-          @str.mark_node(place)
-          emit_macro_text(me, val.as(MacroId).value)
-        elsif val.is_a?(MacroId)
+        if val.is_a?(MacroId)
           @str.mark_node(place)
           @str << val.as(MacroId).value
         elsif val.is_a?(Nop)
@@ -1963,6 +1799,13 @@ pub class MacroInterpreter
     if node.is_a?(MacroVar)
       mv = node.as(MacroVar)
       key = mv.name
+      # Hosted visit(MacroVar): a variable written with expressions is one per value they have (`%found{key.id}`).
+      if exps = mv.exps
+        entries = [] of String
+        exps.each { |exp| entries << evaluate(exp).to_s }
+        return Nop.new if halted?
+        key = "#{key}\u{0}#{entries.join("\u{0}")}"
+      end
       temp_name = @macro_vars[key]?
       unless temp_name
         temp_name = new_temp_var_name("__temp_")

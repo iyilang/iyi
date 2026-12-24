@@ -1,0 +1,2 @@
+# A require that finds no file: hosted names the text and the file that writes it (bench/selfhost_compile_exercise.sh).
+require "./compile_require_missing_nothing_here"

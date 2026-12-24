@@ -1,0 +1,7 @@
+# A declared variable that is not nilable and that an `initialize` does not assign.
+class Point
+  @x : Int32
+
+  def initialize
+  end
+end

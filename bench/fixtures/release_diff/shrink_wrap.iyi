@@ -1,0 +1,98 @@
+# Functions that return early, before they need a callee-saved register, and callers that keep values in those registers
+# across them: a save made only on the path that needs it, undone only on the returns that follow it. The slow paths
+# keep six values across calls (so they take callee-saved registers), loop over calls, and allocate until the
+# collector runs while the caller's own pointers sit in registers.
+class Box
+  property value : Int64
+
+  def initialize(@value : Int64)
+  end
+end
+
+def churn(i : Int64) : Int64
+  a = Array(Int64).new(16)
+  k = 0
+  while k < 16
+    a << (i &* 31_i64 &+ k.to_i64)
+    k += 1
+  end
+  s = 0_i64
+  a.each { |v| s = s &+ v }
+  s
+end
+
+# Early return, then six values across calls; the parameter is not one of them.
+def heavy(a : Int64, n : Int32) : Int64
+  return a if n == 0
+  x1 = churn(a)
+  x2 = churn(x1 &+ 1_i64)
+  x3 = churn(x2 &+ 2_i64)
+  x4 = churn(x3 &+ 3_i64)
+  x5 = churn(x4 &+ 4_i64)
+  x6 = churn(x5 &+ 5_i64)
+  y = churn(x1 ^ x6)
+  x1 &+ x2 &* 3_i64 &+ x3 &* 5_i64 &+ x4 &* 7_i64 &+ x5 &* 11_i64 &+ x6 &* 13_i64 &+ y
+end
+
+# The registers are first written inside a loop: the save belongs before the loop, not in it.
+def looped(n : Int32, seed : Int64) : Int64
+  return seed if n <= 0
+  acc = seed
+  keep = seed &+ 7_i64
+  i = 0
+  while i < n
+    acc = churn(acc &+ keep) ^ acc
+    keep = keep &+ i.to_i64
+    i += 1
+  end
+  acc &+ keep
+end
+
+# Two arms write registers behind one early return: the save belongs to the block both arms follow.
+def arms(n : Int32, a : Int64) : Int64
+  return a &+ 1_i64 if n == 0
+  if n == 1
+    u = churn(a)
+    v = churn(u &+ 1_i64)
+    w = churn(u ^ v)
+    u &+ v &* 3_i64 &+ w
+  else
+    u = churn(a &+ 9_i64)
+    v = churn(u &+ 10_i64)
+    w = churn(u &+ v)
+    u ^ v ^ w
+  end
+end
+
+def caller(rounds : Int32) : Int64
+  box_a = Box.new(101_i64)
+  box_b = Box.new(202_i64)
+  list = [11_i64, 22_i64, 33_i64]
+  p = 11_i64
+  q = 13_i64
+  r = 17_i64
+  s = 19_i64
+  t = 23_i64
+  total = 0_i64
+  round = 0
+  while round < rounds
+    total = total &+ heavy(round.to_i64, round % 3)
+    total = total &+ looped(round % 4, total & 255_i64)
+    total = total &+ arms(round % 3, round.to_i64)
+    box_a.value = box_a.value &+ p
+    box_b.value = box_b.value ^ q
+    list << (r &+ s &+ t)
+    round += 1
+  end
+  total &+ box_a.value &+ box_b.value &+ list.sum &+ p &* 3_i64 &+ q &* 5_i64 &+ r &* 7_i64 &+ s &* 11_i64 &+ t &* 13_i64
+end
+
+puts caller(0)
+puts caller(1)
+puts caller(7)
+puts caller(300)
+puts caller(3000)
+# A panic in the middle of a slow path, after its saves.
+list = [1_i64, 2_i64]
+puts heavy(4_i64, 1)
+puts list[heavy(1_i64, 1).to_i32.abs % 2 + 2]

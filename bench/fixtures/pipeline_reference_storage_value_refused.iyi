@@ -1,0 +1,8 @@
+# `ReferenceStorage(T)` holds the instance of a class: hosted refuses a value type as T when the type is written.
+@[Unsafe("the storage is declared only to be refused")]
+module pipeline_reference_storage_value_refused
+
+import std/reference_storage::{ReferenceStorage}
+
+storage = uninitialized ReferenceStorage(Int32)
+puts sizeof(ReferenceStorage(Int32))

@@ -1,5 +1,6 @@
 module compiler/macros/confinement
 
+import compiler/command/build_inputs::{BuildInputs}
 import std/path::{Path}
 import std/file::{File}
 import std/dir::{Dir}
@@ -12,15 +13,10 @@ import std/dir::{Dir}
 # generated expansion belongs to the macro that wrote it, not to the package
 # that called it, as hosted's iyi_macro_origin has it), and passes that in.
 #
-# Hosted's iyi_mod_table step has no counterpart here. The port has no module
-# table, so a dependency's package is found as a standalone file's is: the
-# longest of the compiling package and the standard library roots that holds
-# the file, else the nearest ancestor holding iyi.mod, else the file's own
-# directory. The one difference that follows: a dependency directory with no
-# iyi.mod, below the compiling package, is its own root in hosted (from the
-# module table) but not in the port, where a file in one of its subdirectories
-# is its own root. The port then refuses a read hosted allows; it never allows
-# one hosted refuses.
+# A dependency's package is the directory the program's `iyi.mod` table names for
+# it (hosted's iyi_mod_table step, `package_roots`): the longest of the compiling
+# package, the table's directories and the standard library roots that holds the
+# file, else the nearest ancestor holding iyi.mod, else the file's own directory.
 #
 # Nothing here raises: the port has no rescue, so each question answers with a
 # PathCheck that says what happened and why.
@@ -50,6 +46,9 @@ pub class MacroConfinement
   getter compiling_root : String
   getter library_roots : Array(String)
   getter base_dir : String
+  # The directories the program's `iyi.mod` table gives its requirements (hosted `iyi_mod_table`, a replacement's included),
+  # each a package a macro may be written in.
+  property package_roots : Array(String) = [] of String
 
   # `compiling_root` is the package being compiled, "" for a program that has
   # none (hosted: no root package and no filename, so only the library roots
@@ -89,10 +88,12 @@ pub class MacroConfinement
     i = 0
     while i < search_path.size
       entry = File.expand_path(search_path[i], base)
+      BuildInputs.observe(File.join(entry, "iyi", "prelude.iyi"))
       if File.file?(File.join(entry, "iyi", "prelude.iyi"))
         j = 0
         while j < names.size
           dir = File.join(entry, names[j])
+          BuildInputs.observe(dir)
           roots << File.real_path(dir) if Dir.exists?(dir)
           j = j + 1
         end
@@ -119,12 +120,14 @@ pub class MacroConfinement
       full = Path.new(path).absolute? ? path : File.join(@base_dir, path)
     {% end %}
     missing = [] of String
+    BuildInputs.observe(full)
     until File.exists?(full)
       return PathCheck.new("", "unresolved", "cannot resolve a symbolic link") if File.symlink?(full)
       parent = File.dirname(full)
       return PathCheck.new("", "unresolved", "cannot resolve the path") if parent == full
       missing << File.basename(full)
       full = parent
+      BuildInputs.observe(full)
     end
     real = File.real_path(full)
     i = missing.size - 1
@@ -138,6 +141,8 @@ pub class MacroConfinement
   # hosted Iyi.same_file? (src/compiler/iyi/util.cr 338-343), asked of the file
   # system: two spellings of one file are the same file.
   def self.same_file?(a : String, b : String) : Bool
+    BuildInputs.observe(a)
+    BuildInputs.observe(b)
     return true if File.expand_path(a) == File.expand_path(b)
     File.exists?(a) && File.exists?(b) && File.same?(a, b)
   end
@@ -160,10 +165,12 @@ pub class MacroConfinement
   # the nearest ancestor with an iyi.mod, else the file's own directory.
   def self.standalone_root(real_source : String) : String
     root = File.dirname(real_source)
+    BuildInputs.observe(File.join(root, "iyi.mod"))
     while !File.file?(File.join(root, "iyi.mod"))
       parent = File.dirname(root)
       break if parent == root
       root = parent
+      BuildInputs.observe(File.join(root, "iyi.mod"))
     end
     File.file?(File.join(root, "iyi.mod")) ? root : File.dirname(real_source)
   end
@@ -179,6 +186,16 @@ pub class MacroConfinement
       compiling = resolve(@compiling_root)
       return PathCheck.new("", "unresolved", compiling.reason) unless compiling.resolved?
       best = compiling.path if MacroConfinement.under?(real_source.path, compiling.path)
+    end
+    i = 0
+    while i < @package_roots.size
+      if Dir.exists?(@package_roots[i])
+        required = resolve(@package_roots[i])
+        if required.resolved? && required.path.bytesize > best.bytesize && MacroConfinement.under?(real_source.path, required.path)
+          best = required.path
+        end
+      end
+      i = i + 1
     end
     i = 0
     while i < @library_roots.size

@@ -1,0 +1,42 @@
+# A tuple (or named tuple) assigned where only a compatible one is a member of the union is converted to the member first.
+alias Pair = {String | Nil, String | Nil}
+
+def pair_of(kind : Int32) : Pair?
+  case kind
+  when 0
+    {"--a", nil}
+  when 1
+    {nil, "--b"}
+  when 2
+    {"x", "y"}
+  else
+    nil
+  end
+end
+
+def show(value : Pair?) : String
+  if value
+    "#{value[0].inspect} #{value[1].inspect}"
+  else
+    "none"
+  end
+end
+
+def named_of(flag : Bool) : NamedTuple(a: Int32 | Nil, b: String)?
+  flag ? {b: "q", a: 1} : nil
+end
+
+# A union of tuples assigned to a union that holds the compatible ones.
+def widen(kind : Int32) : {Int32 | Nil, Int32}? | String
+  value = case kind
+          when 0 then {1, 2}
+          when 1 then {nil, 3}
+          else        "text"
+          end
+  value
+end
+
+4.times { |i| puts show(pair_of(i)) }
+puts named_of(true).inspect
+puts named_of(false).inspect
+3.times { |i| puts widen(i).inspect }

@@ -459,11 +459,22 @@ pub class AbstractDefChecker
       vars[name] = TypeParameterType.new(@program, name)
     end
     base_names.each do |name|
-      if written_type?(name, base) || written_type?(name, holder)
+      # A requirement's free variable a class of the same name shares is told from it by identity (a type parameter is
+      # never equal to a class, Type#==), where it is the whole return type. Written inside a generic or a union it
+      # would reach an instance made from the name, so that stays refused.
+      if (written_type?(name, base) || written_type?(name, holder)) && (written_within?(base_method.return_type, name) || written_within?(method.return_type, name))
         raise "not ported: the free variable #{name} of #{def_full_name(base, base_method)}, whose name another type shares (hosted AbstractDefChecker#check_return_type)"
       end
     end
     [base_vars, vars]
+  end
+
+  # True when *node* writes *name* anywhere but as the whole of it or a member of its union (`U?`).
+  def written_within?(node : ASTNode?, name : String) : Bool
+    return false if node.nil?
+    return false if node.is_a?(Path) && node.as(Path).names.size == 1 && node.as(Path).names.first == name
+    return node.as(Union).types.any? { |member| written_within?(member, name) } if node.is_a?(Union)
+    names_written?(node.as(ASTNode), [name])
   end
 
   # True when *name* written alone in *scope* already names a type there.

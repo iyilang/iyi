@@ -1,0 +1,7 @@
+# `@[Effect]` takes no named arguments (hosted validates it before it asks where the def is).
+@[Effect(:clock, since: 1)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

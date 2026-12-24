@@ -1,0 +1,22 @@
+# A variable a generic module's initialize assigns from a receiverless call is one hosted cannot guess ("can't infer the
+# type of instance variable"): the module has none to give the class that includes it, so the class's read of it is
+# refused, as it is for a class that writes the same assignment itself.
+module Guess(T)
+  def initialize
+    @value = helper
+  end
+
+  def helper
+    3
+  end
+
+  def value
+    @value
+  end
+end
+
+class GuessIncluder
+  include Guess(Int32)
+end
+
+GuessIncluder.new.value

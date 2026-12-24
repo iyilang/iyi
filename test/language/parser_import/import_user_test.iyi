@@ -1,0 +1,7 @@
+module test/language/parser_import/import_user_test
+
+import app/user
+
+test "parses an import of app user" do
+  assert_eq 7, App::User.identifier
+end

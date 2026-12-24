@@ -1,0 +1,23 @@
+module test/language/defer_call_test
+
+class Closer
+  getter seen : Array(Int32)
+
+  def initialize(@seen : Array(Int32))
+  end
+
+  def close : Nil
+    @seen << 2
+  end
+end
+
+def work(f : Closer) : Nil
+  defer f.close
+  f.seen << 1
+end
+
+test "reads `defer`" do
+  seen = [] of Int32
+  work(Closer.new(seen))
+  assert_eq [1, 2], seen
+end

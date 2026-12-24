@@ -1,0 +1,14 @@
+module test/language/case_it_no_subject_test
+
+def it : Int32
+  23
+end
+
+test "leaves `it` alone in a case with no subject" do
+  a = true
+  value = case
+          when a then it
+          else        0
+          end
+  assert_eq 23, value
+end

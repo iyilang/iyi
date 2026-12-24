@@ -1,0 +1,22 @@
+module test/language/assoc_impl_test
+
+trait Container
+  type Elem
+
+  abstract def first : Elem
+end
+
+struct N
+end
+
+impl Container for N
+  type Elem = String
+
+  def first : String
+    "value"
+  end
+end
+
+test "parses the answer an impl gives" do
+  assert_eq "value", N.new.first
+end

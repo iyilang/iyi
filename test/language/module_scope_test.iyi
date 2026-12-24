@@ -1,0 +1,15 @@
+module test/language/module_scope_test
+
+def helper
+  1
+end
+
+struct T
+  def go : Int32
+    helper
+  end
+end
+
+test "puts a module's own functions in scope for the types declared in it" do
+  assert_eq 1, T.new.go
+end

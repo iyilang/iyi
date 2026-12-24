@@ -3,6 +3,7 @@ source_filename = "sroa-union_words"
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 %U = type { i32, [1 x i64] }
+%V = type { i32, [2 x i64] }
 define external i64 @chosen(i32 %x, i1 %c) {
 entry:
   br i1 %c, label %yes, label %no
@@ -55,13 +56,23 @@ entry:
   ret i16 %s
 }
 
-define external i32 @kept(i32 %x) {
+define external i32 @over_two(i32 %x) {
+entry:
+  %a = alloca %V, align 8
+  %p = getelementptr inbounds %V, ptr %a, i32 0, i32 1
+  store i32 %x, ptr %p, align 4
+  %m = getelementptr inbounds i8, ptr %a, i64 14
+  %r = load i32, ptr %m, align 1
+  ret i32 %r
+}
+
+define external i32 @between(i32 %x) {
 entry:
   %a = alloca %U, align 8
   %p = getelementptr inbounds %U, ptr %a, i32 0, i32 1
   store i32 %x, ptr %p, align 4
-  %m = getelementptr inbounds i8, ptr %a, i64 6
-  %r = load i32, ptr %m, align 1
+  %m = getelementptr inbounds i8, ptr %a, i64 4
+  %r = load i32, ptr %m, align 4
   ret i32 %r
 }
 

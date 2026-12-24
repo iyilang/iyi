@@ -48,13 +48,24 @@ entry:
   ret i16 %s
 }
 
-; A read over two words keeps the slot, and so does an address that leaves.
-define external i32 @kept(i32 %x) {
+; A read over two words keeps the slot, and so does one of the bytes between the tag and the payload.
+%V = type { i32, [2 x i64] }
+define external i32 @over_two(i32 %x) {
+entry:
+  %a = alloca %V, align 8
+  %p = getelementptr inbounds %V, ptr %a, i32 0, i32 1
+  store i32 %x, ptr %p, align 4
+  %m = getelementptr inbounds i8, ptr %a, i64 14
+  %r = load i32, ptr %m, align 1
+  ret i32 %r
+}
+
+define external i32 @between(i32 %x) {
 entry:
   %a = alloca %U, align 8
   %p = getelementptr inbounds %U, ptr %a, i32 0, i32 1
   store i32 %x, ptr %p, align 4
-  %m = getelementptr inbounds i8, ptr %a, i64 6
-  %r = load i32, ptr %m, align 1
+  %m = getelementptr inbounds i8, ptr %a, i64 4
+  %r = load i32, ptr %m, align 4
   ret i32 %r
 }

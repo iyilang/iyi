@@ -285,8 +285,13 @@ class Simplifier
   # Twice a float is the float added to itself, with no constant to make.
   def doubled_float(inst : Inst) : Value?
     two = inst.type.float32? ? 1073741824_i64 : 4611686018427387904_i64 # float-two
-    at = inst.args.index { |arg| arg.is_a?(Inst) && arg.as(Inst).op == Op::ConstFloat && arg.as(Inst).aux_int == two }
-    return nil if at.nil?
+    at = 1
+    while at >= 0
+      by = inst.args[at]
+      break if by.is_a?(Inst) && by.as(Inst).op == Op::ConstFloat && by.as(Inst).aux_int == two
+      at = at - 1
+    end
+    return nil if at < 0
     x = inst.args[1 - at]
     sum = new_inst(Op::FAdd, inst.type, [x, x] of Value, inst.aux_int)
     insert_before(inst, sum)

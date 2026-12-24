@@ -40,15 +40,15 @@ class AggregateSlot
   getter type : IrType
   getter addresses : Array(FieldAddress)
   getter fields : Array(ScalarField)
-  getter dependencies : Array(Inst)
+  property dependencies : Array(Inst)
   property valid : Bool
   property partial : Bool
   property area_type : IrType?
   property area_punned : Bool
   property area_derived : Bool
   property bulk : Bool
-  getter padding_geps : Array(Inst)
-  getter padding_stores : Array(Inst)
+  property padding_geps : Array(Inst)
+  property padding_stores : Array(Inst)
   # A union whose payload is kept as words: the distance from the slot's start of every address into it, or nil.
   property words : Hash(Value, Int64)?
 
@@ -949,10 +949,9 @@ def replace_slots(mod : Module, fn : Function) : Bool
     slot.valid = true
     slot.partial = false
     slot.area_punned = false
-    slot.padding_geps.clear
-    slot.padding_stores.clear
-    slot.dependencies.clear
-    dependencies.each { |other| slot.dependencies << other }
+    slot.padding_geps = [] of Inst
+    slot.padding_stores = [] of Inst
+    slot.dependencies = dependencies
   end
   changed = true
   while changed

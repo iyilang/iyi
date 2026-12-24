@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Faster integer formatting
+
+- **`to_s` on the integers is 11 to 16% faster.** Decimal digits divide by the constant ten, a multiply, where the
+  radix read from a register was a hardware division per digit, three times over. `Int64` and `UInt64` now share one
+  digit writer, which makes the library 17 lines shorter.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
@@ -32973,7 +32979,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,388-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

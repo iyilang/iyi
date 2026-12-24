@@ -340,7 +340,7 @@ src/iyi/io.iyi 56
 # every file that lists IyiIO's instance variables (src/std/io.iyi and src/std/slice.iyi below).
 src/iyi/io.iyi@windows 58
 src/iyi/macros.iyi 1
-src/iyi/number.iyi 35
+src/iyi/number.iyi 36
 src/iyi/object.iyi 26
 src/iyi/prelude.iyi 55
 src/iyi/primitives.iyi 36

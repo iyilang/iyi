@@ -12,7 +12,7 @@ module compiler/loader
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
-import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
+import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
 import std/dir::{Dir}
@@ -610,6 +610,7 @@ pub class Loader
     @file_packages = Hash(String, String).new
     @resolutions = Hash(String, ImportResolution).new
     @module_packages = Hash(String, String).new
+    SiteTrees.reset
     @working_dir = hosted_working_dir
     # The root the entry's own header names, and no other file's: hosted adopts it from the entry alone
     # (Compiler#adopt_header_root), asked of the path as it was written.
@@ -719,17 +720,7 @@ pub class Loader
       if report.failure.nil? && !report.skipped
         text = report.output
         if text.bytesize > 0
-          scopes = [Set(String).new] of Set(String)
-          locals.each { |name| scopes[0].add(name) }
-          expansion_parser = Parser.new(text, filename, nil, scopes)
-          expansion_parser.host_paths = true
-          # What a site writes is a macro's text: a syntax error in it names the site's place (Lexer#syntax_error_text).
-          if site = node.location
-            expansion_parser.macro_expansion = true
-            expansion_parser.macro_site_line = site.expanded_line
-            expansion_parser.macro_site_column = site.expanded_column
-          end
-          parsed = expansion_parser.parse
+          parsed = SiteTrees.read(node, text, filename, locals, report.marks)
           collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body)
           # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
           collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)

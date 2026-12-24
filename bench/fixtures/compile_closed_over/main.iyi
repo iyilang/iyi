@@ -1,0 +1,99 @@
+# Variables a captured block or a proc literal closes over and assigns again.
+class Hooks
+  @kept : Array(Proc(Int32, Nil))
+
+  def initialize
+    @kept = [] of Proc(Int32, Nil)
+  end
+
+  def on(&block : Int32 -> Nil) : Nil
+    @kept << block
+  end
+
+  def fire(value : Int32) : Nil
+    @kept.each { |hook| hook.call(value) }
+  end
+end
+
+# The nil first, then the block's value: every read is of the union.
+def last_seen(hooks : Hooks) : Int32
+  seen = nil
+  hooks.on { |value| seen = value }
+  hooks.fire(41)
+  found = seen
+  found.nil? ? -1 : found + 1
+end
+
+# A proc literal, and a read of the variable between two writes.
+def swap_text : String
+  text = 5
+  before = [text]
+  change = -> { text = "five" }
+  change.call
+  "#{before.size} #{text}"
+end
+
+# A def typed for two argument lists.
+def twice(first, hooks : Hooks) : String
+  held = nil
+  hooks.on { |value| held = first if value > 0 }
+  hooks.fire(1)
+  held.to_s
+end
+
+# The parameter itself is assigned again in the closure.
+def grow(start : Int32 | String) : String
+  bump = -> { start = "#{start}!" }
+  bump.call
+  bump.call
+  start.to_s
+end
+
+# A chain: the second variable's union follows from the first's.
+def chained(hooks : Hooks) : String
+  first = nil
+  second = nil
+  hooks.on do |value|
+    second = first
+    first = value.to_s
+  end
+  hooks.fire(1)
+  hooks.fire(2)
+  "#{first.inspect} #{second.inspect}"
+end
+
+# Nested: the block that assigns is inside a loop and a yielded block.
+def nested(hooks : Hooks) : Int32
+  total = nil
+  3.times do |i|
+    hooks.on do |value|
+      so_far = total
+      total = so_far.nil? ? value * i : so_far + value * i
+    end
+  end
+  hooks.fire(10)
+  result = total
+  result.nil? ? -1 : result
+end
+
+hooks = Hooks.new
+puts last_seen(Hooks.new)
+puts swap_text
+puts twice("a", Hooks.new)
+puts twice(7, Hooks.new)
+puts grow(3)
+puts chained(Hooks.new)
+puts nested(Hooks.new)
+
+latest = nil
+hooks.on { |value| latest = value }
+puts latest.inspect
+hooks.fire(9)
+puts latest.inspect
+now = latest
+puts now + 1 unless now.nil?
+count = 0
+add = ->(n : Int32) { count += n }
+add.call(4)
+add.call(5)
+puts count

@@ -1,0 +1,15 @@
+macro_text with words iffy endless ends_with élan aend end1
+  # a comment with {{x}} and {% if y %} inside, été too
+  if_word = "string with end and {{z}}"	 	tab
+  begin_not  dodo do2 def_x unlessy
+  été_end   spaces     before {{ value }} after
+  "if in a string" 'c' :sym
+  {{ gap }}
+
+   	 next case x
+  when 1 then y
+  end
+  # last comment
+  tail words
+end
+rest

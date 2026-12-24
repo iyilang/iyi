@@ -1,0 +1,18 @@
+# Runs of bytes the lexer passes over at once, and what ends them: words with letters outside ASCII, tabs, comments
+# with braces, and the places a `#<loc:...>` pragma sets.
+plain_word = other_word1
+été = naïve_ß + aéb
+CONST_été	=	Under_é
+a?.b! c ?d1:e_f g?h
+	  tabbed   	 word	# a comment with été and {{braces}} \{ and more
+first
+  # a comment between
+
+  second.third
+  # another
+  .fourth
+call(a, _b1,c2 ,  d3)
+one#<loc:"elsewhere.iyi",41,7>two three
+#<loc:"next.iyi",9,3>four
+  five
+last   

@@ -2423,7 +2423,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # sem_expr_declared_unsettled: 35 declared locals each widened by the next one's write, a pass per link of the chain;
 # the passes a list may settle in grow with the locals it declares (the typed trees equal hosted's, section 3).
 prove_mutation "a list settles in 32 passes whatever the locals it declares" "$SEM_MAIN" \
-  "    @declared_settle_limit[node] = SETTLE_PASSES + declared" \
+  "    @declared_settle_limit[node] = SETTLE_PASSES + scan.declared.size" \
   "    @declared_settle_limit[node] = SETTLE_PASSES" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

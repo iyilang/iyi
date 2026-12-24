@@ -507,7 +507,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
             ClosureFacts.new(low.analysed)
           end
   # A closure literal keeps the frame recorded by its enclosing walk.
-  found = closure_source.nil? ? facts.analyse_def(target, self_type) : facts.frame?(target)
+  found = closure_source.nil? ? facts.lowered_def(target, self_type) : facts.frame?(target)
   raise "BUG: a closure literal has no closure frame (closures.iyi visit(ProcLiteral))" if found.nil?
   if reason = facts.refusal
     refuse_port(reason)

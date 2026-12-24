@@ -245,8 +245,8 @@ prove_mutation "an inherited dispatch arm loses its defining owner" "$REPO/src/c
 prove_mutation "a recursive named call targets an untyped clone" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '@call_target_defs[call] = frame.definition' '@call_target_defs[call] = target_def' -- lower_calls_check '^lower: visit\(an untyped instantiated parameter 0 of (recursive_named_mixed|mixed_value) \(hosted call\.cr: prepare_call_args\)\) \(hosted codegen\.cr\) is not ported yet$' 'lowcall_recursive_named_mixed lowcall_recursive_named_mixed_inferred' || status=1
 prove_mutation "a named argument key drops its name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"' \
-  '        entries << "#{text.bytesize}:#{text}"' -- lower_calls_check || status=1
+  '        sized_text(key, named[j].name)' \
+  '        nil' -- lower_calls_check || status=1
 prove_mutation "a yielded block loses its writer's narrowed-out locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '@untyped_locals = writer_untyped.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^read before assignment to local variable 'other'$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a repeated block loses its narrowed-out entry locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -333,7 +333,7 @@ prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/sem
 prove_mutation "lowering ignores recorded argument order" "$REPO/src/compiler/lower/call.iyi" \
   '  low.analysed.call_arguments[node]? || node.args' '  node.args' -- lower_calls_check '^lower: visit\(a call with default arguments or a splat \(hosted call\.cr\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "recursion keys omit the written overload signature" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    key = key + "|signature(" + restrictions.join(",") + ")"' '    key = key + ""' -- lower_calls_check '^lower: visit\(downcast B to A \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_nested_overload || status=1
+  '        sized_text(key, restriction.as(ASTNode).to_s)' '        nil' -- lower_calls_check '^lower: visit\(downcast B to A \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_nested_overload || status=1
 prove_mutation "virtual field reads lose their base scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
   '    target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't infer the type of instance variable '@value' of Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1

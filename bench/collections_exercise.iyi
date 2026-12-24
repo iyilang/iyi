@@ -789,7 +789,7 @@ assert_int(Hash(String, Int32).new { |made, key| made[key] = key.bytesize }.dup[
 wide = Hash(Int32, String).new
 100.times { |n| wide[n * 7 % 101] = n.to_s }
 wide_copy = wide.dup
-assert_true(wide_copy == wide && wide_copy.keys == wide.keys && wide_copy.values == wide.values, "hash: dup keeps the pairs and their order")
+assert_true(wide_copy.size == 100 && wide_copy.keys == wide.keys && wide_copy.values == wide.values, "hash: dup keeps the pairs and their order")
 200.times { |n| wide_copy[1000 + n] = "new" }
 assert_true(wide_copy.size == 300 && wide_copy.keys.first(100) == wide.keys && wide_copy[1199] == "new" && !wide.has_key?(1000), "hash: a dup grows by itself")
 200.times { |n| wide[2000 + n] = "own" }

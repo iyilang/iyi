@@ -2283,7 +2283,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a block typed at a yield stands in the callee's handler" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    @handler_vars = [] of Hash(String, Type)\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
+    $'    @handler_vars = [] of LocalTable\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
     closure_run_refusal_check pipeline_yield_handler_scope || status=1
   prove_mutation "a captured block checks its entry types when reused" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -3681,8 +3681,7 @@ else
 fi
 prove_mutation "a declaration a macro's write widened is settled from when the program is typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      found = j if scan.unforeseen || scan.declared.any? { |name| written.includes?(name) }' \
-  '      found = j if scan.declared.any? { |name| written.includes?(name) }' -- \
+  '      settles = scan.unforeseen' '      settles = false' -- \
   builds_mutation_check pipeline_declared_macro_write "$DECLARED_MACRO_UNSEEN" || status=1
 prove_mutation "a declaration a write met only while typing widens is noted for the next typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6434,7 +6433,7 @@ esac
 case " $private_expand_ok " in *" pipeline_private_default_file "*)
   prove_mutation "two files' private defs of one parameter list share one typing key" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      key = key + "|file=#{file_scope.name}"' '      key = key + "|file"' -- \
+    '      key << "|file=" << file_scope.name' '      key << "|file"' -- \
     private_expand_mutation pipeline_private_default_file || status=1
   ;;
 esac

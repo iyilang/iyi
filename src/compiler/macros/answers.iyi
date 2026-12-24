@@ -25,7 +25,9 @@ pub class MacroAnswers
     includes_name?(builtin_type_names, name)
   end
 
-  # Search the existing list at word boundaries without padding and copying it.
+  # The names of each list asked so far, by the list: a literal, so its address is its own for the whole run.
+  @@split = Hash(UInt64, Set(String)).new
+
   private def self.includes_name?(names : String, name : String) : Bool
     if name.empty?
       return true if names.empty?
@@ -33,15 +35,13 @@ pub class MacroAnswers
       return names.includes?("  ")
     end
 
-    offset = 0
-    while index = names.byte_index(name, offset)
-      finish = index + name.bytesize
-      starts = index == 0 || names.byte_at(index - 1) == 32_u8
-      ends = finish == names.bytesize || names.byte_at(finish) == 32_u8
-      return true if starts && ends
-      offset = index + 1
+    if known = @@split[names.object_id]?
+      return known.includes?(name)
     end
-    false
+    made = Set(String).new
+    names.split(' ').each { |word| made.add(word) }
+    @@split[names.object_id] = made
+    made.includes?(name)
   end
 
   def self.builtin_type_names : String

@@ -799,6 +799,16 @@ block_narrowed_out_port() {
 pointer_of_union_port() {
   prelude_port pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi
 }
+# A body that closes over a variable it assigns again is typed again by itself, and the program is typed from source once.
+closed_over_port() {
+  local runs
+  prelude_port closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi || return 1
+  "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_closed_over/main.iyi" -o "$WORK_NATIVE/typings$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/typings.log" 2>&1
+  runs=$(grep -c '^\[phase\] bodies: start' "$WORK/typings.log" || true)
+  [ "$runs" -eq 1 ] && return 0
+  printf '%s\n' "closed_over was typed $runs times, once is enough" > "$WORK/why"
+  return 1
+}
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
   prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
@@ -1633,6 +1643,15 @@ if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_uni
   echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_pointer_of_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closed_over.txt")" = "$(printf '42\n1 five\na\n7\n3!!\n"2" "1"\n30\nnil\n9\n10\n9')" ] \
+   && closed_over_port; then
+  echo "  compile_closed_over: identical stdout, typed once ($(tr -d '\r' < "$WORK/out_cr_closed_over.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_closed_over diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4191,6 +4210,13 @@ mutate_compiler_source "a require a macro writes in a type is read as one at the
   '  nil' \
   -- check_require_again_refused
 
+# The loader reads the same text without type_nest, so the declarations do not take the tree it kept (SiteTrees).
+mutate_compiler_source "the loader's tree of a text with a require is taken for a type's body" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '    return nil if in_type && text.includes?("require")' \
+  '    nil' \
+  -- check_require_again_refused
+
 # A macro call written in a class body, whose macro writes a require, is refused with hosted's sentence
 # (require_macro_call_type_refused): without type_nest on the call's expansion the port reads the require, finds r no place
 # and refuses it by another sentence.
@@ -4513,6 +4539,23 @@ mutate_compiler_source "a pointer to a local assigned another type later is not 
   '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
   '        @@found.pointers[key] = true if false' \
   -- check_port_fn pointer_of_union_port
+# The closure analysis of a body as soon as it is typed finds the reads the union types.
+mutate_compiler_source "a body that closes over a variable it assigns again has the whole program typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if pass.in_place && !widened && !closured_widened && @refusals.size == pass.refusal_mark && closured_in_place?(node)' \
+  '        if false && closured_in_place?(node)' \
+  -- check_port_fn closed_over_port
+mutate_compiler_source "a captured block typed before the hints is taken as it was" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        holds = made.epoch == ClosuredHints.active.epoch' \
+  '        holds = true' \
+  -- check_port_fn closed_over_port
+# Only a def with no closure in its typed body is lowered without the closure analysis.
+mutate_compiler_source "a def that closes over a variable is lowered as one that does not" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    return add_frame(FrameKind::Def, def_node, nil) if ClosuredHints.closeless?(def_node) # closeless-def' \
+  '    return add_frame(FrameKind::Def, def_node, nil)' \
+  -- check_port_fn closed_over_port
 # A trait is a module: a test for it looks at the subclasses that implement it.
 mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
   "$REPO/src/compiler/types/intersect.iyi" \

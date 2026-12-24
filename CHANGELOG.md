@@ -1371,12 +1371,45 @@
   callee-saved registers where they are first written; a peephole after
   allocation forwards copies and drops dead writes and tests.
 
+- **The self-hosted compiler makes native code on several threads, and does
+  less on one** (train 21). The verifier and the native phase take a module's
+  functions on up to eight threads, one for each 4,000 IR instructions of the
+  native phase, so a small module stays on one; what is written is the same
+  bytes at any number, and `IYI_COMPILER_THREADS` names another. Before that
+  phase, the lexer reads words, blanks and comments by the byte, a macro's
+  text is parsed once and not once for the loader and once for the
+  declarations, an `if` merges the variables its branches write and no
+  others, a struct's places, a type's LLVM form and whether a def yields are
+  found once, the register allocator's tables are made at their size, and the
+  first collection waits for 96 MiB. A program linked with libc is the same
+  bytes at every build. `bench/native_parallel_exercise.sh` compares the
+  objects of 1, 2, 8 and 24 threads for three targets, reads every shared
+  object before and after for a thread's write, and catches eleven broken
+  copies.
+
+- **A variable a block keeps and assigns again no longer has the
+  self-hosted compiler type the whole program twice** (train 21).
+  `found = nil; hooks.on { |value| found = value }` gives every read of
+  `found` the union of what it holds, which is known only once the block is
+  typed. That was found at the end, and the program was compiled again from
+  source; a chain of such variables took a third time. The def or the
+  top-level code it is in is now typed again by itself.
+  `bench/fixtures/compile_closed_over` is typed once and prints what
+  hosted's build prints.
+
+- **The self-hosted compiler's typer copies the locals of a branch when the
+  branch writes one** (train 21), not at every `if`.
+
 - **`Hash#dup` copies the table's arrays** (train 21). It put every pair into
   a new table and hashed each key again; a table nothing was deleted from is
   now copied as it stands, in the same order. The copy, its default, what is
   deleted or added on either side afterwards and a copy made while the table
   is walked are checked in `bench/collections_exercise.sh`, with three broken
   copies caught.
+
+- **A name that starts with a capital letter of any script is a constant in
+  the self-hosted compiler, as in hosted** (train 21). `Ünder` was read as a
+  local variable: only the letters A to Z started a constant.
 
 - **The self-hosted compiler spends less time collecting and building its
   tables** (train 19). The first collection comes after 48 MiB, not 4 MiB, the

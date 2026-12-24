@@ -297,6 +297,10 @@ pub class RecursiveClear < Visitor
     @visitor.call_arguments.delete(node)
     @visitor.call_receivers.delete(node)
     @visitor.lib_call_targets.delete(node)
+    # The proc a captured block was made into was typed with the pass it belongs to; the next makes it again.
+    if node.is_a?(Block) && (literal = node.fun_literal) && literal.is_a?(ProcLiteral) && literal.def.captured_block
+      node.fun_literal = nil
+    end
     if @visitor.reused_expansion?(node)
       if expanded = @visitor.expansions[node]?
         expanded.accept(self)

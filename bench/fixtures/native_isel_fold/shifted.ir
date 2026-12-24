@@ -1,0 +1,126 @@
+; iyi-ir 1
+module "shifted"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+define internal i64 @rotate(i64 %a) {
+entry:
+  %l = shl i64 %a, 13
+  %r = lshr i64 %a, 51
+  %o = or i64 %l, %r
+  ret i64 %o
+}
+define internal i64 @rotate_narrow(i32 %a) {
+entry:
+  %l = lshr i32 %a, 27
+  %r = shl i32 %a, 5
+  %o = or i32 %l, %r
+  %w = sext i32 %o to i64
+  ret i64 %w
+}
+define internal i64 @not_rotate_amounts(i64 %a) {
+entry:
+  %l = shl i64 %a, 9
+  %r = lshr i64 %a, 54
+  %o = or i64 %l, %r
+  ret i64 %o
+}
+define internal i64 @not_rotate_values(i64 %a, i64 %b) {
+entry:
+  %l = shl i64 %a, 11
+  %r = lshr i64 %b, 53
+  %o = or i64 %l, %r
+  ret i64 %o
+}
+define internal i64 @xor_rotate(i64 %a, i64 %b) {
+entry:
+  %l = shl i64 %b, 13
+  %r = lshr i64 %b, 51
+  %o = or i64 %l, %r
+  %x = xor i64 %o, %a
+  ret i64 %x
+}
+define internal i64 @add_rotate(i64 %a, i64 %b) {
+entry:
+  %l = shl i64 %b, 13
+  %r = lshr i64 %b, 51
+  %o = or i64 %l, %r
+  %x = add i64 %a, %o
+  ret i64 %x
+}
+define internal i64 @add_shl(i64 %a, i64 %b) {
+entry:
+  %s = shl i64 %b, 3
+  %x = add i64 %a, %s
+  ret i64 %x
+}
+define internal i64 @and_lshr(i64 %a, i64 %b) {
+entry:
+  %s = lshr i64 %b, 7
+  %x = and i64 %s, %a
+  ret i64 %x
+}
+define internal i64 @or_ashr(i64 %a, i64 %b) {
+entry:
+  %s = ashr i64 %b, 9
+  %x = or i64 %a, %s
+  ret i64 %x
+}
+define internal i64 @sub_right(i64 %a, i64 %b) {
+entry:
+  %s = shl i64 %b, 1
+  %x = sub i64 %a, %s
+  ret i64 %x
+}
+define internal i64 @sub_left(i64 %a, i64 %b) {
+entry:
+  %s = shl i64 %b, 5
+  %x = sub i64 %s, %a
+  ret i64 %x
+}
+define internal i64 @shared_shift(i64 %a, i64 %b) {
+entry:
+  %s = shl i64 %b, 17
+  %x = add i64 %a, %s
+  %y = xor i64 %x, %s
+  ret i64 %y
+}
+define internal i64 @narrow_add(i32 %a, i32 %b) {
+entry:
+  %s = shl i32 %b, 4
+  %x = add i32 %a, %s
+  %w = sext i32 %x to i64
+  ret i64 %w
+}
+define i32 @main() {
+entry:
+  %a = call i64 (i64) @rotate(i64 -81985529216486895)
+  %b = call i64 (i32) @rotate_narrow(i32 -19088744)
+  %c = call i64 (i64) @not_rotate_amounts(i64 -81985529216486895)
+  %d = call i64 (i64, i64) @not_rotate_values(i64 -81985529216486895, i64 -3)
+  %e = call i64 (i64, i64) @xor_rotate(i64 1234567, i64 -81985529216486895)
+  %f = call i64 (i64, i64) @add_rotate(i64 1234567, i64 -81985529216486895)
+  %g = call i64 (i64, i64) @add_shl(i64 100, i64 -7)
+  %h = call i64 (i64, i64) @and_lshr(i64 -81985529216486895, i64 -12345)
+  %i = call i64 (i64, i64) @or_ashr(i64 100, i64 -81985529216486895)
+  %j = call i64 (i64, i64) @sub_right(i64 100, i64 -7)
+  %k = call i64 (i64, i64) @sub_left(i64 100, i64 -7)
+  %l = call i64 (i64, i64) @shared_shift(i64 100, i64 -7)
+  %m = call i64 (i32, i32) @narrow_add(i32 2000000000, i32 268435457)
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %j)
+  %pa = call i32 (ptr, ...) @printf(ptr @fmt, i64 %k)
+  %pb = call i32 (ptr, ...) @printf(ptr @fmt, i64 %l)
+  %pc = call i32 (ptr, ...) @printf(ptr @fmt, i64 %m)
+  ret i32 0
+}

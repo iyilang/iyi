@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **The self-hosted AArch64 back end selects rotates and shifted operands.**
+  A pair of opposite shifts of one value is now one `ror`, and a shift by a
+  constant read once folds into the add, subtract or logical instruction that
+  reads it. A string-keyed `Hash` loop runs 19% fewer instructions and 15%
+  fewer cycles (`--release`); a rotate-heavy loop now matches LLVM's count.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

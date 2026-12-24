@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Random functions that allocate, through the optimizer and the native back end (bench/native_heap_flow.py): objects put in the
+# Random functions that allocate, through the optimizer and the native back end (bench/lib/native_heap_flow.py): objects put in the
 # frame, barriers dropped and joined, references across calls, fibers and threads, against a collector that runs at any call and
 # hands out again whatever it did not reach. The answers are those of LLVM's build of the same functions without optimization,
 # kept in bench/fixtures/native_flow/heap.txt. The same functions, and those of the native_flow gate, run once more as x86_64

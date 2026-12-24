@@ -417,7 +417,7 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
         from = 1_u64 << register_of(fn, inst.uses[0])
         bit = 1_u64 << register_of(fn, inst.defs[0])
         if bit != from
-          forget_registers(holders, held, bit) if (known & bit) != 0_u64 # copy-forgets-slots
+          forget_registers(holders, held, bit) if (known & bit) != 0_u64                  # copy-forgets-slots
           held.each { |s| holders[s] = holders[s] | bit if (holders[s] & from) != 0_u64 } # copy-holds-slot
           known = known | bit
         end

@@ -2255,7 +2255,7 @@ prove_mutation "redundant spill stores: a copy of a register does not hold its s
   '          nil # copy-holds-slot'
 prove_mutation "redundant spill stores: a register that takes a copy holds its old slots too" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
-  '          forget_registers(holders, held, bit) if (known & bit) != 0_u64 # copy-forgets-slots' \
+  '          forget_registers(holders, held, bit) if (known & bit) != 0_u64                  # copy-forgets-slots' \
   '          nil # copy-forgets-slots'
 prove_mutation "scratch registers: a function that spills nothing never gets them" \
   src/compiler/native/regalloc_linear.iyi check_scratch_free \

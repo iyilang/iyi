@@ -860,6 +860,7 @@ def main():
     options["work"].mkdir(parents=True, exist_ok=True)
     options["maker"] = sys.modules[__name__]
     if options["kind"] == "heap":
+        sys.path.insert(0, str(Path(__file__).with_name("lib")))
         import native_heap_flow
         options["maker"] = native_heap_flow
     for name, source in options["maker"].sources().items():

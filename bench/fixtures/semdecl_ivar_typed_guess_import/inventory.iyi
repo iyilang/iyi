@@ -1,4 +1,7 @@
 module inventory
 
 pub class Item
+  def code : Int32
+    1
+  end
 end

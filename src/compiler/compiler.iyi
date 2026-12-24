@@ -373,6 +373,7 @@ pub class Compiler
     made.mod_table = old.mod_table
     made.root_package = old.root_package
     made.modules_read = old.modules_read
+    made.more_entries = old.more_entries
     made
   end
 

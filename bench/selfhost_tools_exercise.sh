@@ -85,7 +85,7 @@ prove_mutation "the uses of what is deprecated are not met" "$REPO/src/compiler/
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a spawn kept in its spawner's unit is not noted" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
-  "      next if level == \"fallback\" &&" "      next if level != \"none\" &&" \
+  '      next if level == "fallback" && (asked ||' '      next if level == "fallback" && (!asked ||' \
   -- asks "check spawn.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -100,7 +100,7 @@ prove_mutation "a class is measured without its variables" "$COMMAND/hierarchy.i
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "check --affected checks every module" "$COMMAND/affected_check.iyi" \
-  '      if closure.nil? || everyone ||' '      if closure || everyone ||' \
+  '    everyone = !@manifests.empty? || !@unimported.empty?' '    everyone = true' \
   -- asks "check --affected lib.iyi [cwd app]" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

@@ -36,8 +36,9 @@ pub class CpuNames
   # What `--mcpu help` prints: LLVM's own listing of them.
   def self.listing(triple : String) : String
     names = CpuNames.for(triple)
-    width = names.max_of { |name| name.bytesize }
-    lines = names.map { |name| "  #{name.ljust(width < 23 ? 23 : width)} - Select the #{name} processor.\n" }
+    width = 23
+    names.each { |name| width = name.bytesize if name.bytesize > width }
+    lines = names.map { |name| "  #{name.ljust(width)} - Select the #{name} processor.\n" }
     "Available CPUs for this target:\n\n#{lines.join}\n"
   end
 end

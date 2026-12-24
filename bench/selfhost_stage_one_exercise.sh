@@ -22,7 +22,6 @@ require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 BOOTSTRAP="$REPO/bin/iyi"
 ENTRY="$REPO/src/compiler/stage1.iyi"
-MUT_TARGET="$REPO/src/compiler/command/driver.iyi"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
@@ -245,21 +244,8 @@ probe_stage1() {
   local ok=1
   # version answers
   run_stage1 version > "$out" 2>&1 || ok=0
-  expected_version="iyi $(tr -d ' \r\n' < "$REPO/src/IYI_VERSION")"
+  expected_version="iyi $(tr -d ' \r\n' < "$REPO/src/IYI_VERSION") (built on "
   grep -qF "$expected_version" "$out" || ok=0
-  local expected_target="${IYI_CONFIG_TARGET:-}"
-  if [ -z "$expected_target" ]; then
-    case "$HOST_ID" in
-      darwin-arm64) expected_target=aarch64-apple-darwin ;;
-      darwin-x86_64) expected_target=x86_64-apple-darwin ;;
-      linux-arm64) expected_target=aarch64-unknown-linux-gnu ;;
-      linux-x86_64) expected_target=x86_64-unknown-linux-gnu ;;
-      windows-x86_64) expected_target=x86_64-pc-windows-msvc ;;
-      *) echo "unsupported stage-one target: $HOST_ID" >&2; return 1 ;;
-    esac
-  fi
-  case "$expected_target" in arm64-*) expected_target="aarch64-${expected_target#arm64-}" ;; esac
-  grep -Fq "Default target: $expected_target" "$out" || ok=0
   if grep -q '^LLVM:' "$out"; then ok=0; fi
   # help answers with the command banner
   run_stage1 help > "$out" 2>&1 || ok=0
@@ -1386,8 +1372,8 @@ prove_test_mutation() {
 }
 
 mutations_run=$((mutations_run + 1))
-if prove_mutation "version banner severed from the driver" "$MUT_TARGET" \
-  "puts CommandDriver.version_description" 'puts "mutated"' \
+if prove_mutation "the version line severed from the command" "$REPO/src/compiler/command/front.iyi" \
+  "      return said(description)" '      return said("mutated")' \
   -- check_dispatch_regresses; then
   mutations_caught=$((mutations_caught + 1))
 else

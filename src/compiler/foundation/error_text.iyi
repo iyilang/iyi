@@ -244,7 +244,9 @@ pub class ErrorText
       return macro_body(place, size, text)
     end
     lines = source_lines(place.filename)
-    return "In #{underline("#{shown_name(place.filename)}:#{place.line_number}:#{place.column_number}")}" if lines.nil?
+    # A file that cannot be read again, one named by --stdin-filename, has no line to show and is not named (hosted
+    # CodeError#error_body).
+    return "error in line #{place.line_number}" if lines.nil?
     "In #{at_line(place, lines, size)}"
   end
 

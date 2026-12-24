@@ -52,6 +52,7 @@ pub class Analysis
     return "cannot resolve the compiler executable's path for the prelude" unless executable
     loader = Loader.new(search_path(config_path))
     loader.load_prelude = opts.prelude == "iyi/prelude"
+    loader.more_entries = opts.filenames[1, opts.filenames.size - 1] if opts.filenames.size > 1
     config = CompilerConfig.new(output, host_target)
     config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"
     # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).

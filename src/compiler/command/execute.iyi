@@ -142,7 +142,9 @@ pub class CommandExecutor
     if reason = host_refusal
       return reason
     end
-    return "multiple source files are not in the self-hosted compiler yet" if opts.filenames.size > 1
+    if opts.filenames.size > 1 && opts.filenames.any? { |file| !file.ends_with?(".iyi") }
+      return "a program of several files takes .iyi files alone in the native compiler"
+    end
     return "--crystal needs the hosted compiler's standard library" if opts.compatibility_prelude
     source = opts.filenames[0]
     return "#{source} needs the hosted compiler's standard library; the native compiler accepts .iyi files" unless source.ends_with?(".iyi")

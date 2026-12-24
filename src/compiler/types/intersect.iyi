@@ -386,7 +386,7 @@ pub class TypeIntersect
     result = [] of Type
     if t.is_a?(GenericClassInstanceType)
       inst = t.as(GenericClassInstanceType)
-      if sc = inst.superclass
+      if sc = inst.parent_class
         result << sc
       end
       inst.included_modules.each do |inc|

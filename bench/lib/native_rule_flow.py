@@ -282,9 +282,9 @@ class RuleFunction(code.Function):
 
     def type_ends(self):
         """An interval one of whose ends is an end of the type, or one past it, or the half of the unsigned order."""
-        rng, kind = self.rng, self.rng.choice(KINDS[:4])
+        rng, kind = self.rng, self.rng.choice(KINDS[:4] + ["i64", "i64"])
         n = code.bits(kind)
-        x, sign = self.small(kind), rng.choice("su")
+        x, sign = self.small(kind) if rng.random() < .3 else self.make(f"xor {kind} {self.integer(n, 1)}, {self.variable(kind)}"), rng.choice("su")
         half = 1 << (n - 1)
         ends = [-half, -half + 1, half - 2, half - 1] if sign == "s" else [0, 1, half - 1, half - 1, -half, -2, -1]
         low, high = rng.choice(ends), rng.choice(ends)

@@ -2707,6 +2707,11 @@
   beside a variable `a` wrote the row's value into that variable, or was
   refused when the types differed; the block has an `a` of its own.
 
+- **The self-hosted compiler takes a tuple apart for a block kept as a
+  proc.** `Iterator.of(pairs).map { |k, v| ... }` and any block given to a
+  `&block : {A, B} -> C` parameter were refused with "read before assignment
+  to local variable", and a splat parameter of one was not ported.
+
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of
   tuples was refused with "read before assignment to local variable 'v'",

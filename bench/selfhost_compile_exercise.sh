@@ -826,6 +826,10 @@ abstract_generic_port() {
 unpacked_scope_port() {
   prelude_port unpacked_scope "$REPO/bench/fixtures/compile_unpacked_scope" main.iyi
 }
+# A block kept as a proc takes a tuple apart for its parameters, and packs what a splat parameter takes.
+captured_unpack_port() {
+  prelude_port captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi
+}
 # A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
@@ -1593,6 +1597,15 @@ if prelude_shipped unpacked_scope "$REPO/bench/fixtures/compile_unpacked_scope" 
   echo "  compile_unpacked_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unpacked_scope.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_unpacked_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt")" = "$(printf '3x\n3\n3\nx\nearly\n(Int32 | String)\n3\nx\n5\nx0\nx3\nx6\n["go2", "go", "gogo"]\n["b2", "a1"]\n[{2, "b"}]\n["p0", "q1"]\n["p", "qq"]\n{4, "p"}')" ] \
+   && captured_unpack_port; then
+  echo "  compile_captured_unpack: identical stdout ($(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_captured_unpack diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4299,6 +4312,18 @@ mutate_compiler_source "a name in a block's destructured parameter is the variab
     end' \
   '    names' \
   -- check_port_fn unpacked_scope_port
+# Hosted call.cr 1758-1768 unpacks a lone tuple input of a captured block.
+mutate_compiler_source "a captured block's first parameter takes the whole tuple" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                if input_types.size == 1 && blk.args.size > 1 && blk.splat_index.nil? && (lone = input_types[0]).is_a?(TupleInstanceType)' \
+  '                if false && (lone = input_types[0]).is_a?(TupleInstanceType)' \
+  -- check_port_fn captured_unpack_port
+# Hosted call.cr 1724-1731 packs the inputs a splat parameter takes.
+mutate_compiler_source "a captured block's splat parameter takes one input" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  input_types = block_parameter_types(blk, input_types)' \
+  '                  input_types = input_types.dup' \
+  -- check_port_fn captured_unpack_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.
 mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

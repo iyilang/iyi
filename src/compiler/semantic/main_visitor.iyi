@@ -10393,14 +10393,27 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
               else
-                # Hosted call.cr 1394-1408: a block may not name more parameters than the block parameter's inputs
-                # (a lone tuple input unpacks into several, which this path does not port).
+                # Hosted call.cr 1724-1731: a splat parameter takes the inputs the others leave as one tuple.
                 if blk.splat_index
-                  refuse(blk, "not ported: a splat parameter of a captured block (hosted call.cr 1276-1282 packs the inputs it takes into one tuple)")
-                  return nil
+                  if input_types.size < blk.args.size - 1
+                    refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{input_types.size})")
+                    return nil
+                  end
+                  input_types = block_parameter_types(blk, input_types)
                 end
-                unpacks = input_types.size == 1 && input_types[0].is_a?(TupleInstanceType)
-                if blk.args.size > input_types.size && !unpacks
+                # Hosted call.cr 1758-1768, 1813-1860: a lone tuple input goes to several parameters. The proc takes the
+                # tuple, and its body starts with an assignment of each member to the parameter's name.
+                block_body = blk.body
+                tuple_name : String? = nil
+                if input_types.size == 1 && blk.args.size > 1 && blk.splat_index.nil? && (lone = input_types[0]).is_a?(TupleInstanceType)
+                  members = lone.as(TupleInstanceType).tuple_types
+                  if blk.args.size > members.size
+                    refuse(blk, "too many block parameters (given #{blk.args.size}, expected maximum #{members.size})")
+                    return nil
+                  end
+                  tuple_name = @program.normalizer.new_temp_var_name
+                  block_body = unpacked_block_body(blk, tuple_name)
+                elsif blk.args.size > input_types.size
                   refuse(blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
                   return nil
                 end
@@ -10409,10 +10422,17 @@ pub class MainVisitor < TypeNodeHost
                 saved_imports = @program.current_imports
                 saved_import_defs = @program.current_import_defs
                 @vars = @vars.dup
-                blk.args.each_with_index do |arg, index|
-                  if index < input_types.size
-                    @vars[arg.name] = input_types[index]
-                    set_type(arg, input_types[index])
+                if tuple_name
+                  @vars[tuple_name] = input_types[0]
+                  input_types[0].as(TupleInstanceType).tuple_types.each_with_index do |member, index|
+                    set_type(blk.args[index], member) if index < blk.args.size
+                  end
+                else
+                  blk.args.each_with_index do |arg, index|
+                    if index < input_types.size
+                      @vars[arg.name] = input_types[index]
+                      set_type(arg, input_types[index])
+                    end
                   end
                 end
                 @current_type = writer_type
@@ -10423,12 +10443,12 @@ pub class MainVisitor < TypeNodeHost
                 @fun_literal_context = PROC_YIELD_REFUSAL
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
-                  name = index < blk.args.size ? blk.args[index].name : "__arg#{index}"
+                  name = tuple_name || (index < blk.args.size ? blk.args[index].name : "__arg#{index}")
                   literal_arg = Arg.new(name)
                   set_type(literal_arg, input_type)
                   literal_args << literal_arg
                 end
-                literal_def = Def.new("->", literal_args, blk.body).at(blk)
+                literal_def = Def.new("->", literal_args, block_body).at(blk)
                 literal_def.captured_block = true
                 # Hosted types a captured block as a proc literal (main_visitor.cr:1451-1457).
                 @literal_enclosing = @literal_enclosing || @current_def
@@ -10483,7 +10503,7 @@ pub class MainVisitor < TypeNodeHost
                 @init_used_ivars = nil
                 @init_block_depth = @init_block_depth + 1
                 captured_read_mark = ClosuredHints.active.read_log.size
-                accept_settled_body(blk.body)
+                accept_settled_body(block_body)
                 @init_block_depth = @init_block_depth - 1
                 @init_found_self = saved_init_found_self
                 @init_used_ivars = saved_init_used_ivars
@@ -10491,7 +10511,7 @@ pub class MainVisitor < TypeNodeHost
                 @literal_def = saved_literal_def
                 @literal_enclosing = saved_literal_enclosing
                 @fun_literal_context = saved_fun_literal_context
-                block_type = merge_jump_values(child_type(blk.body), proc_nexts)
+                block_type = merge_jump_values(child_type(block_body), proc_nexts)
                 @jump_proc = saved_proc
                 @jump_block = saved_proc_block
                 # The block's own locals, stored as the union of everything written to them, as for a proc literal (hosted
@@ -10517,7 +10537,7 @@ pub class MainVisitor < TypeNodeHost
                 @vars = saved_vars
                 if @settle_depth > 0
                   walk = BlockNames.new(self)
-                  blk.body.accept(walk)
+                  block_body.accept(walk)
                   entry = Hash(String, Type).new
                   walk.names.each do |name|
                     if type = saved_vars[name]?
@@ -10535,7 +10555,7 @@ pub class MainVisitor < TypeNodeHost
                 # hosted's literal takes the restriction's type (`& : Int32 -> Int32` is a Proc(Int32, Int32)).
                 # So does one that ends in a call on an abstract type no concrete class descends from, whose literal has no
                 # type either (match_block_arg: the block is the output written, or returns nothing).
-                captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+                captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(block_body)
                 if block_type.nil? && (@dead_depth > 0 || captured_leaf)
                   block_type = @program.nil_type if notation.output.nil?
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -11538,6 +11558,18 @@ pub class MainVisitor < TypeNodeHost
       return lone.as(TupleInstanceType).tuple_types
     end
     inputs
+  end
+
+  # The body of a captured block whose parameters take the tuple in the variable *tuple_name* apart: an assignment of each
+  # member to its parameter's name, then what was written (hosted call.cr 1823-1846).
+  def unpacked_block_body(blk : Block, tuple_name : String) : ASTNode
+    parts = [] of ASTNode
+    blk.args.each_with_index do |arg, index|
+      member = Call.new(Var.new(tuple_name).at(arg), "[]", [NumberLiteral.new(index.to_s).at(arg)] of ASTNode).at(arg)
+      parts << Assign.new(Var.new(arg.name).at(arg), member).at(arg)
+    end
+    parts << blk.body
+    Expressions.new(parts).at(blk.body)
   end
 
   # Type the block in its writer's environment with isolated body scratch state.

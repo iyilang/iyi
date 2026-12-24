@@ -8,11 +8,9 @@
 # compile_packed_refused is new in train21: the port laid a `@[Packed]` struct out with padding and refuses it by name now (without the prelude it stops earlier). cg_closures types `call` now and stops in lowering. Measured on linux-x86_64 at f44de3273.
 cg_call_on_call iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_closures iyi-compile-native: lower: BUG: variable x is read before it is assigned (hosted codegen.cr: visit(Var))
-cg_float_arith iyi-compile-native: bodies: undefined method '+' for Float64
 cg_macro_site iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_macro_target iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_nil_local iyi-compile-native: lower: lower: visit(assign Box to Nil (hosted assign_distinct, not ported)) (hosted codegen.cr) is not ported yet
-cg_pointers iyi-compile-native: bodies: undefined method 'value=' for Pointer(Int32)
 cg_splat_loop iyi-compile-native: bodies: undefined method 'size' for Tuple(Int32)
 cg_undefined_raise iyi-compile-native: bodies: undefined method 'raise' for top-level
 compile_packed_refused iyi-compile-native: bodies: undefined method 'puts' for top-level

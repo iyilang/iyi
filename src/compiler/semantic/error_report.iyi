@@ -315,17 +315,18 @@ pub class ErrorReport
     ErrorFrame.new(message, nil)
   end
 
+  # The refusal that said *message*, where it was first met.
   private def refusal_of(message : String) : Refusal?
     refusals = @visitor.refusals
     i = refusals.size - 1
     while i >= 0
-      return refusals[i] if refusals[i].reason.object_id == message.object_id
+      return refusals[i].origin if refusals[i].reason.object_id == message.object_id
       i -= 1
     end
     return nil if ErrorSites.exactly(message)
     i = refusals.size - 1
     while i >= 0
-      return refusals[i] if refusals[i].reason == message
+      return refusals[i].origin if refusals[i].reason == message
       i -= 1
     end
     nil

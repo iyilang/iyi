@@ -250,7 +250,7 @@ body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$
   "    nil
     then_dead = @narrowed_out" -- bodies_at_floor || status=1
 body_prove prove_mutation "if x.nil?, unless x and !x narrow the else branch" "$MAIN_VISITOR" \
-  "    filter_vars(else_filters)
+  "    filter_vars(TypeFilters.invert(cond_type_filters))
     else_dead = @narrowed_out" \
   "    nil
     else_dead = @narrowed_out" -- bodies_at_floor || status=1

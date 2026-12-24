@@ -6581,7 +6581,6 @@ pub class MainVisitor < TypeNodeHost
     then_type_filters = @type_filters
     then_unreachable = @unreachable
 
-    else_filters = TypeFilters.invert(cond_type_filters)
     @vars = cond_vars.dup
     @untyped_locals = cond_untyped.dup
     @type_filters = nil

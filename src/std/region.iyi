@@ -13,7 +13,8 @@
 # scanned and kept alive while the region holds it, and an object inside it
 # that points at a collected object keeps that object alive. The chunks are
 # kept in two lists through each chunk's first word: the chunks in use, and
-# the spares `free` moved them to.
+# the spares `free` moved them to. A region is not synchronized: one thread
+# at a time allocates from it or frees it.
 #
 # `free` makes every object in the region dead at once and moves its chunks
 # to the spares, so the next allocations reuse them without a trip to the
@@ -25,9 +26,9 @@
 @[Unsafe("a region's objects are raw memory freed in bulk: a reference to one that outlives `free` dangles, and the program vouches that none does")]
 module std/region
 
-REGION_FIRST = 256_u64
-REGION_CHUNK = 65536_u64
-REGION_HEADER = 16_u64
+REGION_FIRST  =   256_u64
+REGION_CHUNK  = 65536_u64
+REGION_HEADER =    16_u64
 
 pub class Region
   @head : Void*
@@ -44,36 +45,39 @@ pub class Region
     @grow = REGION_FIRST
   end
 
-  # Zeroed bytes, `size` rounded up to 16. A request past half a chunk gets a
-  # chunk of its own, and leaves the current one in place.
+  # Zeroed bytes, `size` rounded up to 16, and 16 for none. A request past
+  # half a chunk gets a chunk of its own, and leaves the current one in place.
   def alloc(size : UInt64) : Void*
     need = (size + 15_u64) & 0xFFFFFFFFFFFFFFF0_u64
+    need = 16_u64 if need == 0_u64
     if need > REGION_CHUNK // 2_u64
       chunk = link(need + REGION_HEADER)
       return Pointer(Void).new(chunk + REGION_HEADER)
     end
     if @cursor + need > @limit
       size = @grow
+      while size < need + REGION_HEADER
+        size = size * 2_u64
+      end
       chunk = link(size)
       @cursor = chunk + REGION_HEADER
       @limit = chunk + size
-      @grow = size * 2_u64 if size < REGION_CHUNK
+      @grow = size < REGION_CHUNK ? size * 2_u64 : size
     end
     start = @cursor
     @cursor = start + need
     Pointer(Void).new(start)
   end
 
-  # Every object in the region is dead. Its chunks are kept for reuse.
+  # Every object in the region is dead. Its chunks are kept for reuse, the
+  # oldest first, so the same requests again land at the same addresses.
   def free : Nil
     chunk = @head.address
-    if chunk != 0_u64
-      tail = chunk
-      while Pointer(UInt64).new(tail)[0] != 0_u64
-        tail = Pointer(UInt64).new(tail)[0]
-      end
-      Pointer(UInt64).new(tail)[0] = @spare.address
+    while chunk != 0_u64
+      following = Pointer(UInt64).new(chunk)[0]
+      Pointer(UInt64).new(chunk)[0] = @spare.address
       @spare = Pointer(Void).new(chunk)
+      chunk = following
     end
     @head = Pointer(Void).new(0_u64)
     @cursor = 0_u64

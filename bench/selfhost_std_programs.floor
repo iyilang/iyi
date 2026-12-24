@@ -76,6 +76,7 @@ bench/std_process_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
 bench/std_reference_storage_exercise.iyi	passes
 bench/std_regex_exercise.iyi	passes	without generated regular expression corpora
+bench/std_region_exercise.iyi	passes
 bench/std_router_exercise.iyi	passes
 bench/std_rsa_exercise.iyi	passes
 bench/std_secure_dns_exercise.iyi	passes	without the scripted DNS servers

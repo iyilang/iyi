@@ -1,0 +1,76 @@
+# The tools of `iyi tool` that read an analysed program, and `iyi vet`: each analyses the file it is given as `check`
+# does and prints what it found.
+
+module compiler/command/tool_commands
+
+import compiler/command/analysis::{Analysis}
+import compiler/command/cursor::{ContextTool, Cursor, ExpandTool, ImplementationsTool}
+import compiler/command/dependencies::{DependencyPrinter}
+import compiler/command/driver::{CompilerOptions}
+import compiler/command/hierarchy::{HierarchyTool}
+import compiler/command/path_filter::{PathFilter}
+import compiler/command/source_tools::{TypesTool}
+import compiler/command/unreachable::{UnreachableTool}
+import compiler/compiler::{Compiler}
+import compiler/macros/trace::{MacroTrace}
+
+pub class ToolCommands
+  COMMANDS = ["vet", "tool unreachable", "tool dependencies", "tool types", "tool hierarchy", "tool implementations", "tool context", "tool expand"]
+
+  def self.runs?(command : String) : Bool
+    COMMANDS.includes?(command)
+  end
+
+  def self.run(command : String, opts : CompilerOptions, config_path : String?) : Int32
+    opts.no_codegen = true
+    cursor : Cursor? = nil
+    compiler = Analysis.compiler(opts, "tool", config_path, command == "tool dependencies" || command == "tool hierarchy")
+    if compiler.is_a?(String)
+      STDERR.puts "Error: #{compiler}"
+      return 1
+    end
+    MacroTrace.on = command == "tool expand"
+    return 1 unless Analysis.compile(compiler, opts)
+    typed = compiler.analysed
+    return 1 if typed.nil?
+    if written = opts.cursor_location
+      parsed = Cursor.parse(written)
+      if parsed.is_a?(String)
+        STDERR.puts "Error: #{parsed}"
+        return 1
+      end
+      cursor = parsed
+    end
+    json = opts.output_format == "json"
+    case command
+    when "vet", "tool unreachable"
+      return unreachable(opts, compiler)
+    when "tool dependencies"
+      modules = compiler.analysed_modules
+      printer = DependencyPrinter.new(modules, opts.output_format, opts.verbose, PathFilter.new(opts.includes, opts.excludes, compiler.loader.iyi_path.entries))
+      printer.print(modules, modules[modules.size - 1])
+    when "tool hierarchy"
+      return HierarchyTool.run(typed, opts.hierarchy_exp, json)
+    when "tool types"
+      TypesTool.new(typed).run
+    when "tool implementations"
+      ImplementationsTool.new(typed, cursor).run(json) if cursor
+    when "tool context"
+      ContextTool.new(typed, cursor).run(json) if cursor
+    when "tool expand"
+      ExpandTool.new(typed, cursor).run(json) if cursor
+    end
+    0
+  end
+
+  # The libraries, and every package the manifest builds from, are not the program's own.
+  private def self.unreachable(opts : CompilerOptions, compiler : Compiler) : Int32
+    typed = compiler.analysed
+    return 1 if typed.nil?
+    libraries = compiler.loader.iyi_path.entries.dup
+    compiler.loader.mod_table.each { |row| libraries << row[1] unless row[0].starts_with?("@") }
+    tallies = UnreachableTool.new(typed, PathFilter.new(opts.includes, opts.excludes, libraries)).tallies
+    UnreachableTool.write(tallies, opts.output_format, opts.tallies)
+    opts.check && tallies.any? { |tally| tally.count == 0 } ? 1 : 0
+  end
+end

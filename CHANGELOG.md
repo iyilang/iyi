@@ -15,6 +15,28 @@
 
 ### Added
 
+- **The self-hosted compiler answers the command line as hosted does.**
+  `iyi help` and every verb's help, the version line, `init`, `env`,
+  `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod
+  tidy`, `mod reach`, `mod verify`, `mod download`, `iyi-foo` extensions
+  on `PATH` and `tool` `flags`, `types`, `hierarchy`, `dependencies`,
+  `implementations`, `context`, `expand` and `unreachable` run in it, with
+  hosted's text and exit status. `build`, `run` and `test` take several
+  source files, `IYI_OPTS`, `-D x=y`, every `-O` level (each above 0 is
+  the one release tier), `--debug`, `--mcpu`, `--no-codegen`,
+  `--stdin-filename`, `-f json` with each error's edit, `--stats`,
+  `--progress`, `--time`, `--explain-spawn` and the warning options;
+  `test` takes `--json`, `--timeout`, `--affected`, `-v`, `-p`, `--shard`,
+  `--fresh` and `--chaos`. A use of what is `@[Deprecated]` and an
+  `@[Unsafe]` mark nothing needs are warned about, `iyi check` notes a
+  spawn it kept in its spawner's unit and refuses a spawn or a Share
+  boundary `build` refuses, a source that is not UTF-8 is refused, and a
+  relative path under a stale `PWD` names a file of the directory the
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 579 command
+  lines under both compilers in one fixture tree and compares streams,
+  status and files; 65 are not the same yet, each a line of
+  `bench/selfhost_tools.floor`, and fourteen broken copies are caught.
+
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over
   the compiler's own parser: `asm`, typed, splat and nested block parameters,
@@ -2786,6 +2808,12 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **The self-hosted compiler places what a generated `new` does where the
+  `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
+  needs `@[Unsafe]` was refused at the parameter, a generic made over a
+  `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
+  where hosted finds no method.
 
 - **The self-hosted compiler writes a macro's block body back as code that
   parses.** `got = x == 0 ? [] of Int32 : load(x)!` in a block a macro

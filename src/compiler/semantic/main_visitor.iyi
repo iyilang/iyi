@@ -12,6 +12,7 @@ import compiler/macros/engine::{MacroEngine}
 import std/levenshtein
 import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
+import compiler/macros/trace::{MacroTrace}
 import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
@@ -3538,6 +3539,7 @@ pub class MainVisitor < TypeNodeHost
       return true
     end
     node.expanded = expanded_ast
+    MacroTrace.note(node, a_macro.as(Macro))
     InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?
     expanded_ast.accept(self)
     if et = child_type(expanded_ast)

@@ -2043,6 +2043,9 @@ prove_mutation "a yielded block's write to a variable from outside it leaves it 
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
   builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' $CLOSURE_ANY" || status=1
+prove_mutation "the loop around a block assigns the block's own variables again" "$REPO/src/compiler/semantic/closures.iyi" \
+  'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' 'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' -- \
+  builds_mutation_check pipeline_closure_block_loop "$CLOSURE_ANY" || status=1
 prove_mutation "a closured read typed before a later write widens the union is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
@@ -2264,7 +2267,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
-  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested pipeline_closure_capture_sibling; do
+  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested pipeline_closure_capture_sibling pipeline_closure_block_loop; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
     else

@@ -1,0 +1,174 @@
+# The surface a person meets, ported from src/compiler/iyi.cr: the commands iyi has, the usage that names them, the
+# version line, and what is said of a word that is none of them. What it takes for a command goes to the driver.
+
+module compiler/command/front
+
+import compiler/command/driver::{CommandDriver, CommandResult}
+import std/file
+import std/process::{Process}
+import std/time::{Time}
+
+pub class CommandFront
+  DELEGATED = ["init", "get", "build", "run", "mod", "env", "clear_cache", "tool", "daemon", "test", "doc", "lsp", "vet", "check", "fix", "bind", "migrate", "mcp"]
+
+  # The ones that belong to Crystal, named rather than answered with "unknown command".
+  CRYSTAL_ONLY = ["spec", "eval"]
+
+  # `tool format` under the name people type.
+  FORMAT_VERBS = ["fmt", "format"]
+
+  # What the build of this compiler says of itself: the commit and the date (seconds since 1970) its entry read from the
+  # build's environment (iyi.cr description, config.cr build_commit and date).
+  @commit : String
+  @date : String
+
+  def initialize(@commit : String = "", @date : String = "")
+  end
+
+  def self.usage : String
+    <<-USAGE
+    iyi — a language built for Developer & Agentic Experience, Portability,
+    Performance, and Efficiency.
+
+    Usage: iyi [command] [switches] [program file] [--] [arguments]
+
+    Command:
+        init                     write a new project: iyi.mod and the root module it names
+        get                      add a requirement to iyi.mod, or move one; -u brings all up to date
+        build                    build an executable
+        run                      build and run a program (default)
+        mod                      inspect a .iyimod module artifact; `mod tidy` fixes iyi.mod
+        doc                      print a module's exported surface, or a prelude type's
+        test                     run every *_test.iyi: exit 0 passes, anything else fails
+        vet                      report unreachable code; findings are the exit code
+        check                    type-check only; errors are the exit code, `-f json` makes them data
+        fmt                      format files in place (`tool format`); --check makes a change the exit code
+        fix                      apply the compiler's did-you-mean edits until the file is clean
+        bind                     put every shard under lib/ behind a boundary, as .iyimod files
+        migrate                  write a Crystal tree as iyi modules, the namespace as the path
+        lsp                      serve the language over stdio (editors, agents)
+        mcp                      serve the compiler's verbs as MCP tools over stdio (agents)
+        daemon                   hold the prelude analysed between builds
+        env                      print environment information
+        clear_cache              clear the compiler cache
+        tool                     formatter and editor tools, Crystal's
+        version                  print the version
+        help                     print this text
+
+    Switches worth knowing:
+        --crystal                build against Crystal's standard library
+        --emit-iyimod DIR        write a .iyimod per imported module into DIR
+        --use-iyimod DIR         compile imports from DIR's .iyimod files
+        --no-codegen             analyse only, produce nothing
+        --release                optimise, and take longer about it
+
+    A `.iyi` entry file gets iyi's prelude; `--crystal` gives it Crystal's
+    instead, and there `require "kemal"` means what it means in Crystal. The
+    rules do not change with the library. `iyi daemon` is for that second mode:
+    it holds Crystal's library analysed between builds and halves them. See
+    SPEC.md for the design and README.md for what is and is not here.
+    USAGE
+  end
+
+  # The language first, then what it is built on: the licence asks for the second.
+  def description : String
+    text = "iyi #{CommandDriver::IYI_VERSION} (built on Crystal #{CommandDriver::BASE_VERSION}"
+    text += " [#{@commit}]" unless @commit.empty?
+    if seconds = @date.to_i64?
+      text += " (#{Time.unix(seconds).to_s("%Y-%m-%d")})"
+    end
+    text += ")"
+    text += "\n\nThe compiler was not built in release mode." unless CommandDriver.release_mode?
+    text
+  end
+
+  # What this language has in place of a Crystal verb it does not carry.
+  def self.other_language_verb(verb : String) : String
+    instead = if verb == "spec"
+                "a test is a `*_test.iyi` program that exits 0 when it passes, and `iyi test` runs them (SPEC.md III.8)"
+              else
+                "write the line to a file and `iyi run` it; there is no evaluator to hand a string to"
+              end
+    "iyi has no `#{verb}`: it belongs to Crystal, which this compiler is also built on. Here #{instead}."
+  end
+
+  def run(args : Array(String)) : CommandResult
+    command = args.first?
+    return said(CommandFront.usage) if command.nil?
+
+    if command == "help" || command == "--help" || command == "-h"
+      verb = args[1]?
+      return said(CommandFront.usage) if verb.nil? || verb == "help"
+      return CommandDriver.new([verb, "--help"]).run if DELEGATED.includes?(verb)
+      return CommandDriver.new(["tool", "format", "--help"]).run if FORMAT_VERBS.includes?(verb)
+      return refused(CommandFront.other_language_verb(verb)) if CRYSTAL_ONLY.includes?(verb)
+      return refused("iyi help: there is no `#{verb}` command. Run `iyi help` for what there is.")
+    end
+    if command == "version" || command == "--version" || command == "-v"
+      if extra = args[1]?
+        return refused("iyi version takes no arguments, and '#{extra}' is one.")
+      end
+      return said(description)
+    end
+    return refused(CommandFront.other_language_verb(command)) if CRYSTAL_ONLY.includes?(command)
+    if FORMAT_VERBS.includes?(command)
+      return CommandDriver.new(["tool", "format"] + args[1, args.size - 1]).run
+    end
+    # A file name is "run this".
+    if DELEGATED.includes?(command) || File.file?(command)
+      return CommandDriver.new(args).run
+    end
+    extend_with(command, args[1, args.size - 1])
+  end
+
+  # `git`-style: `iyi foo` runs `iyi-foo` from PATH with the rest of the line, this compiler's own directory first on
+  # the PATH it gets. Returns when there is no such program.
+  private def extend_with(command : String, rest : Array(String)) : CommandResult
+    name = "iyi-#{command}"
+    unless command.empty? || command.includes?("/")
+      own = CommandFront.exec_path
+      path = Program.env("PATH")
+      search = own ? (path ? "#{own}#{CommandFront.delimiter}#{path}" : own) : (path || "")
+      failed = Process.exec(name, rest, env: {"PATH" => search, "IYI_EXEC_PATH" => own || ""})
+      {% if flag?(:win32) %}
+        # The lookup appends `.exe` and nothing else: a batch file that is there is said by name.
+        [".cmd", ".bat"].each do |extension|
+          (path || "").split(';').each do |directory|
+            next if directory.empty?
+            if File.file?(File.join(directory, name + extension))
+              return refused("iyi: #{name}#{extension} is a batch file, and an extension must be an .exe: #{name}.exe.")
+            end
+          end
+        end
+      {% end %}
+      return refused("Error: #{failed.message}") unless failed.not_found?
+    end
+    refused("iyi: unknown command or missing file: #{command}\nRun `iyi help` for what there is.")
+  end
+
+  # The value of the variable *name* with either prefix, `IYI_` first (config.cr env).
+  def self.either(name : String) : String?
+    Program.env("IYI_#{name}") || Program.env("CRYSTAL_#{name}")
+  end
+
+  # The directory of this compiler's executable, or the one IYI_EXEC_PATH names (config.cr exec_path).
+  def self.exec_path : String?
+    if named = CommandFront.either("EXEC_PATH")
+      return named
+    end
+    executable = Process.executable
+    executable ? File.dirname(executable) : nil
+  end
+
+  def self.delimiter : String
+    {{ flag?(:win32) ? ";" : ":" }}
+  end
+
+  private def said(text : String) : CommandResult
+    CommandResult.new("help", 0, text + "\n", "", nil)
+  end
+
+  private def refused(text : String) : CommandResult
+    CommandResult.new("help", 1, "", text + "\n", nil)
+  end
+end

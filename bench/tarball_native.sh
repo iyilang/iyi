@@ -47,7 +47,8 @@ asked() {
   for one in "$HOSTED" "$NATIVE"; do
     (cd "$WORK" && env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS IYI_CACHE_DIR="$WORK/cache-$one" \
       "$ROOT/bin/$one" "$@" >"$WORK/$one.out" 2>&1; echo "status $?" >>"$WORK/$one.out")
-    sed -i.bak "s/[0-9.]*s)/Ns)/; s/[0-9.]*s$/Ns/" "$WORK/$one.out"
+    # Each has a cache of its own, and Apple's linker has words about objects built on a newer macOS.
+    sed -i.bak "s/[0-9.]*s)/Ns)/; s/[0-9.]*s$/Ns/; s/cache-$one/cache/g; s/-[0-9]*\.tmp/.tmp/g; /^ld: warning: .* was built for newer/d" "$WORK/$one.out"
   done
   if cmp -s "$WORK/$HOSTED.out" "$WORK/$NATIVE.out"; then
     echo "  $name: the same"

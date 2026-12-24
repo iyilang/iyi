@@ -238,7 +238,10 @@ try {
                 Die "iyi-fetch.exe is missing, unoptimised, or has the wrong contract"
             }
             $fetchOutput = Join-Path $scratch 'fetch-output'
+            # Windows PowerShell 5.1 makes an error of what a program says on stderr when that is redirected.
+            $ErrorActionPreference = 'Continue'
             & $fetch --contract 1 --output $fetchOutput --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x 2>$null
+            $ErrorActionPreference = 'Stop'
             if ($LASTEXITCODE -ne 2 -or (Test-Path -LiteralPath $fetchOutput)) { Die 'iyi-fetch.exe did not refuse the unreachable server cleanly' }
 
             # What a person who downloads it does. The text is the sample's

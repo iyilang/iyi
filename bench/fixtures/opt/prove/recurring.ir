@@ -1,0 +1,86 @@
+; iyi-ir 1
+source_filename = "prove-recurring"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A value made from itself each turn stays where it starts: a product of numbers that are not below zero, and its remainder.
+define external i32 @random(i32 %n) {
+entry:
+  br label %head
+head:
+  %x = phi i32 [ 42, label %entry ], [ %y, label %fine ]
+  %i = phi i32 [ 0, label %entry ], [ %j, label %fine ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %p = intrinsic llvm.smul.with.overflow.i32(i32 %x, i32 3877)
+  %a = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  br i1 %o, label %bad, label %times
+times:
+  %s = add i32 %a, 29573
+  %y = srem i32 %s, 139968
+  %low = icmp slt i32 %y, 0
+  br i1 %low, label %bad, label %fine
+fine:
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  ret i32 -1
+done:
+  ret i32 %x
+}
+
+; A start below zero, and a product that may be.
+define external i32 @below(i32 %n) {
+entry:
+  br label %head
+head:
+  %x = phi i32 [ -9, label %entry ], [ %y, label %fine ]
+  %i = phi i32 [ 0, label %entry ], [ %j, label %fine ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %p = intrinsic llvm.smul.with.overflow.i32(i32 %x, i32 3877)
+  %a = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  br i1 %o, label %bad, label %times
+times:
+  %s = add i32 %a, 29573
+  %y = srem i32 %s, 139968
+  %low = icmp slt i32 %y, 0
+  br i1 %low, label %bad, label %fine
+fine:
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  ret i32 -1
+done:
+  ret i32 %x
+}
+
+define external i32 @turning(i32 %n) {
+entry:
+  br label %head
+head:
+  %x = phi i32 [ 42, label %entry ], [ %y, label %fine ]
+  %i = phi i32 [ 0, label %entry ], [ %j, label %fine ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %p = intrinsic llvm.smul.with.overflow.i32(i32 %x, i32 -5)
+  %a = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  br i1 %o, label %bad, label %times
+times:
+  %s = add i32 %a, 29573
+  %y = srem i32 %s, 139968
+  %low = icmp slt i32 %y, 0
+  br i1 %low, label %bad, label %fine
+fine:
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  ret i32 -1
+done:
+  ret i32 %x
+}

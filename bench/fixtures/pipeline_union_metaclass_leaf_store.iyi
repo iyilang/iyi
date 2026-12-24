@@ -1,0 +1,64 @@
+# What hosted does store: a union's metaclass over members that stand for themselves (classes with no subclass, a
+# struct, Nil), over members that are already virtual (a declared `Foo?` types `Foo+ | Nil`), and the metaclasses of a
+# generic class with no subclass and of a generic module. These are the boundary of the refusals of
+# pipeline_union_metaclass_virtual_store_broken, _virtual_union_broken and pipeline_generic_metaclass_virtual_store_broken.
+class Foo
+end
+
+class Bar < Foo
+end
+
+class Leaf
+end
+
+struct Pt
+end
+
+class GL(T)
+end
+
+module GM(T)
+end
+
+class WGM
+  include GM(Int32)
+end
+
+def pick_leaf(n : Int32)
+  n > 0 ? Leaf.new : nil
+end
+
+def pick_pt(n : Int32)
+  n > 0 ? Pt.new : Leaf.new
+end
+
+def pick_declared(n : Int32) : Foo?
+  Foo.new
+end
+
+leaf = typeof(pick_leaf(1))
+a = [leaf, 1, leaf]
+puts a.size
+puts typeof(a)
+
+pt = typeof(pick_pt(1))
+b = [pt]
+puts b.size
+puts typeof(b)
+
+declared = typeof(pick_declared(1))
+c = [declared, declared]
+puts c.size
+puts typeof(c)
+
+d = [GL(Int32), GL(String)]
+puts d.size
+puts typeof(d)
+
+e = [GM(Int32), WGM]
+puts e.size
+puts typeof(e)
+
+f = [Foo, Bar]
+puts f.size
+puts typeof(f)

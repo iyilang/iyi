@@ -1,0 +1,17 @@
+# A macro written in a class and called by path from the top level writes a `require`: hosted reads the expansion by where the
+# call is written (the program, so no type_nest: `inside_type: !current_type.is_a?(Program)`), not by the type the macro is
+# written in, and loads r there: a r Z. The port took the macro's own type for the call's and refused it as written in a type.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(97)
+
+class Mo
+  macro rq
+    require "./compile_require_macro_scope/r"
+  end
+end
+
+Mo.rq
+LibC.putchar(90)

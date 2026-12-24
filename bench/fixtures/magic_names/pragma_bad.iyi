@@ -1,0 +1,5 @@
+# A `#<loc:` that is none of the three forms is a syntax error, in a file as in macro text (hosted's lexer;
+# bench/selfhost_default_values_exercise.sh, "file names"). Read as a comment, what follows would be a program.
+puts 1
+#<loc:
+puts 2

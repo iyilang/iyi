@@ -1,0 +1,61 @@
+# Threads allocating under the collector while the main thread ends the program at once. MODE says how:
+#   exit    the prelude's `exit(1)`
+#   raise   an unhandled raise
+#   return  main simply ends, with the other threads still allocating (status 0)
+#   libc    the C library's `exit(1)`, declared as a `fun` (what the compiler's own tools used to call)
+# A stop-the-world in progress when the process ends must not leave it alive: a thread the collector
+# had suspended, whose suspender the kernel ended first, waits for ever (bench/selfhost_win_exit_exercise.sh).
+#
+#   exit_stress MODE MILLISECONDS      (0: a number of milliseconds of the clock's choosing, 40 to 99)
+@[Unsafe("declares the C library exit, as the compiler's tools do")]
+module exit_stress
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# One collection after another, from a thread of its own: each stops the world (on Windows, `SuspendThread` of every other
+# thread), so the program ends, at some moment, with a stop in progress.
+def collect_forever : Nil
+  while true
+    IyiMark.collect
+  end
+end
+
+def churn : Nil
+  keep = [] of Array(Int64)
+  i = 0_i64
+  while true
+    keep << Array(Int64).new(512, i) if i % 7 == 0
+    keep = [] of Array(Int64) if keep.size > 4000
+    i += 1
+  end
+end
+
+mode = Program.args.size > 0 ? Program.args[0] : "exit"
+ms = Program.args.size > 1 ? Program.args[1].to_i : 20
+# 0: some milliseconds of the clock's choosing, 40 to 99: long enough, on a machine whose cores are all busy, for the threads
+# below to be running and a collection to be under way.
+ms = 40 + ((__iyi_monotonic_ns // 1000_i64) % 60_i64).to_i if ms == 0
+# Live data for the collector to mark: each collection takes tens of milliseconds, all of them with the other threads
+# stopped, so the program most likely ends inside one.
+ballast = [] of Array(Int64)
+4096.times { |n| ballast << Array(Int64).new(1250, n.to_i64) }
+4.times do
+  IyiThread.start { churn; nil }
+end
+IyiThread.start { collect_forever; nil }
+deadline = __iyi_monotonic_ns + ms.to_i64 * 1_000_000_i64
+keep = [] of Array(Int64)
+i = 0_i64
+while __iyi_monotonic_ns < deadline
+  keep << Array(Int64).new(512, i)
+  keep = [] of Array(Int64) if keep.size > 4000
+  i += 1
+end
+case mode
+when "raise"  then raise "ended under collections"
+when "return" then nil
+when "libc"   then LibC.exit(1)
+else               exit(1)
+end

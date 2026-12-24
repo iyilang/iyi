@@ -1,0 +1,50 @@
+# A yield whose block ends in a call on an abstract type no class descends from has no value, and what reads it is not a refusal
+# (iyi-db's statement cache: `value = yield` where the block builds a Statement through an abstract def nothing implements).
+class Failure
+  getter message : String
+
+  def initialize(@message : String)
+  end
+end
+
+abstract class Statement
+  abstract def closed? : Bool
+end
+
+class Cache(T)
+  @cache : Hash(String, T)
+
+  def initialize
+    @cache = {} of String => T
+  end
+
+  def fetch(key : String, & : -> T | Failure) : T | Failure
+    if cached = @cache[key]?
+      return cached
+    end
+    value = yield
+    return value if value.is_a?(Failure)
+    @cache[key] = value
+    value
+  end
+end
+
+abstract class Conn
+  @cache : Cache(Statement)
+
+  def initialize
+    @cache = Cache(Statement).new
+  end
+
+  def get(query : String) : Statement | Failure
+    @cache.fetch(query) { build(query) }
+  end
+
+  abstract def build(query : String) : Statement | Failure
+end
+
+def use(c : Conn) : Nil
+  puts c.get("a").is_a?(Statement)
+end
+
+puts "ok"

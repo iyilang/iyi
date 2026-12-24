@@ -1,0 +1,3 @@
+# The place a failed cast names (bench/selfhost_default_values_exercise.sh, "file names"): the file as hosted names it.
+value = 1.as(Int32 | String)
+puts value.as(String)

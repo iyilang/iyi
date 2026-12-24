@@ -1,0 +1,4 @@
+import app/base::{Base}
+import app/wall::{show}
+
+show

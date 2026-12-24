@@ -1,7 +1,4 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/lib/selfhost_pipeline.sh.
-# hello lowered by 4 once, by #320 (mixed-width integer operands, SPEC.md "0.1.0" item 3): the prelude no longer reaches
-# an operator at two integer types (Int32#+(Int64), Int64#+(Int32), Int64#&(Int32), Int64#&(Int32) and UInt64#+(Int32)
-# went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 801.
 hello 980 980 801 801
-parse 5183 5183 4470 4470
-compile_native 51142 51142 46281 46281
+parse 5886 5886 5077 5077
+compile_native 58123 58123 52618 52618

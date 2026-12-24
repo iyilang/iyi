@@ -1,0 +1,4 @@
+module app/base
+
+pub class Base
+end

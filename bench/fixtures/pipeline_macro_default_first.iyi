@@ -1,7 +1,7 @@
 import std/annotations::{Experimental}
 
-# Hosted reads a variable's first declaration: its annotations are the first one's. A second, annotated declaration is
-# one the port cannot tell apart, so the annotation is refused by name.
+# Hosted gives a variable its explicit declaration's annotations: the assignment below it, annotated, adds none, and its
+# value is the first written.
 class Twice
   @x : Int32 = 1
   @[Experimental("second")]

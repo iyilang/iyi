@@ -1,0 +1,68 @@
+; iyi-ir 1
+source_filename = "constant_linear"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @constant_linear(i32 %id) {
+entry:
+  switch i32 %id, label %impossible [ i32 49, label %c0, i32 50, label %c1, i32 51, label %c2, i32 52, label %c3 ]
+c0:
+  br label %join
+c1:
+  br label %join
+c2:
+  br label %join
+c3:
+  br label %join
+join:
+  %v = phi i32 [ 3, label %c0 ], [ 2, label %c1 ], [ 1, label %c2 ], [ 0, label %c3 ]
+  ret i32 %v
+impossible:
+  unreachable
+}
+define internal i64 @constant_widths(i32 %id) {
+entry:
+  switch i32 %id, label %hole [ i32 0, label %c0, i32 1, label %c1, i32 2, label %c2 ]
+c0:
+  br label %join
+c1:
+  br label %join
+c2:
+  br label %join
+hole:
+  br label %join
+join:
+  %v = phi i64 [ 100, label %c0 ], [ 107, label %c1 ], [ 114, label %c2 ], [ -1, label %hole ]
+  ret i64 %v
+}
+define internal i32 @descending_cases(i32 %id) {
+entry:
+  switch i32 %id, label %impossible [ i32 72, label %c0, i32 71, label %c1, i32 70, label %c2 ]
+c0:
+  br label %join
+c1:
+  br label %join
+c2:
+  br label %join
+join:
+  %v = phi i32 [ 23, label %c0 ], [ 22, label %c1 ], [ 21, label %c2 ]
+  ret i32 %v
+impossible:
+  unreachable
+}
+define internal i32 @spaced_cases(i32 %id) {
+entry:
+  switch i32 %id, label %impossible [ i32 0, label %c0, i32 2, label %c1, i32 4, label %c2, i32 6, label %c3 ]
+c0:
+  br label %join
+c1:
+  br label %join
+c2:
+  br label %join
+c3:
+  br label %join
+join:
+  %v = phi i32 [ 1, label %c0 ], [ 7, label %c1 ], [ 13, label %c2 ], [ 19, label %c3 ]
+  ret i32 %v
+impossible:
+  unreachable
+}

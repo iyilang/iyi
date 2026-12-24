@@ -127,7 +127,7 @@ pub class TypeToRestriction
   end
 
   def convert_static_array(type : StaticArrayInstanceType) : ASTNode
-    Generic.new(Path.global("StaticArray"), [argument(type.element_type), NumberLiteral.new(type.size_int.to_s).as(ASTNode)] of ASTNode)
+    Generic.new(Path.global("StaticArray"), [argument(type.element_type), type.size_literal.clone_without_location.as(ASTNode)] of ASTNode)
   end
 
   # A generic instance, class or module: its generic type's path, with each type

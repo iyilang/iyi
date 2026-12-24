@@ -767,7 +767,22 @@ check_lib_types_diverge() {
   # Compare the lib fun pin after a successful mutant build.
   local probe="$WORK/mut_lib_port$EXE"
   "$IYI" build -o "$(native_path "$probe")" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { echo "INVALID MUTANT: declaration driver did not build"; cat "$WORK/mut_build.log"; return 0; }
-  "$probe" --lib-types "$REPO_NATIVE/bench/fixtures/semdecl_lib_types.iyi" > "$WORK/mut_lt_all.txt" 2>/dev/null || { echo "INVALID MUTANT: declaration driver failed"; return 0; }
+  # A generic type left uninstantiated is a bare `Pointer` the prelude's own `@buffer : Pointer(T)` cannot be (the guess pass's
+  # check_cant_use_types): the mutant driver refuses with that sentence and that is a catch.
+  "$probe" --lib-types "$REPO_NATIVE/bench/fixtures/semdecl_lib_types.iyi" > "$WORK/mut_lt_all.txt" 2> "$WORK/mut_lt.err" || {
+    if grep -q "can't use Pointer as the type of instance variable '@buffer' of Array" "$WORK/mut_lt.err"; then
+      echo "decisive: semdecl_lib_types.iyi: the mutant driver refuses the prelude: $(head -n 1 "$WORK/mut_lt.err")"
+      return 1
+    fi
+    # Since the union members are checked as the lookup stores them (a bare generic, `Proc(*T, R)`, is no union member),
+    # the same mutant is refused earlier, at the first prelude union that names a generic.
+    if grep -q "^iyi: panic: can't use [A-Za-z(), *]* in unions yet, use a more specific type" "$WORK/mut_lt.err"; then
+      echo "decisive: semdecl_lib_types.iyi: the mutant driver refuses the prelude: $(head -n 1 "$WORK/mut_lt.err")"
+      return 1
+    fi
+    echo "INVALID MUTANT: declaration driver failed"
+    return 0
+  }
   awk '/^lib LibTypes\./' "$WORK/mut_lt_all.txt" > "$WORK/mut_lt.txt"
   cmp -s "$WORK/mut_lt.txt" "$lib_types_expected" || return 1
   return 0
@@ -1018,10 +1033,17 @@ prove_mutation "lib fun drops its varargs flag" "$MUT_SEM" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "guessed instance variables lose their defining file's imports" "$MUT_IVARS" \
-  '    program.current_imports = body.imports' \
-  '    program.current_imports = saved_imports' \
+  '    program.current_imports = body.imports
+    owner = owner_guesses_for(owners, body.type)' \
+  '    program.current_imports = saved_imports
+    owner = owner_guesses_for(owners, body.type)' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# The restrictions augmenter reads each body under its own imports and puts the program's back. No fixture tells that
+# restore apart any more: an alias a later declaration resolves is read with the imports of the file that wrote it
+# (definition_typing.iyi), so semdecl_shadow_builtin (`alias Mine = Array(Int32)` under `import lib::{Array}`) no longer
+# reads the imports the augmenter last left, and the mutant that leaves them agrees with the oracle on every fixture and
+# on the corpus. Its proof is dropped until a declaration that reads the program's imports directly shows the difference.
 
 prove_mutation "two argument pointer malloc does not infer its element type" "$MUT_IVARS" \
   '    if obj.is_a?(Path) && obj.as(Path).names == ["Pointer"] && node.name == "malloc" && node.args.size == 2' \
@@ -1047,8 +1069,8 @@ prove_mutation "a metaclass takes Class as its parent even when its superclass h
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "a file's imports are never consulted when a name is looked up" "$MUT_SEM" \
-  "      t = imported_type?(first_name)" \
-  "      t = nil" \
+  "        found = imported_type?(first_name)" \
+  "        found = nil" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a location-less builtin keeps its name over an import of that name" "$MUT_SEM" \
@@ -1163,8 +1185,8 @@ prove_mutation "an explicit generic instance variable keeps the unbound generic"
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "optional type lookup skips enclosing namespaces" "$MUT_SEM" \
-  "        match = ns.lookup_type(first_name)" \
-  "        match = nil" \
+  "      scope = scope.namespace" \
+  "      scope = scope.is_a?(SemanticProgram) ? nil : self" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "optional proc notation lookup loses its arguments" "$MUT_SEM" \
@@ -1239,7 +1261,7 @@ prove_mutation "total mode raises on an unresolved superclass instead of carryin
   -- check_pins_diverge src/compiler/semantic/top_level.iyi "^<unresolved [^>]*> is not a class, it's a unresolved\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a metaclass scope does not look names up in its instance type" "$MUT_SEM" \
-  "        return lookup_type_path_any?(path, instance.as(ModuleType))" \
+  "        return lookup_type_path_any?(path, instance.as(ModuleType), walled)" \
   "        return nil" \
   -- check_pins_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1250,7 +1272,7 @@ prove_mutation "a printed type argument keeps its virtual wrapper" "$MUT_TYPES" 
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a virtual restriction does not accept its base or subclasses" "$MUT_SEM" \
-  '    return subtype_of?(target, seen, active, cut) unless target == other' \
+  '    return subtype_of?(target, walk) unless target == other' \
   '    return false unless target == other' \
   -- check_virtual_subtype_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1364,6 +1386,13 @@ prove_mutation "enum value loses its base integer result" "$MUT_SEM" \
   '    program.record_primitive_return_type(value_def, @base_type)' \
   '    program.record_primitive_return_type(value_def, self)' \
   -- check_enum_primitives_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+# An enum's base type written as an alias is the integer type it names (semdecl_enum_alias_base): not following the alias
+# refuses the fixture, which the oracle declares.
+prove_mutation "an enum base type is not looked through an alias" "$MUT_SEM" \
+  $'    seen = Set(UInt64).new\n    while found.is_a?(AliasType)' \
+  $'    seen = Set(UInt64).new\n    while false' \
+  -- check_decl_fixtures_diverge src/compiler/semantic/top_level.iyi "^enum base type must be an integer type\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "class variable generic arguments are not re-resolved" "$MUT_SEM" \
   '    @declared_cvars.each do |dc|' \

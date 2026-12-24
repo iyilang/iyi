@@ -1,0 +1,6 @@
+module app/peek
+
+# A macro reads a global path as the program does, through the names a file without a header imported.
+pub def peek : String
+  {{ ::Base.stringify }}
+end

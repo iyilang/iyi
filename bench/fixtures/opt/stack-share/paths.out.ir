@@ -1,0 +1,48 @@
+; iyi-ir 1
+source_filename = "paths"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define internal i64 @two_paths(i1 %c, i64 %x) {
+entry:
+  %a = alloca [4 x i64], align 8
+  br i1 %c, label %left, label %right
+left:
+  store i64 %x, ptr %a, align 8
+  %u = load i64, ptr %a, align 8
+  ret i64 %u
+right:
+  %q = getelementptr inbounds [2 x i64], ptr %a, i32 0, i32 1
+  store i64 %x, ptr %q, align 8
+  %v = load i64, ptr %q, align 8
+  ret i64 %v
+}
+
+define internal i64 @one_after_the_other(i64 %x) {
+entry:
+  %b = alloca [2 x i64], align 8
+  store i64 %x, ptr %b, align 8
+  %u = load i64, ptr %b, align 8
+  store i64 %u, ptr %b, align 8
+  %v = load i64, ptr %b, align 8
+  ret i64 %v
+}
+
+define internal i64 @joined(i1 %c, i64 %x) {
+entry:
+  %a = alloca { i32, i64 }, align 8
+  br i1 %c, label %left, label %right
+left:
+  %ap = getelementptr inbounds { i32, i64 }, ptr %a, i32 0, i32 1
+  store i64 %x, ptr %ap, align 8
+  br label %join
+right:
+  %bp = getelementptr inbounds { i32, i64 }, ptr %a, i32 0, i32 1
+  store i64 7, ptr %bp, align 8
+  br label %join
+join:
+  %p = phi ptr [ %a, label %left ], [ %a, label %right ]
+  %q = getelementptr inbounds { i32, i64 }, ptr %p, i32 0, i32 1
+  %v = load i64, ptr %q, align 8
+  ret i64 %v
+}
+

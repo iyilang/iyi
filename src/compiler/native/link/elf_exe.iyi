@@ -26,17 +26,24 @@ import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind,
 import std/slice::{Slice, Bytes}
 
 class ExeConst
-  G_TEXT    =  0_i64
-  G_RODATA  =  1_i64
-  G_EHFRAME =  2_i64
-  G_RELRO   =  3_i64
-  G_GOT     =  4_i64
-  G_TDATA   =  5_i64
-  G_DATA    =  6_i64
-  G_TBSS    =  7_i64
-  G_BSS     =  8_i64
-  G_RELA    =  9_i64
-  G_COUNT   = 10_i64
+  G_TEXT    = 0_i64
+  G_RODATA  = 1_i64
+  G_EHFRAME = 2_i64
+  G_RELRO   = 3_i64
+  G_GOT     = 4_i64
+  G_TDATA   = 5_i64
+  G_DATA    = 6_i64
+  G_TBSS    = 7_i64
+  G_BSS     = 8_i64
+  G_RELA    = 9_i64
+  # The unwind table's index, and the debug sections: they are not loaded, so the linker lays them out in the file
+  # after the loaded part and a symbol in them is the offset within its group.
+  G_EHHDR  = 10_i64
+  G_LINE   = 11_i64
+  G_INFO   = 12_i64
+  G_ABBREV = 13_i64
+  G_STR    = 14_i64
+  G_COUNT  = 15_i64
   # Section header numbers. The header table is ELF's: 0 is null, 1 .text, and so on to .shstrtab.
   SH_TEXT     =  1_i64
   SH_RODATA   =  2_i64
@@ -51,43 +58,67 @@ class ExeConst
   SH_SYMTAB   = 11_i64
   SH_STRTAB   = 12_i64
   SH_SHSTRTAB = 13_i64
-  SH_COUNT    = 14_i64
+  SH_EHHDR    = 14_i64
+  SH_LINE     = 15_i64
+  SH_INFO     = 16_i64
+  SH_ABBREV   = 17_i64
+  SH_STR      = 18_i64
+  SH_COUNT    = 19_i64
   # How a symbol resolves.
-  R_NONE        =         -1_i64
-  R_GROUP       =          0_i64
-  R_CONST       =          1_i64
-  R_ZERO        =          2_i64
-  R_LINK        =          3_i64
-  R_TLS         =          4_i64
-  R_DROPPED     =          5_i64
-  PAGE_X86      =     0x1000_i64
-  PAGE_ARM      =    0x10000_i64
-  LOW12         =      0xfff_i64
-  EHDR_SIZE     =         64_i64
-  PHDR_SIZE     =         56_i64
-  SHDR_SIZE     =         64_i64
-  SYM_SIZE      =         24_i64
-  TLS_TCB       =         16_i64
-  ET_DYN        =          3_i64
-  EM_X86_64     =         62_i64
-  EM_AARCH64    =        183_i64
-  PF_X          =          1_i64
-  PF_W          =          2_i64
-  PF_R          =          4_i64
-  PT_LOAD       =          1_i64
-  PT_TLS        =          7_i64
-  PT_PHDR       =          6_i64
-  PT_GNU_RELRO  = 0x6474e552_i64
-  PT_GNU_STACK  = 0x6474e551_i64
-  SHT_PROGBITS  =          1_i64
-  SHT_SYMTAB    =          2_i64
-  SHT_STRTAB    =          3_i64
-  SHT_NOBITS    =          8_i64
-  SHF_WRITE     =          1_i64
-  SHF_ALLOC     =          2_i64
-  SHF_EXECINSTR =          4_i64
-  SHF_TLS       =      0x400_i64
-  SHN_ABS       =     0xfff1_i64
+  R_NONE          =         -1_i64
+  R_GROUP         =          0_i64
+  R_CONST         =          1_i64
+  R_ZERO          =          2_i64
+  R_LINK          =          3_i64
+  R_TLS           =          4_i64
+  R_DROPPED       =          5_i64
+  PAGE_X86        =     0x1000_i64
+  PAGE_ARM        =    0x10000_i64
+  LOW12           =      0xfff_i64
+  EHDR_SIZE       =         64_i64
+  PHDR_SIZE       =         56_i64
+  SHDR_SIZE       =         64_i64
+  SYM_SIZE        =         24_i64
+  TLS_TCB         =         16_i64
+  ET_DYN          =          3_i64
+  EM_X86_64       =         62_i64
+  EM_AARCH64      =        183_i64
+  PF_X            =          1_i64
+  PF_W            =          2_i64
+  PF_R            =          4_i64
+  PT_LOAD         =          1_i64
+  PT_TLS          =          7_i64
+  PT_PHDR         =          6_i64
+  PT_GNU_RELRO    = 0x6474e552_i64
+  PT_GNU_EH_FRAME = 0x6474e550_i64
+  PT_GNU_STACK    = 0x6474e551_i64
+  SHT_PROGBITS    =          1_i64
+  SHT_SYMTAB      =          2_i64
+  SHT_STRTAB      =          3_i64
+  SHT_NOBITS      =          8_i64
+  SHF_WRITE       =          1_i64
+  SHF_ALLOC       =          2_i64
+  SHF_EXECINSTR   =          4_i64
+  SHF_TLS         =      0x400_i64
+  SHN_ABS         =     0xfff1_i64
+end
+
+# Whether an output group is one of the debug sections, which are not loaded.
+def debug_group?(g : Int64) : Bool
+  g >= ExeConst::G_LINE && g <= ExeConst::G_STR
+end
+
+# How many call frame descriptions an input `.eh_frame` holds: its records that are not CIEs. A zero length ends it.
+def count_fdes(bytes : Bytes) : Int64
+  at = 0_i64
+  count = 0_i64
+  while at + 8_i64 <= bytes.size.to_i64
+    length = exe_get(bytes, at, 4)
+    break if length == 0_i64 || length == 0xffffffff_i64
+    count = count + 1_i64 if exe_get(bytes, at + 4_i64, 4) != 0_i64
+    at = at + 4_i64 + length
+  end
+  count
 end
 
 # The linker-defined symbols that are addresses, in the order their values are computed after layout.
@@ -136,6 +167,12 @@ def exe_group_of(sec : Section) : Int64
   return ExeConst::G_TEXT if sec.kind == SectionKind::Text
   return ExeConst::G_RODATA if sec.kind == SectionKind::ReadOnly
   return ExeConst::G_EHFRAME if sec.kind == SectionKind::Unwind
+  if sec.kind == SectionKind::Other
+    return ExeConst::G_LINE if sec.name == ".debug_line"
+    return ExeConst::G_INFO if sec.name == ".debug_info"
+    return ExeConst::G_ABBREV if sec.name == ".debug_abbrev"
+    return ExeConst::G_STR if sec.name == ".debug_str"
+  end
   if sec.kind == SectionKind::Data
     return sec.name.starts_with?(".data.rel.ro") ? ExeConst::G_RELRO : ExeConst::G_DATA
   end
@@ -248,6 +285,12 @@ class ElfExe
   property relro_end : Int64
   property nph : Int64
 
+  # The call frame descriptions of every `.eh_frame` given, which `.eh_frame_hdr` indexes; where the debug groups lie in
+  # the file and where they end.
+  property fde_count : Int64
+  property dbg_file : Array(Int64)
+  property debug_end : Int64
+
   def initialize(@objects : Array(ObjectFile), @entry : String)
     @x86 = true
     @page = ExeConst::PAGE_X86
@@ -277,6 +320,9 @@ class ElfExe
     @bss_end = 0_i64
     @relro_end = 0_i64
     @nph = 0_i64
+    @fde_count = 0_i64
+    @dbg_file = [] of Int64
+    @debug_end = 0_i64
   end
 
   def fail(message : String) : Nil
@@ -345,6 +391,7 @@ class ElfExe
       @gsize << 0_i64
       @galign << 1_i64
       @gaddr << 0_i64
+      @dbg_file << 0_i64
       i = i + 1
     end
     i = 0
@@ -378,10 +425,19 @@ class ElfExe
           if sec.align.to_i64 > @galign[(gi).to_i32]
             @galign[(gi).to_i32] = sec.align.to_i64
           end
+          @fde_count = @fde_count + count_fdes(sec.bytes) if g == ExeConst::G_EHFRAME
         end
         s = s + 1
       end
       o = o + 1
+    end
+    # The unwind index, one row per description after a 12-byte header, and the zero length that ends `.eh_frame`.
+    if @gsize[ExeConst::G_EHFRAME.to_i32] > 0_i64
+      @gsize[ExeConst::G_EHFRAME.to_i32] = @gsize[ExeConst::G_EHFRAME.to_i32] + 4_i64
+    end
+    if @fde_count > 0_i64
+      @gsize[ExeConst::G_EHHDR.to_i32] = 12_i64 + @fde_count * 8_i64
+      @galign[ExeConst::G_EHHDR.to_i32] = 4_i64
     end
   end
 
@@ -511,7 +567,7 @@ class ElfExe
       while s < obj.sections.size
         sec = obj.sections[s]
         g = @sec_group[(@sec_base[(o).to_i32] + s.to_i64).to_i32]
-        if g >= 0_i64 && g != ExeConst::G_TBSS && g != ExeConst::G_TDATA
+        if g >= 0_i64 && g != ExeConst::G_TBSS && g != ExeConst::G_TDATA && !debug_group?(g)
           r = 0
           while r < sec.relocs.size
             reloc = sec.relocs[r]
@@ -557,11 +613,13 @@ class ElfExe
   # Assigns every group its address, and the linker symbols that depend on those addresses.
   def layout : Nil
     @nph = @tls_total > 0_i64 ? 7_i64 : 6_i64
+    @nph = @nph + 1_i64 if @fde_count > 0_i64
     hdr = ExeConst::EHDR_SIZE + ExeConst::PHDR_SIZE * @nph
     text = exe_align(hdr, base_align(ExeConst::G_TEXT, 16_i64))
     seg1_end = text + @gsize[ExeConst::G_TEXT.to_i32]
     rodata = exe_align(seg1_end, base_align(ExeConst::G_RODATA, @page))
-    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))
+    ehhdr = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], 4_i64)
+    ehframe = exe_align(ehhdr + @gsize[ExeConst::G_EHHDR.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))
     seg2_end = ehframe + @gsize[ExeConst::G_EHFRAME.to_i32]
     seg3 = exe_align(seg2_end, base_align(ExeConst::G_RELRO, @page))
     got = exe_align(seg3 + @gsize[ExeConst::G_RELRO.to_i32], 8_i64)
@@ -576,6 +634,7 @@ class ElfExe
     tbss = tdata + @tbss_base
     @gaddr[ExeConst::G_TEXT.to_i32] = text
     @gaddr[ExeConst::G_RODATA.to_i32] = rodata
+    @gaddr[ExeConst::G_EHHDR.to_i32] = ehhdr
     @gaddr[ExeConst::G_EHFRAME.to_i32] = ehframe
     @gaddr[ExeConst::G_RELRO.to_i32] = seg3
     @gaddr[ExeConst::G_GOT.to_i32] = got
@@ -594,6 +653,17 @@ class ElfExe
     @lvals[7] = tdata + @gsize[ExeConst::G_TDATA.to_i32]
     @lvals[8] = seg3
     @lvals[9] = @relro_end
+    at = exe_align(@rela_end, 8_i64)
+    [ExeConst::G_LINE, ExeConst::G_INFO, ExeConst::G_ABBREV, ExeConst::G_STR].each do |g|
+      @dbg_file[g.to_i32] = at
+      at = at + @gsize[g.to_i32]
+    end
+    @debug_end = at
+  end
+
+  # Where a group's bytes lie in the image: its address, or for a debug group its place in the file.
+  def place(g : Int64) : Int64
+    debug_group?(g) ? @dbg_file[g.to_i32] : @gaddr[g.to_i32]
   end
 
   # The thread-pointer offset of a thread-local symbol at block offset `off`.
@@ -711,6 +781,11 @@ class ElfExe
     shn << exe_add_name(shnames, ".symtab")
     shn << exe_add_name(shnames, ".strtab")
     shn << exe_add_name(shnames, ".shstrtab")
+    shn << exe_add_name(shnames, ".eh_frame_hdr")
+    shn << exe_add_name(shnames, ".debug_line")
+    shn << exe_add_name(shnames, ".debug_info")
+    shn << exe_add_name(shnames, ".debug_abbrev")
+    shn << exe_add_name(shnames, ".debug_str")
     entry_value = entry_address
     if message = @failure
       return message
@@ -724,7 +799,7 @@ class ElfExe
         r = @rk[(f).to_i32]
         # A defined symbol is exported with its group; an undefined one only when the linker defines it.
         sym = symbol_at(f)
-        named = @sym_name[f.to_i32].bytesize > 0 && sym.kind != SymbolKind::Absolute && exported?(sym, r)
+        named = @sym_name[f.to_i32].bytesize > 0 && sym.kind != SymbolKind::Absolute && sym.kind != SymbolKind::Section && exported?(sym, r)
         if named
           local = sym.binding == SymbolBinding::Local
           if (pass == 0 && local) || (pass == 1 && !local)
@@ -751,7 +826,7 @@ class ElfExe
       sym_names << exe_add_name(names, @sym_name[keep[k].to_i32])
       k = k + 1
     end
-    symtab_off = exe_align(@rela_end, 8_i64)
+    symtab_off = exe_align(@debug_end, 8_i64)
     symtab_size = (keep.size.to_i64 + 1_i64) * ExeConst::SYM_SIZE
     strtab_off = symtab_off + symtab_size
     shstrtab_off = strtab_off + names.size.to_i64
@@ -785,7 +860,7 @@ class ElfExe
         sec = obj.sections[s]
         g = @sec_group[(@sec_base[(o).to_i32] + s.to_i64).to_i32]
         if g >= 0_i64 && sec.kind != SectionKind::ZeroFill && sec.kind != SectionKind::TlsZeroFill
-          dst = @gaddr[g.to_i32] + @sec_off[(@sec_base[(o).to_i32] + s.to_i64).to_i32]
+          dst = place(g) + @sec_off[(@sec_base[(o).to_i32] + s.to_i64).to_i32]
           i = 0
           while i < sec.bytes.size
             image[(dst + i.to_i64).to_i32] = sec.bytes[i]
@@ -818,15 +893,16 @@ class ElfExe
         sec = obj.sections[s]
         g = @sec_group[(@sec_base[(o).to_i32] + s.to_i64).to_i32]
         if g >= 0_i64 && g != ExeConst::G_TBSS && g != ExeConst::G_TDATA
-          base = @gaddr[g.to_i32] + @sec_off[(@sec_base[(o).to_i32] + s.to_i64).to_i32]
+          base = place(g) + @sec_off[(@sec_base[(o).to_i32] + s.to_i64).to_i32]
+          loaded = !debug_group?(g)
           r = 0
           while r < sec.relocs.size
             reloc = sec.relocs[r]
             f = @sym_base[(o).to_i32] + reloc.symbol.to_i64
-            if reloc.kind == RelocKind::Abs64 && rebase?(f)
+            if loaded && reloc.kind == RelocKind::Abs64 && rebase?(f)
               rel_sites << base + reloc.offset
             end
-            apply(image, reloc, f, base + reloc.offset, sec.name, true)
+            apply(image, reloc, f, base + reloc.offset, sec.name, loaded)
             r = r + 1
           end
         end
@@ -837,6 +913,7 @@ class ElfExe
     if message = @failure
       return message
     end
+    write_unwind_index(image)
     if rel_sites.size.to_i64 != @rel_count
       return "the relative table holds #{rel_sites.size} entries, not the #{@rel_count} counted"
     end
@@ -871,6 +948,7 @@ class ElfExe
       exe_put(image, at + 4_i64, bind.unsafe_shl(4_i64) | sym_type_of(sym), 1)
       exe_put(image, at + 6_i64, section_index_of(f), 2)
       exe_put(image, at + 8_i64, value_of(f), 8)
+      exe_put(image, at + 16_i64, sym.size, 8) if sym.kind == SymbolKind::Func || sym.kind == SymbolKind::Object || sym.kind == SymbolKind::Tls
       k = k + 1
     end
     exe_shdr(image, shoff, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64)
@@ -884,6 +962,10 @@ class ElfExe
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_RELA, shn[8], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC, @rela_addr, @rela_addr, @rel_count * 8_i64, 0_i64, 0_i64, 8_i64, 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_BSS, shn[9], ExeConst::SHT_NOBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE, @gaddr[ExeConst::G_BSS.to_i32], @rela_end, @gsize[ExeConst::G_BSS.to_i32], 0_i64, 0_i64, base_align(ExeConst::G_BSS, 16_i64), 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_TBSS, shn[10], ExeConst::SHT_NOBITS, ExeConst::SHF_ALLOC + ExeConst::SHF_WRITE + ExeConst::SHF_TLS, @gaddr[ExeConst::G_TBSS.to_i32], @rela_end, @gsize[ExeConst::G_TBSS.to_i32], 0_i64, 0_i64, @galign[ExeConst::G_TBSS.to_i32], 0_i64)
+    exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_EHHDR, shn[14], ExeConst::SHT_PROGBITS, ExeConst::SHF_ALLOC, @gaddr[ExeConst::G_EHHDR.to_i32], @gaddr[ExeConst::G_EHHDR.to_i32], @gsize[ExeConst::G_EHHDR.to_i32], 0_i64, 0_i64, 4_i64, 0_i64)
+    [{ExeConst::SH_LINE, ExeConst::G_LINE, 15}, {ExeConst::SH_INFO, ExeConst::G_INFO, 16}, {ExeConst::SH_ABBREV, ExeConst::G_ABBREV, 17}, {ExeConst::SH_STR, ExeConst::G_STR, 18}].each do |d|
+      exe_shdr(image, shoff + ExeConst::SHDR_SIZE * d[0], shn[d[2]], ExeConst::SHT_PROGBITS, 0_i64, 0_i64, @dbg_file[d[1].to_i32], @gsize[d[1].to_i32], 0_i64, 0_i64, 1_i64, 0_i64)
+    end
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_SYMTAB, shn[11], ExeConst::SHT_SYMTAB, 0_i64, 0_i64, symtab_off, symtab_size, ExeConst::SH_STRTAB, nlocal, 8_i64, ExeConst::SYM_SIZE)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_STRTAB, shn[12], ExeConst::SHT_STRTAB, 0_i64, 0_i64, strtab_off, names.size.to_i64, 0_i64, 0_i64, 1_i64, 0_i64)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_SHSTRTAB, shn[13], ExeConst::SHT_STRTAB, 0_i64, 0_i64, shstrtab_off, shnames.size.to_i64, 0_i64, 0_i64, 1_i64, 0_i64)
@@ -908,7 +990,58 @@ class ElfExe
     exe_phdr(image, p, ExeConst::PT_GNU_RELRO, ExeConst::PF_R, seg3, seg3, @relro_end - seg3, @relro_end - seg3, 1_i64)
     p = p + ExeConst::PHDR_SIZE
     exe_phdr(image, p, ExeConst::PT_GNU_STACK, ExeConst::PF_R + ExeConst::PF_W, 0_i64, 0_i64, 0_i64, 0_i64, 16_i64)
+    if @fde_count > 0_i64
+      p = p + ExeConst::PHDR_SIZE
+      hdr = @gaddr[ExeConst::G_EHHDR.to_i32]
+      exe_phdr(image, p, ExeConst::PT_GNU_EH_FRAME, ExeConst::PF_R, hdr, hdr, @gsize[ExeConst::G_EHHDR.to_i32], @gsize[ExeConst::G_EHHDR.to_i32], 4_i64)
+    end
     image
+  end
+
+  # `.eh_frame_hdr`: version 1, the address of `.eh_frame` and the number of descriptions, then a table of each one's
+  # first address and its own, both relative to the header and sorted by address; what a stack walk searches. Read
+  # from the linked `.eh_frame`, whose pc-relative starts are resolved by now.
+  def write_unwind_index(image : Bytes) : Nil
+    return if @fde_count == 0_i64
+    hdr = @gaddr[ExeConst::G_EHHDR.to_i32]
+    frame = @gaddr[ExeConst::G_EHFRAME.to_i32]
+    starts = [] of Int64
+    records = [] of Int64
+    at = frame
+    stop = frame + @gsize[ExeConst::G_EHFRAME.to_i32] - 4_i64
+    while at + 8_i64 <= stop
+      length = exe_get(image, at, 4)
+      break if length == 0_i64 || length == 0xffffffff_i64
+      if exe_get(image, at + 4_i64, 4) != 0_i64
+        field = exe_get(image, at + 8_i64, 4)
+        field = field - 0x100000000_i64 if field >= 0x80000000_i64
+        starts << at + 8_i64 + field
+        records << at
+      end
+      at = at + 4_i64 + length
+    end
+    order = [] of Int32
+    k = 0
+    sorted = true
+    while k < starts.size
+      order << k
+      sorted = false if k > 0 && starts[k] < starts[k - 1]
+      k = k + 1
+    end
+    order = order.sorted_by { |i| starts[i] } unless sorted
+    exe_put(image, hdr, 1_i64, 1)
+    exe_put(image, hdr + 1_i64, 0x1b_i64, 1)
+    exe_put(image, hdr + 2_i64, 0x03_i64, 1)
+    exe_put(image, hdr + 3_i64, 0x3b_i64, 1)
+    exe_put(image, hdr + 4_i64, frame - (hdr + 4_i64), 4)
+    exe_put(image, hdr + 8_i64, starts.size.to_i64, 4)
+    k = 0
+    while k < order.size
+      row = hdr + 12_i64 + k.to_i64 * 8_i64
+      exe_put(image, row, starts[order[k]] - hdr, 4)
+      exe_put(image, row + 4_i64, records[order[k]] - hdr, 4)
+      k = k + 1
+    end
   end
 
   # Whether a symbol is written to .symtab: a defined one by its resolution, an undefined one only when the linker

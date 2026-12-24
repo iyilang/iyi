@@ -25,8 +25,12 @@ pub class LexPlace
   getter stacked_macro_expansion : Bool
   getter stacked_site_line : Int32
   getter mark_index : Int32
+  getter pragma_file : Bool
+  getter stacked_pragma_file : Bool
+  getter origin : String
+  getter stacked_origin : String
 
-  def initialize(@filename : String, @macro_expansion : Bool, @site_line : Int32, @stacked : Bool, @stacked_filename : String, @stacked_line_number : Int32, @stacked_column_number : Int32, @stacked_macro_expansion : Bool, @stacked_site_line : Int32, @mark_index : Int32)
+  def initialize(@filename : String, @macro_expansion : Bool, @site_line : Int32, @stacked : Bool, @stacked_filename : String, @stacked_line_number : Int32, @stacked_column_number : Int32, @stacked_macro_expansion : Bool, @stacked_site_line : Int32, @mark_index : Int32, @pragma_file : Bool, @stacked_pragma_file : Bool, @origin : String, @stacked_origin : String)
   end
 end
 
@@ -97,15 +101,36 @@ pub class Lexer
   # by name). `{% if %}` contents are not rescued by hosted, so their error is hosted's own.
   property macro_body_kept : Bool = false
   # Whether the source is a macro's expansion: every location read from it says so.
-  property macro_expansion : Bool = false
+  getter macro_expansion : Bool = false
+  # Whether this lexer reads a macro's expansion, whatever the place it is at now (a pragma moves the place out of the
+  # expansion, never the text): the places of an expansion belong to the macro that wrote it, however many pragmas it holds.
+  @reads_expansion : Bool = false
+
+  # The text's file name is one a `#<loc:...>` pragma wrote (an expansion parsed in the file name of a site a pragma named).
+  def pragma_named=(value : Bool) : Bool
+    @pragma_file = value
+    @token.pragma_file = value
+    value
+  end
+
+  def macro_expansion=(value : Bool) : Bool
+    @macro_expansion = value
+    @reads_expansion = true if value
+    value
+  end
+
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
   property macro_site_line : Int32 = 0
+  # The column of that site: it holds for the whole expansion, so no push, pop or pragma saves or clears it.
+  property macro_site_column : Int32 = 0
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
   property line_origins : Hash(Int32, Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
   # so that a lookahead can put back the ones it read (location_place).
   property location_marks : Array(LocMark)? = nil
   @mark_index : Int32 = 0
+  # 0: not looked yet, 1: the source holds `#<loc:`, 2: it does not (location_pragma_text?).
+  @pragma_text : Int32 = 0
   # How many heredoc openers on the current line still wait for their bodies (hosted's lexer `heredocs`):
   # the parser and the formatter read the bodies at the NEWLINE that ends the opener's line, so that
   # NEWLINE stays one line break (the next line is the first body's text).
@@ -124,6 +149,16 @@ pub class Lexer
   @stacked_column_number : Int32
   @stacked_macro_expansion : Bool = false
   @stacked_site_line : Int32 = 0
+  # Whether the file the lexer is at is one a `#<loc:"file",...>` pragma named (Location#pragma_file).
+  @pragma_file : Bool = false
+  @stacked_pragma_file : Bool = false
+  # The file whose package owns what is written here (Location#macro_origin): a pragma changes the name shown, never the
+  # file that owns a macro (hosted iyi_macro_origin). "" until a pragma names a file in a source file; an expansion's
+  # places get the macro's file afterwards (MacroOrigin).
+  @origin : String = ""
+  @stacked_origin : String = ""
+  # The file the text was read from, as the lexer was given it.
+  @source_name : String = ""
 
   def initialize(source : String, filename : String = "", string_pool : StringPool? = nil)
     # Strip UTF-8 BOM if present (0xEF, 0xBB, 0xBF)
@@ -134,6 +169,7 @@ pub class Lexer
     end
 
     @filename = filename
+    @source_name = filename
     @iyi = filename.empty? || filename.ends_with?(".iyi")
     @pos = 0
     @line_number = 1
@@ -280,6 +316,145 @@ pub class Lexer
     end
   end
 
+  # Whether a `#<loc:` starts at the current `#` (hosted next_token: `char_sequence?('<', 'l', 'o', 'c', ':')`).
+  private def location_pragma_ahead? : Bool
+    return false if @pos + 5 >= @source.bytesize
+    return false unless @source.byte_at(@pos + 1) == 60_u8 && @source.byte_at(@pos + 2) == 108_u8
+    @source.byte_at(@pos + 3) == 111_u8 && @source.byte_at(@pos + 4) == 99_u8 && @source.byte_at(@pos + 5) == 58_u8
+  end
+
+  # The location pragma at the current `#` (hosted Lexer#consume_loc_pragma): `#<loc:"file",line,column>` takes that
+  # place for what follows, `#<loc:push>` saves the place and `#<loc:pop>` goes back to it. The file is a string
+  # literal's text and stays as written: `__FILE__` after it names exactly that.
+  private def consume_location_pragma : Nil
+    i = 0
+    while i < 6
+      next_char_no_column_increment
+      i = i + 1
+    end
+    case current_char
+    when '"'
+      next_char
+      delimited_pair(DelimiterKind::STRING, "\"", "\"", current_pos)
+      state = @token.delimiter_state
+      file = ""
+      while next_string_token(state).type == TokenKind::STRING
+        file = file + @token.value
+      end
+      incr_column_number(6)
+      raise_syntax_error("expected ',' in loc pragma after filename") unless current_char == ','
+      next_char
+      line = 0
+      reading = true
+      while reading
+        case ch = current_char
+        when '0'..'9'
+          line = 10 * line + (ch.ord - 48)
+        when ','
+          next_char
+          reading = false
+        else
+          raise_syntax_error("expected digit or ',' in loc pragma for line number")
+        end
+        next_char if reading
+      end
+      column = 0
+      reading = true
+      while reading
+        case ch = current_char
+        when '0'..'9'
+          column = 10 * column + (ch.ord - 48)
+        when '>'
+          next_char
+          reading = false
+        else
+          raise_syntax_error("expected digit or '>' in loc pragma for column_number number")
+        end
+        next_char if reading
+      end
+      set_location(file, line, column)
+    when 'p'
+      next_char_no_column_increment
+      case current_char
+      when 'o'
+        i = 0
+        while i < 2
+          next_char_no_column_increment
+          i = i + 1
+        end
+        raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\"...\">") unless @source.byte_at(@pos - 1) == 112_u8 && current_char == '>'
+        next_char_no_column_increment
+        incr_column_number(10)
+        pop_location
+      when 'u'
+        i = 0
+        while i < 3
+          next_char_no_column_increment
+          i = i + 1
+        end
+        raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\"...\">") unless @source.byte_at(@pos - 2) == 115_u8 && @source.byte_at(@pos - 1) == 104_u8 && current_char == '>'
+        next_char_no_column_increment
+        incr_column_number(11)
+        @token.line_number = @line_number
+        @token.column_number = @column_number
+        push_location
+      else
+        raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\"...\">")
+      end
+    else
+      raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\"...\">")
+    end
+  end
+
+  # A pragma names a source file's place, not an expansion's (hosted set_location: the filename is a String).
+  private def set_location(file : String, line : Int32, column : Int32) : Nil
+    @filename = file
+    @line_number = line
+    @column_number = column
+    @origin = @reads_expansion ? "" : @source_name
+    @macro_expansion = false
+    @macro_site_line = 0
+    @pragma_file = true
+    sync_token_place
+  end
+
+  private def push_location : Nil
+    return if @stacked
+    @stacked = true
+    @stacked_filename = @filename
+    @stacked_line_number = @line_number
+    @stacked_column_number = @column_number
+    @stacked_macro_expansion = @macro_expansion
+    @stacked_site_line = @macro_site_line
+    @stacked_pragma_file = @pragma_file
+    @stacked_origin = @origin
+  end
+
+  private def pop_location : Nil
+    return unless @stacked
+    @stacked = false
+    @filename = @stacked_filename
+    @line_number = @stacked_line_number
+    @column_number = @stacked_column_number
+    @macro_expansion = @stacked_macro_expansion
+    @macro_site_line = @stacked_site_line
+    @pragma_file = @stacked_pragma_file
+    @origin = @stacked_origin
+    sync_token_place
+  end
+
+  private def sync_token_place : Nil
+    @token.line_number = @line_number
+    @token.column_number = @column_number
+    @token.filename = @filename
+    @token.macro_expansion = @macro_expansion
+    @token.macro_site_line = @macro_site_line
+    @token.macro_site_column = @macro_site_column
+    @token.origin_line = origin_line_here
+    @token.pragma_file = @pragma_file
+    @token.macro_origin = @origin
+  end
+
   # Fires the location pragmas at or before *start*, the byte the next token starts at (hosted next_token: one that
   # starts after a pragma's byte, as `@{{x}}` does, still takes it).
   def run_location_marks(start : Int32) : Nil
@@ -297,6 +472,8 @@ pub class Lexer
           @stacked_column_number = @column_number
           @stacked_macro_expansion = @macro_expansion
           @stacked_site_line = @macro_site_line
+          @stacked_pragma_file = @pragma_file
+          @stacked_origin = @origin
         end
       elsif mark.kind == LocMark::SET
         # A source file's place, not the expansion's: hosted sets a String filename, so its expanded_location is
@@ -307,6 +484,8 @@ pub class Lexer
         @column_number = loc.column_number
         @macro_expansion = false
         @macro_site_line = 0
+        @pragma_file = loc.pragma_file
+        @origin = loc.macro_origin
       elsif @stacked
         @stacked = false
         @filename = @stacked_filename
@@ -314,13 +493,18 @@ pub class Lexer
         @column_number = @stacked_column_number
         @macro_expansion = @stacked_macro_expansion
         @macro_site_line = @stacked_site_line
+        @pragma_file = @stacked_pragma_file
+        @origin = @stacked_origin
       end
     end
+    @token.pragma_file = @pragma_file
+    @token.macro_origin = @origin
     @token.line_number = @line_number
     @token.column_number = @column_number
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.macro_site_column = @macro_site_column
     @token.origin_line = origin_line_here
   end
 
@@ -334,10 +518,29 @@ pub class Lexer
     0
   end
 
+  # Whether the source holds the text of a location pragma anywhere (read once; a source with neither it nor marks has no
+  # place to put back).
+  private def location_pragma_text? : Bool
+    if @pragma_text == 0
+      @pragma_text = 2
+      size = @source.bytesize - 5
+      ptr = @source.to_unsafe
+      pos = 0
+      while pos < size
+        if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
+          @pragma_text = 1
+          break
+        end
+        pos = pos + 1
+      end
+    end
+    @pragma_text == 1
+  end
+
   # The place a lookahead puts back when it fails (nil when the source has no location pragmas).
   def location_place : LexPlace?
-    return nil if @location_marks.nil?
-    LexPlace.new(@filename, @macro_expansion, @macro_site_line, @stacked, @stacked_filename, @stacked_line_number, @stacked_column_number, @stacked_macro_expansion, @stacked_site_line, @mark_index)
+    return nil if @location_marks.nil? && !location_pragma_text?
+    LexPlace.new(@filename, @macro_expansion, @macro_site_line, @stacked, @stacked_filename, @stacked_line_number, @stacked_column_number, @stacked_macro_expansion, @stacked_site_line, @mark_index, @pragma_file, @stacked_pragma_file, @origin, @stacked_origin)
   end
 
   def location_place=(place : LexPlace?) : LexPlace?
@@ -352,6 +555,10 @@ pub class Lexer
       @stacked_macro_expansion = p.stacked_macro_expansion
       @stacked_site_line = p.stacked_site_line
       @mark_index = p.mark_index
+      @pragma_file = p.pragma_file
+      @stacked_pragma_file = p.stacked_pragma_file
+      @origin = p.origin
+      @stacked_origin = p.stacked_origin
     end
     place
   end
@@ -389,7 +596,10 @@ pub class Lexer
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.macro_site_column = @macro_site_column
     @token.origin_line = origin_line_here
+    @token.pragma_file = @pragma_file
+    @token.macro_origin = @origin
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
     @token.doc = nil
@@ -513,12 +723,24 @@ pub class Lexer
       text = "#{msg} (in a macro body the self-hosted formatter cannot read as code; the hosted formatter keeps such a body as written)" if @macro_body_kept
       return SyntaxException.new(text, line + @macro_body_line - 1, line == 1 ? col + @macro_body_column - 1 : col, filename).to_s
     end
+    if @macro_expansion && @macro_site_line > 0
+      # What a macro wrote is no file's text: the line and column are the expansion's own, so they follow the sentence hosted
+      # gives alone ("There was a problem expanding macro", then `Error: <message>`), after the place the expansion was written.
+      return "#{msg}\n  in the text a macro wrote, expanded at #{filename}:#{@macro_site_line}:#{@macro_site_column} (the text's own line #{line}, column #{col})"
+    end
     SyntaxException.new(msg, line, col, filename).to_s
+  end
+
+  # Hosted check_nul_byte: `current_char` answers '\0' past the last byte, and every loop takes a '\0' for the end, so a
+  # NUL byte short of the end of the source is refused where the lexer reaches it, not taken for the end.
+  private def check_nul_byte : Nil
+    return unless current_pos < @source.bytesize
+    raise_syntax_error("unexpected NUL byte: source is UTF-8 text, which holds none (a UTF-16 file holds one in every ASCII character)")
   end
 
   def unknown_token : NoReturn
     char = current_char
-    raise_syntax_error("unknown token: '#{char}'")
+    raise_syntax_error("unknown token: #{char.inspect}")
   end
 
   def next_token : Token
@@ -531,10 +753,12 @@ pub class Lexer
 
     reset_token
 
-    # Handle comments
+    # Handle comments: a `#<loc:...>` is a location pragma wherever a token may start (hosted next_token), not a comment.
     while current_char == '#'
       start_pos = current_pos
-      if @comments_enabled
+      if location_pragma_ahead?
+        consume_location_pragma
+      elsif @comments_enabled
         return consume_comment(start_pos)
       elsif @doc_enabled && @comment_is_doc
         consume_doc
@@ -548,6 +772,7 @@ pub class Lexer
 
     case ch = current_char
     when '\0'
+      check_nul_byte
       @token.type = TokenKind::EOF
     when ' ', '\t'
       consume_whitespace
@@ -1400,7 +1625,18 @@ pub class Lexer
     end
   end
 
+  # Runs over the ASCII bytes of a comment a byte at a time, which is nearly all of one;
+  # a byte that is not ASCII, a newline or the end goes on through current_char.
   private def skip_comment
+    size = @source.bytesize
+    ptr = @source.to_unsafe
+    pos = @pos
+    while pos < size
+      b = ptr[pos].to_i
+      break if b >= 0x80 || b == 10 || b == 0
+      pos = pos + 1
+    end
+    @pos = pos
     while current_char != '\n' && current_char != '\0'
       next_char_no_column_increment
     end
@@ -1697,14 +1933,21 @@ pub class Lexer
       @token.value = raw_num
     else
       # Convert base 2, 8, 16 to base 10 string
-      dec_val = convert_base_to_decimal_string(raw_num, base)
+      converted = convert_base_to_decimal_string(raw_num, base)
+      if converted.nil?
+        # Hosted keeps no value for a number past a UInt128 and refuses it here, by the suffix's type or the widest.
+        if suffix_size == 0
+          integer_doesnt_fit(string_range(start_pos, pos_before_suffix), negative ? "Int64" : "UInt64", nil)
+        end
+        integer_doesnt_fit(string_range(start_pos, pos_before_suffix), integer_type_name(@token.number_kind), nil)
+      end
+      dec_val = converted.as(String)
       first_b = @source[start_pos].to_s
       if first_b == "+" || first_b == "-"
         dec_val = first_b + dec_val
       end
       @token.value = dec_val
       raw_num = dec_val
-      number_size = dec_val.bytesize
     end
 
     if is_decimal
@@ -1719,9 +1962,9 @@ pub class Lexer
 
     # Integer magnitude and suffix checks
     if suffix_size == 0
-      @token.number_kind = determine_default_integer_kind(raw_num, negative)
+      @token.number_kind = determine_default_integer_kind(significant_digits(raw_num), negative, string_range(start_pos, pos_before_suffix))
     else
-      check_integer_fits_in_kind(raw_num, @token.number_kind, negative)
+      check_integer_fits_in_kind(raw_num, @token.number_kind, negative, string_range(start_pos, pos_before_suffix))
     end
   end
 
@@ -1738,24 +1981,60 @@ pub class Lexer
     res
   end
 
-  private def convert_base_to_decimal_string(s : String, base : Int32) : String
-    val = 0_u64
+  # The decimal digits of *s* written in *base*, as hosted reads them (`to_u64?` then `to_u128?`): nil when the value
+  # does not fit in a UInt128. Done on digits, so no width wraps.
+  private def convert_base_to_decimal_string(s : String, base : Int32) : String?
+    digits = [0]
     i = 0
     while i < s.bytesize
       ch = s[i]
       if ch != '_'
-        d = char_to_digit(ch)
-        val = val * base.to_u64 + d.to_u64
+        carry = char_to_digit(ch)
+        j = 0
+        while j < digits.size
+          v = digits[j] * base + carry
+          digits[j] = v % 10
+          carry = v // 10
+          j = j + 1
+        end
+        while carry > 0
+          digits << carry % 10
+          carry = carry // 10
+        end
       end
       i = i + 1
     end
-    val.to_s
+    text = ""
+    k = digits.size - 1
+    while k >= 0
+      text = text + digits[k].to_s
+      k = k - 1
+    end
+    return nil if text.bytesize > 39 || (text.bytesize == 39 && compare_numeric_strings(text, "340282366920938463463374607431768211455") > 0)
+    text
   end
 
-  private def determine_default_integer_kind(s : String, negative : Bool) : NumberKind
-    # Number of digits:
-    num_str = s.starts_with?("-") || s.starts_with?("+") ? s[1, s.bytesize - 1] : s
+  # The digits of *s* without sign or leading zeros (one `0` when it is all zeros): hosted's number_size counts these.
+  private def significant_digits(s : String) : String
+    from = s.starts_with?("-") || s.starts_with?("+") ? 1 : 0
+    while from < s.bytesize - 1 && s[from] == '0'
+      from = from + 1
+    end
+    s[from, s.bytesize - from]
+  end
+
+  private def integer_doesnt_fit(literal : String, type : String, alternative : String?) : NoReturn
+    if alternative
+      raise_syntax_error("#{literal} doesn't fit in an #{type}, try using the suffix #{alternative}")
+    end
+    raise_syntax_error("#{literal} doesn't fit in an #{type}")
+  end
+
+  # Hosted lexer.cr scan_number, a literal with no suffix: its kind by the number of its digits, and a literal past a
+  # UInt64 (an Int64 when negative) is refused, with the suffix that would take it. *num_str* is significant_digits.
+  private def determine_default_integer_kind(num_str : String, negative : Bool, literal : String) : NumberKind
     sz = num_str.bytesize
+    limit_type = negative ? "Int64" : "UInt64"
 
     if sz < 10
       NumberKind::I32
@@ -1771,20 +2050,29 @@ pub class Lexer
       if fits_in_i64?(num_str, negative)
         NumberKind::I64
       elsif negative
-        NumberKind::I128
+        integer_doesnt_fit(literal, "Int64", "i128")
       else
         NumberKind::U64
       end
     elsif sz == 20
-      if negative
-        NumberKind::I128
-      elsif fits_in_u64?(num_str)
+      integer_doesnt_fit(literal, "Int64", "i128") if negative
+      if fits_in_u64?(num_str)
         NumberKind::U64
       else
-        NumberKind::I128
+        integer_doesnt_fit(literal, "UInt64", "i128")
+      end
+    elsif sz < 39
+      integer_doesnt_fit(literal, limit_type, "i128")
+    elsif sz == 39
+      if compare_numeric_strings(num_str, negative ? "170141183460469231731687303715884105728" : "170141183460469231731687303715884105727") <= 0
+        integer_doesnt_fit(literal, limit_type, "i128")
+      elsif !negative && compare_numeric_strings(num_str, "340282366920938463463374607431768211455") <= 0
+        integer_doesnt_fit(literal, "UInt64", "u128")
+      else
+        integer_doesnt_fit(literal, limit_type, nil)
       end
     else
-      NumberKind::I128
+      integer_doesnt_fit(literal, limit_type, nil)
     end
   end
 
@@ -1823,8 +2111,30 @@ pub class Lexer
     end
   end
 
-  private def check_integer_fits_in_kind(s : String, kind : NumberKind, negative : Bool)
-    num_str = s.starts_with?("-") || s.starts_with?("+") ? s[1, s.bytesize - 1] : s
+  # The type name hosted's range errors use for a suffix (`gen_check_int_fits_in_size`).
+  private def integer_type_name(kind : NumberKind) : String
+    case kind
+    when NumberKind::I8   then "Int8"
+    when NumberKind::U8   then "UInt8"
+    when NumberKind::I16  then "Int16"
+    when NumberKind::U16  then "UInt16"
+    when NumberKind::I32  then "Int32"
+    when NumberKind::U32  then "UInt32"
+    when NumberKind::I64  then "Int64"
+    when NumberKind::U64  then "UInt64"
+    when NumberKind::I128 then "Int128"
+    else                       "UInt128"
+    end
+  end
+
+  # Hosted lexer.cr gen_check_int_fits_in_size, a literal with a suffix: an unsigned kind refuses a negative literal,
+  # and a value past the kind's range is refused, both naming the literal as written.
+  private def check_integer_fits_in_kind(s : String, kind : NumberKind, negative : Bool, literal : String)
+    num_str = significant_digits(s)
+    type_name = integer_type_name(kind)
+    if negative && (kind == NumberKind::U8 || kind == NumberKind::U16 || kind == NumberKind::U32 || kind == NumberKind::U64 || kind == NumberKind::U128)
+      raise_syntax_error("Invalid negative value #{literal} for #{type_name}")
+    end
     fits = case kind
            when NumberKind::I8
              compare_numeric_strings(num_str, negative ? "128" : "127") <= 0
@@ -1842,14 +2152,16 @@ pub class Lexer
              fits_in_i64?(num_str, negative)
            when NumberKind::U64
              !negative && fits_in_u64?(num_str)
-           when NumberKind::I128, NumberKind::U128
-             true
+           when NumberKind::I128
+             compare_numeric_strings(num_str, negative ? "170141183460469231731687303715884105728" : "170141183460469231731687303715884105727") <= 0
+           when NumberKind::U128
+             compare_numeric_strings(num_str, "340282366920938463463374607431768211455") <= 0
            else
              true
            end
 
     unless fits
-      raise_syntax_error("#{s} doesn't fit in an #{kind.to_s}")
+      raise_syntax_error("#{literal} doesn't fit in an #{type_name}")
     end
   end
 
@@ -1969,7 +2281,7 @@ pub class Lexer
     when '&'
       case next_char
       when '+' then next_char_and_symbol("&+")
-      when '-' then next_char_and_symbol("&--")
+      when '-' then next_char_and_symbol("&-")
       when '*'
         case next_char
         when '*' then next_char_and_symbol("&**")
@@ -2727,6 +3039,7 @@ pub class Lexer
     start_pos = current_pos
 
     if current_char == '\0'
+      check_nul_byte
       @token.type = TokenKind::EOF
       return @token
     end

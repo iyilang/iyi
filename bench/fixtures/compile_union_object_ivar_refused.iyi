@@ -1,0 +1,7 @@
+# The declared type of an instance variable is resolved where it is written.
+class Holder
+  @x : Int32 | Object
+
+  def initialize(@x)
+  end
+end

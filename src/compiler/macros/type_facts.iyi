@@ -1,5 +1,6 @@
 module compiler/macros/type_facts
 
+import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
 pub class MacroInstanceVarFact
@@ -51,6 +52,9 @@ pub class MacroTypeFacts
   # `TypeNode.new(member)` is. Nil when the caller did not work them out (a union it did not key through
   # a binding or a derive); the method is then left unanswered. A type that is not a union answers itself.
   property union_members : Array(MacroMemberNode)? = nil
+  # Hosted TypeNode#type_vars (methods.cr:2416, 2602-2632): the type arguments of a generic instance, a tuple's members, each
+  # as the node `TypeNode.new(type)` is; none for a class that has none. Nil when the caller did not work them out.
+  property type_var_members : Array(MacroMemberNode)? = nil
   # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406): a class type that is not a struct, and one that is.
   # Nil when the caller did not key the node or the type is a described one it did not make.
   property is_class : Bool? = nil
@@ -73,6 +77,31 @@ pub class MacroTypeFacts
   # The type's name without generic arguments, hosted `to_s(generic_args: false)` (types.cr:2225-2235, 2480-2482):
   # `Box` for `Box(T)` and for `Box(Int32)`. Nil when the caller did not work it out.
   property bare_name : String? = nil
+  # Hosted TypeNode#abstract? (methods.cr:2397-2398). Nil when the caller did not work it out.
+  property abstract : Bool? = nil
+  # Hosted TypeNode#superclass (methods.cr:2693-2697): the superclass's node, nil for a type with none. The proc answers
+  # nil when the port cannot name what hosted does (a superclass written as a generic instance), which refuses the
+  # site by name.
+  property superclass_of : Proc(ASTNode?)? = nil
+  # Hosted TypeNode#subclasses and #all_subclasses (methods.cr:2729-2744): the direct subclasses, or every one below
+  # (the argument). Nil when a subclass is declared after a top-level site, which hosted had not read yet.
+  property subclasses_of : Proc(Bool, Array(ASTNode)?)? = nil
+  # Hosted TypeNode#includers (methods.cr:2584-2594): the types that include the module, in the order they did.
+  property includers_of : Proc(Array(ASTNode)?)? = nil
+  # Hosted TypeNode#constants and #constant (methods.cr:2756-2775): the names the type's own types table holds
+  # (constants and nested types, in declaration order), and one entry's value or type (a Nil literal for a name the
+  # table lacks). Both answer nil when the port cannot answer as hosted does: an entry declared after a top-level site,
+  # a type with no table.
+  property constant_names : Proc(Array(String)?)? = nil
+  property constant_of : Proc(String, ASTNode?)? = nil
+  # Hosted TypeNode#all_methods and #has_method? (methods.cr:2791-2806): the defs of the type and of every ancestor
+  # (the argument is whether the site stands in top-level code), and the defs by a name the type or an ancestor holds.
+  property all_methods_of : Proc(Bool, Array(Def)?)? = nil
+  property has_method_of : Proc(String, Bool, Array(Def))? = nil
+  # Hosted TypeNode#class (methods.cr:2503): the metaclass's node.
+  property metaclass_of : Proc(ASTNode?)? = nil
+  # Hosted TypeNode#instance (methods.cr:2504-2505): the instance type of a metaclass.
+  property instance_of : Proc(ASTNode?)? = nil
 
   def initialize
     @constants = Hash(String, String).new
@@ -100,5 +129,84 @@ pub class MacroAncestorFact
   getter methods : Array(Def)
 
   def initialize(@name : String, @methods : Array(Def))
+  end
+end
+
+# The order hosted reads the program's files in, which a top-level macro site sees the declarations of (hosted expands a
+# `require` and an `import` where it is written, and a file only the first time: semantic_visitor.cr visit(Require),
+# visit(ImportDecl)). A declaration is read before a site when it comes first in that order: the files a file loads
+# stand where their require is, and the prelude is the program's first require. A file's place is the chain of requires
+# that loaded it from a root (the prelude, then the entry); a declaration's is that chain and its own line and column.
+pub class LoadOrder
+  # Each file's chain: the root's rank, then for each require down to the file its line, column and place among the
+  # files that require names (a glob names many).
+  @chains : Hash(String, Array(Int32))
+  # The spellings a location's filename may have, by the name the file is held under.
+  @names : Hash(String, String)
+  @roots : Int32
+
+  def initialize
+    @chains = Hash(String, Array(Int32)).new
+    @names = Hash(String, String).new
+    @roots = 0
+  end
+
+  # *filename* as written in locations is the file held under *key*.
+  def name(filename : String, key : String) : Nil
+    @names[filename] = key
+  end
+
+  # *key* is a file nothing loaded: a root, read after the roots declared before it.
+  def root(key : String) : Nil
+    return if @chains.has_key?(key)
+    @chains[key] = [@roots]
+    @roots = @roots + 1
+    nil
+  end
+
+  # *key* is loaded by the require or import written at *at* in the file *parent*, the *nth* file it names. A file
+  # already placed stays where it first was loaded. A require no place can be told for (an expansion's, a pragma's) leaves
+  # the file unplaced, so a site that asks is refused.
+  def loaded(key : String, parent : String, at : Location?, nth : Int32) : Nil
+    return if @chains.has_key?(key)
+    held = @chains[parent]?
+    return if held.nil? || at.nil?
+    where = at.as(Location)
+    return if where.macro_expansion || where.pragma_file
+    chain = held.as(Array(Int32)).dup
+    chain << where.line_number
+    chain << where.column_number
+    chain << nth
+    @chains[key] = chain
+    nil
+  end
+
+  # Whether a declaration at *at* is read before a site at *site*: 0 when it is, 1 when it is after, 2 when the order is
+  # not known (a file no require placed).
+  def compare(at : Location, site : Location) : Int32
+    return 2 if at.macro_expansion || at.pragma_file || site.macro_expansion || site.pragma_file
+    mine = position(at)
+    theirs = position(site)
+    return 2 if mine.nil? || theirs.nil?
+    a = mine.as(Array(Int32))
+    b = theirs.as(Array(Int32))
+    i = 0
+    while i < a.size && i < b.size
+      return 0 if a[i] < b[i]
+      return 1 if a[i] > b[i]
+      i = i + 1
+    end
+    0
+  end
+
+  def position(at : Location) : Array(Int32)?
+    key = @names[at.filename]? || at.filename
+    held = @chains[key]?
+    return nil if held.nil?
+    place = held.as(Array(Int32)).dup
+    place << at.line_number
+    place << at.column_number
+    place << 0
+    place
   end
 end

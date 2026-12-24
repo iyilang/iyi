@@ -1,0 +1,13 @@
+# The types that include a generic module are those that include one of its instances, listed in the order of their includes.
+module Mo(T)
+end
+
+class A
+  include Mo(Int32)
+end
+
+class B
+  include Mo(String)
+end
+
+puts({{ Mo.includers.stringify }})

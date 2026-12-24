@@ -39,8 +39,6 @@ pub class MacroBindings
     facts.type_var_lookup = -> { MacroBindings.type_var_nodes(owner) }
     if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
       facts.bare_name = owner.full_name
-    elsif owner.is_a?(GenericClassInstanceType)
-      facts.bare_name = owner.as(GenericClassInstanceType).generic_type.full_name
     end
     if owner.is_a?(EnumType)
       facts.constants_known = true
@@ -361,7 +359,6 @@ pub class MacroBindings
       result.facts.as(MacroTypeFacts).type_var_members = members
     end
     result.facts.as(MacroTypeFacts).instance_vars_lookup = fields_lookup(owner)
-    result.facts.as(MacroTypeFacts).bare_name = owner.generic_type.full_name if owner.is_a?(GenericClassInstanceType)
     result
   end
 

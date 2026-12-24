@@ -197,6 +197,12 @@ pub abstract class Type
     false
   end
 
+  # What a macro's `name(generic_args: false)` answers for a type printed with arguments (hosted to_s_with_options): a
+  # generic instance leaves them out, a tuple, a named tuple, a proc and a union never do. Nil for every other type.
+  def name_without_arguments : String?
+    nil
+  end
+
   # The generic a generic instance was made from (GenericInstanceType, types.iyi); nil for
   # every other type.
   def generic_base : Type?
@@ -3884,6 +3890,10 @@ pub class UnionType < Type
     @union_types.all? { |member| theirs.any? { |their| member.macro_same?(their) } }
   end
 
+  def name_without_arguments : String?
+    to_s
+  end
+
   def type_desc : String
     "union"
   end
@@ -4369,9 +4379,23 @@ pub class MacroTypeLinks
   end
 
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
+    if bare = type.name_without_arguments
+      facts.bare_name = bare
+    end
     unless type.macro_links?
-      facts.abstract = false if type.is_a?(UnionType)
-      # A union has no relatives a macro reads, but a metaclass: `T.class.has_method?(:from_db_row)` for `T = Int32?`.
+      if type.is_a?(UnionType)
+        # Hosted UnionType: its one parent and superclass is Value, whose defs are the only ones it has.
+        facts.abstract = false
+        base = type.program.types["Value"]
+        facts.superclass_of = -> : ASTNode? { node(base, scope) }
+        facts.ancestors_of = -> : Array(ASTNode)? { ([node(base, scope)] of ASTNode).concat(ancestor_nodes(base, scope) || [] of ASTNode) }
+        facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
+          found = [] of Def
+          base.macro_defs_named(name, found)
+          found
+        end
+      end
+      # `T.class.has_method?(:from_db_row)` for `T = Int32?` asks the union's metaclass.
       facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass
       return facts
     end

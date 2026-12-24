@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Union, Yield}
+import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Underscore, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
@@ -558,6 +558,7 @@ pub class CallMatch
     splat_restriction = CallMatch.splat_restriction_of(definition, splat)
     dsplat = definition.double_splat
     dsplat_restriction = dsplat.nil? ? nil : dsplat.as(Arg).restriction
+    dsplat_restriction = nil if dsplat_restriction.is_a?(Underscore)
     dsplat_collects = dsplat_restriction.is_a?(DoubleSplat)
     if !block_checked && CallMatch.yields?(definition) != signature.block
       return MatchAttempt.none

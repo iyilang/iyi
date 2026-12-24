@@ -5603,6 +5603,8 @@ pub class Formatter < Visitor
   # *line* with *gap* spaces put in at the character *column*.
   private def pad(line : String, column : Int32, gap : Int32) : String
     offset = Formatter.byte_offset(line, column)
+    # A heredoc's body moved left took a comment's column out of its line: hosted fails here too.
+    bug "column #{column} is past the end of its line" if offset > line.bytesize
     line[0, offset] + " " * gap + line[offset, line.bytesize - offset]
   end
 

@@ -1601,6 +1601,7 @@ bare_ivar_at_expected() {
     "diff_string_rev:instance variable '@b' of Holder must be String, not Box(Int32)" \
     "diff_box_string:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
     "diff_int:instance variable '@b' of Holder must be Int32, not Box(Int32)" \
+    "seq_diff:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
     "diff_case_string:instance variable '@b' of Holder must be String, not Box(Int32)" \
     "case_else_only_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
     "case_empty_when_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
@@ -1626,7 +1627,7 @@ bare_ivar_at_expected() {
     fi
   done
   local ok_name
-  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared; do
+  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared seq_concrete; do
     fixture="$REPO/bench/fixtures/bodies_bare_ivar_$ok_name.iyi"
     "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_$ok_name.hosted.out" 2> "$WORK/bare_ivar_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_$ok_name" >&9; cat "$WORK/bare_ivar_$ok_name.hosted.err" >&9; return 2; }
     rc=0

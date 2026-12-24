@@ -3296,6 +3296,13 @@
   without either bound dies of a memory fault there. A partition's arena
   (`-Dheap_partitions`) keeps its tables whole. Linux and macOS charge
   nothing for an untouched page and compile the code they did.
+- **`std/file` builds for an Intel Mac (#381).** `x86_64-apple-darwin` has
+  no concurrency runtime and so no `sleep`, which the wait of
+  `flock_exclusive` and `flock_shared` named, and every program that
+  imported `std/file` was refused with "undefined method 'sleep'". The
+  wait there is `usleep`: the program is one thread, with no other task
+  to run and none to cancel it. `bench/std_file_exercise.sh`
+  cross-compiles a program that opens and locks a file for that target.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,

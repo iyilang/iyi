@@ -21,6 +21,14 @@ way. `IYI_VERIFY_PASSES=1` also verifies each function a pass changed, after tha
 the tier either way. `IYI_TIME_PASSES=1` prints each pass's time. `bench/native_opt_pipeline_exercise.sh` holds all
 of this.
 
+The verifier and the native phase take the functions of a module on several threads (`compiler/foundation/parallel`):
+one for each 20,000 and each 4,000 IR instructions, eight at the most, so a small module stays on the compile's own
+thread. A function's MIR, registers and bytes are made from the module, the symbol table and the target, which no thread
+writes, and what a thread remembers of a type's layout is its own (`DataLayout#fresh`). The compile's own thread then
+places the functions in the module's order and gives the jump tables their symbols, so the object is the same bytes at
+any number of threads, and a refusal is the first in that order. `IYI_COMPILER_THREADS` names the number, 1 for none
+but its own. `bench/native_parallel_exercise.sh` holds this.
+
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
 the refusal table below: the body refusals, then the lowering column, one `table:` line per row. Lowering of the

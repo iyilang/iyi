@@ -204,7 +204,7 @@ pub class UnsafeCheck < Visitor
       return false
     end
     pointer_typed(node)
-    targets_of(node).each do |target|
+    each_target(node) do |target|
       if contract = contract_of(target)
         note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise", contract_hint(target))
       end
@@ -219,7 +219,7 @@ pub class UnsafeCheck < Visitor
 
   def end_visit(node : Call) : Nil
     return if node.expanded
-    targets_of(node).each { |target| walk_def(target) }
+    each_target(node) { |target| walk_def(target) }
     nil
   end
 
@@ -289,15 +289,14 @@ pub class UnsafeCheck < Visitor
   # --- typed defs ---------------------------------------------------------
 
   # Every def a call reaches: its own target, and each arm of a dispatched call.
-  def targets_of(node : Call) : Array(Def)
-    targets = [] of Def
+  def each_target(node : Call, & : Def -> Nil) : Nil
     if target = @visitor.target_def?(node)
-      targets << target
+      yield target
     end
     if arms = @visitor.dispatch_targets?(node)
-      arms.each { |arm| targets << arm.definition }
+      arms.each { |arm| yield arm.definition }
     end
-    targets
+    nil
   end
 
   def walk_def(target : Def) : Nil

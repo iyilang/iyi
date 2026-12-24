@@ -4,6 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, NodeMap}
 import compiler/semantic/top_level::{SemanticProgram, Type}
 import compiler/types/merge::{TypeMerge}
+import compiler/semantic/local_table::{LocalTable}
 
 # The type every read of one mutably closured variable is given while typing (hosted MetaVar#type of a variable that is
 # closured and mutably closured: every value assigned to it, and Nil where a read found it unassigned). `version`
@@ -42,28 +43,44 @@ end
 pub class PointerRead
   getter key : String?
   getter name : String
-  getter unions : Hash(String, Type)
+  getter unions : LocalTable
   getter type : Type
 
-  def initialize(@key : String?, @name : String, @unions : Hash(String, Type), @type : Type)
+  def initialize(@key : String?, @name : String, @unions : LocalTable, @type : Type)
   end
+end
+
+# The closure analysis of one typed body, for ClosuredHints.adopt_in_place: what it finds goes to ClosuredHints.found.
+pub abstract class ClosureAnalysis
+  abstract def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
 end
 
 # Hosted types every read of a variable that a proc literal or captured block closes over and that is assigned again
 # (MainVisitor#check_mutably_closured) by binding the read to the variable's MetaVar, so it has the type of every value
 # the variable is ever assigned, later ones included. Which reads hosted binds depends on the order it meets them and on
 # which blocks are captured, which the closure analysis learns only after typing (ClosureWalk). When that analysis finds
-# a read typed narrower than the union, it records the reads hosted binds, by source position, and the compiler types
-# the program again (Compiler#compile): this time those reads, and the assignments whose entries hosted binds, take the
+# a read typed narrower than the union, it records the reads hosted binds, by source position, and they are typed again:
+# with the body they are in where its own analysis finds them (adopt_in_place), else with the program, from source
+# (Compiler#compile). This time those reads, and the assignments whose entries hosted binds, take the
 # union as it is typed, the statements from the first of them typed again until it settles (MainVisitor
 # visit(Expressions)). The analysis then checks every read again, so a read typed otherwise is still refused.
 pub class ClosuredHints
+  # What walks one def's closures once its body is typed, or the top-level code's (closures.iyi's ClosureProbe, which
+  # needs the body typer this module comes before).
+  @@analysis : ClosureAnalysis? = nil
+  # Whether a body is typed again on the spot, in passes, when its own closure analysis finds reads to give the union
+  # (MainVisitor#closured_in_place?), and whether this run did. Such a run that is refused in the end is no answer: the
+  # program is compiled again without it (Compiler#compile).
+  @@in_place = true
+  @@in_place_used = false
   @@active = ClosuredHints.new
   @@found = ClosuredHints.new
   # The defs (by node) whose typing met a proc literal or a captured block this run, and whether top-level code did:
   # the closure analysis Compiler#closured_retry? runs before lowering looks at those only.
   @@closure_defs = NodeMap(Bool).new
   @@closure_top = false
+  # The defs whose bodies were typed to the end with no proc literal and no captured block met in them (closeless?).
+  @@closeless = NodeMap(Bool).new
   # Every `pointerof` of a local typed this run, by node.
   @@pointer_reads = Hash(UInt64, PointerRead).new
   # Compiler#compile types the program again when a typing notes something new, so a refusal that notes it is not raised.
@@ -92,6 +109,9 @@ pub class ClosuredHints
   # The positions of the `pointerof(x)` of a local that a later write gave another type: hosted types the pointer by the
   # variable's MetaVar, so this typing settles the statements from them with every value the variable is assigned.
   getter pointers : Hash(String, Bool) = Hash(String, Bool).new
+  # How many times hints joined these while the program was being typed (adopt_in_place): a block typed before the last
+  # time may have read a variable without its hint.
+  getter epoch : Int32 = 0
 
   def initialize
     @declared = Hash(String, Bool).new
@@ -121,12 +141,58 @@ pub class ClosuredHints
     @@retries = value
   end
 
+  def self.analysis=(value : ClosureAnalysis?) : Nil
+    @@analysis = value
+  end
+
+  def self.in_place? : Bool
+    @@in_place && @@retries
+  end
+
+  def self.in_place_used? : Bool
+    @@in_place_used
+  end
+
+  # The body of `def_node` (nil: the top-level code *root*), typed now, met a closure, and its analysis finds reads this run
+  # did not type with the union: they join the hints this run types with, and the body is to be typed again.
+  def self.adopt_in_place(def_node : Def?, self_type : Type?, root : ASTNode) : Bool
+    analysis = @@analysis
+    return false if analysis.nil?
+    if d = def_node
+      return false unless @@closure_defs.has_key?(d)
+    elsif !@@closure_top
+      return false
+    end
+    kept = @@found
+    @@found = ClosuredHints.new
+    analysis.as(ClosureAnalysis).walk(def_node, self_type, root)
+    grew = found_new?
+    if grew
+      @@active.adopt_from(@@found)
+      @@active.next_epoch
+      @@in_place_used = true
+    end
+    @@found = kept
+    grew
+  end
+
+  # The next typings of the program start from source with no hints, and none is made on the spot.
+  def self.abandon_in_place : Nil
+    reset
+    @@retries = true
+    @@in_place = false
+  end
+
   # A compilation starts with no hints.
   def self.reset : Nil
     @@retries = false
+    @@in_place = true
+    @@in_place_used = false
+    @@analysis = nil
     @@active = ClosuredHints.new
     @@found = ClosuredHints.new
     @@closure_defs = NodeMap(Bool).new
+    @@closeless = NodeMap(Bool).new
     @@closure_top = false
     @@pointer_reads = Hash(UInt64, PointerRead).new
     nil
@@ -144,6 +210,27 @@ pub class ClosuredHints
 
   def self.closure_def?(def_node : Def) : Bool
     @@closure_defs.has_key?(def_node)
+  end
+
+  # The typed program is dropped: what is kept by its nodes goes with it, and the hints, which name positions, stay.
+  def self.forget_typed : Nil
+    @@closure_defs = NodeMap(Bool).new
+    @@closeless = NodeMap(Bool).new
+    @@pointer_reads = Hash(UInt64, PointerRead).new
+    @@active.own_reads.clear
+    @@analysis = nil
+  end
+
+  # The body of `def_node` was typed to its end.
+  def self.note_typed(def_node : Def) : Nil
+    @@closeless[def_node] = true unless @@closure_defs.has_key?(def_node)
+    nil
+  end
+
+  # Nothing in the def's typed body closes over a variable, so its closure analysis has nothing to find. With hints a read
+  # typed with a union is checked where it is, so no def is passed over then.
+  def self.closeless?(def_node : Def) : Bool
+    @@active.empty? && @@closeless.has_key?(def_node) && !@@closure_defs.has_key?(def_node)
   end
 
   def self.closure_top? : Bool
@@ -175,6 +262,7 @@ pub class ClosuredHints
     @@active = made
     @@found = ClosuredHints.new
     @@closure_defs = NodeMap(Bool).new
+    @@closeless = NodeMap(Bool).new
     @@closure_top = false
     @@pointer_reads = Hash(UInt64, PointerRead).new
     grew
@@ -189,6 +277,11 @@ pub class ClosuredHints
     other.pointers.each_key { |key| @pointers[key] = true }
   end
 
+  def next_epoch : Nil
+    @epoch = @epoch + 1
+    nil
+  end
+
   def empty? : Bool
     @reads.empty? && @assigns.empty? && @narrows.empty? && @pointers.empty?
   end
@@ -197,7 +290,14 @@ pub class ClosuredHints
   def self.key(node : ASTNode, name : String) : String?
     if where = node.location
       return nil if where.macro_expansion
-      return "#{where.filename}:#{where.line_number}:#{where.column_number}:#{name}"
+      file = where.filename
+      return String.build(file.bytesize + name.bytesize + 24) do |io|
+        io << file << ':'
+        io << where.line_number
+        io << ':'
+        io << where.column_number
+        io << ':' << name
+      end
     end
     nil
   end

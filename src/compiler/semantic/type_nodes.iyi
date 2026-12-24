@@ -18,6 +18,7 @@ module compiler/semantic/type_nodes
 # Not ported here: the `raises` mark a cast leaves on its method, which the port
 # does not track yet.
 
+import compiler/semantic/local_table::{LocalTable}
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
@@ -636,7 +637,7 @@ pub def visit_fun_def(visitor : TypeNodeHost, node : FunDef) : Bool
     return false
   end
 
-  vars = Hash(String, Type).new
+  vars = LocalTable.new
   i = 0
   while i < node.args.size
     vars[node.args[i].name] = arg_types[i]

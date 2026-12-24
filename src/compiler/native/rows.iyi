@@ -1,0 +1,84 @@
+@[Unsafe("a row is counted in at its full size before an element of it is written: the heap hands it out zeroed, and a fill of anything else writes every element through the row's pointer")]
+module compiler/native/rows
+
+import std/slice::{Slice}
+
+# The tables the native back end makes for each function and block: an element a virtual register, a block or a physical
+# register. Each is one allocation at its size, already zero; filled an element at a time, the rows of one allocation were
+# half a million pushes for hello world.
+
+pub def bool_row(n : Int32) : Array(Bool)
+  Array(Bool).unsafe_build(n)
+end
+
+# A set of virtual registers as bits, 64 to a word: the liveness rows. A dense row of Bool per block per pass made
+# liveness the slowest part of a large program (the compiler's own tool: several thousand registers in a function).
+pub def bit_row(n : Int32) : Array(UInt64)
+  word_row((n + 63) >> 6)
+end
+
+pub def word_row(n : Int32) : Array(UInt64)
+  Array(UInt64).unsafe_build(n)
+end
+
+# The number of the lowest bit set in *word*, which has one: a sparse word of a row is walked from bit to bit.
+pub def low_bit(word : UInt64) : Int32
+  at = 0
+  rest = word
+  if (rest & 4294967295_u64) == 0_u64
+    rest = rest.unsafe_shr(32_u64)
+    at = 32
+  end
+  if (rest & 65535_u64) == 0_u64
+    rest = rest.unsafe_shr(16_u64)
+    at = at + 16
+  end
+  if (rest & 255_u64) == 0_u64
+    rest = rest.unsafe_shr(8_u64)
+    at = at + 8
+  end
+  if (rest & 15_u64) == 0_u64
+    rest = rest.unsafe_shr(4_u64)
+    at = at + 4
+  end
+  if (rest & 3_u64) == 0_u64
+    rest = rest.unsafe_shr(2_u64)
+    at = at + 2
+  end
+  (rest & 1_u64) == 0_u64 ? at + 1 : at
+end
+
+pub def int_row(n : Int32, value : Int32) : Array(Int32)
+  row = Array(Int32).unsafe_build(n)
+  return row if value == 0
+  ptr = row.to_unsafe
+  k = 0
+  while k < n
+    ptr[k] = value
+    k = k + 1
+  end
+  row
+end
+
+pub def long_row(n : Int32) : Array(Int64)
+  Array(Int64).unsafe_build(n)
+end
+
+# *n* names for one list, until each is given its own.
+pub def list_row(n : Int32, value : Array(Int32)) : Array(Array(Int32))
+  row = Array(Array(Int32)).unsafe_build(n)
+  ptr = row.to_unsafe
+  k = 0
+  while k < n
+    ptr[k] = value
+    k = k + 1
+  end
+  row
+end
+
+# A copy of the bytes of *data*.
+pub def slice_of(data : Array(UInt8)) : Slice(UInt8)
+  copy = Slice(UInt8).new(data.size)
+  copy.copy_from(data.to_unsafe, data.size)
+  copy
+end

@@ -15,9 +15,9 @@ import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
 import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
-import compiler/semantic/inline_macros::{InlineMacroLedger}
+import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
-import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/closures::{ClosureFacts, ClosureProbe}
 import compiler/semantic/late_instances::{LateInstances}
 import compiler/semantic/main_visitor::{ProbeCollect}
 import compiler/exception_handlers::{refuse_exception_handlers}
@@ -40,7 +40,7 @@ import compiler/semantic/std_hints::{StdHints}
 import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_garbage, first_collection_budget, note_lowered_heap, pace_from_here}
+import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, note_lowered_heap, pace_from_here}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -160,7 +160,8 @@ pub class Compiler
   # block closes over and assigns again with the union of all its assignments, and which reads those are is known only
   # after the closure analysis: when it refused reads typed narrower and recorded the ones hosted binds
   # (ClosuredHints), the program is compiled again from source with those reads given the union, until nothing new is
-  # recorded. Hosted also types a call on a generic class over the instances the class has, and again each time it
+  # recorded. Most are found as soon as the body that closes over the variable is typed, which is then typed again by
+  # itself (ClosuredHints.adopt_in_place). Hosted also types a call on a generic class over the instances the class has, and again each time it
   # gets one, so a call typed before them (a definition probe's) ends up typed over all: a program refused for what such
   # a call may have caused is compiled again from source with the generic instances it makes made before anything is
   # typed (LateInstances). The refused run found them when it reached the end; one that stopped is followed by a
@@ -176,7 +177,15 @@ pub class Compiler
     result = compile_once(root_filename)
     while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
       first = @refusal
-      if LateInstances.discovering?
+      retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
+      if ClosuredHints.in_place_used? && !retyped
+        # A body was typed again on the spot, and a typing from source may say something else.
+        ClosuredHints.abandon_in_place
+        LateInstances.reset
+        @closured_runs = 0
+        @late_runs = 0
+        @late_first = nil
+      elsif LateInstances.discovering?
         grown = LateInstances.adopt
         if missed = LateInstances.missed
           @refusal = "bodies: #{missed}"
@@ -188,7 +197,7 @@ pub class Compiler
           @error_text = @late_text
           break
         end
-      elsif !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
+      elsif retyped
         break unless ClosuredHints.adopt
       elsif LateInstances.unsettled? && !first.nil? && first.as(String).starts_with?("bodies: ")
         if LateInstances.harvested?
@@ -365,11 +374,12 @@ pub class Compiler
   end
 
   # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and the
-  # owners' tables hold types.
+  # owners' tables hold types, and the closure analysis's tables its defs.
   def forget_typed_program : Nil
     MacroTypeKeys.reset
     CallCover.reset
     OwnerTables.reset
+    ClosuredHints.forget_typed
     nil
   end
 
@@ -429,7 +439,7 @@ pub class Compiler
     note_lowered_heap
     forget_typed_program
     clear_dead_stack
-    collect_garbage
+    tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
     pace_from_here
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
@@ -506,7 +516,9 @@ pub class Compiler
 
     bodies = group do |g|
       task = g.spawn do
+        ClosuredHints.analysis = ClosureProbe.new(typed.visitor)
         type_bodies(typed)
+        ClosuredHints.analysis = nil
         check_unsafe(typed)
       end
       task.value
@@ -906,6 +918,7 @@ pub class Compiler
     # The files a `macro finished` hook is the first to load are declared last, as the hook reads them.
     resolved.each { |mod_info| units << mod_info if mod_info.hooked && !units.includes?(mod_info) }
     typed = declare_program(classes, libs, all_defs, funs, top_level, !prelude, prog, units)
+    SiteTrees.reset
     # Inline declarations now hold the nodes registered by the declarations pass.
     # Classify each unit once, hoisting declarations and keeping its runtime order: a class's or module's
     # declarations go into the hoisted wrapper, and what runs where the type is written (its constants' and class

@@ -17,7 +17,7 @@ import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/strings::{MacroStrings}
-import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
@@ -4245,6 +4245,9 @@ pub class MacroTypeLinks
     end
     facts.instance_of = -> : ASTNode? { instance_node(type, scope) }
     facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) }
+    if fields = type.program.macro_fields
+      facts.instance_vars_lookup = fields.call(type)
+    end
     facts
   end
 
@@ -4598,6 +4601,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The entry's file, whose unsafe operation is refused first when several modules have one.
   property entry_file : String = ""
   property merge_hook : TypeHook?
+  # What answers `T.instance_vars` for a type a macro names (MacroBindings.fields_lookup), once bodies are typed: hosted
+  # refuses the question before the instance variables are known.
+  property macro_fields : Proc(Type, Proc(Array(MacroInstanceVarFact))?)? = nil
   # The annotations written before each instance variable, by the type that declares it and its name
   # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
   # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit
@@ -5011,6 +5017,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The body typing reads them: a def's body is typed long after its file was declared, and the
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
+  # How many times a visit gave a file its import tables: one asked before the count moved is asked again
+  # (MainVisitor#enter_file_scope).
+  property import_tables_made : Int32 = 0
   # The imports a macro's expansion reads, for code a `run` program printed under a location pragma of its own (iyi-web's
   # templates): hosted types the expansion in the scope of its caller, whose modules are kept on the program, merged across the
   # files. The tables of the file that holds the macro first, then every other file's.
@@ -6749,6 +6758,9 @@ pub class SemanticProgram < NonGenericModuleType
         base.as(TypeParameterType).metaclass
       elsif base.is_a?(UnionType)
         base.as(UnionType).metaclass
+      elsif hook = @merge_hook
+        # A generic instance's (`Array(Int32).class`) is the type system's to make.
+        hook.resolve_node(node, current_type)
       else
         raise_at(node, "#{base.to_s} doesn't have a metaclass")
       end
@@ -7958,6 +7970,7 @@ pub class TopLevelVisitor < Visitor
     @pending_ivars = [] of PendingIvar
     @pending_annotations = [] of Annotation
     if file = @file
+      @program.import_tables_made += 1
       @program.file_imports[file] = @program.current_imports
       @program.file_import_defs[file] = @program.current_import_defs
       @program.file_import_macros[file] = @import_macros
@@ -8195,6 +8208,7 @@ pub class TopLevelVisitor < Visitor
   def visit(node : ImportDecl) : Bool
     written = node.path.join("/")
     if loc = node.location
+      @program.import_tables_made += 1
       @program.file_imports[loc.filename] = @program.current_imports
       @program.file_import_defs[loc.filename] = @program.current_import_defs
       @program.file_import_macros[loc.filename] = @import_macros
@@ -8574,6 +8588,7 @@ pub class TopLevelVisitor < Visitor
     # it read is declared (the hosted pass resolves them after all top-level declarations).
     inner.exp_nest = 1
     @program.current_import_defs = Hash(String, Array(Def)).new
+    @program.import_tables_made += 1
     @program.file_imports[file] = @program.current_imports
     @program.file_import_defs[file] = @program.current_import_defs
     nodes.accept(inner)
@@ -9539,6 +9554,24 @@ pub class TopLevelVisitor < Visitor
       written << inner.as(Def) if inner.is_a?(Def)
     end
     written
+  end
+
+  # Hosted IyiMod.check_types_written (iyimod.cr:2909-2981), asked of a def a module exports: it says what each parameter
+  # and its result are. A def a macro wrote has no line its author could annotate.
+  def types_unwritten(written : Def) : String?
+    if location = written.location
+      return nil if location.macro_expansion
+    end
+    untyped = [] of String
+    written.args.each_with_index do |arg, index|
+      next if arg.restriction || (arg.name.empty? && index == written.splat_index)
+      untyped << "`#{arg.name}`"
+    end
+    unless untyped.empty?
+      return "`#{written.name}` is exported and does not say what #{untyped.join(", ")} #{untyped.size == 1 ? "is" : "are"}\n\nR-2 asks an exported signature for full types, so that a module reading it from a `.iyimod` infers nothing. Nothing here can be recovered from the body, because the body is what stays behind.\n\nAnnotate the parameter, or leave the def unexported."
+    end
+    return nil if written.return_type || written.name == "initialize" || written.name.ends_with?('=')
+    "`#{written.name}` is exported and does not say what it returns\n\nR-2 asks an exported signature for full types. A consumer types a call to this from the return type alone, since the body stays in this module: without one it infers `Nil`, and the symbol it then asks the linker for is not the symbol this module emitted.\n\nAnnotate the return type, or leave the def unexported."
   end
 
   # Hosted IyiMod.signature (iyimod.cr:2768-2776) asked of each method an impl writes
@@ -11632,6 +11665,12 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
+    if @current_type.iyi_unit && node.visibility == Visibility::Public
+      if message = types_unwritten(node)
+        raise(message)
+      end
+    end
+
     # An instance `initialize` makes a `self.new` with the same arguments, added now
     # so a later `def self.new` finds it through `previous_def`. Its body is filled
     # by define_new_methods once the file is declared (see finish).
@@ -13127,6 +13166,7 @@ end
 # (`../main.iyi` is not `main.iyi`), and an absolute one stops at its root; the loader's file names and these keys
 # then agree, whichever directory the entry is in.
 pub def normalize_path(path : String) : String
+  return path if normal_path?(path)
   parts = [] of String
   absolute = path.starts_with?("/")
   path.split("/").each do |seg|
@@ -13142,6 +13182,23 @@ pub def normalize_path(path : String) : String
   end
   joined = parts.join("/")
   path.starts_with?("/") ? "/#{joined}" : joined
+end
+
+# Whether no segment of a path is empty, `.` or `..`: nearly every path asked about, the loader's own.
+def normal_path?(path : String) : Bool
+  size = path.bytesize
+  first = size > 0 && path.byte_at(0) == 47_u8 ? 1 : 0 # '/'
+  at = first
+  while at <= size
+    if at == size || path.byte_at(at) == 47_u8
+      length = at - first
+      return false if length == 0
+      return false if path.byte_at(first) == 46_u8 && (length == 1 || (length == 2 && path.byte_at(first + 1) == 46_u8)) # '.'
+      first = at + 1
+    end
+    at = at + 1
+  end
+  true
 end
 
 # The directory a file lives in.

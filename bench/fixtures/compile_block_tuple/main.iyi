@@ -1,0 +1,79 @@
+# A block with several parameters takes a tuple apart, also where the yielding def binds a free variable to what the block
+# answers (`def map(& : T -> U) : Array(U) forall U`): the block is typed before the def's body there.
+import std/enumerable
+
+class Pairs(K, V)
+  def initialize(@list : Array({K, V}))
+  end
+
+  # The parameter of the block written with a restriction, a free output, and one with two inputs.
+  def turn(& : {K, V} -> {A, B}) : Pairs(A, B) forall A, B
+    made = [] of {A, B}
+    @list.each { |pair| made << yield pair }
+    Pairs(A, B).new(made)
+  end
+
+  def fold(first : U, & : U, {K, V} -> U) : U forall U
+    @list.each { |pair| first = yield first, pair }
+    first
+  end
+
+  def to_s : String
+    @list.map { |k, v| "#{k}=#{v}" }.join(" ")
+  end
+end
+
+def typed(x : {Int32, String, Bool}, & : {Int32, String, Bool} -> U) : U forall U
+  yield x
+end
+
+def untyped(x, &)
+  yield x
+end
+
+def captured(x : {Int32, String}, &work : {Int32, String} -> Int32) : Int32
+  work.call(x)
+end
+
+pairs = [{1, 'a'}, {3, 'b'}, {2, 'c'}]
+puts pairs.map { |k, v| v }
+puts pairs.map { |k, v| k }
+puts pairs.map { |k, v| "#{k}#{v}" }
+puts pairs.map { |n, c| n == 1 ? c.to_s : "#{n}#{c}" }.join("")
+puts pairs.map { |k, _| k }.max
+puts pairs.map { |_, v| v }
+puts pairs.map { |k, v| k > 1 ? v : nil }
+puts typeof(pairs.map { |k, v| k > 1 ? v : k })
+puts pairs.map { |pair| pair[1] }
+pairs.each { |k, v| print "#{k}#{v} " }
+puts pairs.each { |k, v| k }.inspect
+puts pairs.select { |k, v| k > 1 && v != 'b' }
+puts pairs.reject { |k, v| v == 'a' }
+puts pairs.any? { |k, v| v == 'b' }, pairs.count { |k, v| k.odd? }
+puts pairs.find { |k, v| k == 3 }
+puts pairs.sum { |k, v| k * (v == 'b' ? 10 : 1) }
+puts pairs.sorted_by { |k, v| -k }
+puts pairs.max_by { |k, v| v == 'a' ? 9 : k }
+puts pairs.group_by { |k, v| k.odd? }.map { |odd, list| "#{odd} #{list.map { |k, v| "#{v}#{k}" }}" }
+puts pairs.to_h { |k, v| {v, [k, k]} }
+pairs.each_with_index { |pair, i| print "#{i}#{pair[0]} " }
+puts
+puts pairs.map_with_index { |pair, i| pair[0] * i }
+puts [{1, {"x", 2}}, {2, {"y", 3}}].map { |i, inner| inner[0] * i }
+puts [{1, [{2, 3}, {4, 5}]}, {6, [{7, 8}]}].map { |n, inner| inner.sum { |a, b| a * b } + n }
+puts [[{1, 2}], [{3, 4}, {5, 6}]].map { |list| list.map { |a, b| a - b }.sum }
+table = {"a" => {1, 2}, "b" => {3, 4}}
+puts table.map { |k, v| "#{k}#{v[0] + v[1]}" }
+table.each { |k, v| print "#{k}#{v} " }
+puts table.select { |k, v| v[0] > 1 }
+puts table.to_a.map { |k, v| "#{k}#{v}" }
+puts Pairs.new(pairs).turn { |k, v| {v.to_s, k * 2} }
+puts Pairs.new(pairs).fold(0) { |sum, pair| sum + pair[0] }
+puts typed({1, "two", true}) { |a, b, c| "#{a} #{b} #{c}" }
+puts typed({2, "two", true}) { |a, b| b * a }
+puts untyped({2, "two", true}) { |a, b| b * a }
+puts untyped({1, 2}) { |a, b| a + b }
+puts captured({2, "two"}) { |pair| pair[0] + pair[1].size }
+total = 0
+puts pairs.map { |k, v| total += k; next 0 if v == 'b'; total }
+puts total

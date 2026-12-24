@@ -22,6 +22,7 @@ import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, MarkEvent, MarkRecord, MarkStep}
 import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
+import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
@@ -419,6 +420,7 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
   low.needs_value = true
   v = float_zero_division(low, const)
   if v.nil?
+    prepare_initializer(low, const.value)
     low.body_visitor.as(BodyVisit).visit_body(low, const.value)
     v = low.last
   end

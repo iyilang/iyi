@@ -767,8 +767,8 @@ prove_mutation "a required file finishes its pending ivars at once, before a lat
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a site inside a lib body is parsed as an ordinary body" "$MUT_INL" \
-  "parsed = in_lib ? parser.parse_lib_body : parser.parse" \
-  "parsed = parser.parse" \
+  "  in_lib ? parser.parse_lib_body : parser.parse" \
+  "  parser.parse" \
   -- check_lib_parser_mode || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

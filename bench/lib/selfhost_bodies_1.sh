@@ -997,7 +997,7 @@ body_prove prove_mutation "a local untyped on both paths of an if stays untyped 
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
         nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
-  "        merged_untyped[name] = reason unless keys.includes?(name)" \
+  "        merged_untyped[name] = reason unless then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)" \
   "        nil" -- dead_untyped_literals_at_expected || status=1
 # The block a narrowed-out branch passes stays narrowed out while its live callee yields it: typed live, its proc
 # literals (`->{ t }`) would read the narrowed-out `t` as never assigned. (sem_bodies_narrowed_block_capture's `other`

@@ -1,0 +1,55 @@
+# Blocks inside the proc literals of a constant's and a class variable's first value.
+def fold(n : Int32, &step : Int32 -> Int32) : Int32
+  step.call(n)
+end
+
+def twice(n : Int32, & : Int32 -> Nil) : Nil
+  yield n
+  yield n + 1
+end
+
+def kept(list : Array(Int32), &test : Int32 -> Bool) : Array(Int32)
+  list.select { |x| test.call(x) }
+end
+
+ADD = ->(x : Int32) : Int32 { fold(x) { |t| t + 1 } }
+
+OPS = {
+  "sum" => ->(list : Array(Int32)) : Int32 {
+    total = 0
+    list.each { |x| twice(x) { |y| total += y } }
+    total
+  },
+  "even" => ->(list : Array(Int32)) : Int32 { kept(list) { |x| x % 2 == 0 }.size },
+  "over" => ->(list : Array(Int32)) : Int32 {
+    limit = list[0]
+    kept(list) { |x| x > limit }.size
+  },
+}
+
+START = begin
+  a = 3
+  b = [1, 2]
+  b.each { |x| a += x }
+  a
+end
+
+COUNTER = begin
+  n = 10
+  ->(by : Int32) : Int32 { n += by }
+end
+
+class Table
+  @@rules : Hash(String, Proc(Int32, Int32)) = {"next" => ->(x : Int32) : Int32 { fold(x) { |t| t + 1 } }, "same" => ->(x : Int32) : Int32 { x }}
+
+  LIMITS = {"low" => ->(x : Int32) : Bool { kept([x]) { |y| y < 5 }.size == 1 }}
+
+  def self.run(name : String, x : Int32) : Int32
+    @@rules[name].call(x)
+  end
+end
+
+puts ADD.call(2), START
+OPS.each { |name, op| puts "#{name} #{op.call([3, 4, 5, 6])}" }
+puts COUNTER.call(1), COUNTER.call(5)
+puts Table.run("next", 4), Table.run("same", 4), Table::LIMITS["low"].call(4), Table::LIMITS["low"].call(6)

@@ -2378,13 +2378,16 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The array and hash literals are `buf[i] = element` / `h[key] = value` calls hosted types before any cleanup: an element that
-  # is a call with a NoReturn argument has no type there, so the sequence is left untyped by the cleanup and the whole statement
-  # that holds it panics with "can't execute `...`" when it is reached, before the elements written ahead of it run. This port
-  # would run those elements and raise the argument's own panic, so it refuses (T20Batch: 18 programs of the NoReturn battery).
+  # is a call with a NoReturn argument has no type there. Where no other element gives the literal its type either
+  # (`[foo(raise "x")]`), the whole statement that holds it panics with "can't execute `...`" when it is reached. This port
+  # would raise the argument's own panic, so it refuses (T20Batch: 18 programs of the NoReturn battery). A literal with another
+  # element or a written type runs as it does here.
   # The expansion holds each such element in a temporary of its own or as an argument of the store (a clone of the written call).
   def refuse_noreturn_entry(node : ASTNode, what : String) : Nil
     expansion = @expansions[node]?
     return unless expansion.is_a?(Expressions)
+    made = type_of?(node)
+    return if made.is_a?(GenericClassInstanceType) && made.as(GenericClassInstanceType).type_args.none? { |arg| arg.is_a?(NoReturnType) }
     expansion.as(Expressions).expressions.each do |part|
       candidates = [] of ASTNode
       if part.is_a?(Assign)

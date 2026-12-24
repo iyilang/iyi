@@ -398,20 +398,26 @@ def matrix_verdict(source, tag):
 
 
 # The call matrix: the standard library's methods by the shapes people call them in (bench/call_matrix, one program for each
-# group of methods). Both compilers build each program, and stage one's must print what hosted's prints.
+# group of methods). Both compilers build each program, and stage one's must print what hosted's prints. A program it refuses
+# with a line the floor has for one of this host's std programs (on darwin, `fma` in std_math) is that gap and no other.
 def check_matrix():
     sources = sorted((repo / 'bench' / 'call_matrix').glob('*.iyi'))
     if not sources:
         print('FAIL: no call matrix programs found')
         return False
-    good, calls = True, 0
+    gaps = {'refused: ' + note for state, note in read_floor(floor_path)[0].values() if state == 'refused'}
+    good, calls, left = True, 0, 0
     with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         for source, wrong in zip(sources, pool.map(lambda s: matrix_verdict(s, 'matrix-' + s.stem), sources)):
             calls += (work / ('matrix-' + source.stem + '-hosted') / 'run.log').read_bytes().count(b'\n')
-            if wrong:
+            if wrong in gaps:
+                print('  a gap the floor names: call matrix %s: %s' % (source.stem, wrong))
+                left += 1
+            elif wrong:
                 print('  FAIL: call matrix %s: %s' % (source.stem, wrong))
                 good = False
-    print('  %d programs, %d lines of answers%s' % (len(sources), calls, ', all as hosted gives them' if good else ''))
+    print('  %d programs, %d lines of answers%s%s' % (len(sources), calls, ', all as hosted gives them' if good else '',
+                                                    ' but for %d programs refused by a gap' % left if left else ''))
     # A program whose stage-one build gives one other answer is not taken for the same.
     source = sources[0]
     text = source.read_bytes()

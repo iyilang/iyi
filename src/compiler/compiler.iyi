@@ -775,6 +775,7 @@ pub class Compiler
     prog = SemanticProgram.new
     prog.iyi_prelude = prelude
     prog.define_unsafe_modules(unsafe_modules)
+    release = flags.includes?("release")
     prog.normalizer.macro_flags = flags
     prog.normalizer.macro_confinement = loader.macro_engine.confinement
     prog.normalizer.macro_runner = loader.macro_engine.runner
@@ -833,7 +834,7 @@ pub class Compiler
     # name a required file declares is not there above its require (`has_constant?`), and a class above the require
     # is there for the file to subclass. A unit no require or import the visitor reads reaches is declared after.
     units = [] of ModuleInfo
-    Loader.initialiser_order(resolved).each do |mod_info|
+    Loader.initialiser_order(resolved, release).each do |mod_info|
       if mod_info.filename.ends_with?("/iyi/prelude.iyi")
         units << mod_info
         # Hosted require_file (semantic_visitor.cr:1815): the prelude entry's directory.
@@ -841,7 +842,7 @@ pub class Compiler
       end
     end
     units << entry
-    Loader.initialiser_order(resolved).each do |mod_info|
+    Loader.initialiser_order(resolved, release).each do |mod_info|
       units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename
     end
     # The files a `macro finished` hook is the first to load are declared last, as the hook reads them.
@@ -871,7 +872,7 @@ pub class Compiler
       runtime_by_unit[mod_info.filename] = runtime
     end
     placed = Hash(String, Bool).new
-    Loader.run_order(resolved, runtime_by_unit, top_level, placed)
+    Loader.run_order(resolved, runtime_by_unit, top_level, placed, release)
     # Hosted visits the `finished` hooks' expansions after the program's code (codegen.cr process_finished_hooks), in the
     # order the macros were read, each with the type it was written in as the scope.
     typed.prog.finished_expansions.each do |finished|

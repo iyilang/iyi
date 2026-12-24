@@ -2756,6 +2756,9 @@
 - **The self-hosted compiler reads a class variable from a method several
   subclasses share.** Each class has its own copy, picked by the class of
   `self` at run time; the read was refused.
+- **The self-hosted compiler's `--release` build runs independent modules in
+  load order.** It ordered them by the hash a debug build uses, so their
+  initialisers ran in another order than the hosted compiler's.
 - **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
   hosted compiler does.** A word ended at every nested bracket, escape and
   interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and

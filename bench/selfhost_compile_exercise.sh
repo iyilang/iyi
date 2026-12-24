@@ -413,13 +413,13 @@ done
 # init_rank_shipped TAG CWD ENTRY [IYI_PATH] [SEED]: the shipped build (to $WORK/cr_TAG) and its run (stdout in $WORK/out_cr_TAG.txt).
 # 0 when the shipped compiler built it and the program ran, 1 otherwise (the reason in $WORK/why).
 init_rank_shipped() {
-  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-} tier=${6:-}
   local build_rc=0 rc=0
   rm -f "$WORK/cr_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build $tier --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
   else
-    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
+    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build $tier --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
   fi
   if [ "$build_rc" -ne 0 ]; then
     printf '%s\n' "$tag is refused by the shipped compiler (rc=$build_rc): $(hosted_message "$WORK/cr_$tag.log")" > "$WORK/why"
@@ -441,16 +441,16 @@ init_rank_is() {
 # 0 when the pure compiler builds it and the program prints what the shipped build prints; 1 when it is refused or prints
 # otherwise (the reason in $WORK/why).
 init_rank_port() {
-  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-} tier=${6:-}
   local run_rc=0
   rm -f "$WORK/iyi_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry" $tier) > "$WORK/iyi_$tag.log" 2>&1 || {
       printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
       return 1
     }
   else
-    (cd "$cwd" && IYI_INIT_SEED="$seed" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+    (cd "$cwd" && IYI_INIT_SEED="$seed" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry" $tier) > "$WORK/iyi_$tag.log" 2>&1 || {
       printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
       return 1
     }
@@ -493,6 +493,7 @@ check_init_rank_run() {
     && init_rank_port init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
     && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
     && init_rank_port path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+    && init_rank_port path_abs_release "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 --release \
     && init_rank_port dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
     && init_rank_port header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
     && init_rank_port header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
@@ -519,6 +520,7 @@ if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_is init_require eaZ \
    && init_rank_is init_spelling UZYVE && init_rank_is init_seed_wrap ZUYVE \
    && init_rank_shipped path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+   && init_rank_shipped path_abs_release "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 --release && init_rank_is path_abs_release ZYUE \
    && init_rank_shipped dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
    && init_rank_is dot_root YZWE \
    && init_rank_shipped header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
@@ -3160,6 +3162,11 @@ mutate_compiler_source "an initialiser is ranked by its file's name, not the mod
   "$LOADER_SRC" \
   '      rank[info.filename] = Loader.init_rank(seed, info.rank_path)' \
   '      rank[info.filename] = Loader.init_rank(seed, info.name)' \
+  -- check_init_rank
+mutate_compiler_source "a release build orders independent modules by their hash" \
+  "$REPO/src/compiler/loader.iyi" \
+  '          if chosen < 0 || !release && Loader.rank_before?' \
+  '          if chosen < 0 || Loader.rank_before?' \
   -- check_init_rank
 
 # A require is no ordering edge between initialisers (compile_init_require): counting a module's requires among its

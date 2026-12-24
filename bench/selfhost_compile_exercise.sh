@@ -822,6 +822,10 @@ cast_failure_port() {
 module_union_late_port() {
   prelude_port module_union_late "$REPO/bench/fixtures/compile_module_union_late" main.iyi
 }
+# A variable enters a loop with what the last pass over the body leaves, not what an earlier one did as well.
+loop_shrinking_port() {
+  prelude_port loop_shrinking "$REPO/bench/fixtures/compile_loop_shrinking" main.iyi
+}
 # A class variable whose value is wider than 128 bytes is copied in memory.
 class_var_wide_port() {
   prelude_port class_var_wide "$REPO/bench/fixtures/compile_class_var_wide" main.iyi
@@ -1564,6 +1568,15 @@ if prelude_shipped module_union_late "$REPO/bench/fixtures/compile_module_union_
   echo "  compile_module_union_late: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_union_late.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_module_union_late diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped loop_shrinking "$REPO/bench/fixtures/compile_loop_shrinking" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_shrinking.txt")" = "$(printf 'while (Char | Nil) a character or nothing\nat (Char | String | Nil) any\nat (Char | String | Nil) a character or nothing\nelse Nil\nbreak (Char | Nil) a character or nothing\nblock (Char | Nil) a character or nothing\nblock (Char | Nil) a character or nothing\nhead (Char | Int32 | Nil)\nhead (Char | Int32 | Nil)\nhead (Char | Int32 | Nil)\nnext (Char | Int32 | Nil) a number too\nonce (Char | Nil)\nonce (Char | Nil) a character or nothing\nnested (Char | Nil)\nnested (Char | Int32 | Nil)')" ] \
+   && loop_shrinking_port; then
+  echo "  compile_loop_shrinking: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_shrinking.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_loop_shrinking diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4338,6 +4351,24 @@ mutate_compiler_source "a type test keeps the classes known when it was typed" \
   $'  typed.visitor.check_late_narrowings\n' \
   '' \
   -- check_port_fn late_narrowing_port
+# What an earlier pass over the body left is not in the type at the head of the loop.
+mutate_compiler_source "a loop keeps every type an earlier pass over its body left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'            base = pass <= SHRINKING_PASSES ? before_cond_vars_copy[name]? || start_t : start_t\n' \
+  $'            base = start_t\n' \
+  -- check_port_fn loop_shrinking_port
+# Nor is it in a block's.
+mutate_compiler_source "a block keeps every type an earlier pass over it left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'passes < SHRINKING_PASSES ? before : entry' \
+  'entry' \
+  -- check_port_fn loop_shrinking_port
+# The `break`s of a pass that is typed again leave the call with nothing.
+mutate_compiler_source "a block typed again keeps the flows its breaks left before" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      truncate_exits(exits_mark, breaks_mark)\n' \
+  '' \
+  -- check_port_fn loop_shrinking_port
 # A node the last pass finds unreachable loses the type an earlier one gave it.
 mutate_compiler_source "a node with no type keeps the one an earlier pass over the loop gave it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

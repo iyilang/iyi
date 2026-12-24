@@ -246,12 +246,7 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
   if zero_aggregate_cvar?(cvar)
     return low.typer.llvm_type(cvar.type)
   end
-  if passed_by_value?(cvar.type)
-    if low.typer.passed_indirectly?(cvar.type)
-      refuse_port("lower: class variable #{cvar.name} has an indirectly passed aggregate initializer: hosted copy_value is not ported yet")
-    end
-    return low.typer.llvm_type(cvar.type)
-  end
+  return low.typer.llvm_type(cvar.type) if passed_by_value?(cvar.type)
   ir = low.typer.llvm_type(cvar.type)
   # Nil is the one value-less type: a class variable of it is the empty `Nil` struct (hosted llvm_type(NilType)).
   return ir if cvar.type.is_a?(NilType)

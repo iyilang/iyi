@@ -822,6 +822,10 @@ cast_failure_port() {
 module_union_late_port() {
   prelude_port module_union_late "$REPO/bench/fixtures/compile_module_union_late" main.iyi
 }
+# A class variable whose value is wider than 128 bytes is copied in memory.
+class_var_wide_port() {
+  prelude_port class_var_wide "$REPO/bench/fixtures/compile_class_var_wide" main.iyi
+}
 # A union of a generic and its free variable binds the variable by the alternative that takes the argument.
 union_free_var_port() {
   prelude_port union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi
@@ -1560,6 +1564,15 @@ if prelude_shipped module_union_late "$REPO/bench/fixtures/compile_module_union_
   echo "  compile_module_union_late: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_union_late.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_module_union_late diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_var_wide "$REPO/bench/fixtures/compile_class_var_wide" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_var_wide.txt")" = "$(printf 'made 1\nmade 50\ntrue\n1 4 9 four five 7\n50 102 156 four five 7\nnil\n1 4 9 four one 9\n50 102 156 four five 7\nnil\n50 102 156 four five 77\n1 4 9 four one 1\n50 102 156 four five 7\n1 4 9 four five 7\n77\n3')" ] \
+   && class_var_wide_port; then
+  echo "  compile_class_var_wide: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_var_wide.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_var_wide diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4331,6 +4344,12 @@ mutate_compiler_source "a node with no type keeps the one an earlier pass over t
   $'    # A loop\'s earlier pass can have given it a type.\n    @node_types.delete(node)\n' \
   '' \
   -- check_port_fn loop_redispatch_port
+# A value held in memory is copied to the class variable, not the address it is at.
+mutate_compiler_source "a wide class variable's first value is stored as its address" \
+  "$REPO/src/compiler/lower/class_var.iyi" \
+  $'      value_type = low.analysed.type_of?(node).as(Type)\n      assign(low, global, cvar.type, value_type, val)\n    elsif ir.int?' \
+  $'      value_type = low.analysed.type_of?(node).as(Type)\n      store_aligned(low, val, global)\n    elsif ir.int?' \
+  -- check_port_fn class_var_wide_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \
   "$REPO/src/compiler/lower/class_var.iyi" \

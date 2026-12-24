@@ -529,6 +529,13 @@ check_lib_parser_mode() {
       echo "decisive: a lib body no longer parses: $(grep -E -m 1 '^iyi: panic: Syntax error in ' "$WORK/lib_mut.err" | sed "s#$REPO_NATIVE/##")"
       return 1
     fi
+    # In the text a site expands to, the port names the refusal and then the site, with no "Syntax error in". On arm64 the
+    # prelude has such a site in a lib (float.iyi's LibIyiRounding, two funs): as an ordinary body it is a fun inside a fun.
+    if [ "$(sed -n '1p' "$WORK/lib_mut.err")" = "iyi: panic: can't define fun inside fun" ] &&
+       sed -n '2p' "$WORK/lib_mut.err" | grep -Eq '^  in the text a macro wrote, expanded at .*\.iyi:[0-9]+:[0-9]+ '; then
+      echo "decisive: a lib body no longer parses: can't define fun inside fun,$(sed -n '2p' "$WORK/lib_mut.err" | sed "s#$REPO_NATIVE/##; s/^ / /")"
+      return 1
+    fi
     echo "INVALID: lib parser mutant exited $rc"
     cat "$WORK/lib_mut.err"
     return 2

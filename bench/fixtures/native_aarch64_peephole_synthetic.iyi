@@ -1,0 +1,137 @@
+module peephole_synthetic
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind}
+import compiler/native/aarch64/peephole::{fold_peepholes}
+import compiler/native/aarch64/encode::{encode_function}
+import compiler/native/emit::{EncodedFunction, EncodeError}
+
+def v(reg : Int32) : Operand
+  Operand.new(OperandKind::Virtual, reg)
+end
+
+def p(reg : Int32) : Operand
+  Operand.new(OperandKind::Physical, reg)
+end
+
+def ins(op : MOp) : MInst
+  MInst.new(op.value.to_i32)
+end
+
+def output(fn : MFunction) : Nil
+  fold_peepholes(fn)
+  fn.blocks.each do |block|
+    block.insts.each do |i|
+      i.uses.each_with_index do |operand, index|
+        i.uses[index] = p(operand.reg) if operand.kind == OperandKind::Virtual
+      end
+      i.defs.each_with_index do |operand, index|
+        i.defs[index] = p(operand.reg) if operand.kind == OperandKind::Virtual
+      end
+    end
+  end
+  result = encode_function(fn)
+  raise "encoding" if result.is_a?(EncodeError)
+  STDOUT.puts ".globl _#{fn.name}"
+  STDOUT.puts "_#{fn.name}:"
+  result.as(EncodedFunction).bytes.each { |byte| STDOUT.puts ".byte #{byte}" }
+end
+
+def arm(fn : MFunction) : MBlock
+  first = MBlock.new(0, "entry")
+  yes = MBlock.new(1, "yes")
+  fn.blocks << first
+  fn.blocks << yes
+  zero = ins(MOp::MovImm)
+  zero.defs << p(0)
+  first.insts << zero
+  first.insts << ins(MOp::Ret)
+  one = ins(MOp::MovImm)
+  one.imm = 1_i64
+  one.defs << p(0)
+  yes.insts << one
+  yes.insts << ins(MOp::Ret)
+  first
+end
+
+def main : Nil
+  STDOUT.puts ".text"
+  bit = MFunction.new("test_bit")
+  b = arm(bit)
+  shift = ins(MOp::LsrImm)
+  shift.defs << v(3)
+  shift.uses << p(0)
+  shift.imm = 17_i64
+  shift_copy = ins(MOp::Mov)
+  shift_copy.defs << v(1)
+  shift_copy.uses << v(3)
+  mask = ins(MOp::Ubfm)
+  mask.defs << v(4)
+  mask.uses << v(1)
+  mask.imm = 1_i64
+  mask_copy = ins(MOp::Mov)
+  mask_copy.defs << v(2)
+  mask_copy.uses << v(4)
+  branch = ins(MOp::Cbnz)
+  branch.uses << v(2)
+  branch.target = 1
+  b.insts = [shift, shift_copy, mask, mask_copy, branch] + b.insts
+  output(bit)
+  shifted = MFunction.new("test_shifted")
+  sb = arm(shifted)
+  lsr = ins(MOp::LsrImm)
+  lsr.defs << v(3)
+  lsr.uses << p(0)
+  lsr.imm = 17_i64
+  lsr_copy = ins(MOp::Mov)
+  lsr_copy.defs << v(1)
+  lsr_copy.uses << v(3)
+  bit_branch = ins(MOp::Tbnz)
+  bit_branch.uses << v(1)
+  bit_branch.target = 1
+  sb.insts = [lsr, lsr_copy, bit_branch] + sb.insts
+  output(shifted)
+  flag = MFunction.new("test_flag")
+  f = arm(flag)
+  cmp = ins(MOp::CmpImm)
+  cmp.uses << p(0)
+  cmp.imm = 7_i64
+  set = ins(MOp::Cset)
+  set.defs << v(3)
+  set.cond = 0
+  set_copy = ins(MOp::Mov)
+  set_copy.defs << v(1)
+  set_copy.uses << v(3)
+  flag_mask = ins(MOp::Ubfm)
+  flag_mask.defs << v(4)
+  flag_mask.uses << v(1)
+  flag_mask.imm = 1_i64
+  flag_copy = ins(MOp::Mov)
+  flag_copy.defs << v(2)
+  flag_copy.uses << v(4)
+  branch2 = ins(MOp::Cbz)
+  branch2.uses << v(2)
+  branch2.target = 1
+  f.insts = [cmp, set, set_copy, flag_mask, flag_copy, branch2] + f.insts
+  output(flag)
+  storefn = MFunction.new("test_store")
+  s = MBlock.new(0, "entry")
+  storefn.blocks << s
+  sext = ins(MOp::Sbfm)
+  sext.defs << v(3)
+  sext.uses << p(1)
+  sext.imm = 32_i64
+  store_copy = ins(MOp::Mov)
+  store_copy.defs << v(2)
+  store_copy.uses << v(3)
+  store = ins(MOp::Str)
+  store.size = 32
+  store.uses << v(2)
+  store.uses << p(0)
+  load = ins(MOp::Ldr)
+  load.size = 32
+  load.defs << p(0)
+  load.uses << p(0)
+  s.insts = [sext, store_copy, store, load, ins(MOp::Ret)]
+  output(storefn)
+end
+
+main

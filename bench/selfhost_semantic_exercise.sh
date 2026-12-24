@@ -2223,7 +2223,7 @@ prove_mutation "an uninitialized local takes any later value" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a declaration's value of another type is refused without hosted's text" "$SEM_MAIN" \
-  "        return refuse(node.var, \"type must be #{decl_type.full_name}, not #{val_type.full_name}\") if node.var.is_a?(Var)" \
+  "        return refuse(node.var, \"type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}\") if node.var.is_a?(Var)" \
   "        nil" \
   -- check_err_text_diverge sem_err_local_value.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2285,7 +2285,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
 # (sem_err_local_declared_ivar).
 prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
-  "must be #{ivar.type.full_name}, not #{val_type.full_name}\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
   "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
   -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2375,8 +2375,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # given, whose flow widens: when the clone is typed again in place, the instance holds only for the entry of that block
 # (sem_expr_declared_forward: every level's call and yield are (Int32 | String), as hosted's).
 prove_mutation "a forwarding block's instance holds whatever the block its yields run reads" "$SEM_MAIN" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types)" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types, reads)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types, reads)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

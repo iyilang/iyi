@@ -1,4 +1,5 @@
 import compiler/syntax/ast::{ASTNode, Arg, Block, Call, Def, ProcLiteral, Var}
+import compiler/semantic/closured_hints::{ClosuredMeta}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType, VirtualType}
@@ -64,10 +65,10 @@ flow_def.block_arg = Arg.new("block")
 flow_call = Call.new(nil, "once", [] of ASTNode, written)
 flow_key = flow_visitor.def_instance_key(flow_def, program, flow_call).as(String)
 # The call is written at the top level: there is no caller's block whose yields this block's yields run.
-flow = flow_visitor.capture_block_flow(written, flow_visitor.vars, flow_visitor.var_unions, flow_visitor.vars.dup, nil, nil)
+flow = flow_visitor.capture_block_flow(written, flow_visitor.vars, flow_visitor.var_unions, flow_visitor.vars.dup, nil, nil, [] of Tuple(ClosuredMeta, Int32), {} of String => String)
 flow_visitor.remember_def_instance(flow_key, flow_def, nil_type, flow)
-raise "same-entry proc-only cache missed" if flow_visitor.cached_instance(flow_key).nil?
+raise "same-entry proc-only cache missed" if flow_visitor.cached_instance(flow_key, flow_call).nil?
 flow_visitor.vars["seen"] = int32
-raise "proc-only cache accepted changed entry flow" unless flow_visitor.cached_instance(flow_key).nil?
+raise "proc-only cache accepted changed entry flow" unless flow_visitor.cached_instance(flow_key, flow_call).nil?
 
 puts "forwarded block key components and identity controls: passed"

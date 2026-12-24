@@ -86,7 +86,10 @@ passed=0
 # hosted virtual type (NEEDS.md, lowering core).
 # lower_generic_merge_struct_pair runs equal (pipeline exit 149) but its __crystal_main tests the `PS+` members in
 # another order and declares two type-id constants in another order (NEEDS.md, lowering core).
-KNOWN_DIVERGED="lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair lower_alias_resolved_overload"
+# lower_instance_sizeof: hosted emits `ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i32)` for the unfolded `typeof`
+# operand and the port the folded number, the same value with another IR text; the value is held below by running both
+# (instance_sizeof_typeof_run).
+KNOWN_DIVERGED="lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair lower_alias_resolved_overload lower_instance_sizeof"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -115,7 +118,7 @@ module_same=0
 module_differ=0
 diverged=0
 waiting=0
-for fixture in "$REPO"/bench/fixtures/lower_*.iyi "$REPO"/bench/fixtures/lowdecl_nested_case_block.iyi "$REPO"/bench/fixtures/lowconst_*.iyi "$REPO"/bench/fixtures/lowprim_proc_call.iyi; do
+for fixture in "$REPO"/bench/fixtures/lower_*.iyi "$REPO"/bench/fixtures/lowdecl_nested_case_block.iyi "$REPO"/bench/fixtures/lowconst_*.iyi "$REPO"/bench/fixtures/lowprim_proc_call.iyi "$REPO"/bench/fixtures/lowproc_*.iyi; do
   name="$(basename "$fixture" .iyi)"
   # lower_headed_late is proved in section 2c against the arena prelude. The empty-prelude
   # loop names its proc Proc(Base, Base); the port, having made the virtual type, names Base+.
@@ -365,13 +368,48 @@ else
   echo "  FAIL: external variable address did not match hosted IR"
   status=1
 fi
+# instance_sizeof and instance_alignof of a class only a `typeof` keeps from folding (lower_instance_sizeof waits in
+# KNOWN_DIVERGED for its IR text): hosted's constant expression and the port's number are the same value, so both programs
+# print the same sizes and alignments for eight shapes (an empty class, an Int8, an Int8 and an Int64, inherited
+# ivars, Box(Int32) and Box(Int64), a struct ivar, a union ivar).
+case "$HOST_ID" in
+  darwin-arm64) sizeof_target=aarch64-apple-darwin ;;
+  linux-x86_64) sizeof_target=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) sizeof_target=x86_64-pc-windows-msvc ;;
+esac
+sizeof_fixture="$REPO_NATIVE/bench/fixtures/instance_sizeof_typeof_run.iyi"
+rm -f "$WORK/sizeof-host$EXE" "$WORK/sizeof-port$EXE"
+if "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/sizeof-host$EXE" "$sizeof_fixture" > "$WORK/sizeof-host.build.log" 2>&1 &&
+   "$WORK/compile_native$EXE" "$sizeof_fixture" -o "$WORK_NATIVE/sizeof-port$EXE" --target "$sizeof_target" > "$WORK/sizeof-port.build.log" 2>&1 &&
+   timeout 30 "$WORK/sizeof-host$EXE" > "$WORK/sizeof-host.out" 2>&1 &&
+   timeout 30 "$WORK/sizeof-port$EXE" > "$WORK/sizeof-port.out" 2>&1 &&
+   [ "$(wc -w < "$WORK/sizeof-host.out")" -eq 16 ] && cmp -s "$WORK/sizeof-host.out" "$WORK/sizeof-port.out"; then
+  echo "  instance_sizeof and instance_alignof of typeof operands: eight shapes, hosted and the port print the same ($(tr -d '\r\n' < "$WORK/sizeof-port.out"))"
+else
+  echo "  FAIL: instance_sizeof and instance_alignof of typeof operands differ between hosted and the port"
+  cat "$WORK/sizeof-host.out" "$WORK/sizeof-port.out" 2> /dev/null
+  status=1
+fi
+instance_sizeof_run_check() {
+  "$IYI" build -o "$WORK_NATIVE/sizeof-mut-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/sizeof-mut.build.log" 2>&1 || { cat "$WORK/sizeof-mut.build.log"; return 2; }
+  rm -f "$WORK/sizeof-mut$EXE"
+  "$WORK/sizeof-mut-cn$EXE" "$sizeof_fixture" -o "$WORK_NATIVE/sizeof-mut$EXE" --target "$sizeof_target" > "$WORK/sizeof-mut.log" 2>&1 || { echo "INVALID: the mutated compiler did not build the fixture"; cat "$WORK/sizeof-mut.log"; return 2; }
+  timeout 30 "$WORK/sizeof-mut$EXE" > "$WORK/sizeof-mut.out" 2>&1 || true
+  if cmp -s "$WORK/sizeof-host.out" "$WORK/sizeof-mut.out"; then return 0; fi
+  echo "decisive: the mutated program prints $(tr -d '\r\n' < "$WORK/sizeof-mut.out"), hosted $(tr -d '\r\n' < "$WORK/sizeof-host.out")"
+  return 1
+}
+prove_mutation "an instance_sizeof of a typeof operand is measured without the header word" "$REPO/src/compiler/lower/lower.iyi" \
+  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)' \
+  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type) + 1_i64' -- instance_sizeof_run_check || status=1
+
 # pointerof of a call is hosted's error, and the port's typing says the same sentence (a lowering driver does not read it,
-# so the compile tool is the one asked): hosted refuses lower_pointerof_lib_fun_refused, and so does compile_native.
+# so the compile tool is the one asked): hosted refuses pointerof_call_refused, and so does compile_native.
 pointer_call_want="can't take address of LibC.getpid because it's a Call. \`pointerof\` expects a variable or constant."
 pointer_call_hs=0
-"$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/pointer-call-host$EXE" "$REPO_NATIVE/bench/fixtures/lower_pointerof_lib_fun_refused.iyi" > "$WORK/pointer-call-host.log" 2>&1 || pointer_call_hs=$?
+"$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/pointer-call-host$EXE" "$REPO_NATIVE/bench/fixtures/pointerof_call_refused.iyi" > "$WORK/pointer-call-host.log" 2>&1 || pointer_call_hs=$?
 if [ "$pointer_call_hs" -eq 1 ] && grep -qxF "Error: $pointer_call_want" "$WORK/pointer-call-host.log" &&
-   ! "$WORK/compile_native$EXE" "$REPO_NATIVE/bench/fixtures/lower_pointerof_lib_fun_refused.iyi" -o "$WORK_NATIVE/pointer-call.ir" --emit ir > "$WORK/pointer-call.out" 2>&1 &&
+   ! "$WORK/compile_native$EXE" "$REPO_NATIVE/bench/fixtures/pointerof_call_refused.iyi" -o "$WORK_NATIVE/pointer-call.ir" --emit ir > "$WORK/pointer-call.out" 2>&1 &&
    grep -qxF "iyi-compile-native: bodies: $pointer_call_want" "$WORK/pointer-call.out"; then
   echo "  pointerof of a library function call: refused by hosted and by the port with the same sentence"
 else
@@ -385,15 +423,6 @@ if "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/float-fraction-host$
   echo "  nonzero float division: hosted accepts, port refuses by name"
 else
   echo "  FAIL: nonzero float division did not reach its named refusal"
-  status=1
-fi
-
-if "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/path-float-host$EXE" "$REPO_NATIVE/bench/fixtures/wait_lowconst_path_float.iyi" > "$WORK/path-float-host.log" 2>&1 &&
-   ! "$WORK/port$EXE" emit "$REPO_NATIVE/bench/fixtures/wait_lowconst_path_float.iyi" "$WORK_NATIVE/lowconst_path.oracle.ll" > "$WORK/path-float.out" 2> "$WORK/path-float.err" &&
-   grep -Fq 'constant ALIAS is a path to another constant' "$WORK/path-float.err"; then
-  echo "  float constant alias: hosted accepts, port refuses by name"
-else
-  echo "  FAIL: float constant alias did not reach its named refusal"
   status=1
 fi
 
@@ -1042,6 +1071,12 @@ prove_mutation "captured parameter names lose priority to closure fields" "$REPO
   'fn.name_param(fn.param(first + i), target.args[i].name)' 'nil' -- proc_ir_mutant_check lower_closure_self_nested || status=1
 prove_mutation "aggregate proc call joins values instead of branch-local addresses" "$REPO/src/compiler/lower/primitives.iyi" \
   'aggregate = passed_by_value?(result_type)' 'aggregate = false' -- proc_ir_mutant_check lower_closure_self_struct || status=1
+prove_mutation "a proc literal takes a value above 128 bytes by value" "$REPO/src/compiler/lower/proc.iyi" \
+  '    params << def_param_type(low, at)' '    params << low.typer.llvm_type(at)' -- proc_ir_mutant_check lowproc_indirect_literal || status=1
+prove_mutation "a proc call takes a result above 128 bytes by value" "$REPO/src/compiler/lower/primitives.iyi" \
+  '  if low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result' '  if false && low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result' -- proc_ir_mutant_check lowproc_indirect_result || status=1
 prove_mutation "proc call stand-in always returns Int32" "$REPO/bench/lib/primitive_stand_in.iyi" \
   'proc_call = primitive_def("call", [Arg.new("args", nil, Splat.new(Path.new("T")))] of Arg, Path.new("R"), "proc_call")' \
   'proc_call = primitive_def("call", [Arg.new("args", nil, Splat.new(Path.new("T")))] of Arg, Path.new("Int32"), "proc_call")' -- proc_result_standin_mutant_check || status=1
@@ -1782,21 +1817,16 @@ else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1
 fi
-# A proc that takes or returns a value above 128 bytes: hosted passes it through memory in the literal's function and
-# at its call, which the port does not build. Each of the two refusals must be reached by name (a proc literal;
-# a proc_call with no literal in the program); without it the function is by value while the call passes a pointer.
 # A proc stored into a C struct's proc field: hosted stores its function pointer after ~check_proc_is_not_closure,
 # which the port does not build; without the refusal the {fun, ctx} pair is stored over the 8-byte field. The same
 # holds for a proc assigned to an instance variable of an @[Extern] struct (hosted codegen_assign), and a proc read
 # from a C field loads the pair from the 8-byte field (hosted read_instance_var, check_c_fun builds {fun, null}).
-PROC_WAIT_FIXTURES="lowwait_proc_indirect_literal lowwait_proc_indirect_call lowwait_proc_c_field lowwait_proc_c_ivar lowwait_proc_c_read"
+PROC_WAIT_FIXTURES="lowwait_proc_c_field lowwait_proc_c_ivar lowwait_proc_c_read"
 proc_indirect_check() {
   "$IYI" build -o "$WORK_NATIVE/port-pi$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/pi.build.log" 2>&1 || { cat "$WORK/pi.build.log"; return 2; }
   local name want result
   for name in $PROC_WAIT_FIXTURES; do
     case "$name" in
-      lowwait_proc_indirect_literal) want='a proc literal Proc(Large, Int64) that passes a value above 128 bytes through memory' ;;
-      lowwait_proc_indirect_call) want='proc_call on Proc(Large, Int64), which passes a value above 128 bytes through memory' ;;
       lowwait_proc_c_field) want='a proc stored to the C field @cb of ' ;;
       lowwait_proc_c_ivar) want='a proc stored to the C field @cb of Cb (hosted codegen_assign, check_proc_is_not_closure)' ;;
       lowwait_proc_c_read) want='a proc read from the C field @cb of LibX::S (hosted read_instance_var, check_c_fun)' ;;
@@ -1813,7 +1843,7 @@ proc_indirect_check() {
   done
   return 0
 }
-echo "  a proc passing a value above 128 bytes is refused by name, at its literal and at its call; a proc stored into a C field too:"
+echo "  a proc stored into a C field is refused by name:"
 pi_oracles=0
 for name in $PROC_WAIT_FIXTURES; do
   target=() output="$WORK_NATIVE/$name$EXE"
@@ -1828,10 +1858,6 @@ done
 if [ "$pi_oracles" -eq 0 ] && proc_indirect_check; then
   : > "$WORK/pi.baseline"
   echo "    every refusal reached"
-  prove_mutation "a proc literal passing a value above 128 bytes is not refused" "$REPO/src/compiler/lower/proc.iyi" \
-    '  if proc.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc.return_type)' '  if false' -- proc_indirect_check || status=1
-  prove_mutation "a proc_call passing a value above 128 bytes is not refused" "$REPO/src/compiler/lower/primitives.iyi" \
-    '  if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)' '  if false' -- proc_indirect_check || status=1
   prove_mutation "a proc stored into a C field is stored as its {fun, ctx} pair" "$REPO/src/compiler/lower/primitives.iyi" \
     $'    if field_type.is_a?(ProcInstanceType)\n      pending_visit_node' $'    if false\n      pending_visit_node' -- proc_indirect_check || status=1
   prove_mutation "a proc assigned to an @[Extern] instance variable is stored as its {fun, ctx} pair" "$REPO/src/compiler/lower/instance_var.iyi" \
@@ -1839,7 +1865,7 @@ if [ "$pi_oracles" -eq 0 ] && proc_indirect_check; then
   prove_mutation "a proc read from a C field is loaded as its {fun, ctx} pair" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  if TypeQueries.extern?(owner) && ivar_t.is_a?(ProcInstanceType)' '  if false' -- proc_indirect_check || status=1
 else
-  echo "    FAIL: a proc passing a value above 128 bytes or stored into a C field was not refused by name"
+  echo "    FAIL: a proc stored into a C field was not refused by name"
   status=1
 fi
 

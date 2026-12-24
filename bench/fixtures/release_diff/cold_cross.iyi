@@ -1,0 +1,89 @@
+# Values that live across a call only a rare branch makes, or one at the end of a loop: the allocator may keep them in
+# caller-saved registers, saved before that call and reloaded after it, and the call changes every register it may. The
+# branch is taken for some arguments and not for others, so a value that was not reloaded, or was reloaded from the wrong
+# slot, shows in the sum.
+@[NoInline]
+def churn(x : Int64) : Int64
+  y = x ^ 0x5555555555555555_i64
+  y = y &* 31_i64 &+ 7_i64
+  y ^ (y >> 3)
+end
+
+@[NoInline]
+def churn_f(x : Float64) : Float64
+  x * 1.5 + 0.25
+end
+
+def guarded(a : Int64, b : Int64, c : Int64, d : Int64, rare : Bool) : Int64
+  e = a &* 3_i64 &+ b
+  f = b &* 5_i64 &+ c
+  g = c &* 7_i64 &+ d
+  if rare
+    d = churn(d)
+  end
+  a &+ b &* 2_i64 &+ c &* 3_i64 &+ d &* 4_i64 &+ e &* 5_i64 &+ f &* 6_i64 &+ g &* 7_i64
+end
+
+def guarded_float(x : Float64, y : Float64, rare : Bool) : Float64
+  s = x * y + 1.0
+  t = x - y
+  if rare
+    s = churn_f(s)
+  end
+  s * t + x + y
+end
+
+# A rare call inside a loop that is itself the whole function: the value kept across it is read on every iteration.
+def looped(n : Int32, every : Int32) : Int64
+  total = 0_i64
+  k = 11_i64
+  i = 0
+  while i < n
+    total = total &+ k &* i.to_i64
+    if every > 0 && i % every == 0
+      k = churn(k)
+    end
+    i += 1
+  end
+  total &+ k
+end
+
+# Two guarded calls in a row, and a value defined between them.
+def twice(a : Int64, p : Bool, q : Bool) : Int64
+  b = a &* 9_i64 &+ 1_i64
+  if p
+    a = churn(a)
+  end
+  c = b &+ a
+  if q
+    b = churn(b)
+  end
+  a &+ b &* 3_i64 &+ c &* 5_i64
+end
+
+# An overflow check and a call that fails: the trap path is cold, the work before it is not.
+def checked(a : Int32, b : Int32, c : Int32) : Int32
+  x = a + b
+  y = b + c
+  z = x * 2 + y
+  z + a
+end
+
+s = 0_i64
+i = 0_i64
+while i < 40_i64
+  s = s &* 31_i64 &+ guarded(i, i &+ 1_i64, i &* 3_i64, i &+ 100_i64, i % 7_i64 == 0_i64)
+  s = s &* 31_i64 &+ twice(i, i % 3_i64 == 0_i64, i % 5_i64 == 0_i64)
+  i += 1_i64
+end
+puts s
+puts guarded_float(1.5, 2.5, false)
+puts guarded_float(1.5, 2.5, true)
+puts guarded_float(-3.25, 0.125, true)
+puts looped(0, 3)
+puts looped(10, 0)
+puts looped(1000, 7)
+puts looped(1000, 1)
+puts checked(1, 2, 3)
+puts checked(1000, 2000, 3000)
+puts checked(2000000000, 100000000, 5)

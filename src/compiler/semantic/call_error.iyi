@@ -2,6 +2,7 @@ module compiler/semantic/call_error
 
 import compiler/syntax/ast::{ASTNode, Def, Path, Splat}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
+import compiler/types/rendering::{TypeRenderer}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{NamedArgumentType}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
@@ -25,7 +26,7 @@ pub class CallError
   # The first line of the undefined-method error for *name* on *owner*. The
   # program's own calls name their owner "top-level"; a metaclass prints Foo.class.
   def self.undefined_method(owner : ModuleType, name : String) : String
-    owner_name = owner.is_a?(SemanticProgram) ? "top-level" : owner.to_s
+    owner_name = owner.is_a?(SemanticProgram) ? "top-level" : TypeRenderer.message_name(owner)
     "undefined method '#{name}' for #{owner_name}"
   end
 
@@ -34,9 +35,9 @@ pub class CallError
   def self.full_name(owner : ModuleType, name : String) : String
     return name if owner.is_a?(SemanticProgram)
     if owner.is_a?(MetaclassType)
-      return "#{owner.as(MetaclassType).instance_type.to_s}.#{name}"
+      return "#{TypeRenderer.message_name(owner.as(MetaclassType).instance_type)}.#{name}"
     end
-    "#{owner.to_s}##{name}"
+    "#{TypeRenderer.message_name(owner)}##{name}"
   end
 
   # The hosted Def#min_max_args_sizes counts a named splat as unbounded,
@@ -281,9 +282,9 @@ pub class CallError
     k = 0
     while k < flat_def.size
       if flat_index[k] == chosen && selected.includes?(flat_def[k])
-        text = flat_expected[k].to_s
+        text = TypeRenderer.message_name(flat_expected[k])
         names << text if !names.includes?(text)
-        actual = flat_actual[k].to_s if actual == ""
+        actual = TypeRenderer.message_name(flat_actual[k]) if actual == ""
       end
       k += 1
     end
@@ -395,10 +396,10 @@ pub class CallError
     if written
       text = text + (arg_types.size > 1 || !named.empty? ? " with types " : " with type ")
       parts = [] of String
-      arg_types.each { |t| parts << t.to_s }
+      arg_types.each { |t| parts << TypeRenderer.message_name(t) }
       text = text + parts.join(", ")
     end
-    named.each { |entry| text = text + ", #{entry.name}: #{entry.type.to_s}" }
+    named.each { |entry| text = text + ", #{entry.name}: #{TypeRenderer.message_name(entry.type)}" }
     text
   end
 
@@ -410,7 +411,7 @@ pub class CallError
       text = text + (arg_types.size > 1 ? " with types " : " with type ")
       parts = [] of String
       arg_types.each do |t|
-        parts << t.to_s
+        parts << TypeRenderer.message_name(t)
       end
       text = text + parts.join(", ")
     end

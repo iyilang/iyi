@@ -2,7 +2,7 @@ module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
-import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, GenericTraitType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
@@ -287,7 +287,7 @@ pub class MacroBindings
   # `free` the def's free variables as the call's arguments bound them. A free
   # variable hides an owner's parameter of the same name, as hosted looks the
   # free variables up first.
-  def self.of(scope : Type?, free : Hash(String, Type)) : Array(MacroFreeBinding)
+  def self.of(scope : Type?, free : Hash(String, Type), written : Set(String) = Set(String).new) : Array(MacroFreeBinding)
     out = [] of MacroFreeBinding
     splat_name : String? = nil
     if receiver = scope
@@ -323,7 +323,7 @@ pub class MacroBindings
         out << MacroFreeBinding.new(name, type.as(NumberValueType).value.to_s, "number", [] of String, false)
         next
       end
-      out << binding(name, type, name == splat_name)
+      out << binding(name, type, name == splat_name, written.includes?(name))
     end
     out
   end
@@ -332,7 +332,7 @@ pub class MacroBindings
   # else is its printed name. The bound type and each tuple or union member are keyed
   # (MacroTypeKeys), so `T <= U`, `T[i] <= U[i]` and `T.nilable?` ask the type (hosted
   # TypeNode#interpret, methods.cr:2407, 2536-2556) whichever node the other side came from.
-  def self.binding(name : String, type : Type, splat : Bool) : MacroFreeBinding
+  def self.binding(name : String, type : Type, splat : Bool, written : Bool = false) : MacroFreeBinding
     result = if type.is_a?(NamedTupleInstanceType)
                entries = [] of String
                type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.devirtualize.to_s}" }
@@ -345,38 +345,102 @@ pub class MacroBindings
                MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)
              end
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
-    # A hierarchy type with Nil is listed Nil first when hosted made the union from the type as written (`A?` passed as a
-    # type) and Nil last when it made it from a variable's type (`[] of A?`); the port makes both the second, so
-    # the order of that union is not known and its members are left unanswered. A hierarchy type is a virtual type,
-    # or a class that has subclasses or is abstract (the plain class a `T.class` argument binds).
-    if type.is_a?(UnionType) && !(type.as(UnionType).union_types.size == 2 && type.as(UnionType).union_types.any? { |member| member.full_name == "Nil" } && type.as(UnionType).union_types.any? { |member| hierarchy_type?(member) })
-      # Hosted TypeNode#union_types: each member is a node of its own type (keyed, so `<` and `nilable?` ask it).
-      nodes = [] of MacroMemberNode
-      type.as(UnionType).union_types.each do |member|
-        shape = binding(member.to_s, member, false)
-        nodes << MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
-      end
-      result.facts.as(MacroTypeFacts).union_members = nodes
+    if type.is_a?(UnionType)
+      set_union_members(result.facts.as(MacroTypeFacts), type.as(UnionType), written)
     end
     owner = type.devirtualize
+    # What a macro reads of the type besides its name (`T.class`, `T.superclass`, `T.has_method?`), as of a type named in a
+    # path.
+    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))
+    if members = type_var_nodes(owner)
+      result.facts.as(MacroTypeFacts).type_var_members = members
+    end
     if has_instance_vars?(owner)
       # Hosted TypeNode.instance_vars: read when the macro asks, as the type then holds them; a virtual type holds its
       # base type's.
       result.facts.as(MacroTypeFacts).instance_vars_lookup = -> : Array(MacroInstanceVarFact) { instance_var_facts(owner) }
+    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)
+      # Hosted TypeNode.instance_vars answers an empty array for a type that holds none (these are not InstanceVarContainers, or have no variables).
+      result.facts.as(MacroTypeFacts).instance_vars_lookup = -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
     end
     result
   end
 
+  # Hosted TypeNode#union_types: each member is a node of its own type (keyed, so `<` and `nilable?` ask it), in the order the
+  # union lists them. A union whose order is not known is left unanswered, and the macro method is refused by name.
+  def self.set_union_members(facts : MacroTypeFacts, union : UnionType, written : Bool = false) : Nil
+    order = union_member_order(union, written)
+    return nil if order.nil?
+    nodes = [] of MacroMemberNode
+    order.as(Array(Type)).each do |member|
+      shape = binding(member.to_s, member, false)
+      nodes << MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
+    end
+    facts.union_members = nodes
+    nil
+  end
+
+  # The order hosted's `union_types` lists a union in (program.cr make_union_type): a union of Nil and one reference-like
+  # type that is not virtual is a NilableType, which lists Nil first; every other union lists its members sorted by name with
+  # Nil last. A hierarchy type (abstract, or with subclasses) is a virtual type where hosted holds a variable's type, an
+  # array's element type or an instance variable's, and the plain class where a type is written as `X?` or `Union(X, Nil)`: the
+  # first lists Nil last, the second Nil first. This port holds the plain class for both, so the order of such a union is
+  # known when its member is virtual here, or when the call wrote the type argument itself (*written*), and is otherwise nil.
+  def self.union_member_order(union : UnionType, written : Bool) : Array(Type)?
+    members = union.union_types
+    return members unless members.size == 2
+    nil_at = members.index { |member| member.full_name == "Nil" }
+    return members if nil_at.nil?
+    nil_member = members[nil_at.as(Int32)]
+    other = members[1 - nil_at.as(Int32)]
+    return members unless hierarchy_type?(other)
+    return [other, nil_member] of Type if other.virtual?
+    return [nil_member, other] of Type if written
+    nil
+  end
+
+  # Hosted TypeNode.type_vars (methods.cr:2602-2632): a tuple's members, a generic instance's arguments, nothing for a class
+  # with none. Nil for the types whose arguments are not all types (a static array's size) or that the port does not list
+  # as hosted does (a named tuple, a proc, a pointer, a generic that is not instantiated).
+  def self.type_var_nodes(type : Type) : Array(MacroMemberNode)?
+    members : Array(Type)
+    if type.is_a?(TupleInstanceType)
+      members = type.as(TupleInstanceType).tuple_types
+    elsif type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
+      return nil
+    elsif type.is_a?(GenericInstanceType)
+      members = [] of Type
+      type.as(GenericInstanceType).type_vars.each_value { |var| members << var }
+    elsif type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+      return nil
+    else
+      members = [] of Type
+    end
+    nodes = [] of MacroMemberNode
+    members.each do |member|
+      shape = binding(member.to_s, member, false)
+      nodes << MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
+    end
+    nodes
+  end
+
   def self.hierarchy_type?(type : Type) : Bool
     return true if type.virtual? || type.abstract?
-    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?
+    return !type.as(ClassType).subclasses.empty? if type.is_a?(ClassType)
+    # A generic class instance is a hierarchy type when its generic class has a subclass (hosted virtual_type: `generic_type.leaf?`).
+    if type.is_a?(GenericClassInstanceType)
+      generic = type.as(GenericClassInstanceType).generic_type
+      return generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?
+    end
+    false
   end
 
   # A class or struct that is no tuple, proc, pointer or static array: what hosted's InstanceVarContainer is, with a
   # `T.instance_vars` the port answers.
   def self.has_instance_vars?(type : Type) : Bool
     return false if type.is_a?(TupleInstanceType) || type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
-    return type.macro_class? if type.is_a?(NonGenericClassType)
+    # The primitives are InstanceVarContainers in hosted too (`Int32.instance_vars` is empty), though `class?` is false for them.
+    return true if type.is_a?(NonGenericClassType)
     type.is_a?(GenericClassInstanceType)
   end
 

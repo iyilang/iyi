@@ -1,0 +1,61 @@
+@[Unsafe("raw pointers: narrow loads widened with and without sign")]
+# A narrow unsigned value read from memory and widened is zero extended whatever its top bit; a signed one is sign
+# extended. A loaded value read twice, once widened and once as it is, stays what it was.
+import std/int
+
+def widen(p : Pointer(UInt8), w : Pointer(UInt16), q : Pointer(UInt32), n : Int32) : UInt64
+  s = 0_u64
+  i = 0
+  while i < n
+    s = s &* 1000003_u64 &+ p[i].to_u64 &+ w[i].to_u64 &* 7_u64 &+ q[i].to_u64 &* 13_u64
+    i += 1
+  end
+  s
+end
+
+def signed(p : Pointer(Int8), w : Pointer(Int16), q : Pointer(Int32), n : Int32) : Int64
+  s = 0_i64
+  i = 0
+  while i < n
+    s = s &* 1000003_i64 &+ p[i].to_i64 &+ w[i].to_i64 &* 7_i64 &+ q[i].to_i64 &* 13_i64
+    i += 1
+  end
+  s
+end
+
+def twice(p : Pointer(UInt8), i : Int32) : UInt64
+  b = p[i]
+  negative = b.unsafe_to_i8 < 0_i8 ? 1_u64 : 0_u64
+  b.to_u64 &+ (b &+ 1_u8).to_u64 &* 1000_u64 &+ negative &* 1000000_u64
+end
+
+def mixed(p : Pointer(UInt32), i : Int32) : Int64
+  v = p[i]
+  v.to_i64 &* 3_i64 &+ v.to_u64.unsafe_to_i64 &* 5_i64
+end
+
+n = 6
+p = Pointer(UInt8).malloc(8_u64)
+w = Pointer(UInt16).malloc(16_u64)
+q = Pointer(UInt32).malloc(32_u64)
+pi = p.as(Pointer(Int8))
+wi = w.as(Pointer(Int16))
+qi = q.as(Pointer(Int32))
+vals8 = [0_u8, 1_u8, 127_u8, 128_u8, 200_u8, 255_u8]
+vals16 = [0_u16, 1_u16, 32767_u16, 32768_u16, 40000_u16, 65535_u16]
+vals32 = [0_u32, 1_u32, 2147483647_u32, 2147483648_u32, 3000000000_u32, 4294967295_u32]
+i = 0
+while i < n
+  p[i] = vals8[i]
+  w[i] = vals16[i]
+  q[i] = vals32[i]
+  i += 1
+end
+puts widen(p, w, q, n)
+puts signed(pi, wi, qi, n)
+i = 0
+while i < n
+  puts twice(p, i)
+  puts mixed(q, i)
+  i += 1
+end

@@ -1,0 +1,9 @@
+module ins_driver_open
+
+import ins_errors::{DBError, StreamError}
+import ins_core_open::{Wire, WireLost}
+
+pub def lost_wire(wire : Wire, error : DBError) : DBError
+  return WireLost.new(wire, error) if error.is_a?(StreamError)
+  error
+end

@@ -117,7 +117,7 @@ pub class TypeIntersect
     # (MetaclassType, VirtualMetaclassType) one below, whose instance-type metaclass a generic instance lacks.
     if t1.is_a?(MetaclassType) && t2.is_a?(VirtualMetaclassType)
       inst1 = TypeQueries.instance_type(t1)
-      return nil if inst1.is_a?(NonGenericModuleType) || inst1.is_a?(GenericModuleInstanceType)
+      return nil if module_like?(inst1)
       return t2 if t1 == program.types["Class"]
       restricted = common_descendent(program, inst1, t2.as(VirtualMetaclassType).instance_type.base_type)
       return metaclass_or_nil(restricted)
@@ -320,7 +320,8 @@ pub class TypeIntersect
     end
     return t1 if base.implements?(t2)
     # Hosted type_intersect.cr 200 `type2.module?`, an uninstantiated generic module (`Named`) included.
-    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType) || t2.is_a?(GenericModuleType)
+    # A trait is a module (hosted TraitType < NonGenericModuleType): the subclasses that implement it meet it.
+    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)
       types = [] of Type
       TypeQueries.subclasses(base).each do |sub|
         cd = common_descendent(program, TypeQueries.virtual_type(sub), t2)
@@ -396,7 +397,7 @@ pub class TypeIntersect
   end
 
   def self.module_like?(t : Type) : Bool
-    t.is_a?(NonGenericModuleType) || t.is_a?(GenericModuleInstanceType) || t.is_a?(GenericTraitInstanceType) || (t.is_a?(TraitType) && !t.is_a?(GenericTraitType))
+    TypeQueries.module_like?(t)
   end
 
   def self.generic_metaclass?(t : Type) : Bool

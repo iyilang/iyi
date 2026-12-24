@@ -34,6 +34,7 @@ MUT_BINARY="$REPO/.build/iyi-stage1-mut-$$$EXE"
 ORIGINAL_PATH="$PATH"
 mkdir -p "$WORK/tmp" "$WORK/out" "$WORK/out2" "$WORK/dir"
 tripwire_setup "$WORK/tripwire" "$WORK/tripwire.log" || exit 1
+STAGE1_TMPDIR=""
 
 run_stage1() {
   local arg
@@ -46,7 +47,7 @@ run_stage1() {
   done
   # STAGE1_PATH replaces the tripwire's PATH for a build that links libc, which runs the host's cc by design.
   env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS \
-    TMPDIR="$WORK_NATIVE/tmp" PATH="${STAGE1_PATH:-$TRIPWIRE_PATH:$ORIGINAL_PATH}" "$STAGE1" "${native_args[@]}"
+    TMPDIR="${STAGE1_TMPDIR:-$WORK_NATIVE/tmp}" PATH="${STAGE1_PATH:-$TRIPWIRE_PATH:$ORIGINAL_PATH}" "$STAGE1" "${native_args[@]}"
 }
 
 invoke_stage1() {
@@ -329,6 +330,101 @@ check_hello_paths() {
   [ "$before" != "$after" ] || { echo "  FAIL: rebuild reused executable inode $before"; return 1; }
   execute_native "$WORK/out/hello$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout"
+}
+
+# A missing temporary directory exercises linking without relying on a cross-volume path.
+check_build_without_tmp() {
+  rm -f "$WORK/out/notmp$EXE"
+  STAGE1_TMPDIR="$WORK_NATIVE/no-such-tmp"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/notmp$EXE"
+  STAGE1_TMPDIR=""
+  [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+    { show_failure "build with no temporary directory exited $RC"; return 1; }
+  [ ! -e "$WORK/no-such-tmp" ] || return 1
+  [ -z "$(ls -A "$WORK/out" | grep '^\.iyi-link')" ] || return 1
+  execute_native "$WORK/out/notmp$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
+    cmp -s "$WORK/hello.expected" "$WORK/native.stdout"
+}
+
+# A name the link would take is already a file (one a user keeps beside the output): the link goes on to the next name, writes the
+# executable under it and leaves what was there as it was.
+check_build_beside_taken_name() {
+  rm -f "$WORK/out/taken$EXE"
+  printf 'keep' > "$WORK/out/.iyi-link_0"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/taken$EXE"
+  local rc="$RC" kept
+  kept=$(cat "$WORK/out/.iyi-link_0" 2>/dev/null)
+  rm -f "$WORK/out/.iyi-link_0"
+  [ "$rc" -eq 0 ] || { show_failure "build beside a taken link name exited $rc"; return 1; }
+  [ "$kept" = keep ] || return 1
+  [ -z "$(ls -A "$WORK/out" | grep '^\.iyi-link')" ] || return 1
+  execute_native "$WORK/out/taken$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
+    cmp -s "$WORK/hello.expected" "$WORK/native.stdout"
+}
+
+# Eight lanes build into one directory at once, 120 times each, a program that exits with its lane's number: every
+# output is its own program. A link that gives its name up before the rename lets two builds write one file (#409: 6 of
+# 720 programs were another build's, with status 0). The first wrong one ends every lane. The broken copy waits 20 ms
+# between the two, since a runner of four cores once made all 960 builds without two of them meeting there.
+check_parallel_links() {
+  rm -rf "$WORK/out/parallel"
+  mkdir -p "$WORK/out/parallel"
+  env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
+    "$PY" - "$(native_path "$STAGE1")" "$WORK_NATIVE/out/parallel" "$EXE" <<'PY'
+import concurrent.futures, os, subprocess, sys, threading
+
+stage1, work, suffix = sys.argv[1:]
+wrong = []
+# macOS checks a new program when it first runs, one program at a time, and that keeps the lanes' builds apart: there the
+# lanes start each build together.
+meet = threading.Barrier(8 if sys.platform == "darwin" else 1)
+
+
+def lane(number):
+    source = os.path.join(work, f"p{number}.iyi")
+    output = os.path.join(work, f"p{number}{suffix or '.bin'}")
+    env = dict(os.environ, IYI_CACHE_DIR=os.path.join(work, f"c{number}"))
+    with open(source, "w") as f:
+        f.write(f"fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32\n  {number}\nend\n")
+    for turn in range(120):
+        if wrong:
+            meet.abort()
+            return
+        try:
+            meet.wait()
+        except threading.BrokenBarrierError:
+            return
+        built = subprocess.run([stage1, "build", "--prelude=empty", source, "-o", output], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            status = subprocess.run([output]).returncode
+            os.remove(output)
+        except OSError as error:
+            status = error.strerror
+        if status != number:
+            text = built.stdout.decode("utf-8", "replace").strip().splitlines()
+            wrong.append(f"build {turn + 1} of program {number} exited {built.returncode} and the program {status}"
+                         + (f": {text[0]}" if text else ""))
+
+
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    list(pool.map(lane, range(1, 9)))
+wrong += [f"{name} is left over" for name in os.listdir(work) if name.startswith(".iyi-link")]
+for line in wrong[:3]:
+    print(f"  FAIL: {line}")
+sys.exit(1 if wrong else 0)
+PY
+}
+
+# The output has the name the link takes for its own file: the link leaves what is at that name after the rename.
+check_build_named_as_link() {
+  local kept=0
+  rm -f "$WORK/out/.iyi-link_0"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/.iyi-link_0"
+  [ ! -s "$WORK/out/.iyi-link_0" ] || kept=1
+  rm -f "$WORK/out/.iyi-link_0"
+  [ "$RC" -eq 0 ] || { show_failure "build named as the link's file exited $RC"; return 1; }
+  [ "$kept" -eq 1 ]
 }
 
 check_invalid_sources() {
@@ -1091,6 +1187,14 @@ if [ "$STAGE1_FLOOR" = run ]; then
   fi
   if [ "$primary_ok" -eq 1 ]; then
     case_run "output directories and new-inode rebuild" check_hello_paths
+    case_run "the link needs no temporary directory and leaves no file" check_build_without_tmp
+    case_run "the link leaves a file it did not make alone" check_build_beside_taken_name
+    case_run "builds into one directory at once each write their own program" check_parallel_links
+    if [ "$HOST_OS" = windows ]; then
+      host_limited "an output on Windows ends in .exe, so none has the name of the link's file"
+    else
+      case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
+    fi
     case_run "accepted options and empty prelude" check_accepted_options
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
@@ -1233,6 +1337,40 @@ check_release_flag_regresses() {
 
 # Windows: `--target` with another Windows triple must be refused. A stage one that takes it builds this host's
 # MSVC program under the other triple's name.
+check_tmp_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || return 2
+  STAGE1_TMPDIR="$WORK_NATIVE/no-such-tmp"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/mut-notmp$EXE"
+  STAGE1_TMPDIR=""
+  if [ "$RC" -ne 0 ] && [ ! -e "$WORK/out/mut-notmp$EXE" ]; then return 1; fi
+  return 0
+}
+
+check_parallel_links_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || return 2
+  check_parallel_links
+}
+
+check_named_as_link_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || return 2
+  check_build_named_as_link
+}
+
+check_taken_name_regresses() {
+  build_mutant || return 2
+  [ "$primary_ok" -eq 1 ] || return 2
+  rm -f "$WORK/out/mut-taken$EXE"
+  printf 'keep' > "$WORK/out/.iyi-link_0"
+  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/mut-taken$EXE"
+  local rc="$RC"
+  rm -f "$WORK/out/.iyi-link_0"
+  if [ "$rc" -ne 0 ] && [ ! -e "$WORK/out/mut-taken$EXE" ]; then return 1; fi
+  return 0
+}
+
 check_windows_triple_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
@@ -1291,8 +1429,42 @@ else
 fi
 if [ "$STAGE1_FLOOR" = run ]; then
   mutations_run=$((mutations_run + 1))
+  if prove_mutation "the link makes its file under the temporary directory" "$REPO/src/compiler/lower/program.iyi" \
+    '  temp = fresh_link_file(File.dirname(File.expand_path(output)))' '  temp = File.tempfile(".iyi-link")' \
+    -- check_tmp_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "the link's name is the same whatever is at it" "$REPO/src/compiler/lower/program.iyi" \
+    '    path = File.join(dir, ".iyi-link_#{attempt}")' '    path = File.join(dir, ".iyi-link_0")' \
+    -- check_taken_name_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "the link gives its name up before it writes" "$REPO/src/compiler/lower/program.iyi" \
+    $'  defer begin\n    File.delete(temp) if !renamed && File.exists?(temp)\n  end' $'  File.delete(temp)\n  sleep(20)' \
+    -- check_parallel_links_regresses; then
+    mutations_caught=$((mutations_caught + 1))
+  else
+    status=1
+  fi
+  if [ "$HOST_OS" != windows ]; then
+    mutations_run=$((mutations_run + 1))
+    if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
+      '  renamed = true' '  renamed = false' \
+      -- check_named_as_link_regresses; then
+      mutations_caught=$((mutations_caught + 1))
+    else
+      status=1
+    fi
+  fi
+  mutations_run=$((mutations_run + 1))
   if prove_mutation "build returns without compiling" "$REPO/src/compiler/command/execute.iyi" \
-    '    compile(opts, opts.output_filename.as(String), config_path)' '    0' \
+    '    result = compile(opts, output, config_path)' '    result = 0' \
     -- check_build_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
@@ -1402,6 +1574,9 @@ if tripwire_fired "$WORK/tripwire.log"; then
 fi
 
 echo "  Mutation summary: $mutations_caught/$mutations_run regressions caught"
+if ! STAGE1="$STAGE1" IYI_PATH="$REPO_NATIVE/src" bash "$REPO/bench/up_to_date_typed.sh"; then
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

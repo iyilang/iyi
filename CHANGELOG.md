@@ -2805,6 +2805,7 @@
   block takes several.** `xs.sort(&.abs)` in a file with another `&.` call
   before it gave the proc two arguments of one name: refused by the
   verifier where their types differ from what the body reads.
+
 - **The self-hosted compiler builds a lib that binds LLVM's bit
   intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
   `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with

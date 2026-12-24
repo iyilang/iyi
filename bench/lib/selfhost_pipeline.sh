@@ -2432,7 +2432,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' \
     '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
     closure_run_mutation_check pipeline_macro_union_derive_order || status=1
-  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass pipeline_macro_union_nil_order_pipe; do
+  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass pipeline_macro_union_nil_order_pipe \
+    pipeline_macro_union_nil_order_array; do
     if closure_run_check "$WORK/tool$EXE" "$order_fixture"; then
       echo "  $order_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$order_fixture.runcheck.typed.out" | cut -c1-160)"
     else
@@ -2440,10 +2441,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
-  if refused_with "$WORK/tool$EXE" pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported"; then
-    echo "  pipeline_macro_union_nil_order_array is refused by name"
+  if refused_with "$WORK/tool$EXE" pipeline_macro_union_nil_order_ivar "macro method 'TypeNode#union_types' is not ported"; then
+    echo "  pipeline_macro_union_nil_order_ivar is refused by name"
   else
-    echo "  FAIL: the port did not refuse pipeline_macro_union_nil_order_array by name"
+    echo "  FAIL: the port did not refuse pipeline_macro_union_nil_order_ivar by name"
     status=1
   fi
   prove_mutation "a union written as a type argument list lists Nil first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
@@ -2452,9 +2453,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a union of a virtual hierarchy type lists Nil last now" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    return [other, nil_member] of Type if other.virtual?' '    return [nil_member, other] of Type if other.virtual?' -- \
     closure_run_mutation_check pipeline_macro_union_nil_order_pipe || status=1
+  # A container's union is virtual (TypeQueries.virtual_type), so its order is known; with that rule switched off it is not.
+  unknown_order_check() {
+    mutation_with_line "$REPO/src/compiler/types/types.iyi" \
+      '      if members.any? { |member| virtual_type(member) != member }' '      if false' \
+      after_typing_mutation_check pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported"
+  }
   prove_mutation "a hierarchy union of unknown order is answered as such" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     $'    return [nil_member, other] of Type if written\n    nil' $'    return [nil_member, other] of Type if written\n    [nil_member, other] of Type' -- \
-    after_typing_mutation_check pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported" || status=1
+    unknown_order_check || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_union_derive_order's run check needs a host that runs the programs it builds"
 fi

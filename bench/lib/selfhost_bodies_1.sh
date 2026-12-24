@@ -1471,7 +1471,7 @@ prove_mutation "a Ty+ argument a union restriction takes in part is no argument-
   '          whole = true' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 prove_mutation "an argument-type mismatch names the argument's virtual type" "$MAIN_VISITOR" \
-  '      actual_type_str = e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize.to_s' \
+  '      actual_type_str = shown_name(e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize)' \
   '      actual_type_str = e_actual[e_key.index { |key| key == found_key }.as(Int32)].full_name' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 prove_mutation "several expected types are joined with or alone" "$MAIN_VISITOR" \

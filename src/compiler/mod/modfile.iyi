@@ -11,8 +11,34 @@ import std/semantic_version::{SemanticVersion}
 # The refusal of a manifest, its cache or a fetch: `Error: <message>` on stderr, then status 1 (hosted Compiler turns a
 # Mod::ModError into exactly that line).
 pub def mod_fail(message : String) : NoReturn
+  # Inside ModErrors.caught the refusal ends that block alone, and its caller says the sentence.
+  IyiScheduler.panic_current(message) if ModErrors.catching?
   STDERR.puts "Error: #{message}"
   exit(1)
+end
+
+# What a verb does with a refusal that is not the end of the program (hosted `rescue Mod::ModError`): it names itself in
+# front of it, or tries something else.
+pub class ModErrors
+  @@depth : Int32 = 0
+
+  def self.catching? : Bool
+    @@depth > 0
+  end
+
+  # Runs *work*, and answers the refusal it ended with, or nil.
+  def self.caught(&work : -> Nil) : String?
+    @@depth += 1
+    ended = group do |g|
+      task = g.spawn do
+        work.call
+        nil
+      end
+      task.value
+    end
+    @@depth -= 1
+    ended.is_a?(Panicked) ? ended.message : nil
+  end
 end
 
 # One `require` line: the path that identifies a module and the minimum version this manifest is known to work with.
@@ -218,21 +244,24 @@ pub class ModFile
 
   # A module path is a URL's path half (III.7): host-shaped segments may carry `.` and `-` and retain case.
   def self.check_path(path : String, source : String, line_number : Int32) : String
-    ok = !path.empty? && !path.starts_with?('/') && !path.ends_with?('/') && !path.includes?("//")
-    if ok
-      path.each_char do |c|
-        ok = false unless c.ascii_letter? || c.ascii_number? || c == '/' || c == '.' || c == '-' || c == '_'
-      end
-    end
-    if ok
-      path.split('/').each do |segment|
-        ok = false if segment.empty? || segment.starts_with?('.') || segment.ends_with?('.') || segment.includes?("..")
-      end
-    end
-    unless ok
-      mod_fail("#{source}:#{line_number}: '#{path}' is not a module path; a path is letter and digit segments joined by `/`, with `.`, `-` and `_` allowed inside a segment")
-    end
+    mod_fail("#{source}:#{line_number}: #{ModFile.path_sentence(path)}") unless ModFile.module_path?(path)
     path
+  end
+
+  def self.module_path?(path : String) : Bool
+    return false if path.empty? || path.starts_with?('/') || path.ends_with?('/') || path.includes?("//")
+    path.each_char do |c|
+      return false unless c.ascii_letter? || c.ascii_number? || c == '/' || c == '.' || c == '-' || c == '_'
+    end
+    path.split('/').each do |segment|
+      return false if segment.empty? || segment.starts_with?('.') || segment.ends_with?('.') || segment.includes?("..")
+    end
+    true
+  end
+
+  # What is said of a path that is none, with no file and line in front where a command line gave it.
+  def self.path_sentence(path : String) : String
+    "'#{path}' is not a module path; a path is letter and digit segments joined by `/`, with `.`, `-` and `_` allowed inside a segment"
   end
 
   # What a `reaches` clause names: `std/...` modules, `File` and `C`, split on commas and spaces alike, or `nothing`
@@ -304,6 +333,105 @@ pub class ModFile
                "`./dir`, `../dir` or an absolute path, so it is never a module path")
     end
     target
+  end
+
+  # *text*, a manifest, with *path* required at *version*: its line rewritten in place, or a new one after the last
+  # `require` (or, with none, after a blank line at the end). *short_name* is written after `as`; nil keeps the name the
+  # line has, and its `reaches` limit stays. The line ending is the one the file has at that place.
+  def self.with_requirement(text : String, path : String, version : SemanticVersion, short_name : String? = nil) : String
+    bom = text.starts_with?("\uFEFF") ? "\uFEFF" : ""
+    lines = ModFile.kept_lines(text[bom.bytesize, text.bytesize - bom.bytesize])
+    line = "require #{path} v#{version}"
+    line += " as #{short_name}" if short_name
+    last_require = -1
+    index = 0
+    while index < lines.size
+      raw = lines[index]
+      content = raw.chomp
+      fields = content.split
+      if !fields.empty? && fields[0] == "require"
+        last_require = index
+        if fields.size > 1 && fields[1] == path
+          indent = content[0, content.bytesize - content.lstrip.bytesize]
+          kept = ""
+          kept = " as #{fields[4]}" if short_name.nil? && fields.size > 4 && fields[3] == "as"
+          if at = fields.index("reaches")
+            kept += " " + fields[at, fields.size - at].join(" ")
+          end
+          lines[index] = indent + line + kept + raw[content.bytesize, raw.bytesize - content.bytesize]
+          return bom + lines.join
+        end
+      end
+      index += 1
+    end
+    at = last_require >= 0 ? last_require + 1 : lines.size
+    ended = lines.find { |raw| raw.ends_with?('\n') } || "\n"
+    if at > 0
+      before = lines[at - 1]
+      if before.ends_with?('\n')
+        ended = before
+      else
+        lines[at - 1] = before + ModFile.line_end(ended)
+      end
+    end
+    newline = ModFile.line_end(ended)
+    written = lines[0, at]
+    written << newline if last_require < 0 && !lines.empty? && !lines[lines.size - 1].strip.empty?
+    written << line + newline
+    bom + (written + lines[at, lines.size - at]).join
+  end
+
+  # *text* without its line requiring *path*.
+  def self.without_requirement(text : String, path : String) : String
+    bom = text.starts_with?("\uFEFF") ? "\uFEFF" : ""
+    kept = ModFile.kept_lines(text[bom.bytesize, text.bytesize - bom.bytesize]).reject do |raw|
+      fields = raw.split
+      fields.size > 1 && fields[0] == "require" && fields[1] == path
+    end
+    bom + kept.join
+  end
+
+  # The lines of *text*, each with the end it has.
+  def self.kept_lines(text : String) : Array(String)
+    lines = [] of String
+    start = 0
+    while start < text.bytesize
+      found = text.index('\n', start)
+      stop = found ? found + 1 : text.bytesize
+      lines << text[start, stop - start]
+      start = stop
+    end
+    lines
+  end
+
+  def self.line_end(line : String) : String
+    line.ends_with?("\r\n") ? "\r\n" : "\n"
+  end
+
+  # A path, a version or a short name given on a command line, which no file and line stand in front of.
+  def self.check_module_path(path : String) : String
+    mod_fail(ModFile.path_sentence(path)) unless ModFile.module_path?(path)
+    path
+  end
+
+  def self.check_module_version(spelling : String) : SemanticVersion
+    unless spelling.starts_with?('v')
+      mod_fail("'#{spelling}' does not start with `v`; a version is spelled the way its git tag is, `v1.2.3`")
+    end
+    text = spelling[1, spelling.bytesize - 1]
+    SemanticVersion.parse?(text) || mod_fail("Not a semantic version: #{text.inspect}")
+  end
+
+  def self.check_module_short_name(name : String) : String
+    message = ModErrors.caught { ModFile.check_short_name(name, "", 0) }
+    return name if message.nil?
+    mod_fail(message.starts_with?(":0: ") ? message[4, message.bytesize - 4] : message)
+  end
+
+  def self.check_major(path : String, version : SemanticVersion) : Nil
+    if problem = ModFile.major_problem(path, version)
+      mod_fail(problem)
+    end
   end
 
   def self.check_version(spelling : String, source : String, line_number : Int32) : SemanticVersion

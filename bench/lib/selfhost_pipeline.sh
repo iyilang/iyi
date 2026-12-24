@@ -1699,7 +1699,7 @@ prove_mutation "a block given to a def that takes none never names the def's _by
 # `no k`). With (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
 # `no k oth oth2`). Hosted's output for those three differs between its default and its --release build (the dispatch ends
 # in an unreachable: `no` / `no k` against `no k` / `no k k`), so it is not defined, and the port refuses all three by name
-# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose value the call narrows by a module GB includes, has
+# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose call an overload restricts to a module GB includes, has
 # an arm on GB(Int32)+ for the missed type, which hosted runs for it (`no k gb`): the port keeps that arm and runs it as
 # hosted does (below). The first mutation drops the refusal, and all three build; the second lets a call observing a
 # non-generic class see every later instance, and the union one builds.
@@ -1940,7 +1940,7 @@ prove_mutation "a captured block parameter with no output returns the block's va
   builds_mutation_check pipeline_block_forward "only_nil" || status=1
 prove_mutation "a captured block may name more parameters than its inputs" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                if blk.args.size > input_types.size && !unpacks' '                if false' -- \
+  '                elsif blk.args.size > input_types.size' '                elsif false' -- \
   refuses_with_mutation_check pipeline_block_forward_arity_broken "wrong number of block parameters (given 2, expected 1)" || status=1
 prove_mutation "a generated new forwards an unread typed block parameter" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      new_def.block_arg = node.block_arg if node.uses_block_arg?' '      new_def.block_arg = node.block_arg' -- \
@@ -2043,6 +2043,9 @@ prove_mutation "a yielded block's write to a variable from outside it leaves it 
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
   builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' $CLOSURE_ANY" || status=1
+prove_mutation "the loop around a block assigns the block's own variables again" "$REPO/src/compiler/semantic/closures.iyi" \
+  'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' 'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' -- \
+  builds_mutation_check pipeline_closure_block_loop "$CLOSURE_ANY" || status=1
 prove_mutation "a closured read typed before a later write widens the union is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
@@ -2264,7 +2267,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
-  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested pipeline_closure_capture_sibling; do
+  for fixture in pipeline_closure_reassigned pipeline_closure_fold pipeline_closure_capture_indirect pipeline_closure_capture_parser pipeline_closure_capture_nested pipeline_closure_capture_sibling pipeline_closure_block_loop; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
     else
@@ -2287,14 +2290,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_yield_handler_scope || status=1
   prove_mutation "a captured block checks its entry types when reused" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          if before != now' '          if before != now && false' -- \
+    '    return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }' '    nil' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # Two more broken copies of #415 (T20Batch): a captured block that is never typed again when what it captured widened, and one
   # typed again that keeps the function literal of its first typing. Both print `Array(Nil)` where hosted prints
   # `Array(String | Nil)` on the same fixture.
   prove_mutation "a captured block is never refreshed when a variable it captured widened" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    return if @settle_depth == 0\n    if b = block' \
+    $'    return unless typed_in_passes?\n    if b = block' \
     $'    return\n    if b = block' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   prove_mutation "a captured block typed again keeps its first function literal" \
@@ -3567,7 +3570,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a hinted variable of a def typed for several argument lists takes one union for all of them" \
     "$REPO/src/compiler/semantic/closured_hints.iyi" \
     '    name = instance ? "#{group}|#{instance.object_id}" : group' '    name = group' -- \
-    closure_run_refusal_check pipeline_closure_defer_shared || status=1
+    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_shared need a host that runs the programs it builds"
 fi
@@ -4558,7 +4561,7 @@ prove_mutation "an unrestricted double splat assigned to an instance variable is
   '    if (double = node.double_splat) && (written = double.restriction)
 ' \
   '    if double = node.double_splat
-      written = double.restriction || Path.new("Nil")
+      written = double.restriction || DoubleSplat.new(Path.new("Nil"))
 ' -- \
   ivar_guess_refusals "pipeline_ivar_double_splat_refused:can't infer the type of instance variable '@opts' of K" || status=1
 prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5442,7 +5445,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a retry that binds the free names in another order reads the names it bound in the def's body" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      rotated = call_node ? @rotated_free_bound[call_node]? : nil' '      rotated = nil' -- \
+    '      kept = call_node ? @kept_free_bound[call_node]? : nil' '      kept = nil' -- \
     closure_run_refusal_check pipeline_free_widen_retry || status=1
   prove_mutation "a call is retried in another order though no argument was cast" \
     "$REPO/src/compiler/semantic/match.iyi" \

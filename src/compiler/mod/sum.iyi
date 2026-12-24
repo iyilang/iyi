@@ -152,6 +152,37 @@ pub class Sum
     end
   end
 
+  # Every entry of the `iyi.sum` in *dir* for a version neither selected nor read, sorted.
+  def self.stale(dir : String, keep : Array(Selection), manifests : Array(Selection)) : Array(String)
+    keys = [] of String
+    hashes = [] of String
+    sum_path = File.join(dir, FILE)
+    return keys unless File.file?(sum_path)
+    Sum.parse(sum_path, keys, hashes)
+    wanted = Sum.wanted_keys(keep, manifests)
+    keys.reject { |key| wanted.includes?(key) }.sorted
+  end
+
+  # Drops those entries; the cache's own checkouts are nobody's to rewrite.
+  def self.prune(dir : String, keep : Array(Selection), manifests : Array(Selection)) : Nil
+    dropped = Sum.stale(dir, keep, manifests)
+    return if dropped.empty? || Sum.in_cache?(dir)
+    keys = [] of String
+    hashes = [] of String
+    sum_path = File.join(dir, FILE)
+    Sum.parse(sum_path, keys, hashes)
+    lines = [] of String
+    keys.each_with_index { |key, index| lines << "#{key} #{hashes[index]}\n" unless dropped.includes?(key) }
+    File.write(sum_path, lines.sorted.join)
+  end
+
+  def self.wanted_keys(keep : Array(Selection), manifests : Array(Selection)) : Set(String)
+    wanted = Set(String).new
+    keep.each { |selection| wanted.add("#{selection.path} v#{selection.version}") }
+    manifests.each { |selection| wanted.add("#{selection.path} v#{selection.version}/iyi.mod") }
+    wanted
+  end
+
   def self.changed(key : String, sum_path : String, expected : String, actual : String) : NoReturn
     subject = key.ends_with?("/iyi.mod") ? "manifest" : "checkout"
     mod_fail("#{key} is not what it was: #{sum_path} says #{expected}, " \

@@ -347,6 +347,10 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     low.last = type_id_value(low, t1.as(MetaclassType).instance_type)
     return
   end
+  if name.starts_with?("pointer_")
+    lower_pointer_primitive_with_values(low, name, t1, values, arg_types)
+    return
+  end
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")
 end
 
@@ -792,7 +796,11 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
       pt = receiver_type(low, obj.as(ASTNode))
     end
   end
+  arg_types = [] of Type
   node.args.each do |arg_node|
+    arg_type = low.analysed.type_of?(arg_node)
+    raise "BUG: a pointer primitive argument has no analysed type" if arg_type.nil?
+    arg_types << arg_type.as(Type)
     visit_node(low, arg_node)
     value = low.last
     raise "BUG: a pointer primitive argument left no value (hosted call.cr: prepare_call_args)" if value.nil?
@@ -800,7 +808,12 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
   end
   low.needs_value = wants
   raise "BUG: the analysed program has no type for a pointer primitive (hosted call.cr: codegen_primitive)" if pt.nil?
-  ptr_type = pt.as(Type)
+  lower_pointer_primitive_with_values(low, name, pt.as(Type), values, arg_types)
+end
+
+# Lower a pointer primitive on a *ptr_type* from its evaluated operands, the pointer first unless it is a class method: a
+# written call's, or those of one arm of a dispatch over a union of pointers.
+def lower_pointer_primitive_with_values(low : Lowerer, name : String, ptr_type : Type, values : Array(Value), arg_types : Array(Type)) : Nil
   if name == "pointer_new"
     low.last = low.builder.int_to_ptr(values[0], low.typer.llvm_type(ptr_type))
     return
@@ -846,9 +859,7 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
     return
   end
   if name == "pointer_set"
-    argument_type = low.analysed.type_of?(node.args[0])
-    raise "BUG: pointer assignment argument has no analysed type" if argument_type.nil?
-    actual = argument_type.as(Type)
+    actual = arg_types[0]
     target = TypeIndirection.remove_indirection(elem)
     # Hosted pointer_set routes pointer-bearing writes through assign, which
     # brackets them with the concurrent collector's write barrier.

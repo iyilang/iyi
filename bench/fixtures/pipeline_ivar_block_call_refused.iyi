@@ -1,8 +1,18 @@
-# A call that takes a block on an expression has no guess (hosted guess_type_from_method declines it). A hash literal has
-# no guess of its own to ask, so only the block says there is none.
+# A call that is given a block has no guess (hosted guess_type_from_method declines it before it looks a method up). `pick`
+# declares its type with a block and without one, so only the block says there is no guess.
+class Source
+  def pick : String
+    "none"
+  end
+
+  def pick(&) : String
+    yield
+  end
+end
+
 class K
   def initialize
-    @v = {1 => 2}.map { |q| q }
+    @v = Source.new.pick { "given" }
   end
 
   def v
@@ -10,4 +20,4 @@ class K
   end
 end
 
-puts K.new.v.inspect
+puts K.new.v

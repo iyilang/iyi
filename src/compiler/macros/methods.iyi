@@ -186,10 +186,11 @@ pub class MacroMethods
     end
   end
 
-  # `flag?(name)` answers from the flag set of the target the macro is expanded
-  # for (see `MacroTargetFlags`), as the hosted `Program#has_flag?` does.
-  def self.has_flag?(flags : Array(String), name : String) : Bool
-    PlatformFlags.has_flag?(flags, name)
+  # What `flag?(name)` is in a macro (hosted interpret_flag?): the value of a flag written `-D name=value`, else whether
+  # it is set.
+  def self.flag_literal(flags : Array(String), name : String) : ASTNode
+    value = PlatformFlags.flag_value(flags, name)
+    value.is_a?(String) ? StringLiteral.new(value) : BoolLiteral.new(value)
   end
 
   def self.node_stringify(node : ASTNode) : String

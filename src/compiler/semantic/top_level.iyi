@@ -2971,8 +2971,21 @@ pub class AnnotationType < NamedType
 end
 
 pub class TypeParameterType < Type
+  @metaclass : MetaclassType? = nil
+
   def initialize(program : SemanticProgram, name : String)
     super(program, nil, name)
+  end
+
+  # `T.class` written in the generic's body: each instance puts its argument's metaclass there
+  # (TypeQueries.replace_type_parameters).
+  def metaclass : MetaclassType
+    if made = @metaclass
+      return made
+    end
+    made = MetaclassType.new(@program, nil, "#{name}:Class", self)
+    @metaclass = made
+    made
   end
 
   # One generic's parameter is one type in hosted; a lookup here may make another object for it.
@@ -6574,6 +6587,10 @@ pub class SemanticProgram < NonGenericModuleType
       base = lookup_type_node(m.name, current_type)
       if base.is_a?(ModuleType)
         base.as(ModuleType).metaclass
+      elsif base.is_a?(TypeParameterType)
+        base.as(TypeParameterType).metaclass
+      elsif base.is_a?(UnionType)
+        base.as(UnionType).metaclass
       else
         raise("#{base.full_name} doesn't have a metaclass")
       end
@@ -6726,6 +6743,10 @@ pub class SemanticProgram < NonGenericModuleType
       if base = lookup_type_node?(m.name, current_type)
         if base.is_a?(ModuleType)
           base.as(ModuleType).metaclass
+        elsif base.is_a?(TypeParameterType)
+          base.as(TypeParameterType).metaclass
+        elsif base.is_a?(UnionType)
+          base.as(UnionType).metaclass
         else
           nil
         end

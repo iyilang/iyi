@@ -4297,9 +4297,9 @@ mutate_compiler_source "a macro reads the metaclass of a union" \
   -- check_port_fn union_class_macro_port
 mutate_compiler_source "T.class of a T bound to a union" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      elsif bound_type.is_a?(UnionType)
+  '    elsif bound_type.is_a?(UnionType)
 ' \
-  '      elsif false && bound_type.is_a?(UnionType)
+  '    elsif false && bound_type.is_a?(UnionType)
 ' \
   -- check_port_fn union_metaclass_port
 mutate_compiler_source "an array literal class variable guess drops its alias" \

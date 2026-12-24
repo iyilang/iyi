@@ -121,6 +121,12 @@ pub class ArgRestriction
         return self_type.as(Type) if keep_self && self_type
         return instance
       end
+      if node.is_a?(Metaclass)
+        # `T.class` in a def of the generic: the metaclass of the instance's argument.
+        inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)
+        return inner if inner.is_a?(LookupError)
+        return ArgRestriction.metaclass_of_bound(inner.as(Type))
+      end
       if node.is_a?(Generic)
         generic_node = node.as(Generic)
         base = TypeLookup.new(ts.instances).lookup(scope, generic_node.name)
@@ -396,6 +402,23 @@ pub class ArgRestriction
     nil
   end
 
+  # What `X.class` names, X being the type a bound name stands for (hosted lookup_type of a Metaclass node).
+  def self.metaclass_of_bound(bound_type : Type) : Type | LookupError
+    meta : Type? = nil
+    if bound_type.is_a?(GenericClassInstanceType)
+      meta = bound_type.as(GenericClassInstanceType).metaclass
+    elsif bound_type.is_a?(GenericModuleInstanceType)
+      meta = bound_type.as(GenericModuleInstanceType).metaclass
+    elsif bound_type.is_a?(UnionType)
+      # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
+      meta = bound_type.as(UnionType).metaclass
+    else
+      meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
+    end
+    return LookupError.new("#{bound_type.full_name} doesn't have a metaclass") if meta.nil?
+    TypeQueries.virtual_type(meta.as(Type))
+  end
+
   # The type a written type names when the def's free variables are bound: a name in
   # *bound* is its bound type, a generic written with names is instantiated with its
   # bound arguments (Pointer(T) with T bound is the pointer of that type), and anything
@@ -422,23 +445,10 @@ pub class ArgRestriction
       end
     end
     if node.is_a?(Metaclass)
-      # `M.class` with M bound: the metaclass of the type M is bound to (hosted lookup_type of a Metaclass node).
+      # `M.class` with M bound: the metaclass of the type M is bound to.
       inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)
       return inner if inner.is_a?(LookupError)
-      bound_type = inner.as(Type)
-      meta : Type? = nil
-      if bound_type.is_a?(GenericClassInstanceType)
-        meta = bound_type.as(GenericClassInstanceType).metaclass
-      elsif bound_type.is_a?(GenericModuleInstanceType)
-        meta = bound_type.as(GenericModuleInstanceType).metaclass
-      elsif bound_type.is_a?(UnionType)
-        # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
-        meta = bound_type.as(UnionType).metaclass
-      else
-        meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
-      end
-      return LookupError.new("#{bound_type.full_name} doesn't have a metaclass") if meta.nil?
-      return TypeQueries.virtual_type(meta.as(Type))
+      return ArgRestriction.metaclass_of_bound(inner.as(Type))
     end
     if node.is_a?(Generic)
       generic_node = node.as(Generic)

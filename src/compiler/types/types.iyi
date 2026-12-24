@@ -1425,7 +1425,40 @@ pub class TypeQueries
         return hook.instantiate_type(instance.generic_type, args)
       end
     end
+    # Hosted VirtualType, MetaclassType and VirtualMetaclassType replace in the type they stand over (types.cr 3915, 3353,
+    # 3958): `@inner : Gen(T)` of a generic with subclasses, `@klass : T.class`.
+    if type.is_a?(VirtualType)
+      base = type.as(VirtualType).base_type
+      replaced = replace_type_parameters(base, tv_map)
+      return type if replaced.object_id == base.object_id
+      return virtual_type(replaced)
+    end
+    if type.is_a?(VirtualMetaclassType) || type.is_a?(MetaclassType)
+      instance_type = type.is_a?(VirtualMetaclassType) ? type.as(VirtualMetaclassType).instance_type : type.as(MetaclassType).instance_type
+      replaced = replace_type_parameters(instance_type, tv_map)
+      return type if replaced.object_id == instance_type.object_id
+      return virtual_type(metaclass_of(replaced))
+    end
     type
+  end
+
+  # The metaclass of a type a `T.class` names once T is known.
+  def self.metaclass_of(type : Type) : Type
+    if type.is_a?(ModuleType)
+      type.as(ModuleType).metaclass
+    elsif type.is_a?(GenericClassInstanceType)
+      type.as(GenericClassInstanceType).metaclass
+    elsif type.is_a?(GenericModuleInstanceType)
+      type.as(GenericModuleInstanceType).metaclass
+    elsif type.is_a?(VirtualType)
+      type.as(VirtualType).metaclass
+    elsif type.is_a?(UnionType)
+      type.as(UnionType).metaclass
+    elsif type.is_a?(TypeParameterType)
+      type.as(TypeParameterType).metaclass
+    else
+      type.program.types["Class"]
+    end
   end
 
   # The arguments of a replaced list, in order.

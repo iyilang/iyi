@@ -542,8 +542,8 @@ prove_mutation "a generic parent's type parameter is not solved in the subclass 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's restriction reads a name in the receiver instance, not where the def is written" "$RESTRICT_FILE" \
-  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Generic)' \
-  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Path) && node.as(Path).names.size == 1'$'\n''        bound = instance.type_vars[node.as(Path).names[0]]?'$'\n''        return bound.as(Type) if bound'$'\n''      end'$'\n''      if node.is_a?(Generic)' \
+  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Metaclass)' \
+  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Path) && node.as(Path).names.size == 1'$'\n''        bound = instance.type_vars[node.as(Path).names[0]]?'$'\n''        return bound.as(Type) if bound'$'\n''      end'$'\n''      if node.is_a?(Metaclass)' \
   -- check_calls_diverge bench/fixtures/semcall_mixin_type_parameter.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

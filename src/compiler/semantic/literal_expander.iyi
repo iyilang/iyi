@@ -49,7 +49,7 @@ module compiler/semantic/literal_expander
 
 import compiler/foundation/errors::{raise}
 import compiler/semantic/normalizer::{NormalizerProgram}
-import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
+import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
 import compiler/syntax/ast::{ImplicitObj, NilableCast, ProcLiteral, ProcPointer, RespondsTo, Unreachable}
 import compiler/syntax/transformer::{Transformer}
 import compiler/syntax/visitor::{Visitor}
@@ -1090,6 +1090,49 @@ class ItRenamer < Transformer
     if node.name == "it"
       node.name = @name
     end
+    node
+  end
+
+  # A nested case names its own subject `it` in its arms: only what it tests is this one's (hosted ItRenamer).
+  def transform(node : Case) : ASTNode
+    cond = node.cond
+    return super if cond.nil? || cond.is_a?(TupleLiteral)
+    node.cond = cond.transform(self)
+    node.whens.each { |wh| transform_many(wh.conds) }
+    node
+  end
+
+  # A block's own `it` is renamed with what reads it.
+  def transform(node : Block) : ASTNode
+    node.args.each { |arg| arg.transform(self) }
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.transform(self)
+    node
+  end
+
+  def transform(node : Def) : ASTNode
+    return node if node.args.any? { |arg| arg.name == "it" }
+    super
+  end
+
+  # Macro code is text here, and the `it` it writes is the variable the arm keeps.
+  def transform(node : MacroIf) : ASTNode
+    node
+  end
+
+  def transform(node : MacroFor) : ASTNode
+    node
+  end
+
+  def transform(node : MacroExpression) : ASTNode
+    node
+  end
+
+  def transform(node : MacroVerbatim) : ASTNode
     node
   end
 end

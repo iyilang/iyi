@@ -9109,7 +9109,7 @@ pub class MainVisitor < TypeNodeHost
     scope : ModuleType? = nil
     imports : Hash(String, Array(Def))? = nil
     file : FileModule? = nil
-    flags = (walk == ArmWalk::Modules ? 1 : 0) | (call_node.block ? 2 : 0) | (infer_class_vars ? 4 : 0) | (scope_fallback ? 8 : 0)
+    flags = (walk == ArmWalk::Modules ? 1 : walk == ArmWalk::Own ? 64 : 0) | (call_node.block ? 2 : 0) | (infer_class_vars ? 4 : 0) | (scope_fallback ? 8 : 0)
     if call_node.obj.nil?
       flags = flags | 16
       scope = @current_type
@@ -9152,7 +9152,8 @@ pub class MainVisitor < TypeNodeHost
     end
     signature = CallSignature.new(name, arg_types, named_types, !call_node.block.nil?)
     signature.infer_class_vars = infer_class_vars
-    levels = declared_arm_levels(lookup_in, name, walk)
+    signature.splatted = @written_arg_counts.has_key?(call_node.object_id)
+    levels = walk == ArmWalk::Own ? [lookup_in] of Type : declared_arm_levels(lookup_in, name, walk)
     # No level declares the name: a receiverless call looks in its scope's defs instead.
     if call_node.obj.nil? && levels.empty? && scope_fallback
       scoped = [] of Def
@@ -9181,15 +9182,16 @@ pub class MainVisitor < TypeNodeHost
     found = Matches.new([] of Match, false)
     if !literal_pass && (file_level = private_level)
       found = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
-      return found if found.error || !found.empty?
+      return found if found.error || found.cover_all? || (!converting && !found.empty?)
     end
     program_asked = private_level.nil? || !levels.empty?
+    program_asked = false unless found.empty?
     if program_asked && !literal_pass
       found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
-      return found if found.error || !found.empty?
+      return found if found.error || found.cover_all? || (!converting && !found.empty?)
       # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
       # called with three arguments), so a receiverless call asks the lexical scopes and imports next.
-      if call_node.obj.nil? && scope_fallback && !levels.empty?
+      if found.empty? && call_node.obj.nil? && scope_fallback && !levels.empty?
         scoped = [] of Def
         collect_scope_defs(lookup_in, name, scoped, Set(String).new)
         if !scoped.empty? && (scope_owner = @program.def_owner(scoped[0]))
@@ -9210,9 +9212,9 @@ pub class MainVisitor < TypeNodeHost
     end
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
-    # Hosted asks a call with a splat for no ambiguity (call.cr lookup_matches_with_splat).
-    splatted = cast_nodes.object_id != args.object_id || @double_splat_calls.includes?(call_node.object_id)
-    if !splatted && widened.error.nil? && (considered = widened.considered)
+    # Defs that take some of the types an argument has, and none more with its numbers cast: what the lookup without found.
+    return found if !found.empty? && !widened.cover_all?
+    if !signature.splatted && widened.error.nil? && (considered = widened.considered)
       if literal_pass
         considered.each { |match| @literal_matches << match }
       elsif considered.size > 1
@@ -9279,8 +9281,7 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         if !exact && partial.size > 1
-          value = node.is_a?(NumberLiteral) || node.is_a?(SymbolLiteral) ? node.to_s : type.to_s
-          return ErrorSites.looked_up node, NumericAutocast.ambiguity(value, partial.map { |member| member.full_name })
+          return ErrorSites.looked_up node, NumericAutocast.ambiguity(node, type, partial.map { |member| member.full_name })
         end
       end
       i += 1
@@ -15695,81 +15696,35 @@ pub class MainVisitor < TypeNodeHost
     else
       collect_candidate_defs(lookup_in, name, candidates, Set(String).new)
     end
-    # A double splat that expands to no entries leaves `named_args` nil, but the call still carries the named
-    # signature the splat stood for: a restricted parent double splat needs an entry (method_lookup.cr:441-445),
-    # which only the signature match enforces.
-    if node.named_args || @double_splat_calls.includes?(node.object_id)
-      return super_named_target(node, scope.as(Type), candidates, lookup_in)
-    end
-    dispatch_arg = false
-    node.args.each do |arg|
-      if arg_type = child_type(arg)
-        expanded = TypeIndirection.remove_indirection(arg_type)
-        dispatch_arg = true if expanded.is_a?(UnionType) || expanded.is_a?(VirtualType)
-      end
-    end
     @super_lookups[node] = lookup_in
-    # The overloads are tried in the order any call tries them, and what the one taken makes of the arguments is the match's.
-    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, ArmWalk::Parents)
+    # The overloads are tried in the order any call tries them, and what the one taken makes of the arguments is the
+    # match's; an `initialize` is looked for in the type itself only (hosted lookup_matches_without_parents).
+    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents
+    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, walk, false, false)
     if arms.cover_all?
       if arms.matches.size > 1
         @super_arms = arms.matches
-        return arms.matches[0].definition
+      else
+        take_match(node, arms.matches[0])
       end
-      chosen = arms.matches[0]
-      if name != "initialize" || candidates.any? { |candidate| candidate.object_id == chosen.definition.object_id }
-        take_match(node, chosen)
-        return chosen.definition
-      end
-    elsif dispatch_arg
-      if message = arms.error
-        return refuse_call(node, message)
-      end
+      return arms.matches[0].definition
+    end
+    if message = arms.error
+      return refuse_call(node, message)
+    end
+    unless arms.matches.empty?
       refuse_uncovered(node, lookup_in, name, node.args)
       return nil
     end
-    lookup_method_matching(lookup_in, name, node.args, node, candidates)
-  end
-
-  # Hosted lookup_super_matches (call.cr:1066-1107) types the call's signature, named arguments included, over the
-  # overloads the parent holds. The one that accepts it is the target; of several, the first that takes every type the
-  # arguments have, or an argument dispatch over them (`@super_arms`), as for any call.
-  def super_named_target(node : Call, scope : Type, candidates : Array(Def), lookup_in : Type) : Def?
-    found : Match? = nil
-    candidates.each do |definition|
-      next unless CallMatch.yields?(definition) == !node.block.nil?
-      match = signature_match(node, scope, definition)
-      next if match.nil?
-      # The nearest ancestor's overload may take one member of an argument's union only: a farther one takes the rest.
-      if found
-        arms = lookup_call_arms(lookup_in, scope, definition.name, node.args, node, ArmWalk::Parents)
-        unless arms.cover_all?
-          refuse_uncovered(node, lookup_in, definition.name, node.args)
-          return nil
-        end
-        if arms.matches.size > 1
-          @super_arms = arms.matches
-          return arms.matches[0].definition
-        end
-        found = arms.matches[0]
-        break
-      end
-      found = match
-    end
-    if found.nil?
-      candidates.each do |definition|
-        next unless CallMatch.yields?(definition) == !node.block.nil?
-        break if found = signature_match(node, scope, definition, true)
-      end
-    end
-    if found.nil?
+    # A double splat that expands to no entries leaves `named_args` nil, but the call still carries the named
+    # signature the splat stood for: a restricted parent double splat needs an entry (method_lookup.cr:441-445).
+    if node.named_args || @double_splat_calls.includes?(node.object_id)
       if candidates.empty?
         return refuse_call(node, "not ported: super with named arguments the parent's overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)")
       end
       return refuse_call(node, super_no_match_message(node, candidates, lookup_in))
     end
-    take_match(node, found.as(Match))
-    found.as(Match).definition
+    lookup_method_matching(lookup_in, name, node.args, node, candidates)
   end
 
   # Hosted raise_matches_not_found for a super no parent overload accepts (call.cr lookup_super_matches): the named

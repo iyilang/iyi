@@ -10,6 +10,7 @@ import compiler/semantic/cover::{CallCover}
 pub enum ArmWalk
   Parents
   Modules
+  Own
 end
 
 # The matches of a lookup, in the hosted order. *cover_all* says the first match
@@ -493,15 +494,7 @@ pub class MethodLookup
     second = lookup_receiver(receiver, ts, signature)
     signature.autocast_nodes = nil
     return second if second.error || second.matches.size <= 1
-    value = "0"
-    i = 0
-    while i < nodes.size
-      if nodes[i].is_a?(NumberLiteral) || nodes[i].is_a?(SymbolLiteral)
-        value = nodes[i].to_s
-        break
-      end
-      i += 1
-    end
+    at = nodes.index { |node| node.is_a?(NumberLiteral) || node.is_a?(SymbolLiteral) } || 0
     names = [] of String
     second.matches.each do |m|
       if m.declared.size > 0
@@ -509,6 +502,6 @@ pub class MethodLookup
         names << text if !names.includes?(text)
       end
     end
-    Matches.new([] of Match, false, NumericAutocast.ambiguity(value, names))
+    Matches.new([] of Match, false, NumericAutocast.ambiguity(nodes[at], signature.arg_types[at], names))
   end
 end

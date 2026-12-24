@@ -28,6 +28,15 @@ class Base
   def member(x : Nil) : String
     "nil"
   end
+
+  # Each member of the argument's type has to meet an overload before one that takes some of them is taken.
+  def part(x : Int32, **o) : String
+    "part #{x}:#{typeof(x)} #{typeof(o)}"
+  end
+
+  def part(x : Number, *, w : Int64 = 2) : String
+    "whole #{x}:#{typeof(x)} #{w}:#{typeof(w)}"
+  end
 end
 
 class Child < Base
@@ -46,11 +55,16 @@ class Child < Base
   def member(x) : String
     super
   end
+
+  def part(x : _, *, w : Int32 = 3) : String
+    super + " " + super(x, w: 4)
+  end
 end
 
 child = Child.new
 puts child.widen(1), child.rest(1)
 puts Base.new.order(-3), child.order(-3)
+puts child.part(Program.args.size > 5 ? 1 : 250_u8), child.part(1)
 puts child.member(1), child.member("s"), child.member(Program.args.size > 5 ? 1 : nil)
 
 # A class method with a default value, inherited from an instance of a generic class.

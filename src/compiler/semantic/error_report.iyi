@@ -9,14 +9,14 @@ import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/semantic/arrival_hints::{ArrivalHints}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
-import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSites}
+import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
 import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
-import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, InstanceVar, NamedArgument, Path, StringLiteral, Var, Visibility}
+import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, Var, Visibility}
 import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
@@ -202,6 +202,10 @@ pub class ErrorReport
   # The frames of the sentence *message*, which typing raised, put off or kept: those of the refusal it is (the string
   # itself first), else the place it was noted with.
   def frame(message : String) : ErrorFrame
+    if raised = ErrorSites.macro_raise(message)
+      refusal = refusal_of(message)
+      return ErrorReport.macro_raise(raised, refusal ? outermost_site(refusal) : ErrorSites.reading)
+    end
     if refusal = refusal_of(message)
       return refusal_frame(refusal)
     end
@@ -211,8 +215,33 @@ pub class ErrorReport
     ErrorFrame.new(message, nil)
   end
 
+  # The call a refusal is met in last, from its own outwards.
+  private def outermost_site(refusal : Refusal) : ASTNode
+    site = refusal.node
+    call = refusal.call_frame
+    while met = call
+      site = met.site
+      call = met.outer
+    end
+    site
+  end
+
+  # What the `raise` of a macro says: at the `raise`, then at the outermost class or call it was expanded in, *site* (hosted
+  # TopLevelMacroRaiseException). One no macro call holds stands alone.
+  def self.macro_raise(raised : ErrorSite, site : ASTNode?) : ErrorFrame
+    frame = ErrorFrame.new(raised.message, raised.location, raised.size)
+    last = ErrorSites.macro_raise_class || site
+    unless last.nil? || last.is_a?(MacroIf) || last.is_a?(MacroFor) || last.is_a?(MacroExpression)
+      frame.inner = ErrorFrame.new(raised.message, ErrorSites.place(last), ErrorSites.name_size(last))
+    end
+    frame
+  end
+
   # The frame of a sentence raised where no typed program is.
   def self.noted(message : String) : ErrorFrame
+    if raised = ErrorSites.macro_raise(message)
+      return ErrorReport.macro_raise(raised, ErrorSites.reading)
+    end
     if site = ErrorSites.of(message)
       return ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
     end

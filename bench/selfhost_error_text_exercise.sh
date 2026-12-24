@@ -7,8 +7,8 @@
 #    bench/fixtures/error_text, plainly and with --error-trace: the whole text (the frames shown, each place and its
 #    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
 #    accept_* are ones a rule must not catch: both compilers build them.
-#    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: each lacks the first of hosted's
-#    frames (a `getter` and a macro's `raise`). One that became equal fails the
+#    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: one lacks the first of hosted's
+#    frames (a `getter`). One that became equal fails the
 #    gate until it leaves the list.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
@@ -31,7 +31,7 @@ exec 9>&1
 status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
-TRACE_OPEN=" field_type_near macro_raise "
+TRACE_OPEN=" field_type_near "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in
@@ -200,6 +200,15 @@ prove_mutation "a restriction's associated type is looked up outside its def" "$
   '    result = lookup_def_return(node, receiver, definition) if result.nil?' \
   '    result = lookup_under(node, receiver) if result.nil?' \
   -- told_the_same assoc_argument || status=1
+prove_mutation "a macro's raise in a def is told at the macro's call" "$SEMANTIC/error_report.iyi" \
+  '      site = met.site
+      call = met.outer
+    end
+    site' \
+  '      call = met.outer
+    end
+    site' \
+  -- told_the_same macro_raise_def || status=1
 prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi" \
   '    return nil if macros.nil? || macros.empty?' \
   '    return nil' \

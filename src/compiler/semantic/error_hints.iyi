@@ -23,6 +23,15 @@ pub class UndefinedMethodHint < ErrorHint
   end
 end
 
+# A call whose sentence is whole: only a full trace adds to it, with where *owner*, its receiver's type, comes from.
+pub class ReceiverHint < ErrorHint
+  getter call : Call
+  getter owner : Type
+
+  def initialize(@call : Call, @owner : Type)
+  end
+end
+
 # A def that answers a type outside its declared one: *answered* is the type a full trace follows into its body.
 pub class AnswerHint < ErrorHint
   getter definition : Def

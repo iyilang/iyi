@@ -8,7 +8,7 @@ import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/semantic/arrival_hints::{ArrivalHints}
-import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
 import compiler/semantic/match::{CallMatch}
@@ -392,6 +392,10 @@ pub class ErrorReport
     if hint.is_a?(UndefinedMethodHint)
       if receiver = hint.as(UndefinedMethodHint).call.obj
         return OwnerTrace.new(@visitor, hint.as(UndefinedMethodHint).owner, @root).of(receiver, body)
+      end
+    elsif hint.is_a?(ReceiverHint)
+      if receiver = hint.call.obj
+        return OwnerTrace.new(@visitor, hint.owner, @root).of(receiver, body)
       end
     elsif hint.is_a?(AnswerHint)
       return OwnerTrace.new(@visitor, hint.as(AnswerHint).answered, @root).of_answer(hint.as(AnswerHint).definition)

@@ -310,6 +310,10 @@ prove_mutation "a value handed to other threads is told at its call" "$SEMANTIC/
   '        @share.witness = value' \
   '        @share.witness = call' \
   -- told_only share_crossing_place share_crossing_place || status=1
+prove_mutation "a spawn's old spelling does not say where its group comes from" "$SEMANTIC/error_report.iyi" \
+  '      if receiver = hint.call.obj' \
+  '      if false && (receiver = hint.call.obj)' \
+  -- told_only spawn_parallel_retired spawn_parallel_retired || status=1
 prove_mutation "a spawn's old spelling is an unknown name" "$SEMANTIC/main_visitor.iyi" \
   '    if retired = retired_spawn(call_node, name, owner)' \
   '    if false && (retired = retired_spawn(call_node, name, owner))' \

@@ -376,17 +376,17 @@ end
 
 args = Program.args
 case args[0]
-when "steps"     then steps(args[1].to_i, args[2].to_i)
-when "threads"   then print "#{parallel_threads(args[1].to_i, args[2].to_i64, args[3].to_i64)}\n"
-when "late"      then late(args[1].to_i, args[2].to_i)
-when "object"    then same_objects(args[1], args[2], args[3].to_i, false)
-when "paced"     then same_objects(args[1], args[2], args[3].to_i, true)
-when "verify"    then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
-when "unwritten" then unwritten(args[1], false)
+when "steps"            then steps(args[1].to_i, args[2].to_i)
+when "threads"          then print "#{parallel_threads(args[1].to_i, args[2].to_i64, args[3].to_i64)}\n"
+when "late"             then late(args[1].to_i, args[2].to_i)
+when "object"           then same_objects(args[1], args[2], args[3].to_i, false)
+when "paced"            then same_objects(args[1], args[2], args[3].to_i, true)
+when "verify"           then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
+when "unwritten"        then unwritten(args[1], false)
 when "unwritten-stream" then unwritten(args[1], true)
-when "feed"      then fed(args[1].to_i, args[2].to_i)
-when "feedthreads" then print "#{feed_threads}\n"
-when "streamed"  then same_streamed(args[1], args[2], args[3].to_i)
+when "feed"             then fed(args[1].to_i, args[2].to_i)
+when "feedthreads"      then print "#{feed_threads}\n"
+when "streamed"         then same_streamed(args[1], args[2], args[3].to_i)
 else
   fail("unknown command #{args[0]}")
 end

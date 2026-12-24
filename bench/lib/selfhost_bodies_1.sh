@@ -266,7 +266,7 @@ block_parameter_shadow_at_expected() {
 }
 block_parameter_shadow_at_expected || status=1
 body_prove prove_mutation "block parameter overwrites the caller's flow type" "$MAIN_VISITOR" \
-  '        next if shadowed' '        nil' -- block_parameter_shadow_at_expected || status=1
+  '        next if blk.declares?(k)' '        nil' -- block_parameter_shadow_at_expected || status=1
 block_generic_inference_matches() {
   if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/block_generic_mut_build.log" 2>&1; then
     body_build_failed "$WORK/block_generic_mut_build.log"

@@ -15,6 +15,14 @@
 
 ### Added
 
+- **The release archives carry the compiler written in iyi beside the
+  hosted one.** `make iyi-native` builds it. The archives have it as
+  `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
+  `iyi`, and the hosted one is `iyi-hosted`. It reads the same library and
+  cache, needs no LLVM and no C compiler, and hands what it does not do to
+  the other. `bench/tarball_native.sh` runs both out of an unpacked archive
+  and imports every std module with it.
+
 - **The self-hosted compiler hands what it does not do to the hosted one
   beside it.** A file named `iyi-hosted` in its directory gets the same
   command line for `bind`, `tool bind`, `migrate`, `daemon`, `run

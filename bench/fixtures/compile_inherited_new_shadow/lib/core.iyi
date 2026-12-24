@@ -1,0 +1,19 @@
+module lib/core
+
+import lib/errors::{Lost, Plain}
+pub class Base
+  def initialize(@name : String = "own")
+  end
+end
+
+pub alias Tag = Int32
+
+pub abstract class Conn
+  abstract def id : Int32
+end
+
+pub class Child < Lost(Conn)
+  def conn : Conn
+    resource
+  end
+end

@@ -1557,7 +1557,7 @@ definition_probe_check() {
 echo "== Definition-site typing rejects uncalled invalid definitions"
 if definition_probe_refusals "$WORK/compile_native$EXE"; then
   prove_mutation "definition-site probes are not prepended" "$REPO/src/compiler/semantic/definition_typing.iyi" \
-    '    root.expressions = kept + root.expressions' \
+    '    root.expressions = @probes + root.expressions' \
     '    root.expressions = root.expressions' -- definition_probe_check || status=1
   prove_mutation "a probe's call expands the macro it names" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @in_definition_probe && @current_def.nil?' \

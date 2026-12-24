@@ -1,0 +1,23 @@
+import std/slice::{Bytes}
+import lib/value::{Value, values}
+
+# A recursive alias stays an alias inside `Array(Value)`, so the argument of `Array#==` is restricted by the alias's value
+# read where the alias was written: the `Bytes` of the file that imported it (hosted types.cr:3209-3214), whichever file
+# names the alias and whatever scope it is met from.
+alias Local = Nil | String | Int32 | Bytes | Array(Local)
+
+def local : Array(Local)
+  all = [] of Local
+  all << "a"
+  all << 1
+  all << nil
+  all
+end
+
+puts values == ["a", 1, nil]
+puts local == ["a", 1, nil]
+puts values == ["a", 2, nil]
+puts local == ["a"]
+puts ["a", 1, nil] == values
+puts values == values
+puts local == local

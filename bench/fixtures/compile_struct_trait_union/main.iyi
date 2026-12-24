@@ -1,0 +1,57 @@
+# A struct assigned where only the trait it implements is a member of the union (iyi-web's handlers answer `String | Error`).
+struct Cxl
+  def initialize
+  end
+end
+
+impl Error for Cxl
+  def message : String
+    "cancelled"
+  end
+end
+
+struct Shut
+  getter code : Int32
+
+  def initialize(@code : Int32)
+  end
+end
+
+impl Error for Shut
+  def message : String
+    "closed #{@code}"
+  end
+end
+
+def pick(k : Int32) : Cxl | Shut
+  k == 0 ? Cxl.new : Shut.new(k)
+end
+
+# One value, a union of two structs, and a union with another member.
+def widen(k : Int32) : Error | String
+  v = pick(k)
+  v
+end
+
+def widen_one : Error | String
+  Shut.new(9)
+end
+
+def widen2(k : Int32) : Error | String
+  k == 5 ? "five" : pick(k)
+end
+
+def describe(value : Error | String) : String
+  case value
+  when Error
+    "error: " + value.message
+  else
+    "text: " + value
+  end
+end
+
+puts describe(widen(0))
+puts describe(widen(3))
+puts describe(widen_one)
+puts describe(widen2(1))
+puts describe(widen2(5))

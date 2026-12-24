@@ -19,6 +19,7 @@ calls run-equal-libc
 constexpr run-equal
 constexpr_mul run-equal
 control run-equal
+escape_reentry run-equal-libc
 fold_branches run-equal
 fold_deferred run-equal
 fold_division run-equal
@@ -27,6 +28,13 @@ fold_indexed run-equal
 fold_leaf run-equal
 fold_memory run-equal
 fold_mulacc run-equal
+fold_n1_imm_checked run-equal-libc
+fold_n1_ldpsw run-equal
+fold_n1_movn run-equal
+fold_n1_nsw_imm run-equal
+fold_n1_pow2 run-equal
+fold_n1_sign_branch run-equal
+fold_n1_sign_branch_i1 run-equal
 fold_narrow run-equal
 fold_overflow run-equal
 fold_pairs run-equal

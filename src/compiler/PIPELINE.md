@@ -253,6 +253,8 @@ In these the port is wrong:
   only when some receiver has no def for the call. No message is given.
 - A struct marked `@[Packed]`, and a class nobody makes whose `initialize` names a type that does not exist, are refused by
   name; hosted builds them.
+- The body of a loop whose condition can never hold (`while t.is_a?(C)`, where no value of t is a C) is not checked: an
+  undefined method called there is refused by hosted and built by the port. The body never runs.
 
 ## Table
 

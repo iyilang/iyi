@@ -149,3 +149,266 @@ g("build flags", "build --explain-spawn spawns.iyi", "build spawn_new.iyi")
 g("check", "check raw.iyi", "check -f json raw.iyi", "check marked.iyi", "check -f json marked.iyi", "check using.iyi", "check -f json using.iyi", "check -f json chars.iyi", "check latin.iyi", "run latin.iyi")
 g("check", "check spawn_line.iyi", "check held.iyi", "check -f json held.iyi", "check kept.iyi", "check old_class.iyi", "check vector.iyi")
 g("fix", "fix using.iyi", "fix chars.iyi", "fix --json chars.iyi", "fix raw.iyi", "fix marked.iyi", "fix --json marked.iyi", "fix spawn_new.iyi", "fix latin.iyi", "fix app", "fix old.iyi", "fix --json app/app.iyi", ["fix", ""])
+
+# What a caller can use of a module, and what a release changed of it.
+g("doc", "doc prelude", "doc IO", "doc Hash::Entry", "doc std/bit_array", "doc std/nope", "doc app/lib.iyi extra", "doc err.iyi", "doc latin.iyi", "doc --json app", "doc --json app app", "doc --json adir")
+g("mod", "mod context --budget 90 app/app.iyi", "mod context --budget 30 app/app.iyi", "mod context --budget x hello.iyi", "mod context --json --budget 9 hello.iyi", "mod context adir", "mod context miss.iyi", "mod context app/app.iyi hello.iyi", "mod context syn.iyi", "mod context old.iyi")
+SURFACE = r"""set -e
+mkdir -p shop/deep; cd shop
+cat > money.iyi <<'X'
+module shop/money
+
+# An amount.
+#
+# In cents.
+pub struct Money
+  # The cents.
+  getter cents : Int32
+
+  def initialize(@cents : Int32)
+  end
+
+  # Adds, `1 + 2`.
+  def +(other : Money) : Money
+    Money.new(@cents + other.cents)
+  end
+
+  protected def secret : Int32
+    @cents
+  end
+
+  private def hidden : Int32
+    secret
+  end
+
+  # Each cent.
+  def each_cent(& : Int32 -> Nil) : Nil
+    @cents.times { |cent| yield cent }
+  end
+end
+
+# What has a price.
+pub trait Priced
+  # The price.
+  abstract def price : Money
+
+  def dear? : Bool
+    price.cents > 100
+  end
+end
+
+impl Priced for Money
+  def price : Money
+    self
+  end
+end
+
+pub class Basket(T)
+  # A line.
+  struct Line
+    getter count : Int32 = 1
+  end
+
+  @items : Array(T) = [] of T
+
+  def self.of(item : T) : Basket(T)
+    basket = Basket(T).new
+    basket.add(item)
+    basket
+  end
+
+  def add(item : T) : Nil
+    @items << item
+  end
+
+  def size : Int32
+    @items.size
+  end
+end
+
+pub enum Coin
+  One = 1
+  Five = 5
+
+  def heavy? : Bool
+    value > 1
+  end
+end
+
+# The most a basket holds.
+pub MOST = 5 + 2
+pub Money::ZERO = Money.new(0)
+pub alias Price = Money | Int32
+
+pub def total(prices : Array(Money), *, tax : Int32 = 0) : Money
+  sum = Money::ZERO
+  prices.each { |price| sum = sum + price }
+  Money.new(sum.cents + tax)
+end
+
+def rounded(cents : Int32) : Int32
+  cents // 5 * 5
+end
+
+# Prints it.
+pub macro show(money)
+  puts(({{ money }}).cents)
+end
+
+{% if flag?(:windows) %}
+  pub PLACE = "there"
+{% else %}
+  pub PLACE = "here"
+{% end %}
+
+Shelf.fill(3)
+
+class Shelf
+  @@held : Int32 = 0
+
+  def self.fill(count : Int32) : Nil
+    @@held = count
+  end
+end
+X
+cat > deep/face.iyi <<'X'
+module shop/deep/face
+
+pub import shop/money
+import shop/money::{Money, total}
+import std/set
+
+pub def nothing : Money
+  Money.new(0)
+end
+
+class ::String
+  # In cents.
+  def cents : ::Shop::Money::Money
+    ::Shop::Money::Money.new(size)
+  end
+end
+X
+cat > main.iyi <<'X'
+module shop/main
+
+import shop/money::{Basket, Coin, MOST, PLACE, show}
+import shop/deep/face::{nothing}
+
+basket = Basket.of("ab".cents)
+basket.add(nothing)
+show("abc".cents + nothing)
+puts basket.size, MOST, PLACE, Coin::Five.heavy?, ("abcd".cents).price.cents
+X
+"""
+r("doc", ["$", SURFACE], "doc shop/money", "doc shop/deep/face.iyi", "mod context shop/main.iyi", "mod context --json shop/main.iyi", "mod context --budget 400 shop/main.iyi", name="the surface of a module")
+r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods shop/main.iyi", "mod dump mods/shop/money.iyimod", "mod dump --declarations mods/shop/money.iyimod", "mod dump --json mods/shop/deep/face.iyimod",
+  ["$", "rm -r shop/deep shop/money.iyi"], "build --no-codegen --target x86_64-unknown-linux-gnu shop/main.iyi", "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", "doc shop/money", "mod context shop/main.iyi", "build --target x86_64-unknown-linux-gnu shop/main.iyi", ["$", "rm -r mods"], name="a module that is an artifact alone")
+r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods shop/main.iyi", ["$", "sed -i 's/cents \\/\\/ 5/cents \\/\\/ 9/' shop/money.iyi"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi",
+  "build --target x86_64-unknown-linux-gnu --no-codegen --use-iyimod mods --emit-iyimod mods shop/main.iyi", "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", ["$", "cp mods/shop/money.iyimod mods/shop/deep/face.iyimod"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi",
+  ["$", "rm shop/money.iyi; head -c 300 mods/shop/deep/face.iyimod > mods/shop/money.iyimod"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", ["$", "rm -r mods"], name="an artifact that is not its module")
+RELEASES = r"""set -e
+export GIT_AUTHOR_DATE='2026-01-02T03:04:05Z' GIT_COMMITTER_DATE='2026-01-02T03:04:05Z' GIT_CONFIG_GLOBAL=/dev/null
+ci() { git add -A; git -c user.name=a -c user.email=a@b commit -q -m "$1"; [ -z "$2" ] || git tag "$2"; }
+R=$PWD; mkdir -p mirror/example.com/me/kit/kit; cd mirror/example.com/me/kit; git init -q -b main .
+printf 'module example.com/me/kit
+' > iyi.mod
+printf 'module kit
+
+pub LIMIT = 5
+
+pub def greeting : String
+  "a1"
+end
+
+pub def scale(x : Int32) : Int32
+  x
+end
+
+pub def old : Int32
+  1
+end
+
+pub enum Color
+  Red
+  Blue
+end
+
+pub trait Shape
+  abstract def area : Int32
+end
+' > kit.iyi; ci one v0.1.0
+printf 'module kit/extra
+
+pub def more : Int32
+  1
+end
+' > kit/extra.iyi; ci two v0.1.1
+printf 'module kit
+
+pub def greeting(name : String) : String
+  name
+end
+
+pub def scale(x : Int32, by : Int32 = 2) : Int32
+  x * by
+end
+
+pub enum Color
+  Red
+  Green
+end
+
+pub trait Shape
+  abstract def area : Int32
+  abstract def side : Int32
+end
+' > kit.iyi; ci three ''
+mkdir -p "$R/user"; cd "$R/user"; printf 'module user
+' > iyi.mod; printf 'module user
+
+import example.com/me/kit::{greeting, scale, LIMIT}
+
+# greeting
+puts greeting
+puts scale(LIMIT) # old
+' > user.iyi
+"""
+KIT = "cd mirror/example.com/me/kit && "
+r("packages", ["$", RELEASES], *[["$", KIT + c] for c in ("iyi mod release", "iyi mod release v0.1.0", "iyi mod release v0.1.2", "iyi mod release v0.2.0", "iyi mod release v1.0.0", "iyi mod release v2.0.0", "echo >> iyi.mod; iyi mod release v0.0.1", "iyi doc --json", "git worktree list | wc -l")], name="what the next release has to be", **M)
+r("packages", ["$", RELEASES], ["$", KIT + "git tag v0.2.0"], *[["$", "cd user && " + c] for c in ("iyi get example.com/me/kit@v0.1.1", "iyi doc example.com/me/kit", "iyi mod context user.iyi", "iyi get example.com/me/kit", "iyi get example.com/me/kit@v0.1.0", "iyi doc example.com/me/kit/kit/extra")], name="what a get changes in what the project uses", **M)
+MOVES = r"""mkdir -p work
+cat > work/tally.iyi <<'X'
+module work/tally
+
+pub struct Tally
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+end
+X
+cat > work/job.iyi <<'X'
+module work/job
+
+import work/tally::{Tally}
+
+pub def go(tally : Tally) : Nil
+  group do |g|
+    g.spawn { puts tally.n }
+    g.spawn(unit: :same) { puts tally.n }
+    nil
+  end
+end
+X
+cat > work/main.iyi <<'X'
+module work/main
+
+import work/job::{go}
+import work/tally::{Tally}
+
+go(Tally.new(3))
+X
+"""
+EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods work/main.iyi"
+r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")

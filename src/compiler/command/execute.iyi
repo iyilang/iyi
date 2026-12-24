@@ -6,19 +6,22 @@ import compiler/command/format::{FormatCommand}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/affected_check::{AffectedCheck}
 import compiler/command/analysis::{Analysis}
+import compiler/command/context::{ContextCommand}
+import compiler/command/doc::{DocCommand}
 import compiler/command/environment::{EnvironmentCommand}
 import compiler/command/fix::{FixCommand}
 import compiler/command/get::{GetCommand}
 import compiler/command/init::{InitCommand}
 import compiler/command/json_report::{JsonReport}
 import compiler/command/mod_commands::{ModCommands}
+import compiler/command/release::{ReleaseCommand}
 import compiler/command/source_tools::{FlagsTool}
 import compiler/command/tool_commands::{ToolCommands}
+import compiler/artifact/write::{ArtifactWriter}
 import compiler/compiler::{Compiler}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/stage_clock::{StageClock}
-import compiler/loader::{IyiPath}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/top_level::{PortWarnings}
 import compiler/macros/runner::{macro_cache_root}
@@ -54,9 +57,18 @@ pub class CommandExecutor
       return FixCommand.new(config_path, options["json"]? == "true").run((options["target"]? || "").split('\n'))
     when "get"
       ModReach.roots = Analysis.search_path(config_path).entries
-      return ModCommands.guarded("get: ") { GetCommand.new(options).run }
+      return ModCommands.guarded("get: ") { GetCommand.new(options, config_path).run }
+    when "doc"
+      ModReach.roots = Analysis.search_path(config_path).entries
+      return DocCommand.new(config_path).run(options)
     when "mod", "mod dump", "mod diff", "mod context"
       ModReach.roots = Analysis.search_path(config_path).entries
+      case options["subcommand"]?
+      when "context"
+        return ContextCommand.new(config_path).run(options)
+      when "release"
+        return ReleaseCommand.new(config_path).run(options)
+      end
       return ModCommands.run(options)
     end
     if command == "check" && (affected = options["affected"]?)
@@ -182,22 +194,11 @@ pub class CommandExecutor
     return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && host.darwin?
     return "--iyi-keep is not in the self-hosted compiler yet" if opts.iyi_keep
     return "--emit-bind belongs to tool bind, not build or run" if opts.emit_bind
-    return "--emit-iyimod is not in the self-hosted compiler yet" if opts.emit_iyimod
-    return "--use-iyimod is not in the self-hosted compiler yet" if opts.use_iyimod
     return "--stale-key is not in the self-hosted compiler yet" if opts.stale_key
     return "--stale-accept is not in the self-hosted compiler yet" if opts.stale_accept
     return "--stale-block is not in the self-hosted compiler yet" if opts.stale_block
     return "--stale-dump-elements is not in the self-hosted compiler yet" if opts.stale_dump_elements
     return "--stale-inputs is not in the self-hosted compiler yet" if opts.stale_inputs
-    absolute_source = File.expand_path(source)
-    BuildInputs.observe(absolute_source)
-    source_text = EntrySource.read(source)
-    BuildInputs.observed_bytes(absolute_source, source_text)
-    root = IyiPath.header_root_of(absolute_source, source_text) || File.dirname(absolute_source)
-    BuildInputs.observe(File.join(root, "mods"))
-    if Dir.exists?(File.join(root, "mods"))
-      return "workspace mods are not in the self-hosted compiler yet"
-    end
     nil
   end
 
@@ -209,7 +210,8 @@ pub class CommandExecutor
     output = opts.output_filename.as(String)
     # A record describes a program built from files: there is none for a source read from standard input or for an
     # analysis alone.
-    if opts.no_codegen || opts.stdin_filename || Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
+    # Nor for one that writes artifacts too, which the record says nothing of.
+    if opts.no_codegen || opts.stdin_filename || opts.emit_iyimod || Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
       return compile(opts, output, config_path)
     end
     cache_root = macro_cache_root
@@ -316,6 +318,10 @@ pub class CommandExecutor
     return fail(compiler) if compiler.is_a?(String)
     previous = File.info?(output)
     return 1 unless Analysis.compile(compiler, opts)
+    if dir = opts.emit_iyimod
+      ArtifactWriter.note_moves(compiler.artifacts, dir)
+      ArtifactWriter.write(compiler.artifacts, dir)
+    end
     return report_warnings(opts) if opts.no_codegen
     made = File.info?(output)
     return fail("the build ended without writing #{output}") unless made && made.file?

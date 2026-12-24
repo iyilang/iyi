@@ -1,0 +1,280 @@
+# `iyi mod context FILE.iyi`, ported from src/compiler/iyi/command/mod_context.cr: the exported surface of every module a
+# file imports, each compiled alone, and nothing's body. The file itself is parsed and never compiled, because the caller is
+# in the middle of editing it. An import that does not resolve or compile is a block that says so.
+
+module compiler/command/context
+
+import compiler/artifact/iyimod::{Artifact, IyiMod}
+import compiler/command/analysis::{Analysis}
+import compiler/command/driver::{Exit}
+import compiler/command/surface::{ModuleSurface}
+import compiler/command/surface_build::{SurfaceBuild}
+import compiler/foundation/working_dir::{hosted_current_dir}
+import compiler/loader::{IyiPath}
+import compiler/foundation/errors::{ErrorTelling}
+import compiler/macros/strings::{MacroStrings}
+import compiler/mod/fetcher::{Fetcher}
+import compiler/mod/installer::{Installer}
+import compiler/mod/modfile::{ModErrors, ModFile}
+import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, ModuleDef}
+import compiler/syntax/parser::{Parser}
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{Builder}
+import std/text
+
+# One import's block: what the file wrote, the surface it has or why it has none, and for a module a facade's `pub import`
+# hands on, the import it came through.
+class ContextBlock
+  getter written : String
+  getter artifact : Artifact?
+  getter failure : String
+  getter via : String?
+
+  def initialize(@written : String, @artifact : Artifact?, @failure : String = "", @via : String? = nil)
+  end
+
+  def header : String
+    through = @via
+    through ? "── import #{through} → #{@written} (re-exported) ──" : "── import #{@written} ──"
+  end
+end
+
+pub class ContextCommand
+  @table : Array(Tuple(String, String)) = [] of Tuple(String, String)
+  # Every artifact the compiles below made, by module name.
+  @made : Hash(String, Artifact) = Hash(String, Artifact).new
+  @root : String = ""
+
+  def initialize(@config_path : String?)
+  end
+
+  def run(options : Hash(String, String)) : Int32
+    filename = File.expand_path(options["file"], hosted_current_dir)
+    text = File.read(filename)
+    entry_dir = File.dirname(filename)
+    # Where a workspace keeps `iyi.mod` and its artifacts: the directory the file's own header names.
+    @root = IyiPath.header_root_of(filename, text) || entry_dir
+    imports = [] of String
+    if refusal = ModErrors.caught { collect(Parser.new(text, filename).parse, imports) }
+      return refuse("cannot parse #{filename}: #{ErrorTelling.noted?(refusal) ? ErrorTelling.sentence : refusal}")
+    end
+    tables = [] of Array(Tuple(String, String))
+    if refusal = ModErrors.caught { tables << Installer.table_for(@root) }
+      return refuse(refusal)
+    end
+    @table = tables[0]
+    blocks = imports.uniq.map { |written| block(written, entry_dir) }
+    hand_on(blocks)
+    if options["json"]? == "true"
+      STDOUT.puts json(filename, blocks)
+    elsif budget = options["budget"]?
+      write_within(blocks, budget.to_i)
+    else
+      STDOUT.puts "#{filename} imports nothing; its context is the prelude." if blocks.empty?
+      blocks.each { |one| STDOUT.print rendered(one, true) }
+    end
+    0
+  end
+
+  private def refuse(message : String) : Int32
+    STDERR.puts "Error: #{message}"
+    Exit::USAGE_ERROR.value
+  end
+
+  private def collect(node : ASTNode, imports : Array(String)) : Nil
+    if node.is_a?(ImportDecl)
+      imports << node.path.join("/")
+    elsif node.is_a?(Expressions)
+      node.expressions.each { |child| collect(child, imports) }
+    elsif node.is_a?(ModuleDef)
+      collect(node.body, imports)
+    end
+  end
+
+  # The modules a facade hands on, which the file may name without an import of its own: breadth first and by name, so a
+  # facade of a facade arrives once.
+  private def hand_on(blocks : Array(ContextBlock)) : Nil
+    seen = blocks.map { |one| one.written }
+    index = 0
+    while index < blocks.size
+      facade = blocks[index]
+      index += 1
+      artifact = facade.artifact
+      next if artifact.nil?
+      artifact.imports.each do |edge|
+        next if !edge.exported || seen.includes?(edge.module_name)
+        seen << edge.module_name
+        if handed = @made[edge.module_name]? || kept(edge.module_name)
+          blocks << ContextBlock.new(edge.module_name, handed, "", facade.written)
+        end
+      end
+    end
+  end
+
+  # One import's surface: its module compiled alone, in the root its path hangs under.
+  private def block(written : String, entry_dir : String) : ContextBlock
+    file, name = named(written, entry_dir)
+    unless File.file?(file)
+      artifact = kept(written)
+      return ContextBlock.new(written, artifact, artifact ? "" : "does not resolve: no file, no artifact and no requirement covers it")
+    end
+    root = File.dirname(file)
+    (name.split('/').size - 1).times { root = File.dirname(root) }
+    build = SurfaceBuild.new([name], File.join(Fetcher.tempname("iyi-context", Dir.tempdir), "context_entry.iyi"), @config_path, root, @table, Analysis.workspace(@root))
+    return ContextBlock.new(written, nil, "does not compile alone: #{build.reason}") if build.refusal
+    build.artifacts.each { |artifact| @made[artifact.module_name] = artifact unless artifact.module_name.includes?(".") }
+    artifact = build.module_named(name)
+    ContextBlock.new(written, artifact, artifact ? "" : "compiled, but no artifact carries module '#{name}'")
+  end
+
+  # The artifact the workspace keeps for a module with no source, or nil.
+  private def kept(name : String) : Artifact?
+    path = File.join(File.join(@root, Analysis::WORKSPACE), "#{name}.iyimod")
+    return nil unless File.file?(path)
+    found = [] of Artifact
+    ModErrors.caught { found << IyiMod.read(path) }
+    found[0]?
+  end
+
+  # The file an import names and the module name it means, whether or not the file is there: a requirement's checkout, the
+  # entry's directory, the root its header names, the search path.
+  private def named(import_path : String, entry_dir : String) : {String, String}
+    written = Installer.expand(import_path, @table)
+    @table.each do |row|
+      if inner = inside(row[0], written)
+        return {File.join(row[1], "#{inner}.iyi"), inner}
+      end
+    end
+    local = File.join(entry_dir, "#{written}.iyi")
+    return {local, written} if File.file?(local)
+    ([@root] + Analysis.search_path(@config_path).entries).each do |entry|
+      candidate = File.join(entry, "#{written}.iyi")
+      return {candidate, written} if File.file?(candidate)
+    end
+    {local, written}
+  end
+
+  # The module *written* names in the package at *prefix*, or nil when it is not the package's.
+  private def inside(prefix : String, written : String) : String?
+    return ModFile.root_module(prefix) if written == prefix
+    written.starts_with?("#{prefix}/") ? written[prefix.bytesize + 1, written.bytesize - prefix.bytesize - 1] : nil
+  end
+
+  # --- the pack as text ---
+
+  private def rendered(one : ContextBlock, docs : Bool) : String
+    String.build do |io|
+      io << one.header << "\n"
+      if artifact = one.artifact
+        io << consumer_lines(one.written, artifact, one.via)
+        io << ModuleSurface.text(artifact, docs, true)
+      else
+        io << "  (" << one.failure << ")\n"
+      end
+      io << "\n"
+    end
+  end
+
+  # The line a consumer writes to reach what the block shows, with every exported name in it.
+  private def consumer_lines(written : String, artifact : Artifact, via : String?) : String
+    names = ModuleSurface.names(artifact)
+    String.build do |io|
+      io << "# A file that uses this writes, after its own `module` line:\n"
+      if names.empty?
+        # A module a facade hands on is reached by importing the facade.
+        io << "#   import " << (via || written) << "\n"
+      else
+        io << "#   import " << written << "::{" << names.join(", ") << "}   # or `import " << written << "::*` for every name\n"
+      end
+      if qualified = package_type(written) || own_package_type(artifact)
+        io << "# qualified, the module is " << qualified << ": " << qualified << ".name\n"
+      end
+    end
+  end
+
+  # `IyiWeb::Codec` for `codec` of the project's own `iyi-web`; nil for a module of no package, or one whose path already
+  # begins with the name.
+  private def own_package_type(artifact : Artifact) : String?
+    segments = artifact.module_name.split('/')
+    return nil if artifact.package_name.empty? || segments[0] == artifact.package_name
+    spelled(Parser.iyi_package_segments(artifact.package_name, segments))
+  end
+
+  # `Liba::Colors` for `example.com/liba/colors`, when the package's name is put in front of the module's.
+  private def package_type(written : String) : String?
+    path = Installer.expand(written, @table)
+    @table.each do |row|
+      next if row[0].starts_with?('@')
+      if inner = inside(row[0], path)
+        segments = inner.split('/')
+        package = ModFile.package_name(row[0])
+        return package.nil? || segments[0] == package ? nil : spelled([package] + segments)
+      end
+    end
+    nil
+  end
+
+  private def spelled(segments : Array(String)) : String
+    segments.map { |segment| MacroStrings.camelcase(segment) }.join("::")
+  end
+
+  # A token is counted as four bytes of UTF-8.
+  private def tokens(text : String) : Int32
+    (text.bytesize + 3) // 4
+  end
+
+  # The pack cut to *budget* tokens from the last import backwards: first the comments go, then whole surfaces become a
+  # header that says what leaving it out saved. Every import is named.
+  private def write_within(blocks : Array(ContextBlock), budget : Int32) : Nil
+    if blocks.empty?
+      STDOUT.puts "(imports nothing; the context is the prelude)"
+      return
+    end
+    texts = blocks.map { |one| rendered(one, true) }
+    total = 0
+    texts.each { |text| total += tokens(text) }
+    index = blocks.size - 1
+    while index >= 0 && total > budget
+      lean = rendered(blocks[index], false)
+      total -= tokens(texts[index]) - tokens(lean)
+      texts[index] = lean
+      index -= 1
+    end
+    index = blocks.size - 1
+    while index >= 0 && total > budget
+      cost = tokens(texts[index])
+      header = "#{blocks[index].header} (surface elided: ~#{cost} tokens; raise --budget to see it)\n\n"
+      total -= cost - tokens(header)
+      texts[index] = header
+      index -= 1
+    end
+    texts.each { |text| STDOUT.print text }
+    STDOUT.puts "# pack: ~#{total} tokens of #{budget} budgeted"
+  end
+
+  private def json(filename : String, blocks : Array(ContextBlock)) : String
+    json = Builder.new
+    json.object do
+      json.field("file", filename)
+      json.field("imports") do
+        json.array do
+          blocks.each do |one|
+            json.object do
+              json.field("import", one.written)
+              if through = one.via
+                json.field("via", through)
+              end
+              if artifact = one.artifact
+                json.field("api") { IyiMod.api_json(artifact, json) }
+              else
+                json.field("error", one.failure)
+              end
+            end
+          end
+        end
+      end
+    end
+    json.to_s
+  end
+end

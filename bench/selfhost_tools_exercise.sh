@@ -143,6 +143,31 @@ prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
   '    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }' '    nil' \
   -- asks "check hello.iyi err.iyi" || status=1
 
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "doc takes a type's name for a module's" "$COMMAND/doc.iyi" \
+  '    return false if first.nil? || !first.ascii_uppercase?' '    return false if first != nil' \
+  -- asks "doc String" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what a facade hands on is not in the pack" "$COMMAND/context.iyi" \
+  '        next if !edge.exported || seen.includes?(edge.module_name)' '        next if edge.exported' \
+  -- asks "the surface of a module" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a new requirement breaks nothing" "$COMMAND/release.iyi" \
+  'breaking = !@gone.empty? || !@asked.empty?' 'breaking = !@gone.empty?' \
+  -- asks "what the next release has to be" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "get counts nothing new" "$COMMAND/impact.iyi" \
+  '    @lines << "  and #{new_count} new" if new_count > 0' '    nil' \
+  -- asks "what a get changes in what the project uses" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an artifact with a changed source is used" "$REPO/src/compiler/artifact/shelf.iyi" \
+  'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
+  -- asks "an artifact that is not its module" || status=1
+
 echo "  $MUTATIONS_RUN mutations tried"
 echo
 if [ "$status" -eq 0 ]; then

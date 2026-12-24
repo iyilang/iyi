@@ -37,6 +37,24 @@
   status and files; 65 are not the same yet, each a line of
   `bench/selfhost_tools.floor`, and fourteen broken copies are caught.
 
+- **The self-hosted compiler writes and reads a module's artifact, and
+  answers what is asked of one.** `--emit-iyimod` in a build that generates
+  no code writes the bytes hosted writes, for every std module but the
+  numbers of the temporaries in five modules' bodies, and `iyi doc`, `mod
+  context` (with `--json` and `--budget`), `mod release` and the lines `get`
+  prints of what a move changed say what hosted says. `--use-iyimod` and a
+  project's own `mods` are read, hosted's artifacts too, and one that is no
+  longer its module is refused with hosted's reason. A build that generates
+  code writes the module's own bodies in place of hosted's machine code: this
+  compiler builds a program from such artifacts alone, hosted reads their
+  declarations and refuses to link them by name, and this one refuses to link
+  hosted's. `iyi check` and `iyi build` note a spawn that changed sides since
+  the artifact was written, a def a module exports is told as exported in a
+  hint, and `{% unless %}` in a def is printed as written.
+  `bench/selfhost_artifact_exercise.sh` compares both compilers' artifacts of
+  every std module and of a program, reads each with the other, and catches
+  nine broken copies.
+
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over
   the compiler's own parser: `asm`, typed, splat and nested block parameters,

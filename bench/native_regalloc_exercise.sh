@@ -2368,12 +2368,9 @@ prove_mutation "coalescing: retain identity copies" \
     acc << inst'
 prove_mutation "copy merge: keep the identity copies it rewrote" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
-  '      acc << inst unless identity
-    end
-    graph_changed' \
-  '      acc << inst
-    end
-    graph_changed'
+  '      next if identity
+      insts[kept] = inst' \
+  '      insts[kept] = inst'
 prove_mutation "exclusive store: the status register may be the value's or the address's register" \
   src/compiler/native/regalloc_linear.iyi check_exclusive_status \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -2436,7 +2433,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
   prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      live = @live_out[b].dup
+    '      copy_words(live, @live_out[b])
       insts = @fn.blocks[b].insts
       unwind = unwind_live(b)' \
     '      live = bit_row(@vcount)
@@ -2475,7 +2472,7 @@ prove_mutation "spill scratch: one register fewer than the largest instruction n
   '  largest - 1 # spill-scratch-count'
 prove_mutation "crossing: a value live into a block with a boundary counts as crossing it" \
   src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
-  $'      live = @live_out[b].dup\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
+  $'      copy_words(live, @live_out[b])\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
   $'      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \

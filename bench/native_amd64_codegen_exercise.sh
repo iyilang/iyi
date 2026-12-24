@@ -1469,7 +1469,7 @@ prove_mutation "pin: a parameter is pinned to a register an asm input is staged 
   '    pool << r # pin-skips-named-register' \
   check_asm_rt_pin
 prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" src/compiler/native/regalloc_linear.iyi \
-  '      live = @live_out[b].dup
+  '      copy_words(live, @live_out[b])
       insts = @fn.blocks[b].insts
       unwind = unwind_live(b)' \
   '      live = bit_row(@vcount)

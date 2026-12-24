@@ -54,7 +54,8 @@ if len(records) != 1:
 record = records[0]
 cases = []
 for line in record.read_text().splitlines()[1:]:
-    if line == 'end':
+    # `w` is the directory the program was built from.
+    if line == 'end' or line.startswith('w '):
         continue
     kind, encoded, value = line.split(' ')
     path = pathlib.Path(bytes.fromhex(encoded).decode()).resolve()

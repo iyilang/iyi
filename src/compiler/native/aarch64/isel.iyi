@@ -18,7 +18,7 @@ module compiler/native/aarch64/isel
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect}
+import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
@@ -32,6 +32,7 @@ import compiler/native/target::{TargetDesc, TlsForm}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
 import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic}
+import compiler/native/aarch64/peephole::{fold_peepholes}
 
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, digits?, ConstraintClass, ConstraintError, OperandConstraint}
 import compiler/native/aarch64/asm::{AsmAssembler}
@@ -118,6 +119,7 @@ class Isel
   getter max_outgoing : Int64
   property cur : MBlock
   property cur_ir_name : String
+  property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
   property sret_vreg : Int32
 
   def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @darwin : Bool, desc : TargetDesc?)
@@ -140,10 +142,16 @@ class Isel
     @max_outgoing = 0_i64
     @cur = MBlock.new(0, "")
     @cur_ir_name = ""
+    @cur_loc = nil
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @desc = desc || aarch64_target(@darwin)
     @mf.regs = @desc.regs
+    # Hosted makes `__iyi_main` and the initializers of constants and class variables outside `codegen_fun`, which is what
+    # gives a function on darwin its frame-pointer attribute: LLVM spills x29 and x30 in them and never points x29 at the
+    # record. The chain libc's `backtrace` walks goes from a frame below one of them to its caller's, so the function's own
+    # return address is no frame: no `__iyi_program` under `__iyi_main`, no `__iyi_main` under an initializer.
+    @mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init"))
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
@@ -193,6 +201,10 @@ class Isel
   end
 
   def emit(inst : MInst) : Nil
+    # A call, or inline asm, which may hold one: its return address lies in the asm.
+    if (inst.call || !inst.asm.nil?) && (loc = @cur_loc)
+      inst.loc = @mf.add_loc(loc)
+    end
     @cur.insts << inst
   end
 
@@ -1160,6 +1172,7 @@ class Isel
 
   def lower_inst(i : Inst) : Nil
     return if failed?
+    @cur_loc = i.loc
     if first = @paired[i]?
       if @deferred[first]? == DeferredKind::PairedMemory
         lower_memory_pair(first, i)
@@ -1330,6 +1343,7 @@ class Isel
     m = mop(load ? MOp::Ldp : MOp::Stp)
     m.size = mem_bits(ta)
     m.fp = ta.float?
+    m.signed = load && ta.int? && tb.int? && ta.bits == 32 && tb.bits == 32 # n1-ldpsw
     m.imm = offset
     if load
       a = @mf.new_vreg(leaf_class(ta))
@@ -1338,8 +1352,8 @@ class Isel
       m.defs << vop(b)
       m.uses << vop(base)
       emit(m)
-      a = canon(a, ta) if ta.int?
-      b = canon(b, tb) if tb.int?
+      a = canon(a, ta) if ta.int? && !m.signed
+      b = canon(b, tb) if tb.int? && !m.signed
       bind_result(lo, [a])
       bind_result(hi, [b])
     else
@@ -1498,7 +1512,8 @@ class Isel
     m.defs << vop(d)
     m.uses << vop(a)
     emit(m)
-    bind_result(i, [canon(d, i.type)])
+    narrow_nsw = (op == Op::Add || op == Op::Sub || op == Op::Shl) && i.aux_int & 2_i64 != 0_i64 && i.type.int? && (i.type.bits == 8 || i.type.bits == 16 || i.type.bits == 32) # n1-immediate-nsw
+    bind_result(i, [narrow_nsw ? d : canon(d, i.type)])
     true
   end
 
@@ -1511,6 +1526,84 @@ class Isel
     m.uses << vop(value)
     emit(m)
     result
+  end
+
+  # Checked add/sub by an encodable constant. Unsigned negative constants are
+  # not exchanged, because doing so changes carry/borrow semantics.
+  def overflow_immediate(i : Inst, signed : Bool, sub : Bool, needs_value : Bool) : {Int32, Int32}?
+    operand = i.args[0]
+    constant = integer_constant(i.args[1])
+    if constant.nil? && !sub
+      constant = integer_constant(operand)
+      operand = i.args[1] unless constant.nil?
+    end
+    return nil if constant.nil?
+    value = constant.as(Int64)
+    return nil unless add_immediate?(value)
+    return nil if !signed && value < 0_i64
+    subtract = sub != (signed && value < 0_i64) # n1-unsigned-direction
+    t = i.args[0].type
+    a = first_leaf(operand)
+    a = zext(a, t) if !signed && t.bits != 32
+    raw = gpr
+    m = mop(subtract ? MOp::SubsImm : MOp::AddsImm)
+    m.imm = value < 0_i64 ? -value : value
+    m.size = t.bits == 32 ? 32 : 64
+    m.defs << vop(raw)
+    m.uses << vop(a)
+    emit(m)
+    if t.bits == 64 || t.bits == 32
+      cond = signed ? cond_vs : (sub ? cond_cc : cond_cs)
+      return {t.bits == 32 && needs_value ? canon(raw, t) : raw, cond}
+    end
+    norm = signed ? canon(raw, t) : zext(raw, t)
+    result = signed ? norm : (needs_value ? canon(raw, t) : raw)
+    compare(raw, norm)
+    {result, cond_ne}
+  end
+
+  # Return the shift of a positive power-of-two constant, excluding one.
+  def checked_mul_shift(value : Value, signed : Bool) : Int32
+    constant = integer_constant(value)
+    return -1 if constant.nil?
+    raw = constant.as(Int64)
+    return -1 if signed && raw <= 0_i64
+    shift = single_bit(raw, value.type.bits)
+    shift >= 1 ? shift : -1
+  end
+
+  # For multiply, the constant may be on either side. A negative shift denotes
+  # the original register form; otherwise b is not materialized.
+  def overflow_operands(i : Inst, signed : Bool, mul : Bool) : {Int32, Int32, Int32}
+    left = i.args[0]
+    right = i.args[1]
+    shift = mul ? checked_mul_shift(right, signed) : -1
+    if mul && shift < 0
+      shift = checked_mul_shift(left, signed)
+      if shift >= 0
+        left = i.args[1]
+        right = i.args[0]
+      end
+    end
+    a = first_leaf(left)
+    a = zext(a, left.type) unless signed
+    b = -1
+    if shift < 0
+      b = first_leaf(right)
+      b = zext(b, right.type) unless signed
+    end
+    {a, b, shift}
+  end
+
+  def overflow_product(a : Int32, b : Int32, shift : Int32) : Int32
+    shift >= 0 ? immediate_shift(MOp::LslImm, a, shift) : binop(MOp::Mul, a, b)
+  end
+
+  def overflow_product_high(a : Int32, b : Int32, shift : Int32, signed : Bool) : Int32
+    if shift >= 0
+      return immediate_shift(signed ? MOp::AsrImm : MOp::LsrImm, a, 64 - shift)
+    end
+    binop(signed ? MOp::Smulh : MOp::Umulh, a, b)
   end
 
   # Use an unsigned reciprocal on the magnitude, then restore the sign. This
@@ -1528,8 +1621,20 @@ class Isel
     divisor = divisor & 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_i64) if !signed && bits < 64
     divisor = (~divisor) &+ 1_u64 if signed && raw < 0_i64
     return false if divisor == 0_u64
-    magic = division_magic(divisor)
     dividend = first_leaf(i.args[0])
+    if signed && raw > 1_i64
+      shift = single_bit(raw, bits)
+      if shift >= 1
+        sign = immediate_shift(MOp::AsrImm, dividend, 63)
+        bias = immediate_shift(MOp::LsrImm, sign, 64 - shift)
+        adjusted = binop(MOp::Add, dividend, bias) # n1-div-bias
+        quotient = immediate_shift(MOp::AsrImm, adjusted, shift)
+        result = op == Op::SRem ? binop(MOp::Sub, dividend, immediate_shift(MOp::LslImm, quotient, shift)) : quotient
+        bind_result(i, [result])
+        return true
+      end
+    end
+    magic = division_magic(divisor)
     dividend = zext(dividend, i.type) unless signed
     magnitude = dividend
     sign = -1
@@ -2376,12 +2481,15 @@ class Isel
   def fused_overflow(i : Inst) : Int32
     form = overflow_form(i.aux.as(IntrinsicAux).id)
     t = i.args[0].type
-    a = first_leaf(i.args[0])
-    b = first_leaf(i.args[1])
-    unless form.signed
-      a = zext(a, t)
-      b = zext(b, t)
+    unless form.mul
+      if immediate = overflow_immediate(i, form.signed, form.sub, @overflow_value.has_key?(i))
+        if leaf = @overflow_value[i]?
+          bind_result(leaf, [immediate[0]])
+        end
+        return immediate[1]
+      end
     end
+    a, b, shift = overflow_operands(i, form.signed, form.mul)
     cond = cond_ne
     value = 0
     flags32 = false
@@ -2389,10 +2497,10 @@ class Isel
       value = binop(form.sub ? MOp::Subs : MOp::Adds, a, b)
       cond = form.signed ? cond_vs : (form.sub ? cond_cc : cond_cs)
     elsif t.bits == 64
-      value = binop(MOp::Mul, a, b)
-      hi = binop(form.signed ? MOp::Smulh : MOp::Umulh, a, b)
+      value = overflow_product(a, b, shift)
+      hi = overflow_product_high(a, b, shift, form.signed)
       if form.signed
-        sign = binop(MOp::Asr, value, const_gpr(63_i64))
+        sign = shift >= 0 ? immediate_shift(MOp::AsrImm, value, 63) : binop(MOp::Asr, value, const_gpr(63_i64))
         compare(hi, sign)
       else
         compare_zero(hi)
@@ -2404,7 +2512,7 @@ class Isel
       flags32 = true
       cond = cond_vs # narrow-overflow-cond
     else
-      raw = binop(form.mul ? MOp::Mul : (form.sub ? MOp::Sub : MOp::Add), a, b)
+      raw = form.mul ? overflow_product(a, b, shift) : binop(form.sub ? MOp::Sub : MOp::Add, a, b)
       norm = form.signed ? canon(raw, t) : zext(raw, t)
       value = form.signed ? norm : canon(raw, t) # narrow-overflow-value
       compare(raw, norm)
@@ -2447,6 +2555,21 @@ class Isel
           emit(bc)
           emit(branch(f_dest))
           return
+        end
+        # i1 is 0/1, so bit 63 is not its sign.
+        if cmp.args[0].type.int? && cmp.args[0].type.bits > 1 # n1-sign-width
+          constant = integer_constant(cmp.args[1])
+          negative = (cmp.aux_int == 8_i64 && constant == 0_i64) || (cmp.aux_int == 9_i64 && constant == -1_i64)
+          nonnegative = (cmp.aux_int == 7_i64 && constant == 0_i64) || (cmp.aux_int == 6_i64 && constant == -1_i64)
+          if negative || nonnegative
+            bc = mop(negative ? MOp::Tbnz : MOp::Tbz)
+            bc.imm = 63_i64 # n1-sign-bit
+            bc.uses << vop(first_leaf(cmp.args[0]))
+            bc.target = t_dest
+            emit(bc)
+            emit(branch(f_dest))
+            return
+          end
         end
         emit_icmp(cmp)
         bc = mop(MOp::Bcond)
@@ -2635,6 +2758,9 @@ class Isel
         fail("a naked function holds one inline asm call and nothing else; #{i.op} is not allowed")
         return @mf
       end
+      # The asm carries its source place as any call does: hosted's line table has a row for a naked body (its debug location
+      # is the function's), and a frame whose address lies past it, a fiber's root, is named by the row before it.
+      @cur_loc = i.loc
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
     end
     @mf
@@ -3392,18 +3518,19 @@ class Isel
     wide = i.args[0].type.bits == 64
     t = i.args[0].type
     bits = t.bits
-    a = first_leaf(i.args[0])
-    b = first_leaf(i.args[1])
-    unless signed
-      a = zext(a, t)
-      b = zext(b, t)
+    unless mul
+      if immediate = overflow_immediate(i, signed, sub, true)
+        bind_result(i, [immediate[0], set_flag(immediate[1])])
+        return
+      end
     end
+    a, b, shift = overflow_operands(i, signed, mul)
     if mul
       if wide
-        lo = binop(MOp::Mul, a, b)
-        hi = binop(signed ? MOp::Smulh : MOp::Umulh, a, b)
+        lo = overflow_product(a, b, shift)
+        hi = overflow_product_high(a, b, shift, signed)
         if signed
-          sign = binop(MOp::Asr, lo, const_gpr(63_i64))
+          sign = shift >= 0 ? immediate_shift(MOp::AsrImm, lo, 63) : binop(MOp::Asr, lo, const_gpr(63_i64))
           compare(hi, sign)
         else
           compare_zero(hi)
@@ -3411,7 +3538,7 @@ class Isel
         bind_result(i, [lo, set_flag(cond_ne)])
         return
       end
-      prod = binop(MOp::Mul, a, b)
+      prod = overflow_product(a, b, shift)
       norm = signed ? canon(prod, t) : zext(prod, t)
       compare(prod, norm)
       bind_result(i, [signed ? norm : canon(prod, t), set_flag(cond_ne)])
@@ -3449,5 +3576,6 @@ pub def select_function(mod : Module, fn : Function, syms : Hash(String, Int32),
   if msg = isel.failure
     return IselError.new(msg)
   end
+  fold_peepholes(mf)
   mf
 end

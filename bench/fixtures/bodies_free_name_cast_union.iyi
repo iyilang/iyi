@@ -75,6 +75,10 @@ def nta_nested_nil(a : T, b : (Int | Nil) | T) forall T
   :nested
 end
 
+def nta_nested_cast(a : T, b : T | (Int64 | String)) forall T
+  {a, b}
+end
+
 def nta_nested_only(b : T | (Int8 | Int16)) forall T
   T
 end
@@ -110,3 +114,4 @@ puts nta_nested_nil(i64, i16)
 union_arg = [7_i16, "s"][0]
 puts nta_nested_only(union_arg)
 puts nta_abstract_only(union_arg)
+puts typeof(nta_nested_cast('c', 1))

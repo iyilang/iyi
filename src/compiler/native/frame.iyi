@@ -16,7 +16,7 @@ module compiler/native/frame
 # epilogue restores the saves, releases the frame and pops the record.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, Role, fpr_id?}
-import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, isa_amd64}
+import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair, isa_amd64}
 import compiler/native/regalloc_linear::{block_successors}
 import std/env::{ENV}
 
@@ -296,7 +296,7 @@ def prologue_insts(fn : MFunction, wrap : Array(Int32)) : Array(MInst)
   f = fn.frame
   acc = [] of MInst
   acc << new_inst(fn.isa, Role::PushRecord)
-  acc << new_inst(fn.isa, Role::SetFramePointer)
+  acc << new_inst(fn.isa, Role::SetFramePointer) unless fn.omit_frame_pointer
   remaining = f.frame_size
   while remaining >= 4096_i64
     sp_adjust(fn.isa, acc, -4096_i64)
@@ -308,7 +308,18 @@ def prologue_insts(fn : MFunction, wrap : Array(Int32)) : Array(MInst)
   end
   i = 0
   while i < f.callee_saved.size
-    acc << save_inst(fn, i) if wrap[i] == 0
+    if wrap[i] == 0
+      # Two neighbouring saves that both belong to the prologue are one store pair where the ISA has one.
+      if i + 1 < f.callee_saved.size && wrap[i + 1] == 0
+        pair = frame_pair(fn.isa, false, f.callee_saved[i], f.callee_saved[i + 1], f.saves_offset + 8_i64 * i.to_i64)
+        if pair
+          acc << pair
+          i = i + 2
+          next
+        end
+      end
+      acc << save_inst(fn, i)
+    end
     i = i + 1
   end
   acc
@@ -339,6 +350,11 @@ def insert_wrapped_saves(fn : MFunction, wrap : Array(Int32)) : Nil
   end
 end
 
+# A save made in a later block is undone only on the returns that block dominates: the others never ran it.
+def restored_on_return?(wrap : Array(Int32), idom : Array(Int32), slot : Int32, index : Int32) : Bool
+  wrap[slot] == 0 || dominates?(idom, wrap[slot], index)
+end
+
 # The epilogue in front of each return: restore the saves, release the frame, pop the record.
 def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array(Int32), idom : Array(Int32)) : Nil
   f = fn.frame
@@ -347,8 +363,15 @@ def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array
     if is_role?(fn.isa, inst, Role::Return)
       i = 0
       while i < f.callee_saved.size
-        # A save made in a later block is undone only on the returns that block dominates: the others never ran it.
-        if wrap[i] == 0 || dominates?(idom, wrap[i], index)
+        if restored_on_return?(wrap, idom, i, index)
+          if i + 1 < f.callee_saved.size && restored_on_return?(wrap, idom, i + 1, index)
+            pair = frame_pair(fn.isa, true, f.callee_saved[i], f.callee_saved[i + 1], f.saves_offset + 8_i64 * i.to_i64)
+            if pair
+              acc << pair
+              i = i + 2
+              next
+            end
+          end
           m = new_inst(fn.isa, Role::RestoreReg)
           m.size = 64
           m.fp = fpr_id?(f.callee_saved[i])

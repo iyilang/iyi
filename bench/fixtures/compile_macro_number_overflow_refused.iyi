@@ -1,0 +1,2 @@
+# An integer result that does not fit the left literal's kind is refused where it is computed.
+puts({{ 100_i8 + 100_i8 }})

@@ -84,7 +84,7 @@ body_prove() {
   shift
   local original=("$@")
   if mutation_leaves "${original[0]}"; then
-    echo "    part $MUTATION_PART leaves: ${original[0]}"
+    echo "    $MUTATION_LEFT_BY leaves: ${original[0]}"
     return 0
   fi
   if [ "${MUTATION_SKIP:-0}" = 1 ]; then
@@ -95,10 +95,23 @@ body_prove() {
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do prefix+=("$1"); shift; done
   [ "$#" -gt 1 ] || { echo "INVALID PROOF: missing callback" >&9; return 1; }
   shift
-  if ! ( "$@" ) > "$WORK/body_baseline.log" 2>&1; then
+  # A clean baseline is a check of the clean sources and the fixtures: the same check on the same bytes answers the same,
+  # so a proof whose check command was passed clean on these very sources and fixtures does not run it again (a mark is
+  # left per check command and digest of src/ and bench/; BODY_BASELINE_CACHE=0 runs every baseline as before).
+  local base_key="" base_mark=""
+  if [ "${BODY_BASELINE_CACHE:-1}" = 1 ]; then
+    base_key="$(printf '%s\n' "$@")
+$(mutation_tree_digest "$REPO/src" "$REPO/bench")"
+    base_mark="$WORK/baseline.$(printf '%s' "$base_key" | cksum | awk '{ print $1 }')"
+  fi
+  if [ -n "$base_mark" ] && [ -f "$base_mark" ] && [ "$(cat "$base_mark")" = "$base_key" ]; then
+    :
+  elif ! ( "$@" ) > "$WORK/body_baseline.log" 2>&1; then
     echo "INVALID PROOF: clean baseline failed for ${original[0]}" >&9
     cat "$WORK/body_baseline.log" >&9
     return 1
+  elif [ -n "$base_mark" ]; then
+    printf '%s' "$base_key" > "$base_mark"
   fi
   "$prover" "${prefix[@]}" -- body_mutation_check "${original[0]}" "$@"
 }

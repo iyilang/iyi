@@ -1,0 +1,97 @@
+# A def with free variables whose return type is a union of classes: each class is the virtual type it is wherever a union is
+# written, so a call on what the def answers dispatches over the subclasses (an abstract method of the base is reached through
+# them, an override is the one that runs).
+class Failure
+  getter message : String = ""
+end
+
+impl Error for Failure
+  def message : String
+    @message
+  end
+end
+
+abstract class Cursor
+  abstract def advance : Bool
+  abstract def label : String
+end
+
+class Rows < Cursor
+  def advance : Bool
+    true
+  end
+
+  def label : String
+    "rows"
+  end
+end
+
+class Empty < Cursor
+  def advance : Bool
+    false
+  end
+
+  def label : String
+    "empty"
+  end
+end
+
+class Base
+  def name : String
+    "base"
+  end
+end
+
+class Derived < Base
+  def name : String
+    "derived"
+  end
+end
+
+class Store
+  def open(*args : *T, rest : Array(A)? = nil) : Cursor | Failure forall T, A
+    Rows.new
+  end
+
+  def open_with(first : A, second : B) : Cursor | Failure forall A, B
+    first.is_a?(Int32) ? Rows.new : Empty.new
+  end
+
+  def maybe(value : A) : Base? forall A
+    Derived.new
+  end
+
+  def either(value : A) : Base | Int32 | Nil forall A
+    value.is_a?(Int32) ? Derived.new : nil
+  end
+
+  def first(*args : *T) : Bool | Failure forall T
+    cursor = open(*args)!
+    cursor.advance
+  end
+end
+
+def run(store : Store) : Bool | Failure
+  cursor = store.open(1, 2)!
+  puts cursor.label
+  puts cursor.advance
+  puts store.open_with(1, "x")!.label
+  puts store.open_with("x", 1)!.label
+  maybe = store.maybe(1)
+  puts maybe ? maybe.name : "nil"
+  either = store.either(1)
+  puts either.is_a?(Base) ? either.name : either.class.to_s
+  either = store.either("s")
+  puts either.is_a?(Base) ? either.name : either.class.to_s
+  puts store.first(1, 2)!
+  true
+end
+
+puts run(Store.new)
+
+# The union a captured block takes, in a def with a free variable: the block's parameter is the virtual type of each class.
+def kept(value : A, &block : Base | Int32 -> String) : String forall A
+  block.call(Derived.new)
+end
+
+puts kept(1) { |item| item.is_a?(Base) ? item.name : "int" }

@@ -1,0 +1,18 @@
+; iyi-ir 1
+source_filename = "alignment"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define internal i64 @alignment(i1 %c, i64 %x) {
+entry:
+  %a = alloca [4 x i64], align 16
+  br i1 %c, label %left, label %right
+left:
+  store i64 %x, ptr %a, align 8
+  %u = load i64, ptr %a, align 8
+  ret i64 %u
+right:
+  store i64 %x, ptr %a, align 16
+  %v = load i64, ptr %a, align 16
+  ret i64 %v
+}
+

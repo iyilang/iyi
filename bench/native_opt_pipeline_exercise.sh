@@ -316,6 +316,28 @@ else
   [ "$failures" -ne "$growth_before" ] ||
     echo '  IYI_GC_GROWTH: unset and empty leave 200, a whole percentage from 1 to 100000 is set, 7 other values are refused'
 fi
+# Without the variable the growth follows the live set (CollectorGrowth.growth_for): 800 for a small one, 200 for a larger,
+# and in a compile whose heap came to 2 GiB what a ceiling of 5 GiB leaves it, never under 50. A compile under 2 GiB has
+# twice that heap, and 256 MiB at the least, between two collections in its optimizer (CollectorGrowth.held_for).
+cat >"$WORK/growth/ceiling.iyi" <<'IYI'
+import compiler/collector_growth::{CollectorGrowth}
+
+[1_u64, 33554431_u64, 33554432_u64, 1073741824_u64, 1610612736_u64, 2147483648_u64, 17179869184_u64].each do |live|
+  puts "#{live} #{CollectorGrowth.growth_for(live, false)} #{CollectorGrowth.growth_for(live, true)}"
+end
+[0_u64, 134217728_u64, 629145600_u64, 2147483647_u64, 2147483648_u64].each do |heap|
+  puts "#{heap} #{CollectorGrowth.held_for(heap)}"
+end
+IYI
+if ! "$IYI" build -o "$WORK/growth/ceiling" "$WORK/growth/ceiling.iyi" >"$WORK/growth/ceiling.build.log" 2>&1; then
+  cat "$WORK/growth/ceiling.build.log"
+  fail 'the hosted compiler did not build the program that reads the growth and the budget'
+else
+  printed="$("$WORK/growth/ceiling" 2>&1 | tr '\n' ' ')"
+  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 200 133 1610612736 200 77 2147483648 200 50 17179869184 200 50 0 268435456 134217728 268435456 629145600 1258291200 2147483647 4294967200 2147483648 0 '
+  [ "$printed" = "$expected" ] || fail "the growth by live set and the budget by heap read '$printed'; expected '$expected'"
+  [ "$printed" != "$expected" ] || echo '  the collector growth: 800 under 32 MiB, 200 above, 133 to 50 only in a compile of 2 GiB or more, which holds no budget'
+fi
 rm -f "$WORK/growth/tier.ir"
 if ! IYI_GC_GROWTH=800 "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/tier.ir" --pipeline typed --probe-phase --emit ir >"$WORK/growth/tier.trace" 2>&1; then
   cat "$WORK/growth/tier.trace"

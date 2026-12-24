@@ -269,7 +269,7 @@ pub class ClosureFrame
           binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))
           whole = binding.variable.type.full_name
           odd = binding.odd_cleanup_read(whole)
-          if odd.nil? && binding.ordinary
+          if odd.nil?
             odd = binding.read_types.find { |type| type.full_name != whole }
           end
           if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?

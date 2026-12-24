@@ -23,7 +23,7 @@ import compiler/native/regalloc_linear::{block_successors}
 def free_use_mask(op : XOp) : Int32
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::Load, XOp::CmpImm,
-       XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::StoreFrame, XOp::StoreOutgoing
+       XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::StoreFrame, XOp::StoreOutgoing, XOp::StoreImm, XOp::StoreSym, XOp::StoreTpOff
     1
   when XOp::LeaIdx, XOp::LoadIdx, XOp::Store, XOp::Cmp, XOp::Test, XOp::Ucomi
     3
@@ -232,6 +232,7 @@ pub def peephole_function(fn : MFunction) : Int32
     end
     removed = removed + fold_result_moves(fn.blocks[b], succs[b], rows)
     removed = removed + drop_flag_tests(fn.blocks[b])
+    removed = removed + fold_frame_ops(fn.blocks[b], succs[b], rows)
     b = b + 1
   end
   removed
@@ -274,7 +275,7 @@ end
 def renamable_output?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical
   case op
-  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt
+  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadTpOff, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt
     true
   else
     false
@@ -312,6 +313,123 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
         removed = removed + 1
         k = k + 2
         next
+      end
+    end
+    k = k + 1
+  end
+  if removed > 0
+    kept = [] of MInst
+    k = 0
+    while k < insts.size
+      kept << insts[k] unless gone[k]
+      k = k + 1
+    end
+    block.insts = kept
+  end
+  removed
+end
+
+# The ALU digit of a two-register operation that can read its second operand from memory, or -1.
+def register_alu_digit(op : XOp) : Int32
+  case op
+  when XOp::Add then 0
+  when XOp::Or  then 1
+  when XOp::And then 4
+  when XOp::Sub then 5
+  when XOp::Xor then 6
+  when XOp::Cmp then 7
+  else
+    -1
+  end
+end
+
+# The digit of the ALU form that does the same as an immediate operation on a register, or -1.
+def frame_alu_digit(op : XOp) : Int32
+  case op
+  when XOp::AddImm then 0 # frame-add-digit
+  when XOp::OrImm  then 1
+  when XOp::AndImm then 4
+  when XOp::SubImm then 5
+  when XOp::XorImm then 6
+  else
+    -1
+  end
+end
+
+# A value spilled to a frame slot and then updated or compared goes through a scratch register: `mov slot, r; op $imm, r;
+# mov r, slot` is `op $imm, slot`, and `mov slot, r; cmp $imm, r` (or test r, r) is `cmp $imm, slot`, when nothing reads
+# the register afterwards. The flags are the operation's own either way.
+def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  return 0 if insts.size < 2
+  live_after = Array(UInt64).new(insts.size, 0_u64)
+  live = 0_u64
+  succs.each { |s| live = live | rows[s] }
+  k = insts.size - 1
+  while k >= 0
+    live_after[k] = live
+    inst = insts[k]
+    live = (live & ~writes_of(inst)) | reads_of(inst, amd64_op(inst.opcode))
+    k = k - 1
+  end
+  gone = Array(Bool).new(insts.size, false)
+  removed = 0
+  k = 0
+  while k + 1 < insts.size
+    load = insts[k]
+    if amd64_op(load.opcode) == XOp::LoadFrame && load.asm.nil? && load.size == 64 && !load.fp && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.size == 1 && load.uses[0].kind == OperandKind::FrameSlot && load.defs[0].reg >= 0 && load.defs[0].reg < 16
+      r = load.defs[0].reg
+      slot = load.uses[0]
+      second = insts[k + 1]
+      sop = amd64_op(second.opcode)
+      digit = frame_alu_digit(sop)
+      if digit >= 0 && k + 2 < insts.size && second.asm.nil? && second.size == 64 && second.defs.size == 1 && second.uses.size == 1 && second.defs[0].kind == OperandKind::Physical && second.defs[0].reg == r && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r
+        store = insts[k + 2]
+        if amd64_op(store.opcode) == XOp::StoreFrame && store.asm.nil? && store.size == 64 && !store.fp && store.uses.size == 2 && store.uses[0].kind == OperandKind::Physical && store.uses[0].reg == r && store.uses[1].kind == OperandKind::FrameSlot && store.uses[1].reg == slot.reg && store.uses[1].imm == slot.imm && (live_after[k + 2] & bit_of(r)) == 0_u64 # frame-rmw-dead
+          m = MInst.new(XOp::FrameAluImm.value.to_i32)
+          m.size = 64
+          m.cond = digit
+          m.imm = second.imm
+          m.uses << slot
+          insts[k + 2] = m
+          gone[k] = true
+          gone[k + 1] = true
+          removed = removed + 1
+          k = k + 3
+          next
+        end
+      elsif second.asm.nil? && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0 && (second.size == 64 || second.size == 32) && !second.fp && second.uses.size == 2 && second.uses[1].kind == OperandKind::Physical && second.uses[1].reg == r && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg != r && (sop == XOp::Cmp ? second.defs.empty? : (second.defs.size == 1 && second.defs[0].kind == OperandKind::Physical && second.defs[0].reg == second.uses[0].reg))
+        # The register is the second operand of an ALU operation or a compare: the operation reads the slot itself.
+        m = MInst.new(XOp::FrameAlu.value.to_i32)
+        m.size = second.size
+        m.cond = register_alu_digit(sop)
+        second.defs.each { |d| m.defs << d }
+        m.uses << second.uses[0]
+        m.uses << slot
+        insts[k + 1] = m
+        gone[k] = true
+        removed = removed + 1
+        k = k + 2
+        next
+      elsif second.asm.nil? && (live_after[k + 1] & bit_of(r)) == 0_u64
+        compare = nil.as(Int64?)
+        if sop == XOp::CmpImm && second.size == 64 && second.uses.size == 1 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r && second.defs.empty?
+          compare = second.imm
+        elsif sop == XOp::Test && second.size == 64 && second.uses.size == 2 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r && second.uses[1].kind == OperandKind::Physical && second.uses[1].reg == r && second.defs.empty?
+          compare = 0_i64
+        end
+        if !compare.nil? && compare.as(Int64) >= -2147483648_i64 && compare.as(Int64) <= 2147483647_i64
+          m = MInst.new(XOp::FrameAluImm.value.to_i32)
+          m.size = 64
+          m.cond = 7 # frame-cmp-digit
+          m.imm = compare.as(Int64)
+          m.uses << slot
+          insts[k + 1] = m
+          gone[k] = true
+          removed = removed + 1
+          k = k + 2
+          next
+        end
       end
     end
     k = k + 1

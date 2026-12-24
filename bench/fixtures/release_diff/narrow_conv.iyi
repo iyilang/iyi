@@ -1,0 +1,33 @@
+import std/int
+
+# Checked narrowing conversions at the edges of the target range: values inside convert, and the first one outside
+# stops the program with the same message and status at every tier.
+def to32(x : Int64) : Int32
+  x.to_i32
+end
+
+def to16(x : Int64) : Int16
+  x.to_i16
+end
+
+def to8(x : Int64) : Int8
+  x.to_i8
+end
+
+def check(x : Int64) : Int64
+  to32(x).to_i64 &+ to16(x >> 16).to_i64 &* 3_i64 &+ to8(x >> 40).to_i64 &* 5_i64
+end
+
+puts to32(2147483647_i64)
+puts to32(-2147483648_i64)
+puts to32(0_i64)
+puts to16(32767_i64)
+puts to16(-32768_i64)
+puts to8(127_i64)
+puts to8(-128_i64)
+puts check(123456789_i64)
+puts check(-1_i64)
+puts check(2147483647_i64)
+puts check(-2147483648_i64)
+puts to32(2147483648_i64)
+puts "unreachable"

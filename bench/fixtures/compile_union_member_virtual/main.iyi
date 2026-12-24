@@ -1,0 +1,61 @@
+# What holds a number or an animal holds any animal: the class in the union stands for the ones below it too, though none of
+# them was made when the array, the hash or the box was.
+class Animal
+  getter name : String
+
+  def initialize(@name : String)
+  end
+end
+
+class Dog < Animal
+  def bark : String
+    "woof"
+  end
+end
+
+class Cell(T)
+  property held : T
+
+  def initialize(@held : T)
+  end
+end
+
+def kind(x : Dog) : String
+  "dog"
+end
+
+def kind(x : Animal) : String
+  "animal"
+end
+
+def kind(x : Int32) : String
+  "number"
+end
+
+def kind(x : Nil) : String
+  "nothing"
+end
+
+list = [1, Animal.new("Ada")]
+list << Dog.new("Rex")
+list.each do |held|
+  puts kind(held), held.is_a?(Animal)
+  case held
+  when Dog    then puts held.bark
+  when Animal then puts held.name
+  else             puts "none"
+  end
+end
+
+table = {1 => Animal.new("Bo"), 2 => 7}
+table[3] = Dog.new("Sam")
+table.each { |key, held| puts key, kind(held) }
+
+pair = [Animal.new("Cy"), nil]
+pair << Dog.new("Tex")
+puts pair.map { |held| kind(held) }.join(" ")
+
+cell = Cell.new(true ? Animal.new("Di") : 3)
+cell.held = Dog.new("Max")
+puts kind(cell.held), typeof(cell.held)
+puts list.count { |held| held.is_a?(Dog) }

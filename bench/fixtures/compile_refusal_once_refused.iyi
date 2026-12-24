@@ -1,0 +1,31 @@
+# A def and the program's own code that do not type. `show` is typed before any Tile exists and types all the same, so no
+# refusal is one a Tile made first could change: the program is typed once (bench/selfhost_compile_exercise.sh).
+abstract class Shape
+  abstract def area : Int32
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+
+  def area : Int32
+    7
+  end
+end
+
+def show(s : Shape) : Int32
+  s.area
+end
+
+def victim(x : Int32) : String
+  x.nope
+end
+
+def second(x : Int32) : Int32
+  victim(x)
+end
+
+puts show(Tile.new(3))
+puts 1.zork

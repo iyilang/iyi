@@ -1,0 +1,18 @@
+class Holder
+  property on_drop : (String, Int32 -> Nil)? = nil
+  @pair : (Int32 | String)? = nil
+  @one : (Int32) = 1
+  @meta : (Int32 | Nil).class = Int32
+  @plain : Int32? = nil
+
+  def take(x : (Int32 | String), cb : (Int32 -> Int32)?, &block : (String -> Nil)) : (Int32 | Nil)
+    nil
+  end
+
+  def pick(list : Array((Int32 | String)), fn : ((Int32 -> Int32) | Nil)) : Hash(String, (Int32 -> Int32)?)
+    {} of String => (Int32 -> Int32)?
+  end
+end
+
+alias Fn = (Int32 -> Int32) | Nil
+alias Pair = (Int32 | String)

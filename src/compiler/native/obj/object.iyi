@@ -155,6 +155,9 @@ pub enum FrameOp
   SetFramePointer
   SaveReg
   AllocStack
+  EpilogueStart  # the frame record is about to be popped: a return follows
+  PopFrameRecord # ldp x29, x30 / pop rbp
+  EpilogueEnd    # after the return: the code that follows runs in the frame again
 end
 
 pub struct FrameEvent
@@ -228,6 +231,7 @@ pub class ObjectFile
   property debug_funcs : Array(DebugFunc)
   property frame_descs : Array(FrameDesc)
   property files : Array(String)
+  property debug_files : Array(String)           # the file table DebugFunc rows index
   property build_version : BuildVersion?         # Mach-O LC_BUILD_VERSION
   property linker_options : Array(String)        # Mach-O LC_LINKER_OPTION
   property data_in_code : Array(DataInCodeEntry) # Mach-O LC_DATA_IN_CODE
@@ -238,6 +242,7 @@ pub class ObjectFile
     @debug_funcs = [] of DebugFunc
     @frame_descs = [] of FrameDesc
     @files = [] of String
+    @debug_files = [] of String
     @build_version = nil
     @linker_options = [] of String
     @data_in_code = [] of DataInCodeEntry

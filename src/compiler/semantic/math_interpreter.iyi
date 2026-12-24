@@ -389,7 +389,11 @@ pub class MathInterpreter
     MathExact.new(value.negative?, value.magnitude)
   end
 
-  # The order of two values of one kind: -1, 0 or 1, as `<=>` on the integers they stand for.
+  def self.exact_of_parts(negative : Bool, magnitude : UInt128) : MathExact
+    MathExact.new(negative, magnitude)
+  end
+
+  # The order of two values: -1, 0 or 1, as `<=>` on the integers they stand for.
   def self.compare(left : MathValue, right : MathValue) : Int32
     if left.negative? != right.negative?
       return left.negative? ? -1 : 1

@@ -13,6 +13,7 @@ module compiler/native/link/libc_link
 # The program that does not need it is the static, libc-free executable the native linker writes (elf_exe.iyi);
 # nothing here runs for it.
 
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/obj/elf::{write_object}
 import compiler/native/link/link::{LinkedImage}
@@ -123,7 +124,13 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   args << output
   args << "-rdynamic"
   link_args.each { |arg| args << arg }
+  # The C driver can load linker scripts, plugins and tools not visible in
+  # its arguments. Do not reuse an external link without its actual inputs.
+  BuildInputs.cannot
   ran = Process.run(cc, args)
+  if ran.is_a?(ProcessResult) && (!ran.stderr.empty? || !ran.stdout.empty?)
+    BuildInputs.cannot
+  end
   answer = libc_link_answer(cc, ran, output, why)
   paths.each { |path| File.delete(path) if File.exists?(path) }
   File.delete(output) if File.exists?(output)

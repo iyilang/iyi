@@ -1,0 +1,708 @@
+#!/usr/bin/env python3
+"""native_code_flow.py WORK OPT CG LLC FIRST LAST [--passes P] [--jobs N] [--batch N] [--keep] [--known FILE] [--write]
+
+Random functions through the optimizer, the instruction selector and the register allocator together, against LLVM without
+optimization. A seed is one function of nested branches and loops, or a graph of blocks that only goes forward, over variables of i8, i16, i32, i64 and double in its frame:
+wrapping and checked arithmetic, compares, selects, loads and stores of a 512-byte block at every width, copies and fills by
+loop and by intrinsic, early exits, tests asked again, and calls, of functions written in C that leave nothing in the registers
+they may change and of functions generated before it. No result is undefined: indexes are masked, shift counts and divisors
+bounded, and a double stays finite.
+
+Each batch is one module. OPT (iyi-opt) runs the passes, CG (native_cg) makes the object; llc -O0 makes the other from the same
+text in LLVM's spelling. The C program runs every function on the same inputs and prints a hash of its results and of the
+block. Exits 1 when a function differs, and prints its seed.
+
+With --known the other side is FILE, which holds what LLVM's build printed, and LLC is not run: a host needs no LLVM. The file
+names the text it was made from; --write makes it.
+"""
+import collections
+import concurrent.futures
+import hashlib
+import os
+import random
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+HEADER = """; iyi-ir 1
+source_filename = "code"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external i64 @mix(i64, i64)
+declare external double @mixd(double, i64)
+declare external void @poke(ptr, i64)
+"""
+SIGNATURE = "i64, i64, i32, i32, double, ptr"
+INTS = [8, 16, 32, 64]
+BLOCK = 512
+OUT_OF_TIME = "signal 26"  # LLVM's own build took longer than a function may: nothing to compare with
+C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/time.h>
+#include <stdlib.h>
+#define SPOIL __asm__ volatile("mov $-3,%%rcx; mov %%rcx,%%rdx; mov %%rcx,%%rsi; mov %%rcx,%%rdi; mov %%rcx,%%r8; mov %%rcx,%%r9; mov %%rcx,%%r10; mov %%rcx,%%r11;" \
+  "movq %%rcx,%%xmm0; movq %%rcx,%%xmm1; movq %%rcx,%%xmm2; movq %%rcx,%%xmm3; movq %%rcx,%%xmm4; movq %%rcx,%%xmm5; movq %%rcx,%%xmm6; movq %%rcx,%%xmm7; movq %%rcx,%%xmm8;" \
+  "movq %%rcx,%%xmm9; movq %%rcx,%%xmm10; movq %%rcx,%%xmm11; movq %%rcx,%%xmm12; movq %%rcx,%%xmm13; movq %%rcx,%%xmm14; movq %%rcx,%%xmm15" \
+  ::: "rcx","rdx","rsi","rdi","r8","r9","r10","r11","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15","cc","memory")
+#ifdef HELPERS
+int64_t mix(int64_t a, int64_t b) { uint64_t r = ((uint64_t)a ^ 0x9e3779b97f4a7c15u) * 0xff51afd7ed558ccdu + ((uint64_t)b << 7 | (uint64_t)b >> 57); SPOIL; return (int64_t)r; }
+double mixd(double a, int64_t b) { double r = a * 0.25 + (double)(b & 1023); double volatile kept = r; SPOIL; return kept; }
+/* What the port calls for a long copy or fill. A copy's ranges are apart by contract. */
+void __iyi_native_memcpy(uint8_t *to, const uint8_t *from, uint64_t n) { if (to < from + n && from < to + n) abort(); for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = from[k]; SPOIL; }
+void __iyi_native_memset(uint8_t *to, int64_t v, uint64_t n) { for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = (uint8_t)v; SPOIL; }
+void poke(uint8_t *m, int64_t at) { m[at & 511] ^= 0x5a; m[(at * 7) & 511] += 3; SPOIL; }
+#else
+typedef int64_t (*fn)(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);
+extern fn const table[]; extern int const count, first;
+static int at; static void died(int s) { printf("%d signal %d\n", first + at, s); fflush(stdout); _exit(3); }
+int main(int argc, char **argv) {
+  static uint8_t block[1024] __attribute__((aligned(16)));
+  int only = argc > 1 ? atoi(argv[1]) - first : -1;
+  signal(SIGSEGV, died); signal(SIGILL, died); signal(SIGFPE, died); signal(SIGVTALRM, died); signal(SIGBUS, died); signal(SIGTRAP, died); signal(SIGABRT, died);
+  for (at = 0; at < count; at++) {
+    if (only >= 0 && only != at) continue;
+    uint64_t h = 1469598103934665603u, x = 88172645463325252u + first + at;
+    setitimer(ITIMER_VIRTUAL, &(struct itimerval){{0, 0}, {20, 0}}, 0); /* of its own time: a busy host is no fault */
+    for (int turn = 0; turn < 12; turn++) {
+#define NEXT (x ^= x << 13, x ^= x >> 7, x ^= x << 17)
+      for (int k = 0; k < 1024; k += 8) { uint64_t v = NEXT; if (turn & 1) v &= 0x0303030303030303u; memcpy(block + k, &v, 8); }
+      int64_t a = NEXT, b = NEXT; int32_t c = NEXT, d = NEXT; double g = (double)(int32_t)NEXT / 8;
+      if (turn % 3 == 1) { a = a % 24 - 4; b = b % 12; c = c % 30; d = d % 9 - 2; g = (double)(d * 3); }
+      if (turn == 5) { a = INT64_MAX; b = INT64_MIN; c = INT32_MAX; d = INT32_MIN; }
+      uint64_t r = table[at](a, b, c, d, g, block + 256);
+      h = (h ^ r) * 1099511628211u;
+      for (int k = 0; k < 1024; k += 8) { uint64_t v; memcpy(&v, block + k, 8); h = (h ^ v) * 1099511628211u; }
+    }
+    printf("%d %016llx\n", first + at, (unsigned long long)h);
+  }
+  return 0;
+}
+#endif
+"""
+
+
+class Function:
+    """One function: its text, and whether it calls another generated one."""
+
+    def __init__(self, seed, callees):
+        self.rng, self.seed, self.callees = random.Random(seed), seed, callees
+        self.lines, self.slots, self.names, self.labels = [], [], 0, 0
+        self.loops, self.calls, self.budget = [], False, self.rng.choice([6, 12, 20, 34])
+        self.big = self.rng.random() < .3
+        if self.rng.random() < .15:
+            self.tiny()
+        else:
+            self.build()
+
+    def fresh(self):
+        self.names += 1
+        return f"%v{self.names}"
+
+    def label(self):
+        self.labels += 1
+        return f"l{self.labels}"
+
+    def emit(self, text):
+        self.lines.append("  " + text)
+
+    def make(self, text):
+        v = self.fresh()
+        self.emit(f"{v} = {text}")
+        return v
+
+    def start(self, label):
+        self.lines.append(f"{label}:")
+
+    def jump(self, label):
+        self.emit(f"br label %{label}")
+
+    # Values
+
+    def slot(self, kind):
+        return self.rng.choice([s for s, k in self.slots if k == kind])
+
+    def variable(self, kind):
+        return self.make(f"load {kind}, ptr {self.slot(kind)}, align {max(1, bits(kind) // 8)}")
+
+    def constant(self, kind):
+        n = int(kind[1:])
+        value = self.rng.choice([0, 1, -1, 2, 3, 7, 8, 63, 64, 127, 128, 255, 256, 1000, 32767, 65535, 65536, 2147483647, 4294967295, self.rng.getrandbits(63), -self.rng.randint(1, 300), self.rng.randint(0, 40)])
+        value &= (1 << n) - 1
+        return str(value - (1 << n) if value >> (n - 1) else value)
+
+    def integer(self, n, depth=2):
+        kind, rng = f"i{n}", self.rng
+        roll = rng.random()
+        if depth <= 0 or roll < .25:
+            return self.variable(kind) if rng.random() < .75 else self.constant(kind)
+        if roll < .55:
+            return self.make(f"{rng.choice(['add', 'add', 'sub', 'mul', 'and', 'or', 'xor'])} {kind} {self.integer(n, depth - 1)}, {self.integer(n, depth - 1)}")
+        if roll < .63:
+            count = str(rng.randrange(n)) if rng.random() < .6 else self.make(f"and {kind} {self.integer(n, depth - 1)}, {n - 1}")
+            return self.make(f"{rng.choice(['shl', 'lshr', 'ashr'])} {kind} {self.integer(n, depth - 1)}, {count}")
+        if roll < .68:
+            by = str(rng.choice([2, 3, 4, 5, 7, 8, 10, 16, 64, 100])) if rng.random() < .7 else self.make(f"or {kind} {self.make(f'and {kind} {self.integer(n, depth - 1)}, 63')}, 1")
+            return self.make(f"{rng.choice(['udiv', 'urem', 'sdiv', 'srem'])} {kind} {self.integer(n, depth - 1)}, {by}")
+        if roll < .78:
+            other = rng.choice([m for m in INTS if m != n])
+            v = self.integer(other, depth - 1)
+            return self.make(f"trunc i{other} {v} to {kind}" if other > n else f"{rng.choice(['sext', 'zext'])} i{other} {v} to {kind}")
+        if roll < .84:
+            return self.make(f"select i1 {self.truth()}, {kind} {self.integer(n, depth - 1)}, {kind} {self.integer(n, depth - 1)}")
+        if roll < .88:
+            return self.make(f"zext i1 {self.truth()} to {kind}")
+        if roll < .96 or n != 64:
+            return self.make(f"load {kind}, ptr {self.address(n)}, align 1")
+        return self.make(f"fptosi double {self.double(depth - 1)} to i64")
+
+    def double(self, depth=1):
+        roll = self.rng.random()
+        if depth <= 0 or roll < .4:
+            return self.variable("double")
+        if roll < .8:
+            v = self.make(f"{self.rng.choice(['fadd', 'fsub', 'fmul'])} double {self.double(depth - 1)}, {self.double(depth - 1)}")
+            return self.bounded(v)
+        n = self.rng.choice([8, 32, 64])
+        return self.bounded(self.make(f"sitofp i{n} {self.integer(n, depth - 1)} to double"))
+
+    def bounded(self, v):
+        """The value, or 1.5 where it is not a number of a middling size."""
+        low = self.make(f"fcmp ogt double {v}, -1.0e+15")
+        high = self.make(f"fcmp olt double {v}, 1.0e+15")
+        return self.make(f"select i1 {self.make(f'and i1 {low}, {high}')}, double {v}, double 1.5")
+
+    def truth(self):
+        roll = self.rng.random()
+        if roll < .3:
+            return self.make(f"load i1, ptr {self.rng.choice(self.flags)}, align 1")
+        if roll < .4:
+            return self.make(f"fcmp {self.rng.choice(['oeq', 'une', 'olt', 'ole', 'ogt', 'oge', 'ult', 'uge'])} double {self.variable('double')}, {self.double(1)}")
+        n = self.rng.choice(INTS)
+        if roll < .52:
+            mask = self.make(f"shl i{n} 1, {self.make(f'and i{n} {self.variable(f'i{n}')}, {n - 1}')}")
+            return self.make(f"icmp {self.rng.choice(['eq', 'ne'])} i{n} {self.make(f'and i{n} {self.variable(f'i{n}')}, {mask}')}, 0")
+        order = self.rng.choice(["eq", "ne", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"])
+        return self.make(f"icmp {order} i{n} {self.integer(n, 1)}, {self.integer(n, 1)}")
+
+    def address(self, n):
+        """An address in the block for a value of n bits: a masked index scaled by its width, and sometimes a distance."""
+        rng, size = self.rng, n // 8
+        if rng.random() < .3:
+            return self.make(f"getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, BLOCK - 8)}")
+        limit = (BLOCK // size) // 2 - 1
+        index = self.make(f"and i64 {self.integer(64, 0)}, {limit}") if rng.random() < .5 else \
+            self.make(f"sext i32 {self.make(f'and i32 {self.integer(32, 0)}, {limit}')} to i64")
+        at = self.make(f"getelementptr inbounds i{n}, ptr %m, i64 {index}")
+        return self.make(f"getelementptr inbounds i{n}, ptr {at}, i64 {rng.randrange(1, limit)}") if rng.random() < .35 else at
+
+    # Statements
+
+    def assign(self, kind=None):
+        kind = kind or self.rng.choice(["i8", "i16", "i32", "i32", "i64", "i64", "double"])
+        v = self.double(2) if kind == "double" else self.integer(int(kind[1:]), 3)
+        self.emit(f"store {kind} {v}, ptr {self.slot(kind)}, align {max(1, bits(kind) // 8)}")
+
+    def statement(self, depth):
+        self.budget -= 1
+        rng = self.rng
+        roll = rng.random()
+        if roll < .24 or self.budget <= 0:
+            self.assign()
+        elif roll < .34:
+            n = rng.choice(INTS)
+            if rng.random() < .5:
+                at = self.address(n)
+                old = self.make(f"load i{n}, ptr {at}, align 1")
+                v = self.make(f"{rng.choice(['add', 'sub', 'xor', 'or', 'and'])} i{n} {old}, {self.integer(n, 1)}")
+                self.emit(f"store i{n} {v}, ptr {at}, align 1")
+                if rng.random() < .3:
+                    self.emit(f"store i{n} {v}, ptr {self.slot(f'i{n}')}, align {n // 8}")
+            else:
+                self.emit(f"store i{n} {self.integer(n, 2)}, ptr {self.address(n)}, align 1")
+        elif roll < .39:
+            self.emit(f"store i1 {self.truth()}, ptr {rng.choice(self.flags)}, align 1")
+        elif roll < .47:
+            self.call()
+        elif roll < .50:
+            self.checked()
+        elif roll < .54:
+            self.count_bit() if rng.random() < .7 else self.local_array()
+        elif roll < .58:
+            self.block_operation()
+        elif roll < .64 and depth < 3:
+            self.move_loop()
+        elif roll < .68 and depth < 4:
+            self.range_test(depth)
+        elif roll < .72 and depth < 3:
+            self.scan()
+        elif roll < .74 and depth < 4:
+            self.one_of(depth)
+        elif roll < .76 and self.loops and rng.random() < .8:
+            self.leave_loop()
+        elif roll < .80 and depth < 4:
+            self.short_circuit(depth)
+        elif roll < .88 and depth < 4:
+            self.choice(depth)
+        elif depth < 4 and len(self.loops) < 3:
+            self.loop(depth)
+        else:
+            self.assign()
+
+    def body(self, depth, most=4):
+        for _ in range(self.rng.randint(1, most)):
+            self.statement(depth)
+
+    def choice(self, depth):
+        yes, no, end = self.label(), self.label(), self.label()
+        other = self.rng.random() < .55
+        self.emit(f"br i1 {self.truth()}, label %{yes}, label %{no if other else end}")
+        self.start(yes)
+        self.body(depth + 1, 3)
+        self.jump(end)
+        if other:
+            self.start(no)
+            self.body(depth + 1, 3)
+            self.jump(end)
+        self.start(end)
+
+    def short_circuit(self, depth):
+        """`a && b`, `a || b` and a third behind them: a truth value kept from whichever test decided it."""
+        rng, kept = self.rng, self.own_slot("i1")
+        first, join, yes, end = self.truth(), self.label(), self.label(), self.label()
+        for _ in range(rng.randint(1, 2)):
+            more, known = self.label(), rng.random() < .5
+            self.emit(f"store i1 {'true' if known else 'false'}, ptr {kept}, align 1")
+            self.emit(f"br i1 {first}, label %{join if known else more}, label %{more if known else join}")
+            self.start(more)
+            first = self.truth()
+        self.emit(f"store i1 {first}, ptr {kept}, align 1")
+        self.jump(join)
+        self.start(join)
+        if rng.random() < .3:
+            self.assign()
+        self.emit(f"br i1 {self.make(f'load i1, ptr {kept}, align 1')}, label %{yes}, label %{end}")
+        self.start(yes)
+        self.body(depth + 1, 2)
+        self.jump(end)
+        self.start(end)
+
+    def range_test(self, depth):
+        n = self.rng.choice(INTS)
+        x, low = self.variable(f"i{n}"), self.rng.randint(-20, 90)
+        sign = self.rng.choice("su") if n > 8 or low < 0 else "u"
+        if sign == "u":
+            low = abs(low)
+        high, more, yes, end = low + self.rng.randint(-2, 30), self.label(), self.label(), self.label()
+        self.emit(f"br i1 {self.make(f'icmp {sign}ge i{n} {x}, {low}')}, label %{more}, label %{end}")
+        self.start(more)
+        self.emit(f"br i1 {self.make(f'icmp {sign}le i{n} {x}, {high}')}, label %{yes}, label %{end}")
+        self.start(yes)
+        self.body(depth + 1, 2)
+        self.jump(end)
+        self.start(end)
+
+    def loop(self, depth):
+        rng, n = self.rng, self.rng.choice([32, 32, 64])
+        head, inner, step, end = self.label(), self.label(), self.label(), self.label()
+        i = self.own_slot(f"i{n}")
+        self.emit(f"store i{n} 0, ptr {i}, align {n // 8}")
+        most = [11, 5, 3][len(self.loops)]
+        bound = str(rng.randint(1, most)) if rng.random() < .5 else self.make(f"and i{n} {self.variable(f'i{n}')}, {[7, 7, 3][len(self.loops)]}")
+        self.jump(head)
+        self.start(head)
+        at = self.make(f"load i{n}, ptr {i}, align {n // 8}")
+        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'slt', 'ult'])} i{n} {at}, {bound}')}, label %{inner}, label %{end}")
+        self.start(inner)
+        self.loops.append((step, end))
+        self.body(depth + 1, 5)
+        if rng.random() < .4:
+            self.emit(f"store i{n} {self.make(f'add i{n} {self.variable(f'i{n}')}, {at}')}, ptr {self.slot(f'i{n}')}, align {n // 8}")
+        self.loops.pop()
+        self.jump(step)
+        self.start(step)
+        now = self.make(f"load i{n}, ptr {i}, align {n // 8}")
+        self.emit(f"store i{n} {self.make(f'add nsw i{n} {now}, 1')}, ptr {i}, align {n // 8}")
+        self.jump(head)
+        self.start(end)
+
+    def scan(self):
+        """A walk over the elements a count in the block allows, each index checked against the count read again."""
+        rng, n, w = self.rng, self.rng.choice(INTS), self.rng.choice([32, 32, 64])
+        head, inner, fine, out, end = [self.label() for _ in range(5)]
+        i, size = self.own_slot(f"i{w}"), self.make(f"getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, 60) * 8}")
+        self.emit(f"store i{w} {self.make(f'and i{w} {self.integer(w, 1)}, 15')}, ptr {size}, align {w // 8}")
+        self.emit(f"store i{w} {rng.choice(['0', '0', '1'])}, ptr {i}, align {w // 8}")
+        self.jump(head)
+        self.start(head)
+        at = self.make(f"load i{w}, ptr {i}, align {w // 8}")
+        self.emit(f"br i1 {self.make(f'icmp slt i{w} {at}, {self.make(f'load i{w}, ptr {size}, align {w // 8}')}')}, label %{inner}, label %{end}")
+        self.start(inner)
+        self.emit(f"br i1 {self.make(f'icmp ult i{w} {at}, {self.make(f'load i{w}, ptr {size}, align {w // 8}')}')}, label %{fine}, label %{out}")
+        self.start(out)
+        self.emit("ret i64 -7")
+        self.start(fine)
+        index = self.make(f"and i64 {self.make(f'sext i32 {at} to i64') if w == 32 else at}, 15")
+        place = self.make(f"getelementptr inbounds i{n}, ptr %m, i64 {self.make(f'add i64 {index}, {rng.randrange(0, 33)}')}")
+        v, total = self.make(f"load i{n}, ptr {place}, align 1"), self.slot(f"i{n}")
+        self.emit(f"store i{n} {self.make(f'{rng.choice(['add', 'xor', 'sub'])} i{n} {self.make(f'load i{n}, ptr {total}, align {n // 8}')}, {v}')}, ptr {total}, align {n // 8}")
+        if rng.random() < .5:
+            self.emit(f"store i{n} {self.make(f'add i{n} {v}, {rng.randint(1, 9)}')}, ptr {place}, align 1")
+        self.loops.append((head + "s", end))
+        if rng.random() < .4:
+            self.leave_loop()
+        self.loops.pop()
+        self.jump(head + "s")
+        self.start(head + "s")
+        self.emit(f"store i{w} {self.make(f'add nsw i{w} {at}, 1')}, ptr {i}, align {w // 8}")
+        self.jump(head)
+        self.start(end)
+
+    def one_of(self, depth):
+        """One value compared with constant after constant."""
+        rng, n, end = self.rng, self.rng.choice(INTS), self.label()
+        x = self.make(f"and i{n} {self.variable(f'i{n}')}, {rng.choice([7, 15, 127])}")
+        for value in rng.sample(range(-1, 12), rng.randint(2, 7)):
+            yes, no = self.label(), self.label()
+            self.emit(f"br i1 {self.make(f'icmp eq i{n} {x}, {value}')}, label %{yes}, label %{no}")
+            self.start(yes)
+            self.assign()
+            self.jump(end if rng.random() < .8 else no)
+            self.start(no)
+        self.jump(end)
+        self.start(end)
+
+    def leave_loop(self):
+        on = self.label()
+        self.emit(f"br i1 {self.truth()}, label %{self.rng.choice(self.rng.choice(self.loops[-2:]))}, label %{on}")
+        self.start(on)
+
+    def checked(self):
+        """An operation whose overflow leaves the function, or picks another way."""
+        rng, n = self.rng, self.rng.choice([32, 32, 64, 64, 8, 16])
+        name = rng.choice(["sadd", "uadd", "ssub", "usub", "smul", "umul"] if n >= 32 else ["sadd", "uadd", "ssub", "usub"])
+        pair = self.make(f"intrinsic llvm.{name}.with.overflow.i{n}(i{n} {self.integer(n, 1)}, i{n} {self.integer(n, 1)})")
+        value, over = self.make(f"extractvalue {{ i{n}, i1 }} {pair}, 0"), self.make(f"extractvalue {{ i{n}, i1 }} {pair}, 1")
+        bad, fine = self.label(), self.label()
+        self.emit(f"br i1 {over}, label %{bad}, label %{fine}")
+        self.start(bad)
+        if rng.random() < .3:
+            self.emit(f"ret i64 {self.variable('i64')}")
+        else:
+            self.assign()
+            self.jump(fine)
+        self.start(fine)
+        self.emit(f"store i{n} {value}, ptr {self.slot(f'i{n}')}, align {n // 8}")
+
+    def count_bit(self):
+        """A checked step of one that a bit test picks."""
+        rng, n = self.rng, self.rng.choice([32, 64])
+        kind, where = f"i{n}", self.slot(f"i{n}")
+        x, m = self.variable(kind), str(1 << rng.randrange(n - 1))
+        if rng.random() < .4:
+            m = self.make(f"shl {kind} 1, {self.make(f'and {kind} {self.variable(kind)}, {n - 1}')}")
+        cond = self.make(f"icmp {rng.choice(['eq', 'ne'])} {kind} {self.make(f'and {kind} {x}, {m}')}, 0")
+        yes, no, fine, over, end = [self.label() for _ in range(5)]
+        self.emit(f"br i1 {cond}, label %{yes}, label %{no}")
+        self.start(yes)
+        value = self.make(f"load {kind}, ptr {where}, align {n // 8}")
+        pair = self.make(f"intrinsic llvm.{rng.choice(['sadd', 'ssub', 'uadd', 'usub'])}.with.overflow.{kind}({kind} {value}, {kind} 1)")
+        result, flag = self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 0"), self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 1")
+        self.emit(f"br i1 {self.make(f'intrinsic llvm.expect.i1(i1 {flag}, i1 false)')}, label %{over}, label %{fine}")
+        self.start(over)
+        self.emit("ret i64 -9")
+        self.start(fine)
+        self.emit(f"store {kind} {result}, ptr {where}, align {n // 8}")
+        self.jump(end)
+        self.start(no)
+        self.jump(end)
+        self.start(end)
+
+    def local_array(self):
+        """Eight elements in the frame, filled, written and read through an index that is not known."""
+        rng, n = self.rng, self.rng.choice(INTS)
+        name = self.own_slot(f"[8 x i{n}]")
+        self.emit(f"intrinsic llvm.memset.p0.i64(ptr {name}, i8 {rng.choice([0, 0, 3])}, i64 {n}, i1 false)")
+        for _ in range(rng.randint(1, 3)):
+            at = self.make(f"getelementptr inbounds i{n}, ptr {name}, i64 {self.make(f'and i64 {self.integer(64, 1)}, 7')}")
+            if rng.random() < .5:
+                self.emit(f"store i{n} {self.integer(n, 1)}, ptr {at}, align {n // 8}")
+        at = self.make(f"getelementptr inbounds i{n}, ptr {name}, i64 {self.make(f'and i64 {self.integer(64, 1)}, 7')}")
+        self.emit(f"store i{n} {self.make(f'load i{n}, ptr {at}, align {n // 8}')}, ptr {self.slot(f'i{n}')}, align {n // 8}")
+
+    def call(self):
+        rng = self.rng
+        roll = rng.random()
+        if roll < .4:
+            v = self.make(f"call i64 (i64, i64) @mix(i64 {self.integer(64, 1)}, i64 {self.integer(64, 1)})")
+            self.emit(f"store i64 {v}, ptr {self.slot('i64')}, align 8")
+        elif roll < .55:
+            v = self.bounded(self.make(f"call double (double, i64) @mixd(double {self.double(1)}, i64 {self.integer(64, 0)})"))
+            self.emit(f"store double {v}, ptr {self.slot('double')}, align 8")
+        elif roll < .7 or self.loops or not self.callees:
+            self.emit(f"call void (ptr, i64) @poke(ptr %m, i64 {self.integer(64, 1)})")
+        else:
+            self.calls = True
+            callee = rng.choice(self.callees)
+            arguments = f"i64 {self.integer(64, 1)}, i64 {self.integer(64, 0)}, i32 {self.integer(32, 1)}, i32 {self.integer(32, 0)}, double {self.double(0)}, ptr %m"
+            v = self.make(f"call i64 ({SIGNATURE}) @f{callee}({arguments})")
+            self.emit(f"store i64 {v}, ptr {self.slot('i64')}, align 8")
+
+    def block_operation(self):
+        size = self.rng.choice([1, 7, 8, 12, 16, 24, 31, 32, 48, 64, 72, 100, 128, 200])
+        here = self.make(f"getelementptr inbounds i8, ptr %m, i64 {self.rng.randrange(0, 256 - size + 1)}")
+        if self.rng.random() < .5:
+            there = self.make(f"getelementptr inbounds i8, ptr %m, i64 {256 + self.rng.randrange(0, 256 - size + 1)}")
+            pair = [here, there]
+            self.rng.shuffle(pair)
+            self.emit(f"intrinsic llvm.memcpy.p0.p0.i64(ptr {pair[0]}, ptr {pair[1]}, i64 {size}, i1 false)")
+        else:
+            self.emit(f"intrinsic llvm.memset.p0.i64(ptr {here}, i8 {self.rng.choice([0, 0, 0, 255, 7])}, i64 {size}, i1 false)")
+
+    def move_loop(self):
+        """A copy or a fill of elements, one a turn; the ranges of a copy may meet."""
+        rng, n, w = self.rng, self.rng.choice(INTS), self.rng.choice([32, 64])
+        head, inner, end = self.label(), self.label(), self.label()
+        i = self.own_slot(f"i{w}")
+        self.emit(f"store i{w} 0, ptr {i}, align {w // 8}")
+        bound = self.make(f"and i{w} {self.integer(w, 1)}, {rng.choice([7, 15, 31])}")
+        source = self.make(f"getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, 256)}")
+        dest = self.make(f"getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, 256)}")
+        fill = None if rng.random() < .6 else rng.choice(["0", "-1", self.variable(f"i{n}")])
+        self.jump(head)
+        self.start(head)
+        at = self.make(f"load i{w}, ptr {i}, align {w // 8}")
+        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'ult'])} i{w} {at}, {bound}')}, label %{inner}, label %{end}")
+        self.start(inner)
+        index = self.make(f"sext i32 {at} to i64") if w == 32 else at
+        v = fill or self.make(f"load i{n}, ptr {self.make(f'getelementptr inbounds i{n}, ptr {source}, i64 {index}')}, align 1")
+        self.emit(f"store i{n} {v}, ptr {self.make(f'getelementptr inbounds i{n}, ptr {dest}, i64 {index}')}, align 1")
+        self.emit(f"store i{w} {self.make(f'add nsw i{w} {at}, 1')}, ptr {i}, align {w // 8}")
+        self.jump(head)
+        self.start(end)
+
+    def graph(self):
+        """Blocks that branch to any block after them, on a few truth values asked again and again or on compares of one value."""
+        rng = self.rng
+        self.asked = [self.make(f"load i1, ptr {name}, align 1") for name in self.flags] if rng.random() < .7 else []
+        one = self.variable("i32")
+        names = [self.label() for _ in range(rng.randint(5, 12))]
+        self.jump(names[0])
+        for k, name in enumerate(names[:-1]):
+            self.start(name)
+            for _ in range(rng.choice([0, 0, 1, 1, 2])):
+                self.statement(3) if rng.random() < .5 else self.assign()
+            ways = [names[min(len(names) - 1, k + 1 + int(rng.expovariate(.8)))] for _ in range(2)]
+            roll = rng.random()
+            if roll < .25 or ways[0] == ways[1]:
+                self.jump(ways[0])
+            else:
+                cond = rng.choice(self.asked) if self.asked and roll < .8 else self.make(f"icmp {rng.choice(['sge', 'sle', 'uge', 'ule', 'slt', 'sgt'])} i32 {one}, {rng.randint(-6, 20)}")
+                self.emit(f"br i1 {cond}, label %{ways[0]}, label %{ways[1]}")
+        self.start(names[-1])
+
+    def own_slot(self, kind):
+        """A slot no other statement writes."""
+        name = f"%own{len(self.allocas)}"
+        self.allocas.append((name, kind))
+        return name
+
+    def tiny(self):
+        """A few operations on the parameters: what a caller takes in line."""
+        self.allocas, self.flags, rng = [], [], self.rng
+        x = self.make(f"{rng.choice(['add', 'xor', 'mul'])} i64 %a, {rng.choice(['%b', '7', '-3'])}")
+        y = self.make("sext i32 %c to i64")
+        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'ult', 'eq'])} i32 %d, {rng.randint(0, 9)}')}, label %yes, label %no")
+        self.start("yes")
+        if rng.random() < .5:
+            self.emit(f"store i64 {x}, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, 64) * 8}')}, align 1")
+        self.emit(f"ret i64 {self.make(f'add i64 {x}, {y}')}")
+        self.start("no")
+        self.emit(f"ret i64 {self.make(f'sub i64 {y}, {x}')}")
+
+    def build(self):
+        self.allocas, self.flags = [], []
+        rng = self.rng
+        for kind in ["i8", "i16", "i32", "i64", "double"]:
+            for k in range(rng.randint(1, 3) + (rng.randint(2, 5) if self.big and kind in ("i64", "i32", "double") else 0)):
+                self.slots.append((f"%{kind}.{k}", kind))
+        for k in range(rng.randint(1, 3)):
+            self.flags.append(f"%i1.{k}")
+        for name, kind in self.slots:
+            if kind == "double":
+                v = "%g" if rng.random() < .6 else self.make("sitofp i32 %d to double")
+            else:
+                source, width = rng.choice([("%a", 64), ("%b", 64), ("%c", 32), ("%d", 32)])
+                n = int(kind[1:])
+                v = source if width == n else self.make(f"{'trunc' if width > n else 'sext'} i{width} {source} to {kind}")
+                if rng.random() < .5:
+                    v = self.make(f"xor {kind} {v}, {rng.randint(0, 100)}")
+            self.emit(f"store {kind} {v}, ptr {name}, align {bits(kind) // 8}")
+        for name in self.flags:
+            self.emit(f"store i1 {self.make(f'icmp slt i32 {rng.choice(['%c', '%d'])}, {rng.randint(-5, 20)}')}, ptr {name}, align 1")
+        if rng.random() < .45:
+            self.graph()
+        while self.budget > 0:
+            self.statement(0)
+        total = self.variable("i64")
+        for name, kind in self.slots:
+            v = self.make(f"load {kind}, ptr {name}, align {bits(kind) // 8}")
+            if kind == "double":
+                v = self.make(f"bitcast double {v} to i64")
+            elif kind != "i64":
+                v = self.make(f"sext {kind} {v} to i64")
+            total = self.make(f"xor i64 {self.make(f'mul i64 {total}, 31')}, {v}")
+        self.emit(f"ret i64 {total}")
+
+    def text(self):
+        frame = [f"  {name} = alloca {kind}, align {bits(kind) // 8}" for name, kind in self.slots + self.allocas]
+        frame += [f"  {name} = alloca i1, align 1" for name in self.flags]
+        head = f"define external i64 @f{self.seed}(i64 %a, i64 %b, i32 %c, i32 %d, double %g, ptr %m) {{\nentry:\n"
+        return head + "\n".join(frame + self.lines) + "\n}\n"
+
+
+def bits(kind):
+    """The width of a value of this type, or of an array's element."""
+    return 64 if kind == "double" else 8 if kind == "i1" else int(kind.rstrip("]").rsplit("i", 1)[1])
+
+
+def module(first, last):
+    leaves, parts = [], []
+    for seed in range(first, last):
+        made = Function(seed, leaves[-6:])
+        if not made.calls:
+            leaves.append(seed)
+        parts.append(made.text())
+    return HEADER + "\n" + "\n".join(parts)
+
+
+def llvm_text(text):
+    """The same module as LLVM reads it: an intrinsic is a declared function there."""
+    declared = {}
+
+    def call(found):
+        name, arguments = found[2], found[3]
+        if "with.overflow" in name:
+            kind = name.rsplit(".", 1)[1]
+            declared[name] = f"declare {{ {kind}, i1 }} @{name}({kind}, {kind})"
+            result = f"{{ {kind}, i1 }}"
+        elif "expect" in name:
+            declared[name] = f"declare i1 @{name}(i1, i1)"
+            result = "i1"
+        else:
+            declared[name] = f"declare void @{name}({'ptr, ptr' if 'memcpy' in name else 'ptr, i8'}, i64, i1)"
+            result = "void"
+        return f"{found[1]}call {result} @{name}({arguments})"
+
+    body = re.sub(r"(?m)^(  (?:%\S+ = )?)intrinsic (\S+?)\((.*)\)$", call, text)
+    return body.replace("declare external", "declare").replace("define external", "define") + "\n" + "\n".join(declared.values()) + "\n"
+
+
+def run(command, limit=300, environment=None):
+    return subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=limit, env={**os.environ, **(environment or {})})
+
+
+def batch(options, first, last):
+    """The seeds of one batch that differ, each with what was seen."""
+    work = options["work"] / f"b{first}"
+    work.mkdir(parents=True, exist_ok=True)
+    text = module(first, last)
+    (work / "m.ir").write_text(text)
+    (work / "m.ll").write_text(llvm_text(text))
+    entries = ", ".join(f"f{s}" for s in range(first, last))
+    externs = "\n".join(f"extern int64_t f{s}(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);" for s in range(first, last))
+    (work / "table.c").write_text(f"#include <stdint.h>\ntypedef int64_t (*fn)(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);\n{externs}\nfn const table[] = {{{entries}}};\nint const count = {last - first}, first = {first};\n")
+    seen, sides, steps, known = {}, ["port"], [], options["known"].get(first)
+    mark = f"{first} {last} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
+    if known is None:
+        sides.insert(0, "llvm")
+        steps.append(["llc", [options["llc"], "-O0", "-filetype=obj", "-relocation-model=pic", work / "m.ll", "-o", work / "llvm.o"]])
+    elif known[0] != mark:
+        return [(first, f"seeds {first} to {last - 1}: the generator writes another text than the file was made from")]
+    else:
+        seen["llvm"] = dict(zip(range(first, last), known[1:]))
+    current = work / "m.ir"
+    if options["passes"]:
+        made = run([options["opt"], "run", "--verify-each", options["passes"], current], environment={"IYI_TIME_PASSES": "1"})
+        for name, count in re.findall(r"(?m)^opt-time\t(\S+)\t(\d+)", made.stderr):
+            with options["lock"]:
+                options["rewritten"][name] += int(count)
+        if made.returncode:
+            return [(first, f"seeds {first} to {last - 1}: the optimizer: {made.stderr.strip()[:300]}")]
+        current = work / "opt.ir"
+        current.write_text(made.stdout)
+    steps.append(["native_cg", [options["cg"], "obj", current, work / "port.o"]])
+    for name, command in steps:
+        made = run(command)
+        if made.returncode:
+            return [(first, f"seeds {first} to {last - 1}: {name}: {(made.stderr + made.stdout).strip()[:300]}")]
+    for side in sides:
+        made = run(["cc", work / f"{side}.o", work / "table.c", options["work"] / "main.o", options["work"] / "helpers.o", "-o", work / side])
+        if made.returncode:
+            return [(first, f"seeds {first} to {last - 1}: link {side}: {made.stderr.strip()[:300]}")]
+        lines = {}
+        made = run([work / side])
+        for line in made.stdout.splitlines():
+            lines[int(line.split()[0])] = line
+        if made.returncode:
+            # One function ended the program: each of the rest is run alone.
+            for seed in range(first, last):
+                if seed not in lines:
+                    alone = run([work / side, seed])
+                    lines[seed] = alone.stdout.strip() or f"{seed} status {alone.returncode}"
+        seen[side] = lines
+    if known is None:
+        with options["lock"]:
+            options["written"][first] = [mark] + [seen["llvm"][s] for s in range(first, last)]
+    wrong = [(s, f"seed {s}: LLVM {seen['llvm'].get(s)}, the port {seen['port'].get(s)}") for s in range(first, last) if seen["llvm"].get(s) != seen["port"].get(s) and not (seen["llvm"].get(s) or "").endswith(OUT_OF_TIME)]
+    if not options["keep"] and not wrong:
+        for path in work.iterdir():
+            path.unlink()
+        work.rmdir()
+    return wrong
+
+
+def main():
+    arguments, options = [], {"passes": "release", "jobs": "2", "batch": "200", "keep": False, "write": False, "known": None}
+    rest = iter(sys.argv[1:])
+    for word in rest:
+        if word in ("--keep", "--write"):
+            options[word[2:]] = True
+        elif word.startswith("--"):
+            options[word[2:]] = next(rest)
+        else:
+            arguments.append(word)
+    options["work"] = Path(arguments[0]).resolve()
+    options["opt"], options["cg"], options["llc"] = arguments[1:4]
+    first, last, size = int(arguments[4]), int(arguments[5]), int(options["batch"])
+    options["work"].mkdir(parents=True, exist_ok=True)
+    (options["work"] / "main.c").write_text(C)
+    for name, flags in (("main", []), ("helpers", ["-DHELPERS"])):
+        subprocess.run(["cc", "-O1", *flags, "-c", options["work"] / "main.c", "-o", options["work"] / f"{name}.o"], check=True)
+    options["lock"], options["rewritten"], options["written"] = threading.Lock(), collections.Counter(), {}
+    path, options["known"] = options["known"], {}
+    if path and not options["write"]:
+        for part in Path(path).read_text().split("\n\n"):
+            rows = part.strip().split("\n")
+            options["known"][int(rows[0].split()[0])] = rows
+    wrong = 0
+    with concurrent.futures.ThreadPoolExecutor(int(options["jobs"])) as pool:
+        for found in pool.map(lambda start: batch(options, start, min(last, start + size)), range(first, last, size)):
+            for _, what in found:
+                print(what, flush=True)
+            wrong += len(found)
+    if path and options["write"]:
+        Path(path).write_bytes(("\n\n".join("\n".join(rows) for _, rows in sorted(options["written"].items())) + "\n").encode())
+    if options["rewritten"]:
+        print("functions rewritten: " + ", ".join(f"{name} {count}" for name, count in options["rewritten"].items()), flush=True)
+    print(f"code flow: {options['passes'] or 'no passes'}: {last - first} functions, {wrong} wrong", flush=True)
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

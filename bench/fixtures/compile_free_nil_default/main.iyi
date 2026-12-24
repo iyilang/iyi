@@ -1,0 +1,44 @@
+# A parameter written `Array(A)? = nil` of a def with `forall A`, given nil, positionally or by name: the Nil alternative of
+# the union takes the argument and the generic one never looks `A` up, so `A` stays unbound and the body, which does not name
+# it, is typed. A value binds it.
+class Statement
+  def exec(args : Array(A)? = nil) forall A
+    args.nil? ? "nil" : args.class.to_s
+  end
+
+  def scalar(*prefix : *T, args : Array(A)? = nil) forall T, A
+    args.nil? ? "nil #{prefix.size}" : "#{args.class} #{prefix.size}"
+  end
+
+  def many(args : Hash(String, A) | Array(A) | Nil = nil) forall A
+    args.nil? ? "nil" : args.class.to_s
+  end
+
+  def sized(args : Array(A)? = nil, &block : Int32 -> Int32) forall A
+    block.call(args.nil? ? 0 : args.size).to_s
+  end
+
+  def sized_with(args : Array(A)? = nil) forall A
+    args.nil? ? "nil" : [] of A
+    args.nil? ? "nil" : args.size.to_s
+  end
+end
+
+s = Statement.new
+puts s.exec
+puts s.exec(nil)
+puts s.exec(args: nil)
+puts s.exec([1])
+puts s.exec(args: ["a", "b"])
+puts s.scalar(1, nil)
+puts s.scalar(1, args: nil)
+puts s.scalar(1, 2, args: [true])
+puts s.scalar
+puts s.many(nil)
+puts s.many(args: nil)
+puts s.many({"k" => 1})
+puts s.many([1.5])
+puts s.sized(nil) { |n| n + 1 }
+puts s.sized(args: nil) { |n| n + 1 }
+puts s.sized([1, 2, 3]) { |n| n + 1 }
+puts s.sized_with([1, 2])

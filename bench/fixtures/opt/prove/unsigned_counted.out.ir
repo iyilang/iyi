@@ -36,12 +36,12 @@ define internal void @checked_add() {
 entry:
   br label %head
 head:
-  %i = phi i32 [ 0, label %entry ], [ %next, label %latch ]
+  %i = phi i32 [ 0, label %entry ], [ %0, label %latch ]
   %more = icmp ult i32 %i, 10
   br i1 %more, label %body, label %done
 body:
   %pair = intrinsic llvm.uadd.with.overflow.i32(i32 %i, i32 1)
-  %next = extractvalue { i32, i1 } %pair, 0
+  %0 = add nuw nsw i32 %i, 1
   br i1 false, label %failed, label %latch
 failed:
   unreachable

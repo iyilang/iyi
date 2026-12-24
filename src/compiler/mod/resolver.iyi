@@ -1,0 +1,70 @@
+module compiler/mod/resolver
+
+import std/semantic_version::{SemanticVersion}
+import compiler/mod/modfile::{ModFile, Requirement, mod_fail}
+
+# Minimal version selection, SPEC.md III.7's whole algorithm: for each module in the graph, take the highest of the
+# minimum versions anything asked for (hosted src/compiler/iyi/mod/resolver.cr). The walk's worklist is the root's
+# requirements, every visited module's own manifest feeds it, and a path's answer only ever goes up.
+
+pub class Selection
+  getter path : String
+  getter version : SemanticVersion
+
+  def initialize(@path : String, @version : SemanticVersion)
+  end
+
+  def to_s : String
+    "#{@path} v#{@version}"
+  end
+end
+
+pub class Resolver
+  # *root* is the program's own manifest. The block answers a module's manifest at an exact version - from a checkout,
+  # a cache or a fetch - and its cost is why visited pairs are asked exactly once.
+  def self.resolve(root : ModFile, & : String, SemanticVersion -> ModFile) : Array(Selection)
+    chosen_paths = [] of String
+    chosen_versions = [] of SemanticVersion
+    queue = [] of Requirement
+    root.requirements.each { |requirement| queue << requirement }
+    visited = Hash(String, Bool).new
+    head = 0
+
+    while head < queue.size
+      requirement = queue[head]
+      head += 1
+      if requirement.path == root.path
+        mod_fail("#{root.path} requires itself; a module's own version is whatever is checked out")
+      end
+
+      at = -1
+      i = 0
+      while i < chosen_paths.size
+        at = i if chosen_paths[i] == requirement.path
+        i += 1
+      end
+      if at < 0
+        chosen_paths << requirement.path
+        chosen_versions << requirement.version
+      elsif (requirement.version <=> chosen_versions[at]) > 0
+        chosen_versions[at] = requirement.version
+      end
+
+      # The manifest of the exact version asked for, even when a higher one is already chosen: its requirements are
+      # still minimums the graph stated, and MVS honours every stated minimum.
+      key = "#{requirement.path} v#{requirement.version}"
+      next if visited.has_key?(key)
+      visited[key] = true
+      manifest = yield requirement.path, requirement.version
+      unless manifest.path == requirement.path
+        mod_fail("#{requirement.path} v#{requirement.version} says it is '#{manifest.path}'; " \
+                 "identity is the path, and these disagree")
+      end
+      manifest.requirements.each { |next_requirement| queue << next_requirement }
+    end
+
+    selections = [] of Selection
+    chosen_paths.each_with_index { |path, index| selections << Selection.new(path, chosen_versions[index]) }
+    selections.sorted_by { |selection| selection.path }
+  end
+end

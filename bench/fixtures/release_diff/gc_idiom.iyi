@@ -1,0 +1,225 @@
+@[Unsafe("raw buffers filled and copied while the marker walks, and an object's mark byte set by hand")]
+# Buffers copied and filled an element at a time while a mark runs beside the program: a buffer of references moves out of an
+# object the marker has not reached into one it has finished, its old slots are filled with nil, and the buffers of integers
+# beside it are copied and cleared at the same moment. The loops over integers are memcpy and memset; the loop over references is
+# not, because each store in it has the collector's barrier, and without that every payload here is freed under the holder.
+# A round counts when its move fell under a mark with the payloads still white. The program ends after twenty of them, after 400
+# rounds, or after 100 where none counted: on Windows the marker reaches the payloads before the move every time, with hosted's
+# build too, and 400 rounds take 53 s of CPU there, too much for the gate's 20 s on a runner of four cores. So the count is not
+# printed.
+import std/int
+
+class Payload
+  getter seed : Int64
+  getter words : Pointer(Int64)
+
+  def initialize(@seed : Int64)
+    @words = Pointer(Int64).malloc(24_u64)
+    fill_from(@words, 24, @seed)
+  end
+
+  def intact? : Bool
+    i = 0
+    while i < 24
+      return false if @words[i] != @seed &+ i.to_i64
+      i += 1
+    end
+    true
+  end
+end
+
+def fill_from(p : Pointer(Int64), n : Int32, seed : Int64) : Nil
+  i = 0
+  while i < n
+    p[i] = seed &+ i.to_i64
+    i += 1
+  end
+end
+
+class Cell
+  property next_cell : Cell?
+  property refs : Pointer(Payload?)
+  property ints : Pointer(Int64)
+
+  def initialize(@next_cell : Cell?, @refs : Pointer(Payload?), @ints : Pointer(Int64))
+  end
+end
+
+class Roots
+  @@holder : Cell? = nil
+
+  def self.holder : Cell?
+    @@holder
+  end
+
+  def self.holder=(v : Cell?) : Cell?
+    @@holder = v
+  end
+end
+
+SLOTS =    40
+CHAIN = 60000
+
+def new_refs : Pointer(Payload?)
+  Pointer(Payload?).malloc(SLOTS.to_u64)
+end
+
+@[NoInline]
+def build_chain(seed : Int64) : Cell
+  refs = new_refs
+  ints = Pointer(Int64).malloc(200_u64)
+  fill_from(ints, 200, seed)
+  i = 0
+  while i < SLOTS
+    refs[i] = Payload.new(seed &+ i.to_i64 &* 1000_i64)
+    i += 1
+  end
+  head = Cell.new(nil, refs, ints)
+  none = Pointer(Payload?).new(0_u64)
+  zero = Pointer(Int64).new(0_u64)
+  i = 1
+  while i < CHAIN
+    head = Cell.new(head, none, zero)
+    i += 1
+  end
+  head
+end
+
+def tail(link : Cell) : Cell
+  cursor = link
+  while following = cursor.next_cell
+    cursor = following
+  end
+  cursor
+end
+
+@[NoInline]
+def copy_refs(d : Pointer(Payload?), s : Pointer(Payload?), n : Int32) : Nil
+  i = 0
+  while i < n
+    d[i] = s[i]
+    i += 1
+  end
+end
+
+@[NoInline]
+def drop_refs(d : Pointer(Payload?), n : Int32) : Nil
+  i = 0
+  while i < n
+    d[i] = nil
+    i += 1
+  end
+end
+
+@[NoInline]
+def copy_ints(d : Pointer(Int64), s : Pointer(Int64), n : Int32) : Nil
+  i = 0
+  while i < n
+    d[i] = s[i]
+    i += 1
+  end
+end
+
+@[NoInline]
+def clear_ints(d : Pointer(Int64), n : Int32) : Nil
+  i = 0
+  while i < n
+    d[i] = 0_i64
+    i += 1
+  end
+end
+
+def allocate_until_marking : Bool
+  burned = 0_u64
+  limit = IyiMark.budget * 2_u64
+  while burned < limit
+    block = Pointer(UInt8).malloc(64_u64)
+    block.value = 1_u8
+    burned = burned + 64_u64
+    return true if IyiMark.marking?
+  end
+  false
+end
+
+def churn(bytes : UInt64) : Nil
+  burned = 0_u64
+  while burned < bytes
+    block = Pointer(UInt8).malloc(200_u64)
+    block.value = 1_u8
+    burned = burned + 200_u64
+  end
+end
+
+# In frames of their own, so no local of the caller names a payload when the second stop scans the stack.
+@[NoInline]
+def white?(chain : Cell) : Bool
+  k = 0
+  refs = tail(chain).refs
+  while k < SLOTS
+    p = refs[k]
+    return false unless p.is_a?(Payload) && IyiMark.colour(p.object_id.to_u64) == IyiMark::WHITE
+    k += 1
+  end
+  true
+end
+
+@[NoInline]
+def move(chain : Cell, holder : Cell) : Nil
+  last = tail(chain)
+  copy_refs(holder.refs, last.refs, SLOTS)
+  copy_ints(holder.ints, last.ints, 200)
+  drop_refs(last.refs, SLOTS)
+  clear_ints(last.ints, 200)
+end
+
+@[NoInline]
+def black_holder : Cell
+  holder = Cell.new(nil, new_refs, Pointer(Int64).malloc(200_u64))
+  Roots.holder = holder
+  if IyiMark.marking?
+    IyiMark.recolour(holder.refs.address, IyiMark::BLACK)
+    IyiMark.recolour(holder.object_id.to_u64, IyiMark::BLACK)
+  end
+  holder
+end
+
+@[NoInline]
+def check(seed : Int64) : Nil
+  holder = Roots.holder
+  raise "no holder" unless holder.is_a?(Cell)
+  k = 0
+  while k < SLOTS
+    p = holder.refs[k]
+    raise "a slot is nil" unless p.is_a?(Payload)
+    raise "a payload was freed under its holder" if IyiMark.flags(p.object_id.to_u64) & IyiHeap::FREE_FLAG != 0
+    raise "a payload's memory was used again" unless p.seed == seed &+ k.to_i64 &* 1000_i64 && p.intact?
+    k += 1
+  end
+  k = 0
+  while k < 200
+    raise "an integer was lost" if holder.ints[k] != seed &+ k.to_i64
+    k += 1
+  end
+end
+
+counted = 0
+round = 0
+while counted < 20 && round < 400 && (counted > 0 || round < 100)
+  IyiMark.auto = false
+  IyiMark.settle
+  seed = round.to_i64 &* 1000003_i64 &+ 17_i64
+  chain = build_chain(seed)
+  IyiMark.auto = true
+  marking = allocate_until_marking
+  holder = black_holder
+  white = white?(chain)
+  counted += 1 if marking && white && IyiMark.marking?
+  move(chain, holder)
+  chain = build_chain(0_i64)
+  IyiMark.settle
+  churn(IyiMark.budget)
+  IyiMark.settle
+  check(seed)
+  round += 1
+end
+puts "every payload and integer whole"

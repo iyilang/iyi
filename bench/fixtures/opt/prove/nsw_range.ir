@@ -42,3 +42,13 @@ overflow:
 ok:
   ret i32 %value
 }
+
+define internal i32 @masked_sub(i32 %a, i32 %b) {
+entry:
+  %x = and i32 %a, 255
+  %y = and i32 %b, 255
+  %d = sub i32 %x, %y
+  %neg = icmp slt i32 %d, 0
+  %r = select i1 %neg, i32 0, i32 %d
+  ret i32 %r
+}

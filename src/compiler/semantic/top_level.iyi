@@ -21,6 +21,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, ex
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/loader::{Loader}
+import compiler/mod/resolution::{ImportResolution}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import std/levenshtein
 
@@ -301,6 +302,11 @@ pub abstract class Type
   # *top_site*: the macro site stands in top-level code, where hosted has not typed the program yet.
   def macro_methods(top_site : Bool) : Array(Def)
     [] of Def
+  end
+
+  # The metaclass of an instance of a generic class or module, which a macro reads as `T.class`.
+  def macro_instance_metaclass : Type?
+    nil
   end
 
   # Whether a macro can read this type's relatives (superclass, subclasses, includers, types table) as hosted's
@@ -1182,7 +1188,8 @@ pub abstract class ModuleType < NamedType
       found = file.lookup_call_macro_in_scope?(call)
       return found.as(Macro) if found.is_a?(Macro)
     end
-    nil
+    # Hosted Call#lookup_macro: then a macro a module exported and this file imported (lookup_using_macro).
+    @program.lookup_imported_macro?(call)
   end
 
   def macro_matches_call?(a_macro : Macro, call : Call) : Bool
@@ -1736,7 +1743,14 @@ pub class DeclarationOrder
     program = owner.program
     saved_private = program.private_paths_unresolved
     program.private_paths_unresolved = true
+    # With the imports of the file that wrote the path: defs restricted by an alias of a union are placed again once every
+    # file is read (place_again), when the imports in force are another file's.
+    saved_imports = program.current_imports
+    if imports = program.written_imports(path)
+      program.current_imports = imports
+    end
     found = program.lookup_type_path?(path, owner)
+    program.current_imports = saved_imports
     program.private_paths_unresolved = saved_private
     found
   end
@@ -2451,6 +2465,30 @@ pub class RestrictionResolver
     raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
   end
 
+  # A recursive alias (a Cycle) met where one restriction is asked to implement another. Two different ones are two types
+  # and neither is a restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Against
+  # anything else the answer is hosted's walk of the alias's target (`Type#implements?` takes the alias off first,
+  # `remove_alias`), whose own recursive mentions stay the alias: the target, a union of its members, in its place.
+  # nil when neither side is a Cycle, and for a Cycle that has no target here.
+  def cycle_expanded(a : ResolvedRestriction, b : ResolvedRestriction) : Array(ResolvedRestriction)?
+    cycle = ResolvedRestriction::Kind::Cycle
+    return nil unless a.kind == cycle || b.kind == cycle
+    return nil if a.kind == cycle && b.kind == cycle
+    if a.kind == cycle
+      target = alias_target(a.base.as(AliasType))
+      return nil if target.nil?
+      return [target.as(ResolvedRestriction), b]
+    end
+    target = alias_target(b.base.as(AliasType))
+    return nil if target.nil?
+    [a, target.as(ResolvedRestriction)]
+  end
+
+  def cycle_pair?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    cycle = ResolvedRestriction::Kind::Cycle
+    a.kind == cycle || b.kind == cycle
+  end
+
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
@@ -2520,7 +2558,10 @@ pub class RestrictionResolver
   # Hosted Type#implements?, *a* implements *b*.
   def implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    return false if cycle_unrelated?(a, b)
+    if cycle_pair?(a, b)
+      return false unless pair = cycle_expanded(a, b)
+      return implements?(pair[0], pair[1])
+    end
     if b.members?
       return b.args.any? { |member| implements?(a, member) }
     end
@@ -2615,9 +2656,35 @@ pub class RestrictionResolver
     return written_parent(pending.first.node, mod, mod, subst, resolved) if pending.size == 1
     return from_type(parent, subst) if parent.generic_base
     if RestrictionResolver.generic_type?(parent)
+      if parent.is_a?(GenericTraitType)
+        return impl_parent(mod, parent.as(GenericTraitType), subst) || ResolvedRestriction.plain(parent)
+      end
       raise "the generic parent #{parent.full_name} of #{mod.full_name}, read for a restriction compared through an alias, is not ported yet"
     end
     ResolvedRestriction.plain(parent)
+  end
+
+  # A trait an impl gave *mod* is the parent at the arguments the impl wrote (hosted includes the trait's instance,
+  # top_level_visitor.cr 931-950): `impl IndexableMutable for Array(T)` with `type Elem = T` makes `IndexableMutable(T)` a
+  # parent of Array, read here at the arguments of the instance compared. A trait that is another trait's supertrait has
+  # no impl of its own: it is the trait itself, which no instance written in a restriction names.
+  def impl_parent(mod : ModuleType, generic : GenericTraitType, subst : Hash(String, ResolvedRestriction)?) : ResolvedRestriction?
+    @program.impls.each do |record|
+      next unless record.trait_type.object_id == generic.object_id && record.target_type.object_id == mod.object_id
+      node = record.declaration
+      next if node.nil?
+      saved = @program.current_imports
+      if imports = record.imports
+        @program.current_imports = imports
+      end
+      answers = @program.impl_trait_arguments(generic, node.as(ImplDef), mod, record.scope || @program)
+      @program.current_imports = saved
+      return nil if answers.nil?
+      args = [] of ResolvedRestriction
+      answers.as(Array(Type)).each { |answer| args << virtualize(from_type(answer, subst)) }
+      return ResolvedRestriction.instance(generic, args)
+    end
+    nil
   end
 
   # A superclass or include written as a generic instance (PendingGenericSuperclass,
@@ -3568,7 +3635,11 @@ end
 # A `type` (typedef) inside a `lib` declaration, such as `type Handle = Int32`.
 # It names its typedef's type; `remove_typedef` gives that type.
 pub class TypeDefType < NamedType
-  getter typedef : Type
+  property typedef : Type
+  # Where the type it names was written, to read it again once the type system is installed (`Void*` is the bare Pointer
+  # until then).
+  property written : ASTNode? = nil
+  property written_imports : Hash(String, Type)? = nil
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @typedef : Type)
     super(program, namespace, name)
@@ -3704,6 +3775,11 @@ pub class UnionType < Type
     else
       false
     end
+  end
+
+  # What a macro reads as `T.class` of a union (`Int32?`).
+  def macro_instance_metaclass : Type?
+    metaclass
   end
 
   # Hosted UnionType#metaclass (types.cr 3569): a GenericClassInstanceMetaclassType of the union, made once.
@@ -4035,7 +4111,11 @@ pub class MacroTypeLinks
   end
 
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
-    return facts unless type.macro_links?
+    unless type.macro_links?
+      # A union has no relatives a macro reads, but a metaclass: `T.class.has_method?(:from_db_row)` for `T = Int32?`.
+      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass
+      return facts
+    end
     facts.abstract = type.abstract?
     facts.superclass_of = -> : ASTNode? { superclass_node(type, scope) }
     facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { subclass_nodes(type, all, scope) }
@@ -4277,6 +4357,10 @@ pub class MacroTypeLinks
   end
 
   def self.metaclass_node(type : Type, scope : ModuleType?) : ASTNode?
+    # An instance of a generic class or module (`Array(Int32)`, a tuple) has its own metaclass.
+    if instance_metaclass = type.macro_instance_metaclass
+      return node(instance_metaclass, scope)
+    end
     return nil unless type.is_a?(ModuleType)
     # A generic's metaclass holds hosted's `allocate`, which the port does not make for one.
     return nil if type.is_a?(GenericClassType)
@@ -4293,6 +4377,39 @@ pub class ArmLevels
   getter modules_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
 
   def initialize(@type : Type)
+  end
+end
+
+# The warnings a build reports, as hosted prints them (Warning: ...): the port has no other. A warning is kept once
+# for the place it is written at, whichever attempt of the compile met it; the driver prints them when the build succeeded.
+pub class PortWarnings
+  @@items = [] of String
+  @@seen = Set(String).new
+
+  def self.add(location : Location, size : Int32, message : String) : Nil
+    shown = TopLevelVisitor.imported_file_name(location.filename)
+    key = "#{shown}:#{location.line_number}:#{location.column_number}:#{message}"
+    return if @@seen.includes?(key)
+    @@seen.add(key)
+    source = ""
+    if text = File.read?(location.filename)
+      lines = text.as(String).split('\n')
+      source = lines[location.line_number - 1] if location.line_number >= 1 && location.line_number <= lines.size
+    end
+    number = location.line_number.to_s
+    margin = " #{number} | "
+    pointer = " " * (margin.size + location.column_number - 1) + "^" + "-" * (size > 1 ? size - 1 : 0)
+    @@items << "In #{shown}:#{location.line_number}:#{location.column_number}\n\n#{margin}#{source}\n#{pointer}\nWarning: #{message}\n"
+  end
+
+  def self.items : Array(String)
+    @@items
+  end
+
+  # The report a build ends with, or nil when it met none.
+  def self.report : String?
+    return nil if @@items.empty?
+    @@items.join("\n") + "\nA total of #{@@items.size} warnings were found."
   end
 end
 
@@ -4457,6 +4574,17 @@ pub class SemanticProgram < NonGenericModuleType
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
+  # Whether a definition probe is being typed with its refusals kept (ProbeCollect), and the first name it wrote that
+  # does not resolve since that was last asked.
+  property probing : Bool = false
+  @probe_missing : String? = nil
+
+  def take_probe_missing : String?
+    missing = @probe_missing
+    @probe_missing = nil
+    missing
+  end
+
   # Hosted `Type#lookup_type?` answers nil for a path that reaches a private or unexported item
   # (TypeLookup raises only when asked to): set while a lookup asks that question.
   property private_paths_unresolved : Bool = false
@@ -4612,6 +4740,10 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted Program#finished_hooks: what those macros wrote, which the later passes visit after the program's own
   # code (the program lowers them after its top-level code).
   getter finished_expansions : Array(FinishedExpansion) = [] of FinishedExpansion
+  # What the declarations pass made of a macro site written inside a top-level expression (a call's argument, an assignment's
+  # value), by the node's identity: hosted expands it there, once, in source order (top_level_visitor.cr visit(MacroExpression)
+  # as an expression), and the body typer reads that expansion instead of expanding the site again.
+  getter nested_site_expansions : Hash(UInt64, ASTNode) = Hash(UInt64, ASTNode).new
   # Hosted TopLevelVisitor's `@vars` (top_level_visitor.cr 2550-2554, 2650-2770, 2972-2997): the locals the
   # declaration pass has read in top-level code, one list for every file. A macro it expands there is parsed with
   # them as its locals, so a name among them is a variable in the expansion and any other name is a call.
@@ -4715,6 +4847,7 @@ pub class SemanticProgram < NonGenericModuleType
   @const_initializers : Array(Const)
   # The records of the funs the pass declared, by the node's id (`lib_fun_of`).
   @lib_funs_by_node : Hash(UInt64, LibFun)
+  getter typedefs : Array(TypeDefType) = [] of TypeDefType
   # Every fun declared, in a lib or at the top level, by its real name: the last one (hosted
   # TypeDeclarationVisitor @externals).
   @externals : Hash(String, LibFun)
@@ -4762,6 +4895,95 @@ pub class SemanticProgram < NonGenericModuleType
   # The body typing reads them: a def's body is typed long after its file was declared, and the
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
+  # The imports a macro's expansion reads, for code a `run` program printed under a location pragma of its own (iyi-web's
+  # templates): hosted types the expansion in the scope of its caller, whose modules are kept on the program, merged across the
+  # files. The tables of the file that holds the macro first, then every other file's.
+  @expansion_tables : Hash(String, Tuple(Hash(String, Type), Hash(String, Array(Def)))) = Hash(String, Tuple(Hash(String, Type), Hash(String, Array(Def)))).new
+  @expansion_tables_files : Int32 = -1
+
+  def expansion_tables(origin : String) : Tuple(Hash(String, Type), Hash(String, Array(Def)))
+    if @expansion_tables_files != @file_imports.size
+      @expansion_tables = Hash(String, Tuple(Hash(String, Type), Hash(String, Array(Def)))).new
+      @expansion_tables_files = @file_imports.size
+    end
+    if made = @expansion_tables[origin]?
+      return made
+    end
+    imports = Hash(String, Type).new
+    defs = Hash(String, Array(Def)).new
+    tables = [] of String
+    tables << origin
+    tables << normalize_path(origin)
+    @file_imports.each_key { |file| tables << file }
+    tables.each do |file|
+      if table = @file_imports[file]?
+        table.each { |name, type| imports[name] = type unless imports.has_key?(name) }
+      end
+      if table = @file_import_defs[file]?
+        table.each do |name, found|
+          kept = defs[name]? || (defs[name] = [] of Def)
+          found.each { |one| kept << one unless kept.any? { |have| have.object_id == one.object_id } }
+        end
+      end
+    end
+    answer = {imports, defs}
+    @expansion_tables[origin] = answer
+    answer
+  end
+
+  # The macros each file imported (hosted using_modules with UsingModule#exports?): name to the modules that export one.
+  getter file_import_macros : Hash(String, Hash(String, Array(ModuleType))) = Hash(String, Hash(String, Array(ModuleType))).new
+
+  # Hosted Call#lookup_using_macro (call.cr:1635-1663): the macro another module exported and the file of *call* imported;
+  # two modules may not both supply it.
+  def lookup_imported_macro?(call : Call) : Macro?
+    location = call.location
+    return nil if location.nil?
+    table = @file_import_macros[location.import_file]? || @file_import_macros[normalize_path(location.import_file)]?
+    unless table.nil?
+      found = imported_macro_in(table.as(Hash(String, Array(ModuleType))), call)
+      return found unless found.nil?
+    end
+    # Hosted keeps the modules a file imports on the program's scope, merged across files (TopLevelVisitor visit(ImportDecl):
+    # current_type.add_using_module), so a macro one file imported is found by a call another file wrote, or a macro's
+    # expansion wrote in the file of the macro (`content_for` in the code a `run` program prints, in iyi-web's templates).
+    chosen : Macro? = nil
+    chosen_in : ModuleType? = nil
+    @file_import_macros.each_value do |each_table|
+      units = each_table[call.name]?
+      next if units.nil?
+      units.as(Array(ModuleType)).each do |unit|
+        result = unit.lookup_call_macro_in_scope?(call)
+        next unless result.is_a?(Macro)
+        next if chosen_in && chosen_in.object_id == unit.object_id
+        if chosen_in
+          raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+        end
+        chosen = result.as(Macro)
+        chosen_in = unit
+      end
+    end
+    chosen
+  end
+
+  # The macro of *call*'s name that one file's imports supply: the one module's, or two modules' ambiguity (hosted raises it).
+  def imported_macro_in(table : Hash(String, Array(ModuleType)), call : Call) : Macro?
+    units = table[call.name]?
+    return nil if units.nil?
+    chosen : Macro? = nil
+    chosen_in : ModuleType? = nil
+    units.as(Array(ModuleType)).each do |unit|
+      result = unit.lookup_call_macro_in_scope?(call)
+      next unless result.is_a?(Macro)
+      if chosen_in
+        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+      end
+      chosen = result.as(Macro)
+      chosen_in = unit
+    end
+    chosen
+  end
+
   getter file_import_defs : Hash(String, Hash(String, Array(Def))) = Hash(String, Hash(String, Array(Def))).new
   # The impl each def written directly in an impl body came from, and the trait each impl
   # names (hosted TopLevelVisitor @iyi_impl_defs, @iyi_impl_traits), by object id.
@@ -4773,9 +4995,16 @@ pub class SemanticProgram < NonGenericModuleType
   # Program#iyi_import_root (the entry's directory). A driver sets it; nil leaves the
   # project root and IYI_PATH.
   property entry_dir : String?
-  # The file each `import`'s module path named in the loader's resolution, by that path (Loader#import_files), under the
-  # name the loader loaded it by. Empty for a program the loader did not read; import_file then looks for the file.
-  property import_files : Hash(String, String)
+  # What each `import` named in the loader's resolution (Loader#resolutions), by ImportResolution.key of the package the
+  # importing file belongs to and the path as written, the file under the name the loader loaded it by. Empty for a program
+  # the loader did not read; import_file then looks for the file.
+  property import_resolutions : Hash(String, ImportResolution)
+  # The prefix of the package each file was loaded in (Loader#file_packages), by the name the loader loaded it by.
+  property file_packages : Hash(String, String)
+  # The files each file imports, and the ones a `pub import` hands on, by normal path (Loader's ModuleInfo#user_imports,
+  # #exported_imports): the reach of an import's names (hosted `iyi_module_imports`, `iyi_exported_imports`).
+  getter module_edges : Hash(String, Array(String)) = Hash(String, Array(String)).new
+  getter exported_edges : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # Whether a refusal the pass can carry on past (an impl of an unresolved target) is
   # skipped instead of raised. The typed dump of a whole program sets it.
   property total_mode : Bool
@@ -5317,6 +5546,16 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     @current_imports = saved
+    # A typedef names its type as a fun's types are named: the instance of a generic (`Void*`), not its bare generic.
+    @typedefs.each do |typedef|
+      if (spec = typedef.written) && (owner = typedef.namespace) && (imports = typedef.written_imports)
+        @current_imports = imports
+        if found = lookup_type_node?(spec, owner)
+          typedef.typedef = found
+        end
+      end
+    end
+    @current_imports = saved
     @lib_funs_by_node.each_value do |f|
       if owner = f.owner
         if node = f.node
@@ -5348,6 +5587,18 @@ pub class SemanticProgram < NonGenericModuleType
         end
       end
     end
+    # Hosted looks a fun's types up as `lookup_type` does (type_declaration_visitor.cr:127-151): an alias stands for the type it
+    # names, so a lib's `alias Compare = (Void*, Void*) -> Int32` is that proc.
+    @lib_funs_by_node.each_value do |f|
+      i = 0
+      while i < f.arg_types.size
+        f.arg_types[i] = remove_alias_if_simple(f.arg_types[i])
+        i += 1
+      end
+      if declared = f.resolved_return
+        f.resolved_return = remove_alias_if_simple(declared)
+      end
+    end
     # Hosted checks a fun redefined under its real name as it declares the funs' types (TypeDeclarationVisitor).
     check_fun_redefinitions
     @external_var_funs.each do |f|
@@ -5356,6 +5607,7 @@ pub class SemanticProgram < NonGenericModuleType
           @current_imports = imports
           if spec = f.external_type_spec
             if found = lookup_type_node?(spec, owner)
+              found = remove_alias_if_simple(found)
               f.resolved_return = found
               if f.primitive == "external_var_set"
                 f.arg_types.clear
@@ -5588,7 +5840,8 @@ pub class SemanticProgram < NonGenericModuleType
     @current_import_defs = Hash(String, Array(Def)).new
     @project_root = nil
     @entry_dir = nil
-    @import_files = Hash(String, String).new
+    @import_resolutions = Hash(String, ImportResolution).new
+    @file_packages = Hash(String, String).new
     @total_mode = false
     @normalizer = NormalizerProgram.new(false)
     @carried_refusals = [] of String
@@ -6532,7 +6785,7 @@ pub class SemanticProgram < NonGenericModuleType
   # header live in its unit module, which a global path does not reach; a path written in such a file (*scope*) that
   # finds a name there is refused unless the file imports it itself (hosted's import wall, R-1,
   # `iyi_check_import_reach`, which a macro's path does not meet: *walled* false).
-  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true) : Type?
+  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true, written : Path? = nil) : Type?
     if found = lookup_type(name)
       return found
     end
@@ -6540,7 +6793,7 @@ pub class SemanticProgram < NonGenericModuleType
       return found
     end
     found = imported_type_in(headerless_imports, name)
-    return nil if found.nil?
+    return moved_package_item(name, written) if found.nil?
     if walled && in_unit_file?(scope)
       own = imported_type_in(@current_imports, name)
       unless own && own.object_id == found.object_id
@@ -6548,6 +6801,98 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     found
+  end
+
+  # A name the files without a `module` header import, read from a scope of a file with one that does not import it:
+  # hosted's walk ends at the program, whose imports those are, and the wall (R-1) lets a path through to a type its own
+  # file declares. `ConnectionLost.new(c)` of `class ConnectionLost < Lost(Connection)` reads the `cause : DBError? = nil`
+  # of `Lost` in ConnectionLost's scope, and `DBError` is the program's name when the program's own file imports it.
+  def headerless_declared_first?(name : String, path : Path) : Type?
+    found = imported_type_in(headerless_imports, name)
+    return nil if found.nil?
+    written = path.location
+    return nil if written.nil?
+    if declared = found.locations
+      declared.each do |location|
+        return found if location.filename == written.filename
+      end
+    end
+    nil
+  end
+
+  # The walk past a walled type ends at the program, whose imports are the ones the files without a `module` header wrote
+  # (hosted: the program's `using_modules?`, read after the scopes between): `Base?` of an initialize in `lib/errors` read from
+  # `class Child < Lost(Conn)` of `lib/core`, which declares its own `Base` the writer's file does not reach, is the `Base` the
+  # program's file imported.
+  def headerless_import_past_wall(name : String) : Type?
+    imported_type_in(headerless_imports, name)
+  end
+
+  # The program's own package (hosted Program#iyi_root_package_name), and the root names its own modules had before its build
+  # named them as a consumer's does (`iyi_moved_package_heads`, camel-cased): `Codec` of `codec.iyi` in a package `iyi_web` is
+  # `IyiWeb::Codec` in both builds, and the old spelling still resolves here, and is warned about.
+  property root_package_name : String? = nil
+  getter moved_package_heads : Set(String) = Set(String).new
+
+  # Hosted Program#iyi_moved_package_item: *name* at the root, where a module of the program's own package was before the
+  # package's own build named it as a consumer's does; the warning for the *path* that wrote it, once where it is written.
+  def moved_package_item(name : String, path : Path?) : Type?
+    return nil unless @moved_package_heads.includes?(name)
+    package = @root_package_name
+    return nil if package.nil?
+    holder = @types[MacroMethods.camelcase(package.as(String))]?
+    return nil unless holder.is_a?(ModuleType)
+    found = holder.as(ModuleType).types[name]?
+    warn_moved_package_path(path.as(Path), package.as(String)) if found && path
+    found
+  end
+
+  # Hosted Program#iyi_warn_moved_package_path (iyi/semantic/path_lookup.cr).
+  def warn_moved_package_path(path : Path, package : String) : Nil
+    location = path.location
+    return if location.nil?
+    place = location.as(Location)
+    prefix = MacroMethods.camelcase(package)
+    first = path.names[0]
+    lead = path.global ? "::" : ""
+    written = "#{lead}#{path.names.join("::")}"
+    named = "#{lead}#{prefix}::#{path.names.join("::")}"
+    message = "`#{written}` is `#{named}`: the package's own modules live under its name in its own build, as they do in a consumer's (SPEC.md III.7). The old spelling still resolves here and nowhere else - a build that requires this package has no `#{lead}#{first}` - so write `#{named}`; `iyi fix` makes the edit"
+    PortWarnings.add(place, lead.size + first.size, message)
+  end
+
+  # Hosted Program#iyi_walled_unit?: whether *found* lives in a unit module the file that wrote *location* does not reach
+  # (its own imports, then onward only through `pub import` edges), so the name is not in scope there and a lexical lookup goes
+  # on outward (R-1). Only a unit some file imported counts, and only for a writer the build read as a file.
+  def walled_unit?(location : Location, found : Type) : Bool
+    unit : Type? = found
+    guard = 0
+    while unit && guard < 64
+      break if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+      outer = unit.namespace
+      unit = outer.nil? || outer.object_id == unit.object_id ? nil : outer
+      guard += 1
+    end
+    return false unless unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+    places = unit.locations
+    return false if places.nil? || places.empty?
+    unit_file = TopLevelVisitor.expanded_source(places[0].filename)
+    unit_path = @module_paths[unit_file]?
+    return false if unit_path.nil?
+    writer_name = location.import_file
+    writer = TopLevelVisitor.expanded_source(writer_name)
+    return false if writer == unit_file
+    return false unless writer == TopLevelVisitor.expanded_source(@entry_file) || @module_paths.has_key?(writer)
+    seen = Set(String).new
+    queue = [] of String
+    (@module_edges[normalize_path(writer_name)]? || [] of String).each { |file| queue << file }
+    while file = queue.pop?
+      next if seen.includes?(file)
+      seen.add(file)
+      return false if @module_paths[TopLevelVisitor.expanded_source(file)]? == unit_path
+      (@exported_edges[file]? || [] of String).each { |handed| queue << handed }
+    end
+    true
   end
 
   # Whether *scope* is written in a file that has a `module` header: its unit module is somewhere around it.
@@ -6682,7 +7027,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     if path.global
-      first = lookup_global_first(path.names[0], current_type, walled)
+      first = lookup_global_first(path.names[0], current_type, walled, path)
       return first if first.nil? || path.names.size == 1
       return lookup_path_names(path.names[1, path.names.size - 1], first)
     end
@@ -6727,6 +7072,7 @@ pub class SemanticProgram < NonGenericModuleType
       own = false
       scope = scope.namespace
     end
+    t = moved_package_item(first_name, path) if t.nil?
     if t.nil?
       return nil
     end
@@ -6792,7 +7138,9 @@ pub class SemanticProgram < NonGenericModuleType
           message = "#{message}\n  source: #{loc.filename}:#{loc.line_number}:#{loc.column_number}"
         end
       end
-      refuse_port(message)
+      refuse_port(message) unless @probing
+      # The probe ends here for hosted, which types the next one (visit_definition_probe); this run goes on through it.
+      @probe_missing = message if @probe_missing.nil?
     end
     UnresolvedType.new(self, path.to_s)
   end
@@ -7334,6 +7682,7 @@ pub class TopLevelVisitor < Visitor
     if file = @file
       @program.file_imports[file] = @program.current_imports
       @program.file_import_defs[file] = @program.current_import_defs
+      @program.file_import_macros[file] = @import_macros
     end
   end
 
@@ -7570,16 +7919,21 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       @program.file_imports[loc.filename] = @program.current_imports
       @program.file_import_defs[loc.filename] = @program.current_import_defs
+      @program.file_import_macros[loc.filename] = @import_macros
     end
-    file = import_file(written)
+    resolution = import_resolution(written, @file)
+    file = import_file(written, @file)
     unless file
       refuse_port("can't find module '#{written}'")
     end
-    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it.
+    # Hosted visit(ImportDecl) names the file by its module path, the first import's, before it loads it. The path is the
+    # canonical one: a package's module is its requirement's prefix and its path inside the package.
+    canonical = resolution ? resolution.canonical : written
     key = TopLevelVisitor.expanded_source(file.as(String))
-    @program.module_paths[key] = written unless @program.module_paths.has_key?(key)
+    @program.module_paths[key] = canonical unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true, node.location)
-    unit = using_module(node, written, file.as(String)) if node.names || node.glob
+    unit = using_module(node, resolution ? resolution.expanded : written, file.as(String), resolution ? resolution.segments : nil) if node.names || node.glob
+    check_names_reach(unit.as(ModuleType), resolution ? resolution.expanded : written) if (node.names || node.glob) && unit
     if names = node.names
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
@@ -7622,12 +7976,36 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 483-507), the wall made per file: a file reaches with an import's names
+  # exactly what it imported, plus what those imports re-export with `pub import`, transitively - a facade may hand its
+  # dependencies on, a private import may not. Only for a module somebody imported under that path: a unit that appears in no
+  # import edge exists because this very source declared it.
+  def check_names_reach(unit : ModuleType, written : String) : Nil
+    return unless unit.iyi_unit
+    # A program read without a loader (a driver that analyses one file's text) has no import edges to reach along.
+    return if @program.module_edges.empty?
+    registered = false
+    @program.module_paths.each_value { |path| registered = true if path == written }
+    return unless registered
+    start = normalize_path(@file || @program.entry_file)
+    seen = Set(String).new
+    queue = [] of String
+    (@program.module_edges[start]? || [] of String).each { |file| queue << file }
+    while file = queue.pop?
+      next if seen.includes?(file)
+      seen.add(file)
+      return if @program.module_paths[TopLevelVisitor.expanded_source(file)]? == written
+      (@program.exported_edges[file]? || [] of String).each { |handed| queue << handed }
+    end
+    raise("`import #{written}` names a module this file does not reach \u{2014} it is in the program only because some other file imported it. Import it from this file, or have a module this file imports re-export it with `pub import #{written}` (SPEC.md R-1, R-2b)")
+  end
+
   # Hosted visit(UsingDecl) (top_level_visitor.cr 376-433): the scope half of `import a/b::{x}` and `import a/b::*` names
   # the type `A::B` its path spells (R-1: a module's path is its file's path), whichever file declares it, and brings names
   # of that type. The type is not there when the file declares another module, or none: the file the import loaded is read
   # for its own header and says which of the two it is. A trait or a type that is no module has no names to bring.
-  def using_module(node : ImportDecl, written : String, file : String) : ModuleType
-    segments = written.split("/").map { |segment| MacroMethods.camelcase(segment) }
+  def using_module(node : ImportDecl, written : String, file : String, namespace : Array(String)? = nil) : ModuleType
+    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }
     found = @program.lookup_type_path?(Path.new(segments, true), @current_type)
     if found
       if found.trait?
@@ -7840,14 +8218,26 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
+  # What the loader found for an `import` of *written* written in *file* (hosted resolves an import where it is visited, and a
+  # short name, a requirement's prefix and a package's own files mean different files in different packages): nil when the
+  # loader did not read the program.
+  def import_resolution(written : String, file : String?) : ImportResolution?
+    context = ""
+    if from = file
+      context = @program.file_packages[normalize_path(from)]? || @program.file_packages[from]? || ""
+    end
+    @program.import_resolutions[ImportResolution.key(context, written)]?
+  end
+
   # iyi: `import a/b` resolved as the hosted build resolves it (Program#iyi_import_candidates):
   # the entry file's directory first, then the root its header names (only when the entry's
   # path ends with that header), then IYI_PATH. A `.cr` file found at a root is Crystal's
   # library, which this pass does not read, so it is refused by name.
-  def import_file(written : String) : String?
+  def import_file(written : String, from : String? = nil) : String?
     # The loader resolved this path already, as hosted does once for the whole program: the file it names is one file
     # under the name it was first loaded by, however the roots spell it.
-    if resolved = @program.import_files[written]?
+    if found = import_resolution(written, from || @file)
+      resolved = found.file
       if resolved.ends_with?(".cr")
         refuse_port("`#{written}` is Crystal's library (#{resolved}), which this pass does not read")
       end
@@ -10657,6 +11047,9 @@ pub class TopLevelVisitor < Visitor
     end
     typed = @program.lookup_type_node(node.type_spec, @current_type)
     typedef = TypeDefType.new(@program, @current_type, node.name, typed)
+    typedef.written = node.type_spec
+    typedef.written_imports = @program.current_imports
+    @program.typedefs << typedef
     if loc = node.location
       typedef.add_location(loc)
     end
@@ -12081,18 +12474,29 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : MacroIf) : Bool
-    Expressions.new([node] of ASTNode).accept(self)
+    expand_nested_site(node)
     false
   end
 
   def visit(node : MacroFor) : Bool
-    Expressions.new([node] of ASTNode).accept(self)
+    expand_nested_site(node)
     false
   end
 
   def visit(node : MacroExpression) : Bool
-    Expressions.new([node] of ASTNode).accept(self)
+    expand_nested_site(node)
     false
+  end
+
+  # A site inside a top-level expression: expanded where it is read, in source order, and the expansion kept for the body typer
+  # (nested_site_expansions). A site the engine refuses stays as it was, with its reason on the ledger.
+  def expand_nested_site(node : ASTNode) : Nil
+    holder = Expressions.new([node] of ASTNode)
+    holder.accept(self)
+    pieces = holder.expressions
+    return nil if pieces.size == 1 && pieces[0].object_id == node.object_id
+    @program.nested_site_expansions[node.object_id] = pieces.empty? ? Nop.new : (pieces.size == 1 ? pieces[0] : Expressions.new(pieces))
+    nil
   end
 
   def visit(node : MacroLiteral) : Bool

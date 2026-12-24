@@ -1,0 +1,68 @@
+# `T.class` and `T.type_vars` of a type a def's free variable names (hosted TypeNode#class and #type_vars, methods.cr:2416,
+# 2518, 2602-2632): the metaclass answers what the class method table holds, and the type arguments are the nodes of the
+# members of a generic instance or of a tuple; a type with none answers an empty list.
+class Row
+  def self.from_row(source : String) : Row
+    Row.new
+  end
+end
+
+class Plain
+end
+
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+def builder(k : T.class) : String forall T
+  {% if T.class.has_method?(:from_row) %}
+    "builds"
+  {% else %}
+    "plain"
+  {% end %}
+end
+
+def arity(k : T.class) : Int32 forall T
+  {% if T.type_vars.size == 0 %}
+    0
+  {% else %}
+    {{ T.type_vars.size }}
+  {% end %}
+end
+
+def members(k : T.class) : String forall T
+  {% if T.type_vars.size == 0 %}
+    "none"
+  {% else %}
+    "{{ T.type_vars.map(&.name).join(", ").id }}"
+  {% end %}
+end
+
+def tuple_kind(k : T.class) : String forall T
+  {% if T < ::Tuple %}
+    "tuple of {{ T.type_vars.size }}"
+  {% elsif T < ::NamedTuple %}
+    "named"
+  {% else %}
+    "other"
+  {% end %}
+end
+
+puts builder(Row)
+puts builder(Plain)
+puts builder(Int32)
+puts builder(Array(Int32))
+puts arity(Plain)
+puts arity(Int32)
+puts arity(Array(Int32))
+puts arity(Hash(String, Int32))
+puts arity(Tuple(Int32, String, Bool))
+puts members(Plain)
+puts members(Array(Int32))
+puts members(Hash(String, Int32))
+puts members(Tuple(Int32, String))
+puts members(Box(Array(Int32)))
+puts tuple_kind(Tuple(Int32, String))
+puts tuple_kind(Int32)
+puts tuple_kind(Box(String))

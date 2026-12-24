@@ -98,7 +98,7 @@ pub class TestRunner
 
     arguments = ["build", file, "-o", binary] + build_flags
     arguments << "-Diyi_count_allocs" if counts_allocations?(file)
-    built = Process.spawn(executable, arguments, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output)
+    built = Process.spawn(executable, arguments, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output, env: {"IYI_DISABLE_BUILD_RECORD" => "1"})
     return built if built.is_a?(ProcessError)
     build = capture(built, nil)
     unless build.status.success?

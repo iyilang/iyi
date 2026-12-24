@@ -1,0 +1,38 @@
+; iyi-ir 1
+source_filename = "copy_words"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @touch()
+
+define internal i64 @f(ptr %dst, ptr %src, i64 %count) {
+entry:
+  %0 = icmp sge i64 %count, 4
+  br i1 %0, label %idiom.check, label %while
+while:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %body ], [ 0, label %idiom.check ]
+  %c = icmp slt i64 %i, %count
+  br i1 %c, label %body, label %fail
+body:
+  %sp = getelementptr inbounds i64, ptr %src, i64 %i
+  %v = load i64, ptr %sp, align 8
+  %dp = getelementptr inbounds i64, ptr %dst, i64 %i
+  store i64 %v, ptr %dp, align 8
+  %next = add nsw i64 %i, 1
+  br label %while
+fail:
+  ret i64 0
+idiom.check:
+  %1 = mul i64 %count, 8
+  %2 = ptrtoint ptr %dst to i64
+  %3 = ptrtoint ptr %src to i64
+  %4 = sub i64 %2, %3
+  %5 = shl i64 %1, 1
+  %6 = sub i64 0, %5
+  %7 = sub i64 %4, %1
+  %8 = icmp ule i64 %7, %6
+  br i1 %8, label %idiom, label %while
+idiom:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %1, i1 false)
+  br label %fail
+}
+

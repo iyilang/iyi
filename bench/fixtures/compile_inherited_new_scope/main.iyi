@@ -1,0 +1,19 @@
+# A `new` generated from an initialize a class inherits reads that initialize's restrictions in the class's own scope: the
+# file that writes the class. Neither the file that wrote the initialize nor the one that calls `new` has a say, and this
+# program imports no `DBError` itself.
+import ins_driver::{lost_link}
+import ins_core_glob::{Link, LinkLost, Named}
+import ins_errors::{StreamError}
+
+class Cable < Link
+  def id : Int32
+    7
+  end
+end
+
+puts lost_link(Cable.new, StreamError.new).class
+puts lost_link(Cable.new, StreamError.new).cause.class
+puts LinkLost.new(Cable.new, nil).cause.class
+puts LinkLost.new(Cable.new, StreamError.new).cause.class
+puts Named.new("n", [1, 2]).ids.class
+puts Named.new("n").ids.class

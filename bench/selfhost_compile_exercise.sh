@@ -2586,7 +2586,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | head -8 | tr '\n' ' ')" = '101 1001 12 second 5 30 number text ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | head -10 | tr '\n' ' ')" = '101 1001 12 second 5 30 number text 4 9.0 635 ' ] \
    && named_overloads_port; then
   echo "  compile_named_overloads: identical stdout ($(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | tr '\n' ' '))"
 else
@@ -6058,6 +6058,11 @@ mutate_compiler_source "a def replaces one whose named parameters have other nam
   "$REPO/src/compiler/semantic/top_level.iyi" \
   $'    return false unless required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)\n    i = 0' \
   '    i = 0' \
+  -- check_port_fn named_overloads_port
+mutate_compiler_source "a number named in a call of super keeps its own width" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        break if found = signature_match(node, scope, definition, true)' \
+  '        break if found = signature_match(node, scope, definition)' \
   -- check_port_fn named_overloads_port
 mutate_compiler_source "a splatted call of a proc is not ported" \
   "$REPO/src/compiler/lower/call.iyi" \

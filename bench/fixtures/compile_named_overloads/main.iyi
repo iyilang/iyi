@@ -1,4 +1,4 @@
-# Overloads told apart by the names a call must write, and a splatted call of a proc.
+# Overloads told apart by the names a call must write, a splatted call of a proc, and named numbers given to `super`.
 def grow(*, by : Int32) : Int32
   by + 100
 end
@@ -39,3 +39,26 @@ run : Proc(Int32, Nil) = pick(0)
 run.call(1)
 run = pick(1)
 run.call(2)
+
+# A number named in a call of `super` is as wide as the parameter.
+class Wide
+  def upd(x : Int64, y : Float64 = 2) : String
+    "#{x} #{y}"
+  end
+
+  def self.mk(a : Int64, *, b : Int64) : Int64
+    a &* b
+  end
+end
+
+class Wider < Wide
+  def upd(x : Int64, y : Float64 = 2) : String
+    super(x: x, y: 9)
+  end
+
+  def self.mk(a : Int64, *, b : Int64) : Int64
+    super(3, b: 200) &+ super(a, b: b)
+  end
+end
+
+puts Wider.new.upd(4), Wider.mk(5, b: 7)

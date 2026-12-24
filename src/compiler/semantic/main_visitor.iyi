@@ -14979,6 +14979,7 @@ pub class MainVisitor < TypeNodeHost
     scope = @scope || @program
     target_def = previous
     match = signature_match(node, scope, previous)
+    match = signature_match(node, scope, previous, true) if match.nil? && node.named_args
     if match
       take_match(node, match)
     elsif node.named_args || @double_splat_calls.includes?(node.object_id)
@@ -15001,8 +15002,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted lookup_previous_def_matches and lookup_super_matches (call.cr:1066-1141): the call's signature, named arguments included, matched
-  # against the previous def alone, with that def's free variables. Nil when it does not match.
-  def signature_match(node : Call, scope : Type, previous : Def) : Match?
+  # against the previous def alone, with that def's free variables. *autocast* is hosted's second pass, where a number takes
+  # a wider parameter's type. Nil when it does not match.
+  def signature_match(node : Call, scope : Type, previous : Def, autocast : Bool = false) : Match?
     arg_types = [] of Type
     node.args.each do |arg|
       found = child_type(arg)
@@ -15020,6 +15022,12 @@ pub class MainVisitor < TypeNodeHost
       named_types = collected
     end
     signature = CallSignature.new(previous.name, arg_types, named_types, !node.block.nil?)
+    if autocast
+      signature.autocast_nodes = node.args
+      if named = node.named_args
+        signature.named_autocast_nodes = named.map { |arg| arg.value }
+      end
+    end
     defining = @program.def_owner(previous) || @program
     match_owner = scope
     if scope.is_a?(MetaclassType)
@@ -15262,6 +15270,12 @@ pub class MainVisitor < TypeNodeHost
         break
       end
       found = match
+    end
+    if found.nil?
+      candidates.each do |definition|
+        next unless CallMatch.yields?(definition) == !node.block.nil?
+        break if found = signature_match(node, scope, definition, true)
+      end
     end
     if found.nil?
       if candidates.empty?

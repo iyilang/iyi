@@ -25,7 +25,7 @@
   given up when the next change arrives, and a question after a verdict is
   answered from the program the verdict was made of, in milliseconds.
   `bench/selfhost_lsp_exercise.sh` asks both servers every request at
-  every name of a small workspace, 7,000 questions, and types a session
+  every name of a small workspace, 4,100 questions, and types a session
   into each; what the two answer differently is a line of
   `bench/selfhost_lsp.floor`. `iyi tool implementations`, `context` and
   `expand` answer inside an `if`, a `case` and a file's own code below a

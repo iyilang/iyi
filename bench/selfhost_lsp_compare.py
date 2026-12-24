@@ -197,6 +197,10 @@ def offers_more(request, hosted, port):
         return hosted is None
     if request == "completion":
         hosted, port = (hosted or {}).get("items"), (port or {}).get("items")
+    elif request == "rename":
+        # Hosted's worker is replaced as its memory grows, and the last program of a buffer another file broke goes with it.
+        hosted, port = [[(file, edit) for file, edits in one.get("changes", {}).items() for edit in edits] for one in (hosted, port)]
+        return bool(hosted) and all(item in port for item in hosted)
     elif request == "selectionRange":
         hosted, port = ranges(hosted[0]), ranges(port[0])
     elif request not in ("references", "callHierarchy/outgoingCalls"):

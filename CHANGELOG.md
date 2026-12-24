@@ -1363,14 +1363,15 @@
   built once per lowering, `Operand` and `XMem` are structs, and
   `merge_if_vars` reads its variable tables by position.
 
-- **A large program takes the self-hosted compiler half the memory with
-  `--release`.** The typed program and the syntax trees are dropped before the
-  optimizer, not after it; an IR instruction is 112 bytes, from 144, and a
-  source location 16, from 48; and from 768 MB of live data on the collector
-  runs often enough to keep the heap near 5 GiB. The compiler's own source
-  peaks at 4.8 GB, from 11.8, with `--release` and at 3.5 GB, from 5.0,
-  without (Linux x86_64). Such a compile spends more time collecting: 33% and
-  10% more CPU time in those two builds. What the compiler writes is the same.
+- **The self-hosted compiler takes a third less memory for a mid-size or
+  large program, and less time.** The typed program and the syntax trees are
+  dropped before the optimizer, not after it; an IR instruction is 112 bytes,
+  from 144, and a source location 16, from 48; and a compile whose heap is
+  2 GB or more when the optimizer starts collects often enough to stay near
+  5 GiB. On Linux x86_64 the compiler's own source peaks at 5.6 GB, from 9.0,
+  in 112 s of CPU time, from 131. Two iyi-web programs peak at 1.0 and 1.2 GB,
+  from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
+  in 13% and 11% fewer instructions. What the compiler writes is the same.
 
 - **A program the self-hosted compiler refuses is typed once or twice, not up
   to 64 times.** Every def that does not type is found in one pass; a second
@@ -2701,6 +2702,70 @@
 
 ### Fixed
 
+- **The self-hosted compiler computes the numbers of macro code as hosted
+  does.** `{{ 7 / 2 }}` is `3.5` (it was `3`), `{{ 1.5 + 2 }}` is `3.5`
+  (`2.0`), `{{ 1.5 > 1.2 }}` is true, `{{ 1 == 1_i64 }}` is false and an
+  unsigned 64-bit or a 128-bit literal keeps all of its digits: every
+  literal was read as an `Int64`. `**`, `//`, `<<`, `>>`, `<=>`, `~`,
+  `chr`, `kind`, `to_number` and `zero?` were refused by name. A result
+  that does not fit its kind and a division by zero are refused with
+  hosted's message.
+
+- **The self-hosted compiler changes a struct held in a tuple where the
+  tuple lives.** `@pair[1].bump(1)`, `pair[1].x = 1` through a getter and
+  `h.pair[1].bump(1)` changed a copy of the element, and the program went on
+  with the old value: a tuple or named tuple in an instance variable, in a
+  struct's or a generic's instance variable, or picked by a branch.
+
+- **The self-hosted compiler narrows a variable where hosted does, and only
+  there.** Each of these built and then went wrong. `if x.as?(T) ... else
+  use(x) end` with `Nil` or `Bool` in the union crashed in the `else`: a
+  cast says nothing about the variable. `x.is_a?(B | C)` was true for every
+  class under the class `B` and `C` share. `pointerof` of a local that holds
+  a union read and wrote the type id when a branch had narrowed the local.
+  `[1, Animal.new] << Dog.new` crashed at the first call on the `Dog`: a
+  class in a union stands for the classes below it. A local assigned in a
+  loop or a block after its branch narrowed it out has the type it was given
+  there. A failed cast names the type as it is written.
+
+- **The self-hosted compiler asks a class's subclasses for a trait.**
+  `x.is_a?(Drawn)`, `when Drawn` and `x.as?(Drawn)` were false for every value
+  of a class that does not implement `Drawn` itself, though a subclass of it
+  does. The bare name of a trait with an associated type or a parameter
+  matched none of its implementers, and a value of a trait beside one of an
+  implementer made the type `(Drawn | S)` where hosted's is `Drawn`.
+
+- **The self-hosted compiler orders overloads by the names their file
+  imports.** Beside an overload whose parameter is an alias of a union, a
+  parameter whose type the file imports was looked up with another file's
+  imports, and the generic overload was called instead of the specific one.
+
+- **The self-hosted compiler keeps what a block returns out of a method
+  called in a loop's block.** Under a local declared with a type
+  (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
+  was typed as `find`'s last value alone: a value stored elsewhere in the
+  same block read as nil, and most such programs were refused with
+  "downcast Nil to (Int32 | Nil)".
+
+- **The self-hosted compiler types more of the programs that use the `db`
+  library and its drivers as hosted does.** An `Array(V)` of a recursive alias
+  compared with an array of one of its members answered false when another
+  file wrote the alias. A def declared to answer an error type has that type,
+  virtual, whatever its body answers; a call through a virtual receiver that
+  one def of a subclass answers takes that class as `self`; a call on an
+  abstract type with no concrete class leaves what reads it untyped instead
+  of refusing the program; the class of a union and of a generic instance is
+  read in macros and restrictions. Macro code can write
+  `hash[key] = value`, read a named tuple's type by key, write
+  `%name{exps}` and ask a path, a generic or a union to `resolve`, and an
+  import of a moved package gives hosted's warning. A method a lib's typedef
+  does not have is refused with the typedef's name.
+
+- **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
+  hosted compiler does.** A word ended at every nested bracket, escape and
+  interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and
+  `%w()` with no word stopped the compiler.
+
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a
@@ -2775,8 +2840,10 @@
   (#409, Jason Waldrip).** The linked file's name
   is made beside the output by an exclusive create, the first of a hundred
   `.iyi-link_N` names that nothing is at, so a missing or cross-volume
-  temporary directory no longer panics with "Cannot resolve realpath" and a
-  file of that name a user keeps is left as it was.
+  temporary directory (an output on another Windows drive) no longer panics
+  with "Cannot resolve realpath" and a file of that name a user keeps is left
+  as it was. The stage-one gate checks a build with a nonexistent temporary
+  directory.
 
 - **An operand that never returns ends the construct that holds it, and a
   call with a part that never returns is typed as hosted types it.** A
@@ -2816,11 +2883,6 @@
   runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
   a stress program (a fifth thread collecting back to back) whose control, the
   C `exit`, hangs 88 runs in 1,500.
-
-- **Self-hosted builds can link to an output on a different Windows drive
-  from the temporary directory.** The linker creates its temporary file
-  beside the output before renaming it into place. The stage-one gate checks
-  a build with a nonexistent temporary directory.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,

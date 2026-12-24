@@ -16,15 +16,19 @@ bench/fixtures/bodies_type_arg_object.iyi
 bench/fixtures/bodies_union_magic_arms.iyi
 bench/fixtures/cg_exceptions.iyi
 bench/fixtures/cg_raise.iyi
+bench/fixtures/compile_cast_no_narrow/main.iyi
 bench/fixtures/compile_enum_reopen_macro.iyi
 bench/fixtures/compile_lib_alias/main.iyi
 bench/fixtures/compile_macro_magic_default.iyi
+bench/fixtures/compile_macro_named_tuple_index/main.iyi
+bench/fixtures/compile_macro_var_exps/main.iyi
 bench/fixtures/compile_mod_packages/app/main.iyi
 bench/fixtures/compile_new_magic.iyi
 bench/fixtures/compile_param_string_name.iyi
 bench/fixtures/compile_rescue_refused.iyi
 bench/fixtures/compile_self_responds_to.iyi
 bench/fixtures/compile_toplevel_self_refused.iyi
+bench/fixtures/compile_tuple_element_receiver/main.iyi
 bench/fixtures/compile_tuple_union_cast/main.iyi
 bench/fixtures/decl_classes_and_structs.iyi
 bench/fixtures/decl_lib_and_fun.iyi
@@ -101,6 +105,7 @@ bench/fixtures/pipeline_macro_local_declared.iyi
 bench/fixtures/pipeline_macro_range_to_a.iyi
 bench/fixtures/pipeline_macro_union_types.iyi
 bench/fixtures/pipeline_named_tuple_type.iyi
+bench/fixtures/pipeline_percent_words.iyi
 bench/fixtures/pipeline_primitive_splat_refused.iyi
 bench/fixtures/pipeline_tuple_type_301_builds.iyi
 bench/fixtures/pipeline_type_names.iyi
@@ -110,6 +115,7 @@ bench/fixtures/pipeline_unread_typed_block_splat_broken.iyi
 bench/fixtures/pipeline_unsafe_asm.iyi
 bench/fixtures/pipeline_virtual_struct_union.iyi
 bench/fixtures/pipeline_yield_untyped_value.iyi
+bench/fixtures/release_diff/tls_migrate.iyi
 bench/fixtures/sem_bodies_derive_types.iyi
 bench/fixtures/sem_bodies_ensure.iyi
 bench/fixtures/sem_bodies_libcall.iyi

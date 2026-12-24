@@ -1,0 +1,17 @@
+# A macro variable written with expressions (`%total{n.id}`) is one variable per value of them, the name alone another one:
+# `mapping`-style macros keep a value for each column they are given.
+macro tally(names)
+  %all = 0
+  {% for n in names %}
+    %total{n.id} = {{ n.stringify.size }}
+    %all += %total{n.id}
+  {% end %}
+  {% for n in names %}
+    %total{n.id} += 10
+  {% end %}
+  puts [{% for n in names %} %total{n.id}, {% end %}].join(",")
+  puts %all
+end
+
+tally([a, bb, ccc])
+tally([x])

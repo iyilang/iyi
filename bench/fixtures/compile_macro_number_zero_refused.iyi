@@ -1,0 +1,2 @@
+# Hosted computes the remainder of a macro literal by zero as Crystal does and refuses the program; the port answered 0.
+puts({{ 7 % 0 }})

@@ -215,6 +215,9 @@ end
 def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var)
+  if node.is_a?(TypeOf)
+    return node.as(TypeOf).expressions.any? { |exp| reads_untyped_local?(low, exp) }
+  end
   return false unless node.is_a?(Compiler::Syntax::Ast::Call)
   call = node.as(Compiler::Syntax::Ast::Call)
   if obj = call.obj
@@ -489,6 +492,18 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       owner = implicit_owner(low, node)
       self_type = owner
       self_value = implicit_self_value(low) unless owner.nil?
+      # A call on the frame's own virtual self that one subclass answers (`perform_exec(args)` of an abstract `Statement` that
+      # only `DummyStatement` implements) is that subclass's def: its self is the subclass, as for the same call written
+      # with a receiver (`recv_type` above), and the frame's self, the same reference, is passed as it.
+      if single_dispatch && owner.is_a?(VirtualType)
+        arm_receiver = single_dispatch.as(DispatchTarget).receiver
+        if arm_receiver.is_a?(VirtualType)
+          # The def several subclasses of one abstract class share (`MySqlBaseResultSet#read`) has that class, virtual, as self.
+          self_type = arm_receiver
+        else
+          self_type = checked_dispatch_receiver(low, node, arm_receiver, single_dispatch.as(DispatchTarget).definition)
+        end
+      end
     end
   end
 

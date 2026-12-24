@@ -27,12 +27,13 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
+import compiler/mod/modfile::{ModFile}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, hold_collection_budget}
+import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, hold_collection_budget, note_lowered_heap}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -306,9 +307,12 @@ pub class Compiler
 
   # Before lowering, the closure analysis of the defs whose typing met a proc literal or captured block (and of the
   # top-level code, when it did): true when it recorded reads to type with the union that this run did not, so the
-  # program is compiled again (compile) without lowering first and refusing.
+  # program is compiled again (compile) without lowering first and refusing. A `pointerof` of a local assigned another type
+  # after it is typed again the same way.
   def closured_retry?(typed : TypedProgram) : Bool
     return false if @config.keep_going || @closured_runs >= CLOSURED_RUNS
+    ClosuredHints.find_widened_pointers
+    return true if ClosuredHints.found_new?
     return false unless ClosuredHints.closures?
     facts = ClosureFacts.new(typed.visitor)
     facts.analyse_program(typed.root) if ClosuredHints.closure_top?
@@ -389,6 +393,7 @@ pub class Compiler
     # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
     # while it lived: collect so the budget of what follows (the optimizer, the native phase) is a multiple of what is
     # left.
+    note_lowered_heap
     forget_typed_program
     clear_dead_stack
     collect_garbage
@@ -803,6 +808,19 @@ pub class Compiler
     prog.entry_dir = dir_of(entry.filename)
     prog.import_resolutions = loader.resolutions
     loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }
+    # The program's own package, and the root names its modules had before the package's build named them as a consumer's does
+    # (hosted `iyi_record_module_package`): `Codec` of `codec.iyi` in a package `app` is `App::Codec`, and `Codec` still resolves.
+    if root = loader.root_package
+      if package = ModFile.package_name(root[0])
+        prog.root_package_name = package
+        loader.module_packages.each do |module_path, named|
+          next unless named == package
+          slash = module_path.index('/')
+          head = slash ? module_path[0, slash] : module_path
+          prog.moved_package_heads.add(MacroMethods.camelcase(head)) if head != package
+        end
+      end
+    end
     resolved.each do |info|
       edges = [] of String
       info.user_imports.each { |file| edges << normalize_path(file) }

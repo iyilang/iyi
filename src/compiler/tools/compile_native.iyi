@@ -38,6 +38,7 @@ import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader}
+import compiler/semantic/top_level::{PortWarnings}
 import compiler/backend/backend::{Backend}
 import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
@@ -223,6 +224,9 @@ module CompileNative
       refusal = compiler.refusal
       unless refusal.nil?
         fail(refusal.as(String))
+      end
+      if report = PortWarnings.report
+        STDERR.puts report
       end
       print "BUILT #{output}\n" unless probe || emit_ir
       return nil

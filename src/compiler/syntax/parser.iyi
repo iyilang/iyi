@@ -967,6 +967,24 @@ pub class Parser < Lexer
     parse_atomic_method_suffix(atomic, location)
   end
 
+  # Hosted `lookahead { next_token.type.op_lcurly? }`: reads the next token, and keeps it only when it opens a brace.
+  def advance_to_lcurly? : Bool
+    old_pos = @pos
+    old_line = @line_number
+    old_column = @column_number
+    old_place = location_place
+    old_token = @temp_token
+    old_token.copy_from(@token)
+    next_token
+    return true if @token.type == TokenKind::OP_LCURLY
+    @pos = old_pos
+    @line_number = old_line
+    @column_number = old_column
+    self.location_place = old_place
+    @token.copy_from(old_token)
+    false
+  end
+
   def lookahead_period? : Bool
     old_pos = @pos
     old_line = @line_number
@@ -5066,7 +5084,7 @@ pub class Parser < Lexer
         macro_var_name = @token.value
         loc = @token.location
         macro_var_exps : Array(ASTNode)? = nil
-        if @token.type == TokenKind::OP_LCURLY
+        if advance_to_lcurly?
           macro_var_exps = parse_macro_var_exps
         end
         pieces << MacroVar.new(macro_var_name, macro_var_exps).at(loc)
@@ -6953,12 +6971,7 @@ pub class Parser < Lexer
         pieces << Piece.new(@token.value, @token.line_number)
       when TokenKind::INTERPOLATION_START
         next_token_skip_space_or_newline
-        old_inside_interpolation = @inside_interpolation
-        @inside_interpolation = true
-        interp_exp = preserve_stop_on_do { parse_expression }
-        @inside_interpolation = old_inside_interpolation
-        skip_space_or_newline
-        check(TokenKind::OP_RCURLY)
+        interp_exp = consume_interpolation
         if interp_exp.is_a?(StringLiteral) && delimiter_state.kind != DelimiterKind::HEREDOC
           pieces << Piece.new(interp_exp.value, @token.line_number)
         else
@@ -6974,6 +6987,17 @@ pub class Parser < Lexer
     end
     next_token
     delimiter_state
+  end
+
+  # The expression of an interpolation, up to its `}`.
+  def consume_interpolation : ASTNode
+    old_inside_interpolation = @inside_interpolation
+    @inside_interpolation = true
+    expression = preserve_stop_on_do { parse_expression }
+    @inside_interpolation = old_inside_interpolation
+    skip_space_or_newline
+    check(TokenKind::OP_RCURLY)
+    expression
   end
 
   # Hosted consume_regex_options: the `i`, `m` and `x` right after a regex literal's closing `/`; any other
@@ -7144,50 +7168,65 @@ pub class Parser < Lexer
 
   def parse_string_array : ASTNode
     location = @token.location
-    delimiter_state = @token.delimiter_state
     check(TokenKind::STRING_ARRAY_START)
-    next_string_token(delimiter_state)
-    delimiter_state = @token.delimiter_state
-
-    elements = [] of ASTNode
-    while true
-      case @token.type
-      when TokenKind::STRING
-        elements << StringLiteral.new(@token.value)
-      when TokenKind::SPACE
-        # skip
-      when TokenKind::STRING_ARRAY_END, TokenKind::DELIMITER_END, TokenKind::EOF
-        break
-      end
-      next_string_token(delimiter_state)
-      delimiter_state = @token.delimiter_state
-    end
+    elements = percent_array_elements(false)
+    end_location = token_end_location
     next_token
-    ArrayLiteral.new(elements).at(location)
+    ArrayLiteral.new(elements, Path.global("String")).at(location).at_end(end_location)
   end
 
   def parse_symbol_array : ASTNode
     location = @token.location
-    delimiter_state = @token.delimiter_state
     check(TokenKind::SYMBOL_ARRAY_START)
-    next_string_token(delimiter_state)
-    delimiter_state = @token.delimiter_state
+    elements = percent_array_elements(true)
+    end_location = token_end_location
+    next_token
+    ArrayLiteral.new(elements, Path.global("Symbol")).at(location).at_end(end_location)
+  end
 
+  # The words of a `%w`, `%W` or `%i` literal (hosted parse_percent_array_element): a word is every piece up to a space, since the
+  # lexer ends a piece at an escape, a nested bracket and an interpolation.
+  def percent_array_elements(symbols : Bool) : Array(ASTNode)
     elements = [] of ASTNode
+    pieces = [] of ASTNode
+    delimiter_state = @token.delimiter_state
     while true
-      case @token.type
-      when TokenKind::STRING
-        elements << SymbolLiteral.new(@token.value)
-      when TokenKind::SPACE
-        # skip
-      when TokenKind::STRING_ARRAY_END, TokenKind::DELIMITER_END, TokenKind::EOF
-        break
-      end
       next_string_token(delimiter_state)
       delimiter_state = @token.delimiter_state
+      case @token.type
+      when TokenKind::STRING
+        pieces << StringLiteral.new(@token.value)
+      when TokenKind::INTERPOLATION_START
+        next_token_skip_space_or_newline
+        if @token.type == TokenKind::OP_STAR
+          syntax_error("splat interpolation must be the only piece in a string array element") unless pieces.empty?
+          splat_location = @token.location
+          next_token_skip_space_or_newline
+          spread = consume_interpolation
+          next_string_token(delimiter_state)
+          unless @token.type == TokenKind::SPACE || @token.type == TokenKind::STRING_ARRAY_END
+            syntax_error("splat interpolation must be the only piece in a string array element")
+          end
+          elements << Splat.new(spread).at(splat_location)
+          break if @token.type == TokenKind::STRING_ARRAY_END
+        else
+          pieces << consume_interpolation
+        end
+      else
+        unless pieces.empty?
+          elements << percent_array_word(pieces, symbols)
+          pieces = [] of ASTNode
+        end
+        break unless @token.type == TokenKind::SPACE
+      end
     end
-    next_token
-    ArrayLiteral.new(elements).at(location)
+    elements
+  end
+
+  def percent_array_word(pieces : Array(ASTNode), symbols : Bool) : ASTNode
+    return StringInterpolation.new(pieces) if pieces.any? { |piece| !piece.is_a?(StringLiteral) }
+    text = String.build { |io| pieces.each { |piece| io << piece.value if piece.is_a?(StringLiteral) } }
+    symbols ? SymbolLiteral.new(text) : StringLiteral.new(text)
   end
 
   def check(kind : TokenKind) : Nil

@@ -364,8 +364,8 @@ check_build_beside_taken_name() {
 
 # Eight lanes build into one directory at once, 120 times each, a program that exits with its lane's number: every
 # output is its own program. A link that gives its name up before the rename lets two builds write one file (#409: 6 of
-# 720 programs were another build's, with status 0). The first wrong one ends every lane; a broken link had one by turn
-# 44 in each of twelve runs, by turn 14 on average.
+# 720 programs were another build's, with status 0). The first wrong one ends every lane. The broken copy waits 20 ms
+# between the two, since a runner of four cores once made all 960 builds without two of them meeting there.
 check_parallel_links() {
   rm -rf "$WORK/out/parallel"
   mkdir -p "$WORK/out/parallel"
@@ -1182,7 +1182,11 @@ if [ "$STAGE1_FLOOR" = run ]; then
     case_run "the link needs no temporary directory and leaves no file" check_build_without_tmp
     case_run "the link leaves a file it did not make alone" check_build_beside_taken_name
     case_run "builds into one directory at once each write their own program" check_parallel_links
-    case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
+    if [ "$HOST_OS" = windows ]; then
+      host_limited "an output on Windows ends in .exe, so none has the name of the link's file"
+    else
+      case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
+    fi
     case_run "accepted options and empty prelude" check_accepted_options
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
@@ -1434,19 +1438,21 @@ if [ "$STAGE1_FLOOR" = run ]; then
   fi
   mutations_run=$((mutations_run + 1))
   if prove_mutation "the link gives its name up before it writes" "$REPO/src/compiler/lower/program.iyi" \
-    $'  defer begin\n    File.delete(temp) if !renamed && File.exists?(temp)\n  end' '  File.delete(temp)' \
+    $'  defer begin\n    File.delete(temp) if !renamed && File.exists?(temp)\n  end' $'  File.delete(temp)\n  sleep(20)' \
     -- check_parallel_links_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1
   fi
-  mutations_run=$((mutations_run + 1))
-  if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
-    '  renamed = true' '  renamed = false' \
-    -- check_named_as_link_regresses; then
-    mutations_caught=$((mutations_caught + 1))
-  else
-    status=1
+  if [ "$HOST_OS" != windows ]; then
+    mutations_run=$((mutations_run + 1))
+    if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
+      '  renamed = true' '  renamed = false' \
+      -- check_named_as_link_regresses; then
+      mutations_caught=$((mutations_caught + 1))
+    else
+      status=1
+    fi
   fi
   mutations_run=$((mutations_run + 1))
   if prove_mutation "build returns without compiling" "$REPO/src/compiler/command/execute.iyi" \

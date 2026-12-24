@@ -6,6 +6,7 @@ import compiler/command/build_inputs::{BuildInputs}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader, IyiPath}
+import compiler/semantic/top_level::{PortWarnings}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
 import compiler/platform/target::{Target}
@@ -211,8 +212,15 @@ pub class CommandExecutor
     result
   end
 
+  # A run's temporary program, and the debug information the link wrote beside it.
   def self.remove_temporary(path : String) : Nil
     File.delete(path) if File.exists?(path)
+    dwarf = "#{path}.dwarf"
+    File.delete(dwarf) if File.exists?(dwarf)
+    {% if flag?(:win32) %}
+      pdb = path[0, path.bytesize - 4] + ".pdb"
+      File.delete(pdb) if File.exists?(pdb)
+    {% end %}
   end
 
   def self.run(opts : CompilerOptions, config_path : String? = nil) : Int32
@@ -222,7 +230,14 @@ pub class CommandExecutor
     if opts.specified_output
       return compile(opts, opts.output_filename.as(String), config_path)
     end
-    temp = File.join(Dir.tempdir, "iyi-run-#{File.basename(opts.output_filename.as(String))}-#{Process.pid}")
+    name = File.basename(opts.output_filename.as(String))
+    suffix = ""
+    {% if flag?(:win32) %}
+      # The process is named before the extension: the program database takes the program's name with `.pdb` for `.exe`.
+      suffix = ".exe"
+      name = name[0, name.bytesize - 4] if name.ends_with?(".exe")
+    {% end %}
+    temp = File.join(Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
     if File.exists?(temp) || File.symlink?(temp)
       return fail("temporary output already exists: #{temp}")
     end
@@ -275,6 +290,9 @@ pub class CommandExecutor
     return fail("the build ended without writing #{output}") unless made && made.file?
     if previous && previous.same_file?(made)
       return fail("the build did not replace #{output} with a new executable")
+    end
+    if report = PortWarnings.report
+      STDERR.puts report
     end
     0
   end

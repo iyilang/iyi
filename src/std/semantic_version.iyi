@@ -472,10 +472,10 @@ pub struct SemanticVersion
   # import std/semantic_version::{SemanticVersion}
   #
   # v = SemanticVersion.parse("1.4.2")
-  # v.satisfies?("^1.2")            # => true
-  # v.satisfies?("~1.3")            # => false
-  # v.satisfies?(">=1.0 <1.4")      # => false
-  # v.satisfies?("0.x || 1.4.x")    # => true
+  # v.satisfies?("^1.2")                                    # => true
+  # v.satisfies?("~1.3")                                    # => false
+  # v.satisfies?(">=1.0 <1.4")                              # => false
+  # v.satisfies?("0.x || 1.4.x")                            # => true
   # SemanticVersion.parse("2.0.0-rc.1").satisfies?(">=1.0") # => false
   # ```
   def satisfies?(range : String) : Bool

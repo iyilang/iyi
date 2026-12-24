@@ -582,7 +582,7 @@ class String
       return false unless (x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]) == 0_u64
       index = index + 32
     end
-    if bytesize >= 8
+    if bytesize >= 8 # by words, the last overlapping: a byte a step was eleven times Python's `==`
       while index + 8 <= bytesize
         return false unless (a + index).as(Pointer(UInt64)).value == (b + index).as(Pointer(UInt64)).value
         index = index + 8

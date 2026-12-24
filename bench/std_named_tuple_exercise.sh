@@ -238,7 +238,7 @@ refuses_runtime "missing dynamic string key" missing_dynamic_str \
   'nt = {a: 1, b: 2}; k = ["missing_key"][0]; puts nt[k]'
 
 refuses_runtime "missing dynamic symbol key" missing_dynamic_sym \
-  'Missing named tuple key: missing_key' \
+  'Missing named tuple key: :missing_key' \
   'nt = {a: 1, b: 2}; k = [:missing_key][0]; puts nt[k]'
 
 echo

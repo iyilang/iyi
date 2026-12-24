@@ -276,11 +276,9 @@ mutation 'peephole: an address that is itself stored is not made' "$PEEP" \
   '    return nil unless use.kind == OperandKind::Physical && (use.reg == r) == (n == at) # address-stored' \
   '    return nil unless use.kind == OperandKind::Physical && (use.reg == r || n != at) # address-stored' release address_forms
 mutation 'peephole: the marks of the first address folded are lost with the second' "$PEEP" \
-  'if gone.empty?
-      end
+  'gone = bool_row(insts.size) if gone.nil?
       last = last_through' \
-  '
-      end
+  'gone = bool_row(insts.size)
       last = last_through' release address_forms
 mutation 'peephole: a value updated in memory is not there for its other reader' "$PEEP" \
   '      if (after[k + 2] & bit_of(insts[k].defs[0].reg)) == 0_u64 # memory-update-dead' \

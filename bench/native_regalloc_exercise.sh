@@ -1972,8 +1972,8 @@ prove_mutation "floating load: flag typed memory values as possible pointers" \
   '    return false if op == MOp::Ldr || op == MOp::LdrFrame # typed-fpr-load'
 prove_mutation "reload carried: no block takes what the one before it holds" \
   src/compiler/native/regalloc_linear.iyi check_reload_carried \
-  'from[b] >= 0 && from[b] < b ? held[from[b]].dup : int_row(64, -1)) # reload-carried' \
-  'int_row(64, -1)) # reload-carried'
+  'from[b] >= 0 && from[b] < b ? held[from[b]].dup : int_row(64, -1), scratch, fp_scratch) # reload-carried' \
+  'int_row(64, -1), scratch, fp_scratch) # reload-carried'
 prove_mutation "reload carried: a value read behind the first branch is held on that branch's way too" \
   src/compiler/native/regalloc_linear.iyi check_reload_carried \
   '    cache.each_with_index { |v, r| cache[r] = -1 if out[r] != v } # reload-every-way' \

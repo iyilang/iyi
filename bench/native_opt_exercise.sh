@@ -1595,8 +1595,7 @@ prove_mutation 'RG11: the second compare goes though another block reads it' src
   -- mutation_check RG11 ifconv range || fail 'RG11 was not caught'
 mutation_result RG11
 prove_mutation 'RG12: the least number of the upper half is told by a sum that overflows' src/compiler/ir/opt/ifconv.iyi \
-  '    c = c &+ 1_i64 # range-bound-halves' \
-  '    c = c + 1_i64 # range-bound-halves' \
+  'c = c &+ 1_i64' 'c = c + 1_i64' \
   -- mutation_check RG12 ifconv range || fail 'RG12 was not caught'
 mutation_result RG12
 prove_mutation 'RG9: work on the way out is passed over' src/compiler/ir/opt/ifconv.iyi \

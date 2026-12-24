@@ -1,0 +1,291 @@
+module compiler/macros/numbers
+
+# The number methods of macro code (hosted NumberLiteral#interpret, src/compiler/iyi/macros/methods.cr:727-854). Hosted
+# computes them with Crystal's own numbers, `to_number` giving the literal's kind: an integer operator keeps the left kind
+# and is refused when the result does not fit it, `/` always gives a float, an operand that is a float makes `+ - *` a
+# float of its kind, and `//`, `%` and the shifts of two integers follow the iyi rules (MathInterpreter).
+
+import std/float
+import std/int
+import std/math::{Math}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, CharLiteral, NilLiteral, NumberLiteral, SymbolLiteral}
+import compiler/syntax/token::{NumberKind}
+import compiler/macros/ast::{MacroId}
+import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathResult, MathValue}
+
+pub class MacroNumbers
+  OVERFLOW = "Arithmetic overflow"
+
+  def self.float?(kind : NumberKind) : Bool
+    kind == NumberKind::F32 || kind == NumberKind::F64
+  end
+
+  # How many arguments *method* takes, or nil when a number has no such method.
+  def self.arity(method : String) : Tuple(Int32, Int32)?
+    case method
+    when "+", "-"
+      {0, 1}
+    when ">", ">=", "<", "<=", "<=>", "*", "/", "//", "**", "%", "&", "|", "^", "<<", ">>"
+      {1, 1}
+    when "~", "chr", "kind", "to_number", "zero?"
+      {0, 0}
+    else
+      nil
+    end
+  end
+
+  # The value of a method of *arity*, or the refusal hosted raises. *text* and *other_text* are the literals as hosted
+  # writes them in a message.
+  def self.interpret(number : NumberLiteral, method : String, other : ASTNode?, text : String, other_text : String) : ASTNode | String
+    return unary(number, method, text) if other.nil?
+    return "can't #{method} with #{other_text}" unless other.is_a?(NumberLiteral)
+    right = other.as(NumberLiteral)
+    case method
+    when ">", ">=", "<", "<=", "<=>"
+      return order(number, right, method)
+    when "%", "&", "|", "^", "<<", ">>"
+      return "undefined method '#{method}' for float literal: #{text}" if float?(number.kind)
+      return "argument to NumberLiteral##{method} can't be float literal: #{text}" if float?(right.kind)
+      return integer(number, right, method)
+    end
+    if float?(number.kind) || float?(right.kind)
+      return power(number, right) if method == "**"
+      return floor_quotient(number, right) if method == "//"
+      return real(number, right, method)
+    end
+    return quotient_of(number, right) if method == "/"
+    return integer_power(number, right) if method == "**"
+    integer(number, right, method)
+  end
+
+  def self.unary(number : NumberLiteral, method : String, text : String) : ASTNode | String
+    real = float?(number.kind)
+    case method
+    when "+"
+      return number
+    when "-"
+      return float_literal(-float_of(number), number.kind) if real
+      return "undefined method '-' for unsigned integer literal: #{text}" unless number.kind.signed?
+      return literal(MathInterpreter.classify(number.kind, MathInterpreter.negate(MathInterpreter.exact_of(value_of(number)))))
+    when "~"
+      return "undefined method '~' for float literal: #{text}" if real
+      return literal(MathInterpreter.wrap(~value_of(number).bits, number.kind))
+    when "chr"
+      return "undefined method 'chr' for float literal: #{text}" if real
+      value = value_of(number)
+      if value.negative? || value.magnitude > 1114111_u128 || (value.magnitude >= 55296_u128 && value.magnitude <= 57343_u128)
+        return "0x#{value.negative? ? "-" : ""}#{value.magnitude.to_s(16)} out of char range"
+      end
+      return CharLiteral.new(value.magnitude.to_i32.chr)
+    when "kind"
+      return SymbolLiteral.new(number.kind.to_s)
+    when "to_number"
+      return MacroId.new(real ? float_text(float_of(number), number.kind) : value_of(number).decimal)
+    else
+      return BoolLiteral.new(real ? float_of(number) == 0.0 : value_of(number).zero?)
+    end
+  end
+
+  # An integer literal's value in its kind.
+  def self.value_of(number : NumberLiteral) : MathValue
+    value = MathInterpreter.parse_literal(number.value, number.kind)
+    raise "BUG: the integer literal #{number.value} does not read as #{number.kind}" if value.is_a?(MathError)
+    value.as(MathValue)
+  end
+
+  # The literal as a double, exactly for a single; an integer rounds to the nearest one.
+  def self.float_of(number : NumberLiteral) : Float64
+    unless float?(number.kind)
+      value = value_of(number)
+      bits, shift = leading_bits(value.magnitude)
+      size = scaled(bits.to_f64, shift)
+      return value.negative? ? -size : size
+    end
+    text = number.value.to_f?
+    raise "BUG: the float literal #{number.value} does not read as a number" if text.nil?
+    number.kind == NumberKind::F32 ? text.as(Float64).to_f32.to_f64 : text.as(Float64)
+  end
+
+  # The literal in an operation of *kind*: an integer beside a single rounds to a single.
+  def self.operand(number : NumberLiteral, kind : NumberKind) : Float64
+    return float_of(number) if kind == NumberKind::F64 || float?(number.kind)
+    value = value_of(number)
+    size = single_of(value.magnitude)
+    value.negative? ? -size : size
+  end
+
+  # The single nearest an integer, as a double: the largest UInt128 values round past the singles, to infinity.
+  def self.single_of(size : UInt128) : Float64
+    return 1.0 / 0.0 if size >= 340282356779733661637539395458142568448_u128
+    return 3.4028234663852886e38 if size >= 340282346638528859811704183484516925440_u128
+    bits, shift = leading_bits(size)
+    scaled(bits.to_f32.to_f64, shift)
+  end
+
+  # An integer as 64 bits and the power of two they are to be multiplied by. A 1 dropped below them is kept in the last bit,
+  # which is far below a float's own, so the conversion of the bits rounds once and as the whole integer would. (The arm64
+  # back end has no conversion of 128 bits.)
+  def self.leading_bits(size : UInt128) : Tuple(UInt64, Int32)
+    shift = 0
+    lost = 0_u64
+    while size > 18446744073709551615_u128
+      lost = 1_u64 if size % 2_u128 == 1_u128
+      size = size // 2_u128
+      shift += 1
+    end
+    {size.to_u64 | lost, shift}
+  end
+
+  def self.scaled(value : Float64, shift : Int32) : Float64
+    shift.times { value = value * 2.0 }
+    value
+  end
+
+  def self.float_text(value : Float64, kind : NumberKind) : String
+    kind == NumberKind::F32 ? value.to_f32.to_s : value.to_s
+  end
+
+  def self.float_literal(value : Float64, kind : NumberKind) : NumberLiteral
+    NumberLiteral.new(float_text(value, kind), kind)
+  end
+
+  def self.literal(result : MathResult) : ASTNode | String
+    return result.as(MathError).message if result.is_a?(MathError)
+    value = result.as(MathValue)
+    NumberLiteral.new(value.decimal, value.kind)
+  end
+
+  def self.integer(left : NumberLiteral, right : NumberLiteral, method : String) : ASTNode | String
+    literal(MathInterpreter.binary(value_of(left), value_of(right), method))
+  end
+
+  # The kind the operands of a float operation are computed in: a single only when neither is a double.
+  def self.computed_kind(left : NumberLiteral, right : NumberLiteral) : NumberKind
+    left.kind == NumberKind::F64 || right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32
+  end
+
+  # `+ - *` keep a float receiver's kind, and give an integer receiver the argument's; `/` is a double when either is one.
+  def self.real(left : NumberLiteral, right : NumberLiteral, method : String) : ASTNode | String
+    kind = computed_kind(left, right)
+    a = operand(left, kind)
+    b = operand(right, kind)
+    value = case method
+            when "+" then a + b
+            when "-" then a - b
+            when "*" then a * b
+            else          a / b
+            end
+    # The double nearest a sum, product or quotient of two singles rounds to the single nearest it.
+    value = value.to_f32.to_f64 if kind == NumberKind::F32
+    kind = left.kind if method != "/" && float?(left.kind)
+    float_literal(value, kind)
+  end
+
+  # `/` of two integers is the double their doubles divide to.
+  def self.quotient_of(left : NumberLiteral, right : NumberLiteral) : ASTNode | String
+    float_literal(float_of(left) / float_of(right), NumberKind::F64)
+  end
+
+  # `//` with a float is the floor of the quotient, in the receiver's kind.
+  def self.floor_quotient(left : NumberLiteral, right : NumberLiteral) : ASTNode | String
+    kind = computed_kind(left, right)
+    quotient = operand(left, kind) / operand(right, kind)
+    quotient = quotient.to_f32.to_f64 if kind == NumberKind::F32
+    quotient = quotient.floor
+    return float_literal(quotient, left.kind) if float?(left.kind)
+    return OVERFLOW unless quotient > -1.8e38 && quotient < 3.5e38
+    size = quotient.abs
+    return OVERFLOW if size >= 340282366920938463463374607431768211456.0
+    literal(MathInterpreter.classify(left.kind, MathInterpreter.exact_of_parts(quotient < 0.0, whole_of(size))))
+  end
+
+  # A whole double under 2**128 as an integer. Halving one of 2**64 or more is exact: its last bits are zeros.
+  def self.whole_of(size : Float64) : UInt128
+    shift = 0
+    while size >= 18446744073709551616.0
+      size = size / 2.0
+      shift += 1
+    end
+    whole = size.to_u64.to_u128
+    shift.times { whole = whole * 2_u128 }
+    whole
+  end
+
+  def self.integer_power(left : NumberLiteral, right : NumberLiteral) : ASTNode | String
+    count = value_of(right)
+    return "Cannot raise an integer to a negative integer power, use floats for that" if count.negative?
+    base = value_of(left)
+    result = MathValue.new(1_u128, left.kind)
+    rest = count.magnitude
+    while rest > 0_u128
+      if rest % 2_u128 == 1_u128
+        product = MathInterpreter.binary(result, base, "*")
+        return product.as(MathError).message if product.is_a?(MathError)
+        result = product.as(MathValue)
+      end
+      rest = rest // 2_u128
+      if rest > 0_u128
+        square = MathInterpreter.binary(base, base, "*")
+        return square.as(MathError).message if square.is_a?(MathError)
+        base = square.as(MathValue)
+      end
+    end
+    literal(result)
+  end
+
+  # `**` with a float: an integer receiver gives a double; an `i32` power multiplies by squaring, as the `powi` hosted
+  # calls does, each step rounded in the receiver's kind. On a Windows host hosted calls the C runtime's `pow` for it, as for
+  # any other power (float.cr).
+  def self.power(left : NumberLiteral, right : NumberLiteral) : ASTNode | String
+    kind = float?(left.kind) ? left.kind : NumberKind::F64
+    squared = right.kind == NumberKind::I32
+    {% if flag?(:win32) %}
+      squared = false
+    {% end %}
+    if squared
+      base = float_of(left)
+      exponent = value_of(right)
+      count = exponent.magnitude
+      result = 1.0
+      while true
+        result = step(result * base, kind) if count % 2_u128 == 1_u128
+        count = count // 2_u128
+        break if count == 0_u128
+        base = step(base * base, kind)
+      end
+      result = step(1.0 / result, kind) if exponent.negative?
+      return float_literal(result, kind)
+    end
+    float_literal(step(Math.pow(float_of(left), kind == NumberKind::F32 ? step(float_of(right), kind) : float_of(right)), kind), kind)
+  end
+
+  def self.step(value : Float64, kind : NumberKind) : Float64
+    kind == NumberKind::F32 ? value.to_f32.to_f64 : value
+  end
+
+  # The order of the two values; NaN has none, so `<=>` is nil and every comparison false.
+  def self.order(left : NumberLiteral, right : NumberLiteral, method : String) : ASTNode
+    sign : Int32? = nil
+    if float?(left.kind) || float?(right.kind)
+      kind = computed_kind(left, right)
+      a = operand(left, kind)
+      b = operand(right, kind)
+      sign = a < b ? -1 : (a > b ? 1 : (a == b ? 0 : nil))
+    else
+      sign = MathInterpreter.compare(value_of(left), value_of(right))
+    end
+    if method == "<=>"
+      return NilLiteral.new if sign.nil?
+      return NumberLiteral.new(sign.as(Int32).to_s, NumberKind::I32)
+    end
+    return BoolLiteral.new(false) if sign.nil?
+    s = sign.as(Int32)
+    answer = case method
+             when ">"  then s > 0
+             when ">=" then s >= 0
+             when "<"  then s < 0
+             else           s <= 0
+             end
+    BoolLiteral.new(answer)
+  end
+end

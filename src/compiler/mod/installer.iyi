@@ -1,0 +1,208 @@
+module compiler/mod/installer
+
+import std/file
+import std/text
+import compiler/mod/modfile::{ModFile, Requirement, mod_fail}
+import compiler/mod/resolver::{Resolver, Selection}
+import compiler/mod/sum::{Sum, SumChecker}
+import compiler/mod/fetcher::{Fetcher}
+import compiler/mod/reach::{ModReach}
+import compiler/mod/cache::{ModCache}
+import compiler/command/build_inputs::{BuildInputs}
+
+# The piece that turns a manifest into search roots (hosted src/compiler/iyi/mod/installer.cr). A build calls this once,
+# before the imports are read: if the project root has an `iyi.mod`, its requirements are resolved (MVS), every selection
+# is checked out, and the program gets a prefix table the import resolver consults - longest prefix first, so
+# `github.com/user/lib/v2` wins over `github.com/user/lib` when both are required, which is how a major version is a
+# different module (III.7). No manifest, no table, no behaviour change: the manifest is the opt-in.
+pub class Installer
+  MANIFEST = "iyi.mod"
+  # The short names a manifest gives (`require <path> v1 as web`) travel as rows of the same table, `{"@web", "<path>"}`:
+  # no import can start with `@`, so every prefix match passes over them without being told. `expand` is the one reader.
+  SHORT_NAME = "@"
+
+  # The prefix table for the program answered from *entry_dir* - the root its entry's header names, or the entry's
+  # directory - or an empty one when there is no manifest to serve.
+  def self.table_for(entry_dir : String) : Array(Tuple(String, String))
+    manifest_path = File.join(entry_dir, MANIFEST)
+    table = [] of Tuple(String, String)
+    BuildInputs.observe(manifest_path)
+    return table unless File.file?(manifest_path)
+
+    root = ModFile.parse(Installer.read(manifest_path), manifest_path)
+    resolved = Installer.resolve(entry_dir, root)
+    # Longest prefix first, so the most specific module answers an import.
+    ordered = resolved.sorted_by { |row| 0 - row[0].path.bytesize }
+    ordered.each { |row| table << {row[0].path, row[1]} }
+    Installer.short_name_rows(root).each { |row| table << row }
+    table
+  end
+
+  def self.read(path : String) : String
+    BuildInputs.observe(path)
+    read = File.read?(path)
+    return read if read.is_a?(String)
+    mod_fail(read.message)
+  end
+
+  def self.short_name_rows(manifest : ModFile) : Array(Tuple(String, String))
+    rows = [] of Tuple(String, String)
+    manifest.requirements.each do |requirement|
+      if name = requirement.short_name
+        rows << {"#{SHORT_NAME}#{name}", requirement.path}
+      end
+    end
+    rows
+  end
+
+  # *written* with a short name at its front replaced by the path it names in *table*: `web/dsl` is
+  # `github.com/sdogruyol/iyi-web/dsl`. Anything else comes back as written.
+  def self.expand(written : String, table : Array(Tuple(String, String))) : String
+    slash = written.index('/')
+    first = slash ? written[0, slash] : written
+    key = "#{SHORT_NAME}#{first}"
+    table.each do |row|
+      next unless row[0] == key
+      return row[1] if slash.nil?
+      return "#{row[1]}/#{written[slash + 1, written.bytesize - slash - 1]}"
+    end
+    written
+  end
+
+  # A package's own short names, from the manifest at its checkout: its files wrote them, and they mean what its manifest
+  # says wherever the package is used. Empty for a directory with no manifest.
+  def self.short_names_in(dir : String) : Array(Tuple(String, String))
+    file = File.join(dir, MANIFEST)
+    BuildInputs.observe(file)
+    return [] of Tuple(String, String) unless File.file?(file)
+    Installer.short_name_rows(ModFile.parse(Installer.read(file), file))
+  end
+
+  # Every module *root*'s graph selects, with the directory it builds from: its checkout in the cache, or the directory the
+  # manifest in *dir* replaces it with. The one resolution every verb uses, so a replacement means the same thing to each of
+  # them.
+  def self.resolve(dir : String, root : ModFile) : Array(Tuple(Selection, String))
+    replaced = Installer.replaced_directories(dir, root)
+    checks = Sum.checker(dir)
+    selections = Installer.selections(dir, root, checks)
+
+    # Fact against policy, before anything is compiled: every selection's checkout is hashed against `iyi.sum`, a mismatch
+    # is a refusal, and a missing entry is recorded - the tool writes facts down (III.7 step 2). A replaced module is none
+    # of that: it is a directory somebody is editing, and a hash of it would refuse the next keystroke. A `reaches` limit is
+    # checked before anything is recorded: a version that reaches past what its line allows is refused by name. Paid only by
+    # lines that write one.
+    checkout_paths = [] of String
+    checkout_dirs = [] of String
+    root.requirements.each do |requirement|
+      allowed = requirement.reaches
+      next if allowed.nil?
+      selection = Installer.selection_of(selections, requirement.path)
+      next if selection.nil?
+      chosen = selection.as(Selection)
+      where = replaced[chosen.path]?
+      if where.nil?
+        where = Installer.checkout(checks, chosen)
+        checkout_paths << chosen.path
+        checkout_dirs << where.as(String)
+      end
+      over = ModReach.of(where.as(String)).beyond(allowed.as(Array(String)))
+      next if over.empty?
+      limit = allowed.as(Array(String))
+      mod_fail("#{chosen.to_s} reaches #{over.join(", ")}, which its line in iyi.mod does not allow " \
+               "(`reaches #{limit.empty? ? "nothing" : limit.join(", ")}`). Add what it now needs to the line if that " \
+               "is wanted, or stay on a version that reaches less; `#{ModCache::PROGRAM} mod reach` lists each module's")
+    end
+
+    selections.each do |selection|
+      next if replaced.has_key?(selection.path) || checkout_paths.includes?(selection.path)
+      checkout_paths << selection.path
+      checkout_dirs << Installer.checkout(checks, selection)
+    end
+    checks.write
+
+    rows = [] of Tuple(Selection, String)
+    selections.each do |selection|
+      where = replaced[selection.path]?
+      unless where
+        at = checkout_paths.index(selection.path).as(Int32)
+        where = checkout_dirs[at]
+      end
+      rows << {selection, where.as(String)}
+    end
+    rows
+  end
+
+  def self.selection_of(selections : Array(Selection), path : String) : Selection?
+    selections.each { |candidate| return candidate if candidate.path == path }
+    nil
+  end
+
+  # *selection*'s checkout, verified: its manifest and tree are checked against iyi.sum and the checksum database before a
+  # fetched tree enters the cache, and before anything reads it.
+  def self.checkout(checks : SumChecker, selection : Selection) : String
+    # A checkout is fetched, and hashed against iyi.sum as a whole tree: a build that depends on one has inputs no
+    # observation of the files it imports covers.
+    BuildInputs.cannot
+    Fetcher.checkout(selection.path, selection.version) do |dir|
+      checks.manifest(selection, Installer.read(File.join(dir, MANIFEST)))
+      checks.tree(selection, dir)
+    end
+  end
+
+  # What *root*'s graph selects, and nothing else. An exploratory walk verifies known manifest hashes but does not write.
+  def self.selections(dir : String, root : ModFile, sums : SumChecker? = nil) : Array(Selection)
+    replaced = Installer.replaced_directories(dir, root)
+    checks = sums || Sum.checker(dir)
+    manifests_path = [] of String
+    manifests = [] of ModFile
+    Resolver.resolve(root) do |path, version|
+      local = replaced[path]?
+      if local
+        found = [] of ModFile
+        manifests_path.each_with_index { |name, index| found << manifests[index] if name == path }
+        if found.empty?
+          made = Installer.local_manifest(path, local, root.replacement(path).as(String))
+          manifests_path << path
+          manifests << made
+          made
+        else
+          found[0]
+        end
+      else
+        source = "#{path} v#{version}/iyi.mod"
+        text = Fetcher.manifest(path, version) do |fetched|
+          checks.manifest(Selection.new(path, version), fetched)
+        end
+        ModFile.parse(text, source)
+      end
+    end
+  end
+
+  # Each replacement's directory, made absolute against the manifest's own directory - `../lib` means beside the project,
+  # wherever the build was started from.
+  def self.replaced_directories(dir : String, root : ModFile) : Hash(String, String)
+    replaced = Hash(String, String).new
+    root.replacement_paths.each_with_index do |path, index|
+      replaced[path] = File.expand_path(root.replacement_targets[index], dir)
+    end
+    replaced
+  end
+
+  # The manifest at a replacement's directory, which has to be the module it stands in for: a directory is not a module
+  # until its `iyi.mod` says whose it is, and a replacement pointed at the wrong checkout is the mistake this catches before
+  # any import resolves into it.
+  def self.local_manifest(path : String, local : String, written : String) : ModFile
+    file = File.join(local, MANIFEST)
+    unless File.file?(file)
+      detail = File.directory?(local) ? "has no iyi.mod" : "does not exist"
+      mod_fail("replace #{path} => #{written}: #{local} #{detail}; " \
+               "a replacement is a directory holding the module it replaces")
+    end
+    manifest = ModFile.parse(Installer.read(file), file)
+    unless manifest.path == path
+      mod_fail("replace #{path} => #{written}: #{file} says it is '#{manifest.path}'; " \
+               "a replacement is the module it replaces, under the same path")
+    end
+    manifest
+  end
+end

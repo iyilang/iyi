@@ -23,3 +23,6 @@ src/compiler/tools/ir.iyi the LibLLVM lib is not declared: the macro engine does
 # that unit's `Set`, a prelude type, while it declares the file; the hosted pass declares the file bare. With the
 # prelude loaded (entry mode) both sides print the same 3 declarations.
 src/compiler/tools/format.iyi undefined constant Set: analysed bare, the port resolves a prelude type named by the imported compiler/tools/formatter
+# The same for the numbers of macro code: compiler/semantic/math_interpreter's initialize takes a `Set`. With the prelude
+# loaded (section 3b, the whole program) the port declares the file with no refusal.
+src/compiler/macros/numbers.iyi undefined constant Set: analysed bare, the port resolves a prelude type named by the imported compiler/semantic/math_interpreter

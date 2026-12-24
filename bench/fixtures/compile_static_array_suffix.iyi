@@ -1,6 +1,5 @@
 # A StaticArray's size written with a suffix: hosted names the type with the literal as written (`StaticArray(Int32, 2_u8)`,
-# and `2_u8` and `2` are two types there), which the pure compiler does not keep, so it refuses the program by name rather
-# than build it with another type name (bench/selfhost_compile_exercise.sh).
+# and `2_u8` and `2` are two types there), and so does the pure compiler (bench/selfhost_compile_exercise.sh).
 alias Pair = StaticArray(Int32, 2_u8)
 
 lib LibC

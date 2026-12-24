@@ -1,0 +1,152 @@
+module compiler/native/aarch64/peephole
+
+import compiler/native/mir::{MFunction, MInst, MOp, OperandKind}
+
+# Fold adjacent virtual-register instructions before allocation. Only remove a
+# definition when its value has exactly one use across the entire function.
+pub def fold_peepholes(fn : MFunction) : Nil
+  uses = Hash(Int32, Int32).new
+  defs = Hash(Int32, Int32).new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.uses.each do |operand|
+        if operand.kind == OperandKind::Virtual
+          uses[operand.reg] = (uses[operand.reg]? || 0) + 1
+        end
+      end
+      inst.defs.each do |operand|
+        if operand.kind == OperandKind::Virtual
+          defs[operand.reg] = (defs[operand.reg]? || 0) + 1
+        end
+      end
+    end
+  end
+  # The selector places a copy between many definitions and their consumers.
+  # Retarget only a uniquely defined, single-use temporary to the copy's unique
+  # destination, with matching widths, before looking for adjacent folds.
+  fn.blocks.each do |block|
+    compact = [] of MInst
+    index = 0
+    while index < block.insts.size
+      inst = block.insts[index]
+      if index + 1 < block.insts.size && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual
+        following = block.insts[index + 1]
+        source = inst.defs[0].reg
+        candidate = inst.opcode == MOp::LsrImm.value.to_i32 || inst.opcode == MOp::Ubfm.value.to_i32 || inst.opcode == MOp::Sbfm.value.to_i32 || inst.opcode == MOp::Cset.value.to_i32
+        if candidate && following.opcode == MOp::Mov.value.to_i32 && following.size == inst.size && following.defs.size == 1 && following.defs[0].kind == OperandKind::Virtual && following.uses.size == 1 && following.uses[0].kind == OperandKind::Virtual && following.uses[0].reg == source && (uses[source]? || 0) == 1 && (defs[source]? || 0) == 1 && (defs[following.defs[0].reg]? || 0) == 1
+          inst.defs[0] = following.defs[0]
+          compact << inst
+          index = index + 2
+          next
+        end
+      end
+      compact << inst
+      index = index + 1
+    end
+    block.insts = compact
+  end
+  fn.blocks.each do |block|
+    values = Hash(Int32, Int64).new
+    result = [] of MInst
+    index = 0
+    while index < block.insts.size
+      inst = block.insts[index]
+      if index + 2 < block.insts.size && inst.opcode == MOp::Cset.value.to_i32 && inst.cond < 14 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual
+        mask = block.insts[index + 1]
+        branch = block.insts[index + 2]
+        flag = inst.defs[0].reg
+        if mask.opcode == MOp::Ubfm.value.to_i32 && mask.imm == 1_i64 && mask.uses.size == 1 && mask.defs.size == 1 && mask.uses[0].kind == OperandKind::Virtual && mask.uses[0].reg == flag && mask.defs[0].kind == OperandKind::Virtual
+          bit = mask.defs[0].reg
+          if (uses[flag]? || 0) == 1 && (defs[flag]? || 0) == 1 && (uses[bit]? || 0) == 1 && (defs[bit]? || 0) == 1 && branch.uses.size == 1 && branch.uses[0].kind == OperandKind::Virtual && branch.uses[0].reg == bit && (branch.opcode == MOp::Cbz.value.to_i32 || branch.opcode == MOp::Cbnz.value.to_i32)
+            branch.cond = branch.opcode == MOp::Cbz.value.to_i32 ? inst.cond ^ 1 : inst.cond
+            branch.opcode = MOp::Bcond.value.to_i32
+            branch.uses.clear
+            result << branch
+            index = index + 3
+            next
+          end
+        end
+      end
+      if index + 2 < block.insts.size && inst.opcode == MOp::LsrImm.value.to_i32 && inst.imm >= 0_i64 && inst.imm < 64_i64 && inst.defs.size == 1 && inst.uses.size == 1 && inst.defs[0].kind == OperandKind::Virtual
+        mask = block.insts[index + 1]
+        branch = block.insts[index + 2]
+        shifted = inst.defs[0].reg
+        if mask.opcode == MOp::Ubfm.value.to_i32 && mask.imm == 1_i64 && mask.uses.size == 1 && mask.defs.size == 1 && mask.uses[0].kind == OperandKind::Virtual && mask.uses[0].reg == shifted && mask.defs[0].kind == OperandKind::Virtual
+          bit = mask.defs[0].reg
+          if (uses[shifted]? || 0) == 1 && (defs[shifted]? || 0) == 1 && (uses[bit]? || 0) == 1 && (defs[bit]? || 0) == 1 && branch.uses.size == 1 && branch.uses[0].kind == OperandKind::Virtual && branch.uses[0].reg == bit && (branch.opcode == MOp::Cbz.value.to_i32 || branch.opcode == MOp::Cbnz.value.to_i32)
+            branch.opcode = branch.opcode == MOp::Cbz.value.to_i32 ? MOp::Tbz.value.to_i32 : MOp::Tbnz.value.to_i32
+            branch.imm = inst.imm
+            branch.uses[0] = inst.uses[0]
+            result << branch
+            index = index + 3
+            next
+          end
+        end
+      end
+      if index + 1 < block.insts.size && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual
+        following = block.insts[index + 1]
+        dest = inst.defs[0].reg
+        if (uses[dest]? || 0) == 1 && (defs[dest]? || 0) == 1 && following.uses.size == 1 && following.uses[0].kind == OperandKind::Virtual && following.uses[0].reg == dest
+          branch = following.opcode == MOp::Cbnz.value.to_i32 || following.opcode == MOp::Cbz.value.to_i32
+          if (following.opcode == MOp::Tbz.value.to_i32 || following.opcode == MOp::Tbnz.value.to_i32) && inst.opcode == MOp::LsrImm.value.to_i32 && inst.uses.size == 1 && inst.imm >= 0_i64 && following.imm >= 0_i64 && inst.imm + following.imm < inst.size.to_i64
+            following.imm = following.imm + inst.imm
+            following.uses[0] = inst.uses[0]
+            result << following
+            index = index + 2
+            next
+          elsif branch && inst.opcode == MOp::Cset.value.to_i32 && inst.cond < 14
+            following.cond = following.opcode == MOp::Cbz.value.to_i32 ? inst.cond ^ 1 : inst.cond
+            following.opcode = MOp::Bcond.value.to_i32
+            following.uses.clear
+            result << following
+            index = index + 2
+            next
+          elsif branch && inst.opcode == MOp::Ubfm.value.to_i32 && inst.imm == 1_i64 && inst.uses.size == 1
+            following.opcode = following.opcode == MOp::Cbz.value.to_i32 ? MOp::Tbz.value.to_i32 : MOp::Tbnz.value.to_i32
+            following.imm = 0_i64
+            following.uses[0] = inst.uses[0]
+            result << following
+            index = index + 2
+            next
+          elsif inst.opcode == MOp::AddrSym.value.to_i32 && (following.opcode == MOp::AddImm.value.to_i32 || following.opcode == MOp::SubImm.value.to_i32) && following.defs.size == 1
+            offset = following.opcode == MOp::SubImm.value.to_i32 ? -following.imm : following.imm
+            inst.imm = inst.imm + offset
+            inst.defs[0] = following.defs[0]
+            result << inst
+            index = index + 2
+            next
+          end
+        end
+      end
+      if inst.opcode == MOp::Sbfm.value.to_i32 && inst.imm == 32_i64 && inst.uses.size == 1 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual && index + 1 < block.insts.size
+        following = block.insts[index + 1]
+        dest = inst.defs[0].reg
+        store = following.opcode == MOp::Str.value.to_i32 || following.opcode == MOp::StrFrame.value.to_i32 || following.opcode == MOp::StrOutgoing.value.to_i32 || following.opcode == MOp::Stlr.value.to_i32
+        if store && following.size <= 32 && following.uses.size > 0 && following.uses[0].kind == OperandKind::Virtual && following.uses[0].reg == dest && (uses[dest]? || 0) == 1 && (defs[dest]? || 0) == 1
+          following.uses[0] = inst.uses[0]
+          result << following
+          index = index + 2
+          next
+        end
+      end
+      if inst.opcode == MOp::Mul.value.to_i32 && inst.uses.size == 2 && inst.uses[0].kind == OperandKind::Virtual && inst.uses[1].kind == OperandKind::Virtual
+        left = values[inst.uses[0].reg]?
+        right = values[inst.uses[1].reg]?
+        if left == 1_i64 || right == 1_i64
+          other = left == 1_i64 ? inst.uses[1] : inst.uses[0]
+          inst.opcode = MOp::Mov.value.to_i32
+          inst.uses = [other]
+        end
+      end
+      if inst.opcode == MOp::MovImm.value.to_i32 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual
+        dest = inst.defs[0].reg
+        if (defs[dest]? || 0) == 1
+          values[dest] = inst.imm
+        end
+      end
+      result << inst
+      index = index + 1
+    end
+    block.insts = result
+  end
+end

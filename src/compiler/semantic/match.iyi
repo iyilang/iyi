@@ -54,6 +54,9 @@ pub class Match
   # retry), or took a literal as one alternative of a union; the call's lookup keeps the first match of each receiver
   # when none of its arguments is ambiguous.
   property cast : Bool = false
+  # The names the arguments bound when the match came from a retry that took them in another order and cast none
+  # (CallMatch.attempt): the def's body reads those, not the written order's.
+  property rotated_bound : Hash(String, Type)? = nil
 
   def initialize(@definition : Def, @arg_types : Array(Type), @owner : Type, @defining : ModuleType, @exact : Bool, @named_arg_types : Array(NamedArgumentType) = [] of NamedArgumentType, @declared : Array(Type) = [] of Type, @bound : Hash(String, Type) = Hash(String, Type).new)
   end
@@ -99,8 +102,10 @@ end
 pub class FreeCast
   getter signature : CallSignature
   getter ambiguity : String?
+  # The free names the arguments, taken in the retry's order, bound: a retry that casts nothing still binds in that order.
+  getter bound : Hash(String, Type)?
 
-  def initialize(@signature : CallSignature, @ambiguity : String?)
+  def initialize(@signature : CallSignature, @ambiguity : String?, @bound : Hash(String, Type)? = nil)
   end
 end
 
@@ -243,6 +248,21 @@ pub class CallMatch
     end
   end
 
+  # Hosted restricts an argument against a union restriction alternative by alternative: one that is not a path to a free
+  # variable and does not take the argument never looks the variables it writes up (`Array(A)` against nil or an Int32 of
+  # `Array(A) | Int32 | Nil`), so a variable only such unions write stays unbound without the "undefined constant" a
+  # restriction that needed it raises.
+  def self.written_by_unions_only?(definition : Def, name : String) : Bool
+    met = false
+    definition.args.each do |arg|
+      written = arg.restriction
+      next if written.nil? || !FreeBindings.mentions?(written.as(ASTNode), [name])
+      return false unless written.is_a?(Union)
+      met = true
+    end
+    met
+  end
+
   # Hosted Type#restrict(Union) and UnionType#restrict(Union) raise when a union restriction writes more than one bare
   # free name that is unbound when its argument is restricted (`x : T | U`).
   def self.two_free_names_in_union?(node : ASTNode, free : Array(String), opened : Array(String)) : Bool
@@ -281,12 +301,14 @@ pub class CallMatch
     # matches is the match. The first argument restricted binds a bare free name to its own type; each later argument
     # for that name must equal it or be cast to it (`Math.gcd(4, wide)` takes T from `wide`, `Math.max(2, 2.5)` from
     # 2.5). A cast argument is given the bound type, which is what the def is then matched with.
+    # The written order casts the named arguments too, so a call with no positional one has that order to try.
     rotation = 0
     count = signature.arg_types.size
+    count = 1 if count == 0 && signature.named_args
     while rotation < count
       cast = CallMatch.cast_to_free_names(ts, defining, owner, self_type, signature, definition, free.as(Array(String)), nodes.as(Array(ASTNode)), rotation)
       unless cast.nil?
-        retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type)
+        retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type, cast.as(FreeCast).bound)
         if found = retried.match
           # A literal that two alternatives of a union take, or a bound variable and a written type, is the hosted
           # ambiguous call once the order that matched is the one that counts.
@@ -294,6 +316,7 @@ pub class CallMatch
             return MatchAttempt.refused(text)
           end
           found.cast = true
+          found.rotated_bound = cast.as(FreeCast).bound
           return retried
         end
         return retried if retried.hard
@@ -360,12 +383,14 @@ pub class CallMatch
       end
       named_types = collected
     end
-    return nil unless changed
+    # Without a cast, an order other than the written one still matches when it binds the names differently
+    # (`first(nil, n)` for `(x : T?, y : T)`: restricted from `y`, T is Int32 and nil takes the other alternative).
+    return nil unless changed || rotation > 0
     cast = CallSignature.new(signature.name, types, named_types, signature.block)
     cast.autocast_nodes = nodes
     cast.named_autocast_nodes = signature.named_autocast_nodes
     cast.infer_class_vars = signature.infer_class_vars
-    FreeCast.new(cast, ambiguous.empty? ? nil : ambiguous[0])
+    FreeCast.new(cast, ambiguous.empty? ? nil : ambiguous[0], changed ? nil : bound)
   end
 
   # One argument of cast_to_free_names: the type it counts as against *restriction*. A bare free name takes the type
@@ -457,7 +482,7 @@ pub class CallMatch
     end
   end
 
-  def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
+  def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil, preset : Hash(String, Type)? = nil) : MatchAttempt
     free_names = [] of String
     if definition.free_vars
       free_names = definition.free_vars.as(Array(String))
@@ -513,7 +538,7 @@ pub class CallMatch
       end
     end
     if match_free.size > 0
-      maybe_bound = FreeBindings.of_def(definition, signature.arg_types, ts, class_vars)
+      maybe_bound = preset ? preset.dup : FreeBindings.of_def(definition, signature.arg_types, ts, class_vars)
       return MatchAttempt.none if maybe_bound.nil?
       bound = maybe_bound.as(Hash(String, Type))
       unbound = [] of String
@@ -771,6 +796,36 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
+        # Hosted restricts a named argument as a positional one (method_lookup.cr:372): a union's metaclass is restricted
+        # by the written restriction's own rule.
+        union_written = definition.args[index].restriction
+        if union_written && named_arg.type.is_a?(UnionMetaclassType)
+          answer = ArgRestriction.restrict_argument(ts, defining, union_written.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
+          if answer.error
+            return MatchAttempt.refused(answer.error.to_s) if answer.error.to_s.starts_with?("a union's metaclass ")
+            return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, union_written.as(ASTNode), named_arg.type)
+          end
+          return MatchAttempt.none if answer.type.nil?
+          exact = false if answer.type.as(Type) != named_arg.type
+          named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
+          named_i += 1
+          next
+        end
+        # A restriction that writes a free variable is matched as a positional one is (hosted restricts the argument by the
+        # written type either way): the variable it writes may stay unbound - `args : Array(A)? = nil` given nil - and is
+        # then no lookup.
+        written_param = definition.args[index].restriction
+        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)
+          answer = ArgRestriction.restrict_argument(ts, defining, written_param.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
+          if answer.error
+            return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written_param, named_arg.type)
+          end
+          return MatchAttempt.none if answer.type.nil?
+          exact = false if answer.type.as(Type) != named_arg.type
+          named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
+          named_i += 1
+          next
+        end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error
           return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
@@ -897,6 +952,7 @@ pub class CallMatch
             deferred = true unless named
           end
           deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])
+          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])
           return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred
         end
         j += 1

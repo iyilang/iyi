@@ -1,0 +1,10 @@
+import app/base::{Base}
+
+class Holder
+  def base : String
+    ::Base.to_s
+  end
+end
+
+puts Holder.new.base
+puts ::Base.new.v

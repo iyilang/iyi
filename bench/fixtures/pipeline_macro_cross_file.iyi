@@ -1,6 +1,6 @@
 # Hosted reads `K` where the site is reached: the require below loads b.iyi before the def `c` below it is declared, so
-# it prints ["a"]. The port declares every file before it expands a site, and does not know where a require puts
-# another file's declarations against the site, so it refuses a declaration from a file other than the site's.
+# it prints ["a"]. The port declares every file before it expands a site and places a declaration in another file by the
+# require that loads it: the def `a` above the require is before the site, the def `c` below it is after.
 class K
   def a : Int32
     1

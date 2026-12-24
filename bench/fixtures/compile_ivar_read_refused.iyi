@@ -1,0 +1,9 @@
+# `other.@n` of a type that has no `@n` is the sentence an instance variable read in a def gets, as hosted says it
+# (bench/selfhost_compile_exercise.sh).
+class B
+  def same?(other : B) : Bool
+    other.@n == 1
+  end
+end
+
+B.new.same?(B.new)

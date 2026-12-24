@@ -299,7 +299,7 @@ alias_members_at_expected || status=1
 body_prove prove_mutation "qualified alias members resolve through their target" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          c = remove_alias(c)" "          remove_alias(c)" -- alias_members_at_expected || status=1
 body_prove prove_mutation "an alias expression has its target's metaclass" "$MAIN_VISITOR" \
-  "    t = @program.remove_alias(t) if t.is_a?(AliasType)" \
+  "    t = @program.remove_alias_if_simple(t) if t.is_a?(AliasType)" \
   "    nil" -- alias_members_at_expected || status=1
 const_owner_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/const_owner_mut_build.log" 2>&1 || {
@@ -616,9 +616,9 @@ dead_untyped_literals_at_expected() {
   fi
 }
 
-# A generic trait instance (`Enumerable(Int32)`) laid out as a stored value is refused by name: hosted builds the fixture (it
-# is the union of the types implementing the trait), and the port's refusal is the "not ported" sentence of its typer, not a
-# BUG: line.
+# A generic trait instance (`Enumerable(Int32)`) laid out as a stored value: hosted lays it out as the union of the types that
+# implement it with those arguments, or as the one implementer, and the port does the same (typer.iyi llvm_type): the fixture
+# builds and prints as hosted's.
 trait_instance_stored_at_expected() {
   local target=()
   case "$HOST_ID" in
@@ -637,12 +637,15 @@ trait_instance_stored_at_expected() {
     return 2
   fi
   rm -f "$WORK/trait_stored_port$EXE"
-  if "$WORK/trait_stored_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/trait_stored_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/trait_stored.port.err" 2>&1; then
-    echo "decisive: the port built a value of a generic trait instance, which it cannot lay out"
+  if ! "$WORK/trait_stored_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/trait_stored_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/trait_stored.port.err" 2>&1; then
+    echo "decisive: the port refused the generic trait instance fixture: $(grep -m1 '^iyi-compile-native' "$WORK/trait_stored.port.err")"
     return 1
   fi
-  if ! grep -Eq '^iyi-compile-native: lower: not ported: .*Enumerable\(Int32\), an instance of a generic trait, as the type of a stored value' "$WORK/trait_stored.port.err"; then
-    echo "decisive: the port refused the generic trait instance fixture otherwise: $(grep -m1 '^iyi-compile-native' "$WORK/trait_stored.port.err")"
+  [ "$HOST_ID" = darwin-arm64 ] || [ "$HOST_ID" = linux-x86_64 ] || [ "$HOST_ID" = windows-x86_64 ] || return 0
+  "$WORK/trait_stored_hosted$EXE" > "$WORK/trait_stored.hosted.out" 2>&1 || { echo "INVALID PROOF: the hosted build did not run" >&9; return 2; }
+  "$WORK/trait_stored_port$EXE" > "$WORK/trait_stored.port.out" 2>&1 || { echo "decisive: the port's build of the generic trait instance fixture failed to run"; return 1; }
+  if ! cmp -s "$WORK/trait_stored.hosted.out" "$WORK/trait_stored.port.out"; then
+    echo "decisive: the port's generic trait instance build prints otherwise than hosted's"
     return 1
   fi
 }
@@ -804,7 +807,7 @@ strict_typing_at_expected() {
 strict_fixture="$REPO/bench/fixtures/sem_bodies_virtual_metaclass.iyi"
 body_prove prove_mutation "virtual metaclass calls dispatch to concrete metaclasses" "$MAIN_VISITOR" \
   "    if receiver.is_a?(VirtualMetaclassType)" \
-  "    if false" -- strict_typing_at_expected "^undefined method 'new' for VirtualCopy\.class \(compile-time type is VirtualCopy\+\.class\)$" \
+  "    if false" -- strict_typing_at_expected "^no overload matches 'VirtualCopy\.new'$" \
   '^bodies: refused at .*sem_bodies_virtual_metaclass\.iyi:3:5 in VirtualCopy\+#dup$' || status=1
 body_prove prove_mutation "an untyped unreachable tail does not erase returns" "$MAIN_VISITOR" \
   "      last_type = @program.no_return_type if dead_here && last_type.nil?" \
@@ -825,8 +828,8 @@ body_prove prove_mutation "a narrowed-out branch's untyped break does not widen 
 # Hosted merge_if_var: an `if` whose branches only narrowed a variable gives it back its type from before the
 # condition. Merging the narrowed types again collapses (RestoreGMeta | RestoreMod+ | Nil) to (RestoreMod+ | Nil).
 body_prove prove_mutation "an if that only narrowed a variable restores its type" "$MAIN_VISITOR" \
-  "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
-  "        elsif cond_var && false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
+  "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
+  "      elsif cond_var && false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
   '*restore_take_a<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' '*restore_take_d<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' || status=1
 # Hosted visit(Call): a call with a block rebinds every variable, so an enclosing `if` merges them again.
 body_prove prove_mutation "a call with a block rebinds every variable" "$MAIN_VISITOR" \
@@ -938,10 +941,10 @@ body_prove prove_mutation "an instance of a generic made with a class named like
   $'    type.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "replacing a type parameter by a class of the same name is a replacement, not no change" "$REPO/src/compiler/types/types.iyi" \
   $'      return inst if replaced.object_id == element.object_id' \
-  $'      return inst if replaced == element' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+  $'      return inst if replaced.full_name == element.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "a list of type arguments replaced by classes named like the parameters is a replacement" "$REPO/src/compiler/types/types.iyi" \
   $'      return false unless a[i].object_id == b[i].object_id' \
-  $'      return false unless a[i] == b[i]' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+  $'      return false unless a[i].full_name == b[i].full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "a module member of a union receiver is looked up over its includers" "$MAIN_VISITOR" \
   $'        if TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' \
   $'        if false && TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
@@ -963,9 +966,11 @@ body_prove prove_mutation "class of a value typed as a module with one includer 
 body_prove prove_mutation "class of a value typed as a module with one includer is the includer's metaclass, not the module's" "$REPO/src/compiler/lower/primitives.iyi" \
   $'    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))' \
   $'    t1 = receiver_type(low, obj.as(ASTNode))' -- dead_untyped_literals_at_expected bodies_module_class || status=1
-body_prove prove_mutation "an instance of a generic trait laid out as a stored value is refused by name" "$REPO/src/compiler/lower/typer.iyi" \
-  $'      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"' \
-  $'      raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"' -- trait_instance_stored_at_expected || status=1
+body_prove prove_mutation "an instance of a generic trait is laid out as the union of its implementers" "$REPO/src/compiler/lower/typer.iyi" \
+  '    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
+      implementors = module_implementors(type)' \
+  '    if type.is_a?(GenericModuleInstanceType)
+      implementors = module_implementors(type)' -- trait_instance_stored_at_expected || status=1
 body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
   '      if target_type.is_a?(SemanticProgram)
         return refuse(node, "can'"'"'t use instance variables at the top level")' \
@@ -987,8 +992,10 @@ body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped 
   "    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0" \
   "    nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
-  "      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))" \
-  "      nil" -- dead_untyped_literals_at_expected || status=1
+  "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        merged_untyped[name] = reason" \
+  "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
+        nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
   "        merged_untyped[name] = reason unless keys.includes?(name)" \
   "        nil" -- dead_untyped_literals_at_expected || status=1
@@ -1152,7 +1159,7 @@ body_prove prove_mutation "a narrowed-out block a callee yields from its own blo
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
-  "    false" -- strict_typing_at_expected "^undefined method 'new' for BodiesDigestReachHelper::DigestBase\.class \(compile-time type is BodiesDigestReachHelper::DigestBase\+\.class\)$" \
+  "    false" -- strict_typing_at_expected "^no overload matches 'BodiesDigestReachHelper::ConcreteDigest\.new'$" \
   '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
 # A union restriction of one hierarchy's classes resolves to a virtual type, whose name (with its +) the hosted
 # definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, which the union
@@ -1464,16 +1471,16 @@ prove_mutation "a Ty+ argument a union restriction takes in part is no argument-
   '          whole = true' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 prove_mutation "an argument-type mismatch names the argument's virtual type" "$MAIN_VISITOR" \
-  '      actual_type_str = type_of(args[chosen]).devirtualize.to_s' \
-  '      actual_type_str = type_of(args[chosen]).full_name' -- call_refusal_mutant_at_expected \
+  '      actual_type_str = shown_name(e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize)' \
+  '      actual_type_str = e_actual[e_key.index { |key| key == found_key }.as(Int32)].full_name' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 prove_mutation "several expected types are joined with or alone" "$MAIN_VISITOR" \
   '      expected_types_str = CallError.to_sentence(uniq_exp.sorted)' \
   '      expected_types_str = uniq_exp.sorted.join(" or ")' -- call_refusal_mutant_at_expected \
   bodies_call_expected_sentence "$CALL_SENTENCE_LINE" || status=1
 prove_mutation "a partial mismatch also names the overloads that take none of the argument" "$MAIN_VISITOR" \
-  '        expected_list << e_expected[k] if e_extra[k] && e_index[k] == chosen && !expected_list.includes?(e_expected[k])' \
-  '        expected_list << e_expected[k] if e_index[k] == chosen && !expected_list.includes?(e_expected[k])' -- call_refusal_mutant_at_expected \
+  '        expected_list << e_expected[k] if e_extra[k] && e_key[k] == chosen && !expected_list.includes?(e_expected[k])' \
+  '        expected_list << e_expected[k] if e_key[k] == chosen && !expected_list.includes?(e_expected[k])' -- call_refusal_mutant_at_expected \
   bodies_call_partial_overload "$CALL_OVERLOAD_LINE" || status=1
 prove_mutation "a partial mismatch is not named before a whole one" "$MAIN_VISITOR" \
   '    first_extra = e_extra.index { |extra| extra }' \

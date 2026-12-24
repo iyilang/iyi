@@ -1,0 +1,122 @@
+# An alias named by an include, an extend or a superclass is the type it stands for (hosted removes it): the includer gets
+# the module's defs and macros and runs its `included` hook, the subclass the class's and its `inherited` hook. Each
+# putchar writes one value as a letter: 'A' is zero.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+def show(value : Int32) : Nil
+  LibC.putchar(65 &+ value)
+  nil
+end
+
+module Mod
+  def one : Int32
+    1
+  end
+
+  macro two
+    2
+  end
+
+  macro included
+    def hooked : Int32
+      3
+    end
+  end
+end
+
+module Space
+  module Deep
+    def four : Int32
+      4
+    end
+  end
+end
+
+class Parent
+  def five : Int32
+    5
+  end
+
+  macro six
+    6
+  end
+
+  macro inherited
+    def inherited_seven : Int32
+      7
+    end
+  end
+end
+
+# The alias comes before the type, after it, through another alias, and inside a namespace.
+alias Early = Mod
+alias Later = Parent
+alias ViaEarly = Early
+alias Nested = Space::Deep
+
+module Holder
+  alias Inner = Mod
+end
+
+class ByAlias
+  include Early
+
+  def run : Int32
+    one &+ two
+  end
+end
+
+class ByChain
+  include ViaEarly
+
+  def run : Int32
+    one &+ two &+ hooked
+  end
+end
+
+class ByNested
+  include Nested
+end
+
+class ByHolder
+  include Holder::Inner
+
+  def run : Int32
+    hooked
+  end
+end
+
+class Extended
+  extend Early
+end
+
+class Kid < Later
+  def run : Int32
+    five &+ six
+  end
+end
+
+alias Declared2 = Declared2Target
+
+module Declared2Target
+  def nine : Int32
+    9
+  end
+end
+
+class AfterTarget
+  include Declared2
+end
+
+show(ByAlias.new.run)
+show(ByChain.new.run)
+show(ByNested.new.four)
+show(ByHolder.new.run)
+show(Extended.one)
+show(Kid.new.run)
+show(Kid.new.inherited_seven)
+show(AfterTarget.new.nine)
+LibC.putchar(10)

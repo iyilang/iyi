@@ -1,5 +1,4 @@
-# The types that include a generic module are recorded where hosted includes it; the port records them where it types the
-# program, so a site that asks is refused by name.
+# The types that include a generic module are those that include one of its instances, listed in the order of their includes.
 module Mo(T)
 end
 

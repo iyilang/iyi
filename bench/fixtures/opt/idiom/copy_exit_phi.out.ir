@@ -1,0 +1,39 @@
+; iyi-ir 1
+source_filename = "copy_exit_phi"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @f(ptr %dst, ptr %src, i32 %count) {
+entry:
+  %0 = icmp sge i32 %count, 4
+  br i1 %0, label %idiom.check, label %while
+while:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ], [ 0, label %idiom.check ]
+  %c = icmp slt i32 %i, %count
+  br i1 %c, label %body, label %fail
+body:
+  %x = sext i32 %i to i64
+  %sp = getelementptr inbounds i32, ptr %src, i64 %x
+  %v = load i32, ptr %sp, align 4
+  %dp = getelementptr inbounds i32, ptr %dst, i64 %x
+  store i32 %v, ptr %dp, align 4
+  %next = add nsw i32 %i, 1
+  br label %while
+fail:
+  %done = phi i32 [ %i, label %while ], [ %count, label %idiom ]
+  ret i32 %done
+idiom.check:
+  %1 = sext i32 %count to i64
+  %2 = mul i64 %1, 4
+  %3 = ptrtoint ptr %dst to i64
+  %4 = ptrtoint ptr %src to i64
+  %5 = sub i64 %3, %4
+  %6 = shl i64 %2, 1
+  %7 = sub i64 0, %6
+  %8 = sub i64 %5, %2
+  %9 = icmp ule i64 %8, %7
+  br i1 %9, label %idiom, label %while
+idiom:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %2, i1 false)
+  br label %fail
+}
+

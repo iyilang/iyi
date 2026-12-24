@@ -1122,8 +1122,8 @@ prove_mutation "isel: the subtraction's operands swap" \
   check_arith
 prove_mutation "frame: callee-saved registers are not saved in the prologue" \
   src/compiler/native/frame.iyi \
-  '    m = new_inst(fn.isa, Role::SaveReg)' \
-  '    m = MInst.new(Compiler::Native::Mir::MOp::Label.value.to_i32)' \
+  '  m = new_inst(fn.isa, Role::SaveReg)' \
+  '  m = MInst.new(Compiler::Native::Mir::MOp::Label.value.to_i32)' \
   check_recursion
 prove_mutation "frame: the stack probe is dropped" \
   src/compiler/native/frame.iyi \
@@ -1275,8 +1275,8 @@ prove_mutation "objects: the ELF executable linker's symbols are declared in eve
 echo "a mutation that changes nothing is refused by the proof helper:"
 noop_output=$(prove_mutation "no-op: the same text on both sides" \
     src/compiler/native/frame.iyi \
-    '    m = new_inst(fn.isa, Role::SaveReg)' \
-    '    m = new_inst(fn.isa, Role::SaveReg)' \
+    '  m = new_inst(fn.isa, Role::SaveReg)' \
+    '  m = new_inst(fn.isa, Role::SaveReg)' \
     check_probe 2>&1)
 noop_status=$?
 if [ "$noop_status" -ne 0 ] && printf '%s\n' "$noop_output" | grep -q 'PATCH CHANGED NOTHING'; then

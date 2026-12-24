@@ -1,13 +1,13 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, Path, ProcNotation, Self, Splat, Union, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Union, Visibility}
 import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
-import compiler/types/lookup::{LookupError, TypeLookup}
+import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -56,14 +56,17 @@ pub class ArgRestriction
     return element if element.is_a?(LookupError)
     size_node = node.type_vars[1]
     size : Int64 = 0_i64
+    literal : NumberLiteral? = nil
     if size_node.is_a?(Path) && !size_node.as(Path).global && size_node.as(Path).names.size == 1 && size_node.as(Path).names[0] == base.type_vars[1]
       size = instance.as(StaticArrayInstanceType).size_int
+      literal = instance.as(StaticArrayInstanceType).size_literal
     else
       written = TypeLookup.new(ts.instances).static_array_size(scope, size_node)
       return written if written.is_a?(LookupError)
-      size = written.as(Int64)
+      size = written.as(StaticSize).value
+      literal = written.as(StaticSize).literal
     end
-    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size)
+    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size, literal)
   end
 
   # The type a written type names in *scope*. For a receiver *owner* that is a
@@ -315,7 +318,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)
@@ -418,6 +421,25 @@ pub class ArgRestriction
         end
       end
     end
+    if node.is_a?(Metaclass)
+      # `M.class` with M bound: the metaclass of the type M is bound to (hosted lookup_type of a Metaclass node).
+      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)
+      return inner if inner.is_a?(LookupError)
+      bound_type = inner.as(Type)
+      meta : Type? = nil
+      if bound_type.is_a?(GenericClassInstanceType)
+        meta = bound_type.as(GenericClassInstanceType).metaclass
+      elsif bound_type.is_a?(GenericModuleInstanceType)
+        meta = bound_type.as(GenericModuleInstanceType).metaclass
+      elsif bound_type.is_a?(UnionType)
+        # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
+        meta = bound_type.as(UnionType).metaclass
+      else
+        meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
+      end
+      return LookupError.new("#{bound_type.full_name} doesn't have a metaclass") if meta.nil?
+      return TypeQueries.virtual_type(meta.as(Type))
+    end
     if node.is_a?(Generic)
       generic_node = node.as(Generic)
       base = TypeLookup.new(ts.instances).lookup(scope, generic_node.name)
@@ -453,7 +475,8 @@ pub class ArgRestriction
         generic_node.type_vars.each do |arg_node|
           arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
           return arg if arg.is_a?(LookupError)
-          args << arg.as(Type)
+          # A generic's argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.
+          args << TypeQueries.virtual_type(arg.as(Type))
         end
         generic = base_type.as(GenericClassType)
         if generic.reference_storage && !generic.reference_storage_argument?(args[0])
@@ -472,7 +495,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)
@@ -484,12 +507,7 @@ pub class ArgRestriction
     current = type
     seen = 0
     while current.is_a?(AliasType) && seen < 8
-      alias_type = current.as(AliasType)
-      scope : ModuleType = ts.program
-      if ns = alias_type.namespace
-        scope = ns
-      end
-      found = TypeLookup.new(ts.instances).lookup(scope, alias_type.value)
+      found = TypeLookup.new(ts.instances).alias_value(current.as(AliasType))
       return found if found.is_a?(LookupError)
       current = found.as(Type)
       seen += 1
@@ -800,11 +818,11 @@ pub class ArgRestriction
       size_node = node.type_vars[1]
       receiver : Type? = owner
       receiver = receiver.as(MetaclassType).instance_type if receiver.is_a?(MetaclassType)
-      written : Int64? = nil
+      written : NumberLiteral? = nil
       if size_node.is_a?(Path) && receiver.is_a?(StaticArrayInstanceType) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
         vars = static.generic_type.as(GenericClassType).type_vars
         if vars.size == 2 && size_node.as(Path).names[0] == vars[1]
-          written = receiver.as(StaticArrayInstanceType).size_int
+          written = receiver.as(StaticArrayInstanceType).size_literal
         end
       end
       if written.nil?
@@ -820,9 +838,9 @@ pub class ArgRestriction
         end
         found = TypeLookup.new(ts.instances).static_array_written_size(scope, size_node)
         return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
-        written = found.as(Int64)
+        written = found.as(StaticSize).literal
       end
-      return RestrictResult.no_match unless written == static.size_int
+      return RestrictResult.no_match unless written == static.size_literal
       return RestrictResult.matched(inst)
     end
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size

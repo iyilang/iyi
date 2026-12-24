@@ -1,0 +1,12 @@
+module pdb_tables
+
+# Writes a program database for bench/native_backtrace_exercise.sh to read back with bench/lib/pdb_lines.py, as std/debug's
+# PdbReader reads one: functions alpha and beta of section 1, whose calls have lines.
+
+import compiler/native/obj/pdb::{PdbFunction, write_pdb}
+import std/slice::{Bytes}
+funcs = [PdbFunction.new("alpha", 1, 16_i64, 40_i64, [{5_i64, 0, 15}, {20_i64, 1, 400}]), PdbFunction.new("beta", 1, 56_i64, 24_i64, [{2_i64, 0, 90}])]
+guid = [] of UInt8
+16.times { |i| guid << (i + 1).to_u8 }
+bytes = write_pdb(guid, funcs, ["/a/b/c.iyi", "/a/d.iyi"], 1, 80_i64)
+File.write(Program.args[0], String.new(bytes))

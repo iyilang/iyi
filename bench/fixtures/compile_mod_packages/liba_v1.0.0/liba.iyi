@@ -1,0 +1,7 @@
+module liba
+
+import util::{who}
+
+pub def greeting : String
+  "hello from liba v1.0.0, util says " + who
+end

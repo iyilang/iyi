@@ -15,7 +15,8 @@ block. Exits 1 when a function differs, and prints its seed.
 With --known the other side is FILE, which holds what LLVM's build printed, and LLC is not run: a host needs no LLVM. The file
 names the text it was made from; --write makes it.
 
-With --kind heap the functions allocate too, and the runtime beside them is native_heap_flow.py's.
+With --kind heap the functions allocate too, and the runtime beside them is native_heap_flow.py's. With --kind rule they are made of
+the code the optimizer's and the back end's rules look for (native_rule_flow.py).
 
 With --target win64 the back end writes x86_64 Windows code, which native_win64_loader.c runs on Linux: the calls between C and the
 functions are Windows', and the registers that convention keeps are checked. --target darwin is for a Mac with arm64 and --known.
@@ -712,7 +713,7 @@ class Function:
 
 def bits(kind):
     """The width of a value of this type, or of an array's element."""
-    return 64 if kind == "double" else 8 if kind == "i1" else int(kind.rstrip("]").rsplit("i", 1)[1])
+    return 64 if kind == "double" or kind[0] == "%" else 8 if kind == "i1" else int(kind.rstrip("]").rsplit("i", 1)[1])
 
 
 def module(first, last):
@@ -767,6 +768,8 @@ def llvm_text(text):
     if "threadlocaladdr" in body:
         body = re.sub(r"threadlocaladdr ptr (\S+)", r"call ptr @llvm.threadlocal.address.p0(ptr \1)", body)
         declared["threadlocal"] = "declare ptr @llvm.threadlocal.address.p0(ptr)"
+    body = body.replace("@memcpy(", "@word_copy(")  # llc's own calls of memcpy would land in it
+    body = re.sub(r"(byval\(\S+\)) ptr", r"ptr \1", body)
     body = body.replace(" iyicc ", " ").replace("volatile load", "load volatile").replace("call i64 (ptr) asm", "call i64 asm")
     return body.replace("declare external", "declare").replace("define external", "define") + "\n" + "\n".join(declared.values()) + "\n"
 
@@ -859,10 +862,11 @@ def main():
     first, last, size = int(arguments[4]), int(arguments[5]), int(options["batch"])
     options["work"].mkdir(parents=True, exist_ok=True)
     options["maker"] = sys.modules[__name__]
-    if options["kind"] == "heap":
+    if options["kind"] != "code":
         sys.path.insert(0, str(Path(__file__).with_name("lib")))
         import native_heap_flow
-        options["maker"] = native_heap_flow
+        import native_rule_flow
+        options["maker"] = {"heap": native_heap_flow, "rule": native_rule_flow}[options["kind"]]
     for name, source in options["maker"].sources().items():
         (options["work"] / f"{name}.c").write_text(source)
         subprocess.run(["cc", "-O1", "-ffp-contract=off", "-c", options["work"] / f"{name}.c", "-o", options["work"] / f"{name}.o"], check=True)

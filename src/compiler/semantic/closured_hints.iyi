@@ -99,6 +99,9 @@ pub class ClosuredHints
   # The union of the values each instance of a def typed for more than one argument list assigns a hinted variable, by the
   # variable's group (ClosureFrame#shared_union_differs?).
   getter shared_unions : Hash(String, String) = Hash(String, String).new
+  # How many times hints joined these while the program was being typed (adopt_in_place): a block typed before the last
+  # time may have read a variable without its hint.
+  getter epoch : Int32 = 0
 
   def initialize
     @declared = Hash(String, Bool).new
@@ -153,9 +156,12 @@ pub class ClosuredHints
     @@found = ClosuredHints.new
     analysis.as(ClosureAnalysis).walk(def_node, self_type, root)
     grew = found_new?
-    @@active.adopt_from(@@found) if grew
+    if grew
+      @@active.adopt_from(@@found)
+      @@active.next_epoch
+      @@in_place_used = true
+    end
     @@found = kept
-    @@in_place_used = true if grew
     grew
   end
 
@@ -233,6 +239,11 @@ pub class ClosuredHints
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
     other.declared.each_key { |key| @declared[key] = true }
     other.pointers.each_key { |key| @pointers[key] = true }
+  end
+
+  def next_epoch : Nil
+    @epoch = @epoch + 1
+    nil
   end
 
   def empty? : Bool

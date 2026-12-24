@@ -186,6 +186,8 @@ pub class BlockFlow
   # stands in records (MainVisitor#handler_block_write).
   getter writes : LocalTable
   getter reads : Array(Tuple(ClosuredMeta, Int32))
+  # The hints' epoch it was typed in (ClosuredHints#epoch).
+  getter epoch : Int32 = ClosuredHints.active.epoch
 
   def initialize(@storage : LocalTable, @names : Array(String), @entry : LocalTable, @delta : LocalTable, @yield_entry : Array(Type?)? = nil, @writes : LocalTable = LocalTable.new, @reads : Array(Tuple(ClosuredMeta, Int32)) = [] of Tuple(ClosuredMeta, Int32))
   end
@@ -431,6 +433,8 @@ pub class CapturedTyping
   getter entry : LocalTable
   getter reads : Array(Tuple(ClosuredMeta, Int32))
   property generation : Int32
+  # The hints' epoch it was typed in (ClosuredHints#epoch).
+  getter epoch : Int32 = ClosuredHints.active.epoch
 
   def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32)
   end
@@ -9310,7 +9314,7 @@ pub class MainVisitor < TypeNodeHost
     if b = block
       if made = @speculation.captured[b]?
         return if b.fun_literal.nil?
-        holds = true
+        holds = made.epoch == ClosuredHints.active.epoch
         made.names.each do |name|
           before = made.entry[name]?
           now = @vars[name]?
@@ -9489,7 +9493,7 @@ pub class MainVisitor < TypeNodeHost
   # (reusable_clone) keeps its calls' keys, but is given its own block with another flow (`f1 { yield }` in `f0`'s clone
   # while the local `f0 { k }` reads widens).
   def block_flow_holds?(flow : BlockFlow) : Bool
-    return false unless ClosuredHints.active.reads_current?(flow.reads)
+    return false unless flow.epoch == ClosuredHints.active.epoch && ClosuredHints.active.reads_current?(flow.reads)
     return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)
     return false unless block_entry_holds?(flow)
     if recorded = flow.yield_entry

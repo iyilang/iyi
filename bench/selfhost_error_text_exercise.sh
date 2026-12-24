@@ -227,6 +227,10 @@ prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi
   '    return nil if macros.nil? || macros.empty?' \
   '    return nil' \
   -- told_the_same macro_count || status=1
+prove_mutation "a class variable's value of the wrong type is told at its declaration" "$SEMANTIC/main_visitor.iyi" \
+  '    ErrorSites.at(value, "class variable' \
+  '    ErrorSites.at(declared || value, "class variable' \
+  -- told_the_same class_var_type || status=1
 prove_mutation "a proc or a tuple is not restricted by its parts" "$SEMANTIC/restrictions.iyi" \
   '    return nil if parts.nil? || parts.size != types.size' \
   '    return nil if parts.nil? || parts.size == types.size' \

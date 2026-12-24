@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
@@ -10,7 +10,7 @@ import compiler/foundation/location::{Location, LocMark}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
 import compiler/macros/ast::{MacroId, TypeNode}
-import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/macros/type_facts::{MacroMemberNode, MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
@@ -665,7 +665,9 @@ pub class MacroInterpreter
   def fail_at(node : ASTNode, message : String, noted : Bool = true) : Nil
     if @failure.nil?
       # The place inside the macro's text; a `raise` of the macro's own is told where the macro was called instead.
-      ErrorSites.at(node, message) if noted && ErrorTelling.on?
+      if ErrorTelling.on?
+        noted ? ErrorSites.at(node, message) : ErrorSites.macro_raised(node, message)
+      end
       line = 0
       column = 0
       loc = node.location
@@ -1418,12 +1420,21 @@ pub class MacroInterpreter
       if cl.name == "raise"
         # Hosted macro_raise: the error is the receiver's, at its place.
         words = cl.args.map { |arg| macro_id_of(arg) }
-        fail_at(receiver, words.join(" ")) unless halted?
+        # A symbol has no place in hosted's tree: the error is the macro call's.
+        if receiver.is_a?(SymbolLiteral)
+          @failure ||= MacroFailure.new(words.join(" "), 0, 0)
+        else
+          fail_at(receiver, words.join(" ")) unless halted?
+        end
         return Nop.new
       end
       # Hosted Path#resolve and Generic#resolve: the type a written type names, for a macro that reads the types it was given.
       if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
         return resolve_written_type(receiver, cl.name == "resolve?")
+      end
+      # Hosted Union#resolve: `a.restriction.resolve` of a parameter written `String?`.
+      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && receiver.is_a?(Union) && (union = written_union_node(receiver.as(Union).types))
+        return union
       end
       if (cl.name == "sort_by" || cl.name == "sort") && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
         return sort_by_call(receiver, cl)
@@ -1690,6 +1701,9 @@ pub class MacroInterpreter
       args << type_arg_text(tv)
     end
     if base == "Union"
+      if known = written_union_node(g.type_vars)
+        return known
+      end
       members = args.sorted
       text = StringBuilder.new
       text << "("
@@ -1717,7 +1731,44 @@ pub class MacroInterpreter
       i = i + 1
     end
     printed << ")"
-    TypeNode.new(printed.to_s, args, sized)
+    node = TypeNode.new(printed.to_s, args, sized)
+    # What a macro asks of the type besides its text (`nilable?`, `<=`, `struct?`) is the program's to say.
+    if known = written_type_node(g)
+      node.facts = known.facts
+    end
+    node
+  end
+
+  # The node of a union as the program holds it. Before the program makes instances, it holds a member written `Array(String)`
+  # as its generic, `Array(T)`: the member is named as it is written.
+  def written_union_node(written : Array(ASTNode)) : TypeNode?
+    node = written_type_node(Union.new(written))
+    return nil if node.nil?
+    facts = node.facts
+    return node if facts.nil?
+    members = facts.union_members
+    return node if members.nil? || !written.any? { |type| type.is_a?(Generic) }
+    named = members.map do |member|
+      shown = written.find { |type| type.is_a?(Generic) && member.name.starts_with?("#{generic_base_name(type.as(Generic).name)}(") }
+      next member if shown.nil?
+      made = evaluate_generic_type(shown.as(Generic))
+      next member unless made.is_a?(TypeNode)
+      MacroMemberNode.new(made.name, made.type_args, made.sized, member.facts, member.member_facts)
+    end
+    facts.union_members = named
+    renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
+    renamed.facts = facts
+    renamed
+  end
+
+  # The node of a type as the program holds it; nil where no program is asked, or it does not know the type yet.
+  def written_type_node(written : ASTNode) : TypeNode?
+    lookup = @path_lookup
+    return nil if lookup.nil?
+    question = Path.new([] of String, false)
+    question.written_type = written
+    found = lookup.call(question)
+    found.is_a?(TypeNode) ? found : nil
   end
 
   def generic_base_name(node : ASTNode) : String?

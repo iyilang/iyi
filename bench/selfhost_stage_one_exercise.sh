@@ -357,10 +357,13 @@ check_parallel_links() {
   mkdir -p "$WORK/out/parallel"
   env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
     "$PY" - "$(native_path "$STAGE1")" "$WORK_NATIVE/out/parallel" "$EXE" <<'PY'
-import concurrent.futures, os, subprocess, sys
+import concurrent.futures, os, subprocess, sys, threading
 
 stage1, work, suffix = sys.argv[1:]
 wrong = []
+# macOS checks a new program when it first runs, one program at a time, and that keeps the lanes' builds apart: there the
+# lanes start each build together.
+meet = threading.Barrier(8 if sys.platform == "darwin" else 1)
 
 
 def lane(number):
@@ -371,6 +374,11 @@ def lane(number):
         f.write(f"fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32\n  {number}\nend\n")
     for turn in range(120):
         if wrong:
+            meet.abort()
+            return
+        try:
+            meet.wait()
+        except threading.BrokenBarrierError:
             return
         built = subprocess.run([stage1, "build", "--prelude=empty", source, "-o", output], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

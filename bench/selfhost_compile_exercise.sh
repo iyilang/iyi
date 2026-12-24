@@ -908,6 +908,18 @@ initialize_default_port() {
 bit_intrinsics_port() {
   prelude_port bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" main.iyi
 }
+# A block's body a macro writes back.
+print_expression_port() {
+  prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
+}
+# A macro asks a parameter's written type what it is.
+macro_written_types_port() {
+  prelude_port macro_written_types "$REPO/bench/fixtures/compile_macro_written_types" main.iyi
+}
+# A package whose file imports a module nested in it is reached by its import.
+import_reach_port() {
+  prelude_port import_reach "$REPO/bench/fixtures/compile_import_reach" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -2018,6 +2030,33 @@ if prelude_shipped bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" 
   echo "  compile_bit_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_bit_intrinsics.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_bit_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_print_expression.txt")" = "$(printf '1\n[3]\n[3, 3]\n[4, 4]\ntrue\ncase x\nwhen 1, 2\n  foo\nwhen Int32\n  a = 1\nelse\n  3\nend\ncase y\nin Int32\n  3\nin String\n  4\nend\nselect\nwhen a = ch.receive\n  b\nelse\n  d\nend\nwhile x\n  a = a + 1\nend\n\nx.nil?\nx.responds_to?(:foo)\na = b || (\n  3\n)\nx && (return 3)\nx ? (return) : 3')" ] \
+   && print_expression_port; then
+  echo "  compile_print_expression: identical stdout ($(tr -d '\r' < "$WORK/out_cr_print_expression.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_print_expression diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_written_types "$REPO/bench/fixtures/compile_macro_written_types" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_written_types.txt")" = "$(printf 'Int32 false false false false 1 false\nnilable String of [Nil, String]\nArray(String) false true false false 1 false\nnilable Float64 of [Float64, Nil]\nnilable Array(String) of [Nil, Array(String)]\nnilable Money of [Money, Nil]\n(Int32 | String) true false false false 2 false\nTuple(Int32, String) false false true false 1 false\nHash(String, Int32) false true false false 1 false')" ] \
+   && macro_written_types_port; then
+  echo "  compile_macro_written_types: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_written_types.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_written_types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_reach "$REPO/bench/fixtures/compile_import_reach" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_reach.txt")" = "$(printf 'front\n15')" ] \
+   && import_reach_port; then
+  echo "  compile_import_reach: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_reach.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_import_reach diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4866,6 +4905,24 @@ mutate_compiler_source "a funnel shift to the right is one bit short" \
   'b.shl(b.shl(x, count.call(1)), rest)' \
   'b.shl(x, rest)' \
   -- check_port_fn bit_intrinsics_port
+mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  '      print_as_expression(@else, sb)' \
+  '      @else.to_s(sb)' \
+  -- check_port_fn print_expression_port
+mutate_compiler_source "a macro does not know the union a parameter is written with" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  'receiver.is_a?(Union) && (union = written_union_node(' \
+  'receiver.is_a?(Union) && false && (union = written_union_node(' \
+  -- check_port_fn macro_written_types_port
+# Hosted iyi_unit_file.
+mutate_compiler_source "a module stands where a nested one's file was read first" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    header = unit.iyi_unit_place
+' \
+  '    header : Location? = nil
+' \
+  -- check_port_fn import_reach_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

@@ -980,6 +980,7 @@ pub class Compiler
         if top.is_a?(MacroIf) || top.is_a?(MacroFor) || top.is_a?(MacroExpression)
           if site = InlineMacroLedger.sites(top).first?
             if reason = site.reason
+              raise reason if ErrorTelling.on?
               raise "can't expand the top-level #{site.kind} site at #{site.file}:#{site.line}:#{site.column}: #{reason}"
             end
           end

@@ -64,7 +64,43 @@ pub class ErrorSites
     frame
   end
 
+  # The last macro whose own `raise` stopped its expansion: the sentence at the `raise`, and the outermost class being
+  # declared then, which hosted tells it at last.
+  @@macro_raise : ErrorSite? = nil
+  @@macro_raise_class : ASTNode? = nil
+  # The outermost class the declarations pass is in.
+  @@declaring : ASTNode? = nil
+
+  def self.declaring=(node : ASTNode?) : ASTNode?
+    @@declaring = node
+    node
+  end
+
+  def self.declaring : ASTNode?
+    @@declaring
+  end
+
+  # *message*, what the `raise` *node* of a macro says.
+  def self.macro_raised(node : ASTNode, message : String) : Nil
+    @@macro_raise = ErrorSite.new(message, nil, -1, nil, nil, node)
+    @@macro_raise_class = @@declaring
+    nil
+  end
+
+  # The `raise` of a macro that *message* comes from.
+  def self.macro_raise(message : String) : ErrorSite?
+    met = @@macro_raise
+    met && met.message == message ? met : nil
+  end
+
+  def self.macro_raise_class : ASTNode?
+    @@macro_raise_class
+  end
+
   def self.reset : Nil
+    @@macro_raise = nil
+    @@macro_raise_class = nil
+    @@declaring = nil
     @@calling = nil
     @@noted = [] of ErrorSite
     @@reading = nil

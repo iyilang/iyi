@@ -82,7 +82,7 @@
   `impl` assigns, an abstract class method at the top level. Of 1,000
   programs made wrong by one mistake a person makes, 995 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
-  the programs of `bench/fixtures/error_text` and catches eighteen broken
+  the programs of `bench/fixtures/error_text` and catches nineteen broken
   copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
@@ -2820,6 +2820,16 @@
   `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
   where hosted finds no method.
 
+- **The self-hosted compiler writes a macro's block body back as code that
+  parses.** `got = x == 0 ? [] of Int32 : load(x)!` in a block a macro
+  places with `{{ block.body }}` was refused with "unexpected token:
+  =". `case`, `select`, `nil?` and operands over several lines print as
+  the hosted compiler prints them.
+- **A macro in the self-hosted compiler can ask a parameter's type
+  whether it is nilable.** `a.restriction.resolve.nilable?` with `name :
+  String?` or `tags : Array(String)` was refused with "macro method
+  'TypeNode#nilable?' is not ported".
+
 - **The self-hosted compiler builds a lib that binds LLVM's bit
   intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
   `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
@@ -4073,7 +4083,6 @@ entry "What the fixes below change in a program's source" has the details.
   `write`, `flush` and `close` are checked to panic with the sentence
   they had, to the letter.
 
-
 - **`bench/std_http_exercise.sh` holds a server to its caller's
   `max_head` and `max_body` (issue #213).** std_http_exercise.iyi's server
   with 16 KiB and 64 KiB limits answers a head with no end 431 and a
@@ -4620,7 +4629,6 @@ entry "What the fixes below change in a program's source" has the details.
   `arc4random_buf` and Windows' imports advapi32 for it, which
   `bench/std_io_exercise.sh`'s and `bench/std_time_exercise.sh`'s floors
   now name.
-
 
 - **std/http refuses a head past its limit whose end came in the read
   that passed the limit (issue #213).** `Conn#read_head` refused a head
@@ -17668,8 +17676,6 @@ version is in their identity.
   it and the `.sh` refuses it in a program of its own; the old module wrote
   the request.
 
-
-
 - **On Windows `Dir.glob` of a `\\?\` path globs the directory it
   names.** The scan for the pattern's first wildcard stopped at the `?`
   of `\\?\`, so the walk began at `\\` and a `\\?\` pattern answered
@@ -24931,7 +24937,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   and asserts the refusal that makes the verdict true; it fails when the
   new branch is taken out.
 
-
 - **Bumping a dependency selected no tests.** `--affected` narrows by
   import closure, and a manifest is not a module: no closure holds
   `iyi.mod`, so the largest change a workspace can make — every `import
@@ -24950,7 +24955,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   passes `--affected` is usually a program. An ordinary changed file
   still narrows to what imports it. `bench/packages_resolve.sh` holds
   both halves and fails when the rule is taken back out.
-
 
 - **A daemon built with its own environment, not the one the build was
   sent from.** The request carried `cwd`, `args` and a version; the child
@@ -24998,7 +25002,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   refusal is decided before anything is compiled and the copy was buying
   two cold prelude builds in a job that has thirty minutes.
 
-
 - **The seam that produced four of this release's defects is checked
   rather than remembered.** Which language a source is written in is the
   one thing the lexer cannot read out of its text, so it comes off the
@@ -25013,13 +25016,11 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   reasons is keyed on the line as written, so changing the code
   re-asks the question.
 
-
 - **`mod context` and `mod diff` run on Windows.** Both are path-shaped
   work — imports resolved through `IYI_PATH`, a workspace's `mods`, and a
   hash of what a consumer compiles — and both carry the code that platform
   needs: `cygpath` for the checkout and `;` for the search path. Neither
   had ever run there, so that code was a claim rather than a measurement.
-
 
 - **The dependency floor read one machine's libc as a floor that moved.**
   glibc exports `environ` as a weak alias of `__environ`, and which of the
@@ -25059,7 +25060,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   reported a single imported DLL says so — no PE imports nothing, so an
   empty read is a reader that did not read.
 
-
 - **`iyi bind` now says which of a shard's methods iyi cannot name.** A
   Crystal library's `sort!` crosses the boundary — the declaration has to,
   because a travelling body that calls it must typecheck — and no call
@@ -25070,7 +25070,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   Crystal-side method with a name this language can write.
   `bench/bind_roundtrip.sh` binds a shard with one and fails when the
   section is taken back out.
-
 
 - **The compiler offered an edit that makes a file stop parsing.** `!` is
   not part of a name in iyi (III.1.7), and the nearest name to `not_nil`
@@ -25089,7 +25088,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   carries no edit; `bench/agent_loop.py` gates that an unspellable name is
   explained rather than suggested, and fails with the branch removed.
 
-
 - **The check that `std/debug` does not bind libc's `write` could not see
   a versioned symbol.** `nm -u` prints `write@GLIBC_2.2.5` for a binary
   linked against a glibc that versions it, and the pattern was anchored on
@@ -25099,7 +25097,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   a module which *does* bind it passed the check. Both patterns take an
   optional `@…` now, which is what every other symbol gate here already
   did with `sed 's/@.*$//'`; that sweep found no second instance.
-
 
 - **A macro whose body used `!` was the one macro the formatter left
   alone.** A macro body is formatted by a second formatter over its text,
@@ -25118,7 +25115,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   This is the fourth surface of one question: the language a buffer is in
   is the only thing the lexer cannot read out of its text. Stdin, the
   semantic-token scanner and macro expansions were the others.
-
 
 - **An editor's link on an import of a package went nowhere.** The server
   resolved a document link by guessing a filename — `<root>/<path>.iyi`,
@@ -25139,7 +25135,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   proven to fail with the resolution removed: two links where there should
   be four, both of them the local module.
 
-
 - **`--emit-iyimod`'s one line promised an artifact per imported module,
   and a package's is not one of them.** It never was: an artifact carries
   what the consuming build reached, and the one this loop would write for
@@ -25152,7 +25147,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   artifacts still answers, with the package coming from the cache the sum
   pins. Proven to fail by removing the skip, which writes
   `example.test/user/liba.iyimod` for a build that cannot fill it.
-
 
 - **A macro could not generate `!`, and the rule that `!` is not a name did
   not hold in what a macro wrote.** Which language a file is written in is
@@ -25202,7 +25196,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   that writes `to_number(text)!` now propagates through its caller's
   union.
 
-
 - **Every file that imports a package was unformattable, and the answer was
   a request to report a bug.** A package path's host segment —
   `example.test/user/lib` — is one segment to the parser, which reads its
@@ -25245,7 +25238,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   pipe against the same bytes in a `.iyi` file, and the flag by the
   refusal it earns on `!` when it names a `.cr` path.
 
-
 - **A gate nothing runs passes on the machine that wrote it, and that has
   happened four times.** Three existed, held and were named in the
   workflow by nothing — `format_exercise`, `io_exercise` and
@@ -25271,7 +25263,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   draft, which counted this script's prose as a run and therefore
   reported the tool as reached.
 
-
 - **A package whose tree contains a symbolic link ended the build with
   the walker's accident.** `iyi.sum` hashes a checkout's files, and the
   walk asked `File.directory?` — which follows a link, so a directory
@@ -25295,7 +25286,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   without the fix the first step dies on the ELOOP path above, and with
   the link's target left out of the digest the second reports that a
   retargeted link went unnoticed.
-
 
 - **"Dependencies are hashed" was gated in the direction that is a typo,
   not in the direction that is the threat.** `iyi.sum` is fact written by
@@ -25321,7 +25311,6 @@ is 67 modules and 39,066 lines; `.iyimod` is v53.
   printing its ordinary answer. The checkout is read out of `iyi.sum` now:
   the tree the step mutates is the tree the entry it expects the refusal
   about pins, whatever MVS chose.
-
 
 - **The stack-overflow sentence was gated everywhere except on the
   platform it is about.** POSIX prints it from `IyiStackGuard` on an

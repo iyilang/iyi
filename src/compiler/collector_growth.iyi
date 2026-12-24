@@ -156,8 +156,9 @@ end
 # set having moved since the phase began. Any other compile, which runs no optimizer, may allocate half of what its heap
 # was when it was lowered: its functions are given up as they are written, and a budget that shrank with them would sweep
 # the whole heap seven times in the native phase of iyi-web's cookies example.
-# *task*: the caller is a task on the pool (compiler/foundation/parallel). Its stack is a fiber's, 256 KiB, where
-# clear_dead_stack writes 1 MiB under the caller: past the stack's end, over the stacks of the tasks beside it.
+# *task*: the caller is a task on the pool (compiler/foundation/parallel), on a stack of IyiFiber.stack_bytes: 1 GiB in the
+# command and the tool, which set it, and 256 KiB in any other program, less than the 1 MiB clear_dead_stack writes under
+# its caller. What a task leaves dead on its stack ends with it, so its collection does without.
 pub def pace_collector(task : Bool = false) : Nil
   return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}

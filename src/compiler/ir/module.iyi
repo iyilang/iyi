@@ -18,10 +18,16 @@ pub class Module
   getter flags : Hash(String, Int64) # module flags (branch-target-enforcement, cf-protection)
   getter globals : Array(Global)     # emission order is part of determinism
   getter functions : Array(Function)
+  # Whether the lowering gives instructions the source place they came from (DebugLoc), for a backtrace to name, and
+  # whether the object keeps the call frame information its stack walk follows. A program built to run asks for both.
+  property debug_lines : Bool
+  property unwind_tables : Bool
 
   def initialize(@name : String, @target : Target, @layout : DataLayout)
     @types = TypeTable.new
     @files = [] of String
+    @debug_lines = false
+    @unwind_tables = false
     @flags = Hash(String, Int64).new
     @globals = [] of Global
     @functions = [] of Function

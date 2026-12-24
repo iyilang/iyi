@@ -33,6 +33,11 @@ pub class TypeNodeHost < Visitor
     raise("TypeNodeHost#in_type_args? is implemented by MainVisitor")
   end
 
+  # Whether the node being visited is the type of an `is_a?` (hosted `@inside_is_a`).
+  def inside_is_a? : Bool
+    raise("TypeNodeHost#inside_is_a? is implemented by MainVisitor")
+  end
+
   # The local variables in scope (hosted `@vars`). A typeof puts them back.
   def vars : Hash(String, Type)
     raise("TypeNodeHost#vars is implemented by MainVisitor")

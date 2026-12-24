@@ -135,7 +135,7 @@ forward_components_at_expected() {
     return $?
   fi
   local rc=0
-  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|69|71)' \
+  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(46|47|48|49|50|54|56|70|72)' \
     'argument type was omitted from a key|return type was omitted from a key|virtual argument type was erased|virtual return type was erased|same forwarded proc type did not share both keys|written blocks were merged|yielding blocks were merged|same-entry proc-only cache missed|proc-only cache accepted changed entry flow' \
     "$WORK/forward_components$EXE" || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
@@ -292,7 +292,7 @@ body_prove prove_mutation "a variable one branch's filter left no type keeps its
   "        if cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
 # ucol_untyped: an assignment whose value has no type still rebinds `t`, so the outer `if` folds the union as hosted.
 body_prove prove_mutation "an assignment of a value with no type rebinds its variable" "$MAIN_VISITOR" \
-  "        # Still a new binding (hosted: a MetaVar of its own), so no enclosing branch keeps the variable it had.
-        note_rebind(name)" \
-  "        nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"
+    note_rebind(name)" \
+  "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"" -- typed_fixture_at_floor "$union_fixture" || status=1
 bodies_verdict

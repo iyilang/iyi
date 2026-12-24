@@ -89,6 +89,7 @@ expect "the looping check is named with its limit" "FAIL: mutation check did not
 expect "the processes still running are listed with their command lines" "loop_fixture.iyi" "$WORK/mutation.out"
 expect "and with their CPU seconds" "still running:" "$WORK/mutation.out"
 expect "what they were doing is told before the kill: CPU over the window" "in 1 s) threads=" "$WORK/mutation.out"
+expect_not "and of every process, also where ps counts hundredths of a second" "syntax error" "$WORK/mutation.out"
 expect "and what the machine had left" "resources: free memory" "$WORK/mutation.out"
 expect_not "the looping mutant is not caught" "caught: a looping mutant" "$WORK/mutation.out"
 expect "the looping proof is a failure" "looping proof status 1" "$WORK/mutation.out"

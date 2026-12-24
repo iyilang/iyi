@@ -35,7 +35,7 @@ bench/std_file_exercise.iyi	passes
 bench/std_file_utils_exercise.iyi	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi	passes
 bench/std_float_exercise.iyi	refused	Error: native: *Int128#/<Int128>:Float64: SIToFP on an i128 is not lowered in this slice
-bench/std_fuzz_exercise.iyi	refused	iyi: panic: lower: constant HANDLER requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)
+bench/std_fuzz_exercise.iyi	passes
 bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
 bench/std_hpke_exercise.iyi	passes

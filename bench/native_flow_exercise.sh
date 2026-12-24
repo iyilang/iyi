@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Random functions through the native back end, checked for what they do (bench/native_opt_flow.py and
+# bench/native_code_flow.py). The first runs control flow through iyi-opt's passes and interprets both sides. The second runs
+# functions of every width, with loops, calls and memory, through the optimizer, the selector and the allocator, and compares
+# the machine code's results with those of LLVM's build of the same functions, kept in bench/fixtures/native_flow. It needs a
+# Linux x86_64 host; the first runs anywhere.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+REPO=$(pwd -P)
+. bench/lib/host.sh || exit 1
+require_test_host || exit 1
+[ -n "$PY" ] || { echo 'FAIL: a working Python interpreter is required' >&2; exit 1; }
+. bench/lib/mutation.sh || exit 1
+export IYI_PATH="$(native_path "$REPO/src")"
+unset IYI_NATIVE_REGALLOC IYI_NATIVE_PEEPHOLE IYI_NATIVE_LIVENESS IYI_NATIVE_MIR_CLEAN IYI_VERIFY_PASSES IYI_TIME_PASSES
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-flow.XXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT
+KNOWN="$REPO/bench/fixtures/native_flow/known.txt"
+FUNCTIONS=2001
+failed=0
+fail() { echo "FAIL: $*"; failed=1; }
+
+build_tool() { ./bin/iyi build -o "$(native_path "$2")" "$(native_path "src/compiler/tools/$1.iyi")" >"$WORK/build.log" 2>&1; }
+flow() { "$PY" bench/native_opt_flow.py "$(native_path "$1")" "$2" 0 4000; }
+code_flow() {
+  "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FUNCTIONS" --known "$KNOWN" --passes "$3" --jobs 2
+}
+# The second check is written for Python 3.12, which every Linux host of the gates has.
+runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
+
+echo '== 1. build iyi-opt and native_cg'
+for tool in ir_opt native_cg; do
+  build_tool "$tool" "$WORK/$tool$EXE" || { cat "$WORK/build.log"; fail "$tool did not build"; exit 1; }
+done
+
+echo '== 2. control flow, interpreted before and after the passes'
+for passes in cfg-simplify simplify,cse,prove,simplify release; do
+  flow "$WORK/ir_opt$EXE" "$passes" || fail "$passes changes what a function does"
+done
+
+echo "== 3. machine code against LLVM's"
+if runs_code; then
+  for passes in release cfg-simplify,mem2reg,simplify,dce,cfg-simplify ''; do
+    code_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "machine code differs (passes: ${passes:-none})"
+  done
+else
+  host_limited 'the machine code is x86_64 Linux code'
+fi
+
+# 1 when the mutant tool changes what a function does, by the named check.
+changes_a_function() {
+  local tool="$1" check="$2" rc=0
+  build_tool "$tool" "$WORK/mutant$EXE" || { cat "$WORK/build.log"; return 2; }
+  if [ "$check" = flow ]; then
+    flow "$WORK/mutant$EXE" release >"$WORK/mutant.log" 2>&1 || rc=$?
+  elif [ "$tool" = ir_opt ]; then
+    code_flow "$WORK/mutant" "$WORK/native_cg" release >"$WORK/mutant.log" 2>&1 || rc=$?
+  else
+    code_flow "$WORK/ir_opt" "$WORK/mutant" release >"$WORK/mutant.log" 2>&1 || rc=$?
+  fi
+  tail -n 2 "$WORK/mutant.log" | cut -c1-300
+  [ "$rc" -ne 1 ] || grep -Eq '^seed [0-9]+: ' "$WORK/mutant.log" || return 2
+  return "$rc"
+}
+
+echo '== 4. mutation proofs'
+prove_mutation 'control flow: a way in whose answer is known goes on to the other side' src/compiler/ir/opt/cfg_simplify.iyi \
+  '    target = ((bit ^ parity) == 1) ? term.targets[0] : term.targets[1]' \
+  '    target = ((bit ^ parity) == 0) ? term.targets[0] : term.targets[1]' \
+  -- changes_a_function ir_opt flow || fail 'the control flow check sees nothing'
+if runs_code; then
+  prove_mutation 'optimizer: a checked step is made whatever the bit says' src/compiler/ir/opt/ifconv.iyi \
+    '  calc.args[1] = selected' \
+    '  calc.args[1] = k' \
+    -- changes_a_function ir_opt code || fail 'the machine code check does not see the optimizer'
+  prove_mutation 'allocator: a scratch register keeps its value across a call' src/compiler/native/regalloc_linear.iyi \
+    '      cache[reg] = -1 if reg >= 0 && reg < 64 # call-clobber-invalidates-reload' \
+    '      nil # call-clobber-invalidates-reload' \
+    -- changes_a_function native_cg code || fail 'the machine code check does not see the allocator'
+  prove_mutation 'peephole: a result goes to its place though its register is read later' src/compiler/native/amd64/peephole.iyi \
+    ' && (live_after[k + 1] & bit_of(a)) == 0_u64' \
+    '' \
+    -- changes_a_function native_cg code || fail 'the machine code check does not see the peephole'
+else
+  host_limited 'the proofs of the machine code check need Linux x86_64'
+fi
+
+echo
+if [ "$failed" -eq 0 ]; then
+  echo 'ALL NATIVE FLOW CHECKS PASSED!'
+  exit 0
+fi
+echo 'SOME NATIVE FLOW CHECKS FAILED'
+exit 1

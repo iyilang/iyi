@@ -7,6 +7,7 @@ import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Op, Inst, Block, IntPredicate}
 import compiler/ir/builder::{Builder}
+import compiler/ir/intrinsics::{IntrinsicId}
 
 pub def canonical(bits : Int32, value : Int64) : Int64
   return value & 1_i64 if bits == 1
@@ -104,6 +105,54 @@ pub def fold_binary(b : Builder, op : Op, type : IrType, lhs : Value, rhs : Valu
             return nil
           end
   b.const_int(type, canonical(bits, value))
+end
+
+# The result of an add, subtract or multiply with overflow of two constants of `bits` bits, and whether it overflowed;
+# nil for a width the exact arithmetic here does not cover (1 bit, and 33 to 63 bits).
+pub def fold_overflow(id : IntrinsicId, bits : Int32, lhs : Int64, rhs : Int64) : {Int64, Bool}?
+  return nil if bits < 2 || (bits > 32 && bits < 64)
+  signed = id == IntrinsicId::SAddOverflow || id == IntrinsicId::SSubOverflow || id == IntrinsicId::SMulOverflow
+  add = id == IntrinsicId::SAddOverflow || id == IntrinsicId::UAddOverflow
+  sub = id == IntrinsicId::SSubOverflow || id == IntrinsicId::USubOverflow
+  if bits == 64
+    value = add ? lhs &+ rhs : (sub ? lhs &- rhs : lhs &* rhs)
+    if signed
+      if add
+        return {value, ((lhs ^ value) & (rhs ^ value)) < 0_i64}
+      elsif sub
+        return {value, ((lhs ^ rhs) & (lhs ^ value)) < 0_i64}
+      end
+      minimum = -9223372036854775807_i64 - 1_i64
+      overflow = if lhs == 0_i64 || rhs == 0_i64
+                   false
+                 elsif lhs == -1_i64
+                   rhs == minimum
+                 elsif rhs == -1_i64
+                   lhs == minimum
+                 else
+                   value.unsafe_div(lhs) != rhs
+                 end
+      return {value, overflow}
+    end
+    ua = lhs.unsafe_to_u64
+    ub = rhs.unsafe_to_u64
+    uv = value.unsafe_to_u64
+    if add
+      return {value, uv < ua}
+    elsif sub
+      return {value, ua < ub}
+    end
+    overflow = ua != 0_u64 && uv.unsafe_div(ua) != ub
+    return {value, overflow}
+  end
+  # Up to 32 bits the exact result fits a 64-bit word: a product of two unsigned 32-bit values all its 64 bits, so it is
+  # made without a check and compared as those bits.
+  a = signed ? signed_value(bits, lhs) : unsigned_value(bits, lhs).unsafe_to_i64
+  c = signed ? signed_value(bits, rhs) : unsigned_value(bits, rhs).unsafe_to_i64
+  exact = add ? a + c : (sub ? a - c : a &* c) # overflow-exact-product
+  stored = canonical(bits, exact)
+  fits = signed ? stored == exact : unsigned_value(bits, stored).unsafe_to_i64 == exact
+  {stored, !fits}
 end
 
 def signed_compare(predicate : Int64, lhs_value : Int64, rhs_value : Int64) : Bool

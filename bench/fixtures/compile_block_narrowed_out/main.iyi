@@ -1,0 +1,55 @@
+# What a block assigns to a variable of its writer is the variable's type after the call, also where a branch narrowed the
+# variable out; and a condition that reads such a variable narrows as any other does.
+def twice(&) : Nil
+  yield
+  yield
+end
+
+def upto(n : Int32, & : Int32 -> _) : Nil
+  i = 0
+  while i < n
+    yield i
+    i += 1
+  end
+end
+
+def given(a : Bool | Float64 | String) : Nil
+  if a.is_a?(Bool)
+    twice { a = 1.5 }
+  end
+  puts "given #{typeof(a)}"
+end
+
+def stopped(a : Bool | Float64 | String) : Nil
+  if a.is_a?(Bool)
+    upto(3) do |i|
+      a = 2.5
+      break if i > 0
+      a = "on"
+    end
+  end
+  puts "stopped #{typeof(a)}"
+end
+
+def nested(a : Bool | Float64 | Int32) : Nil
+  if a.is_a?(Bool)
+    twice { upto(2) { |i| a = i } }
+  end
+  puts "nested #{typeof(a)}"
+end
+
+def asked(a : Int32?, ready : Bool) : Nil
+  unless ready || ((a = nil) && a)
+    puts "asked #{typeof(a)}"
+  end
+end
+
+given("x")
+given(true)
+given(false.as(Bool | String))
+stopped("x")
+stopped(true)
+stopped(1.5)
+nested(1.5)
+nested(true)
+asked(3.as(Int32?), false)

@@ -21,6 +21,8 @@ module compiler/semantic/type_nodes
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/top_level::{bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
+import compiler/types/intersect::{TypeIntersect}
+import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
@@ -274,6 +276,11 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     i = i + 1
   end
 
+  # Hosted Generic#update: `x.is_a?(Union(B, C))` is `x.is_a?(B | C)`.
+  if visitor.inside_is_a? && !args.empty? && base_type.full_name == "Union"
+    return TypeIntersect.union_or_nil(visitor.program, args.map { |arg| TypeMerge.devirtualize(arg) })
+  end
+
   type_vars = lookup.generic_type_vars(base_type)
   given = args.size
   if lookup.splat_index?(base_type)
@@ -356,6 +363,12 @@ pub def visit_union(visitor : TypeNodeHost, node : Union) : Bool
     end
     types << TypeQueries.virtual_type(stored)
     i = i + 1
+  end
+  # Hosted Union#update: the members a test names stay apart (`x.is_a?(B | C)`, B and C both below A, is not
+  # `x.is_a?(A)`); anywhere else the union is what its members merge into.
+  if visitor.inside_is_a? && !types.empty?
+    visitor.set_type(node, TypeIntersect.union_or_nil(visitor.program, types).as(Type))
+    return false
   end
   visitor.set_type(node, visitor.program.type_merge(types))
   false
@@ -526,6 +539,11 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
   end
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)
+  # Hosted: a type no variable is held as (Int, Struct, a generic without arguments) that the object is never of leaves nil.
+  if filtered.nil? && (bare_generic_trait?(to_type) || !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type))
+    visitor.set_type(node, visitor.program.nil_type)
+    return false
+  end
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
   node.upcast = upcast
   result = to_type
@@ -534,7 +552,8 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
       result = f.as(Type)
     end
   end
-  visitor.set_type(node, visitor.program.type_merge(TypeQueries.virtual_type(result), visitor.program.nil_type))
+  # Hosted Program#nilable adds nil to the members as they are.
+  visitor.set_type(node, TypeIntersect.union_or_nil(visitor.program, [TypeQueries.virtual_type(result), visitor.program.nil_type] of Type).as(Type))
   false
 end
 
@@ -574,7 +593,7 @@ def cast_is_upcast(visitor : TypeNodeHost, object_type : Type?, filtered : Type?
   if filtered.as(Type) != object_type.as(Type)
     return false
   end
-  if target.is_a?(GenericClassType)
+  if target.is_a?(GenericClassType) || bare_generic_trait?(target)
     return false
   end
   TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(target)
@@ -759,24 +778,6 @@ pub def visit_enum_def(visitor : TypeNodeHost, node : EnumDef) : Bool
   end
   visitor.set_type(node, visitor.program.nil_type)
   false
-end
-
-# `pointerof(x)` for a local variable: a pointer to the variable's type (hosted
-# `visit(node : PointerOf)` 3087-3100 and `pointerof_var` 3102-3142). The operand
-# is visited first. Only a local is ported; the other forms refuse by name. The
-# hosted pass also marks the variable assigned, which is flow work, not done here.
-pub def visit_pointer_of(visitor : TypeNodeHost, node : PointerOf) : Bool
-  exp = node.exp
-  if exp.is_a?(Var)
-    exp.accept(visitor)
-    t = visitor.child_type(exp)
-    if t.nil?
-      return visitor.refuse(node, "pointerof operand has no type")
-    end
-    set_pointer_of_type(visitor, node, t.as(Type))
-    return false
-  end
-  visitor.refuse(node, "pointerof of #{exp.to_s} is not ported yet: only a local variable is")
 end
 
 # `x = uninitialized Int32`: the declared type is a type argument, the local is

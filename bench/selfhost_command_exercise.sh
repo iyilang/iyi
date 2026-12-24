@@ -581,10 +581,10 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "invalid option exit code changes from failure to success" "$DRIVER" \
   '    return opts if @exit_code
-    if flag = first_unrecognised
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR' \
   '    return opts if @exit_code
-    if flag = first_unrecognised
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::OK' \
   -- check_command_mutant || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

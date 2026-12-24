@@ -22,6 +22,8 @@
 #   - MUTATION_PART=K/N in the environment -> only the proofs whose label the
 #     checksum deals to part K of N are made; the others print
 #     "    part K/N leaves: <label>" and return 0, with no file touched.
+#     MUTATION_LANE=K/N, with or without a part, takes the Kth of N lanes of the proofs by label alone (scripts/gate_lanes.sh
+#     runs the N lanes at once, each in a checkout of its own); one lane by itself is a sample of the gate.
 #     mutation_leaves <label> answers it for a gate that does work before a
 #     proof (a clean baseline) and would skip that too.
 #     MUTATION_DEAL, a list of part numbers, deals by the checksum modulo its length instead of modulo N: a gate
@@ -116,6 +118,24 @@ _prove_mutation_arm() {
 
 # mutation_leaves <label>: 0 when MUTATION_PART is set and deals <label> to another part, 1 otherwise.
 mutation_leaves() {
+  # MUTATION_MATCH='<ERE>': only the proofs whose label matches it (grep -E), to run one proof or a few by themselves.
+  if [ -n "${MUTATION_MATCH:-}" ] && ! printf '%s\n' "$1" | grep -Eq -- "$MUTATION_MATCH"; then
+    MUTATION_LEFT_BY="match"
+    return 0
+  fi
+  # MUTATION_LANE=K/N (scripts/gate_lanes.sh): lane K of N takes the proofs whose label's checksum, divided by 1000, is K-1
+  # modulo N, whichever part is run. The N lanes make every proof of the part once between them, as the parts do.
+  if [ -n "${MUTATION_LANE:-}" ]; then
+    local lk="${MUTATION_LANE%/*}" ln="${MUTATION_LANE#*/}" ld
+    case "$lk$ln" in "" | *[!0-9]*) echo "mutation_leaves: MUTATION_LANE=$MUTATION_LANE: want K/N" >&2; exit 2 ;; esac
+    if [ "$lk" -lt 1 ] || [ "$lk" -gt "$ln" ] || [ "$MUTATION_LANE" != "$lk/$ln" ]; then
+      echo "mutation_leaves: MUTATION_LANE=$MUTATION_LANE: want K/N with K from 1 to N" >&2
+      exit 2
+    fi
+    ld="$(printf '%s' "$1" | cksum)"
+    ld="${ld%% *}"
+    [ $((ld / 1000 % ln + 1)) -eq "$lk" ] || { MUTATION_LEFT_BY="lane $MUTATION_LANE"; return 0; }
+  fi
   [ -n "${MUTATION_PART:-}" ] || return 1
   local part="${MUTATION_PART%/*}" parts="${MUTATION_PART#*/}" dealt
   case "$part$parts" in "" | *[!0-9]*) echo "mutation_leaves: MUTATION_PART=$MUTATION_PART: want K/N, such as 2/3" >&2; exit 2 ;; esac
@@ -128,10 +148,11 @@ mutation_leaves() {
   if [ -n "${MUTATION_DEAL:-}" ]; then
     # MUTATION_DEAL lists, for each value of the label's checksum modulo the list's length, the part that holds it.
     local deal=($MUTATION_DEAL)
-    [ "${deal[$((dealt % ${#deal[@]}))]}" -ne "$part" ]
+    [ "${deal[$((dealt % ${#deal[@]}))]}" -ne "$part" ] && { MUTATION_LEFT_BY="part $MUTATION_PART"; return 0; }
   else
-    [ $((dealt % parts + 1)) -ne "$part" ]
+    [ $((dealt % parts + 1)) -ne "$part" ] && { MUTATION_LEFT_BY="part $MUTATION_PART"; return 0; }
   fi
+  return 1
 }
 
 # mutation_copy <src> <dst>: <dst> holds <src>'s bytes, read back before it returns 0 (1 after three tries). The bytes
@@ -146,6 +167,15 @@ mutation_copy() {
     sleep 1
   done
   return 1
+}
+
+# mutation_tree_digest <dir>...: one line, the digest of the names and bytes of every file under the directories. A gate
+# that keeps the executable it built from clean sources aside takes it when the sources are made, and again when a proof
+# has put them back: the executable is the clean build's only when the two lines are the same.
+mutation_tree_digest() {
+  local sum
+  if command -v sha1sum > /dev/null 2>&1; then sum="sha1sum"; elif command -v shasum > /dev/null 2>&1; then sum="shasum -a 1"; else sum="cksum"; fi
+  find "$@" -type f -print0 | xargs -0 $sum | LC_ALL=C sort | $sum | awk '{ print $1 }'
 }
 
 # mutation_with_line <file> <old> <new> <command...>: runs <command> with <file> as it is but for its lines that are
@@ -198,7 +228,11 @@ _prove_mutation_run() {
   fi
 
   if mutation_leaves "$label"; then
-    echo "    part $MUTATION_PART leaves: $label"
+    echo "    $MUTATION_LEFT_BY leaves: $label"
+    return 0
+  fi
+  if [ -n "${MUTATION_ONLY:-}" ] && ! [[ "$label" =~ $MUTATION_ONLY ]]; then
+    echo "    only leaves: $label"
     return 0
   fi
 
@@ -349,7 +383,11 @@ port_refusal() {
     *) return 1 ;;
   esac
   text="$(awk -v n="${site##*:}" 'NR == n { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }' "$REPO/${site%:*}")"
-  [ "$text" = 'raise(message) unless @total || @speculation.depth > 0' ] || [ "$text" = 'raise(reason)' ]
+  # Raised where it is met, kept from a pass until the types settle, met in the typing thrown away, or a probe's.
+  case "$text" in
+    'raise(message) unless LateInstances.defer?' | 'raise(kept.reason)' | 'raise(reason)' | 'raise(collect.messages[0])') return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # expected_refusal <status> <stderr-file> <source-file|refuse_port> <message-ERE>

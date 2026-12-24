@@ -7,7 +7,7 @@ import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -318,7 +318,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)
@@ -421,6 +421,25 @@ pub class ArgRestriction
         end
       end
     end
+    if node.is_a?(Metaclass)
+      # `M.class` with M bound: the metaclass of the type M is bound to (hosted lookup_type of a Metaclass node).
+      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)
+      return inner if inner.is_a?(LookupError)
+      bound_type = inner.as(Type)
+      meta : Type? = nil
+      if bound_type.is_a?(GenericClassInstanceType)
+        meta = bound_type.as(GenericClassInstanceType).metaclass
+      elsif bound_type.is_a?(GenericModuleInstanceType)
+        meta = bound_type.as(GenericModuleInstanceType).metaclass
+      elsif bound_type.is_a?(UnionType)
+        # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
+        meta = bound_type.as(UnionType).metaclass
+      else
+        meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
+      end
+      return LookupError.new("#{bound_type.full_name} doesn't have a metaclass") if meta.nil?
+      return TypeQueries.virtual_type(meta.as(Type))
+    end
     if node.is_a?(Generic)
       generic_node = node.as(Generic)
       base = TypeLookup.new(ts.instances).lookup(scope, generic_node.name)
@@ -456,7 +475,8 @@ pub class ArgRestriction
         generic_node.type_vars.each do |arg_node|
           arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
           return arg if arg.is_a?(LookupError)
-          args << arg.as(Type)
+          # A generic's argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.
+          args << TypeQueries.virtual_type(arg.as(Type))
         end
         generic = base_type.as(GenericClassType)
         if generic.reference_storage && !generic.reference_storage_argument?(args[0])
@@ -475,7 +495,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)
@@ -487,12 +507,7 @@ pub class ArgRestriction
     current = type
     seen = 0
     while current.is_a?(AliasType) && seen < 8
-      alias_type = current.as(AliasType)
-      scope : ModuleType = ts.program
-      if ns = alias_type.namespace
-        scope = ns
-      end
-      found = TypeLookup.new(ts.instances).lookup(scope, alias_type.value)
+      found = TypeLookup.new(ts.instances).alias_value(current.as(AliasType))
       return found if found.is_a?(LookupError)
       current = found.as(Type)
       seen += 1

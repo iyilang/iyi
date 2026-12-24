@@ -206,7 +206,9 @@ pub class ErrorReport
       return refusal_frame(refusal)
     end
     if site = ErrorSites.of(message)
-      return called(ErrorFrame.new(told(message, site.hint), site.location, site.size), site.call_frame)
+      frame = ErrorFrame.new(told(message, site.hint), site.location, site.size)
+      frame.edit = site.edit
+      return called(frame, site.call_frame)
     end
     ErrorFrame.new(message, nil)
   end

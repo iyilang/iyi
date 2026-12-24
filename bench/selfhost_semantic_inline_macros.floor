@@ -66,6 +66,7 @@ src/compiler/command/environment.iyi 13
 src/compiler/command/execute.iyi 21
 src/compiler/command/fix.iyi 32
 src/compiler/command/format.iyi 23
+src/compiler/command/format.iyi@windows 24
 src/compiler/command/front.iyi 17
 src/compiler/command/get.iyi 10
 src/compiler/command/hierarchy.iyi 21
@@ -196,7 +197,7 @@ src/compiler/macros/confinement.iyi 29
 src/compiler/macros/coverage.iyi 19
 src/compiler/macros/engine.iyi 62
 src/compiler/macros/interpreter.iyi 161
-src/compiler/macros/interpreter.iyi@windows 148
+src/compiler/macros/interpreter.iyi@windows 162
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 50

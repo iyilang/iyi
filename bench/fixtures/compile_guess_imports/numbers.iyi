@@ -1,0 +1,8 @@
+@[Unsafe("the declaration of strtod")]
+module numbers
+
+pub class Numbers
+  lib LibNumber
+    fun strtod(text : UInt8*, rest : UInt8**) : Float64
+  end
+end

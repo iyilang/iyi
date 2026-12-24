@@ -13,14 +13,18 @@
 # have and of macro numbers that overflow or divide by zero, measured on linux-x86_64 at 7add23d2f. The port builds without
 # the prelude here: the compile gate holds the same programs to hosted's sentence with it.
 # Four rows for the refusal fixtures new in train21, and one whose phase moved, measured on linux-x86_64 at f44de3273.
+# Fifteen rows for the refusal fixtures new in train22, the same line on linux-x86_64 and windows-x86_64 at 66937e5bc5 (CI).
 cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
+compile_ambiguous_dispatch_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Dial | Meter).class
 compile_ambiguous_value_refused iyi-compile-native: bodies: ambiguous call, implicit cast of UInt32 matches all of Int64, UInt64, Float64
+compile_call_modifier_refused iyi-compile-native: bodies: can't apply visibility modifier
 compile_cfield_unsafe_refused iyi-compile-native: bodies: field 'count' of struct LibC::Pair has type Int32, not String
 compile_class_method_ivar_read_refused iyi-compile-native: bodies: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_class_method_ivar_refused iyi-compile-native: declarations: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_closure_refused_again iyi-compile-native: bodies: undefined method 'puts' for top-level
+compile_const_noreturn_refused iyi-compile-native: bodies: undefined method 'raise' for CompileConstNoreturnRefused:Module
 compile_cvar_nested_value_refused iyi-compile-native: bodies: class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer
 compile_cvar_opassign_refused iyi-compile-native: bodies: can't infer the type of class variable '@@y' of K
 compile_cvar_typed_value_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of K
@@ -39,6 +43,9 @@ compile_enum_base iyi-compile-native: declarations: enum Color's base type is UI
 compile_enum_reopen iyi-compile-native: declarations: can't reopen enum and add more constants to it
 compile_enum_reopen_macro iyi-compile-native: declarations: can't reopen enum and add more constants to it
 compile_export_untyped_refused iyi-compile-native: declarations: `total` is exported and does not say what it returns
+compile_extern_positional_refused iyi-compile-native: declarations: Extern annotation can't have positional arguments, only named arguments: 'union'
+compile_extern_union_refused iyi-compile-native: declarations: Extern 'union' annotation must be a boolean, not NumberLiteral
+compile_extern_unknown_refused iyi-compile-native: declarations: unknown Extern named argument, valid arguments are: 'union'
 compile_forall_unbound_refused iyi-compile-native: bodies: undefined constant T
 compile_generic_guess_refused iyi-compile-native: bodies: can't infer the type of instance variable '@value' of GuessIncluder
 compile_generic_nested_new_refused iyi-compile-native: bodies: wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)
@@ -73,6 +80,8 @@ compile_macro_ivar_site_refused iyi-compile-native: bodies: can't infer the type
 compile_macro_number_overflow_refused iyi-compile-native: bodies: macro control expansion: Arithmetic overflow
 compile_macro_number_zero_refused iyi-compile-native: bodies: macro control expansion: Division by 0
 compile_missing_import Error: can't find module 'nonexistent/missing_mod'. A module's path is its file's path, so this one is `nonexistent/missing_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_module_initialize_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Base.class).class
+compile_module_self_refused iyi-compile-native: bodies: no overload matches 'Left#same' with type Right
 compile_named_free_refused iyi-compile-native: bodies: expected argument 'second' to 'pair' to be Int32, not String
 compile_named_overload_refused iyi-compile-native: bodies: expected argument 'buffer_size' to 'Stream.new' to be Int32, not String
 compile_named_range_refused iyi-compile-native: bodies: expected argument 'second' to 'pair' to be Int32, not Int64
@@ -80,6 +89,9 @@ compile_next_proc_refused iyi-compile-native: bodies: invalid next
 compile_noreturn_block_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Int32).class
 compile_noreturn_class_refused iyi-compile-native: bodies: undefined method 'zork' for NoReturn.class
 compile_noreturn_interp_refused iyi-compile-native: bodies: undefined method 'raise' for top-level
+compile_own_fun_nil_refused iyi-compile-native: bodies: expected argument #1 to 'own_length' to be Pointer(UInt8), not Nil
+compile_own_fun_out_refused iyi-compile-native: bodies: out can only be used with lib funs
+compile_param_reassigned_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Slot
 compile_previous_def_const_refused iyi-compile-native: bodies: there is no previous definition of 'const'
 compile_probe_errors_called_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
 compile_probe_errors_once_refused iyi-compile-native: bodies: method ::first_value must return Int32 but it is returning Nil
@@ -87,6 +99,8 @@ compile_probe_errors_refused iyi-compile-native: bodies: method ::first_value mu
 compile_probe_loop iyi-compile-native: bodies: undefined method 'puts' for top-level
 compile_probe_many_refused iyi-compile-native: bodies: undefined method 'missing0' for Int32
 compile_probe_raise_refused iyi-compile-native: bodies: private constant Outer::Hidden referenced
+compile_proc_covariant_refused iyi-compile-native: bodies: type must be Proc(Animal), not Proc(Dog)
+compile_proc_pointer_c_refused iyi-compile-native: bodies: can't send closure to C function (closured vars: order)
 compile_raise_norescue iyi-compile-native: bodies: undefined method 'raise' for top-level
 compile_refusal_late_refused iyi-compile-native: bodies: undefined constant T
 compile_refusal_once_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
@@ -97,7 +111,9 @@ compile_rescue_refused Error: iyi has no exceptions to rescue: an error is a val
 compile_restriction_conditional_refused iyi-compile-native: bodies: instance variable '@a' of K must be Float64, not Int32
 compile_restriction_typeof_refused iyi-compile-native: bodies: can't use typeof in type restrictions
 compile_restriction_undefined_refused iyi-compile-native: bodies: undefined constant Misspelled
+compile_root_variable_refused iyi-compile-native: bodies: can't use Object as the type of a variable yet, use a more specific type
 compile_search Error: can't find module 'compile_shadow'. A module's path is its file's path, so this one is `compile_shadow.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_splat_literal_refused iyi-compile-native: bodies: expected argument #1 to 'wide' to be Int64, not Int32
 compile_static_array_alias_big_const_refused iyi-compile-native: bodies: can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)
 compile_static_array_alias_big_refused iyi-compile-native: bodies: can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)
 compile_toplevel_def_cvar_refused iyi-compile-native: declarations: can't use class variables at the top level

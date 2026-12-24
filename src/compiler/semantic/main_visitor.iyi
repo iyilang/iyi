@@ -8675,18 +8675,11 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The type hosted names in what it says about a call on a virtual type: its base (`B#a` for `B+`, `B.class` for the
-  # metaclass of that virtual type). Where the base is abstract the call is refused for the first concrete subtype that
-  # cannot take it (virtual_dispatch_arms; hosted method_lookup.cr:497-585), and that type comes here.
+  # The type hosted names in what it says about a call on a virtual type: its base (`B#a` for `B+`). Where the base
+  # is abstract the call is refused for the first concrete subtype that cannot take it (virtual_dispatch_arms; hosted
+  # method_lookup.cr:497-585), and that type comes here; so does the metaclass of either for a class method.
   def virtual_report_type(type : Type) : Type
-    if type.is_a?(VirtualType)
-      return type.as(VirtualType).base_type
-    end
-    if type.is_a?(VirtualMetaclassType)
-      inner = virtual_report_type(type.as(VirtualMetaclassType).instance_type)
-      return inner.as(ModuleType).metaclass if inner.is_a?(ModuleType)
-      return inner.as(GenericClassInstanceType).metaclass if inner.is_a?(GenericClassInstanceType)
-    end
+    return type.as(VirtualType).base_type if type.is_a?(VirtualType)
     type
   end
 
@@ -11799,9 +11792,7 @@ pub class MainVisitor < TypeNodeHost
     @jump_proc = nil
     @jump_whiles = [] of While
     if target_def.name == "initialize" && target_def.receiver.nil?
-      assigned = Set(String).new
-      target_def.args.each { |arg| assigned.add(arg.name) if arg.name.starts_with?("@") }
-      @initialize_assigned[target_def.object_id] = assigned
+      @initialize_assigned[target_def.object_id] = Set(String).new
     end
     block_read_mark = ClosuredHints.active.read_log.size
     old_vars = @vars
@@ -11971,11 +11962,6 @@ pub class MainVisitor < TypeNodeHost
         # iyi: the instantiated clone's parameter carries its type, so the lowering
         # reads the argument types from the def (hosted codegen/ast.cr 48).
         set_type(param, pt)
-        if param.name.starts_with?("@") && !param.name.starts_with?("@@")
-          if rec_type.is_a?(ModuleType)
-            rec_type.as(ModuleType).instance_vars[param.name] = MetaTypeVar.new(param.name, pt)
-          end
-        end
       else
         params_typed = false
       end
@@ -14518,7 +14504,7 @@ pub class MainVisitor < TypeNodeHost
     subtypes = TypeQueries.all_subclasses(base)
     if subtypes.empty?
       unless base_matches.cover_all?
-        refuse_uncovered(node, virtual_owner, node.name, node.args) unless first_pass
+        refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args) unless first_pass
         return nil
       end
       return base_matches.matches

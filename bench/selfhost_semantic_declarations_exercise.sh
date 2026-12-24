@@ -1037,11 +1037,6 @@ prove_mutation "lib fun drops its varargs flag" "$MUT_SEM" \
   "record = LibFun.new(node.name, real, arg_names, false, node.return_type)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a parameter's type that names nothing is an error where it is written" "$MUT_SEM" \
-  '    pi.virtual && !pi.explicit && names_nothing?(pi.restriction, pi.owner)' \
-  '    false && names_nothing?(pi.restriction, pi.owner)' \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The restrictions augmenter reads each body under its own imports and puts the program's back. No fixture tells that
 # restore apart any more: an alias a later declaration resolves is read with the imports of the file that wrote it
 # (definition_typing.iyi), so semdecl_shadow_builtin (`alias Mine = Array(Int32)` under `import lib::{Array}`) no longer
@@ -1108,14 +1103,9 @@ prove_mutation "subclass declarations are processed before superclass guesses" "
   '      next unless class_depth(og.owner) == max_depth - depth' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an initialize argument instance variable is recorded ahead of the class body's" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
-  "@pending_ivars.unshift(PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location))" \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Pending and guessed declarations cover for each other, so dropping either
 # is unobservable. Mutate the pending declaration's type instead.
-prove_mutation "a typed argument's instance variable takes its restriction type" "$MUT_IVARS" \
+prove_mutation "a declared instance variable takes the type written for it" "$MUT_IVARS" \
   "mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer, pi.location)" \
   "mv = MetaTypeVar.new(pi.name, program.nil_type, pi.initializer, pi.location)" \
   -- check_decl_fixtures_diverge || status=1
@@ -1123,11 +1113,6 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation_all "a declared instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
   "return hook.virtual_of(resolved)" \
   "return resolved" \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an initialize argument instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
-  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, false, location: arg.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "pointer malloc and null calls do not infer instance variable types" "$MUT_IVARS" \

@@ -216,13 +216,22 @@ pub class ClosuredHints
     @@closure_defs.has_key?(def_node)
   end
 
-  # The typed program is dropped: what is kept by its nodes goes with it, and the hints, which name positions, stay.
+  # The typed program is dropped: what is kept by its nodes goes with it, and the hints, which name positions, stay. The
+  # unions the hinted variables were given hold types and defs, and through one of them the whole program.
   def self.forget_typed : Nil
     @@closure_defs = NodeMap(Bool).new
     @@closeless = NodeMap(Bool).new
     @@pointer_reads = Hash(UInt64, PointerRead).new
-    @@active.own_reads.clear
+    @@active.forget_unions
+    @@found.forget_unions
     @@analysis = nil
+  end
+
+  def forget_unions : Nil
+    @own_reads.clear
+    @metas = Hash(String, ClosuredMeta).new
+    @read_log = [] of Tuple(ClosuredMeta, Int32)
+    nil
   end
 
   # The body of `def_node` was typed to its end.

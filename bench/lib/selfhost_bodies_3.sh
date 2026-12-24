@@ -885,8 +885,8 @@ body_prove prove_mutation "every type position refuses a path to a private item"
   '    if path.names.size > 1 && !path.iyi_synthetic && path.location' \
   '    if false' -- typecheck_at_expected 'bodies_private_pos_*' || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its base type" "$MAIN_VISITOR" \
-  '      return type.as(VirtualType).base_type' \
-  '      return type' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
+  '    return type.as(VirtualType).base_type if type.is_a?(VirtualType)' \
+  '    nil' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
 body_prove prove_mutation "an abstract virtual base's undefined method names its first concrete subtype" "$MAIN_VISITOR" \
   '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
   '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1

@@ -1,0 +1,7 @@
+# A proc given to the constructor of a generic's instance: `T -> T` of Sieve(Int32) is Int32 -> Int32.
+class Sieve(T)
+  def initialize(@keep : T -> T)
+  end
+end
+
+Sieve(Int32).new(->(size : Int32) { size })

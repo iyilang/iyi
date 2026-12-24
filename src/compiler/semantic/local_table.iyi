@@ -66,13 +66,20 @@ pub class LocalTable
     if places = @places
       return places[name]? || -1
     end
+    # The string itself is looked for first: that reads the list alone, where another string's size is in the string.
     names = @names
     count = names.size
+    id = name.object_id
+    place = 0
+    while place < count
+      return place if names[place].object_id == id
+      place = place + 1
+    end
     size = name.bytesize
     place = 0
     while place < count
       held = names[place]
-      return place if held.object_id == name.object_id || (held.bytesize == size && held == name)
+      return place if held.bytesize == size && held == name
       place = place + 1
     end
     -1

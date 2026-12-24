@@ -13,7 +13,7 @@ module compiler/compiler
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -900,6 +900,7 @@ pub class Compiler
       refuse_exception_handlers(mod_info.ast)
     end
     unsafe_modules = Compiler.unsafe_modules_listed(resolved)
+    TopLevelVisitor.forget_expanded_sources
     prog = SemanticProgram.new
     prog.iyi_prelude = prelude
     prog.define_unsafe_modules(unsafe_modules)

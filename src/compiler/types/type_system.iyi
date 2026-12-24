@@ -36,6 +36,10 @@ pub class TypeSystem < TypeHook
     TypeMerge.merge_all(@program, types)
   end
 
+  def merge_pair(first : Type, second : Type) : Type
+    TypeMerge.merge(@program, first, second)
+  end
+
   def virtual_of(type : Type) : Type
     TypeQueries.virtual_type(type)
   end

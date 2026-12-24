@@ -20,6 +20,8 @@ pub class Matches
   getter matches : Array(Match)
   getter cover_all : Bool
   getter error : String?
+  # The one match is exact and no def before it was in error: every lookup that asks the same finds it (CallMemo).
+  property settled : Bool = false
 
   def initialize(@matches : Array(Match), @cover_all : Bool, @error : String? = nil)
   end

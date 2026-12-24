@@ -260,6 +260,10 @@ pub class NodeMap(V)
   end
 end
 
+# What a node keeps as its type: the analysis's Type, which this module comes before.
+pub abstract class NodeType
+end
+
 pub abstract class ASTNode
   property location : Location?
   property end_location : Location?
@@ -267,6 +271,9 @@ pub abstract class ASTNode
   property visibility : Visibility?
   # A bit for each NodeMap the node was put in.
   property maps : UInt64 = 0_u64
+  # The type the analysis gave the node, and the number of the map that gave it, 0 for none (NodeTypes). A copy has none.
+  property given_type : NodeType? = nil
+  property typed_by : Int32 = 0
 
   @@maps_made : Int32 = 0
 
@@ -1754,7 +1761,8 @@ pub class Path < ASTNode
   end
 
   def clone_without_location : self
-    copy = Path.new(@names.dup, @global)
+    # The names of a path are not written once it is made, so its copies hold the same list.
+    copy = Path.new(@names, @global)
     copy.iyi_synthetic = @iyi_synthetic
     copy
   end
@@ -3700,6 +3708,10 @@ pub class Call < ASTNode
   # The receiverless `allocate` of a generated `new` stands for hosted's `Cell(T).allocate` (new.cr:153-163):
   # the `new` was made for the uninstantiated generic class, whose path codegen evaluates (a type id load).
   property generic_receiver : Bool = false
+  # The def instance the analysis gave the call, and the number of the map that gave it, 0 for none (CallTargets). A copy
+  # has none.
+  property given_target : Def? = nil
+  property targeted_by : Int32 = 0
 
   def initialize(
     @obj : ASTNode? = nil,

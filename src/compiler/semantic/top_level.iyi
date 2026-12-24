@@ -6,7 +6,7 @@ import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
-import compiler/syntax/ast::{AnnotationDef, UsingDecl}
+import compiler/syntax/ast::{AnnotationDef, NodeType, UsingDecl}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, Splat, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
@@ -96,7 +96,7 @@ module TypeNameEpoch
   end
 end
 
-pub abstract class Type
+pub abstract class Type < NodeType
   property program : SemanticProgram
   getter namespace : ModuleType?
   getter name : String
@@ -3456,6 +3456,8 @@ pub class Const < NamedType
   property pointer_read : Bool = false
   # Whether its value is being typed, so that a read of it in there ends.
   property typing : Bool = false
+  # Whether it is among the program's typed_const_initializers.
+  property initializer_typed : Bool = false
   # iyi: the reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` on the constant gives (hosted
   # Const#iyi_safe_reach, semantic_visitor.cr iyi_mark_reach); nil without one.
   property safe_reach : String? = nil
@@ -3929,6 +3931,7 @@ end
 # keeps its plain builders.
 pub abstract class TypeHook
   abstract def merge_members(types : Array(Type)) : Type
+  abstract def merge_pair(first : Type, second : Type) : Type
   abstract def resolve_node(node : ASTNode, current_type : ModuleType) : Type
   # The same lookup without raising or creating an UnresolvedType on failure.
   abstract def resolve_node?(node : ASTNode, current_type : ModuleType) : Type?
@@ -4694,7 +4697,11 @@ pub class SemanticProgram < NonGenericModuleType
   @ivar_explicit : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
   @ivar_guessed : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
 
+  # The types that have some, by object id: most have none, and are asked for every variable of the types above them.
+  @ivar_annotated : Set(UInt64) = Set(UInt64).new
+
   def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation), explicit : Bool) : Nil
+    @ivar_annotated.add(owner.object_id)
     key = "#{owner.object_id} #{name}"
     if explicit
       @ivar_explicit[key] = annotations
@@ -4727,6 +4734,7 @@ pub class SemanticProgram < NonGenericModuleType
 
   # What record_ivar_annotations kept for *owner*'s own variable *name*: nil when *owner* wrote none of that name.
   def ivar_annotations_recorded(owner : Type, name : String) : Array(Annotation)?
+    return nil unless @ivar_annotated.includes?(owner.object_id)
     key = "#{owner.object_id} #{name}"
     @ivar_explicit[key]? || @ivar_guessed[key]?
   end
@@ -5303,8 +5311,9 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def type_merge(t1 : Type, t2 : Type) : Type
+    return t1 if t1.object_id == t2.object_id
     if hook = @merge_hook
-      merged : Type = hook.merge_members([t1, t2] of Type)
+      merged : Type = hook.merge_pair(t1, t2)
       return merged
     end
     return t1 if t1 == t2
@@ -12186,7 +12195,20 @@ pub class TopLevelVisitor < Visitor
   # A source file's name as hosted holds it, File.expand_path's: joined to the working directory (hosted_working_dir),
   # then collapsed.
   def self.expanded_source(filename : String) : String
-    Loader.collapse(Loader.absolute(filename, hosted_working_dir))
+    if known = @@expanded_sources[filename]?
+      return known
+    end
+    expanded = Loader.collapse(Loader.absolute(filename, hosted_working_dir))
+    @@expanded_sources[filename] = expanded
+    expanded
+  end
+
+  # expanded_source's answers for one program: each asks the system for the working directory.
+  @@expanded_sources : Hash(String, String) = Hash(String, String).new
+
+  def self.forget_expanded_sources : Nil
+    @@expanded_sources = Hash(String, String).new
+    nil
   end
 
   # Hosted Effects.in_runtime_library_file? (effects.cr:41-113), which `@[Effect]` on a def asks of the file the def is written in
@@ -13167,9 +13189,12 @@ end
 # member cannot be.
 pub def abstract_root_type?(program : SemanticProgram, type : Type) : Bool
   return false unless type.is_a?(NonGenericClassType) && type.namespace.is_a?(SemanticProgram)
-  id = type.object_id
-  ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"].any? { |name| id == program.types[name].object_id }
+  name = type.name
+  return false unless ABSTRACT_ROOTS.includes?(name)
+  type.object_id == program.types[name].object_id
 end
+
+ABSTRACT_ROOTS = ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"]
 
 pub def iyi_not_exported(unit : ModuleType, name : String, bare : String, scope : Type) : String
   if iyi_inside?(scope, unit)

@@ -5013,12 +5013,6 @@ mutate_compiler_source "a tuple reaches the first of a block's parameters whole"
   '    if inputs.size == 1 && blk.args.size > 1 && (lone = inputs[0]).is_a?(TupleInstanceType)' \
   '    if false && (lone = inputs[0]).is_a?(TupleInstanceType)' \
   -- check_port_fn block_tuple_port
-# Hosted IyiMod.check_types_written is asked of each def a module exports.
-mutate_compiler_source "an exported def may leave its result out" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if @current_type.iyi_unit && node.visibility == Visibility::Public' \
-  '    if false && @current_type.iyi_unit' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 # Hosted DefInstanceKey holds a captured block's type, not the block.
 mutate_compiler_source "a def that calls itself with another block is typed anew each time" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -1,0 +1,28 @@
+# A def nobody calls is typed and not cleaned up, and neither is a proc or a block it keeps, nor what those call.
+def keep(&b : Int32 -> Int32) : Int32 -> Int32
+  b
+end
+
+def again(k)
+  v = k
+  v = v
+  v
+end
+
+def nobody(k : Int32) : Nil
+  kept = [] of Proc(Int32, Int32)
+  kept << ->(z : Int32) do
+    v = z
+    v = v
+    v
+  end
+  kept << keep do |z|
+    v = z &+ k
+    v = v
+    v
+  end
+  kept << ->(z : Int32) { again(z) }
+  cast = -> { k.as(String) }
+end
+
+puts "built"

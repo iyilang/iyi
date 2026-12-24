@@ -1337,8 +1337,9 @@ free_union_virtual_port() {
 # fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
-# the parent's overload a `super` runs, the names a required file imports, and casts where some of an argument's types are met.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs"
+# the parent's overload a `super` runs, the names a required file imports, casts where some of an argument's types are met, blocks and hashes of a variable a test
+# leaves no type, a number a trait takes, what a macro reads of a union, and the procs of a def nobody calls.
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -7448,6 +7449,51 @@ mutate_compiler_source "an alias stays in the arguments of a proc type" \
   '      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }' \
   '' \
   -- check_port_fn typing_port alias_procs
+mutate_compiler_source "a block's jump says nothing beside a value a test leaves no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    partial = @speculation.depth > 0 || @dead_depth > 0' \
+  '    partial = @speculation.depth > 0' \
+  -- check_port_fn typing_port narrowed_values
+mutate_compiler_source "a hash of a value a test leaves no type is not one" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  when HashLiteral                 then node.entries.flat_map { |entry| [entry.key, entry.value] }' \
+  '' \
+  -- check_port_fn typing_port narrowed_values
+mutate_compiler_source "a number a trait of a union takes is cast to the number beside it" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    return {value, arg_type} if param.as(UnionType).union_types.any? { |own| arg_type.implements?(own) }' \
+  '    return {value, arg_type} if param.as(UnionType).union_types.any? { |own| own == arg_type }' \
+  -- check_port_fn typing_port trait_union_numbers
+mutate_compiler_source "a macro asks a union for its superclass in vain" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        facts.superclass_of = -> : ASTNode? { node(base, scope) }' \
+  '' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a macro asks a union for its ancestors in vain" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        facts.ancestors_of = -> : Array(ASTNode)? { ([node(base, scope)] of ASTNode).concat(ancestor_nodes(base, scope) || [] of ASTNode) }' \
+  '' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a macro asks a union for a method in vain" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          base.macro_defs_named(name, found)' \
+  '' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a tuple leaves its arguments out of its name" \
+  "$REPO/src/compiler/types/types.iyi" \
+  $'  def name_without_arguments : String?\n    to_s\n  end\n\n  # Hosted TupleInstanceType#implements?(TupleInstanceType)' \
+  '  # Hosted TupleInstanceType#implements?(TupleInstanceType)' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a proc of a def nobody calls is cleaned up" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    return if @inert_depth > 0\n    if cd = typing_def' \
+  $'    return if @inert_depth > 0\n    if cd = @current_def' \
+  -- check_port_fn typing_port uncalled_procs
+mutate_compiler_source "what a proc of a def nobody calls calls is live" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    enter_instance(typing_def, target_def)' \
+  '    enter_instance(old_def, target_def)' \
+  -- check_port_fn typing_port uncalled_procs
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

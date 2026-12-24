@@ -3354,7 +3354,7 @@ fi
 prove_mutation "a defer cleanup proc's reads are hinted by the key of the scope's inline copy" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String), own) : key' '    key' -- \
-  closure_run_mutation_check pipeline_closure_defer_union || status=1
+  closure_run_refusal_check pipeline_closure_defer_union || status=1
 prove_mutation "a read in a defer cleanup's proc is typed with the key of the scope's inline copy" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      key = ClosuredHints.cleanup_key(key, @cleanup_entries.includes?(node.name)) if cleanup' '      nil' -- \
@@ -3471,7 +3471,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 ' '' -- closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
   prove_mutation "a typeof in a proc closes over the variable it names" "$REPO/src/compiler/semantic/closures.iyi" \
     '        return binding if @in_typeof' '        nil' -- \
-    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
+    closure_run_refusal_check pipeline_closure_defer_branch_write || status=1
 else
   host_limited "selfhost_pipeline: pipeline_closure_defer_narrow's run checks need a host that runs the programs it builds"
 fi
@@ -4400,7 +4400,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
     '        pieces << StringLiteral.new(@token.value)
       when' '        elements << StringLiteral.new(@token.value)
-      when' -- closure_run_mutation_check pipeline_percent_words || status=1
+      when' -- closure_run_refusal_check pipeline_percent_words || status=1
   prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
     'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
   prove_mutation "a splatted tuple gives a tuple literal its first member's value again" "$REPO/src/compiler/lower/lower.iyi" \

@@ -658,7 +658,7 @@ bodies_macro_string_text.iyi	"a#{x}c"\n8\n"a#{x.size}\\n\\"q\\"c"\n20\n"\\#{b}"\
 bodies_macro_expr_text.iyi	"#{arr.map do |e| "#{e}" end}"\n"#{(x\ny)}"\n"#{(->(a : Int32) do\n  a\nend).call(1)}"\narr.map do |e| e end\narr.map do |e|\n  e\nend\narr.map do |e|\n  e\n  e\nend\narr.map do |e|\n  arr.map do |f|\n    f\n  end\nend\narr.each do\nend\n(x\ny)\n(x\ny)\nbegin\n  x\n  y\nend\n->(a : Int32) do\n  a\nend\n-> do\n  x\nend\n->(a : Int32) do\n  a\n  a\nend\n->(a : Int32) : Int32 do\n  a\nend\n[1, 2].size\n([] of Int32).size\n{1 => 2}.size\n{1, 2}.size\nx[1].foo\nx[1] = 2\nx.foo = 2\n-x\n(!x).foo\n(x + 1).foo\nx + (y + 1)\n(x.as(Int32)).foo\narr.map(&.to_s)\narr.map do |e|\n  if e\n    1\n  elsif x\n    2\n  else\n    3\n  end\nend\narr.map do |e|\n  if e\n    2\n  else\n    1\n  end\nend\narr.each do |e|\n  while e\n    x\n    y\n  end\nend\narr.each do |e|\n  while !e\n    x\n  end\nend\n"#{(begin\n  x\n  y\nend)}"\n30\n10\n["a", x, "b"]\n3\n[x, y]\n2\n[1, 2]
 bodies_macro_heredoc_text.iyi	begin\n  foo("  a\\n  b")\n  "c"\nend\nbegin\n  bar("  a", "  b\\n  c")\n  "d"\nend\n[1].map do |e|\n  foo("  a")\n  e\nend\n[1].each do |e|\n  if e\n    foo("  a\\n  b")\n    e\n  end\nend
 bodies_named_type_args.iyi	7\nHash(NamedTuple(a: Int32, b: String), Int32)\n[{a: 1, b: "s"}]\nArray(NamedTuple(b: String, a: Int32))\n{a: "s", n: nil, t: {1, 'c'}}\nNamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))\ntrue\nfalse\n{a: 5}\ntrue\nArray(NamedTuple(v: Int32, w: Array(Int32)))\nArray(NamedTuple(v: String, w: Array(String)))\nArray(NamedTuple(x: Int32, y: Int32))\nArray(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))\nArray(NamedTuple("a b": Int32, if: String))\nNamedTuple("a b": Int32)\nArray(NamedTuple())\nNamedTuple(a: Int32)\nHash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))\n16
-bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring\nproc\nany
+bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring\nproc\nany\nother\nnil\nother\nclosed
 bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
@@ -1211,15 +1211,15 @@ body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/s
 body_prove prove_mutation "an underscore in a restriction takes no type" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)' \
   '' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
-body_prove prove_mutation "a NamedTuple restriction is read name by name before it is looked up" "$REPO/src/compiler/semantic/match.iyi" \
-  'mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))' \
-  'mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)' \
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "an arrow written in a NamedTuple restriction is read as the type it names" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    !named.nil? && named.any? { |argument|' \
+  '    false && !named.nil? && named.any? { |argument|' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a cast to Object is refused as hosted refuses it" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  return "can'"'"'t cast to Object yet" if id == program.types["Object"].object_id' \
   '  return "can'"'"'t cast to Object yet" if false' -- typecheck_at_expected bodies_cast_object.iyi || status=1
@@ -1259,8 +1259,8 @@ body_prove prove_mutation "a union alternative that names a free variable takes 
   '      return partial[0]' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
-  '        if error = arm_cast_ambiguity(considered, args, named_nodes)' \
-  '      if false && (error = arm_cast_ambiguity(considered, args, named_nodes))' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  $'              exact = true\n              partial.clear' \
+  '              partial << member' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a named argument's casts are recorded as a positional one's are" "$MAIN_VISITOR" \
   '    while i < args.size + named_nodes.size' \
   '    while i < args.size' -- typecheck_at_expected bodies_free_name_cast_ambiguous_named.iyi || status=1

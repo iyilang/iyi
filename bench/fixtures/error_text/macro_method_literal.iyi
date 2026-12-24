@@ -1,0 +1,5 @@
+macro m(x)
+  {{ "a".foo }}
+end
+
+m 1

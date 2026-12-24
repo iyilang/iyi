@@ -9013,7 +9013,8 @@ pub class TopLevelVisitor < Visitor
         superclass = node.struct ? @program.struct_type : @program.reference_type
         superclass_display = superclass.full_name
       end
-      if superclass.is_a?(MetaclassType) || !(superclass.is_a?(ClassType) || superclass.class?)
+      # Hosted's `case superclass`: Int32 and the other scalars are no class either.
+      if superclass.is_a?(MetaclassType) || !(superclass.is_a?(ClassType) || superclass.class?) || (superclass.is_a?(NonGenericClassType) && !superclass.macro_class?)
         implementing = superclass.trait? ? ". A type implements a trait after its declaration: `impl #{superclass.to_s} for #{node.name}`, holding the trait's methods (SPEC.md R-3)" : ""
         raise_at(sc_node, "#{superclass.to_s} is not a class, it's a #{superclass.type_desc}#{implementing}")
       end

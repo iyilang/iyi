@@ -9,7 +9,7 @@ import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/semantic/arrival_hints::{ArrivalHints}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
-import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites}
+import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
 import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
@@ -217,6 +217,27 @@ pub class ErrorReport
     ErrorFrame.new(message, nil)
   end
 
+  # *told*, what stopped a macro, inside the part of its text that was evaluated and the call that expanded it, *expanded*.
+  def self.in_macro(told : ErrorFrame, site : ErrorSite, expanded : ASTNode?) : ErrorFrame
+    hint = site.hint
+    return told unless hint.is_a?(MacroTextHint)
+    frame = told
+    evaluated = hint.as(MacroTextHint).evaluated
+    if (about = site.about) && about.object_id != evaluated.object_id
+      frame = ErrorReport.at(evaluated, site.message)
+      frame.inner = told
+    end
+    hint.as(MacroTextHint).around.each do |call|
+      outer = ErrorReport.at(call, site.message)
+      outer.inner = frame
+      frame = outer
+    end
+    return frame if expanded.nil?
+    outer = ErrorReport.at(expanded, "expanding macro")
+    outer.inner = frame
+    outer
+  end
+
   # The node a refusal is about and the calls around it, outwards.
   private def sites_around(refusal : Refusal) : Array(ASTNode)
     sites = [refusal.node]
@@ -270,7 +291,8 @@ pub class ErrorReport
       return ErrorReport.macro_raise(raised, ErrorReport.declaring_site)
     end
     if site = ErrorSites.of(message)
-      return ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
+      frame = ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
+      return ErrorReport.in_macro(frame, site, ErrorSites.reading)
     end
     if node = ErrorSites.reading
       return ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
@@ -310,6 +332,7 @@ pub class ErrorReport
       end
       # What a def's restriction names is read as the call is matched: hosted tells it inside that call.
       frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if site.hint.is_a?(UndefinedConstantHint) && node.is_a?(Call)
+      frame = ErrorReport.in_macro(frame, site, node)
     else
       frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
     end

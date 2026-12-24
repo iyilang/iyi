@@ -41,7 +41,7 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/collector_growth.iyi 34
 src/compiler/command/build_inputs.iyi 45
 src/compiler/command/daemon.iyi 87
-src/compiler/command/driver.iyi 292
+src/compiler/command/driver.iyi 297
 src/compiler/command/execute.iyi 43
 src/compiler/command/test_runner.iyi 32
 # t20-refuse deleted the retries probe by probe: of the 149 matches 14 were in the deleted lines and 3 in lines written anew,
@@ -435,6 +435,7 @@ src/std/password.iyi 57
 src/std/path.iyi 89
 src/std/png.iyi 117
 src/std/process.iyi 99
+src/std/property.iyi 40
 src/std/qpack.iyi 77
 src/std/quic.iyi 341
 src/std/random.iyi 79

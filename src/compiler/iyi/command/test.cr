@@ -104,6 +104,7 @@ class Iyi::Command
     # What every test is built with beyond `build FILE -o BINARY`: the
     # flags a test can need to be built the way the program it tests is.
     build_flags = [] of String
+    seed = nil.as(String?)
 
     while option = options.shift?
       case option
@@ -188,6 +189,13 @@ class Iyi::Command
         value = options.shift?.presence
         abort! "--run takes text a named case's name holds", :USAGE_ERROR unless value
         only = value
+      when "--seed"
+        value = options.shift?
+        abort! "--seed takes a seed, a decimal number below 2^64, or `random`", :USAGE_ERROR unless value
+        unless value == "random" || (!value.empty? && value.each_char.all?(&.ascii_number?) && value.to_u64?)
+          abort! "--seed takes a seed, a decimal number below 2^64, or `random`, not '#{value}'", :USAGE_ERROR
+        end
+        seed = value
       when "-v", "--verbose"
         verbose = true
       when "--release"
@@ -232,6 +240,8 @@ class Iyi::Command
                 "--affected"
               elsif only
                 "--run"
+              elsif seed
+                "--seed"
               elsif verbose
                 "-v"
               elsif !build_flags.empty?
@@ -272,6 +282,8 @@ class Iyi::Command
     if receipts
       if only
         abort! "cannot pass both --run and #{receipts}: a receipt is for a test's every named case", :USAGE_ERROR
+      elsif seed
+        abort! "cannot pass both --seed and #{receipts}: a receipt is for a test's default seed", :USAGE_ERROR
       elsif !build_flags.empty?
         abort! "cannot pass both #{build_flags.first} and #{receipts}: a receipt's build is the runner's own", :USAGE_ERROR
       elsif verbose
@@ -293,6 +305,9 @@ class Iyi::Command
         abort! "cannot pass both --chaos and --export-index", :USAGE_ERROR
       end
     end
+
+    # The tests read it (std/property), and each runs as a child of this one.
+    ENV["IYI_TEST_SEED"] = seed if seed
 
     paths << "." if paths.empty?
 
@@ -1035,7 +1050,8 @@ class Iyi::Command
 
   private def test_usage
     <<-USAGE
-    Usage: #{Command.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--release] [-D FLAG]...
+    Usage: #{Command.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--seed N|random]
+                                        [--release] [-D FLAG]...
                                         [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
                                         [--import-index NS=FILE]... [--export-index NS=FILE]...
                                         [--list-imports | --clear-imports]
@@ -1060,6 +1076,10 @@ class Iyi::Command
 
     A named case written `test "name", skip: "why" do ... end` does not
     run, and says `skip - name: why`.
+
+    `--seed N` draws every `std/property` property's values from seed N, the
+    one a failure prints; `--seed random` draws fresh ones. Unless given,
+    each property's seed comes from its name, so a run is the same every time.
 
     `--affected FILE` (repeatable) runs only the tests whose transitive
     import closure contains a named file: name every file you changed.

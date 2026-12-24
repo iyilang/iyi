@@ -68,7 +68,8 @@ pub class Cursor
 
   def on_name?(node : Call) : Bool
     named = node.name_location
-    return false if named.nil?
+    # `a[i]` has its name nowhere.
+    return false if named.nil? || node.args_in_brackets
     size = node.name.size
     size -= 1 if node.name.ends_with?('=') || node.name.ends_with?('@')
     return false if named.macro_expansion || !in_file?(named.filename) || @line != named.line_number
@@ -169,6 +170,16 @@ pub class ImplementationsTool < CursorTool
       arms.each { |arm| keep(arm.definition) }
     end
     false
+  end
+
+  # A constant is defined where it is assigned.
+  def visit(node : Assign) : Bool
+    target = node.target
+    if target.is_a?(Path) && (first = target.location) && (last = target.end_location) && @cursor.between?(first, last)
+      @found << first
+      return false
+    end
+    @cursor.inside?(node)
   end
 
   private def keep(target : Def) : Nil
@@ -282,10 +293,16 @@ pub class ContextTool < CursorTool
   def visit(node : Block) : Bool
     return false unless @cursor.inside?(node)
     node.args.each { |arg| add(arg.name, @typed.visitor.type_of?(arg)) }
+    locals = Hash(String, Type).new
     AssignedLocals.of(node.body).each do |assign|
       name = assign.target.as(Var).name
-      add(name, @typed.visitor.type_of?(assign.target) || @typed.visitor.type_of?(assign.value)) unless @context.has_key?(name)
+      value = assign.value
+      type = @typed.visitor.type_of?(assign.target) || @typed.visitor.type_of?(value) || (value.is_a?(Var) ? locals[value.name]? : nil)
+      next if type.nil?
+      known = locals[name]?
+      locals[name] = known ? @typed.prog.type_merge(known, type) : type
     end
+    locals.each { |name, type| add(name, type) unless @context.has_key?(name) }
     true
   end
 

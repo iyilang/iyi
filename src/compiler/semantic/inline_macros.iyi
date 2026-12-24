@@ -86,6 +86,8 @@ pub class InlineMacroLedger
     @@sites = [] of InlineMacroSite
     @@declaration_failures = NodeMap(InlineMacroSite).new
     @@def_hidden_assigns = NodeMap(Bool).new
+    @@loader_guesses = NodeMap(String).new
+    @@loaded_past = NodeMap(Bool).new
     nil
   end
 

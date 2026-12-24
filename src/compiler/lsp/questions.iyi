@@ -108,7 +108,9 @@ pub class Questions
         parts << "```iyi\n#{entry[0]} : #{ContextTool.pretty(entry[1])}\n```"
       end
       tool = ImplementationsTool.new(typed, at.cursor)
-      if place = tool.places.find { |found| found.line_number > 0 }
+      places = tool.places.select { |found| found.line_number > 0 }
+      # What a macro wrote is shown as the macro has it, when nothing else says it.
+      if place = places.find { |found| found.macro_text.nil? } || places.first?
         parts.concat(declaration(place))
       end
       check = UnsafeCheck.new(typed.prog, typed.visitor)

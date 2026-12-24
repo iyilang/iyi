@@ -59,7 +59,8 @@ end
 pub class BufferPrograms
   # The programs are held for a question over the workspace, which asks for one after the other, until this many bytes
   # live; a small one keeps some 20 MB. They are given up together, with the tables their places are read through, and
-  # after so many compiles, since those tables only grow.
+  # after so many compiles, since those tables only grow: but for the last program of a buffer that does not type-check,
+  # which cannot be made again.
   LIVE     = 268435456_u64
   COMPILES =            32
 
@@ -91,16 +92,26 @@ pub class BufferPrograms
   private def give_up : Nil
     @compiler = nil
     @compiles += 1
-    if @compiles >= COMPILES || IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
-      @held = Hash(String, HeldProgram).new
+    full = IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
+    if full || @compiles >= COMPILES
+      kept = Hash(String, HeldProgram).new
+      @held.each { |path, held| kept[path] = held if last_of_broken?(path) } unless full
+      @held = kept
       @compiles = 0
-      LocationTable.reset
-      MacroTrace.reset
+      if kept.empty?
+        LocationTable.reset
+        MacroTrace.reset
+      end
     end
     # What the last compile made is garbage now, or held.
     Compiler.forget_typed_program
     clear_dead_stack
     collect_garbage
+  end
+
+  private def last_of_broken?(path : String) : Bool
+    verdict = @verdicts[path]?
+    !verdict.nil? && !verdict.clean? && !@workspace.document_at(path).nil?
   end
 
   # A file as it stands: its buffer, or its size and time on the disk; 0 where there is none.

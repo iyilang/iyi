@@ -237,7 +237,6 @@ pub class Compiler
       @typed_links = [] of LinkAnnotationRecord
       @typed_thread_call = nil
       @typed_iyi_funs = [] of String
-      InlineMacroLedger.reset
       @loader = fresh_loader(@loader)
       @closured_runs += 1
       @late_runs += 1
@@ -404,7 +403,8 @@ pub class Compiler
     ClosuredHints.forget_typed
     ErrorSites.reset
     Deprecated.reset
-    MacroMethods.forget_defaulted
+    MacroMethods.reset
+    InlineMacroLedger.reset
     nil
   end
 

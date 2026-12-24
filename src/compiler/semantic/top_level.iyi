@@ -3514,7 +3514,7 @@ pub class EnumType < ModuleType
   # Where each member is written, and where each generated predicate's name was first added (the member's place; nil for
   # `none?` of a @[Flags] enum): hosted adds a predicate where its member is visited, so the name is listed there even when
   # a def of the body replaces the predicate.
-  getter member_locations : Hash(String, Location) = Hash(String, Location).new
+  getter member_nodes : Hash(String, ASTNode) = Hash(String, ASTNode).new
   getter predicate_name_places : Hash(String, Location?) = Hash(String, Location?).new
 
   # Hosted lists `value`, then each member's predicate and each def of the body in the order they are written, then
@@ -11059,8 +11059,7 @@ pub class TopLevelVisitor < Visitor
           none_member.add_location(node_location)
         end
         body = Call.new(Call.new(nil, "value"), "==", NumberLiteral.new("0")).at(node)
-        none_def = Def.new("none?", body: body, return_type: Path.global("Bool"))
-        none_def.location = node.location
+        none_def = Def.new("none?", body: body, return_type: Path.global("Bool")).at(node)
         enum_type.add_def(none_def)
         enum_type.predicate_name_places["none?"] = nil
       elsif user_none = enum_type.defs["none?"]?
@@ -11068,8 +11067,7 @@ pub class TopLevelVisitor < Visitor
         # add_def keeps the generated def as previous. The body was visited
         # first here, so link that generated def onto the one already recorded.
         body = Call.new(Call.new(nil, "value"), "==", NumberLiteral.new("0")).at(node)
-        generated_none = Def.new("none?", body: body, return_type: Path.global("Bool"))
-        generated_none.location = node.location
+        generated_none = Def.new("none?", body: body, return_type: Path.global("Bool")).at(node)
         i = 0
         while i < user_none.size
           user = user_none[i]
@@ -11098,18 +11096,17 @@ pub class TopLevelVisitor < Visitor
     direct_names.each do |mname|
       pname = "#{underscore(mname)}?"
       method_name = @enum_flags ? "includes?" : "=="
-      place = enum_type.member_locations[mname]?
-      body = Call.new(Var.new("self"), method_name, Path.new(mname)).at(place)
+      member = enum_type.member_nodes[mname]? || node
+      place = member.location
+      body = Call.new(Var.new("self"), method_name, Path.new(mname)).at(member)
       if enum_type.defs[pname]?.nil?
-        predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))
-        predicate.location = place
+        predicate = Def.new(pname, body: body, return_type: Path.global("Bool")).at(member)
         enum_type.add_def(predicate)
         enum_type.predicate_name_places[pname] = place
       else
         enum_type.predicate_name_places[pname] = place
         if user_preds = enum_type.defs[pname]?
-          generated = Def.new(pname, body: body, return_type: Path.global("Bool"))
-          generated.location = place
+          generated = Def.new(pname, body: body, return_type: Path.global("Bool")).at(member)
           i = 0
           while i < user_preds.size
             user = user_preds[i]
@@ -11160,8 +11157,8 @@ pub class TopLevelVisitor < Visitor
         # Hosted top_level_visitor.cr 2477-2480: a member is declared where it is written.
         if member_location = arg.location
           member.add_location(member_location)
-          enum_type.member_locations[mname] = member_location
         end
+        enum_type.member_nodes[mname] = arg
         direct_names << mname unless in_macro
         previous = value
       elsif node.is_a?(MacroIf)
@@ -12362,6 +12359,7 @@ pub class TopLevelVisitor < Visitor
       if a_macro.nil?
         raise_at(argument, "`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
       end
+      MacroTrace.note(node, a_macro) if MacroTrace.of(node).nil?
       engine = MacroEngine.new(@program.normalizer.macro_flags)
       InlineMacroLedger.expanding_derive = true
       expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true, inside_type: @current_type.macro_scope_name != "<Program>")

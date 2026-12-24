@@ -277,7 +277,7 @@ src/compiler/semantic/unsafe_check.iyi 62
 src/compiler/stage1.iyi 2
 src/compiler/syntax/ast.iyi 1637
 src/compiler/syntax/lexer.iyi 187
-src/compiler/syntax/parser.iyi 390
+src/compiler/syntax/parser.iyi 393
 src/compiler/syntax/token.iyi 297
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 335
@@ -318,7 +318,7 @@ src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 9
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 32
-src/compiler/types/types.iyi 314
+src/compiler/types/types.iyi 316
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

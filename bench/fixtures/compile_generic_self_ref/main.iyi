@@ -1,0 +1,42 @@
+# An instance variable written with its own generic class, `Node(T)?` in `Node(T)`, is a node of the instance's type, though
+# the class has subclasses: of an instance, and generic themselves.
+class Node(T)
+  property value : T
+  property next_node : Node(T)?
+  property all : Array(Node(T))
+
+  def initialize(@value : T)
+    @all = [] of Node(T)
+  end
+
+  def chain(node : Node(T)) : self
+    @next_node = node
+    @all << node
+    self
+  end
+
+  def text : String
+    "#{typeof(@next_node)} #{@all.size}"
+  end
+end
+
+class Last < Node(Int32)
+  def text : String
+    "last #{super}"
+  end
+end
+
+class Named(T) < Node(T)
+  def text : String
+    "named #{super}"
+  end
+end
+
+a = Node(String).new("a")
+a.chain(Named(String).new("b"))
+b = Node(Int32).new(3).chain(Last.new(4))
+[a.next_node, b.next_node, b].each do |node|
+  if node
+    puts "#{node.value} #{node.text} #{node.class}"
+  end
+end

@@ -223,8 +223,8 @@ prove_mutation "a restricted splat matches zero splatted arguments" "$MATCH_FILE
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "restrictions are not applied to arguments" "$MATCH_FILE" \
-  "        restricted = ts.restrict(arg_type, allowed.as(Type))" \
-  "        restricted = arg_type" \
+  "    restricted = ts.restrict(type, allowed)" \
+  "    restricted = type" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -554,8 +554,8 @@ prove_mutation "a Proc does not bind its argument tuple as T" "$REPO/src/compile
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a generic owner's superclass restriction rejects subclasses" "$MATCH_FILE" \
-  '        restricted = ts.restrict(arg_type, allowed.as(Type))' \
-  '        restricted = arg_type == allowed.as(Type) ? arg_type : nil' \
+  '    restricted = ts.restrict(type, allowed)' \
+  '    restricted = type == allowed ? type : nil' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

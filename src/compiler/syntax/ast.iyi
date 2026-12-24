@@ -3782,6 +3782,8 @@ pub class Arg < ASTNode
   # same from outside and compares differently from inside, which is exactly
   # what `==` below did: ivar on one side, getter on the other.
   property external_name : String
+  # The annotations written on the parameter, which only the formatter reads.
+  property parsed_annotations : Array(Annotation)? = nil
 
   def initialize(@name : String, @default_value : ASTNode? = nil, @restriction : ASTNode? = nil, external_name : String? = nil)
     @external_name = external_name || @name
@@ -4052,6 +4054,11 @@ pub class Def < ASTNode
   property calls_previous_def : Bool = false
   property uses_block_arg : Bool = false
   property macro_yields : Bool = false
+  # The body holds a `yield`, written or in macro text (hosted block_arity on a def without a block parameter).
+  property yields : Bool = false
+  # The bounds of `forall T : Greet` and of `where Elem : Cmp`, as written.
+  property free_var_bounds : Hash(String, ASTNode)? = nil
+  property where_bounds : Hash(String, ASTNode)? = nil
   property no_inline : Bool = false
   property always_inline : Bool = false
   # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.
@@ -4168,6 +4175,9 @@ pub class Def < ASTNode
     d.calls_previous_def = @calls_previous_def
     d.uses_block_arg = @uses_block_arg
     d.macro_yields = @macro_yields
+    d.yields = @yields
+    d.free_var_bounds = @free_var_bounds
+    d.where_bounds = @where_bounds
     d.no_inline = @no_inline
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated

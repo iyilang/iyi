@@ -90,16 +90,13 @@ pub class Lexer
   property line_number : Int32
   property column_number : Int32
   property filename : String
-  # Set by the formatter when this text is in a macro body: the file line the text starts on. A syntax
-  # error then names the file's line.
-  property macro_body_line : Int32 = 0
-  # The file column the text's first character is at: an error on the text's first line (a one-line macro's
-  # body, after its header) names the file's column.
-  property macro_body_column : Int32 = 1
-  # Set when the text is a macro definition's literal body: the error also says the body is not code (the
-  # hosted formatter rescues that error and keeps the body as written; the port has no rescue, so it refuses
-  # by name). `{% if %}` contents are not rescued by hosted, so their error is hosted's own.
-  property macro_body_kept : Bool = false
+  # The error this reader refused its text with, for a caller that reads the text in a task and catches the panic.
+  getter refusal : SyntaxException? = nil
+  # Set by a caller that reads the text in a task and answers `refusal` itself: the task ends without the line a panic
+  # prints on the error stream.
+  property quiet_refusal : Bool = false
+  # The lines whose line break a literal in macro text holds, collected as next_macro_token passes them, when asked for.
+  property macro_literal_breaks : Set(Int32)? = nil
   # Whether the source is a macro's expansion: every location read from it says so.
   getter macro_expansion : Bool = false
   # Whether this lexer reads a macro's expansion, whatever the place it is at now (a pragma moves the place out of the
@@ -724,7 +721,13 @@ pub class Lexer
   end
 
   def raise_syntax_error(msg : String, line : Int32 = @line_number, col : Int32 = @column_number) : NoReturn
-    raise noted_syntax_error(msg, Location.new(@filename, line, col, @macro_expansion, @macro_site_line, 0, "", false, @macro_site_column, @macro_text))
+    refuse(noted_syntax_error(msg, Location.new(@filename, line, col, @macro_expansion, @macro_site_line, 0, "", false, @macro_site_column, @macro_text)))
+  end
+
+  # Ends the read with *text*, in silence when the caller asked for that (quiet_refusal).
+  def refuse(text : String) : NoReturn
+    IyiScheduler.panic_current(text) if @quiet_refusal
+    raise text
   end
 
   # The text a syntax error raises, noted with the sentence and the place hosted tells.
@@ -734,17 +737,14 @@ pub class Lexer
   end
 
   def syntax_error_text(msg : String, line : Int32, col : Int32, filename : String) : String
-    if @macro_body_line > 0
-      text = msg
-      text = "#{msg} (in a macro body the self-hosted formatter cannot read as code; the hosted formatter keeps such a body as written)" if @macro_body_kept
-      return SyntaxException.new(text, line + @macro_body_line - 1, line == 1 ? col + @macro_body_column - 1 : col, filename).to_s
-    end
+    refusal = SyntaxException.new(msg, line, col, filename)
+    @refusal = refusal
     if @macro_expansion && @macro_site_line > 0
       # What a macro wrote is no file's text: the line and column are the expansion's own, so they follow the sentence hosted
       # gives alone ("There was a problem expanding macro", then `Error: <message>`), after the place the expansion was written.
       return "#{msg}\n  in the text a macro wrote, expanded at #{filename}:#{@macro_site_line}:#{@macro_site_column} (the text's own line #{line}, column #{col})"
     end
-    SyntaxException.new(msg, line, col, filename).to_s
+    refusal.to_s
   end
 
   # Hosted check_nul_byte: `current_char` answers '\0' past the last byte, and every loop takes a '\0' for the end, so a
@@ -1618,7 +1618,8 @@ pub class Lexer
   end
 
   private def consume_newlines
-    return unless @heredocs_waiting == 0
+    # Hosted: a reader that counts whitespace (the formatter) takes one line break per token.
+    return if @count_whitespace || @heredocs_waiting > 0
     while true
       if current_char == '\n'
         next_char
@@ -2735,7 +2736,8 @@ pub class Lexer
                 end
               end
             end
-            return next_string_token(delimiter_state)
+            # The token's raw text starts at the backslash (set below).
+            next_string_token(delimiter_state)
           when '\0'
             raise_unterminated_quoted(delimiter_state)
           else
@@ -3257,6 +3259,9 @@ pub class Lexer
           (whitespace && delimiter_state.nil? && char == 'e')
       case char
       when '\n'
+        if breaks = @macro_literal_breaks
+          breaks.add(@line_number) if delimiter_state
+        end
         incr_line_number(1)
         whitespace = true
         beginning_of_line = true

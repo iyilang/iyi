@@ -71,7 +71,7 @@ import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar}
+import compiler/syntax/ast::{ReadInstanceVar, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
@@ -210,37 +210,77 @@ def lower_never_made_call(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   raise "BUG: a never-made call has no NoReturn operand"
 end
 
+# The arguments of *node* as it was written, a named one with its name.
+def written_operands(node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
+  operands = [] of ASTNode
+  if obj = node.obj
+    operands << obj
+  end
+  node.args.each { |arg| operands << arg }
+  if named = node.named_args
+    named.each { |arg| operands << arg }
+  end
+  operands
+end
+
 # True when the expression has no type and reads a local that has none. A local read in code that can run
 # always has a type, or its def is refused, so this is the witness of a branch a type filter emptied:
 # `t1 == t2` under `if t2.is_a?(AliasType)` in the instance where `t2` is a VirtualType.
-def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
+pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var)
-  if node.is_a?(TypeOf)
-    return node.as(TypeOf).expressions.any? { |exp| reads_untyped_local?(low, exp) }
-  end
-  return false unless node.is_a?(Compiler::Syntax::Ast::Call)
-  call = node.as(Compiler::Syntax::Ast::Call)
-  if obj = call.obj
-    return true if reads_untyped_local?(low, obj)
-  end
-  call.args.each do |arg|
-    return true if reads_untyped_local?(low, arg)
-  end
-  if named = call.named_args
-    named.each do |arg|
-      return true if reads_untyped_local?(low, arg.value)
-    end
-  end
-  false
+  untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
 end
 
-# Hosted cleanup_transformer.cr transform(Call) replaces a call whose receiver or argument has no type with
-# `raise "can't execute ...: it has no type"` (untyped_expression). The call cannot run. There is no typed
-# `raise` call to lower here, so it is a trap: reaching it stops the program, as the hosted raise would.
-def lower_untyped_expression(low : Lowerer) : Nil
-  low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
-  low.builder.unreachable
+# What decides whether *node* has a type: the values it is made of, for the nodes a branch a type filter emptied leaves
+# without one.
+private def untyped_operands(node : ASTNode) : Array(ASTNode)
+  case node
+  when TypeOf                      then node.expressions
+  when Compiler::Syntax::Ast::Call then written_operands(node).map { |operand| operand.is_a?(NamedArgument) ? operand.value : operand }
+  when Assign                      then [node.value]
+  when TupleLiteral                then node.elements
+  when NamedTupleLiteral           then node.entries.map(&.value)
+  when ArrayLiteral                then node.elements
+  when If                          then [node.then, node.else]
+  when StringInterpolation         then node.expressions
+  when Generic                     then node.type_vars
+  when Expressions                 then node.expressions
+  when Not                         then [node.exp] of ASTNode
+  else                                  [] of ASTNode
+  end
+end
+
+# Whether hosted's cleanup replaces *node*, which has no type, by a `raise` of its own (untyped_expression).
+private def raises_untyped?(node : ASTNode) : Bool
+  case node
+  when Compiler::Syntax::Ast::Call, Assign, TupleLiteral, NamedTupleLiteral, ArrayLiteral, StringInterpolation, Expressions then true
+  else                                                                                                                           false
+  end
+end
+
+# Hosted cleanup_transformer.cr replaces an expression with no type (a call whose receiver or argument has none, an
+# assignment or a tuple of such a value) with `raise "can't execute `...`: `x` has no type"` (untyped_expression): the
+# typing found that it cannot run. A call whose operand is such a `raise` is the operands up to it, as any call with a
+# NoReturn operand is (:700-718). *place* is the node an expansion was written for, whose place it has. A program with no
+# `raise` traps.
+pub def lower_untyped_expression(low : Lowerer, node : ASTNode, place : ASTNode? = nil) : Nil
+  missing : ASTNode? = nil
+  values = untyped_operands(node)
+  untyped = values.index { |value| low.analysed.type_of?(value).nil? && !raises_untyped?(value) }
+  if untyped.nil? && values.any? { |value| low.analysed.type_of?(value).nil? }
+    values.each { |value| return if lower_never_made_operand(low, value) }
+  elsif node.is_a?(Compiler::Syntax::Ast::Call)
+    missing = untyped ? written_operands(node)[untyped] : node
+  elsif node.is_a?(Var)
+    missing = node
+  end
+  if raiser = low.analysed.untyped_raise(node, missing, place || node)
+    codegen_call_node(low, raiser)
+  else
+    low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
+    low.builder.unreachable
+  end
   low.last = llvm_nil(low)
 end
 
@@ -252,7 +292,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   if ret_type.nil?
     refuse_untyped_call_probe(low, node)
     if reads_untyped_local?(low, node) || low.analysed.leaf_call?(node)
-      lower_untyped_expression(low)
+      lower_untyped_expression(low, node)
       return
     end
     raise "BUG: the analysed program has no type for the call to #{node.name} (hosted call.cr: visit(Call))"
@@ -642,6 +682,17 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
   end
   return if receiver_type.nil?
   rt = receiver_type.as(Type)
+  if rt.is_a?(UnionType) && !dispatch.nil?
+    # A module in a union holds its includers there.
+    rt.as(UnionType).union_types.each do |member|
+      check_receiver_cover(low, node, member, dispatch) if TypeIndirection.includer_dispatch?(member)
+    end
+  end
+  check_receiver_cover(low, node, rt, dispatch)
+end
+
+# check_dispatch_cover for the receiver type *rt*, or for a module that is a member of it.
+def check_receiver_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, rt : Type, dispatch : Array(DispatchTarget)?) : Nil
   trait_type : Type? = nil
   trait_type = rt if TypeIndirection.includer_dispatch?(rt)
   layout = TypeIndirection.remove_indirection(rt)
@@ -1402,7 +1453,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   if body_t.nil? && low.analysed.leaf_call_below?(block.body)
     # The block ends in a call on an abstract type no concrete class descends from, and the def's value is made of what it
     # yields: no such object exists, so the call is never reached.
-    lower_untyped_expression(low)
+    lower_untyped_expression(low, node)
     return
   end
   raise "BUG: the analysed program has no type for the body of #{node.name} (hosted call.cr: codegen_call_with_block)" if body_t.nil?

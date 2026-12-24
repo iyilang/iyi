@@ -1,0 +1,112 @@
+module compiler/native/function_values
+
+import compiler/ir/values::{Value}
+import compiler/ir/function::{Function}
+
+# The parameters and the instructions of the function selection works on, in order, each numbered by its place
+# (`Value#number`), and the tables selection keeps by that place.
+#
+# Nothing here is shared between functions, unlike ir/numbering.iyi, so two functions of a module may be selected on two
+# threads: only the function's own values are numbered. A constant, a global or a function is an operand of several
+# functions. What its number says is another function's business, and it has no place here.
+pub class FunctionValues
+  def initialize(fn : Function)
+    @values = [] of Value
+    fn.params.each { |param| add(param) }
+    fn.blocks.each do |block|
+      block.insts.each { |inst| add(inst) }
+    end
+  end
+
+  def add(value : Value) : Nil
+    value.number = @values.size
+    @values << value
+    nil
+  end
+
+  def size : Int32
+    @values.size
+  end
+
+  # The value's place, -1 for a value that is not the function's.
+  def place(value : Value) : Int32
+    at = value.number
+    at < @values.size && @values[at] == value ? at : -1
+  end
+
+  def own_place(value : Value) : Int32
+    at = place(value)
+    raise "BUG: a value of another function was numbered" if at < 0
+    at
+  end
+end
+
+# A number, zero or more, for each value of the function it was given one for.
+pub class FunctionInts
+  @row : Array(Int32)
+
+  def initialize(@values : FunctionValues)
+    @row = [] of Int32
+  end
+
+  def []?(value : Value) : Int32?
+    return nil if @row.empty?
+    at = @values.place(value)
+    return nil if at < 0 || @row[at] < 0
+    @row[at]
+  end
+
+  def [](value : Value) : Int32
+    @row[@values.own_place(value)]
+  end
+
+  def []=(value : Value, number : Int32) : Int32
+    @row = Array(Int32).new(@values.size, -1) if @row.empty?
+    @row[@values.own_place(value)] = number
+  end
+
+  def has_key?(value : Value) : Bool
+    !self[value]?.nil?
+  end
+
+  # One more for the value, from none to 1. A value that is not the function's is not counted.
+  def count(value : Value) : Nil
+    at = @values.place(value)
+    return nil if at < 0
+    @row = Array(Int32).new(@values.size, -1) if @row.empty?
+    @row[at] = @row[at] < 0 ? 1 : @row[at] + 1
+    nil
+  end
+end
+
+# An object for each value of the function it was given one for.
+pub class FunctionMap(T)
+  @row : Array(T?)
+
+  def initialize(@values : FunctionValues)
+    @row = [] of T?
+  end
+
+  def []?(value : Value) : T?
+    return nil if @row.empty?
+    at = @values.place(value)
+    at < 0 ? nil : @row[at]
+  end
+
+  def []=(value : Value, held : T) : T
+    @row = Array(T?).new(@values.size, nil.as(T?)) if @row.empty?
+    @row[@values.own_place(value)] = held
+    held
+  end
+
+  def has_key?(value : Value) : Bool
+    !self[value]?.nil?
+  end
+
+  def delete(value : Value) : Nil
+    return nil if @row.empty?
+    at = @values.place(value)
+    @row[at] = nil if at >= 0
+    nil
+  end
+end

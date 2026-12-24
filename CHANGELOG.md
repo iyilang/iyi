@@ -15,6 +15,22 @@
 
 ### Added
 
+- **The self-hosted compiler runs `iyi tool format`, and formats every file
+  as hosted does.** Its formatter is the hosted one method for method, over
+  the compiler's own parser: `asm`, typed, splat and nested block parameters,
+  `%w` and `%i` literals, named tuple types, suffix `rescue` and `ensure`,
+  `select`, `verbatim` and fresh macro variables, macros in a C struct, a
+  macro body that is not code (kept as written), fenced code in doc comments
+  and the alignment of wide characters were refused or written differently.
+  Paths, directories, `--check`, `--include`, `--exclude`,
+  `--stdin-filename`, standard input, CRLF files and byte order marks behave
+  as hosted's, with its messages and exit codes. The parser takes a setter
+  call as an operand (`a ? b.c = 1 : d`), a wrapping sign before an operand
+  (`&-1`), a suffix handler and a declaration whose colon follows a line
+  continuation, and no longer loops on `p 1 def`.
+  `bench/selfhost_formatter_exercise.sh` formats the whole checkout, 2,400
+  sources with their layout disturbed and 46 command lines with both.
+
 - **A program the self-hosted compiler builds prints a panic's backtrace as
   hosted's does.** Lowering stamps each call with its place as hosted sets
   it, and the encoders record call rows and frame events: an x86_64 or
@@ -1370,6 +1386,13 @@
   callee-saved registers where they are first written; a peephole after
   allocation forwards copies and drops dead writes and tests.
 
+- **`Hash#dup` copies the table's arrays** (train 21). It put every pair into
+  a new table and hashed each key again; a table nothing was deleted from is
+  now copied as it stands, in the same order. The copy, its default, what is
+  deleted or added on either side afterwards and a copy made while the table
+  is walked are checked in `bench/collections_exercise.sh`, with three broken
+  copies caught.
+
 - **The self-hosted compiler spends less time collecting and building its
   tables** (train 19). The first collection comes after 48 MiB, not 4 MiB, the
   collection before the native phase is skipped when the heap is small, and a
@@ -1387,6 +1410,20 @@
   in 112 s of CPU time, from 131. Two iyi-web programs peak at 1.0 and 1.2 GB,
   from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
   in 13% and 11% fewer instructions. What the compiler writes is the same.
+
+- **The self-hosted compiler builds an ordinary program with `--release` in a
+  third of the memory and three fifths of the instructions.** The optimizer
+  keeps its tables by the number a value carries, not in hash tables made
+  again for every pass, a pass that changed nothing is not run again on the
+  same function, a string's bytes share 256 constants, and a function's IR is
+  given up once its code is written. Between functions the compile collects
+  and gives back the pages its front end filled. On Linux x86_64, one CPU,
+  iyi-web's cookies and JSON API examples peak at 0.82 and 0.77 GB, from
+  2.9 and 2.8, in 41% and 39% fewer instructions, and hello and
+  `samples/iyi/collections.iyi` at 174 and 190 MB, from 405 and 487, under
+  what the hosted compiler takes. Without `--release` the two examples peak at
+  1.09 and 0.77 GB, from 1.17 and 0.96. What the compiler writes is the
+  same.
 
 - **A program the self-hosted compiler refuses is typed once or twice, not up
   to 64 times.** Every def that does not type is found in one pass; a second
@@ -2775,6 +2812,22 @@
   parameter whose type the file imports was looked up with another file's
   imports, and the generic overload was called instead of the specific one.
 
+- **The self-hosted compiler runs the overload and the branch hosted runs in
+  more programs.** `x : Array(T) | T` took no array, and `x : B | C` on a
+  named, `*` or `**` parameter took any class under the one `B` and `C`
+  share, so another overload ran. A variable a loop writes kept a type that
+  only an earlier look at the loop gave it. `x.is_a?(Module)` is true for an
+  instance of a generic class that is made further down in the program, and a
+  call on `Module | Nil` reaches it; hosted misses the first.
+
+- **The self-hosted compiler builds programs it refused or crashed on.** A
+  `break` with a value in a `while`, `self` as the declared type of a class
+  method called on a class picked at run time, `super` with named arguments
+  beside several overloads, a tuple read out of a union that holds a wider
+  one. Code that no type can reach, and that runs all the same
+  (`if x.nil? && (x = f)`), ends in hosted's `can't execute ...` panic, not in
+  an illegal instruction.
+
 - **The self-hosted compiler keeps what a block returns out of a method
   called in a loop's block.** Under a local declared with a type
   (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
@@ -2808,6 +2861,9 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler takes code after a call that never returns.**
+  The `!` of a call and an element of an array or hash literal, given a value
+  such a call would have made, were refused though the code is dropped.
 - **The self-hosted compiler builds a class variable set to a call in a class
   a nested macro site writes.** `{% for n in %w(V) %} class {{n.id}};
   @@cv = make; end {% end %}` inside a class body stopped the compiler when
@@ -33048,7 +33104,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,433-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

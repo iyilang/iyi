@@ -201,6 +201,15 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_cla
       recv = sv.as(LowerVar).pointer
       t1 = sv.as(LowerVar).type
     end
+  elsif name == "struct_or_union_set"
+    # A C struct's field is set where the struct lives: `o.inner.a = 5` changes the `inner` inside `o`, whose getter
+    # hosted inlines to the field's address.
+    t1 = receiver_type(low, obj.as(ASTNode))
+    recv = low.body_visitor.as(BodyVisit).struct_receiver(low, obj.as(ASTNode), TypeIndirection.remove_indirection(t1))
+    if block_ended?(low)
+      low.needs_value = wants
+      return
+    end
   else
     visit_node(low, obj.as(ASTNode))
     got = low.last

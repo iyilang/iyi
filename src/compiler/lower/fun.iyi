@@ -23,6 +23,7 @@ module compiler/lower/fun
 import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Arg, Asm, Assign, Call, ClassDef, Def, ModuleDef, PointerOf, ProcLiteral, Var}
 import compiler/syntax/visitor::{Visitor}
+import compiler/collector_growth::{settle_growth}
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv}
 import compiler/ir/types::{IrType}
@@ -424,6 +425,7 @@ end
 # A `fun` (*external*, hosted External) never checks for preemption; a `$runtime` copy (*runtime_copy*) neither, and the
 # library defs it calls are copies too (hosted fun.cr:329-330).
 pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false) : Function
+  settle_growth
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
   fn.call_convention = def_convention(low.module.target, name)

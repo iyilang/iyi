@@ -12,7 +12,7 @@ module compiler/compiler
 
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
-import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
+import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
 import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger}
@@ -40,7 +40,7 @@ import compiler/semantic/std_hints::{StdHints}
 import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, hold_collection_budget, note_lowered_heap}
+import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_garbage, first_collection_budget, note_lowered_heap, pace_from_here}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -216,6 +216,10 @@ pub class Compiler
       forget_typed_program
       clear_dead_stack
       collect_garbage
+      # The collection left addresses of its own in the zeroed stack. The frame of compile_once is laid over them, and in a
+      # slot it never writes one would hold whatever the next run puts at that address: a type, and so the typed program.
+      clear_dead_stack
+      first_collection_budget unless CollectorGrowth.asked
       result = compile_once(root_filename)
     end
     ClosuredHints.reset
@@ -344,7 +348,11 @@ pub class Compiler
   end
 
   # A loader with the settings of `old` and nothing loaded: a compilation again starts from the source.
+  # The old one is emptied: the collector reads the stack word by word, and one word left there that points at the old loader
+  # would keep every tree it parsed (57 MB for a program over the iyi prelude) beside those of the next run.
   def fresh_loader(old : Loader) : Loader
+    old.modules.each { |_, info| info.ast = Expressions.new([] of ASTNode) }
+    old.macros = Hash(String, Array(Macro)).new
     made = Loader.new(old.iyi_path)
     made.working_dir = old.working_dir
     made.header_root = old.header_root
@@ -376,6 +384,7 @@ pub class Compiler
     forget_typed_program
     CallMarks.reset
     StdHints.search(@loader.iyi_path.entries, @loader.load_prelude)
+    CollectorGrowth.optimizing = !tier_passes(@config.opt_tier).empty?
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
     @loader.macro_engine = MacroEngine.new(flags)
@@ -421,6 +430,7 @@ pub class Compiler
     forget_typed_program
     clear_dead_stack
     collect_garbage
+    pace_from_here
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
     reached = optimized.as(String)
@@ -639,7 +649,6 @@ pub class Compiler
     passes = tier_passes(@config.opt_tier)
     unless passes.empty?
       typed_start("opt")
-      hold_collection_budget
       options = PassOptions.from_env
       if refusal = run_passes(mod, passes, options)
         typed_refuse("opt", reached, refusal)

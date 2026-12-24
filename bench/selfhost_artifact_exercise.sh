@@ -209,6 +209,9 @@ prove "a comment is lost" "$SOURCE/syntax/lexer.iyi" \
 prove "a module's own bodies are not in a build's artifact" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && body.nil?' '    if false && body.nil?' \
   -- reads_alone
+prove "a block's type in parentheses is not the type inside them" "$SOURCE/semantic/normalizer.iyi" \
+  '    normalize_written_type(res.block_arg) # block-type-in-parentheses' '    nil' \
+  -- reads_alone
 prove "an artifact is read whatever its module's source says" "$SOURCE/artifact/shelf.iyi" \
   'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
   -- refuses_stale

@@ -490,6 +490,9 @@ pub class Normalizer < Transformer
     @current_def = node
     res = super.as(Def)
     @current_def = nil
+    res.args.each { |arg| normalize_written_type(arg) }
+    normalize_written_type(res.double_splat)
+    normalize_written_type(res.block_arg) # block-type-in-parentheses
 
     # Hosted normalizer.cr 500-507 drops a block parameter the body never reads and whose restriction gives no
     # types; the def still takes a block (the parser's block_arity stays 0, parser.cr 5720-5724), so a call
@@ -507,6 +510,15 @@ pub class Normalizer < Transformer
     end
 
     res
+  end
+
+  # A type written in parentheses is the type inside them (hosted transformer.cr transform(Arg)): an artifact writes a block
+  # parameter's proc type so.
+  private def normalize_written_type(arg : Arg?) : Nil
+    if arg && (written = arg.restriction)
+      arg.restriction = written.transform(self)
+    end
+    nil
   end
 
   # Hosted transformer.cr 387-390: a proc literal's body is normalized with the program, so `n += 1` in it is the

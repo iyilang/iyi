@@ -1,0 +1,27 @@
+module app/held
+
+# A value made by the block that builds it.
+pub class Crate(T)
+  @value : T
+
+  private def initialize(@value : T)
+  end
+
+  protected def self.build(value : T) : Crate(T)
+    new(value)
+  end
+
+  def self.new(&block : -> U) : Crate(U) forall U
+    Crate(U).build(block.call)
+  end
+
+  def with(&block : T -> R) : R forall R
+    block.call(@value)
+  end
+end
+
+HELD = Crate.new { 5 }
+
+pub def held : Int32
+  HELD.with { |n| n + 1 }
+end

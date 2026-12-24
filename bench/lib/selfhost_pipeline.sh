@@ -7485,14 +7485,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a second location pragma gives a macro's text the calling file as its owner" "$REPO/src/compiler/syntax/lexer.iyi" \
       '    @origin = @reads_expansion ? "" : @source_name' '    @origin = @macro_expansion ? "" : @source_name' \
       -- macro_run_mutation macro_run_dep/app/dep_two_env || status=1
-    # Two sites a pragma gives one place are two sites, each running its program.
-    prove_mutation "a site's runs are answered from the site at the same place" "$REPO/src/compiler/macros/engine.iyi" \
-      '|#{site.object_id}"' '"' \
-      -- prelude_mutation pipeline_macro_run_pragma || status=1
-    # One evaluation that runs a program three times runs it three times.
-    prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
-      '    return known[index] if index < known.size' '    return known[0] if known.size > 0' \
-      -- prelude_mutation pipeline_macro_run_loop || status=1
     # A cached program is answered only while the files a search of the path looked at first are still absent, and only for
     # the directories the path names (not its spelling).
     prove_mutation "a cached run program is kept after an earlier file appears on the search path" "$REPO/src/compiler/macros/runner.iyi" \

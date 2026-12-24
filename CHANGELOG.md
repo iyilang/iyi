@@ -15,6 +15,13 @@
 
 ### Added
 
+- **The release archives carry the compiler written in iyi as
+  `iyi-native`.** `make iyi-native` builds it, `make install_iyi`, the
+  tarball and the Windows zip put it beside `iyi`, which stays the hosted
+  compiler. It reads the same library and cache and needs no LLVM and no C
+  compiler. `bench/tarball_native.sh` runs both out of an unpacked archive
+  and imports every std module with it.
+
 - **The self-hosted compiler answers the command line as hosted does.**
   `iyi help` and every verb's help, the version line, `init`, `env`,
   `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod

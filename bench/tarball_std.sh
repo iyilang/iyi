@@ -17,6 +17,8 @@
 # A gate that runs `hello.iyi` passes in both states, which is why this one
 # reads the package instead.
 #
+# TARBALL_IYI=iyi-native asks the other compiler of the package.
+#
 # Takes the root of an unpacked tarball, or an `install_iyi` DESTDIR;
 # defaults to `.build/iyi-package`. Exits non-zero if any check fails.
 
@@ -30,7 +32,7 @@ case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT) REPO="$(cygpath -m "$REPO")" ;;
 esac
 ROOT="${1:-$REPO/.build/iyi-package}"
-IYI="$ROOT/bin/iyi"
+IYI="$ROOT/bin/${TARBALL_IYI:-iyi}"
 SHIPPED="$ROOT/share/iyi/src/std"
 SAMPLES="$ROOT/share/iyi/samples"
 WORK="$(mktemp -d)"

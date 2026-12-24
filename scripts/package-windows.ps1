@@ -157,6 +157,7 @@ try {
     $required = @(
         'bin\iyi.exe',
         'bin\iyi-fetch.exe',
+        'bin\iyi-native.exe',
         'bin\LLVM-C.dll',
         'share\iyi\src\iyi\prelude.iyi',
         'share\iyi\src\std\text.iyi',
@@ -283,6 +284,14 @@ try {
                 Die "the built program printed something else: $($ranBuilt -join ' | ')"
             }
             Say "iyi build: wrote $built and it prints the same six lines"
+
+            # The compiler written in iyi, beside it: the same version, the same program, and no DLL of its own.
+            $native = Join-Path $unpacked 'bin\iyi-native.exe'
+            if ((& $native --version) -join "`n" -ne ($version -join "`n")) { Die "iyi-native.exe does not say the version iyi.exe says" }
+            $printed = @(& $native run $hello)
+            if ($LASTEXITCODE -ne 0) { Die "``iyi-native run hello.iyi`` out of the zip failed with $LASTEXITCODE" }
+            if (($printed -join "`n") -ne ($expectedHello -join "`n")) { Die "``iyi-native run hello.iyi`` printed: $($printed -join ' | ')" }
+            Say "iyi-native.exe: hello.iyi built and ran, the same six lines"
         } finally {
             Pop-Location
         }

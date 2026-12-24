@@ -388,53 +388,7 @@ def subprogram_names(elf):
     return names
 
 
-def saved_rbp(code):
-    """(place from the CFA, offset behind the save) of rbp in the prologue of an x86_64 function that pushes no frame
-    record: the stack adjustments, the touches of a large frame's pages and the stores of the registers it keeps."""
-    at, frame = 0, 0
-    while at < len(code):
-        op = code[at : at + 4]
-        if op[:3] == b"\x48\x83\xec":
-            frame += op[3]
-            at += 4
-        elif op[:3] == b"\x48\x81\xec":
-            frame += struct.unpack_from("<i", code, at + 3)[0]
-            at += 7
-        elif op == b"\x48\x83\x0c\x24":
-            at += 5
-        elif op[0] in (0x48, 0x4C) and op[1] == 0x89 and op[2] & 0x07 == 4 and op[2] < 0xC0 and op[3] == 0x24:
-            wide = op[2] >> 6
-            place = 0 if wide == 0 else struct.unpack_from("<b" if wide == 1 else "<i", code, at + 4)[0]
-            at += {0: 4, 1: 5, 2: 8}[wide]
-            if op[0] == 0x48 and op[2] >> 3 & 7 == 5:
-                return place - frame - 8, at
-        else:
-            break
-    return None
-
-
-def check_rbp(elf):
-    """Holds every function to its row: rbp's place is stated where the prologue stores it, and nowhere else."""
-    frame, _, cies, fdes = unwind(elf)
-    text, text_addr = elf.section(".text")
-    count = 0
-    for fde in fdes:
-        code = text[fde[0] - text_addr : fde[0] - text_addr + fde[1]]
-        if len(code) < 4 or code[0] == 0x55:
-            continue
-        stated = [(int(rule.split("rbp@cfa")[1]), loc) for loc, rule in cfa_rows(frame, cies, fde, elf.machine) if "rbp@cfa" in rule]
-        saved = saved_rbp(code)
-        if saved != (stated[0] if stated else None) or any(place != saved[0] for place, _ in stated):
-            fail("the function at 0x%x saves rbp at %s and its unwind row says %s" % (fde[0], saved, stated[:1]))
-        count += saved is not None
-    if count == 0:
-        fail("no function keeps rbp")
-    print("%d of %d functions keep rbp in the frame, each where its unwind row says" % (count, len(fdes)))
-
-
 def main():
-    if sys.argv[1] == "--rbp":
-        return check_rbp(Elf(open(sys.argv[2], "rb").read()))
     elf = Elf(open(sys.argv[1], "rb").read())
     frame, frame_addr, cies, fdes = unwind(elf)
     count = check_header(elf, fdes)
@@ -456,4 +410,5 @@ def main():
                 print("  +%d %s:%d:%d" % (addr - value, path, line, column))
 
 
-main()
+if __name__ == "__main__":
+    main()

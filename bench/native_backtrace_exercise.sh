@@ -189,24 +189,24 @@ else
 fi
 
 # A System V function has rbp for a register like any other, and saves it where its unwind row says: a frame of C's under
-# it may be measured from rbp.
-rbp_rows_hold() { # rbp_rows_hold <native tool>
+# it may be measured from rbp. The rows of the stack pointer and of rbp are held to the code at every instruction.
+rows_hold() { # rows_hold <native tool>
   "$1" "$FXN/bt_nested.iyi" -o "$WORK_NATIVE/rbp" $TARGET_ARGS --pipeline typed --prelude --release > "$WORK/rbp.build" 2>&1 || { cat "$WORK/rbp.build"; return 2; }
-  "$PY" "$(native_path "$REPO/bench/lib/elf_tables.py")" --rbp "$WORK_NATIVE/rbp" 2>&1
+  "$PY" "$(native_path "$REPO/bench/native_frame_flow.py")" "$WORK_NATIVE/rbp" 2>&1
 }
 if [ "$HOST_ID" = linux-x86_64 ]; then
-  if rbp_rows_hold "$TOOL" > "$WORK/rbp.log"; then
+  if rows_hold "$TOOL" > "$WORK/rbp.log"; then
     echo "  $(cat "$WORK/rbp.log")"
   else
     cat "$WORK/rbp.log"
-    fail 'rbp is not where the unwind table says'
+    fail 'the unwind table does not say where the frame is'
   fi
 fi
 
 # A broken copy of the compiler is a tool built again, and the programs run against it.
-check_rbp_mutant() { # as check_mutant, by the rows of rbp
+check_rows_mutant() { # as check_mutant, by the unwind rows
   "$IYI" build -o "$WORK_NATIVE/mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mutant.build" 2>&1 || return 2
-  rbp_rows_hold "$WORK/mutant$EXE" > "$WORK/mutant.log"
+  rows_hold "$WORK/mutant$EXE" > "$WORK/mutant.log"
 }
 mutant_tool_fails() {
   "$IYI" build -o "$WORK_NATIVE/mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mutant.build" 2>&1 || return 2
@@ -222,9 +222,9 @@ check_mutant() { # 1 when the programs catch it, 2 when the broken compiler did 
 }
 if [ "$HOST_ID" = linux-x86_64 ]; then
 prove_mutation 'a saved rbp has no unwind row' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
-  '        events << FrameEvent.new(enc.here.to_i32, FrameOp::SaveReg, 0, cfa - inst.imm)' '        nil' -- check_rbp_mutant || status=1
+  '        events << FrameEvent.new(enc.here.to_i32, FrameOp::SaveReg, 0, cfa - inst.imm)' '        nil' -- check_rows_mutant || status=1
 prove_mutation 'the save of rbp waits for a later block' "$REPO/src/compiler/native/frame.iyi" \
-  '    next if reg == at_entry # rbp-saved-at-entry' '    nil # rbp-saved-at-entry' -- check_rbp_mutant || status=1
+  '    next if reg == at_entry # rbp-saved-at-entry' '    nil # rbp-saved-at-entry' -- check_rows_mutant || status=1
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
   'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
 else

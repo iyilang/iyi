@@ -1,10 +1,12 @@
-# `Ring` holds itself, and is asked about before `Array(Ring)`.
-import parts/ring::{Ring, first_of}
+# `Ring` holds itself. Asked about first, it leaves no wrong answer for `Array(Ring)`, which is a place of its own.
+alias Ring = Array(Ring) | Pointer(Int32)
 
-puts first_of
+def kept(x : Ring) : Int32
+  1
+end
 
 def count(all : Array(Ring)) : Int32
   all.size
 end
 
-puts count([] of Ring)
+puts kept([] of Ring), count([] of Ring)

@@ -311,7 +311,9 @@ pub class SpawnNotes < Visitor
       end
       asked = verdict.placement != "spawn"
       next if level == "fallback" && (asked || verdict.target == SpawnTarget::Pooled || !under?(file, own))
-      key = "#{place} #{verdict.target} #{verdict.reason}"
+      # What stays is said with each reason once, and a macro's text holds all its spawns at one place.
+      kept = verdict.target == SpawnTarget::AsWritten && !verdict.placement.starts_with?("spawn(in: ")
+      key = kept ? "#{place} #{verdict.reason}" : place.to_s
       next if seen.includes?(key)
       seen.add(key)
       @@notes << SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict))
@@ -358,10 +360,10 @@ pub class SpawnNotes < Visitor
       into = verdict.placement[10, verdict.placement.bytesize - 11]
       return "spawn runs in the Unit `#{into}`: `in:` asks for it, every capture is Share, and so is what it answers (SPEC.md III.4.18)"
     end
-    # The line of what the reason is about, when that is not the spawn's.
+    # The line of what the reason is about, when that is not the spawn's. A line of a macro's text is no line of the file.
     line = ""
     if (node = verdict.node) && (at = ErrorSites.place(node)) && (place = call.name_location || call.location)
-      line = "line #{at.line_number}: " if at.line_number != place.line_number
+      line = "line #{at.line_number}: " if at.line_number != place.line_number && place.macro_text.nil?
     end
     "spawn stays in its spawner's unit (SPEC.md III.4.18): #{line}#{verdict.reason}"
   end

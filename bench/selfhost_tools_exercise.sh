@@ -161,6 +161,11 @@ prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
   -- asks "check hello.iyi err.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a line of a macro's text is a line of the file" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
+  ' && place.macro_text.nil?' '' \
+  -- asks "check --explain-spawn spawn_macro.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the edit of a refused call is lost" "$REPO/src/compiler/semantic/error_report.iyi" \
   '      frame.edit = site.edit
       if (cause' '      if (cause' \

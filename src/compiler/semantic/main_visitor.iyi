@@ -10412,11 +10412,13 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # Only captured names leave a yielded block; its arguments own their slots.
+  # What a `break` or `next` of the block hands the writer: every name but the block's parameters. Hosted leaves out no name
+  # a parameter takes a tuple apart into (main_visitor.cr 2814, 2847: `block.args`), so the variable around the block it
+  # shares its name with is typed with its type too after the call.
   # *untyped* are the caller's variables with no type: one its branch narrowed out has the type the block leaves it.
   def merge_block_exit(flow : LocalTable, state : LocalTable, blk : Block, untyped : Hash(String, String)) : Nil
     flow.each do |name, before|
-      next if blk.declares?(name)
+      next if blk.args.any? { |arg| arg.name == name }
       if left = state[name]?
         unless before == left
           note_settle_entry(flow, name)
@@ -10425,7 +10427,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     untyped.each do |name, reason|
-      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.declares?(name)
+      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.args.any? { |arg| arg.name == name }
       if left = state[name]?
         note_settle_entry(flow, name)
         flow[name] = left

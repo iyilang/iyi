@@ -22,6 +22,7 @@ The runtime beside them is small and hostile:
 
 At the end everything the globals reach is hashed by its shape, never by an address.
 """
+import random
 import re
 
 import native_code_flow as code
@@ -53,6 +54,10 @@ HEADER = code.HEADER + """%A = type { i64, ptr, ptr, i32, i32, double }
 %D = type { i64, [6 x ptr], i16 }
 %E = type { ptr, i64, ptr }
 %F = type { [40 x i64], ptr, i32 }
+%U1 = type { i32, [1 x i64] }
+%U2 = type { i32, [2 x i64] }
+%"Array(Int32)" = type { i32, i32, ptr }
+%"Array(Float64)" = type { i32, i32, ptr }
 @__iyi_marking = external global i8
 @roots = external global [20 x ptr]
 """ + TLS + """declare external ptr @__iyi_new(i64, i64, i64)
@@ -71,6 +76,37 @@ define internal void @__iyi_write_barrier(ptr %at, i64 %words) noinline {
 entry:
   call void (ptr, i64) @rt_shade(ptr %at, i64 %words)
   ret void
+}
+; An index of `size` elements as `Int32 | Nil`, as the standard library's bounds check answers.
+define internal iyicc %U1 @within(i32 %index, i32 %size) {
+entry:
+  %some = alloca %U1, align 8
+  %none = alloca %U1, align 8
+  %low = icmp slt i32 %index, 0
+  %more = add i32 %index, %size
+  %at = select i1 %low, i32 %more, i32 %index
+  %out = icmp uge i32 %at, %size
+  br i1 %out, label %nil, label %fits
+nil:
+  %a = getelementptr inbounds %U1, ptr %none, i32 0, i32 0
+  store i32 0, ptr %a, align 4
+  %b = getelementptr inbounds %U1, ptr %none, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %b, align 8
+  br label %end
+fits:
+  %c = getelementptr inbounds %U1, ptr %some, i32 0, i32 0
+  store i32 83, ptr %c, align 4
+  %d = getelementptr inbounds %U1, ptr %some, i32 0, i32 1
+  store i32 %at, ptr %d, align 4
+  %e = getelementptr inbounds i8, ptr %some, i64 4
+  store i32 0, ptr %e, align 4
+  %f = getelementptr inbounds i8, ptr %some, i64 12
+  store i32 0, ptr %f, align 4
+  br label %end
+end:
+  %p = phi ptr [ %none, label %nil ], [ %some, label %fits ]
+  %v = load %U1, ptr %p, align 8
+  ret %U1 %v
 }
 """ + ACCESSORS
 
@@ -143,7 +179,8 @@ class HeapFunction(code.Function):
     """A function over scalars and objects. helper: it is internal and takes an object, for the functions of its module to call."""
 
     def __init__(self, seed, callees, helpers=(), helper=None):
-        self.objects, self.helpers, self.helper, self.quiet = [], helpers, helper, 0
+        self.objects, self.helpers, self.helper, self.quiet, self.unions = [], helpers, helper, 0, []
+        self.kept, self.arrays, self.fixed_used = [], [], False
         super().__init__(seed, callees)
 
     def tiny(self):
@@ -250,6 +287,12 @@ class HeapFunction(code.Function):
 
     def object_statement(self, depth):
         rng, roll = self.rng, self.rng.random()
+        if rng.random() < .3:
+            return self.union_statement()
+        if rng.random() < .16:
+            return self.array_loop()
+        if rng.random() < .05 and not self.helper:
+            return self.fixed_call()
         kind = self.object_slot()[1]
         shape = SHAPES[kind]
         if roll < .16:
@@ -260,6 +303,8 @@ class HeapFunction(code.Function):
                 self.use(v, kind)
         elif roll < .34:
             v = self.object(kind)
+            if rng.random() < .25:
+                return self.take_struct(kind, v)
             for _ in range(rng.randint(1, 3)):
                 (self.put_scalar if rng.random() < .5 else self.take_scalar)(kind, v, rng.choice(shape.scalars))
         elif roll < .46 and shape.references:
@@ -353,6 +398,220 @@ class HeapFunction(code.Function):
         else:
             self.take_scalar(kind, place, rng.choice(shape.scalars))
 
+    def add_to(self, of, value):
+        """An integer of any width or a double, into a variable of its type."""
+        if of == "i1":
+            of, value = "i8", self.make(f"zext i1 {value} to i8")
+        slot = self.slot(of)
+        old = self.make(f"load {of}, ptr {slot}, align {code.bits(of) // 8}")
+        v = self.bounded(self.make(f"fadd double {old}, {value}")) if of == "double" else self.make(f"add {of} {old}, {value}")
+        self.emit(f"store {of} {v}, ptr {slot}, align {code.bits(of) // 8}")
+
+    def take_struct(self, kind, pointer):
+        """A whole object read at once and a few of its scalars used."""
+        whole = self.make(f"load %{kind}, ptr {pointer}, align 8")
+        for path, _, of in self.rng.sample(SHAPES[kind].scalars, min(len(SHAPES[kind].scalars), self.rng.randint(1, 2))):
+            v, within = whole, f"%{kind}"
+            for index in path.replace("i32", "").split(","):
+                v = self.make(f"extractvalue {within} {v}, {index.strip()}")
+                within = "[40 x i64]"
+            self.add_to(of, v)
+
+    def part(self, name, words, offset):
+        """The address `offset` bytes into a union's payload."""
+        if offset == 0:
+            return self.make(f"getelementptr inbounds %U{words}, ptr {name}, i32 0, i32 1")
+        return self.make(f"getelementptr inbounds i8, ptr {name}, i64 {8 + offset}")
+
+    def fixed_call(self):
+        """A call of a small internal function with constants: most of the time every call of it passes the same ones."""
+        first = random.Random(self.seed ^ 0x5eed).randint(-3, 9)
+        if self.rng.random() < .15:
+            first += 1
+        second = self.rng.choice([11, 11, 11, 11, 11, 12])
+        v = self.make(f"call i64 (i32, i64, i32) @fixed{self.seed}(i32 {first}, i64 {self.integer(64, 1)}, i32 {second})")
+        self.emit(f"store i64 {v}, ptr {self.slot('i64')}, align 8")
+        self.fixed_used = True
+
+    def array_loop(self):
+        """A walk over one or two of the library's arrays, whose size is asked at every element. The array may be nil: then the walk has
+        no turns, or asks each turn. An element is read, or read, changed and written, its index checked again."""
+        rng, kind, end = self.rng, self.rng.choice(["Int32", "Float64", "Int32"]), self.label()
+        of, size = ("double", 8) if kind == "Float64" else ("i32", 4)
+        name, arrays = f'%"Array({kind})"', []
+        for k in range(2):
+            at = f"{self.fresh()}.a"
+            self.arrays.append((at, name))
+            arrays.append(at)
+            for path, what, value in ((0, "i32", rng.randint(8, 12)), (1, "i32", 12), (2, "ptr", self.make(f"getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, 3) * 128}"))):
+                self.emit(f"store {what} {value}, ptr {self.make(f'getelementptr inbounds {name}, ptr {at}, i32 0, i32 {path}')}, align {8 if what == 'ptr' else 4}")
+        there = self.truth()
+        nil = rng.choice(["no", "no turns", "asked", "asked"])
+        a = self.make(f"select i1 {there}, ptr {arrays[0]}, ptr {arrays[1] if nil == 'no' else 'null'}")
+        b = self.make(f"select i1 {self.truth()}, ptr {arrays[0]}, ptr {arrays[1]}")
+        turns = self.make(f"and i32 {self.variable('i32')}, 7") if rng.random() < .7 else str(rng.randint(1, 7))
+        if nil == "no turns":
+            turns = self.make(f"select i1 {there}, i32 {turns}, i32 0")
+        times = self.variable(of)
+        i, total = self.own_slot("i32"), self.own_slot(of)
+        self.emit(f"store {of} {'0.0' if of == 'double' else 0}, ptr {total}, align {size}")
+        head, inner, step = self.label(), self.label(), self.label()
+        self.emit(f"store i32 0, ptr {i}, align 4")
+        self.jump(head)
+        self.start(head)
+        now = self.make(f"load i32, ptr {i}, align 4")
+        self.emit(f"br i1 {self.make(f'icmp slt i32 {now}, {turns}')}, label %{inner}, label %{end}")
+        self.start(inner)
+        other = self.make(f"load {of}, ptr {self.array_element(name, of, b, now)}, align {size}")
+        if nil == "asked":
+            yes = self.label()
+            self.emit(f"br i1 {self.make(f'icmp ne ptr {a}, null')}, label %{yes}, label %{step}")
+            self.start(yes)
+        v = self.make(f"load {of}, ptr {self.array_element(name, of, a, now)}, align {size}")
+        if of == "double":
+            v = self.bounded(self.make(f"fadd double {v}, {self.make(f'fmul double {other}, {rng.choice([times, times, '2.0', '0.5'])}')}"))
+            new = self.bounded(self.make(f"fadd double {self.make(f'load double, ptr {total}, align 8')}, {v}"))
+        else:
+            v = self.make(f"{rng.choice(['add', 'xor', 'sub'])} i32 {v}, {self.make(f'mul i32 {other}, {times}')}")
+            new = self.make(f"add i32 {self.make(f'load i32, ptr {total}, align 4')}, {v}")
+        self.emit(f"store {of} {new}, ptr {total}, align {size}")
+        if rng.random() < .6:
+            self.emit(f"store {of} {v}, ptr {self.array_element(name, of, a, now)}, align {size}")
+        if rng.random() < .25:  # the array grows as it is walked
+            at = self.make(f"getelementptr inbounds {name}, ptr {rng.choice(arrays)}, i32 0, i32 0")
+            self.emit(f"store i32 {self.make(f'add i32 {self.make(f'load i32, ptr {at}, align 4')}, 1')}, ptr {at}, align 4")
+        if rng.random() < .1:
+            self.emit(f"call void (ptr, i64) @keep(ptr {self.object(self.objects[0][1])}, i64 {SHAPES[self.objects[0][1]].number})")
+        if rng.random() < .15:
+            self.loops.append((step, end))
+            self.leave_loop()
+            self.loops.pop()
+        self.jump(step)
+        self.start(step)
+        self.emit(f"store i32 {self.make(f'add nsw i32 {now}, 1')}, ptr {i}, align 4")
+        self.jump(head)
+        self.start(end)
+        self.add_to(of, self.make(f"load {of}, ptr {total}, align {size}"))
+        self.add_to("i32", self.make(f"load i32, ptr {i}, align 4"))
+
+    def array_element(self, name, of, array, index):
+        """The address of an array's element, its index checked against the size: past it the program stops."""
+        fine, bad = self.label(), self.label()
+        size = self.make(f"load i32, ptr {self.make(f'getelementptr inbounds {name}, ptr {array}, i32 0, i32 0')}, align 4")
+        self.emit(f"br i1 {self.make(f'icmp ult i32 {index}, {size}')}, label %{fine}, label %{bad}")
+        self.start(bad)
+        self.emit("intrinsic llvm.trap()")
+        self.emit("unreachable")
+        self.start(fine)
+        buffer = self.make(f"load ptr, ptr {self.make(f'getelementptr inbounds {name}, ptr {array}, i32 0, i32 2')}, align 8")
+        return self.make(f"getelementptr inbounds {of}, ptr {buffer}, i64 {self.make(f'sext i32 {index} to i64')}")
+
+    def union_statement(self):
+        rng, roll = self.rng, self.rng.random()
+        if roll < .3 or not self.unions:
+            return self.bounds_check()
+        name, words, kind = one = rng.choice(self.unions)
+        if roll < .55:
+            self.write_union(*one)
+        elif roll < .8:
+            self.read_union(*one)
+        elif roll < .85:
+            self.emit(f"intrinsic llvm.memset.p0.i64(ptr {name}, i8 0, i64 {8 + 8 * words}, i1 false)")
+        else:
+            self.copy_union(one, rng.choice([u for u in self.unions if u[1:] == one[1:]]))
+
+    def bounds_check(self):
+        """An element of the block by an index that is checked."""
+        n = self.rng.choice([8, 16, 32, 64])
+        size = self.rng.choice([1, 7, 16, 32])
+        index = self.make(f"and i32 {self.integer(32, 1)}, {self.rng.choice([15, 31, 63])}") if self.rng.random() < .7 else self.integer(32, 1)
+        whole = self.make(f"call iyicc %U1 (i32, i32) @within(i32 {index}, i32 {size})")
+        kept = self.fresh() + ".u"
+        self.kept.append(kept)
+        self.emit(f"store %U1 {whole}, ptr {kept}, align 8")
+        tag = self.make(f"load i32, ptr {self.make(f'getelementptr inbounds %U1, ptr {kept}, i32 0, i32 0')}, align 4")
+        yes, end = self.label(), self.label()
+        self.emit(f"br i1 {self.make(f'xor i1 {self.make(f'icmp eq i32 {tag}, 0')}, true')}, label %{yes}, label %{end}")
+        self.start(yes)
+        at = self.make(f"load i32, ptr {self.part(kept, 1, 0)}, align 4")
+        place = self.make(f"getelementptr inbounds i{n}, ptr %m, i64 {self.make(f'sext i32 {at} to i64')}")
+        if self.rng.random() < .4:
+            self.emit(f"store i{n} {self.integer(n, 1)}, ptr {place}, align 1")
+        self.add_to(f"i{n}", self.make(f"load i{n}, ptr {place}, align 1"))
+        self.jump(end)
+        self.start(end)
+
+    def write_union(self, name, words, kind):
+        rng = self.rng
+        if kind:
+            tag, of, value, offset = rng.choice([(100, "ptr", None, 0), (101, "i32", None, 0), (102, "double", None, 0), (0, f"[{words} x i64]", "zeroinitializer", 0)] + ([(103, "%B", None, 0)] if words == 2 else []))
+            if of == "ptr":
+                value = self.object(kind) if rng.random() < .6 else self.fresh_object(kind)
+            elif of == "%B":
+                value = self.make(f"insertvalue %B zeroinitializer, ptr {self.object(kind)}, 0")
+                value = self.make(f"insertvalue %B {value}, i64 {self.integer(64, 1)}, 1")
+        else:
+            of, value = rng.choice(["i1", "i8", "i16", "i32", "i32", "i64", "double"]), None
+            size = max(1, code.bits(of) // 8) if of != "i1" else 1
+            offset = 0 if rng.random() < .6 else size * rng.randrange(0, 8 * words // size)
+            tag = rng.randint(1, 9)
+        if value is None:
+            value = self.truth() if of == "i1" else self.double(1) if of == "double" else self.integer(int(of[1:]), 1)
+        self.emit(f"store i32 {tag}, ptr {self.make(f'getelementptr inbounds %U{words}, ptr {name}, i32 0, i32 0')}, align 4")
+        self.emit(f"store {of} {value}, ptr {self.part(name, words, offset)}, align {1 if offset or of == 'i1' else 8 if of[0] in '[%pd' else code.bits(of) // 8}")
+        if rng.random() < .7:
+            self.emit(f"store i32 0, ptr {self.make(f'getelementptr inbounds i8, ptr {name}, i64 4')}, align 4")
+        if of == "i32" and offset == 0 and rng.random() < .7:
+            self.emit(f"store i32 0, ptr {self.make(f'getelementptr inbounds i8, ptr {name}, i64 12')}, align 4")
+
+    def read_union(self, name, words, kind):
+        rng = self.rng
+        tag = self.make(f"load i32, ptr {self.make(f'getelementptr inbounds %U{words}, ptr {name}, i32 0, i32 0')}, align 4")
+        if not kind:
+            of = rng.choice(["i8", "i16", "i32", "i32", "i64", "double"])
+            size = code.bits(of) // 8
+            offset = 0 if rng.random() < .6 else size * rng.randrange(0, 8 * words // size)
+            self.add_to(of, self.make(f"load {of}, ptr {self.part(name, words, offset)}, align {1 if offset else size}"))
+            return self.add_to("i32", tag)
+        for number, of in rng.sample([(100, "ptr"), (101, "i32"), (102, "double")] + ([(103, "%B")] if words == 2 else []), 2):
+            yes, end = self.label(), self.label()
+            self.emit(f"br i1 {self.make(f'icmp eq i32 {tag}, {number}')}, label %{yes}, label %{end}")
+            self.start(yes)
+            v = self.make(f"load {of}, ptr {self.part(name, words, 0)}, align {4 if of == 'i32' else 8}")
+            if of == "%B":
+                self.add_to("i64", self.make(f"extractvalue %B {v}, 1"))
+                of, v = "ptr", self.make(f"extractvalue %B {v}, 0")
+            self.set_object(v, kind) if of == "ptr" else self.add_to(of, v)
+            self.jump(end)
+            self.start(end)
+
+    def copy_union(self, one, other):
+        """One union into another: whole, by its bytes, or whichever of two a condition picks."""
+        rng, words, roll = self.rng, one[1], self.rng.random()
+        if roll < .35 and one != other:
+            self.emit(f"intrinsic llvm.{rng.choice(['memcpy', 'memmove'])}.p0.p0.i64(ptr {one[0]}, ptr {other[0]}, i64 {8 + 8 * words}, i1 false)")
+            return
+        source = other[0]
+        if roll > .65:
+            ways = [self.label(), self.label()]
+            end = self.label()
+            self.emit(f"br i1 {self.truth()}, label %{ways[0]}, label %{ways[1]}")
+            for way, union in zip(ways, (one, other)):
+                self.start(way)
+                if rng.random() < .5:
+                    self.write_union(*union)
+                last = self.label()
+                self.jump(last)
+                self.start(last)
+                self.jump(end)
+                ways[ways.index(way)] = last
+            self.start(end)
+            source = self.make(f"phi ptr [ {one[0]}, label %{ways[0]} ], [ {other[0]}, label %{ways[1]} ]")
+        whole = self.make(f"load %U{words}, ptr {source}, align 8")
+        if rng.random() < .3:
+            self.add_to("i32", self.make(f"extractvalue %U{words} {whole}, 0"))
+        self.emit(f"store %U{words} {whole}, ptr {one[0]}, align 8")
+
     def call_object(self, kind):
         rng, number, roll = self.rng, SHAPES[kind].number, self.rng.random()
         mine = [h for h in self.helpers if h[1] == kind]
@@ -391,6 +650,9 @@ class HeapFunction(code.Function):
         for kind in dict.fromkeys(kinds):
             for k in range(rng.randint(1, 2)):
                 self.objects.append((f"%o{kind}.{k}", kind))
+        for k in range(rng.choice([0, 1, 1, 2, 3, 4])):  # (name, words of payload, the kind of its reference or None)
+            words = rng.choice([1, 1, 1, 2])
+            self.unions.append((f"%u.{k}", words, rng.choice(self.objects)[1] if rng.random() < .5 else None))
         super().build()
 
     def graph(self):
@@ -408,6 +670,8 @@ class HeapFunction(code.Function):
             else:
                 v = self.make(f"load ptr, ptr {self.root(kind)}, align 8")
             self.emit(f"store ptr {v}, ptr {name}, align 8")
+        for name, words, _ in self.unions:
+            self.emit(f"intrinsic llvm.memset.p0.i64(ptr {name}, i8 0, i64 {8 + 8 * words}, i1 false)")
         for name, kind in self.objects:
             if self.rng.random() < .5:
                 self.emit(f"store ptr {self.fresh_object(kind)}, ptr {name}, align 8")
@@ -424,14 +688,41 @@ class HeapFunction(code.Function):
                     self.take_scalar(kind, v, field)
 
     def text(self):
-        frame = [f"  {name} = alloca ptr, align 8" for name, _ in self.objects]
+        frame = [f"  {name} = alloca ptr, align 8" for name, _ in self.objects] + [f"  {name} = alloca %U{words}, align 8" for name, words, _ in self.unions + [(name, 1, None) for name in self.kept]] + [f"  {name} = alloca {kind}, align 8" for name, kind in self.arrays]
         text = super().text()
         if self.helper:
             how = " noinline" if self.rng.random() < .35 else ""
             head = f"define internal i64 @{self.helper[0]}(ptr %o, i64 %a, ptr %m){how} {{\nentry:\n"
             head += "  %b = xor i64 %a, 77\n  %c = trunc i64 %a to i32\n  %d = and i32 %c, 7\n  %g = sitofp i32 %d to double\n"
             text = head + text.split("entry:\n", 1)[1]
-        return text.replace("entry:\n", "entry:\n" + "\n".join(frame) + "\n", 1)
+        text = text.replace("entry:\n", "entry:\n" + "\n".join(frame) + "\n", 1)
+        return text + FIXED.replace("NAME", f"fixed{self.seed}") if self.fixed_used else text
+
+
+FIXED = """
+define internal i64 @NAME(i32 %kind, i64 %x, i32 %most) noinline {
+entry:
+  %pick = icmp eq i32 %kind, 4
+  br i1 %pick, label %four, label %rest
+four:
+  %a = mul i64 %x, 3
+  br label %end
+rest:
+  %small = icmp slt i32 %kind, %most
+  br i1 %small, label %less, label %more
+less:
+  %k = sext i32 %kind to i64
+  %b = add i64 %x, %k
+  br label %end
+more:
+  %again = sub i32 %kind, 1
+  %c = call i64 (i32, i64, i32) @NAME(i32 %again, i64 %x, i32 %most)
+  br label %end
+end:
+  %r = phi i64 [ %a, label %four ], [ %b, label %less ], [ %c, label %more ]
+  ret i64 %r
+}
+"""
 
 
 def module(first, last):

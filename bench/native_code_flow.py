@@ -192,8 +192,13 @@ class Function:
             count = str(rng.randrange(n)) if rng.random() < .6 else self.make(f"and {kind} {self.integer(n, depth - 1)}, {n - 1}")
             return self.make(f"{rng.choice(['shl', 'lshr', 'ashr'])} {kind} {self.integer(n, depth - 1)}, {count}")
         if roll < .68:
-            by = str(rng.choice([2, 3, 4, 5, 7, 8, 10, 16, 64, 100])) if rng.random() < .7 else self.make(f"or {kind} {self.make(f'and {kind} {self.integer(n, depth - 1)}, 63')}, 1")
-            return self.make(f"{rng.choice(['udiv', 'urem', 'sdiv', 'srem'])} {kind} {self.integer(n, depth - 1)}, {by}")
+            by = str(rng.choice([2, 3, 4, 5, 7, 8, 10, 16, 64, 100] + [6, 9, 11, 25, 60, 641, 1000, 3600, 139968, 1000000007, 2147483647] * (n >= 32))) if rng.random() < .7 else self.make(f"or {kind} {self.make(f'and {kind} {self.integer(n, depth - 1)}, 63')}, 1")
+            x = self.integer(n, depth - 1)
+            if rng.random() < .4:  # a value of a known range, whose quotient takes no more than a product
+                x = self.make(f"and {kind} {x}, {rng.choice([1, 15, 255, 1000, 65535, 2147483647, 4294967295, 8589934591]) & ((1 << (n - 1)) - 1)}")
+                if rng.random() < .4:
+                    x = self.make(f"sub {kind} {x}, {rng.choice([1, 100, 127])}")
+            return self.make(f"{rng.choice(['udiv', 'urem', 'sdiv', 'srem'])} {kind} {x}, {by}")
         if roll < .78:
             other = rng.choice([m for m in INTS if m != n])
             v = self.integer(other, depth - 1)
@@ -277,7 +282,7 @@ class Function:
         elif roll < .50:
             self.checked()
         elif roll < .54:
-            self.count_bit() if rng.random() < .7 else self.local_array()
+            rng.choice([self.count_bit, self.count_bit, self.count_bit, self.count_bit, self.local_array, self.local_array, self.twins, self.recurrence, self.recurrence])()
         elif roll < .58:
             self.block_operation()
         elif roll < .64 and depth < 3:
@@ -421,6 +426,96 @@ class Function:
             self.start(no)
         self.jump(end)
         self.start(end)
+
+    def recurrence(self):
+        """A value each turn makes anew from itself, `x = (x * a + b) % m`, and an index of the block made of it."""
+        rng, n = self.rng, self.rng.choice([32, 32, 64])
+        kind, x, i = f"i{n}", self.own_slot(f"i{n}"), self.own_slot("i32")
+        by, times, plus = rng.choice([7, 100, 1009, 139968, 1 << 12]), rng.choice([1, 3, 3877, 65537, -5]), rng.choice([0, 1, 29573, -40])
+        head, inner, end = self.label(), self.label(), self.label()
+        self.emit(f"store {kind} {rng.choice(['0', '42', '-3', self.make(f'and {kind} {self.variable(kind)}, 63')])}, ptr {x}, align {n // 8}")
+        self.emit(f"store i32 0, ptr {i}, align 4")
+        self.jump(head)
+        self.start(head)
+        at = self.make(f"load i32, ptr {i}, align 4")
+        self.emit(f"br i1 {self.make(f'icmp slt i32 {at}, {rng.randint(2, 9)}')}, label %{inner}, label %{end}")
+        self.start(inner)
+        v = self.make(f"load {kind}, ptr {x}, align {n // 8}")
+        for op, name, other in (("mul", "smul", times), ("add", "sadd", plus)):
+            if rng.random() < .3:
+                v = self.make(f"{op} {kind} {v}, {other}")
+                continue
+            pair = self.make(f"intrinsic llvm.{name}.with.overflow.{kind}({kind} {v}, {kind} {other})")
+            v, over = self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 0"), self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 1")
+            bad, fine = self.label(), self.label()
+            self.emit(f"br i1 {over}, label %{bad}, label %{fine}")
+            self.start(bad)
+            self.emit("ret i64 -11")
+            self.start(fine)
+        v = self.make(f"{rng.choice(['srem', 'srem', 'srem', 'urem'])} {kind} {v}, {by}")
+        self.emit(f"store {kind} {v}, ptr {x}, align {n // 8}")
+        low, small, bad, fine = self.make(f"icmp sge {kind} {v}, 0"), self.make(f"icmp slt {kind} {v}, {by}"), self.label(), self.label()
+        self.emit(f"br i1 {self.make(f'and i1 {low}, {small}')}, label %{fine}, label %{bad}")
+        self.start(bad)
+        self.assign()
+        self.emit("ret i64 -12")
+        self.start(fine)
+        index = self.make(f"and {kind} {self.make(f'udiv {kind} {v}, {rng.choice([1, 3, 10])}')}, {BLOCK - 8}")
+        place = self.make(f"getelementptr inbounds i8, ptr %m, i64 {self.make(f'zext i32 {index} to i64') if n == 32 else index}")
+        self.emit(f"store i32 {self.make(f'add i32 {self.make(f'load i32, ptr {place}, align 1')}, {at}')}, ptr {place}, align 1")
+        self.emit(f"store i32 {self.make(f'add nsw i32 {at}, 1')}, ptr {i}, align 4")
+        self.jump(head)
+        self.start(end)
+        self.emit(f"store {kind} {self.make(f'load {kind}, ptr {x}, align {n // 8}')}, ptr {self.slot(kind)}, align {n // 8}")
+
+    def twins(self):
+        """One array of the frame copied over another, one of the two written behind that or not, and an element of each read by an
+        index that counts from the end when it is below zero."""
+        rng, count = self.rng, self.rng.choice([3, 4, 24, 48])
+        kind = f"[{count} x i32]"
+        first, second = self.own_slot(kind), self.own_slot(kind)
+        if rng.random() < .5:
+            self.emit(f"intrinsic llvm.memset.p0.i64(ptr {first}, i8 {rng.choice([0, 1])}, i64 {4 * count}, i1 false)")
+        else:
+            self.emit(f"intrinsic llvm.memcpy.p0.p0.i64(ptr {first}, ptr %m, i64 {4 * count}, i1 false)")
+        size = 4 * count if rng.random() < .8 else 4 * rng.randint(1, count)
+        if size < 4 * count or rng.random() < .3:
+            self.emit(f"intrinsic llvm.memcpy.p0.p0.i64(ptr {second}, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 64')}, i64 {4 * count}, i1 false)")
+        for one in [first] * rng.randint(0, 2):
+            self.emit(f"store i32 {self.integer(32, 1)}, ptr {self.element(one, count)}, align 4")
+        self.emit(f"intrinsic llvm.{rng.choice(['memcpy', 'memmove'])}.p0.p0.i64(ptr {second}, ptr {first}, i64 {size}, i1 false)")
+        for one in rng.sample([first, second], rng.randint(0, 2)):
+            self.emit(f"store i32 {self.integer(32, 1)}, ptr {self.element(one, count)}, align 4")
+        for one in rng.choice([[second], [second, second], [first, second]]):
+            v = self.make(f"load i32, ptr {self.element(one, count)}, align 4")
+            slot = self.slot("i32")
+            self.emit(f"store i32 {self.make(f'xor i32 {self.make(f'load i32, ptr {slot}, align 4')}, {v}')}, ptr {slot}, align 4")
+
+    def element(self, array, count):
+        """The address of an element of a frame array, the index checked as the library checks one."""
+        rng = self.rng
+        x = self.make(f"srem i32 {self.variable('i32')}, {count}") if rng.random() < .7 else str(rng.randrange(-count, count))
+        wide = self.make(f"sext i32 {x} to i64")
+        kept = self.own_slot("i64")
+        self.emit(f"store i64 {wide}, ptr {kept}, align 8")
+        below, on, out, fits, bad, fine = [self.label() for _ in range(6)]
+        self.emit(f"br i1 {self.make(f'icmp slt i64 {wide}, 0')}, label %{below}, label %{on}")
+        self.start(below)
+        self.emit(f"store i64 {self.make(f'add nsw i64 {wide}, {count}')}, ptr {kept}, align 8")
+        self.jump(on)
+        self.start(on)
+        at = self.make(f"load i64, ptr {kept}, align 8")
+        self.emit(f"br i1 {self.make(f'icmp ule i64 {at}, {count - 1}')}, label %{fits}, label %{out}")
+        self.start(out)
+        self.emit("ret i64 -13")
+        self.start(fits)
+        narrow = self.make(f"trunc i64 {at} to i32")
+        again = self.make(f"sext i32 {narrow} to i64")
+        self.emit(f"br i1 {self.make(f'icmp ne i64 {at}, {again}')}, label %{bad}, label %{fine}")
+        self.start(bad)
+        self.emit("ret i64 -14")
+        self.start(fine)
+        return self.make(f"getelementptr inbounds i32, ptr {self.make(f'getelementptr inbounds [{count} x i32], ptr {array}, i32 0, i32 0')}, i64 {again}")
 
     def leave_loop(self):
         on = self.label()
@@ -659,12 +754,16 @@ def llvm_text(text):
         elif "expect" in name:
             declared[name] = f"declare i1 @{name}(i1, i1)"
             result = "i1"
+        elif "trap" in name:
+            declared[name] = f"declare void @{name}()"
+            result = "void"
         else:
             declared[name] = f"declare void @{name}({'ptr, ptr' if 'memcpy' in name else 'ptr, i8'}, i64, i1)"
             result = "void"
         return f"{found[1]}call {result} @{name}({arguments})"
 
     body = re.sub(r"(?m)^(  (?:%\S+ = )?)intrinsic (\S+?)\((.*)\)$", call, text)
+    body = re.sub(r"(?m)^(  \S+ = phi .*)$", lambda found: found[1].replace("label ", ""), body)
     if "threadlocaladdr" in body:
         body = re.sub(r"threadlocaladdr ptr (\S+)", r"call ptr @llvm.threadlocal.address.p0(ptr \1)", body)
         declared["threadlocal"] = "declare ptr @llvm.threadlocal.address.p0(ptr)"

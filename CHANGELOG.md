@@ -1384,8 +1384,8 @@
   first collection waits for 96 MiB. A program linked with libc is the same
   bytes at every build. `bench/native_parallel_exercise.sh` compares the
   objects of 1, 2, 8 and 24 threads for three targets, reads every shared
-  object before and after for a thread's write, and catches eleven broken
-  copies.
+  object before and after for a thread's write, collects in every step of a
+  phase whose threads start late, and catches fourteen broken copies.
 
 - **A variable a block keeps and assigns again no longer has the
   self-hosted compiler type the whole program twice** (train 21).

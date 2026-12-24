@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Faster array loops in `--release` on AArch64
+
+- **A loop that reads and writes the same element computes its address once, inside each access.** A getelementptr
+  that only loads and stores read used to fold into them only when one instruction read it, so `values[i] &+ 1` kept
+  a multiply and an add in a register per iteration. Now each access names the base and scaled index itself (or the
+  base and constant offset, in any block), a power-of-two stride shifts instead of multiplying, and a truncation back
+  to a sign-extended value's width emits nothing.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

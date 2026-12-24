@@ -982,7 +982,8 @@ else
 fi
 
 # A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
-# the function saves no callee-saved register; across a call every run makes, or one in a loop, it takes a callee-saved one.
+# the function saves no callee-saved register; across a call every run makes, or one in a loop every run enters, it takes a
+# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two.
 check_cold_cross() {
   local ignored=$1 exe="$WORK/cold-cross-$RANDOM$EXE" line
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
@@ -990,7 +991,7 @@ check_cold_cross() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 saved 1 none 1 none amd64 0 saved 1 none 1 none" ]; then
+  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none amd64 0 saved 1 none 0 saved 1 none" ]; then
     echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
     return 1
   fi

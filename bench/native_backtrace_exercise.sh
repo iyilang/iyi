@@ -191,12 +191,15 @@ fi
 # A System V function has rbp for a register like any other, and saves it where its unwind row says: a frame of C's under
 # it may be measured from rbp. The rows of the stack pointer and of rbp are held to the code at every instruction.
 rows_hold() { # rows_hold <native tool>
-  "$1" "$FXN/bt_nested.iyi" -o "$WORK_NATIVE/rbp" $TARGET_ARGS --pipeline typed --prelude --release > "$WORK/rbp.build" 2>&1 || { cat "$WORK/rbp.build"; return 2; }
-  "$PY" "$(native_path "$REPO/bench/native_frame_flow.py")" "$WORK_NATIVE/rbp" 2>&1
+  local name
+  for name in bt_nested bt_late; do
+    "$1" "$FXN/$name.iyi" -o "$WORK_NATIVE/rbp" $TARGET_ARGS --pipeline typed --prelude --release > "$WORK/rbp.build" 2>&1 || { cat "$WORK/rbp.build"; return 2; }
+    "$PY" "$(native_path "$REPO/bench/native_frame_flow.py")" "$WORK_NATIVE/rbp" 2>&1 || return 1
+  done
 }
 if [ "$HOST_ID" = linux-x86_64 ]; then
   if rows_hold "$TOOL" > "$WORK/rbp.log"; then
-    echo "  $(cat "$WORK/rbp.log")"
+    sed 's/^/  /' "$WORK/rbp.log"
   else
     cat "$WORK/rbp.log"
     fail 'the unwind table does not say where the frame is'

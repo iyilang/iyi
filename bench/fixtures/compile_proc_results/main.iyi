@@ -75,3 +75,20 @@ end
 
 add = Owner.new.adder
 puts add.call(1), add.call(1)
+
+# A proc that reads no `self` still reads the class variables of the class whose method writes it.
+class Meter
+  @@ticks = 0
+
+  def ticker : -> Int32
+    -> { @@ticks += 1 }
+  end
+end
+
+class Quiet < Meter
+  @@ticks = 10
+end
+
+ticker = Meter.new.ticker
+ticker.call
+puts ticker.call, Quiet.new.ticker.call

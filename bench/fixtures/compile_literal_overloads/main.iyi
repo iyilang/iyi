@@ -91,3 +91,24 @@ enum Level
 end
 
 puts Level::High.to_s
+
+# The class variables an enum's body assigns are guessed as a class's are.
+enum Seat
+  Window
+  Aisle
+
+  @@taken = 0
+  @@names = {} of Seat => String
+
+  def take(name : String) : Int32
+    @@names[self] = name
+    @@taken += 1
+  end
+
+  def holder : String
+    @@names[self]? || "nobody"
+  end
+end
+
+Seat::Aisle.take("ann")
+puts Seat::Aisle.holder, Seat::Window.holder, Seat::Window.take("bob")

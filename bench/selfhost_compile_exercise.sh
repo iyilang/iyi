@@ -6724,6 +6724,16 @@ mutate_compiler_source "a dispatch over constructors reads the bare generic as i
   '    runtime_type = low.analysed.call_receiver?(node) || TypeIndirection' \
   '    runtime_type = TypeIndirection' \
   -- check_port_fn typing_port literal_overloads
+mutate_compiler_source "a proc of an instance method that reads no self reads no class variable" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '  if class_owner.nil? && carried.nil? && !frame.is_a?(SemanticProgram)' \
+  '  if false && class_owner.nil? && carried.nil? && !frame.is_a?(SemanticProgram)' \
+  -- check_port_fn typing_port proc_results
+mutate_compiler_source "an enum's class variables are not guessed" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if node.members.any? { |member| !member.is_a?(Arg) }' \
+  '    if false' \
+  -- check_port_fn typing_port literal_overloads
 mutate_compiler_source "super in an enum's method is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   ' || owner.is_a?(EnumType)

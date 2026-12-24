@@ -5206,7 +5206,7 @@ pub class MainVisitor < TypeNodeHost
         next if member_type.nil?
         mt = member_type.as(Type)
         bare_member : Type? = nil
-        if mt.is_a?(GenericClassType) || mt.is_a?(GenericModuleType) || mt.is_a?(GenericTraitType)
+        if mt.is_a?(GenericClassType) || mt.is_a?(GenericModuleType)
           bare_member = mt
         elsif mt.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(mt)
           bare_member = mt.as(GenericModuleInstanceType).generic_type

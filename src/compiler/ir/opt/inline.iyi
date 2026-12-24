@@ -6,6 +6,7 @@ import compiler/ir/function::{Function, Linkage}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/numbering::{Numbering, ValueMap, BlockMap, BlockSet}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree}
 import compiler/ir/opt/callgraph::{CallGraph, cold_blocks}
 import compiler/ir/opt/effects::{runtime_entry?, returns_twice_call?}
@@ -473,7 +474,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
 
   suffix = block.insts[at + 1, block.insts.size - at - 1]
   prefix = block.insts[0, at]
-  continuation.insts[0, continuation.insts.size] = suffix
+  refill(continuation.insts, suffix)
   old_term = continuation.terminator
   old_term.targets.each do |target|
     target.insts.each do |inst|
@@ -482,7 +483,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
     end
   end
   prefix << new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [blocks[callee.blocks[0]]?.as(Block)] of Block)
-  block.insts[0, block.insts.size] = prefix
+  refill(block.insts, prefix)
 
   entry = fn.blocks[0]
   if !allocas.empty?

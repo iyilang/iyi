@@ -5,6 +5,7 @@ import compiler/ir/inst::{Inst, terminator_op?}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{Numbering, ValueSet}
+import compiler/ir/rows::{cut}
 import compiler/ir/opt/analysis::{local_value?}
 import compiler/ir/opt/effects::{has_side_effects?}
 
@@ -43,9 +44,7 @@ pub def run_dce(mod : Module, fn : Function) : Bool
       end
     end
     changed = true if kept < insts.size
-    while insts.size > kept
-      insts.pop
-    end
+    cut(insts, kept)
   end
   changed
 end

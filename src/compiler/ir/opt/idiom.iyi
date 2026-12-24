@@ -7,6 +7,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{ValueSet}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
@@ -367,7 +368,7 @@ def run_word_runs(mod : Module, fn : Function) : Bool
       rebuilt << copy if inst == stores[0]
       rebuilt << inst unless inst.op == Op::Load || inst.op == Op::Store
     end
-    block.insts[0, block.insts.size] = rebuilt
+    refill(block.insts, rebuilt)
     changed = true
   end
   changed

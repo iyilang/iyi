@@ -6,6 +6,7 @@ import compiler/ir/inst::{Op, Inst, Block}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{ValueMap}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{KeptTables}
 
 # A test whose answer the way to it already gave: `if c; a; else; b; end; x; if c; ...`. The block that holds the second test
@@ -81,7 +82,7 @@ class Threading
     end
     return false if @gone.empty?
     kept = @fn.blocks.reject { |block| @gone.has_key?(block) }
-    @fn.blocks[0, @fn.blocks.size] = kept
+    refill(@fn.blocks, kept)
     @fn.relink
     true
   end

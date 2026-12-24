@@ -4,6 +4,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/inst::{Block, Inst, IntrinsicAux, Op}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/module::{Module}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
 
 class BlockLayout
@@ -480,7 +481,7 @@ class BlockLayout
       i = i + 1
     end
     return false unless changed
-    @fn.blocks[0, @fn.blocks.size] = ordered # mutation M20: preserve every block
+    refill(@fn.blocks, ordered) # mutation M20: preserve every block
     @fn.relink
     true
   end

@@ -7,6 +7,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/function::{Function}
 import compiler/ir/types::{IrType}
 import compiler/ir/module::{Module}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DefUse}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{canonical, int_value, unsigned_value}
@@ -143,7 +144,7 @@ def convert_choices(fn : Function) : Bool
       branch.targets.each { |arm| gone[arm] = true if arm != join }
     end
     kept = fn.blocks.reject { |block| gone.has_key?(block) }
-    fn.blocks[0, fn.blocks.size] = kept
+    refill(fn.blocks, kept)
     fn.relink
     changed = true
   end
@@ -202,7 +203,7 @@ def convert_wraps(fn : Function) : Bool
   end
   return false if gone.empty?
   kept = fn.blocks.reject { |block| gone.has_key?(block) }
-  fn.blocks[0, fn.blocks.size] = kept
+  refill(fn.blocks, kept)
   fn.relink
   true
 end
@@ -314,7 +315,7 @@ def join_range_tests(fn : Function) : Bool
   end
   return false if gone.empty?
   kept = fn.blocks.reject { |block| gone.has_key?(block) }
-  fn.blocks[0, fn.blocks.size] = kept
+  refill(fn.blocks, kept)
   fn.relink
   true
 end
@@ -486,6 +487,6 @@ def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Ins
   join.insts.shift
   kept = [] of Block
   fn.blocks.each { |block| kept << block unless block == arm || block == bypass }
-  fn.blocks[0, fn.blocks.size] = kept
+  refill(fn.blocks, kept)
   true
 end

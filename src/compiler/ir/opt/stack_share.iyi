@@ -24,6 +24,7 @@ import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux, IntrinsicAux, Orderin
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, KeptTables}
 import compiler/ir/opt/effects::{returns_twice_call?}
 import compiler/ir/opt/escape::{SizeTable, size_value, gep_index}
@@ -502,7 +503,7 @@ class StackShare
       if b == 0
         body = front
         block.insts.each { |inst| body << inst unless kept.has_key?(inst) || moved.has_key?(inst) }
-        block.insts[0, block.insts.size] = body
+        refill(block.insts, body)
       end
       block.insts.each do |inst|
         k = 0
@@ -514,7 +515,7 @@ class StackShare
       end
       if block.insts.any? { |inst| copy_onto_itself?(inst) }
         left = block.insts.reject { |inst| copy_onto_itself?(inst) }
-        block.insts[0, block.insts.size] = left
+        refill(block.insts, left)
       end
     end
   end

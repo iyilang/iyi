@@ -10,6 +10,7 @@ import compiler/ir/numbering::{ValueInts}
 import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
 import compiler/ir/opt/effects::{pure?, writes_memory?, opaque?}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/cse::{memory_class}
 import compiler/ir/opt/fold::{int_value, icmp_holds?, canonical}
 import compiler/ir/opt/edit::{new_inst}
@@ -754,7 +755,7 @@ class Licm
         moved_to[b].each { |moved| rebuilt << moved } if inst == block.terminator
         rebuilt << inst if @places[inst] == b
       end
-      block.insts[0, block.insts.size] = rebuilt
+      refill(block.insts, rebuilt)
     end
     true
   end

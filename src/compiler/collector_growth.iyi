@@ -89,9 +89,12 @@ pub class CollectorGrowth
     @@paced = value
   end
 
-  # What may be allocated before the next collection of a paced compile whose last one kept *live*.
+  # What may be allocated before the next collection of a paced compile whose last one kept *live*. The heap may come again to
+  # what it was when the program was lowered, whatever is left of it: that much memory the compile has had already, and the native
+  # phase gives a function up for each one it writes, so that a budget which shrank with them collected nine times where four do.
   def self.paced_for(live : UInt64) : UInt64
     wanted = live // 100_u64 * PACED_GROWTH
+    wanted = @@heap - live if @@heap > live && @@heap - live > wanted
     wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 

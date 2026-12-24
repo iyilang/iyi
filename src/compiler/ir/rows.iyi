@@ -78,6 +78,32 @@ pub def long_row(n : Int32) : Array(Int64)
   Array(Int64).unsafe_build(n)
 end
 
+# Cuts *list* to its first *n* elements and clears the places of the others. `pop` and a shorter `[0, size] =` leave what they take
+# out where it was, and the collector reads a buffer to its end: each instruction and block the optimizer dropped was kept that
+# way, with all it names.
+pub def cut(list : Array(T), n : Int32) : Nil forall T
+  had = list.size
+  return if n >= had
+  list.unsafe_set_size(n)
+  clear_places(list, n, had)
+end
+
+# Puts what *from* holds in the place of what *list* held.
+pub def refill(list : Array(T), from : Array(T)) : Nil forall T
+  had = list.size
+  list[0, had] = from
+  clear_places(list, from.size, had)
+end
+
+# The elements are references: a place that holds none is a zero word.
+private def clear_places(list : Array(T), first : Int32, stop : Int32) : Nil forall T
+  words = Pointer(UInt64).new(list.to_unsafe.address)
+  while first < stop
+    words[first] = 0_u64
+    first = first + 1
+  end
+end
+
 # *n* names for one list, until each is given its own.
 pub def list_row(n : Int32, value : Array(Int32)) : Array(Array(Int32))
   row = Array(Array(Int32)).unsafe_build(n)

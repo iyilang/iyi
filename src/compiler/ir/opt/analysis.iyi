@@ -4,7 +4,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, AsmAux}
 import compiler/ir/function::{Function}
 import compiler/ir/numbering::{Numbering, ValueInts, BlockInts}
-import compiler/ir/rows::{int_row, int_row_again}
+import compiler/ir/rows::{cut, int_row, int_row_again}
 
 pub struct Use
   getter user : Inst
@@ -89,7 +89,7 @@ pub class DefUse
       @links_room = operands * 2
       @users = Array(Inst).new(operands)
     else
-      @users.clear
+      cut(@users, 0)
     end
     fill(fn)
   end

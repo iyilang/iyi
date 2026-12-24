@@ -8,6 +8,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{DefUse, FunctionIndex, Cfg}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
@@ -734,7 +735,7 @@ def split_slot_phis(mod : Module, fn : Function) : Bool
         k = k + 1
       end
     end
-    block.insts[0, block.insts.size] = output
+    refill(block.insts, output)
   end
   true
 end
@@ -828,7 +829,7 @@ def split_aggregate_phis(mod : Module, fn : Function) : Bool
         tail.each { |added| output << added } if !tail.nil? && inst == block.terminator
         output << inst
       end
-      block.insts[0, block.insts.size] = output
+      refill(block.insts, output)
     end
     block.insts.each do |inst|
       k = 0
@@ -905,7 +906,7 @@ def narrow_loads(mod : Module, fn : Function) : Bool
         k = k + 1
       end
     end
-    block.insts[0, block.insts.size] = output
+    refill(block.insts, output)
   end
   run_dce(mod, fn)
   true

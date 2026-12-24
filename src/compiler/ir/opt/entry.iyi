@@ -5,6 +5,7 @@ import compiler/ir/inst::{Op, Inst, Block, CallAux, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/fold::{int_value, fold_binary, fold_icmp, fold_cast}
 import compiler/ir/opt/effects::{pure?}
@@ -182,7 +183,7 @@ pub def run_entry(mod : Module, fn : Function) : Bool
       end
       rebuilt << inst
     end
-    block.insts[0, block.insts.size] = rebuilt
+    refill(block.insts, rebuilt)
   end
   return false if results.empty?
   fn.blocks.each do |block|

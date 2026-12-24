@@ -5,6 +5,7 @@ import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{BlockSet, ValueMap}
+import compiler/ir/rows::{cut, refill}
 import compiler/ir/opt/analysis::{Cfg, DefUse, DomTree, Use, KeptTables}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -23,9 +24,7 @@ def replace_predecessor(block : Block, old : Block, replacement : Block) : Nil
     preds[kept] = pred
     kept = kept + 1
   end
-  while preds.size > kept
-    preds.pop
-  end
+  cut(preds, kept)
   preds << replacement unless present
 end
 
@@ -42,7 +41,7 @@ def drop_unreachable(fn : Function, cfg : Cfg) : Bool
     kept << fn.blocks[k] if cfg.reachable?(k)
     k = k + 1
   end
-  fn.blocks[0, fn.blocks.size] = kept
+  refill(fn.blocks, kept)
   fn.relink
   fn.blocks.each do |block|
     block.insts.each do |inst|
@@ -185,7 +184,7 @@ class BlockMerger
     return false unless @changed
     kept = [] of Block
     @fn.blocks.each { |block| kept << block unless @removed.includes?(block) }
-    @fn.blocks[0, @fn.blocks.size] = kept
+    refill(@fn.blocks, kept)
     @fn.relink
     true
   end
@@ -250,8 +249,8 @@ class EmptyBlockForwarder
         end
         k = k + 1
       end
-      phi.args[0, phi.args.size] = values
-      phi.targets[0, phi.targets.size] = targets
+      refill(phi.args, values)
+      refill(phi.targets, targets)
     end
     preds.each do |pred|
       targets = pred.terminator.targets
@@ -264,7 +263,7 @@ class EmptyBlockForwarder
     new_preds = [] of Block
     succ.preds.each { |pred| new_preds << pred unless pred == block }
     preds.each { |pred| new_preds << pred unless new_preds.includes?(pred) }
-    succ.preds[0, succ.preds.size] = new_preds
+    refill(succ.preds, new_preds)
     @removed.add(block)
     @changed = true
     preds.each { |pred| enqueue(pred) }
@@ -283,7 +282,7 @@ class EmptyBlockForwarder
     return false unless @changed
     kept = [] of Block
     @fn.blocks.each { |block| kept << block unless @removed.includes?(block) }
-    @fn.blocks[0, @fn.blocks.size] = kept
+    refill(@fn.blocks, kept)
     @fn.relink
     true
   end
@@ -617,8 +616,8 @@ class BoolPhiThreader
       end
       j = j + 1
     end
-    p.args[0, p.args.size] = values
-    p.targets[0, p.targets.size] = blocks
+    refill(p.args, values)
+    refill(p.targets, blocks)
     j = 0
     while j < p.args.size
       du.add(p, j)
@@ -626,7 +625,7 @@ class BoolPhiThreader
     end
     kept = [] of Block
     block.preds.each { |pred| kept << pred unless gone.includes?(pred) }
-    block.preds[0, block.preds.size] = kept
+    refill(block.preds, kept)
   end
 end
 

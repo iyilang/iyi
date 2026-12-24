@@ -83,7 +83,7 @@
   programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches
-  twenty-three broken copies.
+  twenty-five broken copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
   minimal version selection, `iyi.sum`, `replace`, the major-version check,
@@ -1341,6 +1341,18 @@
   it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
 
 ### Changed
+
+- **A server's fiber stacks stop growing with the time it runs.** A task may
+  start on one worker and end on another, and each worker kept every stack
+  given back on it, so a worker with none mapped new ones while others filled
+  up. A thread now keeps 16 and hands the rest to the process, where a thread
+  with none looks before it maps one: the stacks mapped stay within the most
+  tasks started and not finished at once plus 16 a worker. An iyi-web server
+  under 32 connections for 14.5 minutes, on 20 cores, held 349 stacks where it
+  had 20,621, and 186 MB where it had 329. A stack handed over stays mapped
+  until the program ends, also when the thread that handed it over ends.
+  `bench/stack_pool.iyi`, in `bench/concurrency_exercise.sh`, holds the bound
+  and catches five broken copies.
 
 - **A program the self-hosted compiler builds uses less stack.** Values that
   are never needed at the same time share a place in the frame: spilled
@@ -3265,6 +3277,32 @@
   runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
   a stress program (a fifth thread collecting back to back) whose control, the
   C `exit`, hangs 88 runs in 1,500.
+- **The idle trim no longer hands back pages under a live object.**
+  A pool idle for a second has its warm pages handed back
+  (`IyiMark.trim_idle`), each warm run but the page a chunk reaches into
+  from below. A chunk longer than a page reaches further, and idle bits
+  could lie under one: a run of dead chunks lists its whole pages from
+  the first boundary past its first chunk's head, the pages turn idle at
+  the next pause if no cache took the batch, and two collections later
+  the sweep linked that chunk again and a refill handed it out with the
+  bits still set. The trim then released those pages, and the object
+  read as zero past the page after its head's. It took a class whose
+  chunk is longer than a page and no whole number of pages - 7,168,
+  10,240 and 14,336 bytes on 4 KB pages - and a trim that followed
+  collections it did not run beside, which `bench/trim_stress.iyi`, the
+  trim back to back, never made. `IyiMark.close_run` now takes the idle
+  bits off the whole pages of a run it closes, their counts with them,
+  before it lists or hands back those pages. The same bits had the pages
+  counted twice, so an arena's count of warm pages never returned to
+  zero and every later refill of the class looked for warm runs that
+  were not there. `bench/trim_rest.iyi` makes the shape: before, 5 of
+  its 9 passes read live blocks back as zero (31 of 374 blocks of 7,000
+  bytes, 5,109 words, in the first) and 8 found counts off, in 5
+  runs of 5 on Windows 10 x86-64 and on
+  Linux x86-64 (8 vCPUs); after, none. `bench/sweep_exercise.sh` runs it
+  and proves it fails against a prelude that leaves the bits. darwin's
+  16 KB pages have the same arithmetic in 28,672, 40,960 and 57,344
+  bytes; the program asks for those classes there and was not run there.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
@@ -33355,7 +33393,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,433-line library and nothing else. Every other
+  written against iyi's own 37,491-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

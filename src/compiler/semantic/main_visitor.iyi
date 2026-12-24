@@ -24,7 +24,7 @@ import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
 import compiler/semantic/top_level::{normalize_path, private_path_macro_error?}
 import compiler/semantic/top_level::{DeclarationOrder}
-import compiler/semantic/normalizer::{NormalizerProgram}
+import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
 import compiler/semantic/instance_vars::{ancestor_holders, check_class_var_ancestors, holder_label, instance_var_holder}
@@ -1015,6 +1015,16 @@ end
 # cannot be typed and goes on, so one unsupported construct costs its own nodes
 # and not the file. A node with no type is never printed as typed, so it never
 # counts as matched.
+# The expansion of a macro that is the statement at *index* of *list*, while it is typed (MainVisitor#accept_expansion).
+class MacroFrame
+  getter list : Expressions
+  getter index : Int32
+  getter expansion : Expressions
+
+  def initialize(@list : Expressions, @index : Int32, @expansion : Expressions)
+  end
+end
+
 pub class MainVisitor < TypeNodeHost
   # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
   SETTLE_PASSES = 32
@@ -1202,6 +1212,11 @@ pub class MainVisitor < TypeNodeHost
   # look at the statements after it (later_proc_uses).
   @statements : Array(ASTNode)? = nil
   @statement_index : Int32 = 0
+  # The list itself, and the node that is the statement now: a macro call, or the macro call that one expands to.
+  @statement_list : Expressions? = nil
+  @statement_node : ASTNode? = nil
+  # The expansions of statement macros being typed, each with the list and the place its macro stands at.
+  @macro_frames : Array(MacroFrame) = [] of MacroFrame
   # The instantiations whose body typing is in progress, by key (receiver, def
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
@@ -2294,6 +2309,59 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Types *tree*, what the macro call or inline site *node* expanded to. A macro that is a statement of a list stands for
+  # that statement, and a macro it expands to in turn does too: when the expansion writes a `defer`, it takes the
+  # statement's place with the rest of the list in it, so the `defer` covers what one written there covers
+  # (hosted main_visitor.cr expand_macro, iyi_splice_macro_defers).
+  def accept_expansion(node : ASTNode, tree : ASTNode) : Nil
+    list = @statement_list
+    statement = @statement_node
+    if list.nil? || statement.nil? || statement.object_id != node.object_id
+      tree.accept(self)
+      return nil
+    end
+    unless tree.is_a?(Expressions)
+      @statement_node = tree
+      tree.accept(self)
+      return nil
+    end
+    index = @statement_index
+    if tree.expressions.any? { |exp| exp.is_a?(Defer) }
+      pull_rest(list)
+      tree.expressions.concat(take_rest(list, index))
+      list.expressions[index] = tree
+      tree.expressions = Normalizer.new(@program.normalizer).apply_defers(tree.expressions)
+    end
+    depth = @macro_frames.size
+    @macro_frames << MacroFrame.new(list, index, tree)
+    tree.accept(self)
+    @macro_frames.truncate(0, depth)
+    nil
+  end
+
+  # When *list* is itself a statement macro's expansion, what follows that statement is the rest of *list* too
+  # (hosted main_visitor.cr iyi_pull_rest).
+  def pull_rest(list : Expressions) : Nil
+    frame = @macro_frames.find { |entry| entry.expansion.object_id == list.object_id }
+    return nil if frame.nil?
+    pull_rest(frame.list)
+    list.expressions.concat(take_rest(frame.list, frame.index))
+    frame.list.expressions[frame.index] = list
+    nil
+  end
+
+  # Takes the statements after *index* out of *list*.
+  def take_rest(list : Expressions, index : Int32) : Array(ASTNode)
+    rest = [] of ASTNode
+    i = index + 1
+    while i < list.expressions.size
+      rest << list.expressions[i]
+      i = i + 1
+    end
+    rest.size.times { list.expressions.pop }
+    rest
+  end
+
   # The expansion the declarations pass made of a site written inside a top-level expression (SemanticProgram#nested_site_expansions).
   def nested_expansion(node : ASTNode) : ASTNode?
     @program.nested_site_expansions[node.object_id]?
@@ -2322,7 +2390,7 @@ pub class MainVisitor < TypeNodeHost
       @expansions[node] = expanded
     end
     scan_body_expansion(node, expanded)
-    expanded.accept(self)
+    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -2347,7 +2415,7 @@ pub class MainVisitor < TypeNodeHost
       @expansions[node] = expanded
     end
     scan_body_expansion(node, expanded)
-    expanded.accept(self)
+    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -2378,7 +2446,7 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     scan_body_expansion(node, expanded)
-    expanded.accept(self)
+    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -3445,7 +3513,7 @@ pub class MainVisitor < TypeNodeHost
 
   def expand_macro(node : Call) : Bool
     if exp = node.expanded
-      exp.accept(self)
+      accept_expansion(node, exp)
       if et = child_type(exp)
         set_type(node, et)
       end
@@ -3551,7 +3619,7 @@ pub class MainVisitor < TypeNodeHost
     node.expanded = expanded_ast
     MacroTrace.note(node, a_macro.as(Macro))
     InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?
-    expanded_ast.accept(self)
+    accept_expansion(node, expanded_ast)
     if et = child_type(expanded_ast)
       set_type(node, et)
     end
@@ -4702,7 +4770,7 @@ pub class MainVisitor < TypeNodeHost
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
           unless val_type.subtype_of?(cvar.type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
-            return refuse(node, "type mismatch for class variable '#{cvar_node.name}': expected #{cvar.type.to_s}, got #{val_type.to_s}")
+            return refuse(node, class_var_mismatch(node.value, cvar_node.name, mod_type, cvar.type, val_type))
           end
           set_type(cvar_node, cvar.type)
           # A nested type a macro site writes is expanded again here (nested_site_expansions holds top-level sites only): the
@@ -4754,7 +4822,17 @@ pub class MainVisitor < TypeNodeHost
     end
     names = definition.free_vars || [] of String
     answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
-    return val_type if answer.error
+    if answer.error && (by_parts = CallMatch.restrict_by_parts(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound, nil))
+      answer = by_parts
+    end
+    if failure = answer.error
+      # A name nothing has fails the call its default is typed for, as an argument's restriction does.
+      return val_type if !failure.starts_with?("undefined constant ") || lookup_default_restriction?(restriction)
+      if CallMatch.evaluates_restriction?(type_node_system(@program), defining.as(ModuleType), @scope || defining, restriction, val_type)
+        refuse(node, ArgRestriction.unbound_name(restriction, failure))
+        return nil
+      end
+    end
     unless answer.type.nil?
       # Hosted binds the def's free variables the default's restriction names (AssignWithRestriction#restrict, main_visitor.cr
       # 968-972): `response : M.class = Nil` makes M Nil in the body, as a call's own argument would.
@@ -4776,6 +4854,9 @@ pub class MainVisitor < TypeNodeHost
         node.value = member.as(Path)
         return allowed_type
       end
+    elsif node.value.is_a?(NumberLiteral)
+      # Hosted casts a number to a type that is none, which leaves it as it is (check_automatic_cast given nil).
+      return val_type
     end
     refuse(node, "can't restrict #{val_type.to_s} to #{restriction}")
     nil
@@ -5323,6 +5404,9 @@ pub class MainVisitor < TypeNodeHost
         if node.var.is_a?(Path)
           return refuse(node.declared_type, "constant #{node.var} type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}")
         end
+        if node.var.is_a?(ClassVar)
+          return refuse(node, class_var_mismatch(val, node.var.as(ClassVar).name, class_var_home(@scope || @current_type), decl_type, val_type, node.var))
+        end
         return refuse(node, "expected type #{shown_name(decl_type)}, got #{shown_name(val_type)}")
       end
       if node.var.is_a?(Var)
@@ -5867,6 +5951,11 @@ pub class MainVisitor < TypeNodeHost
       number_initializer_symbols(node)
     end
     splice_def_inline_sites(node)
+    # A `defer` an inline site of this list wrote, or a macro in an expression.
+    if node.expressions.any? { |exp| exp.is_a?(Defer) }
+      pull_rest(node)
+      node.expressions = Normalizer.new(@program.normalizer).apply_defers(node.expressions)
+    end
     if node.expressions.empty?
       set_type(node, @program.nil_type)
     else
@@ -5959,6 +6048,8 @@ pub class MainVisitor < TypeNodeHost
             enter_file_scope(exp) if @current_def.nil?
             @statements = node.expressions
             @statement_index = i
+            @statement_list = node
+            @statement_node = exp
             if i == node.expressions.size - 1
               exp.accept(self)
               last_type = child_type(exp)
@@ -5967,6 +6058,8 @@ pub class MainVisitor < TypeNodeHost
               @needs_type_filters = 0
               exp.accept(self)
               @needs_type_filters = saved_ntf
+              # A macro whose `defer` took the rest of the list into its expansion is the last statement now.
+              last_type = child_type(node.expressions[i]) if i == node.expressions.size - 1
             end
             @program.current_imports = outer_imports
             @program.current_import_defs = outer_import_defs
@@ -7458,6 +7551,15 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A value of the wrong type for a class variable is told at the value. *declared*: the variable of a declaration, for
+  # which a `nil` is no initializer.
+  private def class_var_mismatch(value : ASTNode, name : String, owner : Type?, expected : Type, got : Type, declared : ASTNode? = nil) : String
+    if declared && value.is_a?(NilLiteral)
+      return ErrorSites.at_place(declared.location, "class variable '#{name}' of #{owner} is not nilable (it's #{expected}) so it must have an initializer", name.size)
+    end
+    ErrorSites.at(value, "class variable '#{name}' of #{owner} must be #{shown_name(expected)}, not #{shown_name(got)}")
+  end
+
   # Hosted check_class_var_initializers tells it at the variable's declaration.
   private def unset_class_var(node : ASTNode, variable : MetaTypeVar, owner : ModuleType) : String
     message = "class variable '#{variable.name}' of #{owner.to_s} is not nilable (it's #{variable.type.to_s}) so it must have an initializer"
@@ -7525,7 +7627,7 @@ pub class MainVisitor < TypeNodeHost
         bound_type = bound_types[name]?
         next if bound_type.nil?
         named = check_bound_trait(name, bound, owner, definition)
-        next if named.nil? || meets_bound?(bound_type, named)
+        next if named.nil? || bound_type.implements?(named)
         refuse(place, "#{bound_type.to_s} does not implement #{named.to_s}, required by `#{name}` in `#{definition.name}`")
       end
     end
@@ -7533,17 +7635,11 @@ pub class MainVisitor < TypeNodeHost
       bounds.each do |name, bound|
         bound_type = lookup_def_return(Path.new([name]).at(bound), owner, definition)
         named = check_bound_trait(name, bound, owner, definition)
-        next if named.nil? || meets_bound?(bound_type, named)
+        next if named.nil? || bound_type.implements?(named)
         refuse(place, "#{bound_type.to_s} does not implement #{named.to_s}, required by `where #{name} : #{named.to_s}` in `#{definition.name}`")
       end
     end
     nil
-  end
-
-  # Hosted's Type#implements? is macro_implements? here: a trait with an associated type is implemented as an instance of it and
-  # a bound names it bare, and a tuple implements what its generic does. A type it cannot answer for meets the bound.
-  private def meets_bound?(type : Type, trait_type : Type) : Bool
-    type.implements?(trait_type) || type.macro_implements?(trait_type) != false
   end
 
   # The trait a bound names, or nil after refusing one that names something else.
@@ -9598,6 +9694,18 @@ pub class MainVisitor < TypeNodeHost
             i = i + 1
             next
           end
+          if missing_name?(r, d)
+            left = CallMatch.restrict_by_parts(ts, (@program.def_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
+            if left.nil? || left.type.nil?
+              e_def << di
+              e_key << keys[i]
+              e_actual << arg_t
+              e_expected << WrittenRestriction.new(@program, r.to_s)
+              e_extra << false
+            end
+            i = i + 1
+            next
+          end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
@@ -9689,6 +9797,13 @@ pub class MainVisitor < TypeNodeHost
       arg_types_strs = args.map { |a| shown_name(type_of(a)) }
       told_overloads(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}", OverloadsHint.new(call_node, name, rec_type, listed, args))
     end
+  end
+
+  # Whether *restriction* of *definition* writes a name nothing has: a call it did not fail is told by what is written.
+  private def missing_name?(restriction : ASTNode, definition : Def) : Bool
+    return false if restriction.is_a?(Path) || restriction.is_a?(Self)
+    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.def_owner(definition) || @current_type, restriction)
+    found.is_a?(LookupError) && found.message.starts_with?("undefined constant ")
   end
 
   # What a refusal names a restriction by that holds a free variable (hosted compute_expected_type): the type it is with the
@@ -10765,294 +10880,6 @@ pub class MainVisitor < TypeNodeHost
     declared
   end
 
-  # The ivar (or class variable) `stmt` assigns the parameter `name` to, as written by the parser for
-  # an `@ivar : T` parameter and as a user writes it (`@ivar = param`): the variable's name, or nil.
-  # A parenthesized value (`@ivar = (param)`) is the same assignment: the parser wraps it in a
-  # one-expression `Expressions`.
-  def param_ivar_assign?(stmt : ASTNode, name : String) : String?
-    return nil unless stmt.is_a?(Assign)
-    asgn = stmt.as(Assign)
-    value = asgn.value
-    if value.is_a?(Expressions)
-      exps = value.as(Expressions).expressions
-      value = exps[0] if exps.size == 1
-    end
-    return nil unless value.is_a?(Var) && value.as(Var).name == name
-    target = asgn.target
-    return "@#{name}" if target.is_a?(InstanceVar) && target.as(InstanceVar).name == "@#{name}"
-    return "@@#{name}" if target.is_a?(ClassVar) && target.as(ClassVar).name == "@@#{name}"
-    nil
-  end
-
-  # Whether `type` is the bare generic a guess from a bare restriction leaves behind: the generic
-  # itself (`Box(T)`, `Greet(T)`), alone or as a union member. An instantiated declaration such as
-  # `Box(U)` in a generic owner is not bare: it names a storable type. A guessed ivar's entry holds
-  # the bare type, so this tells a class-body declaration from the guess this very assignment made.
-  def bare_declared_type?(type : Type) : Bool
-    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
-    if type.is_a?(UnionType)
-      type.as(UnionType).union_types.each do |member|
-        return true if bare_declared_type?(member)
-      end
-    end
-    false
-  end
-
-  # Whether every path through `stmt` assigns the variable `at_name`, from any value: the other
-  # branch of an `if` that stores a concrete parameter covers a bare parameter's branch, and the
-  # field is definitely set either way.
-  def ivar_assigned_definite?(stmt : ASTNode, at_name : String) : Bool
-    if stmt.is_a?(Assign)
-      target = stmt.as(Assign).target
-      return true if target.is_a?(InstanceVar) && target.as(InstanceVar).name == at_name
-      return true if target.is_a?(ClassVar) && target.as(ClassVar).name == at_name
-      return false
-    end
-    if stmt.is_a?(Expressions)
-      stmt.as(Expressions).expressions.each do |child|
-        return true if ivar_assigned_definite?(child, at_name)
-      end
-      return false
-    end
-    if stmt.is_a?(If)
-      node = stmt.as(If)
-      return ivar_assigned_definite?(node.then, at_name) && ivar_assigned_definite?(node.else, at_name)
-    end
-    if stmt.is_a?(Case)
-      node = stmt.as(Case)
-      return false if node.else.nil?
-      return false unless ivar_assigned_definite?(node.else.as(ASTNode), at_name)
-      node.whens.each do |when_node|
-        return false unless ivar_assigned_definite?(when_node.body, at_name)
-      end
-      return true
-    end
-    false
-  end
-
-  # Whether a parameter of `target_def` is restricted by a bare generic type (alone or as a
-  # union member), as the ivar hook above tests each parameter.
-  def bare_restricted_param?(target_def : Def, rec_type : Type, name : String) : Bool
-    target_def.args.each do |arg|
-      next unless arg.name == name
-      restriction_node = arg.restriction
-      return false if restriction_node.nil?
-      rn = restriction_node.as(ASTNode)
-      if rn.is_a?(Union)
-        rn.as(Union).types.each do |member_node|
-          next unless member_node.is_a?(Path)
-          if (member_type = lookup_declared?(member_node, rec_type))
-            mt = member_type.as(Type)
-            return true if mt.is_a?(GenericClassType) || mt.is_a?(GenericModuleType) ||
-                           ((mt.is_a?(GenericModuleInstanceType) || mt.is_a?(GenericClassInstanceType)) && TypeQueries.unbound?(mt))
-          end
-        end
-        return false
-      end
-      if rn.is_a?(Path)
-        if (declared = lookup_declared?(rn, rec_type))
-          dt = declared.as(Type)
-          return dt.is_a?(GenericClassType) || dt.is_a?(GenericModuleType) ||
-            ((dt.is_a?(GenericModuleInstanceType) || dt.is_a?(GenericClassInstanceType)) && TypeQueries.unbound?(dt))
-        end
-      end
-      return false
-    end
-    false
-  end
-
-  # The type a parameter carries in this typing of its def, before the body is typed: the matched
-  # call argument where the call bound one, else the argument node's type, else the restriction
-  # resolved under the owner. A splat parameter binds a tuple, which this pre-body scan does not
-  # judge (nil).
-  def param_value_type?(target_def : Def, rec_type : Type, index : Int32, args : Array(ASTNode), call_node : Call?) : Type?
-    return nil if index < 0 || index >= target_def.args.size
-    if (splat = target_def.splat_index) && splat.as(Int32) == index
-      return nil
-    end
-    if call_node
-      if (matched = @matched_call_args[call_node]?) && index < matched.size
-        return matched[index]
-      end
-    end
-    if index < args.size
-      if t = child_type(args[index])
-        return t
-      end
-    end
-    param = target_def.args[index]
-    if restriction = param.restriction
-      return lookup_declared?(restriction, rec_type)
-    end
-    nil
-  end
-
-  # The type a branch assignment's value carries before the body is typed, for the shapes a type
-  # can be read off statically: a literal, a parameter (by its matched or restricted type), and a
-  # `T.new` call. Anything else is nil here, and the caller does not judge it.
-  def ivar_value_type?(value : ASTNode, target_def : Def, rec_type : Type, args : Array(ASTNode), call_node : Call?) : Type?
-    if value.is_a?(BoolLiteral)
-      return @program.bool_type
-    end
-    if value.is_a?(CharLiteral)
-      return @program.char_type
-    end
-    if value.is_a?(StringLiteral)
-      return @program.string_type
-    end
-    if value.is_a?(NilLiteral)
-      return @program.nil_type
-    end
-    if value.is_a?(NumberLiteral)
-      return type_from_literal_kind(value.as(NumberLiteral).kind)
-    end
-    if value.is_a?(Var)
-      vname = value.as(Var).name
-      idx = 0
-      target_def.args.each do |a|
-        if a.name == vname
-          return param_value_type?(target_def, rec_type, idx, args, call_node)
-        end
-        idx += 1
-      end
-      return nil
-    end
-    if value.is_a?(Call)
-      c = value.as(Call)
-      if c.name == "new"
-        if obj = c.obj
-          return lookup_declared?(obj, rec_type)
-        end
-      end
-      return nil
-    end
-    nil
-  end
-
-  # The concrete types assigned to `at_name` under `stmt`, in hosted's branch walk: assignments of
-  # the bare parameter (or of any bare-restricted parameter) are not concrete; an assignment whose
-  # type cannot be read statically makes the result true and is left out of `concrete`, so the
-  # caller keeps the permissive skip for shapes it cannot judge.
-  def ivar_branch_concrete_types?(stmt : ASTNode, at_name : String, bare_name : String, target_def : Def, rec_type : Type, args : Array(ASTNode), call_node : Call?, concrete : Array(Type)) : Bool
-    if stmt.is_a?(Assign)
-      asgn = stmt.as(Assign)
-      target = asgn.target
-      hit = (target.is_a?(InstanceVar) && target.as(InstanceVar).name == at_name) || (target.is_a?(ClassVar) && target.as(ClassVar).name == at_name)
-      return false unless hit
-      value = asgn.value
-      if value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
-        value = value.as(Expressions).expressions[0]
-      end
-      if value.is_a?(Var)
-        vname = value.as(Var).name
-        return false if vname == bare_name
-        return false if bare_restricted_param?(target_def, rec_type, vname)
-      end
-      if vt = ivar_value_type?(value, target_def, rec_type, args, call_node)
-        concrete << vt
-        return false
-      end
-      return true
-    end
-    if stmt.is_a?(Expressions)
-      unknown = false
-      stmt.as(Expressions).expressions.each do |child|
-        unknown = true if ivar_branch_concrete_types?(child, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
-      end
-      return unknown
-    end
-    if stmt.is_a?(If)
-      node = stmt.as(If)
-      unknown = ivar_branch_concrete_types?(node.then, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
-      unknown = true if ivar_branch_concrete_types?(node.else, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
-      return unknown
-    end
-    if stmt.is_a?(While)
-      return ivar_branch_concrete_types?(stmt.as(While).body, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
-    end
-    if stmt.is_a?(Until)
-      return ivar_branch_concrete_types?(stmt.as(Until).body, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
-    end
-    if stmt.is_a?(Case)
-      node = stmt.as(Case)
-      unknown = false
-      if else_node = node.else
-        unknown = true if ivar_branch_concrete_types?(else_node, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
-      end
-      node.whens.each do |when_node|
-        unknown = true if ivar_branch_concrete_types?(when_node.body, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
-      end
-      return unknown
-    end
-    false
-  end
-
-  # The assignment `param_ivar_assign?` finds under `stmt`, nested in conditionals and loops
-  # included, as hosted's walk sees it: `[name]` when every path assigns it, `[name, "conditional"]`
-  # when only some path does (an `if`/`case` branch, a loop body, a modifier), and empty when no
-  # path does. Sequences keep scanning past a conditional hit: a later unconditional assignment in
-  # the same sequence is the definite one. Nested defs and blocks are a new scope, never scanned.
-  def param_ivar_assign_scan?(stmt : ASTNode, name : String) : Array(String)
-    if (found = param_ivar_assign?(stmt, name))
-      return [found]
-    end
-    if stmt.is_a?(Expressions)
-      conditional : String? = nil
-      stmt.as(Expressions).expressions.each do |child|
-        found = param_ivar_assign_scan?(child, name)
-        next if found.empty?
-        return found if found.size == 1
-        conditional ||= found[0]
-      end
-      return conditional ? [conditional, "conditional"] : [] of String
-    end
-    if stmt.is_a?(If)
-      node = stmt.as(If)
-      then_found = param_ivar_assign_scan?(node.then, name)
-      else_found = param_ivar_assign_scan?(node.else, name)
-      if !then_found.empty? && then_found.size == 1 && ivar_assigned_definite?(node.else, then_found[0])
-        return [then_found[0]]
-      end
-      if !else_found.empty? && else_found.size == 1 && ivar_assigned_definite?(node.then, else_found[0])
-        return [else_found[0]]
-      end
-      return [then_found[0], "conditional"] unless then_found.empty?
-      return [else_found[0], "conditional"] unless else_found.empty?
-      return [] of String
-    end
-    if stmt.is_a?(While)
-      found = param_ivar_assign_scan?(stmt.as(While).body, name)
-      return [] of String if found.empty?
-      return [found[0], "conditional"]
-    end
-    if stmt.is_a?(Until)
-      found = param_ivar_assign_scan?(stmt.as(Until).body, name)
-      return [] of String if found.empty?
-      return [found[0], "conditional"]
-    end
-    if stmt.is_a?(Case)
-      node = stmt.as(Case)
-      bare_name : String? = nil
-      if else_node = node.else
-        found = param_ivar_assign_scan?(else_node, name)
-        bare_name = found[0] unless found.empty?
-      end
-      node.whens.each do |when_node|
-        found = param_ivar_assign_scan?(when_node.body, name)
-        if bare_name.nil? && !found.empty?
-          bare_name = found[0]
-        end
-      end
-      return [] of String if bare_name.nil?
-      at_name = bare_name.as(String)
-      if node.else && ivar_assigned_definite?(node.else.as(ASTNode), at_name) && node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }
-        return [at_name]
-      end
-      return [at_name, "conditional"]
-    end
-    [] of String
-  end
-
   # Whether a written return type names `self` (alone, as `self.class`, in a union or as a type argument).
   def written_self_type?(node : ASTNode) : Bool
     return true if node.is_a?(Self)
@@ -11699,133 +11526,6 @@ pub class MainVisitor < TypeNodeHost
     while i < target_def.args.size
       param = target_def.args[i]
       param_type : Type? = nil
-      # Hosted: an `@ivar : T` parameter (and an `@ivar = param` in the body) declares the ivar by
-      # guess from the parameter's restriction, and a bare generic restriction — alone or as a union
-      # member — names no storable type, so the ivar is left with none: alone it refuses as
-      # can't-infer, in a union as a union member. The parser strips the `@` from the parameter's
-      # name and writes the assignment into the body, so that assignment is what marks the parameter
-      # an ivar's. Checked where the def is first typed, so a def nothing calls stays as hosted's does.
-      if restriction_node = param.restriction
-        bare_union_member : ASTNode? = nil
-        bare_union_type : Type? = nil
-        bare_plain = false
-        if restriction_node.is_a?(Union)
-          restriction_node.as(Union).types.each do |member_node|
-            next unless member_node.is_a?(Path)
-            member_type = lookup_declared?(member_node, rec_type)
-            next if member_type.nil?
-            mt = member_type.as(Type)
-            if mt.is_a?(GenericClassType) || mt.is_a?(GenericModuleType)
-              bare_union_member = member_node
-              bare_union_type = mt
-              break
-            elsif mt.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(mt)
-              bare_union_member = member_node
-              bare_union_type = mt.as(GenericModuleInstanceType).generic_type
-              break
-            elsif mt.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(mt)
-              bare_union_member = member_node
-              bare_union_type = mt.as(GenericClassInstanceType).generic_type
-              break
-            end
-          end
-        elsif restriction_node.is_a?(Path)
-          declared = lookup_declared?(restriction_node, rec_type)
-          if declared
-            dt = declared.as(Type)
-            bare_plain = dt.is_a?(GenericClassType) || dt.is_a?(GenericModuleType) ||
-                         (dt.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(dt)) ||
-                         (dt.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(dt))
-          end
-        end
-        if bare_union_member || bare_plain
-          assigned_name : String? = nil
-          conditional_assign = false
-          if body_node = target_def.body
-            found = param_ivar_assign_scan?(body_node, param.name)
-            unless found.empty?
-              assigned_name = found[0]
-              conditional_assign = found.size > 1
-            end
-          end
-          if assigned_name
-            owner_type : Type = rec_type
-            owner_type = owner_type.as(MetaclassType).instance_type if owner_type.is_a?(MetaclassType)
-            owner_type = owner_type.as(VirtualType).base_type if owner_type.is_a?(VirtualType)
-            # A variable the class body already declares keeps the declared type, so nothing is
-            # inferred from the bare parameter: the assignment is hosted's, and builds. A merely
-            # conditional assignment still leaves it possibly Nil on some path, which hosted
-            # refuses against the declared type (class variables and Nil-declared fields aside).
-            declared_var : MetaTypeVar? = nil
-            if assigned_name.starts_with?("@@")
-              cvar_owner : Type = owner_type
-              cvar_owner = cvar_owner.as(GenericInstanceType).generic_type if cvar_owner.is_a?(GenericInstanceType)
-              declared_var = cvar_owner.as(ModuleType).lookup_class_var?(assigned_name) if cvar_owner.is_a?(ModuleType)
-            else
-              declared_var = owner_type.lookup_instance_var?(assigned_name)
-            end
-            # The assignment itself guesses an undeclared variable's entry with the bare type, so
-            # a lookup hit carrying that (or no) type is no declaration: only a concrete one skips.
-            if declared_var
-              if (guessed_type = declared_var.var_type).nil? || bare_declared_type?(guessed_type.as(Type))
-                declared_var = nil
-              end
-            end
-            concrete_typed = false
-            branch_bare : Type? = nil
-            branch_concrete : Type? = nil
-            if (hb = target_def.body) && !conditional_assign
-              # Hosted guesses an undeclared ivar's type from its concrete assignments (a bare
-              # assignment names no storable type), freezes that merged type, then checks the bare
-              # value, instantiated at this call, against it. Only a concrete branch type that
-              # accepts the bare value skips can't-infer; an incompatible one refuses must-be.
-              concrete_types = [] of Type
-              unknown_concrete = ivar_branch_concrete_types?(hb, assigned_name, param.name, target_def, rec_type, args, call_node, concrete_types)
-              if unknown_concrete
-                concrete_typed = true
-              elsif !concrete_types.empty?
-                if (bare_t = param_value_type?(target_def, rec_type, i, args, call_node))
-                  merged_concrete = @program.type_merge(concrete_types)
-                  if assigned_name.starts_with?("@@")
-                    merged_concrete = @program.type_merge(merged_concrete, @program.nil_type)
-                  end
-                  if bare_t.subtype_of?(merged_concrete)
-                    concrete_typed = true
-                  else
-                    branch_bare = bare_t
-                    branch_concrete = merged_concrete
-                  end
-                else
-                  concrete_typed = true
-                end
-              end
-            end
-            if declared_var.nil? && !concrete_typed
-              if (member_node = bare_union_member) && (bt = bare_union_type)
-                refuse(member_node, "can't use #{bt.to_s} in unions yet, use a more specific type")
-              elsif (fc = branch_concrete) && (fb = branch_bare)
-                if assigned_name.starts_with?("@@")
-                  mv_owner : Type = owner_type
-                  mv_owner = mv_owner.as(GenericInstanceType).generic_type if mv_owner.is_a?(GenericInstanceType)
-                  refuse(param, "class variable '#{assigned_name}' of #{mv_owner.to_s} must be #{fc.to_s}, not #{fb.to_s}")
-                else
-                  refuse(param, "instance variable '#{assigned_name}' of #{owner_type.to_s} must be #{fc.to_s}, not #{fb.to_s}")
-                end
-              else
-                unless owner_type.is_a?(SemanticProgram)
-                  if assigned_name.starts_with?("@@")
-                    bare_owner : Type = owner_type
-                    bare_owner = bare_owner.as(GenericInstanceType).generic_type if bare_owner.is_a?(GenericInstanceType)
-                    refuse(param, untyped_variable(param, "class variable", assigned_name, bare_owner))
-                  else
-                    refuse(param, untyped_variable(param, "instance variable", assigned_name, owner_type))
-                  end
-                end
-              end
-            end
-          end
-        end
-      end
       splat_index = target_def.splat_index
       if splat_index && i == splat_index.as(Int32)
         # Hosted call.cr binds the splat local to a tuple, including the empty tuple.

@@ -1844,8 +1844,8 @@ pub class TypeQueries
     false
   end
 
-  # Hosted extern? and extern_union?: a C struct or union (a lib's, or one marked `@[Extern]`). Hosted packed?: one
-  # marked packed, which the port does not build, so it answers false as the hosted base class does.
+  # Hosted extern?, extern_union? and packed?: a C struct or union (a lib's, or one marked `@[Extern]`), and a struct
+  # marked `@[Packed]`.
   def self.extern?(type : Type) : Bool
     type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).extern
   end
@@ -1855,7 +1855,7 @@ pub class TypeQueries
   end
 
   def self.packed?(type : Type) : Bool
-    false
+    type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).packed
   end
 
   # Hosted sizeof_type is computed from layouts, which the port does not build yet.

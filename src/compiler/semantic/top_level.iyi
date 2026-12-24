@@ -19,7 +19,7 @@ import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/strings::{MacroStrings}
 import compiler/macros/trace::{MacroTrace}
-import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroInstanceVarFact, MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
@@ -2961,6 +2961,8 @@ pub class NonGenericClassType < ClassType
   # `extern_union?` for a union.
   property extern : Bool = false
   property extern_union : Bool = false
+  # Marked `@[Packed]`: its fields follow one another with nothing between them (hosted `packed?`).
+  property packed : Bool = false
 
   # The hosted program makes `Nil`, `Bool`, `Char`, the integers, the floats and `Symbol` PrimitiveTypes, for which
   # `class?` is false; the port declares them as plain classes of the program's own table.
@@ -4151,6 +4153,26 @@ pub class MacroTypeKeys
     @@described = [] of DeriveType
     @@made = Hash(UInt64, UInt64).new
     nil
+  end
+
+  # The layout `sizeof` and `alignof` answer in macro code for a type that is no union and no instance of a tuple, a
+  # static array, a pointer or a proc: those are read from their text. Nil for a type hosted calls unstable (stable_abi?,
+  # macros/interpreter.cr): a struct takes fields and a module takes types from any later file.
+  def self.layout(key : UInt64) : MacroLayout?
+    type = @@described[key.to_i32 - 1].made_type
+    return nil if type.nil?
+    value_layout(type.as(Type))
+  end
+
+  private def self.value_layout(type : Type) : MacroLayout?
+    return value_layout(type.as(EnumType).base_type) if type.is_a?(EnumType)
+    return value_layout(type.as(TypeDefType).typedef) if type.is_a?(TypeDefType)
+    if type.namespace.nil? || type.namespace.is_a?(SemanticProgram)
+      scalar = MacroLayout.scalar(type.full_name)
+      return scalar if scalar
+    end
+    return nil if type.is_a?(AnnotationType) || !type.is_a?(NonGenericClassType) || type.struct?
+    MacroLayout.reference
   end
 
   # *facts* keyed for a made type, devirtualized as hosted devirtualizes both sides of the comparison.
@@ -6104,6 +6126,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def initialize
+    MacroLayout.lookup = ->(key : UInt64) : MacroLayout? { MacroTypeKeys.layout(key) }
     @type_bodies = [] of TypeBody
     @initial_type_names = Set(String).new
     @merge_hook = nil
@@ -6851,18 +6874,15 @@ pub class SemanticProgram < NonGenericModuleType
       # Hosted type_lookup.cr:217-229 virtualizes each member before merging, and the merge removes a member's alias
       # (type_merge.cr:141 `type.remove_alias`), recursive or not: `alias AN = AU | Nil` is `(Int32 | String | Nil)`,
       # `Rec | Nil` is `(Array(Rec) | Int32 | Nil)`. Only an alias being resolved now stays itself.
-      missing : Type? = nil
       types = u.types.map do |t|
         member = lookup_type_node(t, current_type)
-        missing = member if missing.nil? && member.is_a?(UnresolvedType)
         if hook = @merge_hook
           hook.virtual_of(recursive_alias_now?(member) ? member : remove_alias(member))
         else
           member
         end
       end
-      # A union with a name nothing has is no more a type than the name.
-      missing || type_merge(types)
+      type_merge(types)
     elsif node.is_a?(Metaclass)
       m = node.as(Metaclass)
       base = lookup_type_node(m.name, current_type)
@@ -9172,6 +9192,10 @@ pub class TopLevelVisitor < Visitor
     found
   end
 
+  def packed_annotation?(ann : Annotation) : Bool
+    lookup_annotation_type(ann.path).object_id == @program.types["Packed"].object_id
+  end
+
   # Hosted lookup_annotation (semantic_visitor.cr 2297-2311), asked of every annotation written before a declaration that
   # takes them (process_annotations): one that names no type, or a type that is no annotation, is an error, and the
   # declaration is not read past it.
@@ -9185,6 +9209,23 @@ pub class TopLevelVisitor < Visitor
         raise_at(ann, "#{ann.path} is not an annotation, it's a #{kind.type_desc}")
       end
       refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id
+    end
+    nil
+  end
+
+  # The annotations written before a type declaration, checked and taken from the declarations in its body.
+  private def take_annotations : Array(Annotation)
+    check_pending_annotations(false)
+    taken = @pending_annotations
+    @pending_annotations = [] of Annotation
+    taken
+  end
+
+  private def add_annotations(type : ModuleType, annotations : Array(Annotation)) : Nil
+    annotations.each do |written|
+      if kind = annotation_type_of?(written)
+        type.add_annotation(kind, written)
+      end
     end
     nil
   end
@@ -9204,6 +9245,8 @@ pub class TopLevelVisitor < Visitor
       end
       refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id
       type.add_annotation(annotation_type.as(AnnotationType), ann)
+      # Hosted top_level_visitor.cr 310: on a struct that is not generic.
+      type.as(NonGenericClassType).packed = true if type.is_a?(NonGenericClassType) && type.struct? && packed_annotation?(ann)
       if annotation_type.object_id == @program.types["Share"].object_id
         # A claim, kept for a module that says it handles what the compiler does not check
         # (hosted top_level_visitor.cr 239-250, SPEC.md III.13).
@@ -9312,7 +9355,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : ModuleDef) : Bool
-    check_pending_annotations(false)
+    annotations = take_annotations
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : ModuleType
@@ -9353,13 +9396,7 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       type.visibility = vis
     end
-    # Hosted visit(ModuleDef) takes the annotations written before the module (process_annotations), as a class does.
-    @pending_annotations.each do |written|
-      if kind = annotation_type_of?(written)
-        type.add_annotation(kind, written)
-      end
-    end
-    @pending_annotations = [] of Annotation
+    add_annotations(type, annotations)
 
     @program.declared_scopes[node.name] = type
     old_type = @current_type
@@ -9383,7 +9420,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : TraitDef) : Bool
-    check_pending_annotations(false)
+    annotations = take_annotations
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : TraitType
@@ -9454,6 +9491,7 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
+    add_annotations(type, annotations)
     @program.declared_scopes[node.name] = type
     old_type = @current_type
     @current_type = type
@@ -9470,7 +9508,7 @@ pub class TopLevelVisitor < Visitor
   # without it, a generic target is refused. A second impl is refused before the body is
   # declared, and the answers to the trait's associated types are checked after it.
   def visit(node : ImplDef) : Bool
-    check_pending_annotations(false)
+    annotations = take_annotations
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
@@ -9531,6 +9569,8 @@ pub class TopLevelVisitor < Visitor
         return refuse_impl_at(node, message)
       end
     end
+
+    add_annotations(target_mod, annotations)
 
     if message = check_single_impl(trait_type, target_mod)
       return refuse_impl_at(node, message)
@@ -11513,6 +11553,7 @@ pub class TopLevelVisitor < Visitor
     type.struct = true
     type.extern = true
     type.extern_union = node.union
+    type.packed = !node.union && @pending_annotations.any? { |ann| packed_annotation?(ann) }
     if loc = node.location
       type.add_location(loc)
     end

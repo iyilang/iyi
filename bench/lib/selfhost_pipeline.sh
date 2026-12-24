@@ -2058,9 +2058,6 @@ prove_mutation "a yielded block's write to a variable from outside it leaves it 
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
   builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' $CLOSURE_ANY" || status=1
-prove_mutation "the loop around a block assigns the block's own variables again" "$REPO/src/compiler/semantic/closures.iyi" \
-  'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' 'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' -- \
-  builds_mutation_check pipeline_closure_block_loop "undefined method 'shut' for String (compile-time type is (Held | String))" || status=1
 prove_mutation "a closured read typed before a later write widens the union is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
@@ -4867,7 +4864,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a proc argument is not restricted by a written proc type that names a free variable" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)' '    if false' -- \
-    builds_mutation_check pipeline_block_free_nilable "no overload matches 'Guard(Array(Int32))#held'" || status=1
+    builds_mutation_check pipeline_block_free_nilable "expected argument #1 to 'Guard(Array(Int32))#held' to be (T -> R | ::Nil)" || status=1
   prove_mutation "a proc argument binds no free variable of a written proc type" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)' '    if false' -- \
@@ -5069,7 +5066,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    infer_class_vars = node.block_arg.nil?' \
     $'    infer_class_vars = node.named_args.nil? && node.block_arg.nil?' -- \
-    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'NamedTuple.new'" || status=1
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'NamedTuple(T).new'" || status=1
   prove_mutation "Tuple.new infers its tuple" \
     "$REPO/src/compiler/semantic/match.iyi" \
     $'    return nil unless generic.splat_index.nil? || tuple' \

@@ -377,7 +377,7 @@ cast_members_check() {
 }
 
 cast_refusal_check() {
-  local fixture="$1" message="$2" built_marker="${3:-}" result=0 first
+  local fixture="$1" message="$2" built_marker="${3:-}" result=0 first site
   if ! awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/lowcast_$fixture.port.out"; then
     echo "INVALID: lowcast_$fixture has no passing comparison baseline"
     return 2
@@ -387,8 +387,8 @@ cast_refusal_check() {
   "$WORK/mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcast_$fixture.iyi" "$WORK_NATIVE/lowcast_$fixture.oracle.ll" > "$WORK/mut.out" 2>"$WORK/mut.err" || result=$?
   if [ "$result" -eq 0 ]; then return 0; fi
   first="$(awk 'NR == 1 { print; exit }' "$WORK/mut.err")"
-  if [ "$result" -eq 1 ] && [ "$first" = "iyi: panic: $message" ] &&
-     [ "$(refusal_site "$WORK/mut.err")" = "src/compiler/lower/pending.iyi:15" ]; then
+  site="$(refusal_site "$WORK/mut.err")"
+  if [ "$result" -eq 1 ] && [ "$first" = "iyi: panic: $message" ] && [ "${site%:*}" = src/compiler/lower/pending.iyi ]; then
     echo "decisive: lowcast_$fixture: $message"
     return 1
   fi

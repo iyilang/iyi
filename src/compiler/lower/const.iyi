@@ -20,7 +20,7 @@ import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVars, MarkEvent, MarkRecord, MarkStep}
-import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
+import compiler/lower/helpers::{build_string_constant, float_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
@@ -196,7 +196,7 @@ pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : I
       # Hosted `visit(NumberLiteral)` reads the text with `to_f64`. The point is the float; the lexer has
       # already dropped a suffix, so `1.5` and `1.5_f32` both parse, and an integer literal a declaration retyped to a
       # float type (hosted check_automatic_cast) is the same number. The declared type picks double or float.
-      return low.builder.const_float(low.typer.llvm_type(typ), text.to_f)
+      return float_constant(low, low.typer.llvm_type(typ), text)
     end
     if ir.int? && ir.bits == 128
       result = MathInterpreter.new.interpret(value)
@@ -351,7 +351,7 @@ pub def initialize_simple_const(low : Lowerer, const : Compiler::Semantic::TopLe
   global = declare_const_global(low, name, ir, st)
   st.no_init_flag = true
   if float_const?(const)
-    global.initializer = low.builder.const_float(ir, const.value.as(NumberLiteral).value.to_f)
+    global.initializer = float_constant(low, ir, const.value.as(NumberLiteral).value)
   elsif symbol_const?(const)
     global.initializer = low.builder.const_int(ir, symbol_index(low, const.value.as(SymbolLiteral).value).to_i64)
   else

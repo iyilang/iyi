@@ -11,7 +11,7 @@ module compiler/lower/helpers
 
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, DebugLoc}
 import compiler/foundation/location::{Location}
-import compiler/ir/values::{Value, u64_as_i64}
+import compiler/ir/values::{Value, double_bits, double_of_bits, single_bits, u64_as_i64}
 import compiler/semantic/match::{NumericAutocast}
 import compiler/semantic/math_interpreter::{MathInterpreter, MathValue}
 import compiler/ir/function::{Function, Global, Linkage, DebugSubprogram}
@@ -638,12 +638,65 @@ pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : F
   fn
 end
 
+# The decimal *text* as a constant of the float type *ir*, rounded once: a single is the one nearest the decimal, as the hosted
+# LLVMConstRealOfString reads it, not the one nearest the double nearest it (`1.00000005960464477539062500001_f32`).
+pub def float_constant(low : Lowerer, ir : IrType, text : String) : Inst
+  value = text.to_f
+  if ir.float32? && value != 0.0
+    bits = double_bits(value)
+    above = double_of_bits(bits + 1_i64)
+    below = double_of_bits(bits - 1_i64)
+    # A double halfway between two singles: the decimal it was read from is above it, below it or that very number.
+    if single_bits(above) != single_bits(below)
+      side = decimal_side(text, bits)
+      value = above if side > 0
+      value = below if side < 0
+    end
+  end
+  low.builder.const_float(ir, value)
+end
+
+# How far from zero the decimal *text* is beside the double of the pattern *bits*: 1 for farther, -1 for nearer, 0 for as far.
+def decimal_side(text : String, bits : Int64) : Int32
+  digits = IyiBig.new(0_u64)
+  exponent = 0
+  point = false
+  at = 0
+  while at < text.bytesize
+    byte = text.byte_at(at)
+    if byte == 46_u8
+      point = true
+    elsif byte == 101_u8 || byte == 69_u8
+      exponent = exponent + text[at + 1, text.bytesize - at - 1].to_i
+      break
+    elsif byte >= 48_u8
+      digits.mul_small(10_u64)
+      digits.add_small((byte - 48_u8).to_u64)
+      exponent = exponent - 1 if point
+    end
+    at = at + 1
+  end
+  power = ((bits >> 52) & 0x7FF_i64).to_i32 - 1075
+  held = IyiBig.new(((bits & 0xFFFFFFFFFFFFF_i64) | 0x10000000000000_i64).to_u64)
+  if exponent < 0
+    held.mul_pow10(0 - exponent)
+  else
+    digits.mul_pow10(exponent)
+  end
+  if power < 0
+    digits.shl(0 - power)
+  else
+    held.shl(power)
+  end
+  digits.compare(held)
+end
+
 # A number literal passed to a lib fun: a constant of the type the record gives it (the C parameter's type),
 # as the hosted pass rewrites the literal's type.
 pub def lib_number_value(low : Lowerer, node : NumberLiteral, t : Type) : Value
   ir = low.typer.llvm_type(t)
   if primitive_kind(t) == "float"
-    return low.builder.const_float(ir, node.value.to_f).as(Value)
+    return float_constant(low, ir, node.value).as(Value)
   end
   if ir.bits == 128 && (target_kind = NumericAutocast.integer_kind(t.full_name))
     # A 128-bit target holds every digit the literal writes, past a 64-bit word (`UInt64`'s maximum, an `Int128` bound).

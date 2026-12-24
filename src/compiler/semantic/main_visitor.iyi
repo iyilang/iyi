@@ -14,7 +14,7 @@ import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType, WrittenRestriction}
 import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
 import compiler/semantic/top_level::{NoReturnType, symbol_enum_target}
 import compiler/semantic/top_level::{LibFun, LibType}
@@ -477,6 +477,13 @@ pub class ProbeCollect
   getter failed : Hash(String, Refusal) = Hash(String, Refusal).new
   # The refusals (by object id) that are a probe's first.
   @told : Set(UInt64) = Set(UInt64).new
+  # What the instances typed in this probe failed with, in order.
+  @probe_failures : Array(Refusal) = [] of Refusal
+  # Where the missing names the probes were told are written. The def one of them types (its return type) is left without a type, and
+  # a later call of it is told nothing.
+  @told_names : Array(Location) = [] of Location
+  # The missing name the probe is told, until the instance that wrote it fails with it.
+  @missing : String? = nil
   # The instances typed inside a pass of statements that left refusals the pass may still take back: the key, the number of
   # refusals before it, and its first. The pass that settles raises what it kept (MainVisitor#raise_refusal), and these are failed then.
   @pending_keys : Array(String) = [] of String
@@ -491,6 +498,8 @@ pub class ProbeCollect
     @pending_keys.clear
     @pending_marks.clear
     @pending_refusals.clear
+    @probe_failures.clear
+    @missing = nil
   end
 
   def note(refusal : Refusal, deferred : Bool) : Nil
@@ -505,8 +514,25 @@ pub class ProbeCollect
   end
 
   # The probe wrote *missing*, a name the program could not resolve, before anything it refused: hosted stopped there.
-  def note_missing(missing : String?) : Nil
-    @first = missing if @first.nil?
+  def note_missing(missing : String?, at : Location?) : Nil
+    return nil if missing.nil? || !@first.nil?
+    @first = missing
+    @told_names << at unless at.nil?
+    # The instance that wrote the name failed with it, and the probe tells it.
+    if met = @probe_failures.find { |refusal| refusal.reason == missing }
+      @told.add(met.object_id)
+    else
+      @missing = missing
+    end
+    nil
+  end
+
+  # Whether a probe was told of the missing name *type* stands for.
+  def told_name?(type : UnresolvedType) : Bool
+    return false if @told_names.empty?
+    at = type.written_at
+    return false if at.nil?
+    @told_names.any? { |told| told.line_number == at.line_number && told.column_number == at.column_number && told.filename == at.filename }
   end
 
   # Whether the probe being typed was told nothing yet.
@@ -537,7 +563,14 @@ pub class ProbeCollect
   # The instance met the refusal *refusal*: it is failed. One whose refusal a probe was told keeps that one when the call
   # that told it typed the instance again.
   def fail(key : String, refusal : Refusal) : Nil
-    @failed[key] = refusal unless told_instance?(key)
+    return nil if told_instance?(key)
+    @failed[key] = refusal
+    @probe_failures << refusal
+    if refusal.reason == @missing
+      @told.add(refusal.object_id)
+      @missing = nil
+    end
+    nil
   end
 
   # The pass settled with its refusals: the instances that met one the list still holds are failed.
@@ -554,9 +587,9 @@ pub class ProbeCollect
   end
 
   # *missing* is the first name the probe wrote that the program could not resolve, met after its first refusal or with none.
-  def end_probe(missing : String?) : Nil
+  def end_probe(missing : String?, at : Location?) : Nil
     @live = false
-    @first = missing if @first.nil?
+    note_missing(missing, at)
     if said = @first
       @messages << said
       @deferrals << @first_deferred
@@ -1053,6 +1086,8 @@ pub class MainVisitor < TypeNodeHost
   @new_generic : GenericClassType? = nil
   # Set for a run that collects the probes that do not type (compile): each probe is typed in total mode and the run goes on.
   property probe_collect : ProbeCollect? = nil
+  # The nodes (by object id) a missing name left without a type that an earlier probe was told of.
+  @told_untyped : Set(UInt64) = Set(UInt64).new
 
   # Whether a definition probe is being typed in total mode: a refusal there is kept, not raised.
   def probe_live? : Bool
@@ -1067,7 +1102,7 @@ pub class MainVisitor < TypeNodeHost
     return nil unless collect = @probe_collect
     return nil unless collect.live
     return nil if @speculation.depth > 0 || @dead_depth > 0
-    collect.note_missing(@program.take_probe_missing)
+    collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
     collect.note(@refusals[@refusals.size - 1], LateInstances.defer?)
     nil
   end
@@ -1076,7 +1111,7 @@ pub class MainVisitor < TypeNodeHost
   def raise_refusal(kept : Refusal) : Nil
     if collect = @probe_collect
       if collect.live
-        collect.note_missing(@program.take_probe_missing)
+        collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
         collect.note(kept, LateInstances.defer?)
         collect.settle(@refusals)
         return nil
@@ -1487,7 +1522,13 @@ pub class MainVisitor < TypeNodeHost
 
   def set_type(node : ASTNode, type : Type) : Type
     if type.is_a?(UnresolvedType)
-      untyped(node, "undefined constant #{type.name}")
+      reason = "undefined constant #{type.name}"
+      if (collect = @probe_collect) && collect.live && collect.told_name?(type)
+        @untyped_reasons[node] = reason
+        @told_untyped.add(node.object_id)
+      else
+        untyped(node, reason)
+      end
       return type
     end
     @node_types[node] = type
@@ -1599,6 +1640,15 @@ pub class MainVisitor < TypeNodeHost
       record_refusal(node, reason)
       note_probe_refusal unless reason == LEAF_CALL_REASON
     end
+    false
+  end
+
+  # The call *node* has no type since its argument *arg* has none; nothing more is told when that is a missing name an earlier
+  # probe was told.
+  private def untyped_argument(node : ASTNode, arg : ASTNode) : Bool
+    return untyped(node, "an argument was not typed: #{arg}") unless @told_untyped.includes?(arg.object_id)
+    @untyped_reasons[node] = "an argument was not typed: #{arg}"
+    @told_untyped.add(node.object_id)
     false
   end
 
@@ -5953,6 +6003,7 @@ pub class MainVisitor < TypeNodeHost
       @needs_type_filters = 0
       @in_definition_probe = true
       @reach_probing = true
+      enter_frame(nil)
       LateInstances.begin_root
       if live = collect
         live.begin_probe(i)
@@ -5963,7 +6014,7 @@ pub class MainVisitor < TypeNodeHost
       if live = collect
         @total = false
         @program.probing = false
-        live.end_probe(@program.take_probe_missing)
+        live.end_probe(@program.take_probe_missing, @program.probe_missing_at)
       end
       @in_definition_probe = false
       @reach_probing = false
@@ -5977,7 +6028,7 @@ pub class MainVisitor < TypeNodeHost
   # The probe being typed raised *message*. The instances it was typing when it met its first error are what hosted's error
   # leaves: kept with the type they declare. One started after that error hosted never typed, and the next call does.
   def keep_raised_probe(collect : ProbeCollect, message : String) : Nil
-    collect.note_missing(@program.take_probe_missing)
+    collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
     raised = Refusal.new(message, nil, 0, 0, nil, Nop.new)
     first = collect.first?
     collect.note(raised, LateInstances.defer?)
@@ -5992,7 +6043,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     @speculation.entries.each { |entry| @def_instances.delete(entry.key) if entry.dirty }
-    collect.end_probe(nil)
+    collect.end_probe(nil, nil)
     collect.raised = true
     @program.probing = false
     nil
@@ -7214,10 +7265,10 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # A trait with an associated type is implemented as an instance of it, one for each answer, and a bound names it bare.
+  # Hosted's Type#implements? is macro_implements? here: a trait with an associated type is implemented as an instance of it and
+  # a bound names it bare, and a tuple implements what its generic does. A type it cannot answer for meets the bound.
   private def meets_bound?(type : Type, trait_type : Type) : Bool
-    return true if type.implements?(trait_type)
-    trait_type.is_a?(GenericTraitType) && type.macro_implements?(trait_type) != false
+    type.implements?(trait_type) || type.macro_implements?(trait_type) != false
   end
 
   # The trait a bound names, or nil after refusing one that names something else.
@@ -7228,14 +7279,21 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The call whose def is typed from here on; a sentence a lookup raises there is told within it.
+  private def enter_frame(frame : CallFrame?) : Nil
+    @call_frame = frame
+    ErrorSites.calling = frame
+    nil
+  end
+
   # Refuses what the block of the call being typed answers a `yield` of its def with: hosted tells it at the call, whose
   # own frame the refusal is not in.
   private def refuse_yielding_call(node : ASTNode, message : String) : Bool
     frame = @call_frame
     return refuse(node, message) if frame.nil?
-    @call_frame = frame.outer
+    enter_frame(frame.outer)
     result = refuse(frame.site, message)
-    @call_frame = frame
+    enter_frame(frame)
     result
   end
 
@@ -8110,6 +8168,8 @@ pub class MainVisitor < TypeNodeHost
   # name hosted finds, so the sentence is "undefined method" - unless a def's name was found near first.
   def undefined_receiverless(call_node : Call, name : String, rec_type : Type, args_size : Int32) : String
     scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : rec_type.full_name
+    # A file's module answers for itself: its defs are called on its metaclass.
+    scope_name = rec_type.as(ModuleType).metaclass.to_s if rec_type.is_a?(ModuleType) && rec_type.as(ModuleType).iyi_unit
     bare = args_size == 0 && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
     bare = similar_def_name?(rec_type, name, !call_node.block.nil?) if bare && @vars.has_key?(name)
     verb = bare ? "undefined local variable or method" : "undefined method"
@@ -8190,6 +8250,16 @@ pub class MainVisitor < TypeNodeHost
     return file if lookup_in.is_a?(SemanticProgram) || levels.empty?
     return file if levels.size == 1 && levels[0].object_id == @program.object_id
     nil
+  end
+
+  # The name a refusal gives the method *call_node* asked for, *found* being the defs it met: a bare call of a file module's
+  # def, its own or one it imported by name, asked that module itself (hosted Call.full_name of the owner looked up).
+  def called_display_name(call_node : Call, rec_type : Type, name : String, found : Array(Def)) : String
+    if call_node.obj.nil? && !found.empty?
+      owner = @program.def_owner(found[0])
+      return format_method_display_name(owner.metaclass, name) if owner && owner.iyi_unit
+    end
+    format_method_display_name(rec_type, name)
   end
 
   def format_method_display_name(rec_type : Type, name : String) : String
@@ -8892,7 +8962,7 @@ pub class MainVisitor < TypeNodeHost
       end
       overload_lines = candidates.map { |d| " - #{format_overload_signature(rec_type, d)}" }
       overloads_str = "Overloads are:\n#{overload_lines.uniq.join("\n")}"
-      method_disp = format_method_display_name(rec_type, name)
+      method_disp = called_display_name(call_node, rec_type, name, candidates)
       expected_str = if candidates.size == 1
                        candidates.first.args.size.to_s
                      else
@@ -9012,7 +9082,7 @@ pub class MainVisitor < TypeNodeHost
     given_block = !call_node.block.nil?
     mismatch = !candidates.empty? && candidates.all? { |d| CallMatch.yields?(d) != given_block }
     if mismatch
-      method_name = format_method_display_name(diagnostic_type, name)
+      method_name = called_display_name(call_node, diagnostic_type, name, candidates)
       if given_block
         message = "'#{method_name}' is not expected to be invoked with a block, but a block was given"
         unless name.ends_with?("_by")
@@ -9043,7 +9113,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if named.nil? || named.empty?
-      method_name = format_method_display_name(diagnostic_type, name)
+      method_name = called_display_name(call_node, diagnostic_type, name, candidates)
       if wrong = CallError.wrong_number_for(method_name, args.size, compatible, candidates.size)
         hint = OverloadsHint.new(call_node, name, diagnostic_type, candidates, args)
         hint.count = true
@@ -9140,7 +9210,7 @@ pub class MainVisitor < TypeNodeHost
           arg_types_strs << arg.to_s
         end
       end
-      method_disp = format_method_display_name(rec_type, name)
+      method_disp = called_display_name(call_node, rec_type, name, listed)
       overload_lines = listed.reject { |d| d.abstract }.map { |d| " - #{format_overload_signature(rec_type, d)}" }
       plural = args.size > 1 ? "s" : ""
       told_overloads(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\nOverloads are:\n#{overload_lines.uniq.join("\n")}", OverloadsHint.new(call_node, name, rec_type, listed, args))
@@ -9196,18 +9266,29 @@ pub class MainVisitor < TypeNodeHost
         param = params[i]
         if r = param.restriction
           if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)
-            unless FreeBindings.bind(r, arg_t, free_names, free_bound)
-              if expected = CallError.bound_name(r, free_bound)
-                e_def << di
-                e_key << keys[i]
-                e_actual << arg_t
-                e_expected << expected
-                e_extra << false
-                if widen_key.nil? && ArgRestriction.hosted_widens?(expected, arg_t)
-                  widen_key = keys[i]
-                  widen_expected = expected
-                end
+            met = FreeBindings.bind(r, arg_t, free_names, free_bound)
+            # A restriction the argument is no instance of binds nothing and says nothing: hosted asks what it leaves of the type.
+            partly = false
+            if met && !r.is_a?(Path) && (defining = @program.def_owner(d))
+              left = ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, free_bound.dup)
+              if left.error.nil?
+                kept = left.type
+                met = !kept.nil?
+                partly = true if kept && arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name
+                met = false if partly
               end
+            end
+            unless met
+              expected = CallError.bound_name(r, free_bound)
+              if expected && widen_key.nil? && ArgRestriction.hosted_widens?(expected, arg_t)
+                widen_key = keys[i]
+                widen_expected = expected
+              end
+              e_def << di
+              e_key << keys[i]
+              e_actual << arg_t
+              e_expected << (expected || written_restriction(r, d, rec_type, free_names, free_bound))
+              e_extra << partly
             end
             i = i + 1
             next
@@ -9235,7 +9316,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted prints each type with `to_s` (types.cr UnionType#to_s_with_options devirtualizes a union's members), and
     # an argument-type mismatch names the expected and actual types devirtualized, the expected ones sorted
     # (call_error.cr:647, 718, 971).
-    method_disp = format_method_display_name(rec_type, name)
+    method_disp = called_display_name(call_node, rec_type, name, listed)
     overload_lines = listed.reject { |d| d.abstract }.map { |d| " - #{format_overload_signature(rec_type, d)}" }
     overloads_str = "Overloads are:\n#{overload_lines.uniq.join("\n")}"
 
@@ -9303,6 +9384,17 @@ pub class MainVisitor < TypeNodeHost
       arg_types_strs = args.map { |a| shown_name(type_of(a)) }
       told_overloads(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}", OverloadsHint.new(call_node, name, rec_type, listed, args))
     end
+  end
+
+  # What a refusal names a restriction by that holds a free variable (hosted compute_expected_type): the type it is with the
+  # variables bound so far, else the restriction as it is written (`Set(U)`).
+  private def written_restriction(restriction : ASTNode, definition : Def, rec_type : Type, free_names : Array(String), bound : Hash(String, Type)) : Type
+    owner : Type = @program.def_owner(definition) || rec_type
+    if owner.is_a?(ModuleType) && !FreeBindings.unbound?(restriction, free_names, bound)
+      found = ArgRestriction.lookup_free(type_node_system(@program), owner.as(ModuleType), restriction, rec_type, bound)
+      return found.as(Type) unless found.is_a?(LookupError)
+    end
+    WrittenRestriction.new(@program, restriction.to_s)
   end
 
   # Whether the argument *key* names (`#1`, `'name'`) is an integer literal that does not fit *expected*, an integer type: hosted's
@@ -11426,7 +11518,7 @@ pub class MainVisitor < TypeNodeHost
 
     old_call_frame = @call_frame
     check_bounds(call_node || site || target_def, rec_type, target_def) if target_def.free_var_bounds || target_def.where_bounds
-    @call_frame = CallFrame.new(old_call_frame, call_node || site || target_def, target_def, args)
+    enter_frame(CallFrame.new(old_call_frame, call_node || site || target_def, target_def, args))
     @typing_stack << key
     @typing_keys[key] = (@typing_keys[key]? || 0) + 1
     if params_typed
@@ -11746,7 +11838,8 @@ pub class MainVisitor < TypeNodeHost
     @jump_whiles = saved_jump_whiles
     @block_nests[written_id] = (@block_nests[written_id]? || 0) - 1 if nests_block
     pop_splat_expansion(written_id) if splat_pushed
-    @call_frame = old_call_frame
+    own_frame = @call_frame
+    enter_frame(old_call_frame)
     popped = @typing_stack.pop
     left = @typing_keys[popped] - 1
     if left == 0
@@ -11797,11 +11890,13 @@ pub class MainVisitor < TypeNodeHost
       end
       unless return_fits?(bt, declared_ret)
         mismatch = return_mismatch(target_def, named_owner, declared_ret, bt)
+        enter_frame(own_frame)
         if s = site
           refuse(s, mismatch)
         else
           refuse(body.as(ASTNode), mismatch)
         end
+        enter_frame(old_call_frame)
         return nil
       end
       answered = retained_return(bt, declared_ret)
@@ -13396,7 +13491,7 @@ pub class MainVisitor < TypeNodeHost
           @type_filters = nil
           return false
         end
-        return untyped(node, "an argument was not typed: #{block_arg}")
+        return untyped_argument(node, block_arg)
       end
       unless block_type.is_a?(ProcInstanceType)
         @needs_type_filters = saved_call_ntf
@@ -13497,11 +13592,11 @@ pub class MainVisitor < TypeNodeHost
     # untyped there, and reports nothing.
     if @total || @dead_depth > 0
       node.args.each do |arg|
-        return untyped(node, "an argument was not typed: #{arg}") if child_type(arg).nil?
+        return untyped_argument(node, arg) if child_type(arg).nil?
       end
       if named = node.named_args
         named.each do |arg|
-          return untyped(node, "an argument was not typed: #{arg.value}") if child_type(arg.value).nil?
+          return untyped_argument(node, arg.value) if child_type(arg.value).nil?
         end
       end
     end

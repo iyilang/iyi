@@ -393,6 +393,7 @@ pub class Compiler
       return typed_refuse("parse", "none", parsed.message)
     end
     resolved_modules = parsed
+    StdHints.own_roots(@loader.project_root, @loader.header_root)
     reached = typed_pass("parse")
     # A target naming any resolved input would replace the source at link.
     # Check identities before typing, including hard links and symlinks.

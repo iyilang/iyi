@@ -6,7 +6,7 @@ import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{AnnotationDef, UsingDecl}
-import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
+import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, Splat, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
@@ -4668,6 +4668,8 @@ pub class SemanticProgram < NonGenericModuleType
   # does not resolve since that was last asked.
   property probing : Bool = false
   @probe_missing : String? = nil
+  # Where that name is written; it stays after the message is taken.
+  getter probe_missing_at : Location? = nil
 
   def take_probe_missing : String?
     missing = @probe_missing
@@ -5523,6 +5525,7 @@ pub class SemanticProgram < NonGenericModuleType
     saved = @current_imports
     @deferred_cvars.each do |dc|
       @current_imports = dc.imports
+      check_written_arguments(dc.restriction, dc.owner) if iyi_prelude
       resolved = lookup_type_node(dc.restriction, dc.owner)
       mv = MetaTypeVar.new(dc.name, resolved, dc.initializer, dc.location)
       mv.owner = dc.owner
@@ -5811,6 +5814,50 @@ pub class SemanticProgram < NonGenericModuleType
       return resolved
     end
     remove_alias(lookup_type_node(restriction, owner))
+  end
+
+  # Refuses a declared type whose arguments name nothing, or whose generic takes another number of them. The declarations are
+  # first typed by the base of a generic alone, which asks neither.
+  def check_written_arguments(node : ASTNode, scope : ModuleType) : Nil
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      base = lookup_type_node?(generic.name, scope)
+      return nil if base.nil?
+      if message = wrong_argument_count?(generic, remove_alias(base))
+        raise_at(node, message)
+      end
+      generic.type_vars.each { |arg| check_written_argument(arg, scope) }
+    elsif node.is_a?(Union)
+      node.as(Union).types.each { |member| check_written_argument(member, scope) }
+    end
+    nil
+  end
+
+  # The refusal of a written generic whose arguments are fewer or more than its type takes; nil when they may be right (a splat
+  # on either side takes any number).
+  def wrong_argument_count?(written : Generic, base : Type) : String?
+    return nil if written.named_args || written.type_vars.any? { |arg| arg.is_a?(Splat) }
+    wanted = 0
+    if base.is_a?(GenericClassType)
+      return nil unless base.as(GenericClassType).splat_index.nil?
+      wanted = base.as(GenericClassType).type_vars.size
+    elsif base.is_a?(GenericModuleType)
+      return nil unless base.as(GenericModuleType).splat_index.nil?
+      wanted = base.as(GenericModuleType).type_vars.size
+    else
+      return nil
+    end
+    return nil if wanted == written.type_vars.size
+    "wrong number of type vars for #{base.to_s} (given #{written.type_vars.size}, expected #{wanted})"
+  end
+
+  private def check_written_argument(node : ASTNode, scope : ModuleType) : Nil
+    if node.is_a?(Path)
+      lookup_type_path(node.as(Path), scope)
+    else
+      check_written_arguments(node, scope)
+    end
+    nil
   end
 
   private def refuse_constant_type(written : ASTNode, found : Type) : Nil
@@ -6789,6 +6836,8 @@ pub class SemanticProgram < NonGenericModuleType
             end
             return hook.instantiate_type(base_type, type_args)
           end
+          # A generic of another number of arguments is no type: the strict path says so.
+          return nil if wrong_argument_count?(g, base_type)
           # Non-plain generics need the hook's lookup, just as on the strict path.
           # Preserve the base-only answer for unresolved free splats such as Tuple(*U).
           if resolved = hook.resolve_node?(node, current_type)
@@ -6970,15 +7019,8 @@ pub class SemanticProgram < NonGenericModuleType
   # (its own imports, then onward only through `pub import` edges), so the name is not in scope there and a lexical lookup goes
   # on outward (R-1). Only a unit some file imported counts, and only for a writer the build read as a file.
   def walled_unit?(location : Location, found : Type) : Bool
-    unit : Type? = found
-    guard = 0
-    while unit && guard < 64
-      break if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
-      outer = unit.namespace
-      unit = outer.nil? || outer.object_id == unit.object_id ? nil : outer
-      guard += 1
-    end
-    return false unless unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+    unit = unit_around(found)
+    return false if unit.nil?
     places = unit.locations
     return false if places.nil? || places.empty?
     unit_file = TopLevelVisitor.expanded_source(places[0].filename)
@@ -6998,6 +7040,48 @@ pub class SemanticProgram < NonGenericModuleType
       (@exported_edges[file]? || [] of String).each { |handed| queue << handed }
     end
     true
+  end
+
+  # The unit module *found* is or lives in.
+  def unit_around(found : Type) : ModuleType?
+    unit : Type? = found
+    guard = 0
+    while unit && guard < 64
+      return unit.as(ModuleType) if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+      outer = unit.namespace
+      unit = outer.nil? || outer.object_id == unit.object_id ? nil : outer
+      guard += 1
+    end
+    nil
+  end
+
+  # The units each file was found to reach (import_wall_error?), by the name its nodes carry.
+  @reached_units : Hash(String, Set(UInt64)) = Hash(String, Set(UInt64)).new
+
+  # Hosted Program#iyi_check_import_reach (type_lookup.cr 187): the refusal of a qualified *path*, or of a unit's own name, that
+  # names something of a unit the file that wrote it does not reach. A name that is a type parameter of *scope* is whatever the
+  # program put there, and a path the compiler wrote is no reach.
+  def import_wall_error?(path : Path, found : Type, scope : ModuleType) : String?
+    return nil unless iyi_prelude
+    location = path.location
+    return nil if location.nil? || path.iyi_synthetic
+    return nil if path.names.size == 1 && !(found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit)
+    unit = unit_around(found)
+    return nil if unit.nil?
+    if (vars = scope.generic_type_vars) && vars.includes?(path.names[0])
+      return nil
+    end
+    if reached = @reached_units[location.filename]?
+      return nil if reached.includes?(unit.object_id)
+    else
+      reached = Set(UInt64).new
+      @reached_units[location.filename] = reached
+    end
+    unless walled_unit?(location, found)
+      reached.add(unit.object_id) unless location.macro_expansion
+      return nil
+    end
+    "`#{unit.to_s}` is not imported here \u{2014} it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)"
   end
 
   # Whether *scope* is written in a file that has a `module` header: its unit module is somewhere around it.
@@ -7079,6 +7163,9 @@ pub class SemanticProgram < NonGenericModuleType
         return nil if @total_mode || @private_paths_unresolved
         raise_at path, message
       end
+    end
+    if walled && !@total_mode && !@private_paths_unresolved && (message = import_wall_error?(path, found, current_type))
+      raise_at path, message
     end
     found
   end
@@ -7250,9 +7337,12 @@ pub class SemanticProgram < NonGenericModuleType
       end
       refuse_port(message) unless @probing
       # The probe ends here for hosted, which types the next one (visit_definition_probe); this run goes on through it.
-      @probe_missing = message if @probe_missing.nil?
+      if @probe_missing.nil?
+        @probe_missing = message
+        @probe_missing_at = path.location
+      end
     end
-    UnresolvedType.new(self, path.to_s)
+    UnresolvedType.new(self, path.to_s, path.location)
   end
 end
 
@@ -7265,10 +7355,41 @@ pub class UndefinedConstantHint < ErrorHint
   end
 end
 
+# A restriction no lookup resolves, as a refusal names it beside the types it lists: by its own text.
+pub class WrittenRestriction < Type
+  def initialize(program : SemanticProgram, text : String)
+    super(program, nil, text)
+  end
+
+  def full_name : String
+    @name
+  end
+
+  def to_s : String
+    @name
+  end
+
+  def macro_answerable? : Bool
+    false
+  end
+end
+
+# A name that is something else where the standard library declares what was wanted under it (`Enumerable`, a module without
+# `import std/enumerable`).
+pub class StdNameHint < ErrorHint
+  getter name : String
+
+  def initialize(@name : String)
+  end
+end
+
 # iyi: the type of a name the program cannot resolve (see refuse_constant). Its
 # full name cannot equal the name of a type the program declares.
 pub class UnresolvedType < Type
-  def initialize(program : SemanticProgram, name : String)
+  # Where the name is written.
+  getter written_at : Location?
+
+  def initialize(program : SemanticProgram, name : String, @written_at : Location? = nil)
     super(program, nil, name)
   end
 
@@ -7323,8 +7444,11 @@ pub class TypeBody
   getter type : ModuleType
   property body : ASTNode
   getter imports : Hash(String, Type)
+  # The body of an `impl` or a trait, whose assignments are the type's own but whose parameters are restricted by nothing
+  # they are assigned to (hosted RestrictionsAugmenter enters no such body as its type's).
+  getter impl : Bool
 
-  def initialize(@type : ModuleType, @body : ASTNode, @imports : Hash(String, Type))
+  def initialize(@type : ModuleType, @body : ASTNode, @imports : Hash(String, Type), @impl : Bool = false)
   end
 end
 
@@ -8059,6 +8183,8 @@ pub class TopLevelVisitor < Visitor
     key = TopLevelVisitor.expanded_source(file.as(String))
     @program.module_paths[key] = canonical unless @program.module_paths.has_key?(key)
     unit = load_file(file.as(String), true, node.location)
+    # The file it loaded was read since: what is refused below is about the import again.
+    ErrorSites.reading = node
     unit = using_module(node, resolution ? resolution.expanded : written, file.as(String), resolution ? resolution.segments : nil) if node.names || node.glob
     check_names_reach(unit.as(ModuleType), resolution ? resolution.expanded : written) if (node.names || node.glob) && unit
     if names = node.names
@@ -9156,6 +9282,7 @@ pub class TopLevelVisitor < Visitor
     @program.declared_scopes[node.name] = type
     old_type = @current_type
     @current_type = type
+    @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports, true)
     node.body.accept(self)
     @current_type = old_type
 
@@ -9172,7 +9299,12 @@ pub class TopLevelVisitor < Visitor
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
-      return refuse_impl_at(node.trait, "can't implement #{trait_label}, it's a #{trait_type.type_desc}. Only a trait can be implemented")
+      message = "can't implement #{trait_label}, it's a #{trait_type.type_desc}. Only a trait can be implemented"
+      written = node.trait.is_a?(Generic) ? node.trait.as(Generic).name : node.trait
+      if ErrorTelling.on? && written.is_a?(Path) && written.as(Path).names.size == 1
+        ErrorSites.at(node.trait, message, StdNameHint.new(written.as(Path).names[0]))
+      end
+      return refuse_impl_at(node.trait, message)
     end
 
     if message = check_impl_trait_args(node, trait_type)
@@ -9231,6 +9363,7 @@ pub class TopLevelVisitor < Visitor
 
     old_type = @current_type
     @current_type = target_mod
+    @program.type_bodies << TypeBody.new(target_mod, node.body, @program.current_imports, true)
     node.body.accept(self)
     @current_type = old_type
 
@@ -11607,6 +11740,7 @@ pub class TopLevelVisitor < Visitor
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local, node.location)
         return false
       end
+      @program.check_written_arguments(node.declared_type, @current_type) if @program.iyi_prelude
       decl_type = @program.lookup_type_node(node.declared_type, @current_type)
       cvar_name = node.var.as(ClassVar).name
       mv = MetaTypeVar.new(cvar_name, decl_type, node.value, node.location)

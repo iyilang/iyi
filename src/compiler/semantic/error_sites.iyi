@@ -28,8 +28,10 @@ pub class ErrorSite
   getter location : Location?
   getter size : Int32
   getter hint : ErrorHint?
+  # The call whose def was being typed.
+  getter call_frame : CallFrame?
 
-  def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil)
+  def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil, @call_frame : CallFrame? = nil)
   end
 end
 
@@ -38,8 +40,16 @@ pub class ErrorSites
   @@noted : Array(ErrorSite) = [] of ErrorSite
   # The node the declarations pass is reading: a sentence it raises with no place noted is about it.
   @@reading : ASTNode? = nil
+  # The call whose def is being typed (MainVisitor#enter_frame).
+  @@calling : CallFrame? = nil
+
+  def self.calling=(frame : CallFrame?) : CallFrame?
+    @@calling = frame
+    frame
+  end
 
   def self.reset : Nil
+    @@calling = nil
     @@noted = [] of ErrorSite
     @@reading = nil
     nil
@@ -56,7 +66,7 @@ pub class ErrorSites
 
   # *message*, noted as one about *node*: `raise ErrorSites.at(node, "...")`. *size* overrides the size of the node's name.
   def self.at(node : ASTNode, message : String, hint : ErrorHint? = nil, size : Int32 = -1) : String
-    @@noted << ErrorSite.new(message, place(node), size < 0 ? name_size(node) : size, hint)
+    @@noted << ErrorSite.new(message, place(node), size < 0 ? name_size(node) : size, hint, @@calling)
     message
   end
 
@@ -73,7 +83,7 @@ pub class ErrorSites
 
   def self.looked_up(node : ASTNode, message : String, hint : ErrorHint? = nil) : String
     return message unless ErrorTelling.on?
-    site = ErrorSite.new(message, place(node), name_size(node), hint)
+    site = ErrorSite.new(message, place(node), name_size(node), hint, @@calling)
     if @@recent.size < RECENT
       @@recent << site
     else

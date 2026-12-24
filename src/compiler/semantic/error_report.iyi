@@ -15,10 +15,176 @@ import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, InstanceVar, NamedArgument, Path, StringLiteral, Var, Visibility}
 import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
+
+# What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
+# bodies are typed is answered as well.
+class ConstantHints
+  @program : SemanticProgram
+
+  # *message* with what a hint about a name works out below it; nil when *hint* is of another kind.
+  def self.told(message : String, hint : ErrorHint?) : String?
+    lines : String? = nil
+    if hint.is_a?(UndefinedConstantHint)
+      asked = hint.as(UndefinedConstantHint)
+      lines = ConstantHints.new(asked.scope.program).lines(asked)
+    elsif hint.is_a?(StdNameHint)
+      lines = StdHints.declares(hint.as(StdNameHint).name)
+    else
+      return nil
+    end
+    lines.nil? ? message : "#{message}\n#{lines}"
+  end
+
+  def initialize(@program : SemanticProgram)
+  end
+
+  # What is said below "undefined constant", worked out from what the program declares so far; nil when there is nothing.
+  def lines(hint : UndefinedConstantHint) : String?
+    path = hint.path
+    first = path.names[0]
+    if moved = package_module(first)
+      lead = path.global ? "::" : ""
+      return "`#{lead}#{first}` is `#{lead}#{moved}`: a package's modules live under the package's name, so two packages' modules of one name are two modules (SPEC.md III.7). Did you mean '#{lead}#{moved}'?"
+    end
+    if path.names.size == 1 && (out_of_reach = type_out_of_reach(first))
+      return out_of_reach
+    end
+    if path.names.size >= 2 && (unimported = unimported_module(path))
+      return unimported
+    end
+    if arrival = ArrivalHints.constant(path.to_s)
+      return arrival
+    end
+    if declared = StdHints.declares(first)
+      return declared
+    end
+    if similar = similar_path(path, hint.scope)
+      return "Did you mean '#{similar}'?"
+    end
+    nil
+  end
+
+  def units : Array(ModuleType)
+    found = [] of ModuleType
+    collect_units(@program, found)
+    found
+  end
+
+  private def collect_units(outer : NamedType, found : Array(ModuleType)) : Nil
+    outer.types.each_value do |type|
+      found << type.as(ModuleType) if type.is_a?(ModuleType) && type.as(ModuleType).iyi_unit
+      collect_units(type.as(NamedType), found) if type.is_a?(NamedType)
+    end
+    nil
+  end
+
+  # `App::Greeter` as an import writes it, `app/greeter`.
+  def written_path(type : Type) : String
+    type.to_s.split("::").map { |part| underscore(part) }.join("/")
+  end
+
+  private def package_module(name : String) : String?
+    found = [] of String
+    @program.types.each_value do |outer|
+      next unless outer.is_a?(ModuleType)
+      inner = outer.as(ModuleType).types[name]?
+      next unless inner.is_a?(ModuleType) && inner.as(ModuleType).iyi_unit
+      next unless canonical = unit_module_path(inner.as(ModuleType))
+      found << "#{outer}::#{name}" if canonical.includes?(".")
+    end
+    found.size == 1 ? found[0] : nil
+  end
+
+  private def unit_module_path(unit : ModuleType) : String?
+    if places = unit.locations
+      if place = places.first?
+        return @program.module_paths[TopLevelVisitor.expanded_source(place.filename)]?
+      end
+    end
+    nil
+  end
+
+  private def type_out_of_reach(name : String) : String?
+    exporting = [] of ModuleType
+    hiding = [] of ModuleType
+    units.each do |unit|
+      next unless unit.types.has_key?(name)
+      if unit.exported_names.includes?(name)
+        exporting << unit
+      else
+        hiding << unit
+      end
+    end
+    unless exporting.empty?
+      written = exporting.map { |unit| written_path(unit) }
+      return "`#{name}` is exported by #{written.map { |path| "`#{path}`" }.join(" and ")}, and this file has not brought it into scope. Import it by name, `import #{written[0]}::{#{name}}`, or write it as `#{exporting[0]}::#{name}` (SPEC.md R-2b)"
+    end
+    unless hiding.empty?
+      return "`#{written_path(hiding[0])}` declares `#{name}` and does not mark it `pub`, so it is the module's own and no other module can reach it (SPEC.md R-2)"
+    end
+    nil
+  end
+
+  private def unimported_module(path : Path) : String?
+    place = path.location
+    return nil if place.nil? || !place.filename.ends_with?(".iyi")
+    written = path.names.map { |part| underscore(part) }.join("/")
+    return nil unless StdHints.module_file?(written)
+    "`#{path}` is module `#{written}`, which this file has not imported: `import #{written}` (SPEC.md R-2b)"
+  end
+
+  # Hosted Type#lookup_similar_path: the nearest name of the type the path stops at, then of its parents', then of the
+  # types around it.
+  private def similar_path(path : Path, scope : Type) : String?
+    start = path.global ? @program : TypeQueries.instance_type(scope)
+    similar_from(start, path.names, true)
+  end
+
+  private def similar_from(scope : Type, names : Array(String), outward : Bool) : String?
+    type : Type? = scope
+    index = 0
+    while index < names.size
+      previous = type
+      break if previous.nil?
+      name = names[index]
+      type = previous.is_a?(NamedType) ? previous.as(NamedType).types[name]? : nil
+      break if type && index > 0 && type.private?
+      if type.nil?
+        near = [] of String
+        shown = [] of String
+        if previous.is_a?(NamedType)
+          previous.as(NamedType).types.each do |type_name, candidate|
+            next if index > 0 && candidate.private?
+            near << type_name.downcase
+            shown << type_name
+          end
+        end
+        if best = Levenshtein.find(name.downcase, near)
+          at = near.index { |candidate| candidate == best }
+          return (names[0, index] + [shown[at || 0]]).join("::")
+        end
+        break
+      end
+      index += 1
+    end
+    if scope.is_a?(ModuleType)
+      scope.as(ModuleType).parents.each do |parent|
+        if match = similar_from(parent, names, false)
+          return match
+        end
+      end
+    end
+    return nil if !outward || scope.is_a?(SemanticProgram)
+    if around = scope.namespace
+      return similar_from(around, names, true)
+    end
+    nil
+  end
+end
 
 pub class ErrorReport
   # The names every value answers that are on no type's list of defs.
@@ -26,9 +192,11 @@ pub class ErrorReport
 
   @visitor : MainVisitor
   @program : SemanticProgram
+  @constants : ConstantHints
 
   # *root* is the program's own code; *traced* is whether the errors are written with their full trace.
   def initialize(@visitor : MainVisitor, @program : SemanticProgram, @root : ASTNode, @traced : Bool)
+    @constants = ConstantHints.new(@program)
   end
 
   # The frames of the sentence *message*, which typing raised, put off or kept: those of the refusal it is (the string
@@ -38,7 +206,7 @@ pub class ErrorReport
       return refusal_frame(refusal)
     end
     if site = ErrorSites.of(message)
-      return ErrorFrame.new(told(message, site.hint), site.location, site.size)
+      return called(ErrorFrame.new(told(message, site.hint), site.location, site.size), site.call_frame)
     end
     ErrorFrame.new(message, nil)
   end
@@ -46,7 +214,7 @@ pub class ErrorReport
   # The frame of a sentence raised where no typed program is.
   def self.noted(message : String) : ErrorFrame
     if site = ErrorSites.of(message)
-      return ErrorFrame.new(message, site.location, site.size)
+      return ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
     end
     if node = ErrorSites.reading
       return ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
@@ -87,7 +255,13 @@ pub class ErrorReport
     else
       frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
     end
-    call = refusal.call_frame
+    called(frame, refusal.call_frame)
+  end
+
+  # *told* inside the calls that led to it, as a full trace shows them.
+  private def called(told : ErrorFrame, call_frame : CallFrame?) : ErrorFrame
+    frame = told
+    call = call_frame
     while met = call
       site_node = met.site
       # Hosted leaves out the `initialize` a generated `new` calls.
@@ -157,15 +331,24 @@ pub class ErrorReport
   private def told(message : String, hint : ErrorHint?) : String
     if hint.is_a?(UndefinedMethodHint)
       return "#{message}#{undefined_method(hint.as(UndefinedMethodHint))}"
-    elsif hint.is_a?(UndefinedConstantHint)
-      lines = undefined_constant(hint.as(UndefinedConstantHint))
-      return lines.nil? ? message : "#{message}\n#{lines}"
+    elsif said = ConstantHints.told(message, hint)
+      return said
     elsif hint.is_a?(OverloadsHint)
       return overloads(message, hint.as(OverloadsHint))
     elsif hint.is_a?(VariableTypeHint)
-      return "#{message}\n\n#{annotation_wanted(hint.as(VariableTypeHint))}"
+      variable = hint.as(VariableTypeHint)
+      near = similar_variable(variable)
+      return "#{message}#{near ? "\nDid you mean '#{near}'?" : ""}\n\n#{annotation_wanted(variable)}"
     end
     message
+  end
+
+  # Hosted lookup_similar_instance_var_name: the nearest variable the type has.
+  private def similar_variable(hint : VariableTypeHint) : String?
+    return nil unless hint.kind == "instance variable"
+    owner = hint.owner.devirtualize
+    known = owner.is_a?(ModuleType) ? owner.as(ModuleType).all_instance_vars : owner.all_instance_vars?
+    known.nil? ? nil : Levenshtein.find(hint.name, known.keys.reject { |name| name == hint.name })
   end
 
   # Hosted undefined_variable_message.
@@ -279,150 +462,6 @@ pub class ErrorReport
       text = "#{text}#{part}"
     end
     text
-  end
-
-  # -- a constant nothing has --------------------------------------------------------------------------------------------
-
-  private def undefined_constant(hint : UndefinedConstantHint) : String?
-    path = hint.path
-    first = path.names[0]
-    if moved = package_module(first)
-      lead = path.global ? "::" : ""
-      return "`#{lead}#{first}` is `#{lead}#{moved}`: a package's modules live under the package's name, so two packages' modules of one name are two modules (SPEC.md III.7). Did you mean '#{lead}#{moved}'?"
-    end
-    if path.names.size == 1 && (out_of_reach = type_out_of_reach(first))
-      return out_of_reach
-    end
-    if path.names.size >= 2 && (unimported = unimported_module(path))
-      return unimported
-    end
-    if arrival = ArrivalHints.constant(path.to_s)
-      return arrival
-    end
-    if declared = StdHints.declares(first)
-      return declared
-    end
-    if similar = similar_path(path, hint.scope)
-      return "Did you mean '#{similar}'?"
-    end
-    nil
-  end
-
-  private def units : Array(ModuleType)
-    found = [] of ModuleType
-    collect_units(@program, found)
-    found
-  end
-
-  private def collect_units(outer : NamedType, found : Array(ModuleType)) : Nil
-    outer.types.each_value do |type|
-      found << type.as(ModuleType) if type.is_a?(ModuleType) && type.as(ModuleType).iyi_unit
-      collect_units(type.as(NamedType), found) if type.is_a?(NamedType)
-    end
-    nil
-  end
-
-  # `App::Greeter` as an import writes it, `app/greeter`.
-  private def written_path(type : Type) : String
-    type.to_s.split("::").map { |part| underscore(part) }.join("/")
-  end
-
-  private def package_module(name : String) : String?
-    found = [] of String
-    @program.types.each_value do |outer|
-      next unless outer.is_a?(ModuleType)
-      inner = outer.as(ModuleType).types[name]?
-      next unless inner.is_a?(ModuleType) && inner.as(ModuleType).iyi_unit
-      next unless canonical = unit_module_path(inner.as(ModuleType))
-      found << "#{outer}::#{name}" if canonical.includes?(".")
-    end
-    found.size == 1 ? found[0] : nil
-  end
-
-  private def unit_module_path(unit : ModuleType) : String?
-    if places = unit.locations
-      if place = places.first?
-        return @program.module_paths[TopLevelVisitor.expanded_source(place.filename)]?
-      end
-    end
-    nil
-  end
-
-  private def type_out_of_reach(name : String) : String?
-    exporting = [] of ModuleType
-    hiding = [] of ModuleType
-    units.each do |unit|
-      next unless unit.types.has_key?(name)
-      if unit.exported_names.includes?(name)
-        exporting << unit
-      else
-        hiding << unit
-      end
-    end
-    unless exporting.empty?
-      written = exporting.map { |unit| written_path(unit) }
-      return "`#{name}` is exported by #{written.map { |path| "`#{path}`" }.join(" and ")}, and this file has not brought it into scope. Import it by name, `import #{written[0]}::{#{name}}`, or write it as `#{exporting[0]}::#{name}` (SPEC.md R-2b)"
-    end
-    unless hiding.empty?
-      return "`#{written_path(hiding[0])}` declares `#{name}` and does not mark it `pub`, so it is the module's own and no other module can reach it (SPEC.md R-2)"
-    end
-    nil
-  end
-
-  private def unimported_module(path : Path) : String?
-    place = path.location
-    return nil if place.nil? || !place.filename.ends_with?(".iyi")
-    written = path.names.map { |part| underscore(part) }.join("/")
-    return nil unless StdHints.module_file?(written)
-    "`#{path}` is module `#{written}`, which this file has not imported: `import #{written}` (SPEC.md R-2b)"
-  end
-
-  # Hosted Type#lookup_similar_path: the nearest name of the type the path stops at, then of its parents', then of the
-  # types around it.
-  private def similar_path(path : Path, scope : Type) : String?
-    start = path.global ? @program : TypeQueries.instance_type(scope)
-    similar_from(start, path.names, true)
-  end
-
-  private def similar_from(scope : Type, names : Array(String), outward : Bool) : String?
-    type : Type? = scope
-    index = 0
-    while index < names.size
-      previous = type
-      break if previous.nil?
-      name = names[index]
-      type = previous.is_a?(NamedType) ? previous.as(NamedType).types[name]? : nil
-      break if type && index > 0 && type.private?
-      if type.nil?
-        near = [] of String
-        shown = [] of String
-        if previous.is_a?(NamedType)
-          previous.as(NamedType).types.each do |type_name, candidate|
-            next if index > 0 && candidate.private?
-            near << type_name.downcase
-            shown << type_name
-          end
-        end
-        if best = Levenshtein.find(name.downcase, near)
-          at = near.index { |candidate| candidate == best }
-          return (names[0, index] + [shown[at || 0]]).join("::")
-        end
-        break
-      end
-      index += 1
-    end
-    if scope.is_a?(ModuleType)
-      scope.as(ModuleType).parents.each do |parent|
-        if match = similar_from(parent, names, false)
-          return match
-        end
-      end
-    end
-    return nil if !outward || scope.is_a?(SemanticProgram)
-    if around = scope.namespace
-      return similar_from(around, names, true)
-    end
-    nil
   end
 
   # -- a method nothing has ----------------------------------------------------------------------------------------------
@@ -543,7 +582,7 @@ pub class ErrorReport
   private def out_of_reach(name : String) : String?
     exporting = [] of ModuleType
     hiding = [] of ModuleType
-    units.each do |unit|
+    @constants.units.each do |unit|
       next unless unit.defs.has_key?(name)
       if unit.exported_names.includes?(name)
         exporting << unit
@@ -552,11 +591,11 @@ pub class ErrorReport
       end
     end
     unless exporting.empty?
-      written = exporting.map { |unit| written_path(unit) }
+      written = exporting.map { |unit| @constants.written_path(unit) }
       return "`#{name}` is exported by #{written.map { |path| "`#{path}`" }.join(" and ")}, and this file has not brought it into scope. Import it by name, `import #{written[0]}::{#{name}}`, or call it as `#{exporting[0]}.#{name}` (SPEC.md R-2b)"
     end
     unless hiding.empty?
-      return "`#{written_path(hiding[0])}` declares `#{name}` and does not mark it `pub`, so it is the module's own and no other module can reach it (SPEC.md R-2)"
+      return "`#{@constants.written_path(hiding[0])}` declares `#{name}` and does not mark it `pub`, so it is the module's own and no other module can reach it (SPEC.md R-2)"
     end
     nil
   end
@@ -568,14 +607,14 @@ pub class ErrorReport
     return nil unless owner.is_a?(MetaclassType) && receiver.is_a?(Path) && receiver.as(Path).names.size == 1
     name = receiver.as(Path).names[0]
     exporting = [] of ModuleType
-    units.each do |unit|
+    @constants.units.each do |unit|
       next unless unit.exported_names.includes?(name)
       type = unit.types[name]?
       next unless type.is_a?(ModuleType) && type.object_id != owner.as(MetaclassType).instance_type.object_id
       exporting << unit unless lookup_defs(type.as(ModuleType).metaclass, hint.name).empty?
     end
     return nil if exporting.empty?
-    written = exporting.map { |unit| written_path(unit) }
+    written = exporting.map { |unit| @constants.written_path(unit) }
     "`#{name}` here is the prelude's, and #{written.map { |path| "`#{path}`" }.join(" and ")} exports a `#{name}` that has `#{hint.name}`, which this file has not brought into scope. Import it by name, `import #{written[0]}::{#{name}}`, or write it as `#{exporting[0]}::#{name}` (SPEC.md R-2b)"
   end
 
@@ -595,7 +634,7 @@ pub class ErrorReport
     if other = @program.types[type.name]?
       others << other
     end
-    units.each do |unit|
+    @constants.units.each do |unit|
       if other = unit.types[type.name]?
         others << other
       end

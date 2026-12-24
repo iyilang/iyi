@@ -3,7 +3,7 @@ module compiler/semantic/instance_vars
 import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{raise_at, raise_at_place, ErrorSites}
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var, DoubleSplat}
+import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, ImplDef, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, Unless, Var, DoubleSplat}
 import compiler/syntax/ast::{AlignOf, And, Block, OpAssign, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
@@ -195,6 +195,15 @@ class GuessVisitor < Visitor
   end
 
   def visit(node : ModuleDef) : Bool
+    false
+  end
+
+  # The body of an `impl` is its target's and a trait's its own: neither assigns a variable of the module around it.
+  def visit(node : ImplDef) : Bool
+    false
+  end
+
+  def visit(node : TraitDef) : Bool
     false
   end
 
@@ -1885,6 +1894,17 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       program.uninferable_ivars.add("#{og.owner.full_name} #{name}")
     end
   end
+  if program.iyi_prelude
+    owners.each do |og|
+      (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
+        if imports = pi.imports
+          program.current_imports = imports
+        end
+        program.check_written_arguments(pi.restriction, pi.owner)
+      end
+    end
+    program.current_imports = saved_imports
+  end
   # Every owner's non-nilable names, as hosted computes them before it declares anything.
   compute_all_nonnil(program, owners, pending_by_owner)
 
@@ -2345,7 +2365,7 @@ def augment_restrictions(program : SemanticProgram) : Nil
   saved_imports = program.current_imports
   program.type_bodies.each do |body|
     owner = body.type
-    next if owner.is_a?(MetaclassType)
+    next if owner.is_a?(MetaclassType) || body.impl
     next unless owner.is_a?(ClassType) || owner.is_a?(GenericClassType)
     program.current_imports = body.imports
     body.body.accept(RestrictionsAugmenter.new(program, owner, fronts))

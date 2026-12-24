@@ -18,6 +18,7 @@ import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir,
 import std/dir::{Dir}
 import std/file
 import std/text
+import std/levenshtein
 import compiler/mod/modfile::{ModFile, mod_fail}
 import compiler/mod/installer::{Installer}
 import compiler/mod/reach::{ModReach}
@@ -254,6 +255,23 @@ pub class IyiPath
       end
     end
     nil
+  end
+
+  # The modules in the directory *mod_path* names, under every root an `import` of it searches.
+  def siblings(mod_path : String, relative_to : String?, header_root : String?) : Array(String)
+    slash = mod_path.rindex('/')
+    prefix = slash.nil? ? "" : mod_path[0, slash + 1]
+    names = [] of String
+    import_roots(relative_to, header_root, nil).each do |root|
+      dir = prefix.empty? ? root[0] : File.join(root[0], prefix)
+      next unless Dir.exists?(dir)
+      Dir.children(dir).each do |name|
+        next unless name.ends_with?(".iyi")
+        module_name = "#{prefix}#{name[0, name.size - 4]}"
+        names << module_name unless names.includes?(module_name)
+      end
+    end
+    names
   end
 
   # The roots an `import` searches, each as the path to test and the name hosted gives a file under it.
@@ -952,7 +970,7 @@ pub class Loader
       unless found
         shown = target ? target.expanded : mod_path
         if entry.is_import
-          refuse_load("can't find module '#{shown}'. A module's path is its file's path, so this one is `#{shown}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`", entry.written)
+          refuse_load("can't find module '#{shown}'. A module's path is its file's path, so this one is `#{shown}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`#{near_module(shown)}", entry.written)
         else
           # A require that finds no file (hosted require_file): the text as written and the file that writes it.
           refuse_load("can't find file '#{mod_path}' relative to '#{HostNames.of(clean_fn)}'", entry.written)
@@ -1208,6 +1226,16 @@ pub class Loader
   # The file an `import` of *written* names in the context it is written in (hosted visit(ImportDecl)): through the manifest
   # first - longest prefix first, so `/v2` is a different module - then the program's own roots; inside a package only the
   # standard library's, a module of the same name in the consuming project is not it.
+  # What a missing module may have meant (hosted visit(ImportDecl)): the standard library's of that name, or the nearest file
+  # of the directory the import names.
+  private def near_module(path : String) : String
+    return "\nDid you mean `std/#{path}`?" if @iyi_path.entries.any? { |entry| File.file?(File.join(entry, "std/#{path}.iyi")) }
+    inside_package = !@package_stack.empty?
+    names = @iyi_path.siblings(path, inside_package ? nil : @project_root, inside_package ? nil : @header_root)
+    similar = Levenshtein.find(path, names)
+    similar.nil? ? "" : "\nDid you mean `#{similar}`?"
+  end
+
   private def resolve_import_target(written : String) : ImportTarget
     path = expand_short_name(written)
     package = resolve_package(path)

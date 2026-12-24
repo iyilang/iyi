@@ -234,6 +234,14 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(StaticSize).value, counted.as(StaticSize).literal)
   end
 
+  # Hosted visit(Generic) counts the arguments before it asks what each is; a splat of no known tuple leaves the count open.
+  unless node.type_vars.any? { |arg| arg.is_a?(Splat) }
+    if message = wrong_type_var_count(lookup, base_type, node.type_vars.size)
+      visitor.refuse(node, message)
+      return nil
+    end
+  end
+
   args = [] of Type
   i = 0
   while i < node.type_vars.size
@@ -281,16 +289,8 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     return TypeIntersect.union_or_nil(visitor.program, args.map { |arg| TypeMerge.devirtualize(arg) })
   end
 
-  type_vars = lookup.generic_type_vars(base_type)
-  given = args.size
-  if lookup.splat_index?(base_type)
-    min_needed = type_vars.size - 1
-    if given < min_needed
-      visitor.refuse(node, "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{min_needed}+)")
-      return nil
-    end
-  elsif given != type_vars.size
-    visitor.refuse(node, "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{type_vars.size})")
+  if message = wrong_type_var_count(lookup, base_type, args.size)
+    visitor.refuse(node, message)
     return nil
   end
 
@@ -300,6 +300,17 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   end
 
   lookup.instantiate(base_type, args)
+end
+
+# The refusal of *given* type arguments for *base_type*, nil when it takes as many.
+def wrong_type_var_count(lookup : TypeLookup, base_type : Type, given : Int32) : String?
+  wanted = lookup.generic_type_vars(base_type).size
+  if lookup.splat_index?(base_type)
+    return nil if given >= wanted - 1
+    return "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{wanted - 1}+)"
+  end
+  return nil if given == wanted
+  "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{wanted})"
 end
 
 # `NamedTuple(a: Int32, b: String)` from the types its named arguments were visited to, as hosted `Generic#update`

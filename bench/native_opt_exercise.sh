@@ -1326,11 +1326,11 @@ prove_mutation 'M2: stores have side effects' src/compiler/ir/opt/effects.iyi \
   '  return false if i.op == Op::Store # mutation M2: stores have side effects' \
   -- mutation_check M2 dce keep_store || fail 'M2 was not caught'
 mutation_result M2
-prove_mutation 'LH1: a loop holds only the blocks that end in its back-edge' src/compiler/ir/opt/inline.iyi \
-  '      if to != header && !seen[to] # mutation LH1: every block that reaches the back-edge is in the loop' \
-  '      if false # mutation LH1: every block that reaches the back-edge is in the loop' \
-  -- mutation_check LH1 inline loop_site_deep || fail 'LH1 was not caught'
-mutation_result LH1
+prove_mutation 'ILD: a loop holds only the blocks that end in its back-edge' src/compiler/ir/opt/inline.iyi \
+  '      if to != header && !seen[to] # mutation ILD: every block that reaches the back-edge is in the loop' \
+  '      if false # mutation ILD: every block that reaches the back-edge is in the loop' \
+  -- mutation_check ILD inline loop_site_deep || fail 'ILD was not caught'
+mutation_result ILD
 prove_mutation 'SP1: a change leaves the passes before it settled' src/compiler/ir/opt/pipeline.iyi \
   '  fn.settled = 0_u64 if changed # mutation SP1: a change unsettles every pass' \
   '  fn.settled = 0_u64 if false # mutation SP1: a change unsettles every pass' \

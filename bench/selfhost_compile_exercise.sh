@@ -7132,6 +7132,11 @@ mutate_compiler_source "a modifier before a top-level call is dropped" \
   '      top_level << node # refused where it is typed, unless the call is a macro'"'"'s' \
   '      top_level << node.exp' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
+mutate_compiler_source "an abstract class with no def for a call is a target the call misses" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    next if concrete.abstract? && !abstract_class_answers?(low, node, concrete)' \
+  '    nil' \
+  -- check_port_fn typing_port abstract_class_value
 mutate_compiler_source "a call its own level covers goes on to the parents" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if covered || (walk == ArmWalk::Modules' \

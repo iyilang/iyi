@@ -19,19 +19,61 @@ pub class Selection
   end
 end
 
+# One requirement read from a manifest of the graph. The root has no version of its own; a dependency's edge names the exact
+# version whose manifest wrote it, which can be a version MVS outbids.
+pub class Edge
+  getter from_path : String
+  getter from_version : SemanticVersion?
+  getter requirement : Requirement
+
+  def initialize(@from_path : String, @from_version : SemanticVersion?, @requirement : Requirement)
+  end
+
+  # The manifest that wrote it, and the one it asks for.
+  def from : String
+    version = @from_version
+    version ? "#{@from_path} v#{version}" : @from_path
+  end
+
+  def to : String
+    "#{@requirement.path} v#{@requirement.version}"
+  end
+
+  def to_s : String
+    "#{from} -> #{to}"
+  end
+
+  # The root's edges first, then by the manifest that wrote each, all by text, so a graph reads the same on every run.
+  def before?(other : Edge) : Bool
+    mine = [@from_version ? "1" : "0", @from_path, @from_version.to_s, @requirement.path, @requirement.version.to_s]
+    theirs = [other.from_version ? "1" : "0", other.from_path, other.from_version.to_s, other.requirement.path, other.requirement.version.to_s]
+    mine.each_with_index { |text, index| return text < theirs[index] if text != theirs[index] }
+    false
+  end
+end
+
+# What a graph selects, and every requirement the walk read.
+pub class Resolved
+  getter selections : Array(Selection)
+  getter edges : Array(Edge)
+
+  def initialize(@selections : Array(Selection), @edges : Array(Edge))
+  end
+end
+
 pub class Resolver
   # *root* is the program's own manifest. The block answers a module's manifest at an exact version - from a checkout,
   # a cache or a fetch - and its cost is why visited pairs are asked exactly once.
-  def self.resolve(root : ModFile, & : String, SemanticVersion -> ModFile) : Array(Selection)
+  def self.resolve(root : ModFile, & : String, SemanticVersion -> ModFile) : Resolved
     chosen_paths = [] of String
     chosen_versions = [] of SemanticVersion
-    queue = [] of Requirement
-    root.requirements.each { |requirement| queue << requirement }
+    queue = [] of Edge
+    root.requirements.each { |requirement| queue << Edge.new(root.path, nil, requirement) }
     visited = Hash(String, Bool).new
     head = 0
 
     while head < queue.size
-      requirement = queue[head]
+      requirement = queue[head].requirement
       head += 1
       if requirement.path == root.path
         mod_fail("#{root.path} requires itself; a module's own version is whatever is checked out")
@@ -60,11 +102,11 @@ pub class Resolver
         mod_fail("#{requirement.path} v#{requirement.version} says it is '#{manifest.path}'; " \
                  "identity is the path, and these disagree")
       end
-      manifest.requirements.each { |next_requirement| queue << next_requirement }
+      manifest.requirements.each { |asked| queue << Edge.new(manifest.path, requirement.version, asked) }
     end
 
     selections = [] of Selection
     chosen_paths.each_with_index { |path, index| selections << Selection.new(path, chosen_versions[index]) }
-    selections.sorted_by { |selection| selection.path }
+    Resolved.new(selections.sorted_by { |selection| selection.path }, queue)
   end
 end

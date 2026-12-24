@@ -3,7 +3,7 @@ module compiler/mod/installer
 import std/file
 import std/text
 import compiler/mod/modfile::{ModFile, Requirement, mod_fail}
-import compiler/mod/resolver::{Resolver, Selection}
+import compiler/mod/resolver::{Resolved, Resolver, Selection}
 import compiler/mod/sum::{Sum, SumChecker}
 import compiler/mod/fetcher::{Fetcher}
 import compiler/mod/reach::{ModReach}
@@ -16,7 +16,7 @@ import compiler/command/build_inputs::{BuildInputs}
 # `github.com/user/lib/v2` wins over `github.com/user/lib` when both are required, which is how a major version is a
 # different module (III.7). No manifest, no table, no behaviour change: the manifest is the opt-in.
 pub class Installer
-  MANIFEST = "iyi.mod"
+  MANIFEST = ModFile::FILE_NAME
   # The short names a manifest gives (`require <path> v1 as web`) travel as rows of the same table, `{"@web", "<path>"}`:
   # no import can start with `@`, so every prefix match passes over them without being told. `expand` is the one reader.
   SHORT_NAME = "@"
@@ -149,8 +149,14 @@ pub class Installer
     end
   end
 
-  # What *root*'s graph selects, and nothing else. An exploratory walk verifies known manifest hashes but does not write.
+  # What *root*'s graph selects, and nothing else.
   def self.selections(dir : String, root : ModFile, sums : SumChecker? = nil) : Array(Selection)
+    resolution(dir, root, sums).selections
+  end
+
+  # What *root*'s graph selects, and every requirement it read. An exploratory walk verifies known manifest hashes but does
+  # not write.
+  def self.resolution(dir : String, root : ModFile, sums : SumChecker? = nil) : Resolved
     replaced = Installer.replaced_directories(dir, root)
     checks = sums || Sum.checker(dir)
     manifests_path = [] of String

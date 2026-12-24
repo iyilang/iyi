@@ -63,6 +63,7 @@ MUTANTS = {
     "cast-back-width": ("whole = inst.op == Op::BitCast || (from.type.int? ? from.type.bits : inst.type.bits) == @mod.layout.pointer_size(0) * 8", "whole = true"),
     "simplify-left-uses": ("KeptTables.forget if @made", "nil"),
     "slot-phi-way": ("add_incoming(parts[m], from)", "add_incoming(parts[0], from)"),
+    "memory-update-width": "the selector does no 64-bit value's work in 32 bits: the memory_update fixture alone",
     "narrow-align": ("while leaf.offset % known != 0_i64", "while false"),
     "thread-run-way-value": ("values[value]? || value", "value"),
     "thread-run-copied": (" || inst.op == Op::Alloca", ""),

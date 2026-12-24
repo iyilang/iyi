@@ -5,6 +5,7 @@ import std/dir::{Dir}
 import std/text
 import std/file_utils::{FileUtils}
 import std/process::{Process, ProcessResult, ProcessError}
+import std/json::{JSON}
 import std/semantic_version::{SemanticVersion}
 import compiler/mod/modfile::{ModFile, mod_fail}
 import compiler/mod/cache::{ModCache}
@@ -189,6 +190,126 @@ pub class Fetcher
       mod_fail("#{path} v#{version} has no iyi.mod")
     end
     staging
+  end
+
+  def self.has_version?(path : String, version : SemanticVersion) : Bool
+    if bytes = ModProxy.get(path, "@v/#{ModProxy.escape("v#{version}")}.info")
+      return (Fetcher.proxy_version(path, bytes) <=> version) == 0
+    end
+    Fetcher.versions(path).any? { |known| (known <=> version) == 0 }
+  end
+
+  # Every version *path* can have, lowest first: the proxy's list, else the repository's `v1.2.3` tags.
+  def self.versions(path : String) : Array(SemanticVersion)
+    found = [] of SemanticVersion
+    if bytes = ModProxy.get(path, "@v/list")
+      bytes.each_line { |line| Fetcher.keep_version(line.strip, found) }
+    else
+      remote = Fetcher.remote_for(path)
+      ran = Process.run("git", ["ls-remote", "--tags", "--refs", "--", remote], env: Fetcher.git_env)
+      unless ran.is_a?(ProcessResult) && ran.success?
+        said = ran.is_a?(ProcessResult) ? ran.stderr : Fetcher.output_of(ran)
+        mod_fail("cannot list the versions of #{path} at #{remote}:\n#{said.strip}\n" \
+                 "A module's path names its repository, and its versions are that repository's `v1.2.3` tags.")
+      end
+      ran.stdout.each_line do |line|
+        fields = line.split('\t')
+        next unless fields.size > 1 && fields[1].starts_with?("refs/tags/v")
+        Fetcher.keep_version(fields[1][10, fields[1].bytesize - 10], found)
+      end
+    end
+    major = ModFile.split_major(path)[1]
+    kept = found.select { |version| major > 0 ? version.major == major : version.major <= 1 }
+    kept.sorted { |a, b| a <=> b }
+  end
+
+  # *spelling*, `v1.2.3`, added to *found* when it is a version.
+  def self.keep_version(spelling : String, found : Array(SemanticVersion)) : Nil
+    return unless spelling.starts_with?('v')
+    if version = SemanticVersion.parse?(spelling[1, spelling.bytesize - 1])
+      found << version
+    end
+  end
+
+  # The highest release, or the highest pre-release when there is none; a repository with no version tag has its
+  # default branch's commit.
+  def self.latest(path : String) : SemanticVersion
+    if bytes = ModProxy.get(path, "@latest")
+      return Fetcher.proxy_version(path, bytes)
+    end
+    versions = Fetcher.versions(path)
+    return Fetcher.version_at(path, "HEAD") if versions.empty?
+    index = versions.size - 1
+    while index >= 0
+      return versions[index] if versions[index].prerelease.empty?
+      index -= 1
+    end
+    versions[versions.size - 1]
+  end
+
+  # The version of the commit *ref* - a branch, a tag or a commit - names.
+  def self.version_at(path : String, ref : String) : SemanticVersion
+    mod_fail("'#{ref}' is not a branch, a tag or a commit") if ref.starts_with?('-')
+    safe = true
+    ref.each_char { |c| safe = false unless c.ascii_letter? || c.ascii_number? || c == '.' || c == '-' || c == '_' || c == '/' }
+    ref.split('/').each { |segment| safe = false if segment.empty? || segment == "." || segment == ".." }
+    mod_fail("'#{ref}' is not a safe branch, tag or commit") unless safe
+    if bytes = ModProxy.get(path, "@v/#{ModProxy.escape(ref)}.info")
+      return Fetcher.proxy_version(path, bytes)
+    end
+    scratch = Fetcher.scratch_history(path, "ref")
+    sha = Fetcher.commit(scratch, ref) || Fetcher.commit(scratch, "origin/#{ref}")
+    version = sha ? Fetcher.version_of(scratch, path, sha) : nil
+    FileUtils.rm_rf(scratch)
+    version || mod_fail("#{path} has no `#{ref}` at #{Fetcher.remote_for(path)}; `@` names a version, a branch, a tag or a commit")
+  end
+
+  # A whole clone of *path*'s repository in a directory the caller removes.
+  def self.scratch_history(path : String, prefix : String) : String
+    parent = ModCache.join("mod")
+    Dir.mkdir_p(parent)
+    scratch = Fetcher.tempname(prefix, parent)
+    Fetcher.clone_history(path, scratch)
+    scratch
+  end
+
+  # The version a proxy's `{"Version": "v1.2.3"}` names.
+  def self.proxy_version(path : String, bytes : String) : SemanticVersion
+    answer = JSON.parse?(bytes)
+    named = answer ? answer["Version"]? : nil
+    spelling = named ? named.as_s? : nil
+    mod_fail("proxy returned invalid version information for #{path}") if spelling.nil?
+    mod_fail("proxy returned an invalid version for #{path}") unless spelling.starts_with?('v')
+    version = SemanticVersion.parse?(spelling[1, spelling.bytesize - 1])
+    mod_fail("proxy returned invalid version information for #{path}: Not a semantic version: #{spelling.inspect}") if version.nil?
+    ModFile.check_major(path, version)
+    version
+  end
+
+  # The `.info` of *path* at *version*: what the proxy answers, else the same facts read off the repository.
+  def self.info(path : String, version : SemanticVersion) : String
+    spelling = "v#{version}"
+    cached = ModCache.download_path(path, version.to_s, "info")
+    return Fetcher.read_text(cached) if File.file?(cached)
+    if bytes = ModProxy.get(path, "@v/#{ModProxy.escape(spelling)}.info")
+      unless (Fetcher.proxy_version(path, bytes) <=> version) == 0
+        mod_fail("proxy returned a different version for #{path}@#{spelling}")
+      end
+      Fetcher.store_download(cached, bytes)
+      return bytes
+    end
+    scratch = Fetcher.scratch_history(path, "info")
+    pseudo = Fetcher.pseudo_commit(version)
+    sha = Fetcher.commit(scratch, pseudo || spelling)
+    named = sha && pseudo ? Fetcher.version_of(scratch, path, sha) : version
+    time = sha ? Fetcher.git(scratch, ["show", "-s", "--format=%cI", sha]) : nil
+    FileUtils.rm_rf(scratch)
+    mod_fail("#{path} has no commit for #{spelling}") if sha.nil?
+    mod_fail("#{path}@#{spelling} does not name the requested version") unless (named <=> version) == 0
+    mod_fail("cannot read commit time for #{path}@#{spelling}") if time.nil?
+    origin = "\"VCS\":\"git\",\"URL\":#{JSON.to_json(Fetcher.remote_for(path))}"
+    origin += ",\"Ref\":#{JSON.to_json("refs/tags/#{spelling}")}" unless pseudo
+    "{\"Version\":#{JSON.to_json(spelling)},\"Time\":#{JSON.to_json(time.strip)},\"Origin\":{#{origin},\"Hash\":#{JSON.to_json(sha)}}}"
   end
 
   # The commit a pseudo-version names - its hash prefix - or nil for a tag's version.

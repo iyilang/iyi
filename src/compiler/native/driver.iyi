@@ -247,7 +247,7 @@ pub class NativeWork < ParallelWork
   end
 
   def run(step : Int32, worker : Int32) : Nil
-    pace_collector if worker == 0 # one-thread-paces
+    pace_collector(task: true) if worker == 0 # one-thread-paces
     at = @order[step]
     made = function_mir(@mod, @fns[at], @syms, @darwin, @desc, @layouts[worker])
     if made.is_a?(MFunction) && made.jump_tables.empty? # tables-need-symbols

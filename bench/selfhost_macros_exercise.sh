@@ -1541,8 +1541,8 @@ prove_mutation "collection splat loses its suffix" "$REPO/src/compiler/macros/co
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "flag? answers from a fixed set, not the target's" "$METHODS" \
-  "PlatformFlags.has_flag?(flags, name)" \
-  "PlatformFlags.has_flag?([\"darwin\", \"aarch64\"], name)" \
+  "PlatformFlags.flag_value(flags, name)" \
+  "PlatformFlags.flag_value([\"darwin\", \"aarch64\"], name)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1559,8 +1559,8 @@ prove_mutation "-D defines dropped from the flag set" "$TARGET_FLAGS" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "host_flag? answers from the target's set, not the host's" "$INTERP" \
-  "MacroMethods.has_flag?(host_flags_now, flag_name_of(node))" \
-  "MacroMethods.has_flag?(@flags, flag_name_of(node))" \
+  "MacroMethods.flag_literal(host_flags_now, flag_name_of(node))" \
+  "MacroMethods.flag_literal(@flags, flag_name_of(node))" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1637,8 +1637,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # CHANNEL_WAIT is a top-level flag? if (macro_channel_wait.iyi). Inverting the
 # answer expands the other branch.
 prove_mutation "flag? answers the opposite of the target's set" "$REPO/src/compiler/macros/interpreter.iyi" \
-  "return BoolLiteral.new(MacroMethods.has_flag?(@flags, flag_name_of(node)))" \
-  "return BoolLiteral.new(!MacroMethods.has_flag?(@flags, flag_name_of(node)))" \
+  "return MacroMethods.flag_literal(@flags, flag_name_of(node))" \
+  "return BoolLiteral.new(MacroMethods.flag_literal(@flags, flag_name_of(node)).to_s != \"true\")" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

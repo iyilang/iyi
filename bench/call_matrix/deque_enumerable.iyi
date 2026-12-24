@@ -1,0 +1,327 @@
+# Calls of the standard library: deque enumerable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/indexable
+import std/deque::{Deque}
+import std/traits::{Comparable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Deque#accumulate
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).accumulate(2) { |x, y| x })
+
+# Deque#all?
+say(Deque.new([3, 1, 2]).all? do |x|
+  break "early" if x == 1
+  (x) > 2
+end)
+
+# Deque#any?
+say(Deque.new([3, 1, 2]).any? do |x|
+  next false if x == 1
+  (x) > 2
+end)
+
+# Deque#chunk_while
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).chunk_while { |x, (a, b)| (x[1] + a.size + b) > 2 })
+
+# Deque#compact_map
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).compact_map do |x|
+  break if x.n == 1
+  (x.n) > 2 ? "#{x.name}" : nil
+end)
+
+# Deque#count
+say(Deque.new([3, 1, 2]).count { |x| (x) > 2 })
+
+# Deque#cycle
+noting do |notes|
+  (Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).cycle(n: 3) { |x| notes << "#{x.label}" }
+end
+
+# Deque#each_cons
+noting do |notes|
+  Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).each_cons(1) { |x| notes << "#{x.inspect}" }
+end
+say(Deque.new([3, 1, 2]).each_cons(n: 3))
+
+# Deque#each_cons_pair
+noting do |notes|
+  Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).each_cons_pair { |x| notes << "#{x.name}" }
+end
+
+# Deque#each_slice
+noting do |notes|
+  Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).each_slice(n: 3) { |x| notes << "#{x.inspect}" }
+end
+say(Deque.new([3, 1, 2]).each_slice(n: 3))
+
+# Deque#each_step
+noting do |notes|
+  Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each_step(3) { |_, b| notes << "#{b.to_s}" }
+end
+
+# Deque#each_with_index
+noting do |notes|
+  (Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).each_with_index { |_, y| notes << "#{y.to_s}" }
+end
+
+# Deque#each_with_object
+noting do |notes|
+  Deque.new(["pear", "fig", "apple"]).each_with_object(["pear", "fig", "apple"]) { |x, _| notes << "#{x}" }
+end
+
+# Deque#empty?
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).empty?)
+
+# Deque#find
+say(Deque.new([3, 1, 2]).find do |x|
+  break if x == 1
+  (x) > 2
+end)
+
+# Deque#find_value
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).find_value do |x|
+  break "early" if x.n == 1
+  (x.n) > 2 ? "#{x.name}" : nil
+end)
+
+# Deque#first
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).first)
+
+# Deque#first
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).first(n: 3))
+
+# Deque#first?
+say(Deque.new([3, 1, 2]).first?)
+
+# Deque#flat_map
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).flat_map do |x|
+  break if x[1] == 1
+  [x, x]
+end)
+
+# Deque#group_by
+say(Deque.new(["pear", "fig", "apple"]).group_by { |x| x })
+
+# Deque#in_groups_of
+say(Deque.new(["pear", "fig", "apple"]).in_groups_of(n: 3, filler: "pear"))
+
+# Deque#in_slices_of
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).in_slices_of(n: 3))
+
+# Deque#includes?
+say(Deque.new(["pear", "fig", "apple"]).includes?(value: "pear"))
+
+# Deque#index
+say(Deque.new([3, 1, 2]).index(&->(x : Int32) { (x) > 2 }))
+
+# Deque#index_by
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).index_by { |x| (x.area) > 2 ? "#{x.label}" : nil })
+
+# Deque#join
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).join(", "))
+
+# Deque#map
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).map { |x| [x] })
+
+# Deque#map_with_index
+say(Deque.new([3, 1, 2]).map_with_index { |x| "#{x.to_s}" })
+
+# Deque#max
+say(Deque.new(["pear", "fig", "apple"]).max)
+
+# Deque#max?
+say(Deque.new(["pear", "fig", "apple"]).max?)
+
+# Deque#max_by
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).max_by do |x|
+  w = "#{x.label}"
+  w
+end)
+
+# Deque#max_by?
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).max_by?(&->(x : {String, Int32}) { "#{x[0]}" }))
+
+# Deque#max_of
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).max_of { |a, _| "#{a}" })
+
+# Deque#max_of?
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).max_of? do |x|
+  w = "#{x.name}"
+  w
+end)
+
+# Deque#min
+say(Deque.new(["pear", "fig", "apple"]).min)
+
+# Deque#min?
+say(Deque.new(["pear", "fig", "apple"]).min?)
+
+# Deque#min_by
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).min_by { "k" })
+
+# Deque#min_by?
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).min_by? do |x|
+  next "skip" if x[1] == 1
+  "#{x[0]}"
+end)
+
+# Deque#min_of
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).min_of do |x|
+  break "early" if x[1] == 1
+  "#{x[0]}"
+end)
+
+# Deque#min_of?
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).min_of?(&.label))
+
+# Deque#minmax_by
+say(Deque.new([3, 1, 2]).minmax_by do |x|
+  break if x == 1
+  "#{x.to_s}"
+end)
+
+# Deque#minmax_by?
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).minmax_by?(&.n))
+
+# Deque#minmax_of
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).minmax_of { |(a, b)| "#{a}-#{b.to_s}" })
+
+# Deque#minmax_of?
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).minmax_of?(&.last))
+
+# Deque#none?
+say(Deque.new(["pear", "fig", "apple"]).none?(&.empty?))
+
+# Deque#one?
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).one? { |a, b| (a.size + b) > 2 })
+
+# Deque#partition
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).partition do |x|
+  w = (x.n) > 2
+  w
+end)
+
+# Deque#present?
+say(Deque.new([3, 1, 2]).present?)
+
+# Deque#reduce
+say(Deque.new([3, 1, 2]).reduce(1) { |x, y| x })
+
+# Deque#reduce?
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).reduce? { |x| x })
+
+# Deque#reject
+say(Deque.new([3, 1, 2]).reject(&.even?))
+
+# Deque#select
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).select { (7) > 2 })
+
+# Deque#size
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).size)
+
+# Deque#skip
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).skip(n: 3))
+
+# Deque#skip_while
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).skip_while { |_, b| (b) > 2 })
+
+# Deque#sorted
+say(Deque.new([3, 1, 2]).sorted)
+
+# Deque#sum_by
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).sum_by { |x| x.area })
+
+# Deque#take
+say(Deque.new([3, 1, 2]).take(n: 3))
+
+# Deque#take_while
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).take_while { |a, _| (a.size) > 2 })
+
+# Deque#tally
+say(Deque.new([3, 1, 2]).tally)
+
+# Deque#tally_by
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).tally_by { |x| {"#{x.name}", x.n} })
+
+# Deque#to_a
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).to_a)
+
+# Deque#to_h
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).to_h(&->(x : Shape) { {"#{x.label}", x.area} }))
+
+# Deque#zip
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).zip(other: [3, 1, 2]))

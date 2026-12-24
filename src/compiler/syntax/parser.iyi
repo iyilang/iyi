@@ -2747,11 +2747,12 @@ pub class Parser < Lexer
     body = parse_expressions
     skip_statement_end
 
+    end_location = token_end_location
     check_keyword(Keyword::END)
     closed
     next_token_skip_space
 
-    While.new(cond, body).at(location)
+    While.new(cond, body).at(location).at_end(end_location)
   end
 
   def parse_until : ASTNode
@@ -2768,11 +2769,12 @@ pub class Parser < Lexer
     body = parse_expressions
     skip_statement_end
 
+    end_location = token_end_location
     check_keyword(Keyword::END)
     closed
     next_token_skip_space
 
-    Until.new(cond, body).at(location)
+    Until.new(cond, body).at(location).at_end(end_location)
   end
 
   def parse_case : ASTNode

@@ -19,8 +19,10 @@ import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/closures::{ClosureFacts, ClosureProbe}
 import compiler/semantic/late_instances::{LateInstances}
+import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/main_visitor::{ProbeCollect}
 import compiler/exception_handlers::{refuse_exception_handlers}
+import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/interpreter::{MacroInterpreter}
@@ -32,6 +34,7 @@ import compiler/macros/strings::{MacroStrings}
 import compiler/mod/modfile::{ModFile}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/foundation/error_text::{ErrorFrame, ErrorText}
 import compiler/semantic/error_report::{ErrorReport}
@@ -74,6 +77,14 @@ pub struct CompilerConfig
   # A program that panics prints the frames it was in, by the unwind tables and the line tables it carries: the hosted
   # default. `--no-debug` keeps the first and drops the second.
   property debug_lines : Bool = true
+  # The program is analysed and nothing is lowered or written (`--no-codegen`, `iyi check`): Compiler#analysed holds it.
+  property no_codegen : Bool = false
+  # Which spawns get a note saying where they run (SpawnNotes): `none`, `fallback`, `program` or `all`; and the paths
+  # whose warnings and notes are not shown.
+  property explain_spawn : String = "none"
+  property quiet_paths : Array(String) = [] of String
+  # Its declarations are read and no body is typed (hosted `top_level_semantic`).
+  property top_level_only : Bool = false
   # How a refused program's errors are written (Compiler#error_text): not at all, or as hosted writes them, with every
   # frame (`--error-trace`) and in color.
   property tell_errors : Bool = false
@@ -111,6 +122,9 @@ pub class Compiler
   property loader : Loader
   property emit_ir : Bool
   property refusal : String?
+  # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
+  getter analysed : TypedProgram? = nil
+  getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
   @typed_links : Array(LinkAnnotationRecord)
   # The first `pthread_` function the program's own code calls (SemanticProgram#iyi_libc_thread_call), for the link.
   @typed_thread_call : String?
@@ -145,6 +159,9 @@ pub class Compiler
   # without CompilerConfig#tell_errors. *late_text* is the one of the run before a discovery run.
   property error_text : String?
   @late_text : String? = nil
+  # The errors that text is of, for a caller that writes them another way (JsonReport).
+  property error_frames : Array(ErrorFrame) = [] of ErrorFrame
+  @late_frames : Array(ErrorFrame) = [] of ErrorFrame
 
   def initialize(@config : CompilerConfig, @loader : Loader = Loader.new)
     @emit_ir = false
@@ -195,6 +212,7 @@ pub class Compiler
           @refusal = @late_first
           @probe_errors = @late_probes
           @error_text = @late_text
+          @error_frames = @late_frames
           break
         end
       elsif retyped
@@ -207,6 +225,7 @@ pub class Compiler
           @late_first = first
           @late_probes = @probe_errors
           @late_text = @error_text
+          @late_frames = @error_frames
           LateInstances.start_discovery
         end
       elsif !ClosuredHints.adopt
@@ -214,6 +233,7 @@ pub class Compiler
       end
       @refusal = nil
       @error_text = nil
+      @error_frames = [] of ErrorFrame
       @typed_links = [] of LinkAnnotationRecord
       @typed_thread_call = nil
       @typed_iyi_funs = [] of String
@@ -311,9 +331,9 @@ pub class Compiler
     current = hosted_current_dir
     absolute = File.expand_path(root_filename, current)
     BuildInputs.observe(absolute)
-    read = File.read?(absolute)
-    text = read.is_a?(String) ? read.as(String) : ""
-    BuildInputs.observed_bytes(absolute, text) if read.is_a?(String)
+    read = EntrySource.read?(absolute)
+    text = read || ""
+    BuildInputs.observed_bytes(absolute, text) if read
     package = IyiPath.header_root_of(absolute, text) || File.dirname(absolute)
     BuildInputs.observe(File.join(package, "iyi.mod"))
     root = File.file?(File.join(package, "iyi.mod")) ? package : File.dirname(absolute)
@@ -370,6 +390,7 @@ pub class Compiler
     made.mod_table = old.mod_table
     made.root_package = old.root_package
     made.modules_read = old.modules_read
+    made.more_entries = old.more_entries
     made
   end
 
@@ -416,7 +437,7 @@ pub class Compiler
     reached = typed_pass("parse")
     # A target naming any resolved input would replace the source at link.
     # Check identities before typing, including hard links and symlinks.
-    if output_info = File.info?(@config.output_filename)
+    if !@config.no_codegen && (output_info = File.info?(@config.output_filename))
       resolved_modules.each do |mod_info|
         if source_info = File.info?(mod_info.filename)
           if output_info.same_file?(source_info)
@@ -493,6 +514,11 @@ pub class Compiler
       return nil
     end
     typed = declared
+    if @config.top_level_only
+      @analysed = typed
+      @analysed_modules = resolved_modules
+      return nil
+    end
     collect = ProbeCollect.new
     typed.visitor.probe_collect = collect unless @config.keep_going || LateInstances.discovering?
     if @config.keep_going || LateInstances.discovering?
@@ -563,6 +589,7 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
+        settle_spawns(typed, root_filename) if @config.no_codegen || @config.explain_spawn != "none"
       end
       task.value
     end
@@ -593,6 +620,12 @@ pub class Compiler
       end
     end
 
+    if @config.no_codegen
+      @analysed = typed
+      @analysed_modules = resolved_modules
+      return nil
+    end
+
     stub_defs = Hash(String, String).new
     stubbed_defs = Hash(String, String).new
     if @config.stub_refused
@@ -614,7 +647,8 @@ pub class Compiler
     end
     if lowered.is_a?(Panicked)
       message = lowered.message
-      unless lower_context.empty?
+      # A refusal told at its place is hosted's own; any other names the function it was met in.
+      unless lower_context.empty? || ErrorSites.of(message)
         if ctx = lower_context[0].context
           message = message + "\n  in #{ctx.fun.name}"
         end
@@ -692,6 +726,15 @@ pub class Compiler
     nil
   end
 
+  # A build settles where its spawns run as it lowers them; a program that is only analysed, or whose author asked, has
+  # them settled here.
+  def settle_spawns(typed : TypedProgram, root_filename : String) : Nil
+    return if @config.keep_going
+    own = File.expand_path(@loader.project_root || File.dirname(root_filename))
+    std = @loader.iyi_path.entries.select { |dir| File.file?(File.join(dir, "iyi", "prelude.iyi")) }.map { |dir| File.expand_path(dir) }
+    SpawnNotes.settle(typed.visitor, typed.root, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) })
+  end
+
   # Writes the refusal as hosted does, while the typed program that names its types is alive: *messages*, one per
   # definition that does not type.
   def tell(typed : TypedProgram?, messages : Array(String)) : Nil
@@ -707,6 +750,7 @@ pub class Compiler
         frames << (report ? report.frame(message) : ErrorReport.noted(message))
       end
     end
+    @error_frames = frames
     @error_text = ErrorText.new(@config.color, @config.error_trace).errors(frames)
     nil
   end
@@ -714,6 +758,7 @@ pub class Compiler
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.
   def typed_start(phase : String) : Nil
     adapt_collector_growth
+    StageClock.start(phase.capitalize)
     if @config.probe_phase
       puts "[phase] #{phase}: start"
       STDOUT.flush
@@ -722,6 +767,7 @@ pub class Compiler
 
   # Records a passed phase and, when probing, prints it.
   def typed_pass(phase : String) : String
+    StageClock.finish
     if @config.probe_phase
       puts "[phase] #{phase}: pass"
       STDOUT.flush
@@ -934,6 +980,7 @@ pub class Compiler
         if top.is_a?(MacroIf) || top.is_a?(MacroFor) || top.is_a?(MacroExpression)
           if site = InlineMacroLedger.sites(top).first?
             if reason = site.reason
+              raise reason if ErrorTelling.on?
               raise "can't expand the top-level #{site.kind} site at #{site.file}:#{site.line}:#{site.column}: #{reason}"
             end
           end

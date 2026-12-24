@@ -1,5 +1,6 @@
 module compiler/semantic/top_level
 
+import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
 import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
@@ -17,6 +18,7 @@ import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/strings::{MacroStrings}
+import compiler/macros/trace::{MacroTrace}
 import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -693,6 +695,9 @@ end
 
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
+  # Where the file of the unit writes its `module` header (hosted ModuleType#iyi_unit_file). The places of the type begin
+  # with a nested unit's when that file is read first: `module db/core` makes `Db` before `module db` does.
+  property iyi_unit_place : Location? = nil
 
   # A struct's argless `initialize` is generated here when the declarations are read, where hosted adds it when the
   # program is typed (its default `new` pass skips value types and runs after the top-level sites): a top-level site
@@ -2990,6 +2995,18 @@ pub class NoReturnType < NamedType
     super(program, namespace, name)
   end
 
+  # Hosted Type#metaclass: `typeof(raise "...")` is a class value named NoReturn.
+  def metaclass : MetaclassType
+    if meta = @metaclass
+      return meta
+    end
+    meta = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @metaclass = meta
+    meta
+  end
+
+  @metaclass : MetaclassType? = nil
+
   def no_return? : Bool
     true
   end
@@ -4202,9 +4219,13 @@ pub class MacroTypeLinks
     members = union.union_types
     if members.size == 2 && members[1].nil_type?
       other = members[0]
-      # Whether a generic instance is a reference is its generic's to say, which this module does not hold.
-      return node if other.generic_base
-      members = [members[1], other] if other.is_a?(NonGenericClassType) && !other.struct?
+      if generic = other.is_a?(GenericClassType) ? other : other.generic_base
+        # An instance of a generic with subclasses is a hierarchy to hosted, and a generic module's holds its includers.
+        return node unless generic.is_a?(GenericClassType) && generic.as(GenericClassType).subclasses.empty?
+        members = [members[1], other] unless generic.struct?
+      elsif other.is_a?(NonGenericClassType) && !other.struct?
+        members = [members[1], other]
+      end
     end
     facts.union_members = members.map do |member|
       shape = node(member, scope)
@@ -4226,6 +4247,7 @@ pub class MacroTypeLinks
 
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
     unless type.macro_links?
+      facts.abstract = false if type.is_a?(UnionType)
       # A union has no relatives a macro reads, but a metaclass: `T.class.has_method?(:from_db_row)` for `T = Int32?`.
       facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass
       return facts
@@ -4500,33 +4522,91 @@ end
 # The warnings a build reports, as hosted prints them (Warning: ...): the port has no other. A warning is kept once
 # for the place it is written at, whichever attempt of the compile met it; the driver prints them when the build succeeded.
 pub class PortWarnings
-  @@items = [] of String
+  @@frames = [] of ErrorFrame
   @@seen = Set(String).new
+  # `--warnings none`, and the directories and files whose uses are not warned about.
+  @@silent = false
+  @@excluded = [] of String
 
-  def self.add(location : Location, size : Int32, message : String) : Nil
-    shown = TopLevelVisitor.imported_file_name(location.filename)
-    key = "#{shown}:#{location.line_number}:#{location.column_number}:#{message}"
-    return if @@seen.includes?(key)
-    @@seen.add(key)
-    source = ""
-    if text = File.read?(location.filename)
-      lines = text.as(String).split('\n')
-      source = lines[location.line_number - 1] if location.line_number >= 1 && location.line_number <= lines.size
-    end
-    number = location.line_number.to_s
-    margin = " #{number} | "
-    pointer = " " * (margin.size + location.column_number - 1) + "^" + "-" * (size > 1 ? size - 1 : 0)
-    @@items << "In #{shown}:#{location.line_number}:#{location.column_number}\n\n#{margin}#{source}\n#{pointer}\nWarning: #{message}\n"
+  def self.watch(silent : Bool, excluded : Array(String)) : Nil
+    @@silent = silent
+    @@excluded = excluded.map { |path| File.expand_path(path) }
+    nil
   end
 
-  def self.items : Array(String)
-    @@items
+  # What the last compile of this process warned about is not the next one's.
+  def self.reset : Nil
+    @@frames = [] of ErrorFrame
+    @@seen = Set(String).new
+    nil
+  end
+
+  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil) : Nil
+    return if @@silent
+    unless @@excluded.empty?
+      written = File.expand_path(location.filename)
+      return if @@excluded.any? { |path| written.starts_with?(path) }
+    end
+    key = "#{location}:#{message}"
+    return if @@seen.includes?(key)
+    @@seen.add(key)
+    frame = ErrorFrame.new(message, location, size)
+    frame.edit = edit
+    @@frames << frame
+    nil
+  end
+
+  def self.frames : Array(ErrorFrame)
+    @@frames
   end
 
   # The report a build ends with, or nil when it met none.
-  def self.report : String?
-    return nil if @@items.empty?
-    @@items.join("\n") + "\nA total of #{@@items.size} warnings were found."
+  def self.report(color : Bool = false) : String?
+    return nil if @@frames.empty?
+    teller = ErrorText.new(color, false)
+    "#{@@frames.map { |frame| teller.warning(frame) + "\n" }.join("\n")}\nA total of #{@@frames.size} warnings were found."
+  end
+end
+
+# iyi: the declarations written after `@[Deprecated("...")]`, by the place each is written: an instance of a def or a generic
+# class is made from a declaration and keeps its place.
+pub class Deprecated
+  @@marks = Hash(String, Annotation).new
+
+  def self.any? : Bool
+    !@@marks.empty?
+  end
+
+  def self.declare(node : ASTNode, mark : Annotation) : Nil
+    if place = node.location
+      @@marks[place.to_s] = mark
+      # A use of a macro is known by the macro that expanded the call.
+      MacroTrace.on = true
+    end
+  end
+
+  # What the mark on a declaration says, "" for a bare one, or nil without a mark.
+  def self.of(node : ASTNode) : String?
+    place = node.location
+    place ? message_at(place) : nil
+  end
+
+  def self.of(type : Type) : String?
+    if places = type.locations
+      places.each do |place|
+        if message = message_at(place)
+          return message
+        end
+      end
+    end
+    nil
+  end
+
+  def self.message_at(place : Location) : String?
+    mark = @@marks[place.to_s]?
+    return nil if mark.nil?
+    first = mark.args[0]?
+    first.is_a?(StringLiteral) ? first.value : ""
   end
 end
 
@@ -4596,6 +4676,8 @@ pub class SemanticProgram < NonGenericModuleType
   # Every module marked `@[Unsafe("why")]` this compile read, by file: the reason (hosted
   # Program#iyi_unsafe_files). The unsafe check allows a module's unsafe operations here.
   getter unsafe_files : Hash(String, String) = Hash(String, String).new
+  # Where each of those marks is written.
+  getter unsafe_marks : Hash(String, Location) = Hash(String, Location).new
   # The declarations the top-level pass met that need the mark (hosted iyi_unsafe_sites).
   getter unsafe_sites : Array(UnsafeSite) = [] of UnsafeSite
   # The entry's file, whose unsafe operation is refused first when several modules have one.
@@ -4928,6 +5010,7 @@ pub class SemanticProgram < NonGenericModuleType
     end
     if loc = mark.location
       @unsafe_files[loc.filename] = written || ""
+      @unsafe_marks[loc.filename] = loc
     end
     nil
   end
@@ -7060,9 +7143,13 @@ pub class SemanticProgram < NonGenericModuleType
   def walled_unit?(location : Location, found : Type) : Bool
     unit = unit_around(found)
     return false if unit.nil?
-    places = unit.locations
-    return false if places.nil? || places.empty?
-    unit_file = TopLevelVisitor.expanded_source(places[0].filename)
+    header = unit.iyi_unit_place
+    if header.nil?
+      places = unit.locations
+      return false if places.nil? || places.empty?
+      header = places[0]
+    end
+    unit_file = TopLevelVisitor.expanded_source(header.filename)
     unit_path = @module_paths[unit_file]?
     return false if unit_path.nil?
     writer_name = location.import_file
@@ -7160,6 +7247,11 @@ pub class SemanticProgram < NonGenericModuleType
   # constant reads as its value and a type as its TypeNode, so `{% if A::Inn %}` is true for a declared type.
   def macro_path_lookup(scope : ModuleType) : Proc(Path, ASTNode?)
     ->(path : Path) : ASTNode? do
+      if written = path.written_type
+        found = lookup_type_node?(written, scope)
+        return nil if found.nil?
+        return found.is_a?(UnionType) ? MacroTypeLinks.written_union(found.as(UnionType), scope) : MacroTypeLinks.node(found, scope)
+      end
       found = lookup_type_path?(path, scope, false)
       if found.is_a?(AliasType)
         # `import std/annotations::{Deprecated}` names the annotation through an alias, which hosted's lookup
@@ -7921,6 +8013,7 @@ pub class TopLevelVisitor < Visitor
   # `@in_expression` counts the enclosing nodes that are not declarations or lists of them. A macro call's expansion is
   # read outside the call (expand_macro), and a constant's assignment is itself one of the nodes it counts.
   def visit_any(node : ASTNode) : Bool
+    note_deprecation(node) unless @pending_annotations.empty?
     ErrorSites.reading = node
     if @in_expression > 0
       if what = TopLevelVisitor.declaration_name(node)
@@ -7929,6 +8022,17 @@ pub class TopLevelVisitor < Visitor
     end
     @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
     true
+  end
+
+  # A declaration after `@[Deprecated]`: what uses it is warned about once the program is typed (DeprecationCheck).
+  def note_deprecation(node : ASTNode) : Nil
+    return if node.is_a?(Annotation) || node.is_a?(Expressions) || node.is_a?(VisibilityModifier) || node.is_a?(Call)
+    @pending_annotations.each do |written|
+      next unless written.path.names.last == "Deprecated"
+      kind = annotation_type_of?(written)
+      Deprecated.declare(node, written) if kind && kind.object_id == @program.types["Deprecated"].object_id
+    end
+    nil
   end
 
   # The refusal a node earns when it is written inside an expression, or nil when it declares nothing.
@@ -8764,6 +8868,14 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : ClassDef) : Bool
+    outermost = ErrorSites.declaring.nil?
+    ErrorSites.declaring = node if outermost
+    declared = declare_class(node)
+    ErrorSites.declaring = nil if outermost
+    declared
+  end
+
+  private def declare_class(node : ClassDef) : Bool
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
@@ -9213,6 +9325,7 @@ pub class TopLevelVisitor < Visitor
     if node.iyi_unit
       @unit = type
       type.iyi_unit = true
+      type.iyi_unit_place = node.location if type.iyi_unit_place.nil?
     end
     if loc = node.location
       type.add_location(loc)
@@ -12889,6 +13002,7 @@ pub class TopLevelVisitor < Visitor
       return Expressions.new([] of ASTNode)
     end
     node.expanded = expanded_ast.as(ASTNode)
+    MacroTrace.note(node, a_macro.as(Macro))
     visited = visit_expansion(expanded_ast.as(ASTNode), true)
     node.expanded = visited
     visited

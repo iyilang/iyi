@@ -1,0 +1,133 @@
+# Calls of the standard library: string uses. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/text
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  n = 3
+  r = "#{n}#{n > 2 ? "x" : 1}#{[n]}#{{n, n}}#{nil}"
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  n = 3
+  r = "abc" * 2 + "d"
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  n = 3
+  r = "abc"[-1]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  n = 3
+  r = "abc"[0, 2]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  n = 3
+  r = %w[a b c]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  n = 3
+  r = "abc"[0..1]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  n = 3
+  r = String.build(16) { |s| s << "z" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  n = 3
+  r = String.build { |s| n.times { |i| s << i } }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+def use_8
+  n = 3
+  r = String.build { |s| s << "a" << n << 'c' << 1.5 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_8
+
+def use_9
+  n = 3
+  r = String.build { |s| [1, 2].each { |x| s << x; s << "," } }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_9
+
+def use_10
+  n = 3
+  r = "héllo".chars.map(&.ord)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_10
+
+def use_11
+  n = 3
+  r = "abc".each_char { |c| print c.upcase }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_11
+
+def use_12
+  n = 3
+  r = %w[bb a ccc].sorted_by(&.size)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_12
+
+def use_13
+  n = 3
+  r = "a,b,c".split(',', 2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_13
+
+def use_14
+  n = 3
+  r = "a-b".split("-").map(&.upcase)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_14

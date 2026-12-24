@@ -56,9 +56,10 @@ pub class Match
   # retry), or took a literal as one alternative of a union; the call's lookup keeps the first match of each receiver
   # when none of its arguments is ambiguous.
   property cast : Bool = false
-  # The names the arguments bound when the match came from a retry that took them in another order and cast none
-  # (CallMatch.attempt): the def's body reads those, not the written order's.
-  property rotated_bound : Hash(String, Type)? = nil
+  # The names the arguments bound when the types they matched as would not bind the same: the match came from a retry that
+  # took them in another order (CallMatch.attempt), or took some members of a union argument (`x : T | Array(T)` given
+  # `Array(Int32) | String` binds T to Int32 and takes the array, which alone binds T to itself). The def's body reads those.
+  property kept_bound : Hash(String, Type)? = nil
 
   def initialize(@definition : Def, @arg_types : Array(Type), @owner : Type, @defining : ModuleType, @exact : Bool, @named_arg_types : Array(NamedArgumentType) = [] of NamedArgumentType, @declared : Array(Type) = [] of Type, @bound : Hash(String, Type) = Hash(String, Type).new)
   end
@@ -327,7 +328,7 @@ pub class CallMatch
             return MatchAttempt.refused(text)
           end
           found.cast = true
-          found.rotated_bound = cast.as(FreeCast).bound
+          found.kept_bound = cast.as(FreeCast).bound
           return retried
         end
         return retried if retried.hard
@@ -659,6 +660,7 @@ pub class CallMatch
     opened = match_free.empty? ? NO_NAMES : [] of String
     ambiguity : String? = nil
     union_cast = false
+    narrowed = false
     i = 0
     while i < given && i < prefix
       arg = definition.args[i]
@@ -694,7 +696,10 @@ pub class CallMatch
         end
         return MatchAttempt.none if answered.nil?
         matched << answered.as(Type)
-        exact = false unless CallMatch.covers?(arg_type, answered.as(Type))
+        unless CallMatch.covers?(arg_type, answered.as(Type))
+          exact = false
+          narrowed = true if arg_type.is_a?(UnionType) && written.is_a?(Union)
+        end
         mandatory[i] = true
         declared << answered.as(Type)
         i += 1
@@ -1056,6 +1061,7 @@ pub class CallMatch
     # A literal cast to one alternative of a union is recorded as the retry's casts are: the call's lookup orders its
     # matches by that record and keeps the first of each receiver.
     made.cast = true if union_cast
+    made.kept_bound = bound if narrowed
     MatchAttempt.matched(made)
   end
 

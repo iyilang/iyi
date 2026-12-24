@@ -55,6 +55,33 @@ def hosted(host : Host?) : Int32
   [one(found), 2].size
 end
 
+# Every method of Base raises, so the value read from one is NoReturn and its test for nil leaves nothing: a branch that is dead
+# as well as dropped.
+class Base
+  def limit : Int32
+    raise "limit"
+  end
+
+  def value : Int32?
+    raise "value"
+  end
+end
+
+def under?(a, b) : Bool
+  puts "under"
+  true
+end
+
+def asked(base : Base?) : Int32
+  return 6 if base.nil?
+  value = base.value
+  return 5 if value.nil?
+  held = value.as(Int32)
+  found = value
+  return 4 if found.nil? && !under?(base.limit, held)
+  held
+end
+
 def decided : Int32
   if false
     value = never
@@ -63,5 +90,5 @@ def decided : Int32
   4
 end
 
-puts negated(false), filled(false), looped(3), hosted(nil), decided
+puts negated(false), filled(false), looped(3), hosted(nil), asked(nil), decided
 negated(true)

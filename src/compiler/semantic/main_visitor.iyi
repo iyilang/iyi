@@ -1618,6 +1618,12 @@ pub class MainVisitor < TypeNodeHost
   # error, as before); total mode records it on the node. An unreachable branch
   # answers false and keeps it for the code that marked the branch dead to surface.
   def refuse(node : ASTNode, message : String) : Bool
+    if @inert_depth > 0 && message.starts_with?("not ported: ")
+      # The cleanup drops this code before it is lowered (visit(Expressions) `cut_here`, a decided `if`): hosted types it and
+      # reports what is wrong with it, but what only the port cannot build there is never built.
+      @untyped_reasons[node] = message
+      return false
+    end
     if @dead_depth > 0
       @untyped_reasons[node] = message
       # A speculative pass's refusals are its own to drop, but a loop's: the pass that settles keeps them.
@@ -1625,12 +1631,6 @@ pub class MainVisitor < TypeNodeHost
         @dead_refusal_nodes << node
         @dead_refusal_messages << message
       end
-      return false
-    end
-    if @inert_depth > 0 && message.starts_with?("not ported: ")
-      # The cleanup drops this code before it is lowered (visit(Expressions) `cut_here`, a decided `if`): hosted types it and
-      # reports what is wrong with it, but what only the port cannot build there is never built.
-      @untyped_reasons[node] = message
       return false
     end
     refuse_live(node, message)

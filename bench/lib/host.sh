@@ -139,6 +139,6 @@ llvm_bridge_build_args() {
     printf '%s\n' "-Dllvm_target_$word"
   done
   if [ -n "$ldflags" ]; then
-    printf '%s\n' --link-flags "$ldflags"
+    printf '%s\n' "--link-flags=$ldflags"
   fi
 }

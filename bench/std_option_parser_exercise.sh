@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every option_parser section reported"
-for phrase in "== flags" "== short bundles and the value spellings" "== pairs, a banner and commands"; do
+for phrase in "== flags" "== short bundles and the value spellings" "== flag-shaped values" "== pairs, a banner and commands"; do
   if ! grep -q "$phrase" "$WORK/option_parser-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -217,6 +217,18 @@ PY
     'lines = [@banner || "options:"]' \
     'lines = ["options:"]' \
     "the banner, the pairs and the commands in the help"
+  caught_at flag-shape "a flag-shaped value accepted" \
+    $'    arg == "--" || (arg.starts_with?("-") && arg.bytesize >= 2)' \
+    $'    arg == "--"' \
+    "a bracketed value may be left out"
+  caught_at long-required-shape "a required long flag taking the next flag as a value" \
+    $'          elsif i + 1 < n && !flag_like?(args[i + 1])\n            i = i + 1\n            spec[1].call(args[i])\n          elsif spec[0].required?\n            missing(a)\n' \
+    $'          elsif i + 1 < n && (spec[0].required? || !flag_like?(args[i + 1]))\n            i = i + 1\n            spec[1].call(args[i])\n          elsif spec[0].required?\n            missing(a)\n' \
+    "a value position does not swallow the next flag"
+  caught_at short-required-shape "a required short flag taking the next flag as a value" \
+    $'          elsif i + 1 < n && !flag_like?(args[i + 1])\n            i = i + 1\n            spec[1].call(args[i])\n          elsif spec[0].required?\n            missing(name)\n' \
+    $'          elsif i + 1 < n && (spec[0].required? || !flag_like?(args[i + 1]))\n            i = i + 1\n            spec[1].call(args[i])\n          elsif spec[0].required?\n            missing(name)\n' \
+    "a required short or long value reports a missing flag and attached values keep their dash"
 fi
 
 echo

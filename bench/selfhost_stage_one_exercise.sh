@@ -538,7 +538,7 @@ check_unsupported_options() {
   refuse_build --mcpu --mcpu generic || failed=1
   refuse_build --mattr --mattr +test || failed=1
   refuse_build --mcmodel --mcmodel small || failed=1
-  refuse_build --link-flags --link-flags -ltest || failed=1
+  refuse_build --link-flags --link-flags=-ltest || failed=1
   # darwin cannot link libSystem statically; an x86_64 Linux executable is static whether asked or not
   # (check_accepted_options builds with --static there).
   if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi

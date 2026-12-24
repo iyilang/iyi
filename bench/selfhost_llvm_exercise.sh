@@ -117,7 +117,7 @@ puts "factorial(5) = #{fact5} [OK]"
 puts "EMITTED OBJECT EXECUTION VERIFIED SUCCESSFULLY!"
 IYI_RUNNER
 
-if ! "$IYI" build --link-flags "$WORK_NATIVE/plain_out/selfhost_llvm_test.o" \
+if ! "$IYI" build "--link-flags=$WORK_NATIVE/plain_out/selfhost_llvm_test.o" \
   -o "$WORK_NATIVE/test_runner$EXE" "$WORK_NATIVE/link_driver.iyi" > "$WORK/driver-build.log" 2>&1; then
   echo "FAILED: the emitted object driver did not build"
   cat "$WORK/driver-build.log"

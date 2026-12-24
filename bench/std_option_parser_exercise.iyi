@@ -138,6 +138,45 @@ assert_panics("option: not a flag or a command: deploy now") { late.on("deploy n
 assert_panics("option: not a flag: -") { late.on("-", "a dash") { |v| } }
 puts "  -v and --verbose are one flag, a command is the first operand, and its block registers the next level"
 
+puts "\n== flag-shaped values"
+# #348: a separate value is never a token shaped like a flag or `--`, whether
+# the flag needs a value or may leave it out. Bundles and unknown flags are
+# left for the next step of `parse`, and a value starting with `-` is attached.
+guarded = OptionParser.new
+guard_log = [] of String
+guarded.on("--color [WHEN]", "colour") { |v| guard_log << "color=" + v }
+guarded.on("-q", "quiet") { |v| guard_log << "q" }
+guarded.on("-x", "x") { |v| guard_log << "x" }
+guarded.on("--name NAME", "name") { |v| guard_log << "name=" + v }
+guarded.on("-v", "verbose") { |v| guard_log << "v" }
+guarded.invalid_option { |flag| guard_log << "invalid " + flag }
+guarded.missing_option { |flag| guard_log << "missing " + flag }
+guard_left = guarded.parse(["--color", "-qx", "--color", "--name=ada", "file", "--name", "-v", "--color", "--", "after"])
+assert_str "color=,q,x,color=,name=ada,missing --name,v,color=", guard_log.join(","), "a value position does not swallow the next flag"
+assert_str "file,after", guard_left.join(","), "the operands around the refused values stay in order"
+typed = OptionParser.new
+typed_log = [] of String
+typed.on("-p PORT", "--port PORT", "port") { |v| typed_log << "p=" + v }
+typed.on("-v", "verbose") { |v| typed_log << "v" }
+typed.on("--color [WHEN]", "colour") { |v| typed_log << "c=" + v }
+typed.invalid_option { |flag| typed_log << "invalid " + flag }
+typed.missing_option { |flag| typed_log << "missing " + flag }
+typed_left = typed.parse(["-p", "-v", "--port=-7", "-p-8", "--color", "-", "-v", "--port", "--", "x"])
+assert_str "missing -p,v,p=-7,p=-8,c=-,v,missing --port", typed_log.join(","), "a required short or long value reports a missing flag and attached values keep their dash"
+assert_str "x", typed_left.join(","), "-- after a refused value still ends the flags"
+probe = OptionParser.new
+probe_log = [] of String
+probe.on("--color [WHEN]", "colour") { |v| probe_log << "color=" + v }
+probe.invalid_option { |flag| probe_log << "invalid " + flag }
+probe.parse(["--color", "--bogus"])
+assert_str "color=,invalid --bogus", probe_log.join(","), "an optional value leaves an unknown flag to invalid_option"
+assert_panics("flag --name needs a value") do
+  panic_op = OptionParser.new
+  panic_op.on("--name NAME", "name") { |v| }
+  panic_op.parse(["--name", "-v"])
+end
+puts "  a flag-shaped token is refused as a value, attached values starting with - are kept, and a lone - is a value"
+
 # A driver that hands the rest of the line to a program it runs: `stop` ends
 # the parse where a handler says so, `before_each` sees every argument the
 # parser reads, and `unknown_args` is told which operands stood before `--`.

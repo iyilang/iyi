@@ -22,6 +22,7 @@ module compiler/semantic/unsafe_check
 # raises the first: the entry's, else the first file's, as hosted lists them).
 
 import compiler/foundation/errors::{raise}
+import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Call, Cast, ClassVar, Def, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/visitor::{Visitor}
@@ -38,8 +39,11 @@ class UnsafeFinding
   getter column : Int32
   getter what : String
   getter hint : String
+  getter place : Location
+  # How much of the line the operation's name takes (hosted Finding#size).
+  getter size : Int32
 
-  def initialize(@line : Int32, @column : Int32, @what : String, @hint : String)
+  def initialize(@line : Int32, @column : Int32, @what : String, @hint : String, @place : Location, @size : Int32)
   end
 end
 
@@ -626,7 +630,7 @@ pub class UnsafeCheck < Visitor
     end
     mark = "if this module handles raw memory, say why #{where}: `@[Unsafe(\"...\")]` (SPEC.md III.13)"
     advice = found.hint.empty? ? "I#{mark[1, mark.size - 1]}" : "#{found.hint[0, 1].upcase}#{found.hint[1, found.hint.size - 1]}or, #{mark}"
-    "#{found.what}, and `#{label}` is not marked unsafe#{more}. #{advice}"
+    ErrorSites.at_place(found.place, "#{found.what}, and `#{label}` is not marked unsafe#{more}. #{advice}", found.size)
   end
 
   # The module path a file's `module` header names, or nil (hosted Compiler.module_header_of).

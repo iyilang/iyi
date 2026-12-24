@@ -1400,6 +1400,7 @@ class IyiSchedulerState
   # the pool of the thread its fiber died on, whichever mapped it.
   property dying : IyiFiber?
   property stack_pool : UInt64
+  property stack_count : Int32
   # The fiber this thread switched away from last, whose `on_cpu` the
   # context it switched to clears once it stands on its own stack.
   property left : IyiFiber?
@@ -1546,6 +1547,7 @@ class IyiSchedulerState
     @pollfd = 0_i64
     @events = Pointer(UInt8).new(0_u64)
     @stack_pool = 0_u64
+    @stack_count = 0
     @sleep_seq = 0_u64
     @parks = 0_u64
     @polled_at = 0_i64
@@ -2198,15 +2200,38 @@ class IyiScheduler
   def self.take_stack : UInt64
     st = state
     base = st.stack_pool
-    return 0_u64 if base == 0
-    st.stack_pool = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value
+    if base != 0
+      st.stack_pool = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value
+      st.stack_count = st.stack_count - 1
+      return base
+    end
+    return 0_u64 if Pointer(Atomic(UInt64)).new(pointerof(@@spare_stacks).address).value.get == 0_u64
+    IyiRuntimeLock.lock
+    base = @@spare_stacks
+    @@spare_stacks = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value if base != 0
+    IyiRuntimeLock.unlock
     base
   end
 
+  # Past STACKS_KEPT of its own a thread hands a stack to the process, where
+  # a thread with none looks before one is mapped: a task may start on one
+  # worker and die on another, so the pools alone drift apart.
+  STACKS_KEPT = 16
+  @@spare_stacks : UInt64 = 0_u64
+
   def self.give_stack(base : UInt64) : Nil
     st = state
-    Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value = st.stack_pool
-    st.stack_pool = base
+    link = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64)
+    if st.stack_count < STACKS_KEPT
+      link.value = st.stack_pool
+      st.stack_pool = base
+      st.stack_count = st.stack_count + 1
+      return
+    end
+    IyiRuntimeLock.lock
+    link.value = @@spare_stacks
+    @@spare_stacks = base
+    IyiRuntimeLock.unlock
   end
 
   # Do not create a state just to decide whether the process size is fixed.
@@ -2336,6 +2361,7 @@ class IyiScheduler
       base = following
     end
     state.stack_pool = 0_u64
+    state.stack_count = 0
     {% if flag?(:iyi_observe) %}
       if main.is_a?(IyiFiber)
         Std::Observe.fiber_became_thread(main)

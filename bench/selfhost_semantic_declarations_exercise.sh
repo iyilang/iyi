@@ -1244,12 +1244,12 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a named framework argument of a link annotation is refused" "$MUT_SEM" \
   "          elsif na.name == \"framework\"" \
   "          elsif na.name == \"frameworkX\"" \
-  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^unknown link argument: 'framework'\$" || status=1
+  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^unknown link argument: 'framework' " || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a positional ldflags argument of a link annotation is refused" "$MUT_SEM" \
   "          elsif i == 1" \
   "          elsif i == 9" \
-  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^too many link arguments\$" || status=1
+  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^wrong number of link arguments \(given 2, expected 1\.\.4\)\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a lib records only its first link annotation" "$MUT_SEM" \
   "      if ann.path.names.last == \"Link\"" \

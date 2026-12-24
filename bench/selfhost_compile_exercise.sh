@@ -5191,8 +5191,8 @@ mutate_compiler_source "a block's splat parameter takes the first value" \
 # Hosted's lookup raises there, and the definition is left to its calls.
 mutate_compiler_source "a def whose parameter holds Number is typed on its own" \
   "$REPO/src/compiler/semantic/definition_typing.iyi" \
-  '    found = holds_storable?(scope, written) ? @program.lookup_type_node?(written, scope) : nil' \
-  '    found = @program.lookup_type_node?(written, scope)' \
+  '    return nil if holds_unstorable?(scope, written)' \
+  '    nil' \
   -- check_port_fn abstract_arguments_port
 # Hosted restricts each member by the written one.
 mutate_compiler_source "a tuple that holds Number takes no tuple" \
@@ -5521,8 +5521,8 @@ mutate_compiler_source "a block that ends its flow ends the code after the yield
 # Hosted's visitor of a block has no loop.
 mutate_compiler_source "a block written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' \
-  '    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' \
+  $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' \
+  $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' \
   -- check_port_fn loop_captures_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \

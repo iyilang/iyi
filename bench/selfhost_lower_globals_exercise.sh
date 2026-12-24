@@ -495,7 +495,7 @@ prove_mutation "a type path returns zero instead of its type id" "$REPO/src/comp
   "    low.last = type_id_value(low, typ.as(Type))" \
   "    low.last = low.builder.const_int(low.module.types.int32, 0_i64)" -- lowglob_check || status=1
 prove_mutation "a floating constant global is initialized to zero" "$REPO/src/compiler/lower/const.iyi" \
-  "    global.initializer = low.builder.const_float(ir, const.value.as(NumberLiteral).value.to_f)" \
+  "    global.initializer = float_constant(low, ir, const.value.as(NumberLiteral).value)" \
   "    global.initializer = low.builder.const_float(ir, 0.0)" -- lowglob_check || status=1
 prove_mutation "a symbol constant global has the wrong index" "$REPO/src/compiler/lower/const.iyi" \
   "    global.initializer = low.builder.const_int(ir, symbol_index(low, const.value.as(SymbolLiteral).value).to_i64)" \
@@ -667,7 +667,7 @@ prove_mutation "pointerof of a class variable is refused" "$REPO/src/compiler/lo
   "    if exp.is_a?(ClassVar)" \
   "    if false" -- lowglob_check lowglob_cvar_pointer '^lower: visit\(pointerof of a ClassVar \(hosted codegen\.cr: visit\(PointerOf\), only a local variable is ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "a float class-variable literal is not stored" "$REPO/src/compiler/lower/const.iyi" \
-  "    return low.builder.const_float(low.typer.llvm_type(typ), text.to_f)" \
+  "    return float_constant(low, low.typer.llvm_type(typ), text)" \
   "    return nil" -- lowglob_check lowglob_cvar_float '^lower: class variable @@f has a literal initialiser that is not an integer, Bool or Char \(hosted class_var\.cr: initialize_class_var\)$' || status=1
 prove_mutation "a class variable initializer stores null instead of its value" "$REPO/src/compiler/lower/class_var.iyi" \
   $'      global.initializer = low.builder.const_null(ir)\n      value_type = low.analysed.type_of?(node).as(Type)\n      assign(low, global, cvar.type, value_type, val)' \

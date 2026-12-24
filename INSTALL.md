@@ -55,9 +55,11 @@ does not bring is a C toolchain, because iyi links through `cc`. CI unpacks it
 in a bare Ubuntu 20.04 image with nothing but `gcc` and builds a program there.
 The archive also carries `bin/iyi-native`, the compiler written in iyi, to try
 beside `bin/iyi`: it reads the same library and cache, takes the same command
-line, and needs no LLVM and no C compiler. What it does not do yet (Crystal
+line, and needs no LLVM and no C compiler. What it does not do (Crystal
 sources and `--crystal`, LLVM's output, `daemon`, `bind`, `migrate`, `run
---sandbox`, and the receipts of `test`) it refuses by name.
+--sandbox`, and the test receipts of other machines) it hands to `iyi` beside
+it. An archive made with `make iyi-tarball native=1` has the names the other
+way round: `bin/iyi` is the one written in iyi, and `bin/iyi-hosted` the other.
 The archive also carries `bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
 It verifies certificates with `std/tls` against the platform's roots, or
 `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and has no way to turn

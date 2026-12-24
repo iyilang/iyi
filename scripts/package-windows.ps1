@@ -157,7 +157,6 @@ try {
     $required = @(
         'bin\iyi.exe',
         'bin\iyi-fetch.exe',
-        'bin\iyi-native.exe',
         'bin\LLVM-C.dll',
         'share\iyi\src\iyi\prelude.iyi',
         'share\iyi\src\std\text.iyi',
@@ -174,7 +173,11 @@ try {
     if ($missing.Count -gt 0) { Die "the zip does not carry: $($missing -join ', ')" }
     Say "layout: $($required.Count) required paths, all present"
 
-    $iyi = Join-Path $unpacked 'bin\iyi.exe'
+    # Which of the two names the compiler written in iyi has: `iyi-native` beside `iyi`, or `iyi` beside `iyi-hosted`.
+    $switched = Test-Path -LiteralPath (Join-Path $unpacked 'bin\iyi-hosted.exe')
+    $iyi = Join-Path $unpacked $(if ($switched) { 'bin\iyi-hosted.exe' } else { 'bin\iyi.exe' })
+    $native = Join-Path $unpacked $(if ($switched) { 'bin\iyi.exe' } else { 'bin\iyi-native.exe' })
+    if (-not (Test-Path -LiteralPath $native)) { Die "the zip does not carry $native" }
 
     # Windows' own directories and nothing else: no LLVM, no Visual Studio,
     # no Crystal, no toolchain a developer put there. Built out of
@@ -286,12 +289,14 @@ try {
             Say "iyi build: wrote $built and it prints the same six lines"
 
             # The compiler written in iyi, beside it: the same version, the same program, and no DLL of its own.
-            $native = Join-Path $unpacked 'bin\iyi-native.exe'
-            if ((& $native --version) -join "`n" -ne ($version -join "`n")) { Die "iyi-native.exe does not say the version iyi.exe says" }
+            if ((& $native --version) -join "`n" -ne ($version -join "`n")) { Die "$native does not say the version $iyi says" }
             $printed = @(& $native run $hello)
-            if ($LASTEXITCODE -ne 0) { Die "``iyi-native run hello.iyi`` out of the zip failed with $LASTEXITCODE" }
-            if (($printed -join "`n") -ne ($expectedHello -join "`n")) { Die "``iyi-native run hello.iyi`` printed: $($printed -join ' | ')" }
-            Say "iyi-native.exe: hello.iyi built and ran, the same six lines"
+            if ($LASTEXITCODE -ne 0) { Die "``$native run hello.iyi`` out of the zip failed with $LASTEXITCODE" }
+            if (($printed -join "`n") -ne ($expectedHello -join "`n")) { Die "``$native run hello.iyi`` printed: $($printed -join ' | ')" }
+            # And what it does not do, the one beside it does: the same words for a tree that is not there.
+            $handed = (& cmd /c "`"$native`" migrate nodir 2>&1") -join "`n"
+            if ($handed -notmatch 'no such directory: nodir') { Die "``$native migrate nodir`` said: $handed" }
+            Say "$([IO.Path]::GetFileName($native)), written in iyi: hello.iyi built and ran, the same six lines, and migrate handed over"
         } finally {
             Pop-Location
         }

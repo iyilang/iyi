@@ -163,8 +163,14 @@ main() {
   "$prefix/bin/iyi" version >/dev/null || die "$prefix/bin/iyi does not start"
 
   say "installed $prefix/bin/iyi"
+  # Beside `iyi-hosted`, `iyi` is the compiler that links a program itself.
+  if [ -e "$prefix/bin/iyi-hosted" ]; then
+    needs="iyi-hosted, a program with --crystal and one that links a C library"
+  else
+    needs="iyi"
+  fi
   command -v cc >/dev/null 2>&1 ||
-    say "note: no C compiler on PATH; iyi links through cc, so install gcc or clang before building"
+    say "note: no C compiler on PATH; $needs links through cc, so install gcc or clang before building"
 
   case ":$PATH:" in
     *":$prefix/bin:"*) ;;

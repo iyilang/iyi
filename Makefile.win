@@ -222,9 +222,10 @@ iyi-zip: $(O)\iyi.exe $(O)\iyi-fetch.exe $(O)\iyi-native.exe check_iyi_is_releas
 # PATH cut down to Windows' own directories.
 	$(call RMDIR,"$(IYI_PACKAGE_DIR)")
 	$(call MKDIR,"$(IYI_PACKAGE_DIR)\bin")
-	$(call CP,"$(O)\iyi.exe","$(IYI_PACKAGE_DIR)\bin\iyi.exe")
+	$(call CP,"$(O)\iyi.exe","$(IYI_PACKAGE_DIR)\bin\$(if $(native),iyi-hosted,iyi).exe")
 	$(call CP,"$(O)\iyi-fetch.exe","$(IYI_PACKAGE_DIR)\bin\iyi-fetch.exe")
-	$(call CP,"$(O)\iyi-native.exe","$(IYI_PACKAGE_DIR)\bin\iyi-native.exe")
+# As in the Makefile: with `native=1` the compiler written in iyi is `iyi`, and the other one `iyi-hosted`.
+	$(call CP,"$(O)\iyi-native.exe","$(IYI_PACKAGE_DIR)\bin\$(if $(native),iyi,iyi-native).exe")
 
 # `iyi-daemon.exe` is not here, and cannot be yet: `make -f Makefile.win
 # iyi-daemon` stops at `can't find file 'c/poll'` from

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The compiler written in iyi, out of the thing people download: `bin/iyi-native` beside `bin/iyi`.
+# The compiler written in iyi, out of the thing people download: beside the hosted one, as `iyi-native` where that is `iyi`, or as
+# `iyi` where that is `iyi-hosted`.
 #
 #     bash bench/tarball_native.sh /tmp/unpacked
 #
-# With no path variable set, away from a checkout and with nothing on PATH, it says the version `iyi` says, builds, runs,
-# checks and tests a program as `iyi` does, and refuses by name what only `iyi` does. Then bench/tarball_std.sh imports
-# every std module with it.
+# With no path variable set and away from a checkout, it says the version the other says, builds, runs, checks and tests a
+# program as that does, and hands over what only that does. With nothing on PATH and nothing beside it, it still builds and runs
+# a program, and names what it would have handed over. Then bench/tarball_std.sh imports every std module with it.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="${1:-$REPO/.build/iyi-package}"
@@ -14,8 +15,13 @@ trap 'rm -rf "$WORK"' EXIT
 status=0
 fail() { echo "  FAIL: $*"; status=1; }
 
-if [ ! -x "$ROOT/bin/iyi-native" ]; then
-  echo "bench/tarball_native.sh: no compiler at $ROOT/bin/iyi-native"
+if [ -x "$ROOT/bin/iyi-hosted" ]; then
+  NATIVE=iyi HOSTED=iyi-hosted
+else
+  NATIVE=iyi-native HOSTED=iyi
+fi
+if [ ! -x "$ROOT/bin/$NATIVE" ] || [ ! -x "$ROOT/bin/$HOSTED" ]; then
+  echo "bench/tarball_native.sh: no two compilers in $ROOT/bin"
   exit 1
 fi
 
@@ -38,20 +44,20 @@ printf 'puts "a".sise\n' >"$WORK/wrong.iyi"
 asked() {
   local name="$1" one
   shift
-  for one in iyi iyi-native; do
+  for one in "$HOSTED" "$NATIVE"; do
     (cd "$WORK" && env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS IYI_CACHE_DIR="$WORK/cache-$one" \
       "$ROOT/bin/$one" "$@" >"$WORK/$one.out" 2>&1; echo "status $?" >>"$WORK/$one.out")
     sed -i.bak "s/[0-9.]*s)/Ns)/; s/[0-9.]*s$/Ns/" "$WORK/$one.out"
   done
-  if cmp -s "$WORK/iyi.out" "$WORK/iyi-native.out"; then
+  if cmp -s "$WORK/$HOSTED.out" "$WORK/$NATIVE.out"; then
     echo "  $name: the same"
   else
     fail "$name"
-    diff "$WORK/iyi.out" "$WORK/iyi-native.out" | head -10
+    diff "$WORK/$HOSTED.out" "$WORK/$NATIVE.out" | head -10
   fi
 }
 
-echo "== iyi-native answers as iyi does"
+echo "== $NATIVE answers as $HOSTED does"
 asked "version" version
 asked "run" run app.iyi -- one two
 asked "run --release" run --release app.iyi -- one
@@ -59,32 +65,30 @@ asked "check of a wrong program" check wrong.iyi
 asked "test" test app_test.iyi
 asked "doc" doc Int32
 
+printf 'puts 1\n' >"$WORK/other.cr"
+asked "run of a Crystal source" run other.cr
+asked "migrate of no tree" migrate nodir
+
 echo
 echo "== it needs no program beside it"
-got="$(cd "$WORK" && env -i HOME="$WORK" IYI_CACHE_DIR="$WORK/cache" PATH=/nonexistent "$ROOT/bin/iyi-native" run app.iyi -- x 2>&1)"
+mkdir -p "$WORK/alone/bin" && cp "$ROOT/bin/$NATIVE" "$WORK/alone/bin/iyi" && ln -s "$ROOT/share" "$WORK/alone/share"
+alone() { (cd "$WORK" && env -i HOME="$WORK" IYI_CACHE_DIR="$WORK/cache" PATH=/nonexistent "$WORK/alone/bin/iyi" "$@" 2>&1); }
+got="$(alone run app.iyi -- x)"
 if [ "$got" = "2
 x" ]; then
   echo "  a program built and run with nothing on PATH"
 else
   fail "with nothing on PATH: $got"
 fi
-echo
-echo "== what only iyi does, it refuses by name"
-printf 'puts 1\n' >"$WORK/other.cr"
-for refused in "build other.cr" "build --emit llvm-ir app.iyi"; do
-  # shellcheck disable=SC2086
-  if said="$(cd "$WORK" && env -u IYI_PATH IYI_CACHE_DIR="$WORK/cache" "$ROOT/bin/iyi-native" $refused 2>&1)"; then
-    fail "iyi-native $refused ended with 0"
-  elif ! grep -Fq 'needs the hosted compiler' <<<"$said"; then
-    fail "iyi-native $refused: $said"
-  else
-    echo "  $refused: $said"
-  fi
-done
+if got="$(alone run other.cr)" || ! grep -Fq "iyi-hosted, the one built on Crystal, does" <<<"$got"; then
+  fail "a Crystal source, with no hosted compiler: $got"
+else
+  echo "  $got"
+fi
 
 echo
-TARBALL_IYI=iyi-native bash "$REPO/bench/tarball_std.sh" "$ROOT" || status=1
+TARBALL_IYI="$NATIVE" bash "$REPO/bench/tarball_std.sh" "$ROOT" || status=1
 
 echo
-[ "$status" -eq 0 ] && echo "iyi-native works out of the package" || echo "iyi-native does not work out of the package"
+[ "$status" -eq 0 ] && echo "$NATIVE works out of the package" || echo "$NATIVE does not work out of the package"
 exit "$status"

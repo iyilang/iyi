@@ -785,11 +785,22 @@ def check_virtual_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Ca
     next if concrete.is_a?(GenericClassType) || TypeQueries.unbound?(concrete)
     next if concrete.abstract? && (!metaclass || TypeQueries.subclasses(concrete).empty?)
     next if dispatch_owned_by?(targets, virtual_arm_owner(low, node, concrete, base, metaclass, targets))
+    next if concrete.abstract? && !abstract_class_answers?(low, node, concrete)
     shown = metaclass ? "#{concrete.full_name}.class" : concrete.full_name
     relation = TypeIndirection.includer_dispatch?(described) ? "through #{described.full_name} whose targets miss its #{described.is_a?(TraitType) ? "implementer" : "includer"}" : "on #{described.full_name} whose targets miss its subclass"
     pending_visit_node("a call to #{node.name} #{relation} #{shown} (hosted semantic/call.cr Call#on_new_subclass)")
   end
   nil
+end
+
+# Whether the abstract class *concrete*, as a value, has a def for the call. One that has none is no fault of the call
+# (`[Circle, Square].each { |kind| kind.make }` with `make` in the subclasses of an abstract Shape), as an abstract type is
+# not asked for a match of its own (hosted VirtualTypeLookup#lookup_matches, method_lookup.cr:497-499, 581-587).
+def abstract_class_answers?(low : Lowerer, node : Compiler::Syntax::Ast::Call, concrete : Type) : Bool
+  lookup_in = type_node_metaclass(concrete) || concrete
+  converts = !low.analysed.unconverted_calls.includes?(node.object_id)
+  found = low.analysed.lookup_call_arms(lookup_in, lookup_in, node.name, node.args, node, ArmWalk::Parents, false, true, converts)
+  !found.matches.empty?
 end
 
 # Whether a target is owned by *owner*, its virtual type, or their metaclass.

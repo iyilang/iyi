@@ -3602,7 +3602,10 @@ pub class MainVisitor < TypeNodeHost
     scope_name = def_inline_scope_name
     call_in_type = scope_name != "<Program>"
     facts = def_inline_facts
+    # The parameters of the type the call is written in, not the def's own (hosted expand_macro with path_lookup alone).
+    bindings = MacroBindings.of(defining_body_instance(@scope) || @scope, Hash(String, Type).new)
     if obj.is_a?(Path)
+      bindings = [] of MacroFreeBinding
       scope_name = expansion_scope.macro_scope_name
       facts = MacroBindings.facts(expansion_scope)
     end
@@ -3611,7 +3614,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @current_def
       in_derive_def = owner.from_derive
     end
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -5895,7 +5898,18 @@ pub class MainVisitor < TypeNodeHost
         written = names
       end
     end
-    MacroBindings.of(@scope, free, written)
+    # A def of a generic module, trait or superclass reads the parameters of the instance it was found in (hosted path_lookup).
+    MacroBindings.of(defining_body_instance(@scope) || @scope, free, written)
+  end
+
+  private def defining_body_instance(owner : Type?) : Type?
+    return nil if owner.nil?
+    if found = current_module_instance(owner) || inherited_body_instance(owner)
+      return found
+    end
+    cd = @current_def
+    defining = cd ? @program.def_owner(cd) : nil
+    defining.is_a?(GenericTraitType) ? trait_instance(owner, defining, Set(String).new) : nil
   end
 
   # Whether a node is an inline macro site the splice expands.

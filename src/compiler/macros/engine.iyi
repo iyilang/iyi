@@ -146,7 +146,7 @@ pub class MacroEngine
   # names carry from one site to the next, as they do within one expansion.
   # `scope_name` and `facts` are the expansion scope's, what `@type` names: hosted
   # semantic_visitor.cr:2124 expands a call with `macro_scope || @scope || current_type`.
-  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, macro_def : Def? = nil) : MacroReport
+  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, macro_def : Def? = nil, bindings : Array(MacroFreeBinding)? = nil) : MacroReport
     interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)
     interp.type_facts = facts
     interp.confinement = @confinement
@@ -158,6 +158,7 @@ pub class MacroEngine
     interp.macro_def = macro_def
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.location_file = MacroEngine.shown_file_of(a_macro.location)
+    interp.bind_free_vars(bindings) if bindings
     interp.bind_args(a_macro, call)
 
     body = a_macro.body
@@ -288,12 +289,12 @@ pub class MacroEngine
   # with `@vars`' names as its var scope); a name no local has stays a call. *in_def* is the def whose body holds the
   # call: the expansion is parsed as a def body (hosted parse_macro_source `def_nest = 1`) and normalized in that def
   # (macros.cr:197 `current_def:`), so a bare `super` or `previous_def` it writes passes the def's parameters on.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false, inside_type : Bool = false) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false, inside_type : Bool = false, bindings : Array(MacroFreeBinding)? = nil) : ASTNode | MacroFailure
     adopt(normalizer)
     @in_derive = in_derive
     use_host_flags(normalizer.host_flags)
     @top_level_names = normalizer.top_level_names
-    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def)
+    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def, bindings)
     if f = rep.failure
       return f
     end

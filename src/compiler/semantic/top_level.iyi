@@ -12135,8 +12135,12 @@ pub class TopLevelVisitor < Visitor
   # expansions of a `method_added` that the body's only statement set off, after it). The body is an Expressions the
   # later passes read, grown in place; a body of one statement becomes one.
   def attach_hook_nodes(node : ASTNode, body : ASTNode, entry : TypeBody, before : Array(ASTNode), after : Array(ASTNode)) : Nil
+    written = node.is_a?(ClassDef) ? node.as(ClassDef).body : node.as(ModuleDef).body
+    # A body that is one inline macro site: the body typer reads this expansion of it, not one of its own.
+    lone_site = body.object_id != written.object_id
+    keep_site_expansion(written, body.as(Expressions).expressions) if lone_site
     return nil if before.empty? && after.empty?
-    if body.is_a?(Expressions) && body.object_id == (node.is_a?(ClassDef) ? node.as(ClassDef).body.object_id : node.as(ModuleDef).body.object_id)
+    if !lone_site && body.is_a?(Expressions)
       list = body.as(Expressions).expressions
       body.as(Expressions).expressions = before + list + after
       return nil
@@ -12146,7 +12150,7 @@ pub class TopLevelVisitor < Visitor
     end
     nodes = [] of ASTNode
     nodes.concat(before)
-    nodes << body unless body.is_a?(Nop)
+    nodes << written unless written.is_a?(Nop)
     nodes.concat(after)
     wrapped = Expressions.new(nodes)
     if node.is_a?(ClassDef)
@@ -12154,7 +12158,7 @@ pub class TopLevelVisitor < Visitor
     else
       node.as(ModuleDef).body = wrapped
     end
-    entry.body = wrapped
+    entry.body = lone_site ? Expressions.new(before + body.as(Expressions).expressions + after) : wrapped
     nil
   end
 
@@ -13137,7 +13141,11 @@ pub class TopLevelVisitor < Visitor
   def expand_nested_site(node : ASTNode) : Nil
     holder = Expressions.new([node] of ASTNode)
     holder.accept(self)
-    pieces = holder.expressions
+    keep_site_expansion(node, holder.expressions)
+  end
+
+  # Nothing is kept of a site the engine refused, whose only piece is the site.
+  private def keep_site_expansion(node : ASTNode, pieces : Array(ASTNode)) : Nil
     return nil if pieces.size == 1 && pieces[0].object_id == node.object_id
     @program.nested_site_expansions[node.object_id] = pieces.empty? ? Nop.new : (pieces.size == 1 ? pieces[0] : Expressions.new(pieces))
     nil

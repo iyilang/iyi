@@ -298,6 +298,7 @@ pub class MacroBindings
       if owner.is_a?(MetaclassType)
         owner = owner.as(MetaclassType).instance_type
       end
+      owner = owner.devirtualize
       if owner.is_a?(UnionType)
         splat_name = "T"
         out << binding("T", owner, true) unless free.has_key?("T")

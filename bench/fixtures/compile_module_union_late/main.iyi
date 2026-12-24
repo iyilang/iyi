@@ -1,0 +1,56 @@
+# A value that is one of a module's includers or nil, asked for its class. The generic class that includes the module gets its
+# instance after the defs below were typed, so the calls on the value meet a class their first typing did not.
+module Tagged
+  def tag : String
+    "tagged"
+  end
+end
+
+class Shape
+end
+
+class Round < Shape
+  include Tagged
+end
+
+class Square < Shape
+end
+
+class Cell(T)
+end
+
+class Marked(T) < Cell(T)
+  include Tagged
+end
+
+def class_of(x : Cell(Int32) | UInt8) : Nil
+  z = x.as?(Tagged)
+  puts z.class
+  puts z ? z.tag : "none"
+end
+
+def class_among(x : Cell(Int32) | UInt8) : Nil
+  z = x.as?(Square | Tagged)
+  puts z.class
+end
+
+def narrowed(x : Round | Nil | Cell(String)) : Nil
+  if x.is_a?(Int64)
+    puts "int"
+  elsif Marked(Int32) === x
+    puts "marked"
+  end
+  if x.is_a?(Tagged)
+    puts "tagged #{x.class}"
+  else
+    puts "plain #{x.class}"
+  end
+end
+
+class_of(Marked(Int32).new.as(Cell(Int32) | UInt8))
+class_of(5_u8.as(Cell(Int32) | UInt8))
+class_among(Marked(Int32).new.as(Cell(Int32) | UInt8))
+class_among(5_u8.as(Cell(Int32) | UInt8))
+narrowed(Round.new)
+narrowed(nil)
+narrowed(Cell(String).new)

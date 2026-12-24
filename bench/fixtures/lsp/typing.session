@@ -23,6 +23,7 @@
 {"file": "app.iyi", "ask": "rename", "mark": "greet(name", "name": "pick"}
 {"open": "geo/shape.iyi"}
 {"file": "geo/shape.iyi", "edit": ["def grown(by : Int32", "def grown(by : Int32, far : Bool"]}
+{"file": "app.iyi", "ask": "diagnostic", "mark": "module app"}
 {"file": "app.iyi", "edit": ["puts bigger.grown(1).side", "puts bigger.grown(1, true).side"]}
 {"file": "geo/shape.iyi", "ask": "references", "mark": "area : Int32"}
 {"file": "geo/shape.iyi", "ask": "rename", "mark": "area : Int32", "name": "surface"}

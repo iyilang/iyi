@@ -3149,7 +3149,7 @@ pub class MainVisitor < TypeNodeHost
   # by-name cases are not ported here; a primitive with no return type is
   # recorded untyped with its name.
   def visit(node : Primitive) : Bool
-    if node.name == "tuple_indexer_known_index" && !node.tuple_range
+    if node.name == "tuple_indexer_known_index"
       if sc = @scope
         instance : Type = sc
         meta = false
@@ -3159,6 +3159,11 @@ pub class MainVisitor < TypeNodeHost
         end
         if instance.is_a?(TupleInstanceType)
           members = instance.as(TupleInstanceType).tuple_types
+          if node.tuple_range
+            result = tuple_type_of(@program, members[node.tuple_index, node.tuple_last - node.tuple_index + 1])
+            set_type(node, meta ? type_node_metaclass(result).as(Type) : result)
+            return false
+          end
           if node.tuple_index >= 0 && node.tuple_index < members.size
             result = members[node.tuple_index]
             set_type(node, meta ? type_node_metaclass(result).as(Type) : result)
@@ -11307,6 +11312,12 @@ pub class MainVisitor < TypeNodeHost
                 proc_nexts = [] of Type?
                 @jump_proc = literal_def
                 @jump_block = nil
+                # The parameters are this proc's own, whatever variables of their names a block around it routes to its writer.
+                saved_proc_var_owners = @var_owners
+                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) }
+                  @var_owners = saved_proc_var_owners.dup
+                  literal_args.each { |arg| @var_owners.delete(arg.name) }
+                end
                 @var_unions = LocalTable.new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
@@ -11352,6 +11363,7 @@ pub class MainVisitor < TypeNodeHost
                 @def_var_unions[literal_def] = @var_unions
                 @def_nil_resets[literal_def] = @nil_resets
                 @var_unions = saved_proc_var_unions
+                @var_owners = saved_proc_var_owners
                 @nil_candidates = saved_proc_nil_candidates
                 @nil_resets = saved_proc_nil_resets
                 @var_declared = saved_proc_var_declared

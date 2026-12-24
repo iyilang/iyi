@@ -2013,6 +2013,11 @@ else
   status=1
 fi
 CLOSURE_ANY="is captured by a proc literal or captured block and assigned again"
+# from_source COMMAND...: a body's reads take the union where the body stands when they can (ClosuredHints.adopt_in_place). A
+# proof about the compilation from source that follows otherwise switches that off first.
+from_source() {
+  mutation_with_line "$REPO/src/compiler/semantic/closured_hints.iyi" '    @@in_place && @@retries' '    false' "$@"
+}
 prove_mutation "a closured variable assigned before its capture is refused as if assigned after" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        if binding.variable.mutably' '        if true' -- \
@@ -2038,14 +2043,14 @@ prove_mutation "a recorded closured read keeps its flow type" "$REPO/src/compile
   builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 prove_mutation "a program with recorded closured reads is not compiled again" "$REPO/src/compiler/compiler.iyi" \
   '  CLOSURED_RUNS = 8' '  CLOSURED_RUNS = 1' -- \
-  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
+  from_source builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 prove_mutation "a yielded block's write to a variable from outside it leaves it not mutably closured" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
   builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' $CLOSURE_ANY" || status=1
 prove_mutation "the loop around a block assigns the block's own variables again" "$REPO/src/compiler/semantic/closures.iyi" \
   'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' 'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' -- \
-  builds_mutation_check pipeline_closure_block_loop "$CLOSURE_ANY" || status=1
+  builds_mutation_check pipeline_closure_block_loop "undefined method 'shut' for String (compile-time type is (Held | String))" || status=1
 prove_mutation "a closured read typed before a later write widens the union is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
@@ -2306,11 +2311,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'          made.generation = made.generation + 1' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
-  # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
-  # parameter `x` is read as Nil alone.
+  # found the variable unassigned on a path (hosted nil_if_read). Without them pipeline_closure_reassigned builds and prints
+  # other types than hosted's.
   prove_mutation "a closured read's flow type does not join the union" \
     "$REPO/src/compiler/semantic/closured_hints.iyi" '    if seen = flow' '    if seen = nil.as(Type?)' -- \
-    builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
+    from_source closure_run_mutation_check pipeline_closure_reassigned || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_widen_unbound, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
 fi
@@ -2777,8 +2782,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
-    '    if false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
+    '    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)' \
+    '    if false' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
 else
   host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
@@ -4519,7 +4524,7 @@ ivar_guess_refusals() {
 # check switches the flow rule's refusal off in the mutated copy first (prove_mutation restores the proof's own copy).
 ivar_first_refusals() {
   local file="$REPO/src/compiler/semantic/main_visitor.iyi"
-  local rule='    refuse(node, "instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.full_name}, not Nil")'
+  local rule='    refuse(node, nil_variable("instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.to_s}, not Nil", reason, nodes))'
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the flow rule's refusal is not where the check switches it off" >&2; return 2; }
   mutation_with_line "$file" "$rule" "    nil" ivar_guess_refusals "$@"
 }
@@ -5054,7 +5059,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/match.iyi" \
     $'    return nil unless generic.splat_index.nil? || tuple' \
     $'    return nil unless generic.splat_index.nil?' -- \
-    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Tuple.new'" || status=1
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Tuple(*T).new'" || status=1
   prove_mutation "a macro's TypeNode has no keys" \
     "$REPO/src/compiler/macros/methods.iyi" \
     $'        if tn.sized && tn.name.starts_with?("NamedTuple(")' \
@@ -5188,7 +5193,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a StaticArray restriction matches its size" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
-    builds_mutation_check pipeline_static_array_free_size_use "no overload matches 'f01'" || status=1
+    builds_mutation_check pipeline_static_array_free_size_use "expected argument #1 to 'f01' to be StaticArray(Int32, 2)" || status=1
   prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \

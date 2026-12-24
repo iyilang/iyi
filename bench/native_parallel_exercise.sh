@@ -264,8 +264,13 @@ proof "the threads are given the job's address as a number, which the collector 
   $'    job = ParallelJob.new(work, count)\n    tasks = [] of IyiTask(Nil)\n    group do |g|\n      threads.times do |worker|\n        tasks << g.spawn(unit: :new) { drain(job, worker) }' \
   $'    cell = Pointer(ParallelJob).malloc(1_u64)\n    cell.value = ParallelJob.new(work, count)\n    address = cell.address\n    tasks = [] of IyiTask(Nil)\n    group do |g|\n      threads.times do |worker|\n        tasks << g.spawn(unit: :new) { drain(Pointer(ParallelJob).new(address).value, worker) }' \
   -- release_mutant_check late_check "$MUTANT"
-proof "a thread that collects clears more than its stack holds" src/compiler/collector_growth.iyi \
-  '      clear_dead_stack unless task # a-fiber-stack-is-short' '      clear_dead_stack' -- release_mutant_check paced_check "$MUTANT"
+# On Windows the runtime itself stops at the stack's committed end (IyiRoots.clear_dead_stack), so there is nothing to catch.
+if [ "$HOST_OS" = windows ]; then
+  echo "host-limited: the proof that a collecting thread clears no more than its stack holds; the Windows runtime bounds it"
+else
+  proof "a thread that collects clears more than its stack holds" src/compiler/collector_growth.iyi \
+    '      clear_dead_stack unless task # a-fiber-stack-is-short' '      clear_dead_stack' -- release_mutant_check paced_check "$MUTANT"
+fi
 proof "a worker's panic ends the caller" "$PARALLEL" \
   '      tasks.each { |task| task.value }' '      nil' -- mutant_check steps_check "$MUTANT"
 proof "a small phase takes the threads of a large one" "$PARALLEL" \

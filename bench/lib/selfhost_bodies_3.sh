@@ -1190,9 +1190,17 @@ body_prove prove_mutation "the abstract roots cannot be stored in a type argumen
 body_prove prove_mutation "a type argument written Number is refused as hosted refuses it" "$REPO/src/compiler/semantic/top_level.iyi" \
   '"Value", "Number", "Int"' \
   '"Value", "Int"' -- typecheck_at_expected bodies_type_arg_object_plain.iyi || status=1
-body_prove prove_mutation "a splatted variable of an unbound generic is written with its star" "$REPO/src/compiler/types/lookup.iyi" \
-  '(splat == i ? "*#{name}" : name)' \
-  '(false ? "*#{name}" : name)' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
+body_prove prove_mutation "a splatted variable of an unbound generic is written with its star" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    printed = @type_vars.map_with_index { |var, i| i == @splat_index ? "*#{var}" : var }
+    "#{base_full_name}(#{printed.join(", ")})"
+  end
+
+  # Hosted names the built-in generics by what they are' \
+  '    printed = @type_vars
+    "#{base_full_name}(#{printed.join(", ")})"
+  end
+
+  # Hosted names the built-in generics by what they are' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
 body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
   '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
   '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1

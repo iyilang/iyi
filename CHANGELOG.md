@@ -2732,7 +2732,10 @@
   wrong.** An argument whose type is a recursive alias (`alias Json = Nil |
   ... | Array(Json)`) kept the alias in the method: `typeof` named it, the
   `else` of an `is_a?` did not narrow it and `case ... in` over its members
-  was not exhaustive. Refused before, and built now: a method with no return
+  was not exhaustive. A method with no return type that calls itself in a
+  block another method captures (`Stream.new(n) { down(n - 1) }`) typed the
+  block as if the call answered nothing: the block gave nil, or the program
+  trapped. Refused before, and built now: a method with no return
   type that reaches itself through a call several classes answer
   (`@left.eval + @right.eval`, `kids.map(&.label)`); a class method called
   through a class value and by name; a getter whose return type is wider

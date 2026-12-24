@@ -812,6 +812,10 @@ recursive_struct_port() {
     && refusal_port recursive_struct_base "$RS_DIR" base.iyi prelude && refusal_port recursive_struct_tuple "$RS_DIR" tuple.iyi prelude \
     && refusal_port recursive_struct_alias "$RS_DIR" alias.iyi prelude
 }
+# A def that calls itself in a block another def captures types the block with its own type.
+recursive_block_port() {
+  prelude_port recursive_block "$REPO/bench/fixtures/compile_recursive_block" main.iyi
+}
 # An abstract def of a generic, answered where the parameter is a class with subclasses, a tuple, a proc or a type of the class's own parameters.
 abstract_generic_port() {
   prelude_port abstract_generic "$REPO/bench/fixtures/compile_abstract_generic" main.iyi
@@ -1542,6 +1546,15 @@ if prelude_shipped recursive_struct_ok "$RS_DIR" ok.iyi && [ "$(tr -d '\r' < "$W
   echo "  compile_recursive_struct: the struct behind an array is built, the four that hold themselves are refused in hosted's words"
 else
   echo "  FAIL: compile_recursive_struct diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped recursive_block "$REPO/bench/fixtures/compile_recursive_block" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_block.txt")" = "$(printf '[3, 2, 1, 0]\n[2, 3, 5, 7, 11, 13, 17, 19]\n0\n0\n10\n30\nStream(Int32)\n0\ntrue\n7\nfalse')" ] \
+   && recursive_block_port; then
+  echo "  compile_recursive_block: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_block.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_recursive_block diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4226,6 +4239,17 @@ mutate_compiler_source "an argument put in place of a parameter is read where th
   '    if written = @impl_scopes[restriction]?' \
   '    if false && (written = @impl_scopes[restriction]?)' \
   -- check_port_fn abstract_generic_port
+# Hosted binds the block to the def's type (bindings.cr).
+mutate_compiler_source "a captured block keeps the type of the pass that found its def untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.is_a?(Block) && (literal = node.fun_literal) && literal.is_a?(ProcLiteral) && literal.def.captured_block' \
+  '    if false && node.is_a?(Block) && (literal = node.fun_literal) && literal.is_a?(ProcLiteral)' \
+  -- check_port_fn recursive_block_port
+mutate_compiler_source "a captured block's output of a generic with subclasses is the bare generic" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, rec_type, target_def))' \
+  '                      resolved_output = lookup_def_return(output, rec_type, target_def)' \
+  -- check_port_fn recursive_block_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

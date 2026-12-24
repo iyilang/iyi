@@ -429,6 +429,12 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
     store_in_union(low, target, pointer, value_type, value)
     return
   end
+  if target.is_a?(ProcInstanceType) && value_type.is_a?(MixedUnionType)
+    # Procs that differ only in a result nobody reads (`Proc(Int32, Nil)`): each member is the same pair in the value area.
+    held = union_value_ptr(low, low.typer.llvm_type(value_type), aggregate_pointer(low, value_type, value))
+    store_aligned(low, load_aligned(low, low.typer.llvm_type(target), held), pointer)
+    return
+  end
   if value_type.is_a?(UnionType)
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name} (union into a non-mixed target, hosted assign_distinct)")
     return

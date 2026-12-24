@@ -1274,6 +1274,10 @@ union_class_macro_port() {
 leaf_arguments_port() {
   prelude_port leaf_arguments "$REPO/bench/fixtures/compile_leaf_arguments" main.iyi
 }
+# Overloads that differ in the names a call must write, a splatted call of a proc, procs that differ in a result nobody reads.
+named_overloads_port() {
+  prelude_port named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi
+}
 generic_class_union_port() {
   prelude_port generic_class_union "$REPO/bench/fixtures/compile_generic_class_union" main.iyi
 }
@@ -2545,6 +2549,15 @@ if prelude_shipped macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_n
   echo "  compile_macro_named_tuple_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a macro's `T[name]` of a named tuple diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | head -8 | tr '\n' ' ')" = '101 1001 12 second 5 30 number text ' ] \
+   && named_overloads_port; then
+  echo "  compile_named_overloads: identical stdout ($(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an overload told by its named parameters diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5964,6 +5977,26 @@ mutate_compiler_source "HashLiteral#[]= replaces an equal key" \
   '      if at = entries.index { |known| same?(known.key, args[0]) }' \
   '      if at = entries.index { |known| false }' \
   -- check_port_fn macro_hash_assign_port
+mutate_compiler_source "a def replaces one whose named parameters have other names" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return false unless required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)\n    i = 0' \
+  '    i = 0' \
+  -- check_port_fn named_overloads_port
+mutate_compiler_source "a splatted call of a proc is not ported" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    unless splatted || written_in_order?(node, arguments)' \
+  '    unless written_in_order?(node, arguments)' \
+  -- check_port_fn named_overloads_port
+mutate_compiler_source "a union of procs is no proc whose result nobody reads" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if proc_contract?(written, frozen)' \
+  '    if written.is_a?(ProcInstanceType) && proc_contract?(written, frozen)' \
+  -- check_port_fn named_overloads_port
+mutate_compiler_source "a new without written arguments makes an instance at the splat's tuple" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if i == generic.as(GenericClassType).splat_index && arg_type.is_a?(TupleInstanceType)' \
+  '      if false && arg_type.is_a?(TupleInstanceType)' \
+  -- check_port_fn class_splat_port
 mutate_compiler_source "NamedTupleLiteral#[]= replaces an equal key" \
   "$REPO/src/compiler/macros/collections.iyi" \
   '      at ? (entries[at] = entry) : (entries << entry)' \

@@ -4995,8 +4995,7 @@ pub class MainVisitor < TypeNodeHost
       refuse(value, refusal)
       return nil
     end
-    if written.is_a?(ProcInstanceType) && frozen.is_a?(ProcInstanceType) &&
-       TypeIntersect.compatible_proc?(written.as(ProcInstanceType), frozen.as(ProcInstanceType))
+    if proc_contract?(written, frozen)
       declared.assigned = frozen
       declared.site = target if declared.site.nil?
       return frozen
@@ -5300,8 +5299,7 @@ pub class MainVisitor < TypeNodeHost
           val_type = enum_type
         end
       end
-      proc_compatible = val_type.is_a?(ProcInstanceType) && decl_type.is_a?(ProcInstanceType) &&
-                        TypeIntersect.compatible_proc?(val_type.as(ProcInstanceType), decl_type.as(ProcInstanceType))
+      proc_compatible = proc_contract?(val_type, decl_type)
       class_var_union = node.var.is_a?(ClassVar) && decl_type.is_a?(UnionType) &&
                         TypeRestrictions.matches_restriction?(@program, val_type, decl_type)
       unless val_type.subtype_of?(decl_type) || proc_compatible || class_var_union
@@ -12680,10 +12678,15 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     ordered = [] of Type
-    generic.as(GenericClassType).type_vars.each do |name|
+    generic.as(GenericClassType).type_vars.each_with_index do |name, i|
       arg_type = bound.as(Hash(String, Type))[name]?
       return nil if arg_type.nil?
-      ordered << arg_type.as(Type)
+      if i == generic.as(GenericClassType).splat_index && arg_type.is_a?(TupleInstanceType)
+        # `*x : *T` binds the splatted parameter to the tuple of what it takes, and the instance is written with its members.
+        arg_type.as(TupleInstanceType).tuple_types.each { |member| ordered << member }
+      else
+        ordered << arg_type.as(Type)
+      end
     end
     instance = ts.instantiate_type(generic.as(GenericClassType), ordered)
     type_node_metaclass(instance)

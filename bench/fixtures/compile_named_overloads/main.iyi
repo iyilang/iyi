@@ -1,0 +1,41 @@
+# Overloads told apart by the names a call must write, and a splatted call of a proc.
+def grow(*, by : Int32) : Int32
+  by + 100
+end
+
+def grow(*, times : Int32) : Int32
+  times + 1000
+end
+
+def grow(*, by : Int32, times : Int32) : Int32
+  by * times
+end
+
+# The same required names: the later def replaces the first, whatever order they are written in.
+def join(*, left : Int32, right : String) : String
+  "first"
+end
+
+def join(*, right : String, left : Int32) : String
+  "second"
+end
+
+def pass(work : Proc(Int32, Int32, Int32), *given)
+  work.call(*given)
+end
+
+puts grow(by: 1), grow(times: 1), grow(times: 3, by: 4), join(left: 1, right: "x")
+puts pass(->(a : Int32, b : Int32) { a - b }, 9, 4)
+pair = {5, 6}
+times = ->(a : Int32, b : Int32) { a * b }
+puts times.call(*pair)
+
+def pick(which : Int32) : Proc(Int32, Int32) | Proc(Int32, String)
+  return ->(x : Int32) { puts "number"; x } if which == 0
+  ->(x : Int32) { puts "text"; x.to_s }
+end
+
+run : Proc(Int32, Nil) = pick(0)
+run.call(1)
+run = pick(1)
+run.call(2)

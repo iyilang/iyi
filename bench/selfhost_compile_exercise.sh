@@ -1338,7 +1338,7 @@ free_union_virtual_port() {
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
 # the parent's overload a `super` runs, the names a required file imports, and casts where some of an argument's types are met.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts"
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -7438,6 +7438,16 @@ mutate_compiler_source "a super drops what the overload it runs makes of its arg
   $'        take_match(node, arms.matches[0])\n      end\n      return arms.matches[0].definition' \
   $'        nil\n      end\n      return arms.matches[0].definition' \
   -- check_port_fn typing_port super_order
+mutate_compiler_source "a proc type that names an alias is another type than one that names what it stands for" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    ret = program.remove_alias_if_simple(return_type)' \
+  '    ret = return_type' \
+  -- check_port_fn typing_port alias_procs
+mutate_compiler_source "an alias stays in the arguments of a proc type" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }' \
+  '' \
+  -- check_port_fn typing_port alias_procs
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

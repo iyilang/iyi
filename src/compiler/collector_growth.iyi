@@ -41,8 +41,8 @@ pub class CollectorGrowth
 
   # The heap at the start of the lowering from which a compile lowers the whole program before it makes native code. Beside
   # the lowering that code is made while the typed program lives, which costs iyi-web's hello 60 MB at a heap of 0.6 GB; the
-  # compiler's own source, 2.7 GB resident there, came to 6.7 GB for 4.4 on 8 threads.
-  STREAM_HEAP = 1073741824_u64
+  # compiler's own source, 1.1 to 1.3 GB there, came to 6.7 GB resident for 4.4 on 8 threads.
+  STREAM_HEAP = 805306368_u64
 
   # What the heap of a compile over LARGE_HEAP may come to, in bytes: a collection's budget is a third of the room the live
   # set leaves under it, since the resident heap passes the live set and the budget by the warm arenas and the chunks not

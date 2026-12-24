@@ -87,6 +87,7 @@ native_encode_exercise 860
 native_first_light_exercise 4215
 native_ir_exercise 829
 native_flow_exercise 1134
+native_heap_flow_exercise 1134
 native_isel_fold_exercise 879
 native_link_exercise 773
 native_llvm_roundtrip_exercise 470

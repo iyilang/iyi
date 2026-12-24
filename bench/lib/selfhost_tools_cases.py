@@ -5,6 +5,7 @@ TREE = {
  "typo.iyi": 'x = "abc"\nputs x.sise\n',
  "syn.iyi": 'def foo\n  1 +\n',
  "crash.iyi": 'def f(n : Int32) : Int32\n  raise "boom" if n == 0\n  f(n - 1)\nend\nputs f(3)\n',
+ "wide.iyi": 'import std/int\n\nn = 7_i128\n30.times { n *= 11_i128 }\nputs n // 3_i128\n',
  "warn.iyi": '@[Deprecated("use new_way")]\ndef old_way : Nil\nend\nold_way\nputs "w"\n',
  "flag.iyi": '{% if flag?(:mine) %}\n  puts "mine"\n{% else %}\n  puts "not mine"\n{% end %}\n{% if flag?(:release) %}\n  puts "release"\n{% end %}\n{% if flag?(:debug) %}\n  puts "debug"\n{% end %}\n',
  "ugly.iyi": 'x   =  1\nputs( x )\n',
@@ -417,6 +418,7 @@ r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/gette
 
 # A program as an object, for this host's linker and another one's.
 r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && { ./linked; echo ran $?; }"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
+r("build flags", "build --cross-compile wide.iyi", ["$", "cc wide.o -o linked -rdynamic && ./linked"], ["$", "rm linked"], name="an object brings the runtime its program calls")
 r("build flags", "build --emit obj -o adir/prog args.iyi", ["$", "cc adir/prog.o -o linked -rdynamic && echo in | ./linked a; echo $?; echo in | ./adir/prog a; echo $?"], ["$", "rm linked"], name="an object beside the program")
 r("build flags", *[f"build --cross-compile --target {t} hello.iyi" for t in ("x86_64-pc-windows-msvc", "x86_64-linux-gnu", "arm64-apple-macosx14.0", "zz")], "build --cross-compile --target x86_64-pc-windows-msvc --no-debug --link-flags /VERBOSE -o w hello.iyi",
   "build --cross-compile --static -o b.o hello.iyi", "build --cross-compile --release hello.iyi", "build --cross-compile --no-codegen hello.iyi", "build --mattr +avx2,-bmi --emit obj --no-codegen hello.iyi", name="objects of other targets")

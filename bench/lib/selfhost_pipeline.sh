@@ -1699,7 +1699,7 @@ prove_mutation "a block given to a def that takes none never names the def's _by
 # `no k`). With (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
 # `no k oth oth2`). Hosted's output for those three differs between its default and its --release build (the dispatch ends
 # in an unreachable: `no` / `no k` against `no k` / `no k k`), so it is not defined, and the port refuses all three by name
-# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose value the call narrows by a module GB includes, has
+# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose call an overload restricts to a module GB includes, has
 # an arm on GB(Int32)+ for the missed type, which hosted runs for it (`no k gb`): the port keeps that arm and runs it as
 # hosted does (below). The first mutation drops the refusal, and all three build; the second lets a call observing a
 # non-generic class see every later instance, and the union one builds.

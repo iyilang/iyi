@@ -10,6 +10,7 @@ pub import compiler/syntax/token
 import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/errors::{SyntaxException}
 import compiler/foundation/string_pool::{StringPool}
+import std/unicode::{Unicode}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState, MacroKeywordState}
 
 # Where a lexer reading a macro's expansion is: its file and the expansion's flags, the place a push saved, and the
@@ -711,6 +712,11 @@ pub class Lexer
 
   def char_sequence?(c1 : Char, c2 : Char, c3 : Char, c4 : Char, c5 : Char, c6 : Char, c7 : Char, c8 : Char, c9 : Char) : Bool
     next_char == c1 && next_char == c2 && next_char == c3 && next_char == c4 && next_char == c5 && next_char == c6 && next_char == c7 && next_char == c8 && next_char == c9
+  end
+
+  # A constant's name starts with a capital or a title-case letter of any script: `Ünder` is one.
+  private def constant_start?(char : Char) : Bool
+    char.ascii_uppercase? || (char.ord > 0x9F && (Unicode.uppercase?(char) || Unicode.titlecase?(char)))
   end
 
   def self.ident_start?(char : Char) : Bool
@@ -1622,7 +1628,7 @@ pub class Lexer
       end
       scan_ident(start_pos)
     else
-      if ch.ascii_uppercase?
+      if constant_start?(ch)
         skip_ascii { |b| ident_byte?(b) }
         while Lexer.ident_part?(current_char)
           next_char

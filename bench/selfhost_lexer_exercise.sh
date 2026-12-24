@@ -257,7 +257,8 @@ for fixture in \
   "$REPO"/bench/fixtures/lexmode_macro_tokens.iyi \
   "$REPO"/bench/fixtures/lexmode_string_concat_and_magic.iyi \
   "$REPO"/bench/fixtures/lexmode_octal_escapes.iyi \
-  "$REPO"/bench/fixtures/lexmode_number_range.iyi; do
+  "$REPO"/bench/fixtures/lexmode_number_range.iyi \
+  "$REPO"/bench/fixtures/lexmode_unicode_constants.iyi; do
   name="$(basename "$fixture")"
   rel="${fixture#$REPO/}"
   fixture_native="$(native_path "$fixture")"
@@ -607,6 +608,32 @@ prove_mutation "a suffixed integer past its kind is taken as written" \
   $'    unless fits\n      raise_syntax_error("#{literal} doesn\'t fit in an #{type_name}")' \
   $'    unless true\n      raise_syntax_error("#{literal} doesn\'t fit in an #{type_name}")' \
   -- check_lexer_refusals || status=1
+
+check_unicode_fixture() {
+  rm -f "$WORK/mut-exercise$EXE"
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_lexer_exercise.iyi" > "$WORK/mut-build.log" 2>&1 ||
+     [ ! -x "$WORK/mut-exercise$EXE" ]; then
+    echo "INVALID MUTANT: lexer exercise failed to build"
+    cat "$WORK/mut-build.log"
+    return 0
+  fi
+  "$WORK/mut-exercise$EXE" "$(native_path "$REPO/bench/fixtures/lexmode_unicode_constants.iyi")" > "$WORK/mut-unicode.out" 2>&1 || true
+  if cmp -s "$WORK/golden_lexmode_unicode_constants.iyi.txt" "$WORK/mut-unicode.out"; then
+    return 0
+  fi
+  return 1
+}
+
+prove_mutation "a capital outside ASCII starts a name, not a constant" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  "(char.ord > 0x9F && (Unicode.uppercase?(char)" \
+  "(char.ord > 0x10FFFF && (Unicode.uppercase?(char)" \
+  -- check_unicode_fixture || status=1
+prove_mutation "a title-case letter starts a name, not a constant" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  "(Unicode.uppercase?(char) || Unicode.titlecase?(char))" \
+  "Unicode.uppercase?(char)" \
+  -- check_unicode_fixture || status=1
 
 check_number_range_fixture() {
   rm -f "$WORK/mut-exercise$EXE"

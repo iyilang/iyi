@@ -35,6 +35,9 @@ pub class TypeUnification
     if type.is_a?(VirtualMetaclassType)
       return type.as(VirtualMetaclassType).metaclass
     end
+    if type.is_a?(NoReturnType)
+      return type.as(NoReturnType).metaclass
+    end
     nil
   end
 

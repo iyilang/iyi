@@ -830,6 +830,14 @@ unpacked_scope_port() {
 captured_unpack_port() {
   prelude_port captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi
 }
+# typeof of a call that never returns is a class value.
+typeof_noreturn_port() {
+  prelude_port typeof_noreturn "$REPO/bench/fixtures/compile_typeof_noreturn" main.iyi
+}
+# The arguments a captured block names no parameter for have names no `&.` parameter has.
+block_missing_params_port() {
+  prelude_port block_missing_params "$REPO/bench/fixtures/compile_block_missing_params" main.iyi
+}
 # A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
@@ -1606,6 +1614,24 @@ if prelude_shipped captured_unpack "$REPO/bench/fixtures/compile_captured_unpack
   echo "  compile_captured_unpack: identical stdout ($(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_captured_unpack diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped typeof_noreturn "$REPO/bench/fixtures/compile_typeof_noreturn" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_typeof_noreturn.txt")" = "$(printf 'NoReturn\nNoReturn\nNoReturn\nInt32\n1\nNoReturn\nfalse\ntrue\nNoReturn\nNoReturn\nInt32\n7')" ] \
+   && typeof_noreturn_port; then
+  echo "  compile_typeof_noreturn: identical stdout ($(tr -d '\r' < "$WORK/out_cr_typeof_noreturn.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_typeof_noreturn diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_missing_params "$REPO/bench/fixtures/compile_block_missing_params" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_missing_params.txt")" = "$(printf '3\n4\n-5\n6\n8\n1\n[3, 1, 2]\n2')" ] \
+   && block_missing_params_port; then
+  echo "  compile_block_missing_params: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_missing_params.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_missing_params diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4324,6 +4350,20 @@ mutate_compiler_source "a captured block's splat parameter takes one input" \
   '                  input_types = block_parameter_types(blk, input_types)' \
   '                  input_types = input_types.dup' \
   -- check_port_fn captured_unpack_port
+# Hosted Type#metaclass: every type has one, NoReturn too.
+mutate_compiler_source "NoReturn has no metaclass" \
+  "$REPO/src/compiler/types/unification.iyi" \
+  '    if type.is_a?(NoReturnType)
+      return type.as(NoReturnType).metaclass
+    end' \
+  '    return nil if type.is_a?(NoReturnType)' \
+  -- check_port_fn typeof_noreturn_port
+# Hosted call.cr 1776-1780 names it with new_temp_var_name.
+mutate_compiler_source "a captured block's missing parameter is named as an &. parameter is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'blk.args[index].name : @program.normalizer.new_temp_var_name)' \
+  'blk.args[index].name : "__arg#{index}")' \
+  -- check_port_fn block_missing_params_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.
 mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

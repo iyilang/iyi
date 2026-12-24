@@ -2712,6 +2712,15 @@
   `&block : {A, B} -> C` parameter were refused with "read before assignment
   to local variable", and a splat parameter of one was not ported.
 
+- **The self-hosted compiler gives `typeof` of what never returns.**
+  `typeof(raise "...")`, and of a method that ends every path in `raise` or
+  `exit`, was refused with "NoReturn doesn't have a metaclass".
+
+- **The self-hosted compiler keeps the arguments of `&.abs` apart where a
+  block takes several.** `xs.sort(&.abs)` in a file with another `&.` call
+  before it gave the proc two arguments of one name: refused by the
+  verifier where their types differ from what the body reads.
+
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of
   tuples was refused with "read before assignment to local variable 'v'",

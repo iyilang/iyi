@@ -10443,7 +10443,8 @@ pub class MainVisitor < TypeNodeHost
                 @fun_literal_context = PROC_YIELD_REFUSAL
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
-                  name = tuple_name || (index < blk.args.size ? blk.args[index].name : "__arg#{index}")
+                  # A name of its own: `&.abs` calls its parameter `__arg0`, `__arg1` and so on through the file.
+                  name = tuple_name || (index < blk.args.size ? blk.args[index].name : @program.normalizer.new_temp_var_name)
                   literal_arg = Arg.new(name)
                   set_type(literal_arg, input_type)
                   literal_args << literal_arg

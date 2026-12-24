@@ -704,6 +704,17 @@ pub class GenericTraitInstanceType < GenericInstanceType
     nil
   end
 
+  # As GenericModuleInstanceType#subtype_of?: a class that implements `Tr(Int32)`, or a trait with an associated type,
+  # is a value of the bare `Tr` and of what Tr requires.
+  def subtype_of?(other : Type) : Bool
+    return true if super
+    target = other.devirtualize
+    parents.each do |parent|
+      return true if parent.subtype_of?(target)
+    end
+    @generic_type.as(TraitType).subtype_of?(target)
+  end
+
   def trait? : Bool
     true
   end
@@ -1332,6 +1343,11 @@ pub class TypeQueries
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
   end
 
+  # Hosted NonGenericModuleType | GenericModuleInstanceType, which a trait and a generic trait's instance are too.
+  def self.module_like?(type : Type) : Bool
+    type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
+  end
+
   # A metaclass hosted passes as self (codegen/types.cr passed_as_self?): its generic instance class's, generic
   # instance module's and a union's are not MetaclassTypes there, so each is the type id value of its own type.
   def self.passed_metaclass?(type : Type) : Bool
@@ -1721,6 +1737,13 @@ pub class TypeQueries
       return virtual_type_bang(type) if is_struct && is_abstract && !is_leaf
       return type if is_struct
       return virtual_type_bang(type)
+    end
+    if type.is_a?(UnionType)
+      # Hosted UnionType#virtual_type: what holds an Int32 or an Animal (`[1, Animal.new]`) holds any class below Animal too.
+      members = type.as(UnionType).union_types
+      if members.any? { |member| virtual_type(member) != member }
+        return type.program.type_merge(members.map { |member| virtual_type(member) })
+      end
     end
     type
   end

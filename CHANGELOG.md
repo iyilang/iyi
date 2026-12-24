@@ -2733,6 +2733,29 @@
   with the old value: a tuple or named tuple in an instance variable, in a
   struct's or a generic's instance variable, or picked by a branch.
 
+- **The self-hosted compiler narrows a variable where hosted does, and only
+  there.** Each of these built and then went wrong. `if x.as?(T) ... else
+  use(x) end` with `Nil` or `Bool` in the union crashed in the `else`: a
+  cast says nothing about the variable. `x.is_a?(B | C)` was true for every
+  class under the class `B` and `C` share. `pointerof` of a local that holds
+  a union read and wrote the type id when a branch had narrowed the local.
+  `[1, Animal.new] << Dog.new` crashed at the first call on the `Dog`: a
+  class in a union stands for the classes below it. A local assigned in a
+  loop or a block after its branch narrowed it out has the type it was given
+  there. A failed cast names the type as it is written.
+
+- **The self-hosted compiler asks a class's subclasses for a trait.**
+  `x.is_a?(Drawn)`, `when Drawn` and `x.as?(Drawn)` were false for every value
+  of a class that does not implement `Drawn` itself, though a subclass of it
+  does. The bare name of a trait with an associated type or a parameter
+  matched none of its implementers, and a value of a trait beside one of an
+  implementer made the type `(Drawn | S)` where hosted's is `Drawn`.
+
+- **The self-hosted compiler orders overloads by the names their file
+  imports.** Beside an overload whose parameter is an alias of a union, a
+  parameter whose type the file imports was looked up with another file's
+  imports, and the generic overload was called instead of the specific one.
+
 - **The self-hosted compiler keeps what a block returns out of a method
   called in a loop's block.** Under a local declared with a type
   (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
@@ -2753,6 +2776,11 @@
   `%name{exps}` and ask a path, a generic or a union to `resolve`, and an
   import of a moved package gives hosted's warning. A method a lib's typedef
   does not have is refused with the typedef's name.
+
+- **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
+  hosted compiler does.** A word ended at every nested bracket, escape and
+  interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and
+  `%w()` with no word stopped the compiler.
 
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last

@@ -215,6 +215,9 @@ end
 def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var)
+  if node.is_a?(TypeOf)
+    return node.as(TypeOf).expressions.any? { |exp| reads_untyped_local?(low, exp) }
+  end
   return false unless node.is_a?(Compiler::Syntax::Ast::Call)
   call = node.as(Compiler::Syntax::Ast::Call)
   if obj = call.obj

@@ -307,9 +307,12 @@ pub class Compiler
 
   # Before lowering, the closure analysis of the defs whose typing met a proc literal or captured block (and of the
   # top-level code, when it did): true when it recorded reads to type with the union that this run did not, so the
-  # program is compiled again (compile) without lowering first and refusing.
+  # program is compiled again (compile) without lowering first and refusing. A `pointerof` of a local assigned another type
+  # after it is typed again the same way.
   def closured_retry?(typed : TypedProgram) : Bool
     return false if @config.keep_going || @closured_runs >= CLOSURED_RUNS
+    ClosuredHints.find_widened_pointers
+    return true if ClosuredHints.found_new?
     return false unless ClosuredHints.closures?
     facts = ClosureFacts.new(typed.visitor)
     facts.analyse_program(typed.root) if ClosuredHints.closure_top?

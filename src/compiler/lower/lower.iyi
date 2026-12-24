@@ -1025,6 +1025,13 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       var = low.current_context.vars[exp.as(Var).name]?
       raise "BUG: variable #{exp.as(Var).name} is read before it is assigned (hosted codegen.cr: visit(PointerOf))" if var.nil?
       raise "BUG: pointerof argument #{exp.as(Var).name} has no addressable slot" if var.as(LowerVar).already_loaded
+      # The pointer reads and writes the slot by its element type, which must be the slot's own.
+      if (typed = low.analysed.type_of?(node)) && typed.is_a?(PointerInstanceType)
+        element = typed.as(PointerInstanceType).element_type
+        if element.full_name != var.as(LowerVar).type.full_name
+          refuse_port("lower: pointerof(#{exp.as(Var).name}) is typed over #{element.full_name}, and the variable is stored as #{var.as(LowerVar).type.full_name}: the union of all its assignments (hosted main_visitor.cr: pointerof_var) was not found")
+        end
+      end
       low.last = var.as(LowerVar).pointer
       return
     end
@@ -2117,7 +2124,7 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
 
   to_raw = low.analysed.type_of?(node.to)
   raise "BUG: Cast target has no analysed type (hosted codegen.cr: visit(Cast))" if to_raw.nil?
-  to_type = TypeQueries.virtual_type(TypeIndirection.remove_indirection(to_raw.as(Type)))
+  to_type = TypeIndirection.remove_indirection(TypeQueries.virtual_type(to_raw.as(Type)))
 
   if to_type.is_a?(PointerInstanceType)
     if obj_type.is_a?(NilType)
@@ -2166,7 +2173,8 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
     doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)
     low.builder.position_at_end(doesnt_match_block)
-    raise_cast_failed(low, tid, to_type, node)
+    # Hosted names the type as written: a module, not the classes that include it.
+    raise_cast_failed(low, tid, TypeQueries.virtual_type(to_raw.as(Type)), node)
     low.builder.position_at_end(matches_block)
     low.last = downcast(low, down_value, resulting_type, obj_type, true)
     return
@@ -2200,7 +2208,13 @@ pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
     low.last = upcast(low, llvm_nil(low), nil_t, resulting_type)
     return
   end
-  result_t = node.upcast ? to_type : filtered.as(Type)
+  # Hosted casts to the type the typing found, kept on the node (`non_nilable_type`): the target itself where no class of the
+  # object was one then, though a generic instance made since is.
+  result_t = node.upcast ? to_raw.as(Type) : filtered.as(Type)
+  if !node.upcast
+    found = TypeIntersect.union_or_nil(low.analysed.program, [TypeQueries.virtual_type(result_t), nil_t] of Type)
+    result_t = to_raw.as(Type) if found.as(Type).full_name != res_t.as(Type).full_name
+  end
   non_nilable_type = TypeIndirection.remove_indirection(TypeQueries.virtual_type(result_t))
 
   if node.upcast

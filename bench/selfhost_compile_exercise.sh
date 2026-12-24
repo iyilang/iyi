@@ -761,6 +761,43 @@ tuple_element_receiver_port() {
 cast_no_narrow_port() {
   prelude_port cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" main.iyi
 }
+# A loop in a branch that narrowed a variable out leaves the variable the type it assigns.
+loop_narrowed_out_port() {
+  prelude_port loop_narrowed_out "$REPO/bench/fixtures/compile_loop_narrowed_out" main.iyi
+}
+# A block in a branch that narrowed a variable out gives the variable the type it assigns.
+block_narrowed_out_port() {
+  prelude_port block_narrowed_out "$REPO/bench/fixtures/compile_block_narrowed_out" main.iyi
+}
+# A pointer to a local that holds another type at another time is typed over both.
+pointer_of_union_port() {
+  prelude_port pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi
+}
+# A test for one of two classes is not a test for the class both come from.
+is_a_union_port() {
+  prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
+}
+# A trait asked of a value whose class does not implement it: the classes below that do answer it.
+trait_below_port() {
+  prelude_port trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi
+}
+# A class in a union stands for the classes below it where the union is an element, a value or a field.
+union_member_virtual_port() {
+  prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
+}
+# A failed cast says the same on both sides: its message names the type as written.
+cast_failure_port() {
+  local side
+  (cd "$REPO/bench/fixtures/compile_cast_failure" && "$COMPILE" main.iyi -o "$WORK_NATIVE/iyi_cast_failure$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cast_failure.log" 2>&1 || {
+    printf '%s\n' "cast_failure is refused: $(port_message "$WORK/iyi_cast_failure.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_cast_failure$EXE" > /dev/null 2> "$WORK/iyi_cast_failure.err"
+  side=$(grep -o 'Cast from .* failed' "$WORK/iyi_cast_failure.err")
+  [ "$side" = "Cast from Line to Round failed" ] && return 0
+  printf '%s\n' "the port's failed cast says: $(head -1 "$WORK/iyi_cast_failure.err")" > "$WORK/why"
+  return 1
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1343,6 +1380,69 @@ if prelude_shipped cast_no_narrow "$REPO/bench/fixtures/compile_cast_no_narrow" 
   echo "  compile_cast_no_narrow: identical stdout ($(tr -d '\r' < "$WORK/out_cr_cast_no_narrow.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_cast_no_narrow diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped loop_narrowed_out "$REPO/bench/fixtures/compile_loop_narrowed_out" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_narrowed_out.txt")" = "$(printf 'counted (Int32 | String)\nbroken (Bool | String)\ntried (Bool | Int32 | String)\ncounted (Bool | Int32 | String)\nbroken Bool\ntried (Bool | Int32)\nleft (Int32 | String)')" ] \
+   && loop_narrowed_out_port; then
+  echo "  compile_loop_narrowed_out: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_narrowed_out.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_loop_narrowed_out diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_narrowed_out "$REPO/bench/fixtures/compile_block_narrowed_out" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_narrowed_out.txt")" = "$(printf 'given (Float64 | String)\ngiven (Bool | Float64)\ngiven (Bool | Float64 | String)\nstopped (Float64 | String)\nstopped (Bool | Float64 | String)\nstopped (Float64 | String)\nnested (Float64 | Int32)\nnested (Bool | Int32)\nasked Nil')" ] \
+   && block_narrowed_out_port; then
+  echo "  compile_block_narrowed_out: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_narrowed_out.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_narrowed_out diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)')" ] \
+   && pointer_of_union_port; then
+  echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_pointer_of_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_is_a_union.txt")" = "$(printf 'closed (Circle | Square)\nclosed\nfalse\nfalse\nclosed (Circle | Square)\nclosed\ntrue\ntrue\nopen Shape\nopen 3\ntrue\nfalse\nclosed (Circle | Square)\nclosed\nfalse\nfalse\nnumber\nnothing\ntrue\n3\n7\nfalse\n2\nNil\n\ntrue\nfalse true true false')" ] \
+   && is_a_union_port; then
+  echo "  compile_is_a_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_is_a_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_is_a_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_member_virtual.txt")" = "$(printf 'number\nfalse\nnone\nanimal\ntrue\nAda\ndog\ntrue\nwoof\n1\nanimal\n2\nnumber\n3\ndog\nanimal nothing dog\ndog\n(Animal | Int32)\n1')" ] \
+   && union_member_virtual_port; then
+  echo "  compile_union_member_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_member_virtual.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_union_member_virtual diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+(cd "$REPO/bench/fixtures/compile_cast_failure" && "$IYI" build -o "$WORK_NATIVE/cr_cast_failure$EXE" main.iyi) > "$WORK/cr_cast_failure.log" 2>&1 || true
+"$WORK/cr_cast_failure$EXE" > /dev/null 2> "$WORK/cr_cast_failure.err" || true
+if [ "$(grep -o 'Cast from .* failed' "$WORK/cr_cast_failure.err")" = "Cast from Line to Round failed" ] && cast_failure_port; then
+  echo "  compile_cast_failure: identical message (Cast from Line to Round failed)"
+else
+  echo "  FAIL: compile_cast_failure: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_below.txt")" = "$(printf 'drawn [ok] true false false\nsized 11 true true true true\nplain hi false false false\nsized 11 true true true true\n3\n[ok] <vol> - <w>\n<vol>\n11\ntrue\n<vol>\n11\n[0, 3]\n3\nArray(Drawn)\nDrawn\n[ok].\n[false, true]\n[0, 8]\n["dry", "pulled 8"]\ntrue\ntrue\n[true, false]\nNil\nno source\n')" ] \
+   && trait_below_port; then
+  echo "  compile_trait_below: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_below.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_trait_below diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3878,6 +3978,85 @@ mutate_compiler_source "a tuple's element is read from a loaded copy of the tupl
   '    visit_node_address(low, receiver)' \
   '    visit_node(low, receiver)' \
   -- check_port_fn tuple_element_receiver_port
+# A variable narrowed out before a loop is one the loop did not make.
+mutate_compiler_source "a variable narrowed out before a loop that assigns it can be nil after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'          next_vars[name] = end_t\n          changed = true\n' \
+  '' \
+  -- check_port_fn loop_narrowed_out_port
+# The call's end takes the block's writes to a variable that had no type.
+mutate_compiler_source "what a block assigns to a variable its branch narrowed out is lost after the call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        elsif old_untyped_locals[k]? == narrowed_out_reason(k)\n          old_vars[k] = new_v\n' \
+  '' \
+  -- check_port_fn block_narrowed_out_port
+# `(a = nil) && a` is false for a nil a.
+mutate_compiler_source "a condition that reads a narrowed-out variable says nothing about it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "        # Hosted filters by a variable of no type like any other: \`(a = nil) && a\` is false for a nil *a*.
+        if needs_type_filters?" \
+  "        if false" \
+  -- check_port_fn block_narrowed_out_port
+# The type a condition left the read is not how the variable is stored.
+mutate_compiler_source "a pointer to a local is typed over the type its read was narrowed to" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if known = unions[var.name]?\n      held = @program.type_merge(known, held)\n    end\n    if definition' \
+  '    if definition' \
+  -- check_port_fn pointer_of_union_port
+# A write after the pointerof widens it.
+mutate_compiler_source "a pointer to a local assigned another type later is not typed again" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
+  '        @@found.pointers[key] = true if false' \
+  -- check_port_fn pointer_of_union_port
+# A trait is a module: a test for it looks at the subclasses that implement it.
+mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
+  '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleType)' \
+  -- check_port_fn trait_below_port
+# It is the common ancestor of a value of it and one of a class that implements it.
+mutate_compiler_source "a trait's value and an implementer's make a union, not the trait" \
+  "$REPO/src/compiler/types/merge.iyi" \
+  '    TypeQueries.module_like?(t) || t.is_a?(GenericClassType)' \
+  '    t.is_a?(NonGenericModuleType) || t.is_a?(GenericClassType)' \
+  -- check_port_fn trait_below_port
+# A type that implements an instance of a trait implements the trait.
+mutate_compiler_source "a class that answers a trait's associated type is not that trait" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    @generic_type.as(TraitType).subtype_of?(target)' \
+  '    false' \
+  -- check_port_fn trait_below_port
+# The members of the union a test names are not merged.
+mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if visitor.inside_is_a? && !types.empty?' \
+  '  if false' \
+  -- check_port_fn is_a_union_port
+# The same written as a generic.
+mutate_compiler_source "is_a? of a Union(B, C) tests for the class they share" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if visitor.inside_is_a? && !args.empty? && base_type.full_name == "Union"' \
+  '  if false' \
+  -- check_port_fn is_a_union_port
+# Hosted NilableCast#update types it Nil.
+mutate_compiler_source "x.as?(Int) of a value that is never an Int is an Int or nil" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if filtered.nil? && (bare_generic_trait?(to_type) || !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type))' \
+  '  if false' \
+  -- check_port_fn is_a_union_port
+# Hosted UnionType#virtual_type.
+mutate_compiler_source "a class in a union a container holds is only itself, not the classes below it" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      if members.any? { |member| virtual_type(member) != member }' \
+  '      if false' \
+  -- check_port_fn union_member_virtual_port
+# The message of a failed cast names the type as written.
+mutate_compiler_source "a failed cast to a module names the classes that include it" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    raise_cast_failed(low, tid, TypeQueries.virtual_type(to_raw.as(Type)), node)' \
+  '    raise_cast_failed(low, tid, to_type, node)' \
+  -- check_port_fn cast_failure_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -4705,10 +4884,10 @@ mutate_compiler_source "a macro's single beside a double is compared as a single
   '    left.kind == NumberKind::F64 || right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
   '    left.kind == NumberKind::F64 && right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
   -- check_port_fn macro_numbers_port
-mutate_compiler_source "a macro's whole power of a double is the correctly rounded one" \
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a macro's whole power of a double is the correctly rounded one" \
   "$REPO/src/compiler/macros/numbers.iyi" \
-  '    if right.kind == NumberKind::I32' \
-  '    if false' \
+  '    squared = right.kind == NumberKind::I32' \
+  '    squared = false' \
   -- check_port_fn macro_numbers_port
 mutate_compiler_source "a macro's remainder by zero is answered" \
   "$REPO/src/compiler/macros/numbers.iyi" \

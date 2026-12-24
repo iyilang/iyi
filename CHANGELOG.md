@@ -1399,8 +1399,8 @@
   first collection waits for 96 MiB. A program linked with libc is the same
   bytes at every build. `bench/native_parallel_exercise.sh` compares the
   objects of 1, 2, 8 and 24 threads for three targets, reads every shared
-  object before and after for a thread's write, and catches eleven broken
-  copies.
+  object before and after for a thread's write, collects in every step of a
+  phase whose threads start late, and catches fourteen broken copies.
 
 - **A variable a block keeps and assigns again no longer has the
   self-hosted compiler type the whole program twice** (train 21).
@@ -2787,6 +2787,30 @@
 
 ### Fixed
 
+- **The self-hosted compiler builds a lib that binds LLVM's bit
+  intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
+  `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
+  "intrinsic cttz is not lowered for x86_64 yet".
+
+- **The self-hosted compiler lets an `initialize` call a def whose default
+  reads `self`.** `@tabs = default_tabs`, with `def default_tabs(cols :
+  Int32 = self.cols)`, was refused with "instance variable '@tabs' must be
+  Slice(Bool), not Nil".
+
+- **The self-hosted compiler takes an instance variable's type through an
+  alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave
+  the variable the alias for its type, and reading `@storage.size` was
+  refused; `@data = Bytes.of(text)` could not be inferred. A default
+  `values : Array(DBValue) = [] of DBValue` was refused with "can't
+  restrict" when the alias holds arrays of itself.
+
+- **The self-hosted compiler refuses a parallel unit that reaches state
+  other threads change.** A handler of `Server.serve` on several workers,
+  or a `spawn(unit: :new)`, that calls a def reading a `Set` or `Hash`
+  constant or class variable compiled and raced; hosted refuses it, with
+  the way the block reaches the state. A state with a `@[SafeReach]` claim
+  is reached as before.
+
 - **The self-hosted compiler builds a table of procs that use blocks.**
   `OPS = {"sum" => ->(list : Array(Int32)) : Int32 { ... list.each { |x|
   ... } ... }}`, a constant or class variable whose first value holds a
@@ -2801,8 +2825,9 @@
 - **The self-hosted compiler accepts a def whose parameter is written with
   a type no variable holds.** `def attr(value : Number | String | Nil)` with
   a return type was refused with "can't use Number in unions yet" though the
-  calls give it `Int32` and `Float64`; `{Number, Int32}`, `Number*` and
-  `Hash(String, Int | String)` were as well.
+  calls give it `Int32` and `Float64`; `{Number, Int32}`,
+  `Tuple(Number, Number)? = nil`, `Number*` and `Hash(String, Int | String)`
+  were as well.
 
 - **The self-hosted compiler passes a proc of any result where
   `Proc(Int32, Nil)` is asked for.** `->(n : Int32) { list << n }` was

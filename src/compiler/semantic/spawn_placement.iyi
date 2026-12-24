@@ -742,7 +742,9 @@ class SpawnSiteCollector < Visitor
     if settled = step.proof
       return settled
     end
-    @share.serial_reason(step.walk.as(SpawnWitnessWalk), step.proc_def.as(Def), @in_def, call, boundary, false)
+    proof = @share.serial_reason(step.walk.as(SpawnWitnessWalk), step.proc_def.as(Def), @in_def, call, boundary, false)
+    return proof if proof.reason || proof.uncertain
+    @share.reach_refusal(step.proc_def.as(Def), boundary, call)
   end
 
   # The same for the block an owning type runs behind its lock: what it names and captures must be Share.
@@ -1090,7 +1092,7 @@ pub class SpawnProofs
   end
 
   # *boundary* is the boundary the block crosses (hosted ShareBoundary); a plain spawn's is `spawn_boundary`, whose reach
-  # of module state is a verdict (*with_reach*), where at any other boundary it is only a warning.
+  # of module state is a verdict (*with_reach*); at any other boundary it is a refusal (reach_refusal).
   def serial_reason(walk : SpawnWitnessWalk, proc_def : Def, in_def : Def?, start : Call, boundary : ShareBoundary, with_reach : Bool) : ShareProof
     subject = boundary.subject
     # check_thread_constants_share (cleanup_transformer.cr:1836).
@@ -1159,7 +1161,7 @@ pub class SpawnProofs
         return uncertain(why)
       end
     end
-    # ShareReach#reach (cleanup_transformer.cr:1490-1509): a verdict for a plain spawn, only a warning anywhere else.
+    # ShareReach#reach (cleanup_transformer.cr:1490-1509): a verdict for a plain spawn.
     return ShareProof.new(nil, nil) unless with_reach
     unsure = [] of String
     found = @reach.reach(proc_def, unsure)
@@ -1182,6 +1184,27 @@ pub class SpawnProofs
       end
     end
     return uncertain(unsure.first) unless unsure.empty?
+    ShareProof.new(nil, nil)
+  end
+
+  # Hosted check_share_reach (cleanup_transformer.cr:1957): a block that runs on another thread reaches no module state
+  # that is not Share through the defs it calls. State a claim covers is left to the claim, which hosted proves or refuses
+  # where it is written (ReachProof, not ported); so is what this port's walk cannot tell.
+  def reach_refusal(proc_def : Def, boundary : ShareBoundary, call : Call) : ShareProof
+    @reach.reach(proc_def, [] of String).each do |item|
+      named = item.named
+      next if named.claim
+      why = @share.proof(named.type).reason
+      next if why.nil?
+      path = item.path.map { |step| "`#{@reach.called(step)}`" }
+      path << "`#{named.use}`"
+      where = named.constant ? "the constant" : "the class variable"
+      place = "a block"
+      if at = call.location
+        place = "#{File.basename(at.filename)}:#{at.macro_expansion ? at.site_line : at.line_number}"
+      end
+      return ShareProof.new("#{boundary.subject} (#{place}) reaches `#{named.label} : #{named.type}` (not Share) through #{path.join(" → ")}: #{why}. A parallel unit may not reach module state that is not Share (SPEC.md III.4.5). Keep the value behind a `Mutex` (std/mutex), or, when every thread may reach it safely - every write is before the first parallel task starts, or behind one `Mutex#lock` on a constant or a class variable - say why on #{where}: `@[SafeReach(\"...\")]`, which the compiler proves", nil)
+    end
     ShareProof.new(nil, nil)
   end
 

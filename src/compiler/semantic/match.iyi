@@ -419,7 +419,7 @@ pub class CallMatch
     # whether the argument fits is the alternatives' to say (hosted restricts the literal by each in turn).
     names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }
     trial = bound.dup
-    if names_left && FreeBindings.bind(restriction, type, free, trial, ts)
+    if names_left && FreeBindings.bind(restriction, type, free, trial, ts, defining)
       trial.each { |name, bound_type| bound[name] = bound_type }
       return type
     end
@@ -596,7 +596,7 @@ pub class CallMatch
             if restriction = definition.args[index].restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
             end
           elsif dsplat
             if dsplat_collects
@@ -604,7 +604,7 @@ pub class CallMatch
             elsif restriction = dsplat_restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
             end
           end
           named_i += 1
@@ -613,7 +613,7 @@ pub class CallMatch
       if dsplat_collects
         unbound.clear
         match_free.each { |name| unbound << name unless bound.has_key?(name) }
-        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts)
+        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining)
       end
     end
 
@@ -956,7 +956,7 @@ pub class CallMatch
           defaulted_unbound = [] of String
           free_names.each { |name| defaulted_unbound << name if bound[name]?.nil? && FreeBindings.mentions?(default_restriction, [name]) }
           unless defaulted_unbound.empty?
-            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound) if default_node.is_a?(NilLiteral)
+            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound, ts, defining) if default_node.is_a?(NilLiteral)
             defaulted_unbound.each { |name| defaulted_free << name }
           end
         end

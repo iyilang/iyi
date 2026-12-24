@@ -7558,7 +7558,7 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program))
+                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd))
                         return refuse(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.full_name}")
                       end
                       @def_free_types[cd] = bound
@@ -8936,7 +8936,7 @@ pub class MainVisitor < TypeNodeHost
         param = params[i]
         if r = param.restriction
           if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)
-            unless FreeBindings.bind(r, arg_t, free_names, free_bound)
+            unless FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d))
               if expected = CallError.bound_name(r, free_bound)
                 e_def << di
                 e_key << keys[i]
@@ -10360,7 +10360,7 @@ pub class MainVisitor < TypeNodeHost
                   if output = notation.output
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program))
+                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
                         refuse(blk, "expected block to return #{block_output_name(output, bound)}, not #{captured_block_type.as(ProcInstanceType).return_type.full_name}")
                         return nil
                       end
@@ -10592,7 +10592,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))
+                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
                         @def_free_types[target_def] = bound unless bound.empty?
                       elsif unbound_output
                         refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
@@ -11499,7 +11499,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return true
     end
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program))
+    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def))
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.full_name}")
       return false
     end
@@ -12152,7 +12152,7 @@ pub class MainVisitor < TypeNodeHost
               end
               block_type = type_block_before_body(blk, inputs, @current_type)
               return nil if block_type.nil?
-              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program))
+              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.def_owner(definition))
               set_type(blk, block_type.as(Type))
             end
           end

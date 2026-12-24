@@ -830,6 +830,10 @@ block_tuple_port() {
 block_recursion_port() {
   prelude_port block_recursion "$REPO/bench/fixtures/compile_block_recursion" main.iyi
 }
+# A type written beside a free variable is the one its def's file names.
+union_free_port() {
+  prelude_port union_free "$REPO/bench/fixtures/compile_union_free" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1602,6 +1606,15 @@ if prelude_shipped block_recursion "$REPO/bench/fixtures/compile_block_recursion
   echo "  compile_block_recursion: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_recursion.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_recursion diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_free "$REPO/bench/fixtures/compile_union_free" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_free.txt")" = "$(printf '[1]\nnot a number: bad\nrefused\n(Int32 | String)\nArray(Int32 | Shop::Errors::Bad | Shop::Errors::Refused | String)\n(Char | Int32)\n(String | Nil)\nInt32\n(Int32 | String)')" ] \
+   && union_free_port; then
+  echo "  compile_union_free: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_free.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_union_free diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4303,6 +4316,12 @@ mutate_compiler_source "a def that calls itself with another block is typed anew
   '      literal_type = (literal = blk.fun_literal) && target_def.uses_block_arg? ? child_type(literal) : nil' \
   '      literal_type : Type? = nil' \
   -- check_port_fn block_recursion_port
+# Hosted looks an alternative up where the def is written.
+mutate_compiler_source "a type beside a free variable is looked up from the program" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    named = ts.program.lookup_written_type?(alternative, scope || ts.program)' \
+  '    named = alternative.is_a?(Path) ? ts.program.types[alternative.names[0]]? : nil' \
+  -- check_port_fn union_free_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

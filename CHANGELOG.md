@@ -2702,6 +2702,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler leaves a free variable only what the types
+  beside it do not take, also when an import names them.** A def with
+  `value : T | Bad`, `Bad` brought in by the def's own file, bound `T` to
+  the union with `Bad` in it, and the call was refused or answered the
+  wrong type.
+
 - **The self-hosted compiler types a def that keeps its block once when it
   calls itself with other blocks.** `def step(n, &rest : Int32 -> Bool)`
   that calls `step(n - 1) { ... }` in its body was refused with

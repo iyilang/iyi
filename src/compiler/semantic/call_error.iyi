@@ -237,7 +237,7 @@ pub class CallError
     while i < limit
       node = d.args[i].restriction
       if node
-        if !FreeBindings.bind(node, arg_types[i], free, bound, ts)
+        if !FreeBindings.bind(node, arg_types[i], free, bound, ts, ts.program.def_owner(d))
           expected = CallError.bound_name(node, bound)
           if expected
             flat_def << di

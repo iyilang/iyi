@@ -1,0 +1,44 @@
+module shop/reader
+
+import shop/errors::{Bad, Refused, Trouble, Coin}
+
+pub struct Reader
+  # A name the def's file imported, beside the free variable: T is what is left.
+  def self.kept(answer : T | Bad) : T | Refused forall T
+    return Refused.new("not a number: #{answer.why}") if answer.is_a?(Bad)
+    answer
+  end
+
+  def self.number(n : Int32) : Array(Int32) | Refused | Bad
+    return Bad.new("bad") if n < 0
+    return Refused.new("refused") if n > 5
+    [n]
+  end
+
+  def self.read(n : Int32) : Array(Int32) | Refused
+    Reader.kept(Reader.number(n))!
+  end
+
+  def self.rest(x : T | Trouble) : String forall T
+    {{ T.stringify }}
+  end
+
+  def self.coinless(x : T | Coin) : String forall T
+    {{ T.stringify }}
+  end
+
+  def self.listless(x : T | Array(Int32)) : String forall T
+    {{ T.stringify }}
+  end
+
+  def self.named(x : T | Shape) : String forall T
+    {{ T.stringify }}
+  end
+end
+
+struct Shape
+end
+
+pub def shape_or(n : Int32) : Int32 | String | Shape
+  n == 0 ? 1 : n == 1 ? "s" : Shape.new
+end

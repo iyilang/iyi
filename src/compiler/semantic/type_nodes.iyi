@@ -19,6 +19,7 @@ module compiler/semantic/type_nodes
 # does not track yet.
 
 import compiler/semantic/local_table::{LocalTable}
+import compiler/syntax/ast::{Assign, ClassVar}
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
@@ -803,9 +804,10 @@ end
 # `enum Color ... end` in a body: each member is visited, then the enum is typed
 # Nil (hosted visit(EnumDef), semantic_visitor.cr 1871-1878). The members'
 # definitions are typed as the oracle types them. The hosted check "declare enum"
-# (outside an expression) is not ported here.
+# (outside an expression) is not ported here. A class variable's value runs in its own wrapper (Compiler.enum_values).
 pub def visit_enum_def(visitor : TypeNodeHost, node : EnumDef) : Bool
   node.members.each do |member|
+    next if member.is_a?(Assign) && member.as(Assign).target.is_a?(ClassVar)
     member.accept(visitor)
   end
   visitor.set_type(node, visitor.program.nil_type)

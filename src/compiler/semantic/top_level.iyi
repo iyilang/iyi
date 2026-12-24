@@ -11179,6 +11179,10 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
+    # The class variables its body and defs assign are guessed as a class's are.
+    if node.members.any? { |member| !member.is_a?(Arg) }
+      @program.type_bodies << TypeBody.new(enum_type, Expressions.new(node.members).at(node), @program.current_imports, true)
+    end
     false
   end
 

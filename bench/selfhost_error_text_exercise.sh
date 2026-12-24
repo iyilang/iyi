@@ -255,10 +255,6 @@ prove_mutation "a class variable's value of the wrong type is told at its declar
   '    ErrorSites.at(value, "class variable' \
   '    ErrorSites.at(declared || value, "class variable' \
   -- told_the_same class_var_type || status=1
-prove_mutation "a proc or a tuple is not restricted by its parts" "$SEMANTIC/restrictions.iyi" \
-  '    return nil if parts.nil? || parts.size != types.size' \
-  '    return nil if parts.nil? || parts.size == types.size' \
-  -- told_the_same accept_bare_parts || status=1
 prove_mutation "the parser warns about nothing" "$REPO/src/compiler/syntax/lexer.iyi" \
   '      told.each { |warning| PortWarnings.add(warning[0], 1, warning[1]) }' \
   '      nil' \

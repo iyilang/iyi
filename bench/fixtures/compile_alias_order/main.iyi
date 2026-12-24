@@ -48,6 +48,19 @@ class Box(T)
   end
 end
 
+class Held(A, B)
+end
+
+# The arrows are written the same, and the narrower first argument goes first.
+def k(x : Held(_, (Int32 -> Int32))) : String
+  "any"
+end
+
+def k(x : Held(Ints, (Int32 -> Int32))) : String
+  "ints"
+end
+
+puts k(Held(Array(Int32), Proc(Int32, Int32)).new), k(Held(Char, Proc(Int32, Int32)).new)
 puts f({a: 1}), f({a: "s"}), f(nil)
 puts g({1, "s"}), g({1, 2}), g([1]), g({b: "s", a: 1}), g({a: 1, b: "s"})
 b = Box(Char).new('c')

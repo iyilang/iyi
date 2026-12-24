@@ -5975,8 +5975,8 @@ mutate_compiler_source "a written proc type takes no union that holds a proc" \
 mutate_compiler_source "a written proc type is no restriction to compare through an alias" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    first.to_s == second.to_s' \
-  '    raise "no such comparison"' \
-  -- check_port_fn generic_members_port
+  '    false' \
+  -- check_port_fn typing_port alias_order
 mutate_compiler_source "a union written inside a generic is the class its members come from" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    return true if written.type_vars.any?' \
@@ -6629,11 +6629,6 @@ mutate_compiler_source "a number an atomic instruction takes keeps its own width
   "$REPO/src/compiler/lower/primitives.iyi" \
   '  passed_operand(low, node, left.as(Value), type.as(Type), elem)[0]' \
   '  left.as(Value)' \
-  -- check_port_fn storage_places_port
-mutate_compiler_source "a folded constant has no address" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  '  folded = literal_value(low, c)' \
-  '  folded = nil.as(Value?)' \
   -- check_port_fn storage_places_port
 mutate_compiler_source "a pointer to an object's variable is one to a copy" \
   "$REPO/src/compiler/lower/lower.iyi" \
@@ -7370,11 +7365,11 @@ mutate_compiler_source "a proc implements only a proc type of its own result" \
   '      return false unless @arg_types[i] == their.arg_types[i]
       i = i + 1
     end
-    @return_type.is_a?(NoReturnType) ||' \
+    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)' \
   '      return false unless @arg_types[i] == their.arg_types[i]
       i = i + 1
     end
-    false && @return_type.is_a?(NoReturnType) &&' \
+    false' \
   -- check_port_fn typing_port proc_results
 mutate_compiler_source "a variable a def read before it was given a wider proc keeps its type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

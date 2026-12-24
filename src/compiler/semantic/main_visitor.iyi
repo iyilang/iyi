@@ -4534,8 +4534,9 @@ pub class MainVisitor < TypeNodeHost
     return false unless node.is_a?(Call)
     receiver = node.as(Call).obj
     return false unless receiver.is_a?(Path)
-    return false unless (answered = child_type(node)) && answered.nil_type?
-    child_type(receiver).is_a?(LibType)
+    # An argument a macro did not write in its expansion has no type.
+    return false unless (answered = type_of?(node)) && answered.nil_type?
+    type_of?(receiver).is_a?(LibType)
   end
 
   # Hosted PointerOf#map_type (bindings.cr 388-430): a pointer to a local types what the local holds, so a local given a value

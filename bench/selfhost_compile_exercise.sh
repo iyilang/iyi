@@ -1056,6 +1056,10 @@ loop_captures_port() {
 macro_defer_port() {
   prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi && prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi --release
 }
+# A call a macro is given and does not write.
+macro_argument_dropped_port() {
+  prelude_port macro_argument_dropped "$REPO/bench/fixtures/compile_macro_argument_dropped" main.iyi
+}
 # `sizeof`, `alignof` and `is_a?` of a kind of node in macro code.
 macro_type_layout_port() {
   prelude_port macro_type_layout "$REPO/bench/fixtures/compile_macro_type_layout" main.iyi
@@ -1997,6 +2001,15 @@ if prelude_shipped macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.i
   echo "  compile_macro_defer: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_defer.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_defer diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_argument_dropped "$REPO/bench/fixtures/compile_macro_argument_dropped" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_argument_dropped.txt")" = "$(printf 'Item.count\nItem.new(4)\nnone\nItem.count\n3')" ] \
+   && macro_argument_dropped_port; then
+  echo "  compile_macro_argument_dropped: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_argument_dropped.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_argument_dropped diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5764,6 +5777,11 @@ mutate_compiler_source "a defer of an inline site in an expansion covers that ex
   $'      pull_rest(node)\n      node.expressions =' \
   '      node.expressions =' \
   -- check_port_fn macro_defer_port
+mutate_compiler_source "an argument a macro does not write is taken for a typed one" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless (answered = type_of?(node)) && answered.nil_type?' \
+  '    return false unless (answered = child_type(node)) && answered.nil_type?' \
+  -- check_port_fn macro_argument_dropped_port
 mutate_compiler_source "a kind of node above a node's own class has no nodes" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '    when "BinaryOp"        then class_of?("BinaryOp And Or", class_name)' \

@@ -7178,6 +7178,9 @@ pub class MainVisitor < TypeNodeHost
                else
                  @vars.dup
                end
+    # What its parameters take a tuple apart into is assigned at the start of the body, to variables of its own.
+    unpacked = blk.unpacked_names
+    unpacked.each { |name| blk_vars.delete(name) }
 
     # Hosted gather_yield_block_arg_types (bindings.cr) returns at a yield's first untyped value: a yield in unreachable
     # code that yields a value with no type binds none of its values, typed or not, to the block's parameters.
@@ -7232,16 +7235,22 @@ pub class MainVisitor < TypeNodeHost
       if writer_untyped = owner.untyped_locals
         @untyped_locals = writer_untyped.dup
         blk.args.each { |arg| @untyped_locals.delete(arg.name) }
+        unpacked.each { |name| @untyped_locals.delete(name) }
       end
       if routed = owner.var_owners
         @var_owners = routed.dup
         # Block parameters shadow the caller even when their names coincide.
         blk.args.each { |arg| @var_owners.delete(arg.name) }
+        unpacked.each { |name| @var_owners.delete(name) }
       end
       @var_unions = owner.local_storage.unions
       @nil_candidates = owner.local_storage.nil_candidates
       @nil_resets = owner.local_storage.nil_resets
       @var_declared = owner.local_storage.declared
+      if unpacked.any? { |name| @var_declared.has_key?(name) }
+        @var_declared = @var_declared.dup
+        unpacked.each { |name| @var_declared.delete(name) }
+      end
       blk.args.each do |arg|
         if arg_type = type_of?(arg)
           merge_var_union(arg.name, arg_type)
@@ -7359,7 +7368,7 @@ pub class MainVisitor < TypeNodeHost
     @block_hint_depth += 1
     if hint = @block_hints[blk.object_id]?
       hint.each do |name, learned|
-        next if blk.args.any? { |arg| arg.name == name }
+        next if blk.declares?(name)
         if current = blk_vars[name]?
           blk_vars[name] = @program.type_merge(current, learned)
         end
@@ -7390,7 +7399,7 @@ pub class MainVisitor < TypeNodeHost
     revisit = false
     if ctx = callee_context_vars
       ctx.each do |name, _|
-        next if blk.args.any? { |arg| arg.name == name }
+        next if blk.declares?(name)
         # The type the block started with: a `next` already merged its flow into the writer's.
         next unless entry = block_entry[name]?
         if after = @vars[name]?
@@ -7426,6 +7435,7 @@ pub class MainVisitor < TypeNodeHost
           blk_vars[arg.name] = arg_type
         end
       end
+      unpacked.each { |name| blk_vars.delete(name) }
       entry_now = blk_vars.dup
       @vars = blk_vars
       @untyped_locals = entry_untyped_locals.dup
@@ -7434,7 +7444,7 @@ pub class MainVisitor < TypeNodeHost
       accept_settled_body(blk.body)
       revisit = false
       ctx.each do |name, _|
-        next if blk.args.any? { |arg| arg.name == name }
+        next if blk.declares?(name)
         next unless entry = entry_now[name]?
         if after = @vars[name]?
           revisit = true unless @program.type_merge(entry, after) == entry
@@ -7510,9 +7520,7 @@ pub class MainVisitor < TypeNodeHost
       ctx.keys.each do |k|
         # Block arguments own their slots (hosted call.cr: undef_vars); only
         # writes to captured names flow back to the caller.
-        shadowed = false
-        blk.args.each { |arg| shadowed = true if arg.name == k }
-        next if shadowed
+        next if blk.declares?(k)
         if new_v = @vars[k]?
           note_settle_entry(ctx, k)
           ctx[k] = @program.type_merge(ctx[k], new_v)
@@ -7521,7 +7529,7 @@ pub class MainVisitor < TypeNodeHost
       # A variable of the writer with no type (its branch narrowed it out) gets the type the block gives it.
       if (owner = @block_owners[blk]?) && (writer_untyped = owner.untyped_locals)
         writer_untyped.each do |k, reason|
-          next if ctx.has_key?(k) || reason != narrowed_out_reason(k) || blk.args.any? { |arg| arg.name == k }
+          next if ctx.has_key?(k) || reason != narrowed_out_reason(k) || blk.declares?(k)
           if new_v = @vars[k]?
             note_settle_entry(ctx, k)
             ctx[k] = new_v
@@ -9666,9 +9674,7 @@ pub class MainVisitor < TypeNodeHost
   # *untyped* are the caller's variables with no type: one its branch narrowed out has the type the block leaves it.
   def merge_block_exit(flow : Hash(String, Type), state : Hash(String, Type), blk : Block, untyped : Hash(String, String)) : Nil
     flow.each do |name, before|
-      shadowed = false
-      blk.args.each { |arg| shadowed = true if arg.name == name }
-      next if shadowed
+      next if blk.declares?(name)
       if left = state[name]?
         unless before == left
           note_settle_entry(flow, name)
@@ -9677,7 +9683,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     untyped.each do |name, reason|
-      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.args.any? { |arg| arg.name == name }
+      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.declares?(name)
       if left = state[name]?
         note_settle_entry(flow, name)
         flow[name] = left
@@ -11533,6 +11539,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     block_vars = @vars.dup
+    blk.unpacked_names.each { |name| block_vars.delete(name) }
     blk.args.each_with_index do |arg, index|
       if index < input_types.size
         param_type = input_types[index]
@@ -16101,7 +16108,7 @@ class ProcWrites < Visitor
   end
 
   def visit(node : Block) : Bool
-    !node.args.any? { |arg| arg.name == @name }
+    !node.declares?(@name)
   end
 
   def visit(node : Var) : Bool

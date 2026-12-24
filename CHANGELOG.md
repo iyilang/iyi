@@ -2702,6 +2702,11 @@
 
 ### Fixed
 
+- **The self-hosted compiler keeps the names of a destructured block
+  parameter inside the block.** `rows.each_with_index { |(a, b), i| ... }`
+  beside a variable `a` wrote the row's value into that variable, or was
+  refused when the types differed; the block has an `a` of its own.
+
 - **The self-hosted compiler computes the numbers of macro code as hosted
   does.** `{{ 7 / 2 }}` is `3.5` (it was `3`), `{{ 1.5 + 2 }}` is `3.5`
   (`2.0`), `{{ 1.5 > 1.2 }}` is true, `{{ 1 == 1_i64 }}` is false and an

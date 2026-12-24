@@ -1685,6 +1685,7 @@ pub def allocate_block_vars(low : Lowerer, block : Block, vars : Hash(String, Lo
   end
   collector = LocalOrder.new(low.analysed)
   block.body.accept(collector)
+  unpacked = block.unpacked_names
   collector.vars.each do |var|
     name = var.name
     next if captured.includes?(name)
@@ -1699,8 +1700,9 @@ pub def allocate_block_vars(low : Lowerer, block : Block, vars : Hash(String, Lo
       end
     end
     next if storage.is_a?(NoReturnType)
-    # A retained slot belongs to an outer variable the block writes.
-    unless vars[name]?
+    # A retained slot belongs to an outer variable the block writes, never to a name its parameters take a tuple apart
+    # into (hosted binds those as it does the parameters).
+    if vars[name]?.nil? || unpacked.includes?(name)
       alloca_local(low, vars, name, storage)
       if owner && owner.local_storage.nil_resets.includes?(name) && storage.nilable?
         reset_nil_slot(low, vars[name].pointer, storage)

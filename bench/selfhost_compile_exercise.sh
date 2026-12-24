@@ -822,6 +822,10 @@ recursive_block_port() {
 abstract_generic_port() {
   prelude_port abstract_generic "$REPO/bench/fixtures/compile_abstract_generic" main.iyi
 }
+# The names a block's parameters take a tuple apart into are the block's own.
+unpacked_scope_port() {
+  prelude_port unpacked_scope "$REPO/bench/fixtures/compile_unpacked_scope" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1576,6 +1580,15 @@ if prelude_shipped abstract_generic "$REPO/bench/fixtures/compile_abstract_gener
   echo "  compile_abstract_generic: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_generic.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_abstract_generic diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped unpacked_scope "$REPO/bench/fixtures/compile_unpacked_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_unpacked_scope.txt")" = "$(printf '7\n4\n[{3, 4}, {1, 2}]\n2\nx\n3\ny\nouter\nString\n["x1", "y2"]\nouter\n[2, 4]\nouter\n11x 12y 1\nx\n21x 22y 2\ny\nouter\n[2, 3]\nouter\nchanged\nx y 7\n3\n1x 2y 0\n2x 3y 1\n["a3", "b7"] 2\nv\n6\n5\n4\n5')" ] \
+   && unpacked_scope_port; then
+  echo "  compile_unpacked_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unpacked_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_unpacked_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4265,6 +4278,14 @@ mutate_compiler_source "a captured block's output of a generic with subclasses i
   '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, rec_type, target_def))' \
   '                      resolved_output = lookup_def_return(output, rec_type, target_def)' \
   -- check_port_fn recursive_block_port
+# Hosted main_visitor.cr 1307-1312 (handle_unpacked_block_argument): the names are the block's own.
+mutate_compiler_source "a name in a block's destructured parameter is the variable around it" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if unpacks = @unpacks
+      unpacks.each { |_, targets| collect_unpacked(targets, names) }
+    end' \
+  '    names' \
+  -- check_port_fn unpacked_scope_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

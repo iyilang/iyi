@@ -2056,13 +2056,15 @@ pub class Parser < Lexer
       force_call = call_only || has_parens || !args.empty? || (named_args ? !named_args.empty? : false) || !block.nil? || !block_arg.nil?
       check_foreign_call(name, args, name_location) unless is_var || has_parens || args.empty?
 
-      if is_var && !force_call
+      # Hosted parser.cr parse_var_or_call: `foo bar 1 do` gives the block to `bar`; only a bare `bar do` or `bar(1) do`
+      # leaves it to `foo`. A local's name with a block is a call (`count do`).
+      block = parse_block(block, call_args.stopped_on_do_after_space || (@stop_on_do && has_parens))
+      if is_var && !force_call && block.nil?
         note_block_arg_read(name)
         var = Var.new(name).at(location).at_end(name_end)
         return var
       end
 
-      block = parse_block(block, @stop_on_do)
       syntax_error("can't use captured and non-captured blocks together", location) if block && block_arg
       c = Call.new(nil, name, args, block, block_arg, named_args).at(location)
       c.end_location = (block ? block.end_location : nil) || call_args.end_location || name_end

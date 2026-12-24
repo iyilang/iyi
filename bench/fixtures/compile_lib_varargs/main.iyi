@@ -1,0 +1,33 @@
+# The arguments a C fun takes past its declared ones (`...`): C passes no float below a double and no integer below an `int`,
+# so a Float32, a small integer, a Bool and an enum over a small base are widened by their own sign, and nil is a null pointer.
+@[Unsafe("calls libc's snprintf, whose format says what the arguments after it are")]
+lib LibFormat
+  fun snprintf(text : UInt8*, size : UInt64, format : UInt8*, ...) : Int32
+end
+
+enum Level : UInt8
+  Low  =   1
+  High = 200
+end
+
+def text(format : String, value) : String
+  size = LibFormat.snprintf(nil, 0, format, value)
+  String.new(size) { |bytes| LibFormat.snprintf(bytes, (size + 1).to_u64, format, value) }
+end
+
+puts text("%.3f", 1.5_f32)
+puts text("%.3f", -2.25)
+puts text("%d", -3_i8), text("%d", 200_u8)
+puts text("%d", -300_i16), text("%d", 60000_u16)
+puts text("%d", -70000), text("%u", 4000000000_u32)
+puts text("%lld", -5000000000_i64)
+puts text("%d", true), text("%d", false)
+puts text("%c", 'x')
+puts text("%d", Level::High)
+puts text("%d", nil)
+
+# Past the registers an argument travels in, and floats among integers.
+line = String.new(33) do |bytes|
+  LibFormat.snprintf(bytes, 34, "%d %.1f %d %.1f %d %.1f %d %.1f %d", -1_i8, 0.5_f32, 255_u8, 1.5, -2_i16, 2.5_f32, 65535_u16, 3.5_f32, true)
+end
+puts line

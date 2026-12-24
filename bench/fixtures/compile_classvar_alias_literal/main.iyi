@@ -32,3 +32,26 @@ puts Store.row.size
 Store.map = {"a" => 1, "b" => "two"} of String => Any
 puts Store.map.size
 puts Store.row.class
+
+# A recursive alias stays itself: the literal's own type is `Array(Json)`.
+alias Json = Nil | Int32 | Array(Json)
+
+class Tree
+  @@rows = [] of Json
+  @fields = {} of String => Json
+
+  def self.rows
+    @@rows << [1] of Json
+    @@rows
+  end
+
+  def fields
+    @fields["a"] = 1
+    @fields
+  end
+end
+
+puts typeof(Tree.rows)
+puts typeof(Tree.new.fields)
+puts Tree.rows.first(1).inspect
+puts Tree.new.fields["a"].class

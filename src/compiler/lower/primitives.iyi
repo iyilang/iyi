@@ -820,19 +820,40 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
       pt = receiver_type(low, obj.as(ASTNode))
     end
   end
+  raise "BUG: the analysed program has no type for a pointer primitive (hosted call.cr: codegen_primitive)" if pt.nil?
   arg_types = [] of Type
   node.args.each do |arg_node|
-    arg_type = low.analysed.type_of?(arg_node)
-    raise "BUG: a pointer primitive argument has no analysed type" if arg_type.nil?
-    arg_types << arg_type.as(Type)
+    found = low.analysed.type_of?(arg_node)
+    raise "BUG: a pointer primitive argument has no analysed type" if found.nil?
+    arg_type = found.as(Type)
     visit_node(low, arg_node)
-    value = low.last
-    raise "BUG: a pointer primitive argument left no value (hosted call.cr: prepare_call_args)" if value.nil?
-    values << value.as(Value)
+    left = low.last
+    raise "BUG: a pointer primitive argument left no value (hosted call.cr: prepare_call_args)" if left.nil?
+    value = left.as(Value)
+    # Hosted prepare_call_args: a number is passed at the parameter's type. The 5 of `words.value = 5` is as wide as the
+    # words are, and a UInt8 offset of 200 is 200, not -56.
+    param = pointer_primitive_param(low, name, pt.as(Type))
+    if param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""
+      value = numeric_literal_autocast?(arg_node, arg_type, param) ? lib_number_value(low, arg_node.as(NumberLiteral), param) : downcast(low, value, param, arg_type, true)
+      arg_type = param.as(Type)
+    end
+    arg_types << arg_type
+    values << value
   end
   low.needs_value = wants
-  raise "BUG: the analysed program has no type for a pointer primitive (hosted call.cr: codegen_primitive)" if pt.nil?
   lower_pointer_primitive_with_values(low, name, pt.as(Type), values, arg_types)
+end
+
+# The type of the one parameter of a pointer primitive on a *ptr_type* (primitives.iyi Pointer); nil for one with none.
+def pointer_primitive_param(low : Lowerer, name : String, ptr_type : Type) : Type?
+  case name
+  when "pointer_set"
+    TypeIndirection.remove_indirection(pointer_element_of(ptr_type))
+  when "pointer_add"
+    low.analysed.program.types["Int64"]
+  when "pointer_new", "pointer_malloc", "pointer_realloc"
+    low.analysed.program.types["UInt64"]
+  end
 end
 
 # Lower a pointer primitive on a *ptr_type* from its evaluated operands, the pointer first unless it is a class method: a
@@ -2158,12 +2179,10 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       saved_needs_value = low.needs_value
       saved_last = low.last
       cur = low.current_context
-      meta = if real.is_a?(GenericClassInstanceType)
-               real.as(GenericClassInstanceType).metaclass
-             else
-               real.as(ClassType).metaclass
-             end
-      low.context = LowerContext.new(cur.fun, cur.fun_type, meta, Hash(String, LowerVar).new)
+      # Its self is the class that writes it, as typed: `@n : Int32 = (@@next += 1)` of A counts A's in a B too.
+      # The context of a class method: the class itself, or a generic instance's metaclass, which is passed.
+      owner : Type = type.is_a?(GenericClassInstanceType) ? type.as(GenericClassInstanceType).metaclass : type
+      low.context = LowerContext.new(cur.fun, cur.fun_type, owner, Hash(String, LowerVar).new)
       low.current_context.inherit_preempt(cur)
       preallocate_locals(low, init.value, [] of String)
       low.needs_value = true

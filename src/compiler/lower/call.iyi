@@ -67,13 +67,13 @@ import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_me
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
-import compiler/lower/typer::{passed_by_value?, primitive_kind}
+import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
-import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value}
+import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
@@ -1063,7 +1063,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unless passed.type.pointer?
           pending_visit_node("an indirectly passed #{params[i].full_name} argument held as a value, not in memory (hosted call.cr: codegen_dispatch)")
         end
-      elsif passed_by_value?(params[i]) && passed.type.pointer?
+      elsif passed_by_value?(params[i]) && passed.type.pointer? && primitive_name(arm.definition.body) != "pointer_set"
         passed = to_rhs(low, passed, params[i])
       end
       arm_values << passed
@@ -1996,8 +1996,7 @@ end
 # declared with the C calling convention and imported from the library its lib's `@[Link]` names,
 # unless its C name starts with `llvm.`: that fun emits a typed intrinsic. A NoReturn fun ends the block
 # with `unreachable`, and its value is nil. An argument that never returns ends the block, and the call is not made. Refused by
-# name: nil to a proc or a variadic argument, an `out`
-# argument that is not a variable, and a number argument that is not a literal.
+# name: nil to a proc argument, an `out` argument that is not a variable, and a number argument that is not a literal.
 # External variables use the same evaluated arguments but load or store their C global.
 pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type) : Nil
   record = low.analysed.lib_call_target(node)
@@ -2049,16 +2048,17 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
         raise "BUG: the analysed program has no type for argument #{i} of #{node.name} (hosted call.cr: prepare_call_args_external)" if at.nil?
         arg_t = at.as(Type)
         if arg_t.is_a?(NilType)
-          unless fixed
-            pending_visit_node("nil passed to a variadic argument of #{node.name} (hosted prepare_call_args_external, void pointer null)")
+          if fixed
+            declared = lib_fun.arg_types[i]
+            if declared.is_a?(ProcInstanceType)
+              pending_visit_node("nil passed to a proc parameter of #{node.name} (hosted prepare_call_args_external, proc null)")
+            end
+            check_lib_aggregate(declared, "argument")
+            params << low.typer.llvm_type(declared)
+            values << low.builder.const_null(low.typer.llvm_type(declared)).as(Value)
+          else
+            values << low.builder.const_null_pointer.as(Value)
           end
-          declared = lib_fun.arg_types[i]
-          if declared.is_a?(ProcInstanceType)
-            pending_visit_node("nil passed to a proc parameter of #{node.name} (hosted prepare_call_args_external, proc null)")
-          end
-          check_lib_aggregate(declared, "argument")
-          params << low.typer.llvm_type(declared)
-          values << low.builder.const_null(low.typer.llvm_type(declared)).as(Value)
         else
           pt = arg_t
           if fixed
@@ -2072,7 +2072,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
           else
             # Extra arguments stay variadic at the call site, outside the declared signature.
             params << low.typer.llvm_type(pt) if fixed
-            values << v.as(Value)
+            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))
           end
         end
       end
@@ -2132,6 +2132,19 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     low.last = llvm_nil(low)
   else
     low.last = inst
+  end
+end
+
+# An argument past the declared ones as C passes it (hosted prepare_call_args_external): `...` takes no float below a double
+# and no integer below an `int`. An enum goes as its base type.
+def variadic_value(low : Lowerer, value : Value, type : Type) : Value
+  t = TypeIndirection.remove_indirection(type).remove_typedef
+  t = t.as(EnumType).base_type if t.is_a?(EnumType)
+  case primitive_kind(t)
+  when "float" then primitive_bytes(t) < 8 ? low.builder.fp_ext(value, low.module.types.double) : value
+  when "int"   then primitive_bytes(t) < 4 ? codegen_primitive_convert(low, t, low.analysed.program.int32_type, value, false) : value
+  when "bool"  then low.builder.zext(value, low.module.types.int32)
+  else              value
   end
 end
 

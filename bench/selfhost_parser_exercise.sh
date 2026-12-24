@@ -805,6 +805,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
   "$REPO"/bench/fixtures/syntax_operand_setters_and_handlers.iyi \
   "$REPO"/bench/fixtures/syntax_local_block.iyi \
+  "$REPO"/bench/fixtures/syntax_nested_do.iyi \
   "$REPO"/bench/fixtures/syntax_short_block.iyi \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
@@ -2146,6 +2147,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
     "$REPO"/bench/fixtures/syntax_operand_setters_and_handlers.iyi \
     "$REPO"/bench/fixtures/syntax_local_block.iyi \
+    "$REPO"/bench/fixtures/syntax_nested_do.iyi \
     "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_line_breaks.iyi \
@@ -2586,6 +2588,9 @@ run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$
 run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$LEXER" \
   $'      if delimiter_state.kind == DelimiterKind::HEREDOC\n        # A heredoc ends only' \
   $'      if false\n        # A heredoc ends only'
+run_proof_in "mutation 94: an escape in a heredoc writes the terminator that starts with its letter" "$LEXER" \
+  '          heredoc = delimiter_state.kind == DelimiterKind::HEREDOC' \
+  '          heredoc = false'
 run_proof_in "mutation 79: a heredoc opener in macro text queues no body, so its quote opens a string" "$LEXER" \
   '        if delimiter_state.nil? && @delimiter_state_stack.empty?' \
   '        if false && @delimiter_state_stack.empty?'
@@ -2606,6 +2611,12 @@ run_proof_in "mutation 92: a wrapping sign before an operand is refused" "$PARSE
 run_proof_in "mutation 93: an index after a dot is refused" "$PARSER" \
   "        next if @token.type == TokenKind::OP_LSQUARE" \
   "        next if false"
+run_proof_in "mutation 95: a do block after an argument call's own arguments goes to the outer call" "$PARSER" \
+  "parse_block(block, call_args.stopped_on_do_after_space || (@stop_on_do && has_parens))" \
+  "parse_block(block, @stop_on_do)"
+run_proof_in "mutation 96: a do block after a local's name is lost" "$PARSER" \
+  "      if is_var && !force_call && block.nil?" \
+  "      if is_var && !force_call"
 prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
   '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
   '      nil' -- refusal_text_hold || status=1

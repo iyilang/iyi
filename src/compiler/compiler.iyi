@@ -768,6 +768,20 @@ pub class Compiler
       end
       i -= 1
     end
+    write_frames(frames)
+  end
+
+  # The phases whose refusal is about no node of the program: hosted's back end and linker tell theirs with no word of a trace.
+  AFTER_TYPING = ["output", "verify", "opt", "native", "link"]
+
+  def tell_plain(message : String) : Nil
+    return nil unless @config.tell_errors
+    frame = ErrorFrame.new(message, nil)
+    frame.plain = true
+    write_frames([frame])
+  end
+
+  private def write_frames(frames : Array(ErrorFrame)) : Nil
     @error_frames = frames
     @error_text = ErrorText.new(@config.color, @config.error_trace).errors(frames)
     nil
@@ -796,7 +810,9 @@ pub class Compiler
   # Records a refused phase with the last phase reached. When probing, it is printed and no output is written.
   def typed_refuse(phase : String, reached : String, message : String) : CompileResult
     @refusal = "#{phase}: #{message}"
-    tell(nil, [message]) if @error_text.nil?
+    if @error_text.nil?
+      AFTER_TYPING.includes?(phase) ? tell_plain(message) : tell(nil, [message])
+    end
     if @config.probe_phase
       puts "#{phase}: fail: #{message}"
       puts "reached: #{reached}"

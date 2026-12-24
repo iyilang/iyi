@@ -573,6 +573,7 @@ bodies_private_pos_include.iyi	private constant TcPos::Mod referenced
 bodies_private_pos_alias.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_proc.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_block.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_block_type.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_alias_decl.iyi	private constant TcPosMod::N referenced
 bodies_visibility_unit/outside_type.iyi	App::HiddenType does not export App::HiddenType::Inner. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
 bodies_visibility_unit/outside_alias.iyi	App::HiddenType does not export App::HiddenType::Num. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
@@ -655,7 +656,7 @@ bodies_macro_string_text.iyi	"a#{x}c"\n8\n"a#{x.size}\\n\\"q\\"c"\n20\n"\\#{b}"\
 bodies_macro_expr_text.iyi	"#{arr.map do |e| "#{e}" end}"\n"#{(x\ny)}"\n"#{(->(a : Int32) do\n  a\nend).call(1)}"\narr.map do |e| e end\narr.map do |e|\n  e\nend\narr.map do |e|\n  e\n  e\nend\narr.map do |e|\n  arr.map do |f|\n    f\n  end\nend\narr.each do\nend\n(x\ny)\n(x\ny)\nbegin\n  x\n  y\nend\n->(a : Int32) do\n  a\nend\n-> do\n  x\nend\n->(a : Int32) do\n  a\n  a\nend\n->(a : Int32) : Int32 do\n  a\nend\n[1, 2].size\n([] of Int32).size\n{1 => 2}.size\n{1, 2}.size\nx[1].foo\nx[1] = 2\nx.foo = 2\n-x\n(!x).foo\n(x + 1).foo\nx + (y + 1)\n(x.as(Int32)).foo\narr.map(&.to_s)\narr.map do |e|\n  if e\n    1\n  elsif x\n    2\n  else\n    3\n  end\nend\narr.map do |e|\n  if e\n    2\n  else\n    1\n  end\nend\narr.each do |e|\n  while e\n    x\n    y\n  end\nend\narr.each do |e|\n  while !e\n    x\n  end\nend\n"#{(begin\n  x\n  y\nend)}"\n30\n10\n["a", x, "b"]\n3\n[x, y]\n2\n[1, 2]
 bodies_macro_heredoc_text.iyi	begin\n  foo("  a\\n  b")\n  "c"\nend\nbegin\n  bar("  a", "  b\\n  c")\n  "d"\nend\n[1].map do |e|\n  foo("  a")\n  e\nend\n[1].each do |e|\n  if e\n    foo("  a\\n  b")\n    e\n  end\nend
 bodies_named_type_args.iyi	7\nHash(NamedTuple(a: Int32, b: String), Int32)\n[{a: 1, b: "s"}]\nArray(NamedTuple(b: String, a: Int32))\n{a: "s", n: nil, t: {1, 'c'}}\nNamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))\ntrue\nfalse\n{a: 5}\ntrue\nArray(NamedTuple(v: Int32, w: Array(Int32)))\nArray(NamedTuple(v: String, w: Array(String)))\nArray(NamedTuple(x: Int32, y: Int32))\nArray(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))\nArray(NamedTuple("a b": Int32, if: String))\nNamedTuple("a b": Int32)\nArray(NamedTuple())\nNamedTuple(a: Int32)\nHash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))\n16
-bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring
+bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring\nproc\nany
 bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
@@ -887,7 +888,7 @@ body_prove prove_mutation "every type position refuses a path to a private item"
   '    if false' -- typecheck_at_expected 'bodies_private_pos_*' || status=1
 body_prove prove_mutation "a block parameter's type refuses a path to a private item at a call with a block" "$MAIN_VISITOR" \
   '        if message = private_path_in_type?(restriction, writer_type)' \
-  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block.iyi || status=1
+  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block_type.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its base type" "$MAIN_VISITOR" \
   '      owner = virtual.base_type' \
   '      owner = virtual' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
@@ -1195,12 +1196,12 @@ body_prove prove_mutation "a splatted variable of an unbound generic is written 
     "#{base_full_name}(#{printed.join(", ")})"
   end
 
-  # Hosted names the built-in generics by what they are' \
+  # A union of a value tested against the generic writes it' \
   '    printed = @type_vars
     "#{base_full_name}(#{printed.join(", ")})"
   end
 
-  # Hosted names the built-in generics by what they are' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
+  # A union of a value tested against the generic writes it' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
 body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
   '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
   '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
@@ -1209,9 +1210,12 @@ body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/s
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' \
   '    if named_tuple_start?
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
-body_prove prove_mutation "a NamedTuple restriction is read name by name" "$REPO/src/compiler/semantic/match.iyi" \
-  ' || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' \
-  ')' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "an underscore in a restriction takes no type" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)' \
+  '' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "a NamedTuple restriction is read name by name before it is looked up" "$REPO/src/compiler/semantic/match.iyi" \
+  'mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))' \
+  'mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)' \
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1

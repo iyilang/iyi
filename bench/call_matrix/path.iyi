@@ -105,8 +105,10 @@ say(Path.new("/usr/lib/x.tar.gz").ends_with_separator?)
 say(Path.new("a/../b.txt").ends_with_separator?)
 
 # Path#expand
-say(Path.new("a/../b.txt").expand(home: false))
-say(Path.new("/usr/lib/x.tar.gz").expand(Path.new("/usr/lib/x.tar.gz")))
+# The directory the program runs in is the harness's, another for each compiler.
+say(Path.new("a/../b.txt").expand(home: false).basename)
+# On Windows a base without a drive is not absolute, and `expand` ends the program.
+say(Path.new("/usr/lib/x.tar.gz").expand(Path.new({% if flag?(:win32) %} "C:/usr/lib/x.tar.gz" {% else %} "/usr/lib/x.tar.gz" {% end %})))
 
 # Path#extension
 say(Path.new("/usr/lib/x.tar.gz").extension)

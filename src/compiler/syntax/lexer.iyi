@@ -2813,12 +2813,15 @@ pub class Lexer
             @token.value = "\\" + char.to_s
           end
         else
+          # A heredoc's name is no delimiter an escape can write: in `<<-text`, `\t` is a tab (hosted compares the
+          # name, a String, with the Char, which never holds).
+          heredoc = delimiter_state.kind == DelimiterKind::HEREDOC
           case char = next_char
           when '\\'
             string_token_escape_value("\\")
-          when str_end[0]
+          when heredoc ? '\\' : str_end[0]
             string_token_escape_value(str_end)
-          when str_nest[0]
+          when heredoc ? '\\' : str_nest[0]
             string_token_escape_value(str_nest)
           when '#'
             string_token_escape_value("#")

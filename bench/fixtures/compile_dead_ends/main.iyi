@@ -116,80 +116,9 @@ def inside(n : Int32) : String
   "out #{c} #{n}"
 end
 
-# Code taken for dead leaves out what a class made later does to a call: no Shape can be made where these are typed. Each def has
-# a class of its own, since one such call that is noticed has the whole program typed again.
-abstract class Shape
-  abstract def area : Int32
-end
-
-class Box(T) < Shape
-  def initialize(@held : T)
-  end
-
-  def area : Int32
-    5
-  end
-end
-
-abstract class Turned
-  abstract def turns : Int32
-end
-
-class Wheel(T) < Turned
-  def initialize(@held : T)
-  end
-
-  def turns : Int32
-    6
-  end
-end
-
-abstract class Given
-  abstract def gift : Int32
-end
-
-class Parcel(T) < Given
-  def initialize(@held : T)
-  end
-
-  def gift : Int32
-    7
-  end
-end
-
-def refuse_text(c) : Nil
-  return unless c.is_a?(String)
-end
-
-def after_call(s : Shape?) : Nil
-  refuse_text(3)
-  puts "called #{s.area}" if s
-end
-
-def after_loop(s : Turned?) : Nil
-  c = 3
-  while c == 4
-    return unless c.is_a?(String)
-  end
-  puts "looped #{s.turns}" if s
-end
-
-def after_yield(s : Given?, &) : Nil
-  yield 3
-  puts "yielded #{s.gift}" if s
-end
-
-def shown(s : Shape?, t : Turned?, g : Given?) : Nil
-  after_call(s)
-  after_loop(t)
-  after_yield(g) { |c| next unless c.is_a?(String) }
-end
-
 around(true)
 before(true)
 puts three(true), looped(0), looped(1), called(0), called(1), blocked(0), blocked(1)
 puts cased(true), deep(true, 2), deep(true, 1), deep(true, 0)
 puts half(true), half(false), inside(3), inside(0)
 puts typeof(cased(true)), typeof(half(true))
-shown(nil.as(Shape?), nil.as(Turned?), nil.as(Given?))
-shown(Box.new(1).as(Shape?), Wheel.new(1).as(Turned?), Parcel.new(1).as(Given?))

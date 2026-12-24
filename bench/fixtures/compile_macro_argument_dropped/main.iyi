@@ -1,0 +1,25 @@
+# A call a macro is given and does not write in its expansion is never typed: `T.name` is not one with a value of a lib's.
+class Item
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def self.count : Int32
+    3
+  end
+end
+
+macro told(e, also = nil)
+  puts {{ e.stringify }}
+end
+
+macro none(e)
+  puts "none"
+end
+
+told(Item.count)
+told(Item.new(4))
+none(Item.new(4))
+told(Item.count, also: Item.new(1))
+puts Item.count

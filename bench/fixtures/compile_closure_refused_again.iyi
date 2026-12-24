@@ -1,0 +1,19 @@
+# A captured block in a loop is refused in every pass that types it: a pass thrown away takes the refusal along. A variable a
+# closure reads and a loop assigns again is not narrowed by a type test. Hosted stops in the first pass, where `seen` is an Int32; the
+# port says it from the last, where it is an Int32 or a String, so its sentence also names that type.
+def held(&block : Int32 -> T) : T forall T
+  block.call(1)
+end
+
+def shown : Nil
+  last = 2
+  i = 0
+  while i < 3
+    i += 1
+    seen = last
+    puts held { |n| seen.is_a?(String) ? seen.size : n }
+    last = "w"
+  end
+end
+
+shown

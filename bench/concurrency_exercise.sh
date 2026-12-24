@@ -34,6 +34,13 @@
 #      --release build that keeps doubles in those registers; and a copy
 #      whose stop keeps the volatile registers of a thread stopped inside
 #      a system call fails 16f's retention check by name.
+#   6. The stacks tasks give back (bench/stack_pool.iyi), plain and
+#      --release on 1, 2, 8 and 24 workers: never two fibers on one, the
+#      stacks mapped bounded by the tasks alive at once, and the guard page
+#      still under one that went round. Copies that keep every stack on the
+#      worker it was given back on, never look at the process's, leave a
+#      stack on that list, give one back while its task stands on it, or
+#      map one with no guard page each fail.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -765,6 +772,86 @@ if [ $? -ne 1 ] || ! grep -q 'FAIL: burst' eager.txt; then
   exit 1
 fi
 echo "  caught: $(grep -m1 'FAIL: burst' eager.txt)"
+
+# ── 6b. The stacks tasks give back ───────────────────────────────────────
+pool_run() { # pool_run <binary> <log> [argument]: its exit code, at $IYI_WORKERS
+  timeout -k 5 120 "./$1" ${3:+"$3"} > "$2" 2>&1
+}
+for mode in "" --release; do
+  step "the stacks tasks give back${mode:+, release build}"
+  if ! "$IYI" build $mode "$REPO/bench/stack_pool.iyi" -o "stack_pool$mode" > build-pool.log 2>&1; then
+    echo "stack_pool failed to build:"; tail -5 build-pool.log; exit 1
+  fi
+  for workers in 1 2 8 24; do
+    IYI_WORKERS=$workers pool_run "stack_pool$mode" pool.txt; code=$?
+    if [ "$code" -ne 0 ] || ! grep -q "every check held on $workers workers" pool.txt; then
+      echo "the stack checks failed on $workers workers (exit $code):"; grep -v 'as it was meant to\|stack_pool.iyi' pool.txt | tail -5; exit 1
+    fi
+    echo "  $workers: $(grep -m1 '^waves:' pool.txt)"
+    IYI_WORKERS=$workers pool_run "stack_pool$mode" over.txt overflow; code=$?
+    if [ "$code" -ne 1 ] || ! grep -q '^iyi: panic: stack overflow: ' over.txt || grep -q FAIL over.txt; then
+      echo "a task past the end of a stack that went round, on $workers workers, exited $code:"; tail -5 over.txt; exit 1
+    fi
+  done
+done
+
+pool_copy() { # pool_copy <dir> <awk program>: stack_pool.iyi on that copy of the runtime
+  mkdir -p "$1/iyi"
+  cp -R "$REPO/src/iyi/." "$1/iyi/"
+  if ! awk "$2" "$REPO/src/iyi/concurrency.iyi" > "$1/iyi/concurrency.iyi"; then
+    echo "the lines the $1 copy changes are not where they were; update the proof"; exit 1
+  fi
+  if ! IYI_PATH="$WORK/$1${PSEP}$REPO/src" "$IYI" build "$REPO/bench/stack_pool.iyi" -o "$1-run" > "build-$1.log" 2>&1; then
+    echo "the $1 copy did not build:"; tail -5 "build-$1.log"; exit 1
+  fi
+}
+pool_proof() { # pool_proof <label> <dir> <awk program> <phrase, "" when it may die before it prints one> [argument]
+  step "failure proof: $1 is caught"
+  pool_copy "$2" "$3"
+  IYI_WORKERS=8 pool_run "$2-run" "$2.txt" "${5:-}"; code=$?
+  if [ "$code" -eq 0 ] || grep -q 'every check held' "$2.txt" || { [ -n "$4" ] && ! grep -Eq "$4" "$2.txt"; }; then
+    echo "$1 passed the stack checks, so they check nothing (exit $code):"; tail -5 "$2.txt"; exit 1
+  fi
+  echo "  caught, exit $code${4:+: $(grep -Em1 "$4" "$2.txt")}"
+}
+pool_proof "a worker that keeps every stack given back on it" hoard \
+  '/^  STACKS_KEPT = 16$/ { print "  STACKS_KEPT = 1000000"; found = 1; next } { print } END { if (!found) exit 3 }' \
+  '^FAIL: handed over: a second thread got 0 '
+pool_proof "a worker that maps a stack without looking at the process's" blind \
+  '/^    return 0_u64 if Pointer\(Atomic\(UInt64\)\)\.new\(pointerof\(@@spare_stacks\)/ { print "    return 0_u64 if base == 0"; found = 1; next } { print } END { if (!found) exit 3 }' \
+  '^FAIL: handed over: a second thread got 0 '
+pool_proof "a stack handed out and left on the process's list" twice \
+  '/^    @@spare_stacks = Pointer\(UInt64\)\.new\(base \+ .* if base != 0$/ { found = 1; next } { print } END { if (!found) exit 3 }' \
+  '^FAIL: shared: a stack was handed out while a fiber had it'
+
+# A task's stack given back by the task itself, still standing on it. The
+# gap to its last switch is held open 1 ms, in a copy that keeps the rule
+# too, which must pass: the hold alone breaks nothing.
+HOLD_DEAD='print "    @@held = __iyi_monotonic_ns + 1000000_i64"; print "    while __iyi_monotonic_ns < @@held"; print "    end"'
+HOLD_WORD='/^  STACKS_KEPT = 16$/ { print "  @@held = 0_i64"; word = 1 }'
+step "a task held 1 ms at its end, its stack its own, passes"
+pool_copy lasting "$HOLD_WORD /^    state.dying = fiber\$/ { $HOLD_DEAD; found = 1 } { print } END { if (!found || !word) exit 3 }"
+if ! IYI_WORKERS=8 pool_run lasting-run lasting.txt; then
+  echo "a task held at its end failed the stack checks:"; tail -5 lasting.txt; exit 1
+fi
+pool_proof "a stack given back by the task that stands on it" early \
+  "$HOLD_WORD /^    state.dying = fiber\$/ { print \"    fiber.release_stack\"; $HOLD_DEAD; found = 1 } { print } END { if (!found || !word) exit 3 }" ""
+
+# Without its guard page a stack ends where the next one's top is: a task
+# goes on into it and comes back. On Windows the guard page is what the
+# kernel grows the stack by, so there a task's first deep call dies, and
+# with no stack to run the handler on, without a word.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    pool_proof "a stack mapped with no guard page" unguarded \
+      '/VirtualProtect\(.*, PAGE, 0x104_i32, / { sub(/0x104_i32/, "4_i32"); found = 1 } { print } END { if (!found) exit 3 }' ""
+    ;;
+  *)
+    pool_proof "a stack mapped with no guard page" unguarded \
+      '/^      LibC\.mprotect\(Pointer\(Void\)\.new\(base\), PAGE, 0\)$/ || /^      __iyi_conc_syscall3\(IYI_SYS_MPROTECT, base\.to_i64, PAGE\.to_i64, 0_i64\)$/ { found = found + 1; next } { print } END { if (found != 2) exit 3 }' \
+      '^FAIL: overflow: a task went 64 KiB past its stack and came back' overflow
+    ;;
+esac
 
 # ── 7. Failure proofs: a walked sleep queue, and one out of order ────────
 sleep_proof() { # sleep_proof <label> <dir> <awk program> <phrase>

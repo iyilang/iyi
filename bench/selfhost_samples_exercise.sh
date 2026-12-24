@@ -810,19 +810,19 @@ else
   if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
     '    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
     '    libs_only = false # msvc-import-library-ldflags' \
-    -- mutation_refuses_hello 'iyi: panic: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
     status=1
   fi
   if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
     'if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size' \
     'if false # static-array-constant-size' \
-    -- mutation_refuses_hello 'iyi: panic: a constant size of StaticArray is not ported yet'; then
+    -- mutation_refuses_hello 'Error: a constant size of StaticArray is not ported yet'; then
     status=1
   fi
   if ! prove_mutation "a proc pointer's expansion is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
     ' || node.is_a?(Select) || node.is_a?(ProcPointer)' \
     ' || node.is_a?(Select)' \
-    -- mutation_refuses_hello 'iyi: panic: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
     status=1
   fi
   if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is not defined' "$REPO/src/compiler/compiler.iyi" \

@@ -933,7 +933,7 @@ class GuessVisitor < Visitor
     if written = literal.of
       element = guess_lookup(written)
       return nil if element.nil?
-      return instance_of(@program.types["Array"], [virtual_guess(@program.remove_alias_if_simple(element))] of Type)
+      return instance_of(@program.types["Array"], [virtual_guess(element)] of Type)
     end
     element = guess_elements(literal.elements)
     element ? instance_of(@program.types["Array"], [element] of Type) : nil
@@ -951,7 +951,7 @@ class GuessVisitor < Visitor
       return nil if key.nil?
       value = guess_lookup(written.value)
       return nil if value.nil?
-      return instance_of(generic, [virtual_guess(@program.remove_alias_if_simple(key)), virtual_guess(@program.remove_alias_if_simple(value))] of Type)
+      return instance_of(generic, [virtual_guess(key), virtual_guess(value)] of Type)
     end
     keys : Type? = nil
     values : Type? = nil
@@ -973,11 +973,11 @@ class GuessVisitor < Visitor
       return nil if restriction.nil?
       input = guess_lookup(restriction)
       return nil if input.nil?
-      inputs << virtual_guess(@program.remove_alias_if_simple(input))
+      inputs << virtual_guess(input)
     end
     result = guess_lookup(output)
     return nil if result.nil?
-    type_node_system(@program).instances.proc_of(inputs, virtual_guess(@program.remove_alias_if_simple(result)))
+    type_node_system(@program).instances.proc_of(inputs, virtual_guess(result))
   end
 
   # Hosted guess_type(Path): a constant's value, or the metaclass of the type it names.
@@ -1010,8 +1010,8 @@ class GuessVisitor < Visitor
   # so the variable is one no guess reads), and a class is its virtual type.
   def storable(found : Type?) : Type?
     return nil if found.nil? || found.is_a?(Const)
-    # `Bytes.new(16)`, a name for another type, makes a variable of that type.
-    found = @program.remove_alias(found) if found.is_a?(AliasType)
+    # `Bytes.new(16)`, a name for another type, makes a variable of that type; a recursive alias stays itself.
+    found = @program.remove_alias_if_simple(found)
     return nil if found.is_a?(GenericClassType) || found.is_a?(GenericModuleType)
     unless TypeLookup.new(type_node_system(@program).instances).can_be_stored?(found.as(Type))
       @cant_use = found.as(Type).full_name
@@ -1978,6 +1978,12 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           # each initialize passes among them (type_guess_visitor add_instance_var_type_info, Type.merge!), which the guess
           # pass collected.
           if arg_type && pi.virtual && !pi.explicit
+            # A parameter written with a bare generic (`b : Box`) is no guess (check_can_be_stored): what else assigns the
+            # variable is all there is to guess from (declare_guessed).
+            if arg_type.is_a?(GenericClassType) || arg_type.is_a?(GenericModuleType)
+              og.declared_names.delete(pi.name)
+              next
+            end
             if guess = og.guesses[pi.name]?
               arg_type = program.type_merge(arg_type, guess.type)
             end

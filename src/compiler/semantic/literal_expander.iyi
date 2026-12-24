@@ -49,7 +49,7 @@ module compiler/semantic/literal_expander
 
 import compiler/foundation/errors::{raise}
 import compiler/semantic/normalizer::{NormalizerProgram}
-import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
+import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
 import compiler/syntax/ast::{ImplicitObj, NilableCast, ProcLiteral, ProcPointer, RespondsTo, Unreachable}
 import compiler/syntax/transformer::{Transformer}
 import compiler/syntax/visitor::{Visitor}
@@ -76,8 +76,8 @@ pub class ExpansionPlacer < Visitor
 end
 
 pub class LiteralExpander < Transformer
-  # The node the body typer is expanding. Set, an exhaustive `case` inside it is left as
-  # written, for the typer's own visit to check (MainVisitor#visit(Case)).
+  # The node the body typer is expanding. Set, an exhaustive `case`, an array and a hash literal inside it are left as
+  # written, for the typer's own visit (visited_apart?).
   property root : ASTNode? = nil
 
   def initialize(@program : NormalizerProgram)
@@ -91,7 +91,17 @@ pub class LiteralExpander < Transformer
     expanded
   end
 
+  # Whether *node* is inside the node the body typer is expanding: its own visit expands it, as hosted expands one node at a
+  # time, and asks there what an array or a hash literal is asked (MainVisitor#refuse_noreturn_entry).
+  def visited_apart?(node : ASTNode) : Bool
+    if root = @root
+      return root.object_id != node.object_id
+    end
+    false
+  end
+
   def transform(node : ArrayLiteral) : ASTNode
+    return node if visited_apart?(node)
     if name = node.name
       expanded = expand_named_array(node, name, nil)
     else
@@ -101,16 +111,13 @@ pub class LiteralExpander < Transformer
   end
 
   def transform(node : HashLiteral) : ASTNode
+    return node if visited_apart?(node)
     expanded = expand_hash(node, node.name)
     placed(expanded, node).transform(self)
   end
 
   def transform(node : Case) : ASTNode
-    if node.exhaustive
-      if root = @root
-        return node unless root.object_id == node.object_id
-      end
-    end
+    return node if node.exhaustive && visited_apart?(node)
     expanded = expand_case(node)
     placed(expanded, node).transform(self)
   end
@@ -1083,6 +1090,49 @@ class ItRenamer < Transformer
     if node.name == "it"
       node.name = @name
     end
+    node
+  end
+
+  # A nested case names its own subject `it` in its arms: only what it tests is this one's (hosted ItRenamer).
+  def transform(node : Case) : ASTNode
+    cond = node.cond
+    return super if cond.nil? || cond.is_a?(TupleLiteral)
+    node.cond = cond.transform(self)
+    node.whens.each { |wh| transform_many(wh.conds) }
+    node
+  end
+
+  # A block's own `it` is renamed with what reads it.
+  def transform(node : Block) : ASTNode
+    node.args.each { |arg| arg.transform(self) }
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.transform(self)
+    node
+  end
+
+  def transform(node : Def) : ASTNode
+    return node if node.args.any? { |arg| arg.name == "it" }
+    super
+  end
+
+  # Macro code is text here, and the `it` it writes is the variable the arm keeps.
+  def transform(node : MacroIf) : ASTNode
+    node
+  end
+
+  def transform(node : MacroFor) : ASTNode
+    node
+  end
+
+  def transform(node : MacroExpression) : ASTNode
+    node
+  end
+
+  def transform(node : MacroVerbatim) : ASTNode
     node
   end
 end

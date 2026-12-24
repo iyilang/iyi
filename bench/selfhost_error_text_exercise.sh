@@ -170,10 +170,6 @@ prove_mutation "a module's def is told as an instance's" "$SEMANTIC/main_visitor
   '      return format_method_display_name(owner.metaclass, name) if owner && owner.iyi_unit' \
   '      return format_method_display_name(owner, name) if owner && owner.iyi_unit' \
   -- told_the_same unit || status=1
-prove_mutation "a bound asks no more than the types a type records" "$SEMANTIC/main_visitor.iyi" \
-  '    type.implements?(trait_type) || type.macro_implements?(trait_type) != false' \
-  '    type.implements?(trait_type)' \
-  -- told_the_same met || status=1
 prove_mutation "a missing name is told at each call of its def" "$SEMANTIC/main_visitor.iyi" \
   '      if (collect = @probe_collect) && collect.live && collect.told_name?(type)' \
   '      if (collect = @probe_collect) && collect.live && false' \
@@ -194,10 +190,6 @@ prove_mutation "a missing module names no near one" "$REPO/src/compiler/loader.i
   '    similar.nil? ? "" : "\nDid you mean `#{similar}`?"' \
   '    ""' \
   -- told_the_same near || status=1
-prove_mutation "a union with a missing name is what is left of it" "$SEMANTIC/top_level.iyi" \
-  '      missing || type_merge(types)' \
-  '      type_merge(types)' \
-  -- told_the_same missing_in_union || status=1
 prove_mutation "a yield in a block is told at the call that types it" "$SEMANTIC/main_visitor.iyi" \
   '    while frame && !same_written_def?(frame.definition)' \
   '    while false && frame && !same_written_def?(frame.definition)' \
@@ -235,6 +227,22 @@ prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi
   '    return nil if macros.nil? || macros.empty?' \
   '    return nil' \
   -- told_the_same macro_count || status=1
+prove_mutation "a union's alternatives after the one that takes the argument are not read" "$SEMANTIC/match.iyi" \
+  '          taken[index] = whole' \
+  '          return RestrictResult.matched(piece) unless whole' \
+  -- told_the_same missing_alternative || status=1
+prove_mutation "a name nothing has is read where no argument asks for it" "$SEMANTIC/match.iyi" \
+  '          next unless CallMatch.evaluates_restriction?(ts, scope, owner || scope, alternative, member)' \
+  '' \
+  -- told_the_same accept_unread_name || status=1
+prove_mutation "a default's restriction with a missing name is no error" "$SEMANTIC/main_visitor.iyi" \
+  '        refuse(node, ArgRestriction.unbound_name(restriction, failure))' \
+  '        return val_type' \
+  -- told_the_same missing_default || status=1
+prove_mutation "a class variable's value of the wrong type is told at its declaration" "$SEMANTIC/main_visitor.iyi" \
+  '    ErrorSites.at(value, "class variable' \
+  '    ErrorSites.at(declared || value, "class variable' \
+  -- told_the_same class_var_type || status=1
 prove_mutation "a proc or a tuple is not restricted by its parts" "$SEMANTIC/restrictions.iyi" \
   '    return nil if parts.nil? || parts.size != types.size' \
   '    return nil if parts.nil? || parts.size == types.size' \

@@ -264,43 +264,6 @@ class DefinitionProbeRunner
     type.is_a?(VirtualType)
   end
 
-  # Whether hosted's lookup of *written* meets no type that cannot be stored (Number, Object, a generic without its
-  # arguments) where a union, a tuple, a pointer or a proc holds one: that lookup raises (type_lookup.cr 229, 279, 372,
-  # 413) and the probe rescues it, so `def f(x : Number?)` is not probed.
-  def holds_storable?(scope : ModuleType, written : ASTNode) : Bool
-    if written.is_a?(Union)
-      return written.types.all? { |member| storable?(scope, member) }
-    end
-    if written.is_a?(Metaclass)
-      return holds_storable?(scope, written.name)
-    end
-    if written.is_a?(ProcNotation)
-      inputs = written.inputs || [] of ASTNode
-      return false unless inputs.all? { |input| storable?(scope, input) }
-      output = written.output
-      return output.nil? || storable?(scope, output)
-    end
-    if written.is_a?(Generic)
-      checked = written.name.is_a?(Path) && HOLDERS.includes?(written.name.as(Path).names.last)
-      return false unless written.type_vars.all? { |arg| checked ? storable?(scope, arg) : holds_storable?(scope, arg) }
-      if named = written.named_args
-        return named.all? { |entry| storable?(scope, entry.value) }
-      end
-    end
-    true
-  end
-
-  HOLDERS = ["Union", "Pointer", "StaticArray", "Tuple", "Proc", "NamedTuple"]
-
-  def storable?(scope : ModuleType, written : ASTNode) : Bool
-    return holds_storable?(scope, written.exp) if written.is_a?(Splat)
-    return false unless holds_storable?(scope, written)
-    return true if written.is_a?(NumberLiteral)
-    type = @program.lookup_type_node?(written, scope)
-    hook = @program.merge_hook
-    type.nil? || hook.nil? || hook.union_member_refusal(type).nil?
-  end
-
   # Hosted `owner.lookup_type?(written)` (definition_typing.cr:478-480): nil for a name it does not resolve,
   # and for a path to a private or unexported item, so such a def is not probed.
   def resolve(scope : ModuleType, written : ASTNode) : Type?
@@ -308,8 +271,9 @@ class DefinitionProbeRunner
     resolve_written(scope, written)
   end
 
-  # Whether *written* gives a type no variable holds (a generic with no arguments, `Object`) to a union, a proc type or a
-  # built-in generic: hosted's lookup raises there and the definition is left to its callers. Another generic takes it.
+  # Whether *written* gives a type no variable holds (a generic with no arguments, `Object`, `Number`) to a union, a proc
+  # type or a built-in generic: hosted's lookup raises there (type_lookup.cr 229, 279, 372, 413) and the definition is left
+  # to its callers, so `def f(x : Number?)` is not probed. Another generic takes it.
   def holds_unstorable?(scope : ModuleType, written : ASTNode) : Bool
     if written.is_a?(Union)
       return written.as(Union).types.any? { |member| unstorable?(scope, member) }
@@ -324,6 +288,9 @@ class DefinitionProbeRunner
       return holds_unstorable?(scope, written.as(Metaclass).name)
     elsif written.is_a?(Generic)
       generic = written.as(Generic)
+      if named = generic.named_args
+        return named.any? { |entry| unstorable?(scope, entry.value) }
+      end
       base = resolve_written(scope, generic.name)
       builtin = base.is_a?(GenericClassType) && ["Pointer", "StaticArray", "Tuple", "Proc", "Union"].includes?(base.full_name)
       return generic.type_vars.any? { |arg| builtin ? unstorable?(scope, arg) : holds_unstorable?(scope, arg) }
@@ -346,7 +313,7 @@ class DefinitionProbeRunner
     end
     saved_private = @program.private_paths_unresolved
     @program.private_paths_unresolved = true
-    found = holds_storable?(scope, written) ? @program.lookup_type_node?(written, scope) : nil
+    found = @program.lookup_type_node?(written, scope)
     @program.private_paths_unresolved = saved_private
     @program.current_imports = saved
     found ? @program.remove_alias(found) : nil

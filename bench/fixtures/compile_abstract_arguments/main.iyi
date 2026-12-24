@@ -89,3 +89,7 @@ end
 def never_called_pair(x : {Number, Int32}) : Int32
   x.nothing_has_this
 end
+
+def never_called_named(x : {a: Number, b: Int32}) : Int32
+  x.nothing_has_this
+end

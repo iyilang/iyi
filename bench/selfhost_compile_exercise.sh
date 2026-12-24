@@ -900,6 +900,14 @@ abstract_arguments_port() {
 alias_uses_port() {
   prelude_port alias_uses "$REPO/bench/fixtures/compile_alias_uses" main.iyi
 }
+# An `initialize` calls a def whose default reads self before every variable is set.
+initialize_default_port() {
+  prelude_port initialize_default "$REPO/bench/fixtures/compile_initialize_default" main.iyi
+}
+# LLVM's bit intrinsics bound by a lib, at each width.
+bit_intrinsics_port() {
+  prelude_port bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1992,6 +2000,24 @@ if prelude_shipped alias_uses "$REPO/bench/fixtures/compile_alias_uses" main.iyi
   echo "  compile_alias_uses: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_uses.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_alias_uses diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped initialize_default "$REPO/bench/fixtures/compile_initialize_default" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_initialize_default.txt")" = "$(printf '20 3 6')" ] \
+   && initialize_default_port; then
+  echo "  compile_initialize_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_initialize_default.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_initialize_default diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_bit_intrinsics.txt")" = "$(printf '64 64 0 0 0\n0 63 1 72057594037927936 2\n63 0 1 128 0\n0 7 32 17279655951921914625 163971058432973790\n0 0 64 18446744073709551615 18446744073709551614\n40 23 1 65536 2199023255552\n32 32 0 0 0 3\n0 31 1 16777216 1 2147483651\n31 0 1 128 2147483648 3\n0 7 12 1732584193 19088743 2147483651\n0 0 32 4294967295 4294967295 2147483651\n16 15 1 256 65536 3\n16 16 0 0\n0 15 1 256\n15 0 1 128\n0 7 4 8961\n0 0 16 65535\n8 8 0 64\n0 7 1 192\n7 0 1 64\n0 2 3 192\n0 0 8 192\n4411739960089563238')" ] \
+   && bit_intrinsics_port; then
+  echo "  compile_bit_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_bit_intrinsics.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_bit_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4824,6 +4850,22 @@ mutate_compiler_source "an array of a recursive alias is not the array written" 
   '        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name' \
   '        return RestrictResult.no_match' \
   -- check_port_fn alias_uses_port
+# Hosted's walk of the calls does not enter an AssignWithRestriction.
+mutate_compiler_source "a parameter's default hands self out of an initialize" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    node.value.accept(self) if node.restriction.nil?' \
+  '    node.value.accept(self)' \
+  -- check_port_fn initialize_default_port
+mutate_compiler_source "the zeros below a bit are counted one short" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    bit_count(low, b.binop(Op::And, b.binop(Op::Xor, x, every.call(255_i64)), b.sub(x, count.call(1))), every, count)' \
+  '    bit_count(low, b.binop(Op::And, x, b.sub(x, count.call(1))), every, count)' \
+  -- check_port_fn bit_intrinsics_port
+mutate_compiler_source "a funnel shift to the right is one bit short" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  'b.shl(b.shl(x, count.call(1)), rest)' \
+  'b.shl(x, rest)' \
+  -- check_port_fn bit_intrinsics_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

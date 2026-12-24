@@ -2772,6 +2772,16 @@
 
 ### Fixed
 
+- **The self-hosted compiler builds a lib that binds LLVM's bit
+  intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
+  `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
+  "intrinsic cttz is not lowered for x86_64 yet".
+
+- **The self-hosted compiler lets an `initialize` call a def whose default
+  reads `self`.** `@tabs = default_tabs`, with `def default_tabs(cols :
+  Int32 = self.cols)`, was refused with "instance variable '@tabs' must be
+  Slice(Bool), not Nil".
+
 - **The self-hosted compiler takes an instance variable's type through an
   alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave
   the variable the alias for its type, and reading `@storage.size` was

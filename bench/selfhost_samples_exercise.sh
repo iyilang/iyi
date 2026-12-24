@@ -74,8 +74,9 @@ first_diagnostic() {
   "$PY" - "$1" "$REPO_NATIVE" "$WORK_NATIVE" <<'PY'
 import os, re, sys
 with open(sys.argv[1], 'rb') as f:
-    line = f.readline().decode('utf-8', 'replace').rstrip('\r\n')
-line = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', line).replace('\\', '/')
+    lines = [re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', text) for text in f.read().decode('utf-8', 'replace').splitlines()] or ['']
+# An error's place and source come before its sentence.
+line = next((text for text in lines if text.startswith(('Error: ', 'iyi: panic: '))), lines[0]).replace('\\', '/')
 for root in (sys.argv[2], os.path.realpath(sys.argv[2]), sys.argv[3], os.path.realpath(sys.argv[3])):
     root = root.replace('\\', '/').rstrip('/')
     if root:
@@ -787,7 +788,7 @@ else
   if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
     '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
     '  if low.module.target.linux?' \
-    -- mutation_refuses_hello 'iyi: panic: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
     status=1
   fi
   if ! prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -809,19 +810,19 @@ else
   if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
     '    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
     '    libs_only = false # msvc-import-library-ldflags' \
-    -- mutation_refuses_hello 'iyi: panic: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
     status=1
   fi
   if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
     'if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size' \
     'if false # static-array-constant-size' \
-    -- mutation_refuses_hello 'iyi: panic: a constant size of StaticArray is not ported yet'; then
+    -- mutation_refuses_hello 'Error: a constant size of StaticArray is not ported yet'; then
     status=1
   fi
   if ! prove_mutation "a proc pointer's expansion is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
     ' || node.is_a?(Select) || node.is_a?(ProcPointer)' \
     ' || node.is_a?(Select)' \
-    -- mutation_refuses_hello 'iyi: panic: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
     status=1
   fi
   if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is not defined' "$REPO/src/compiler/compiler.iyi" \

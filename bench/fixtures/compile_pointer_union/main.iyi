@@ -93,6 +93,10 @@ text = Pointer(String).malloc(2_u64)
   puts q.value, typeof(q), q.address == p.address, (q + -1_i64).address == p.address
 end
 
+def k_of(k : Int32) : Int32
+  k
+end
+
 # A value narrower than the pointer's own type is widened as it is written.
 def widened : Nil
   i = 5
@@ -108,6 +112,10 @@ def widened : Nil
     p.value = k + 50
   end
   puts i, w.value, z.value
+  w.value = k_of(7)
+  puts w.value
+  w.value = "seven"
+  puts w.value
   s = S.new(1)
   t = Pointer(S?).malloc(1_u64)
   2.times do |k|
@@ -118,6 +126,16 @@ def widened : Nil
     end
   end
   puts s.a, t.value.nil?
+  wide = Wide.new(3_i64)
+  held = Pointer(Wide?).malloc(1_u64)
+  2.times do |k|
+    p = k == 0 ? pointerof(wide) : held
+    p.value = Wide.new(k.to_i64 + 70_i64)
+  end
+  puts wide.n[23]
+  if v = held.value
+    puts v.n[23]
+  end
   a = Pointer(A?).malloc(1_u64)
   b = Pointer(A | String).malloc(1_u64)
   2.times do |k|

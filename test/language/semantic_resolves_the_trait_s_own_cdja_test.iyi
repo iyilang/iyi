@@ -1,0 +1,38 @@
+module test/language/semantic_resolves_the_trait_s_own_cdja_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Coll
+    trait Container
+      type Elem
+
+      abstract def first : Elem
+
+      def describe : Elem
+        first
+      end
+    end
+
+    struct Names
+      def initialize
+      end
+    end
+
+    impl Container for Names
+      type Elem = String
+
+      def first : String
+        "ada"
+      end
+    end
+  end
+end
+
+test "resolves the trait's own signatures through the impl's answer" do
+  assert_eq "String", static_type(begin
+    App::Coll::Names.new.describe
+  end)
+end

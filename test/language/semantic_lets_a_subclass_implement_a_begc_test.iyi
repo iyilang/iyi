@@ -1,0 +1,35 @@
+module test/language/semantic_lets_a_subclass_implement_a_begc_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+trait T
+  abstract def f : Int32
+end
+
+class Base
+end
+
+class Derived < Base
+end
+
+impl T for Base
+  def f : Int32
+    1
+  end
+end
+
+impl T for Derived
+  def f : Int32
+    2
+  end
+end
+
+test "lets a subclass implement a trait its superclass implements" do
+  assert_eq "Int32", static_type(begin
+    Derived.new.f
+  end)
+  assert_eq 1, Base.new.f
+  assert_eq 2, Derived.new.f
+end

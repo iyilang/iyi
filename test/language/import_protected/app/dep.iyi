@@ -1,0 +1,14 @@
+module app/dep
+
+pub struct Dog
+  def initialize
+  end
+
+  protected def prot : Int32
+    1
+  end
+end
+
+pub def asked : Int32
+  Dog.new.prot
+end

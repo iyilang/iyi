@@ -838,8 +838,19 @@ pub class ClosureWalk < Visitor
 
   def visit(node : Block) : Bool
     if literal = node.fun_literal
+      # `each(&proc)`: where the method yields, the block's body calls a copy of the proc written, whose own literal captures
+      # what the written one does (hosted Block#fun_literal, the call's clone).
       if @visitor.type_of?(node) || @visitor.type_of?(node.body)
-        @facts.add_frame(FrameKind::Block, node, @frame).finish(@visitor.program)
+        frame = @facts.add_frame(FrameKind::Block, node, @frame)
+        if @visitor.type_of?(node.body)
+          node.args.each do |arg|
+            if type = @visitor.type_of?(arg)
+              frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
+            end
+          end
+          node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
+        end
+        frame.finish(@visitor.program)
       end
       literal.accept(self)
       return false

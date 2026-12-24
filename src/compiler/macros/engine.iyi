@@ -50,7 +50,7 @@ pub class MacroOrigin < Visitor
   def visit_any(node : ASTNode) : Bool
     if loc = node.location
       if loc.macro_origin.empty?
-        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file, loc.site_column, loc.text_index)
+        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file, loc.site_column, loc.parsed_text)
       end
     end
     true

@@ -1,0 +1,25 @@
+module test/language/propagate_args_test
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+def read(path : String) : String | SyntaxFailure
+  return SyntaxFailure.new if path == "bad"
+  "  ok  "
+end
+
+def go(path : String) : String | SyntaxFailure
+  value = read(path)!
+  value.strip
+end
+
+test "reads `!` after a call with arguments" do
+  assert_eq true, go("bad").is_a?(SyntaxFailure)
+  assert_eq "ok", go("good")
+end

@@ -1764,6 +1764,16 @@ if [ "$generic_missed_ok" -eq 1 ]; then
     $'    seen_at = typed_at\n    if notifier.is_a?(GenericClassType)' \
     $'    seen_at = typed_at\n    return missed unless notifier.is_a?(GenericClassType)\n    if notifier.is_a?(GenericClassType)' -- \
     refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
+  # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB: what the
+  # end of the typing compares to tell such a type.
+  prove_mutation "a call on a generic class value is not noted for a later instance" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' -- \
+    refuses_with_mutation_check pipeline_virtual_late_generic_twice "$GENERIC_MISSED_REFUSAL" || status=1
+  prove_mutation "a generic class in a union receiver is not replaced by its including types" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' -- \
+    refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
 fi
 # closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
 # hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
@@ -2013,6 +2023,11 @@ else
   status=1
 fi
 CLOSURE_ANY="is captured by a proc literal or captured block and assigned again"
+# from_source COMMAND...: a body's reads take the union where the body stands when they can (ClosuredHints.adopt_in_place). A
+# proof about the compilation from source that follows otherwise switches that off first.
+from_source() {
+  mutation_with_line "$REPO/src/compiler/semantic/closured_hints.iyi" '    @@in_place && @@retries' '    false' "$@"
+}
 prove_mutation "a closured variable assigned before its capture is refused as if assigned after" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        if binding.variable.mutably' '        if true' -- \
@@ -2038,14 +2053,11 @@ prove_mutation "a recorded closured read keeps its flow type" "$REPO/src/compile
   builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 prove_mutation "a program with recorded closured reads is not compiled again" "$REPO/src/compiler/compiler.iyi" \
   '  CLOSURED_RUNS = 8' '  CLOSURED_RUNS = 1' -- \
-  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
+  from_source builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 prove_mutation "a yielded block's write to a variable from outside it leaves it not mutably closured" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
   builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' $CLOSURE_ANY" || status=1
-prove_mutation "the loop around a block assigns the block's own variables again" "$REPO/src/compiler/semantic/closures.iyi" \
-  'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' 'node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' -- \
-  builds_mutation_check pipeline_closure_block_loop "$CLOSURE_ANY" || status=1
 prove_mutation "a closured read typed before a later write widens the union is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
@@ -2306,11 +2318,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'          made.generation = made.generation + 1' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
-  # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
-  # parameter `x` is read as Nil alone.
+  # found the variable unassigned on a path (hosted nil_if_read). Without them pipeline_closure_reassigned builds and prints
+  # other types than hosted's.
   prove_mutation "a closured read's flow type does not join the union" \
     "$REPO/src/compiler/semantic/closured_hints.iyi" '    if seen = flow' '    if seen = nil.as(Type?)' -- \
-    builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
+    from_source closure_run_mutation_check pipeline_closure_reassigned || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_widen_unbound, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
 fi
@@ -2701,7 +2713,7 @@ fi
 # programs of the NoReturn battery printed the wrong panic). Each mutation drops one refusal: that literal builds. A literal
 # another element or its `of` gives a type runs (pipeline_noreturn_literals, above): the last mutation refuses it.
 NORETURN_LITERAL_REFUSAL="that is a call with a NoReturn argument"
-for literal_fixture in pipeline_noreturn_literal_array pipeline_noreturn_literal_hash; do
+for literal_fixture in pipeline_noreturn_literal_array pipeline_noreturn_literal_hash pipeline_noreturn_literal_case; do
   if gate_run "$IYI" build -o "$WORK_NATIVE/$literal_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$literal_fixture.iyi" > "$WORK/$literal_fixture.hosted" 2>&1; then
     if port_refuses_with "$WORK/tool$EXE" "$literal_fixture" "$NORETURN_LITERAL_REFUSAL"; then
       echo "  $literal_fixture built by hosted, refused by the port: $NORETURN_LITERAL_REFUSAL"
@@ -2718,6 +2730,11 @@ prove_mutation "an array literal element that is a call with a NoReturn argument
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    refuse_noreturn_entry(node, "an array literal element")' '    nil' -- \
   refuses_with_mutation_check pipeline_noreturn_literal_array "$NORETURN_LITERAL_REFUSAL" || status=1
+prove_mutation "an array literal in an arm of a case is expanded with the case" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  $'  def transform(node : ArrayLiteral) : ASTNode\n    return node if visited_apart?(node)' \
+  '  def transform(node : ArrayLiteral) : ASTNode' -- \
+  refuses_with_mutation_check pipeline_noreturn_literal_case "$NORETURN_LITERAL_REFUSAL" || status=1
 prove_mutation "a hash literal entry that is a call with a NoReturn argument is typed as written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    refuse_noreturn_entry(node, "a hash literal entry")' '    nil' -- \
@@ -2777,8 +2794,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
-    '    if false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
+    '    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)' \
+    '    if false' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
 else
   host_limited "selfhost_pipeline: the integer bit operation run checks need a host that runs the programs they build"
@@ -4207,7 +4224,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_union_metaclass_restrict "no overload matches 'Pointer((Int32 | String).class)#[]='" || status=1
   prove_mutation "a union's metaclass argument is restricted as a plain metaclass" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    ' || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(' ' || ArgRestriction.writes_named_tuple?(' -- \
+    'match_free) || arg_type.is_a?(UnionMetaclassType))' 'match_free))' -- \
     builds_mutation_check pipeline_union_metaclass_restrict "against the restriction Object.class is not ported" || status=1
   prove_mutation "a written metaclass takes a union's metaclass as any other" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -4519,7 +4536,7 @@ ivar_guess_refusals() {
 # check switches the flow rule's refusal off in the mutated copy first (prove_mutation restores the proof's own copy).
 ivar_first_refusals() {
   local file="$REPO/src/compiler/semantic/main_visitor.iyi"
-  local rule='    refuse(node, "instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.full_name}, not Nil")'
+  local rule='    refuse(node, nil_variable("instance variable '"'"'#{name}'"'"' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.to_s}, not Nil", reason, nodes))'
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the flow rule's refusal is not where the check switches it off" >&2; return 2; }
   mutation_with_line "$file" "$rule" "    nil" ivar_guess_refusals "$@"
 }
@@ -4847,7 +4864,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a proc argument is not restricted by a written proc type that names a free variable" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)' '    if false' -- \
-    builds_mutation_check pipeline_block_free_nilable "no overload matches 'Guard(Array(Int32))#held'" || status=1
+    builds_mutation_check pipeline_block_free_nilable "expected argument #1 to 'Guard(Array(Int32))#held' to be (T -> R | ::Nil)" || status=1
   prove_mutation "a proc argument binds no free variable of a written proc type" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)' '    if false' -- \
@@ -5049,12 +5066,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    infer_class_vars = node.block_arg.nil?' \
     $'    infer_class_vars = node.named_args.nil? && node.block_arg.nil?' -- \
-    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'NamedTuple.new'" || status=1
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'NamedTuple(T).new'" || status=1
   prove_mutation "Tuple.new infers its tuple" \
     "$REPO/src/compiler/semantic/match.iyi" \
     $'    return nil unless generic.splat_index.nil? || tuple' \
     $'    return nil unless generic.splat_index.nil?' -- \
-    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Tuple.new'" || status=1
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Tuple(*T).new'" || status=1
   prove_mutation "a macro's TypeNode has no keys" \
     "$REPO/src/compiler/macros/methods.iyi" \
     $'        if tn.sized && tn.name.starts_with?("NamedTuple(")' \
@@ -5065,11 +5082,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'  def call_needs_splat_expansion?(node : Call) : Bool\n    node.args.each do |arg|' \
     $'  def call_needs_splat_expansion?(node : Call) : Bool\n    return false if true\n    node.args.each do |arg|' -- \
     closure_run_mutation_check pipeline_splat_once || status=1
-  prove_mutation "a super's named arguments take the overloads of every ancestor" \
+  prove_mutation "a super's named arguments take the overloads of the nearest ancestor only" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id' \
-    $'        nil' -- \
-    builds_mutation_check pipeline_named_super "super with named arguments that several overloads accept" || status=1
+    $'      # The nearest ancestor\'s overload may take one member of an argument\'s union only: a farther one takes the rest.\n' \
+    $'      break if found\n' -- \
+    closure_run_mutation_check pipeline_named_super || status=1
   prove_mutation "a super in a def expanded for named arguments reads the expansion's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \
@@ -5188,7 +5205,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a StaticArray restriction matches its size" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
-    builds_mutation_check pipeline_static_array_free_size_use "no overload matches 'f01'" || status=1
+    builds_mutation_check pipeline_static_array_free_size_use "expected argument #1 to 'f01' to be StaticArray(Int32, 2)" || status=1
   prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \
@@ -7343,7 +7360,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      fact.type_shape = nil' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "the type of an instance variable is printed virtual" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    'var_type ? var_type.devirtualize.to_s : nil' 'var_type ? var_type.to_s : nil' \
+    '               MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
+    '               MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "a virtual type is a class for class?" "$TOP_LEVEL" \
     '    if type.virtual?
@@ -7614,14 +7632,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     'low.type_ids.type_id(inner) if inner.is_a?(UnionType)' \
     'low.type_ids.type_id(rt.as(NilableType).not_nil_type) if inner.is_a?(UnionType)' \
     -- prelude_mutation pipeline_generic_match || status=1
-  # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
-  # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.
-  prove_mutation "a call on a generic class value is not recalculated for a later instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' \
-    -- prelude_mutation pipeline_generic_narrow || status=1
-  prove_mutation "a generic class in a union receiver takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' \
-    -- prelude_mutation pipeline_generic_narrow || status=1
   # `when GB`'s subject, read by `it`, is a temporary typed GB: laid out as an i1 it is no pointer.
   prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
     '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
@@ -8667,14 +8677,14 @@ fi
 # A generic subclass with no initialize takes its `new` from the superclass written as an instance (hosted new.cr:87-104,
 # lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, Kid gets the argless pair, and a `new`
 # lookup stops at a generic class's own (hosted lookup_new_in_ancestors?, method_lookup.cr:233), so compile_native
-# refuses `Kid.new(8)`: "wrong number of arguments for 'Kid.new' (given 1, expected 0)". inherited_generic_check TOOL:
+# refuses `Kid.new(8)`: "wrong number of arguments for 'Kid(T).new' (given 1, expected 0)". inherited_generic_check TOOL:
 # 0 when the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
 inherited_generic_check() {
   local rc=0
   rm -f "$WORK/geninit$EXE"
   "$1" "$REPO_NATIVE/bench/fixtures/lower_new_inherited_generic.iyi" -o "$WORK_NATIVE/geninit$EXE" --pipeline typed --probe-phase >"$WORK/geninit.log" 2>"$WORK/geninit.err" || rc=$?
   [ "$rc" -eq 0 ] && [ -f "$WORK/geninit$EXE" ] && return 0
-  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Kid\\.new' \\(given 1, expected 0\\)\$"; then
+  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Kid\\(T\\)\\.new' \\(given 1, expected 0\\)\$"; then
     echo "decisive: compile_native refuses Kid.new(8): the argless new is the only one Kid's lookup reads"
     return 1
   fi

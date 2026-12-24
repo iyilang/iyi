@@ -150,7 +150,7 @@ pub struct Location
 
   # The index of a place's extra: 0 for a place no macro wrote.
   def self.extra_of(macro_expansion : Bool, site_line : Int32, origin_line : Int32, site_column : Int32, text : Int32) : Int32
-    return 0 unless macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0
+    return 0 unless macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0 || text != 0
     LocationTable.extra_index(macro_expansion, site_line, origin_line, site_column, text)
   end
 
@@ -199,6 +199,11 @@ pub struct Location
 
   # The number of the macro's expansion a place is in (MacroTexts), 0 when it is in a source file.
   def text_index : Int32
+    macro_expansion ? parsed_text : 0
+  end
+
+  # The same number for any place read in an expansion, one a pragma put back in a source file as well.
+  def parsed_text : Int32
     @extra == 0 ? 0 : LocationTable.extra(@extra).text
   end
 
@@ -207,6 +212,13 @@ pub struct Location
     return nil if @extra == 0
     extra = LocationTable.extra(@extra)
     extra.macro_expansion && extra.text != 0 ? MacroTexts.at(extra.text) : nil
+  end
+
+  # The expansion whose pragma named this place, a source file's: what a macro was given and wrote back (`getter x : T`).
+  def pasted_by : MacroText?
+    return nil if @extra == 0
+    extra = LocationTable.extra(@extra)
+    !extra.macro_expansion && extra.text != 0 ? MacroTexts.at(extra.text) : nil
   end
 
   # The file whose `import`s a name written here sees: the file read, which a pragma's name does not change.

@@ -1,0 +1,23 @@
+# A class nothing inherits from is a value of its parent's metaclass, abstract or not, and answers with its own method.
+class Shape
+  def self.label : String
+    "shape"
+  end
+end
+
+abstract class Solid < Shape
+  def self.label : String
+    "solid"
+  end
+end
+
+class Flat < Shape
+end
+
+def label_of(kind : Shape.class) : String
+  kind.label
+end
+
+kind = 1 > 0 ? Solid : Flat
+puts kind.as(Shape.class).label
+puts label_of(Solid), label_of(Flat), label_of(Shape)

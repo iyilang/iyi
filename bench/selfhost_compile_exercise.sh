@@ -1239,6 +1239,13 @@ block_input_virtual_port() {
 free_union_virtual_port() {
   prelude_port free_union_virtual "$REPO/bench/fixtures/compile_free_union_virtual" main.iyi
 }
+# What the typing rules of main_visitor.cr, call.cr, restrictions.cr and type_guess_visitor.cr say of ordinary programs, each
+# fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
+# overloads a literal or an argument chooses, and the block parameters an alias or a splat types.
+TYPING_FIXTURES="abstract_class_value"
+typing_port() {
+  prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
+}
 alias_overload_trait_parent_port() {
   prelude_port alias_overload_trait_parent "$REPO/bench/fixtures/compile_alias_overload_trait_parent" main.iyi
 }
@@ -2692,6 +2699,16 @@ else
   echo "  FAIL: a block parameter's class diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
+for typing in $TYPING_FIXTURES; do
+  rm -f "$WORK/why"
+  if prelude_shipped "$typing" "$REPO/bench/fixtures/compile_$typing" main.iyi && [ -s "$WORK/out_cr_$typing.txt" ] \
+     && typing_port "$typing"; then
+    echo "  compile_$typing: identical stdout ($(wc -l < "$WORK/out_cr_$typing.txt" | tr -d ' ') lines)"
+  else
+    echo "  FAIL: compile_$typing diverged: $(cat "$WORK/why" 2>/dev/null)"
+    status=1
+  fi
+done
 rm -f "$WORK/why"
 if prelude_shipped macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_class.txt")" = "$(printf 'builds\nplain\nplain\nplain\n0\n0\n1\n2\n3\nnone\nInt32\nString, Int32\nInt32, String\nArray(Int32)\ntuple of 2\nother\nother')" ] \
@@ -6629,6 +6646,13 @@ mutate_compiler_source "an enum base type is an integer type by its name" \
   '      return true if known && known.object_id == type.object_id' \
   '      return true if type.name == name' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
+
+# The typing rules of TYPING_FIXTURES, each by the fixture that reads it.
+mutate_compiler_source "an abstract class nothing inherits from is no value of its parent's metaclass" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      next if !metaclass && subtype.abstract? && TypeQueries.subclasses(subtype).empty?' \
+  '      next if subtype.abstract? && TypeQueries.subclasses(subtype).empty?' \
+  -- check_port_fn typing_port abstract_class_value
 
 # The methods of macro code's nodes, each by a line its fixture reads.
 mutate_compiler_source "a parenthesized expression ends where its last one does" \

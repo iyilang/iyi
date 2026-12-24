@@ -1044,6 +1044,10 @@ block_closures_port() {
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
 }
+# A `defer` a macro writes covers the rest of the scope the macro stands in, at both tiers.
+macro_defer_port() {
+  prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi && prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi --release
+}
 # An overload that takes some members of a union reads the free variable its match bound.
 union_members_free_port() {
   prelude_port union_members_free "$REPO/bench/fixtures/compile_union_members_free" main.iyi
@@ -1921,6 +1925,15 @@ if prelude_shipped block_closures "$REPO/bench/fixtures/compile_block_closures" 
   echo "  compile_block_closures: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_closures.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_closures diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_defer.txt")" = "$(printf 'call\ncall, end\ncall, left\nlate site, opened\nlate site, end\nlate site, left\nif, end\nif, left\n1\nfor, end\nfor 2, left\nfor 1, left\nfor 0, left\nopened\nnested, middle\ntwo, between\nnested, end\ntwo, second\ntwo, first\nonly, left\nnested, left\n2\nreturned, left\nreturned, end\nreturned, left\nearly\nlate\nround 1, left\nround 2\nround 2, left\nround 3, left\n3\n1\ns1\nwidened, left\ns1\nblock 1\nblock 1, left\nblock 2, left\nblock 3\nblock 3, left\nbranch\nbranch, end\nbranch, left\nafter the branch\nafter the branch\nvalue, left\n6\nvalue, left\nprogram branch, end\nprogram branch, left\nprogram, end\npanics, left\n1\npanics, left\ntrue\nprogram site, left\nprogram, left')" ] \
+   && macro_defer_port; then
+  echo "  compile_macro_defer: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_defer.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_defer diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5546,6 +5559,26 @@ mutate_compiler_source "a proc literal written in a loop is in that loop" \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))' \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while))' \
   -- check_port_fn loop_captures_port
+mutate_compiler_source "a defer a macro writes is lowered over its expansion alone" \
+  "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '    exps = apply_defers(exps) unless expansion_top?(node)' \
+  '    exps = apply_defers(exps)' \
+  -- check_port_fn macro_defer_port
+mutate_compiler_source "a macro's expansion that writes a defer does not take the rest of the list" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      tree.expressions.concat(take_rest(list, index))' \
+  '      take_rest(list, index)' \
+  -- check_port_fn macro_defer_port
+mutate_compiler_source "a defer of a macro a macro calls covers the outer expansion alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      pull_rest(list)\n      tree.expressions' \
+  '      tree.expressions' \
+  -- check_port_fn macro_defer_port
+mutate_compiler_source "a defer of an inline site in an expansion covers that expansion alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      pull_rest(node)\n      node.expressions =' \
+  '      node.expressions =' \
+  -- check_port_fn macro_defer_port
 # The match's own binding, in the call and in each arm of a dispatch.
 mutate_compiler_source "an overload that takes some members of a union binds its free variable again from those" \
   "$REPO/src/compiler/semantic/match.iyi" \

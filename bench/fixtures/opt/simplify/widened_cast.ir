@@ -1,0 +1,66 @@
+; iyi-ir 1
+source_filename = "widened_cast"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; A cast of a sign or zero extension is one cast of the value extended, or the value itself.
+define internal i32 @back(i32 %x) {
+entry:
+  %wide = sext i32 %x to i64
+  %t = trunc i64 %wide to i32
+  ret i32 %t
+}
+
+define internal i16 @narrower(i32 %x) {
+entry:
+  %wide = sext i32 %x to i64
+  %t = trunc i64 %wide to i16
+  ret i16 %t
+}
+
+define internal i32 @between(i8 %x) {
+entry:
+  %wide = zext i8 %x to i64
+  %t = trunc i64 %wide to i32
+  ret i32 %t
+}
+
+define internal i64 @twice(i8 %x) {
+entry:
+  %mid = sext i8 %x to i32
+  %wide = sext i32 %mid to i64
+  ret i64 %wide
+}
+
+define internal i64 @zero_then_sign(i8 %x) {
+entry:
+  %mid = zext i8 %x to i32
+  %wide = sext i32 %mid to i64
+  ret i64 %wide
+}
+
+define internal i64 @sign_then_zero(i8 %x) {
+entry:
+  %mid = sext i8 %x to i32
+  %wide = zext i32 %mid to i64
+  ret i64 %wide
+}
+
+; A value extended from a type the range holds is never outside it; a zero extension of the same width may be.
+define internal i1 @always_inside(i32 %x) {
+entry:
+  %wide = sext i32 %x to i64
+  %lo = icmp slt i64 %wide, -2147483648
+  %hi = icmp sgt i64 %wide, 2147483647
+  %out = or i1 %lo, %hi
+  ret i1 %out
+}
+
+define internal i1 @may_be_outside(i32 %x) {
+entry:
+  %wide = zext i32 %x to i64
+  %lo = icmp slt i64 %wide, -2147483648
+  %hi = icmp sgt i64 %wide, 2147483647
+  %out = or i1 %lo, %hi
+  ret i1 %out
+}

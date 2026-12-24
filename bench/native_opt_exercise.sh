@@ -326,6 +326,7 @@ fixture_check simplify fold_overflow_var_keep keep
 # A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
 fixture_check simplify narrow_range changed
 fixture_check simplify narrow_range_keep keep
+fixture_check simplify widened_cast changed
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -540,8 +541,8 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
-for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith; do fixture_check prove "$name" changed; done
-for name in srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith widened_index; do fixture_check prove "$name" changed; done
+for name in srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep widened_index_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
 case "$HOST_ID" in
@@ -1392,6 +1393,26 @@ prove_mutation 'NR2: the predicates of the two compares are not looked at' src/c
   'return nil unless low.aux_int >= 0_i64' \
   -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
 mutation_result NR2
+prove_mutation 'CW1: a zero extension widened again is sign extended' src/compiler/ir/opt/simplify.iyi \
+  'op = Op::ZExt # a zero extension'"'"'s sign bit is clear' \
+  'op = Op::SExt # a zero extension'"'"'s sign bit is clear' \
+  -- mutation_check CW1 simplify widened_cast || fail 'CW1 was not caught'
+mutation_result CW1
+prove_mutation 'CW2: a zero extension as wide as the range is inside it' src/compiler/ir/opt/simplify.iyi \
+  'inst.op == Op::ZExt && inst.args[0].type.bits < bits' \
+  'inst.op == Op::ZExt && inst.args[0].type.bits <= bits' \
+  -- mutation_check CW2 simplify widened_cast || fail 'CW2 was not caught'
+mutation_result CW2
+prove_mutation 'PW1: a zero extension of a negative value keeps its source range' src/compiler/ir/opt/prove.iyi \
+  'return range if source.lo > source.hi || (inst.op == Op::ZExt && source.lo < 0_i64)' \
+  'return range if source.lo > source.hi' \
+  -- mutation_check PW1 prove widened_index_keep || fail 'PW1 was not caught'
+mutation_result PW1
+prove_mutation 'PW2: a round trip through a narrower type is the value' src/compiler/ir/opt/prove.iyi \
+  'range.lo <= range.hi && range.lo >= min_int(bits) && range.hi <= max_int(bits) ? x : v' \
+  'x' \
+  -- mutation_check PW2 prove widened_index_keep || fail 'PW2 was not caught'
+mutation_result PW2
 prove_mutation 'ID1: a copy whose ranges meet is made by the call' src/compiler/ir/opt/idiom.iyi \
   '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
   '@builder.icmp(IntPredicate::UGE, @builder.sub(gap, bytes), room) # idiom-apart' \

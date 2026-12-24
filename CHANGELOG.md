@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **The release optimizer sees through widenings.** A cast of a sign or zero
+  extension is one cast of the source or the source itself, so a checked
+  conversion's round trip folds; a bound on an `Int32` counter holds for
+  its `Int64` index, so the bounds check of a `StaticArray` in a counted loop
+  goes. That loop runs 33% fewer cycles (`--release`, self-hosted).
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

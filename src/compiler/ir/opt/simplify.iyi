@@ -470,6 +470,7 @@ class Simplifier
     narrow = 8
     while narrow <= 32
       if narrow < x.type.bits && x.type.bits <= 64 && c1.as(Int64) == -(1_i64 << (narrow - 1)) && c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range
+        return @builder.const_int(inst.type, 0_i64) if widened_within?(x, narrow)
         truncated = new_inst(Op::Trunc, @mod.types.int(narrow), [x] of Value)
         insert_before(inst, truncated)
         widened = new_inst(Op::SExt, x.type, [truncated] of Value)
@@ -481,6 +482,37 @@ class Simplifier
       narrow = narrow * 2
     end
     nil
+  end
+
+  # A value extended from a type the signed `bits` range holds: never outside it.
+  def widened_within?(x : Value, bits : Int32) : Bool
+    return false unless x.is_a?(Inst)
+    inst = x.as(Inst)
+    return inst.args[0].type.bits <= bits if inst.op == Op::SExt
+    inst.op == Op::ZExt && inst.args[0].type.bits < bits
+  end
+
+  # A cast of a sign or zero extension is one cast of the value extended, or the value itself: `x.to_i64.to_i32`, the
+  # round trip a checked conversion compares, is x.
+  def cast_of_widening(inst : Inst) : Value?
+    inner = inst.args[0]
+    return nil unless inner.is_a?(Inst) && inst.type.int?
+    widening = inner.as(Inst)
+    return nil unless widening.op == Op::SExt || widening.op == Op::ZExt
+    x = widening.args[0]
+    return nil unless x.type.int?
+    op = inst.op
+    if inst.op == Op::Trunc
+      return x if inst.type == x.type
+      op = widening.op if inst.type.bits > x.type.bits
+    elsif inst.op == Op::SExt && widening.op == Op::ZExt
+      op = Op::ZExt # a zero extension's sign bit is clear
+    elsif inst.op != widening.op
+      return nil
+    end
+    cast = new_inst(op, inst.type, [x] of Value)
+    insert_before(inst, cast)
+    cast
   end
 
   def simplify(inst : Inst) : Nil
@@ -512,9 +544,9 @@ class Simplifier
       end
       replace(inst, value) if value
     when Op::Trunc, Op::ZExt, Op::SExt
-      if value = fold_cast(@builder, inst.op, inst.args[0], inst.type)
-        replace(inst, value)
-      end
+      value = fold_cast(@builder, inst.op, inst.args[0], inst.type)
+      value = cast_of_widening(inst) unless value
+      replace(inst, value) if value
     when Op::Gep
       # One index and it is zero: the address is the base, whatever the element type.
       if inst.args.size == 2 && int_value(inst.args[1]) == 0_i64 && inst.type == inst.args[0].type # gep-zero

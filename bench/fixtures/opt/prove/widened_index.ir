@@ -1,0 +1,30 @@
+; iyi-ir 1
+source_filename = "widened_index"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; The Int64 index of a loop bounded by an Int32 counter is below the same bound, and the round trip of a checked
+; conversion back to Int32 is the index itself.
+define external void @widened_index() {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %latch ]
+  %more = icmp slt i32 %i, 64
+  br i1 %more, label %body, label %done
+body:
+  %index = sext i32 %i to i64
+  %above = icmp sge i64 %index, 64
+  br i1 %above, label %failed, label %convert
+convert:
+  %t = trunc i64 %index to i32
+  %back = sext i32 %t to i64
+  %differs = icmp ne i64 %index, %back
+  br i1 %differs, label %failed, label %latch
+failed:
+  unreachable
+latch:
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret void
+}

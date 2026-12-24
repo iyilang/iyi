@@ -714,8 +714,22 @@ class Prover
     end
   end
 
+  # A widening keeps the value, so what is known of its source holds for it: the Int64 index `i.to_i64` of a loop
+  # bounded by `i < 64` is below 64 too.
   def range_at(value : Value) : Interval
     v = canonical_value(value)
+    range = fact_range(v)
+    return range unless v.is_a?(Inst)
+    inst = v.as(Inst)
+    return range unless inst.op == Op::SExt || inst.op == Op::ZExt
+    narrow = inst.args[0]
+    return range if narrow.type.bits == 1 || indeterminate?(narrow)
+    source = fact_range(canonical_value(narrow))
+    return range if source.lo > source.hi || (inst.op == Op::ZExt && source.lo < 0_i64)
+    Interval.new(source.lo > range.lo ? source.lo : range.lo, source.hi < range.hi ? source.hi : range.hi)
+  end
+
+  def fact_range(v : Value) : Interval
     original = base(v)
     lo = original.lo
     hi = original.hi
@@ -771,9 +785,21 @@ class Prover
   end
 
   # Returns -1 when the comparison is not established, otherwise its i1 value.
+  # `sext(trunc x)` is x when x's range fits the narrower type: a checked narrowing's round trip.
+  def round_trip(v : Value) : Value
+    return v unless v.is_a?(Inst) && v.as(Inst).op == Op::SExt
+    truncated = v.as(Inst).args[0]
+    return v unless truncated.is_a?(Inst) && truncated.as(Inst).op == Op::Trunc
+    x = canonical_value(truncated.as(Inst).args[0])
+    return v unless x.type == v.type && supported?(x) && !indeterminate?(x)
+    bits = truncated.type.bits
+    range = range_at(x)
+    range.lo <= range.hi && range.lo >= min_int(bits) && range.hi <= max_int(bits) ? x : v
+  end
+
   def compare(pred : Int64, left : Value, right : Value) : Int32
-    a = canonical_value(left)
-    b = canonical_value(right)
+    a = round_trip(canonical_value(left))
+    b = round_trip(canonical_value(right))
     return -1 unless supported?(a) && a.type == b.type
     return -1 if indeterminate?(a) || indeterminate?(b)
     ar = range_at(a)

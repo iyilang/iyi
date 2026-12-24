@@ -74,8 +74,9 @@ first_diagnostic() {
   "$PY" - "$1" "$REPO_NATIVE" "$WORK_NATIVE" <<'PY'
 import os, re, sys
 with open(sys.argv[1], 'rb') as f:
-    line = f.readline().decode('utf-8', 'replace').rstrip('\r\n')
-line = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', line).replace('\\', '/')
+    lines = [re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', text) for text in f.read().decode('utf-8', 'replace').splitlines()] or ['']
+# An error's place and source come before its sentence.
+line = next((text for text in lines if text.startswith(('Error: ', 'iyi: panic: '))), lines[0]).replace('\\', '/')
 for root in (sys.argv[2], os.path.realpath(sys.argv[2]), sys.argv[3], os.path.realpath(sys.argv[3])):
     root = root.replace('\\', '/').rstrip('/')
     if root:
@@ -787,7 +788,7 @@ else
   if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
     '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
     '  if low.module.target.linux?' \
-    -- mutation_refuses_hello 'iyi: panic: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
     status=1
   fi
   if ! prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \

@@ -247,7 +247,9 @@ pub class SiteTrees
     i = 0
     while i < marks.size
       mine = kept.origins[i]
-      return nil unless mine.kind == marks[i].kind && mine.pos == marks[i].pos && mine.location == marks[i].location && mine.location.pragma_file == marks[i].location.pragma_file
+      written = marks[i]
+      return nil unless mine.kind == written.kind && mine.pos == written.pos
+      return nil unless mine.location.line_number == written.location.line_number && mine.location.column_number == written.location.column_number && mine.location.file_number == written.location.file_number
       i = i + 1
     end
     kept.tree

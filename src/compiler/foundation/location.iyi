@@ -158,6 +158,11 @@ pub struct Location
   def initialize(@file : Int32, @line_number : Int32, @column_number : Int32, @extra : Int32)
   end
 
+  # The place's file by its index in the table: two places of one index have one file, origin and pragma.
+  def file_number : Int32
+    @file
+  end
+
   # The index of a place's extra: 0 for a place no macro wrote.
   def self.extra_of(macro_expansion : Bool, site_line : Int32, origin_line : Int32, site_column : Int32, text : Int32) : Int32
     return 0 unless macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0 || text != 0

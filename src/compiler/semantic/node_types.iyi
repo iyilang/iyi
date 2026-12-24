@@ -39,6 +39,8 @@ pub class NodeTypes
   @@made : Int32 = 0
 
   @number : Int32
+  # The nodes given a type here, and not taken out.
+  getter size : Int32 = 0
 
   def initialize
     @@made = @@made + 1
@@ -51,7 +53,10 @@ pub class NodeTypes
 
   def []=(node : ASTNode, type : Type) : Type
     node.given_type = type
-    node.typed_by = @number
+    if node.typed_by != @number
+      node.typed_by = @number
+      @size += 1
+    end
     type
   end
 
@@ -63,6 +68,7 @@ pub class NodeTypes
     return unless node.typed_by == @number
     node.given_type = nil
     node.typed_by = 0
+    @size -= 1
     nil
   end
 end

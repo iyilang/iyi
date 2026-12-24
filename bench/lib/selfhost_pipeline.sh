@@ -1768,7 +1768,7 @@ if [ "$generic_missed_ok" -eq 1 ]; then
   # end of the typing compares to tell such a type.
   prove_mutation "a call on a generic class value is not noted for a later instance" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' -- \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, typing_def, @inert_depth > 0)' '        nil' -- \
     refuses_with_mutation_check pipeline_virtual_late_generic_twice "$GENERIC_MISSED_REFUSAL" || status=1
   prove_mutation "a generic class in a union receiver is not replaced by its including types" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

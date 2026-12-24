@@ -2910,10 +2910,10 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A refusal the hosted cleanup makes (cleanup_transformer.cr): a dead branch it never walks is not checked; an
-  # inert instantiation is checked when live code reaches it (InertLedger).
+  # inert instantiation, with the procs written in it, is checked when live code reaches it (InertLedger).
   def cleanup_refuse(node : ASTNode, message : String) : Nil
     return if @inert_depth > 0
-    if cd = @current_def
+    if cd = typing_def
       if @inert_ledger.inert.includes?(cd.object_id)
         pending = @inert_ledger.pending[cd.object_id]? || [] of PendingCleanupCheck
         pending << PendingCleanupCheck.new(node, message, cd, @scope)
@@ -2947,7 +2947,7 @@ pub class MainVisitor < TypeNodeHost
     ledger = @inert_ledger
     return unless ledger.inert.includes?(definition.object_id)
     return if @inert_depth > 0
-    if caller = @current_def
+    if caller = typing_def
       if ledger.inert.includes?(caller.object_id)
         reached = ledger.callees[caller.object_id]? || [] of Def
         reached << definition
@@ -11983,7 +11983,7 @@ pub class MainVisitor < TypeNodeHost
       @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type
     end
     named_owner = @return_owner
-    enter_instance(old_def, target_def)
+    enter_instance(typing_def, target_def)
     @current_def = target_def
     @current_in_new = !call_node.nil? && call_node.as(Call).name == "new"
     if target_def.name == "new" && rec_type.is_a?(MetaclassType) && rec_type.as(MetaclassType).instance_type.is_a?(GenericClassType)
@@ -14138,7 +14138,7 @@ pub class MainVisitor < TypeNodeHost
         generic_written_receiver = rec_type
         LateInstances.note(rec_type, @program.type_clock)
         rec_type = generic_class_receiver(rec_type)
-        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)
+        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, typing_def, @inert_depth > 0)
       end
     end
 
@@ -15159,7 +15159,7 @@ pub class MainVisitor < TypeNodeHost
       next unless base.is_a?(ClassType) || base.is_a?(GenericClassInstanceType)
       below = generics_below(base)
       next if below.empty?
-      site = LateNarrowing.new(node, base, targets, method, @program.type_clock, @current_def, @inert_depth > 0)
+      site = LateNarrowing.new(node, base, targets, method, @program.type_clock, typing_def, @inert_depth > 0)
       next unless below.any? { |generic| site.takes?(generic) }
       below.each { |generic| LateInstances.note(generic, @program.type_clock) }
       @late_narrowings << site
@@ -16579,7 +16579,7 @@ pub class MainVisitor < TypeNodeHost
     # A block typed again with what an earlier pass wrote (a variable a loop widens) meets the cast with the type before
     # the widening: live code settles on the last typing, so the cast is judged once the program is typed.
     live = @dead_depth == 0 && @inert_depth == 0 && @speculation.depth == 0
-    if live && (cd = @current_def)
+    if live && (cd = typing_def)
       live = !@inert_ledger.inert.includes?(cd.object_id)
     end
     if live

@@ -1242,7 +1242,7 @@ free_union_virtual_port() {
 # What the typing rules of main_visitor.cr, call.cr, restrictions.cr and type_guess_visitor.cr say of ordinary programs, each
 # fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
 # overloads a literal or an argument chooses, and the block parameters an alias or a splat types.
-TYPING_FIXTURES="abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation"
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -6714,6 +6714,11 @@ mutate_compiler_source "an abstract class nothing inherits from is no value of i
   '      next if !metaclass && subtype.abstract? && TypeQueries.subclasses(subtype).empty?' \
   '      next if subtype.abstract? && TypeQueries.subclasses(subtype).empty?' \
   -- check_port_fn typing_port abstract_class_value
+mutate_compiler_source "a class body's value for an instance variable runs as the class allocated" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '      owner : Type = type.is_a?(GenericClassInstanceType) ? type.as(GenericClassInstanceType).metaclass : type' \
+  '      owner : Type = real.is_a?(GenericClassInstanceType) ? real.as(GenericClassInstanceType).metaclass : real' \
+  -- check_port_fn typing_port initializer_scope
 mutate_compiler_source "a dispatch over constructors reads the bare generic as its receiver" \
   "$REPO/src/compiler/lower/call.iyi" \
   '    runtime_type = low.analysed.call_receiver?(node) || TypeIndirection' \

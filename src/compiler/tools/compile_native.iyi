@@ -40,6 +40,7 @@ import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/errors::{ErrorTelling}
+import compiler/foundation/working_dir::{settle_working_dir}
 import compiler/loader::{Loader}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/backend/backend::{Backend}
@@ -303,4 +304,5 @@ end
 # What ran before leaves addresses under this frame, and the frames of a compile stand as long as it does: one of them in a
 # slot nothing writes names whatever the heap has there by then, once the whole typed program.
 clear_dead_stack
+settle_working_dir
 CompileNative.run

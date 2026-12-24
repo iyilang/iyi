@@ -83,7 +83,7 @@
   programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches
-  twenty-two broken copies.
+  twenty-five broken copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
   minimal version selection, `iyi.sum`, `replace`, the major-version check,

@@ -11,6 +11,7 @@ import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/types::{GenericInstanceType, NamedArgumentType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType}
+import compiler/types/merge::{TypeMerge}
 
 # The name, argument types, named arguments and block of a call: the hosted
 # CallSignature (record in method_lookup.cr). It lives here, not in
@@ -784,6 +785,13 @@ pub class CallMatch
             return MatchAttempt.hard("can't specify more than one free var in union restriction")
           end
           allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound, self_type)
+          if allowed_found.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, splat_restriction, element, owner, match_free, bound, self_type))
+            return MatchAttempt.none if by_parts.type.nil?
+            exact = false unless CallMatch.covers?(element, by_parts.type.as(Type))
+            matched << by_parts.type.as(Type)
+            i += 1
+            next
+          end
           if allowed_found.error
             return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)
           end
@@ -1070,11 +1078,40 @@ pub class CallMatch
   # one that has another reason not to resolve.
   def self.restrict_by_parts(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
     made = if written.is_a?(Union)
-             ArgRestriction.restrict_union(ts, scope, written, type, owner, free, bound, self_type)
+             CallMatch.restrict_by_alternatives(ts, scope, written, type, owner, free, bound, self_type)
            elsif written.is_a?(Generic) || written.is_a?(ProcNotation)
              ArgRestriction.restrict_argument(ts, scope, written, type, owner, free, bound, self_type)
            end
     made.nil? || made.error ? nil : made
+  end
+
+  # *type* restricted by the alternatives of a union that names no type as a whole (hosted Type#restrict(Union) and
+  # UnionType#restrict(Union)). A single type is restricted by every alternative, one after another that took it too, so a
+  # missing name fails the call wherever it stands; a union offers an alternative the members none before it took. An
+  # alternative this type never reads the names of (`Array(Missing)` for an Int32) takes nothing.
+  def self.restrict_by_alternatives(ts : TypeSystem, scope : ModuleType, written : Union, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult
+    whole = type.is_a?(UnionType)
+    members = type.is_a?(UnionType) ? type.union_types : [type]
+    taken = members.map { |_| false }
+    pieces = [] of Type
+    written.types.each do |alternative|
+      members.each_with_index do |member, index|
+        next if taken[index]
+        trial = bound.dup
+        met = ArgRestriction.restrict_argument(ts, scope, alternative, member, owner, free, trial, self_type)
+        if met.error
+          next unless CallMatch.evaluates_restriction?(ts, scope, owner || scope, alternative, member)
+          return met
+        end
+        if piece = met.type
+          trial.each { |name, bound_type| bound[name] = bound_type }
+          pieces << piece
+          taken[index] = whole
+        end
+      end
+    end
+    return RestrictResult.no_match if pieces.empty?
+    RestrictResult.matched(TypeMerge.merge_all(ts.program, pieces))
   end
 
   # Whether a parameter that restricted an argument to *taken* takes all of it (hosted matches_exactly? asks
@@ -1093,8 +1130,11 @@ pub class CallMatch
     message = ArgRestriction.unbound_name(written, message) if written
     # An argument's restriction naming a constant nothing defines is hosted's error for the call as well. (A default's
     # restriction does not: its free variable is bound by the default, which takes another path.)
-    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant ")) && CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)
-      return MatchAttempt.hard(message)
+    missing = message.starts_with?("undefined constant ")
+    if missing || CallMatch.private_path_message?(message)
+      return MatchAttempt.hard(message) if CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)
+      # A name the argument never made hosted read is no reason: the argument just does not match.
+      return MatchAttempt.none if missing
     end
     MatchAttempt.failed(message)
   end
@@ -1121,6 +1161,7 @@ pub class CallMatch
     if node.is_a?(Metaclass)
       return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
     end
+    return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)
     true
   end
 

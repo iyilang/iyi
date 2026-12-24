@@ -1200,6 +1200,8 @@ pub class MainVisitor < TypeNodeHost
   # The type `self` names in a def's restrictions while a virtual dispatch copies a macro def onto a subtype, by def
   # node id (hosted Def#self_restriction_type, set around the copy's lookup in method_lookup.cr:534-567).
   @self_restrictions : Hash(UInt64, Type) = Hash(UInt64, Type).new
+  # What the nodes named_type_node made stand for.
+  @named_types : NodeMap(Type) = NodeMap(Type).new
   # The statement list being typed and the index of the statement in it (visit(Expressions)), so a declaration can
   # look at the statements after it (later_proc_uses).
   @statements : Array(ASTNode)? = nil
@@ -2089,6 +2091,9 @@ pub class MainVisitor < TypeNodeHost
   # generic written with those names (`Pointer(T)`) is instantiated, as the hosted
   # MatchContext does. Anything else is the lexical lookup from the current type.
   def lookup_under(node : ASTNode, owner : Type?) : Type
+    if known = @named_types[node]?
+      return known
+    end
     # Hosted type_lookup.cr:49,430-447 resolves Self against the receiver's
     # instance type, including when the method itself runs on its metaclass.
     if node.is_a?(Self)
@@ -7592,12 +7597,14 @@ pub class MainVisitor < TypeNodeHost
   private def yields_what_block_takes?(node : Yield) : Bool
     definition = @current_def
     return true if definition.nil?
-    block_arg = definition.block_arg
-    return true if block_arg.nil?
-    notation = block_arg.restriction
-    return true unless notation.is_a?(ProcNotation)
-    inputs = notation.as(ProcNotation).inputs
-    return true if inputs.nil? || inputs.any? { |input| input.is_a?(Splat) || input.is_a?(Underscore) }
+    owner = @scope || @program
+    notation = block_notation(definition, owner)
+    return true if notation.nil?
+    inputs = notation.inputs
+    blk = @current_call_block
+    return true if inputs.nil? || blk.nil? || inputs.any? { |input| input.is_a?(Underscore) }
+    takes = block_input_types(blk, notation, owner, definition)
+    return false if takes.nil?
     given = [] of Type
     node.exps.each do |exp|
       type = child_type(exp)
@@ -7609,11 +7616,11 @@ pub class MainVisitor < TypeNodeHost
         given << type
       end
     end
-    if given.size < inputs.size
-      return refuse(node, "wrong number of yield arguments (given #{given.size}, expected #{inputs.size})")
+    if given.size < takes.size
+      return refuse(node, "wrong number of yield arguments (given #{given.size}, expected #{takes.size})")
     end
-    inputs.each_with_index do |input, index|
-      expected = @program.remove_alias(lookup_def_return(input, @scope, definition))
+    takes.each_with_index do |type, index|
+      expected = @program.remove_alias(type)
       next if given[index].implements?(expected) || given[index].implements?(type_node_system(@program).virtual_of(expected))
       return refuse(node, "argument ##{index + 1} of yield expected to be #{expected.to_s}, not #{given[index].to_s}")
     end
@@ -8140,9 +8147,8 @@ pub class MainVisitor < TypeNodeHost
     if bt = blk_type
       if cd = @current_def
         if ba = cd.block_arg
-          if r = ba.restriction
-            if r.is_a?(ProcNotation)
-              pn = r.as(ProcNotation)
+          if !ba.restriction.nil?
+            if pn = block_notation(cd, @scope || @program)
               if out_node = pn.output
                 # `& : T -> _` leaves the block's result free (hosted: an Underscore output matches any type).
                 unless out_node.is_a?(Underscore)
@@ -8205,49 +8211,27 @@ pub class MainVisitor < TypeNodeHost
   # typed once, its parameters taking the restriction's inputs, and its result must fit the output. A restriction
   # naming a proc type (an alias) gives both from that type (call.cr 1287-1304).
   def type_unread_block(blk : Block, restriction : ASTNode, rec_type : Type, target_def : Def) : Nil
-    inputs = [] of Type?
-    if restriction.is_a?(ProcNotation)
-      if written = restriction.as(ProcNotation).inputs
-        written.each do |input|
-          if input.is_a?(Splat)
-            refuse(blk, "not ported: a splat in the inputs of a block parameter the body never reads (hosted call.cr 1259-1266 types the block with the tuple's types)")
-            return nil
-          end
-          inputs << lookup_def_return(input, rec_type, target_def)
-        end
-        # Hosted call.cr 1276-1282: a block's splat parameter takes the inputs the others leave, as one tuple.
-        if splat_index = blk.splat_index
-          if inputs.size < blk.args.size - 1
-            refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{inputs.size})")
-            return nil
-          end
-          packed_size = inputs.size - (blk.args.size - 1)
-          packed = [] of Type
-          spread = [] of Type?
-          inputs.each_with_index do |input, k|
-            if k < splat_index || k >= splat_index + packed_size
-              spread << input
-            else
-              packed << input.as(Type)
-            end
-          end
-          spread.insert(splat_index, tuple_type_of(@program, packed))
-          inputs = spread
-        end
+    notation = block_notation(target_def, rec_type)
+    if notation.nil?
+      refuse_block_type(blk, restriction, rec_type, target_def)
+      return nil
+    end
+    taken = block_input_types(blk, notation, rec_type, target_def)
+    return nil if taken.nil?
+    # Hosted call.cr 1276-1282: a block's splat parameter takes the inputs the others leave, as one tuple.
+    if blk.splat_index
+      if taken.size < blk.args.size - 1
+        refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{taken.size})")
+        return nil
       end
-      type_block_inputs(blk, inputs)
-      return nil
+      taken = block_parameter_types(blk, taken)
     end
-    named = @program.remove_alias(lookup_def_return(restriction, rec_type, target_def))
-    unless named.is_a?(ProcInstanceType)
-      refuse(blk, "expected block type to be a function type, not #{named.to_s}")
-      return nil
-    end
-    proc_type = named.as(ProcInstanceType)
-    proc_type.arg_types.each { |input| inputs << input }
+    inputs = [] of Type?
+    taken.each { |type| inputs << type }
     type_block_inputs(blk, inputs)
-    if bt = type_of?(blk)
-      output = proc_type.return_type
+    return nil if restriction.is_a?(ProcNotation)
+    if (bt = type_of?(blk)) && (written = notation.output)
+      output = lookup_def_return(written, rec_type, target_def)
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{output.to_s}, not #{bt.to_s}")
       end
@@ -10772,6 +10756,62 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The proc type *definition*'s block parameter is written with, or, for one written as the name of a proc type
+  # (`&block : Handler`), the notation of the type it names (hosted call.cr 1287-1304). Nil when the parameter writes no
+  # type, or one that is no proc type.
+  def block_notation(definition : Def, rec_type : Type) : ProcNotation?
+    block_param = definition.block_arg
+    return nil if block_param.nil?
+    restriction = block_param.restriction
+    return nil if restriction.nil?
+    return restriction.as(ProcNotation) if restriction.is_a?(ProcNotation)
+    named = @program.remove_alias(lookup_def_return(restriction, rec_type, definition))
+    return nil unless named.is_a?(ProcInstanceType)
+    proc_type = named.as(ProcInstanceType)
+    inputs = [] of ASTNode
+    proc_type.arg_types.each { |type| inputs << named_type_node(type, restriction) }
+    ProcNotation.new(inputs, named_type_node(proc_type.return_type, restriction)).at(restriction).as(ProcNotation)
+  end
+
+  # A written type that stands for *type*, which lookup_under answers.
+  private def named_type_node(type : Type, place : ASTNode) : ASTNode
+    node : ASTNode = Path.new([type.to_s]).at(place)
+    @named_types[node] = type
+    node
+  end
+
+  # The refusal of a block for a block parameter that writes a type which is no proc type, told at the type written.
+  private def refuse_block_type(blk : Block, restriction : ASTNode, rec_type : Type, definition : Def) : Nil
+    named = @program.remove_alias(lookup_def_return(restriction, rec_type, definition))
+    message = "expected block type to be a function type, not #{named.to_s}"
+    if named.is_a?(GenericClassType) && named.full_name == "Proc"
+      message = "can't create an instance of generic class #{named.to_s} without specifying its type vars"
+    end
+    refuse(blk, ErrorSites.at(restriction, message))
+    nil
+  end
+
+  # The types a block parameter's *notation* gives a block, a splat being its tuple's members (hosted call.cr 1255-1274).
+  # Nil after refusing the splat of something else.
+  def block_input_types(blk : Block, notation : ProcNotation, rec_type : Type, definition : Def) : Array(Type)?
+    types = [] of Type
+    inputs = notation.inputs
+    return types if inputs.nil?
+    inputs.each do |input|
+      if input.is_a?(Splat)
+        spread = @program.remove_alias(lookup_def_return(input.as(Splat).exp, rec_type, definition))
+        unless spread.is_a?(TupleInstanceType)
+          refuse(blk, ErrorSites.at(input, "expected type to be a tuple type, not #{spread.to_s}"))
+          return nil
+        end
+        spread.as(TupleInstanceType).tuple_types.each { |member| types << TypeQueries.virtual_type(member) }
+      else
+        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))
+      end
+    end
+    types
+  end
+
   # Return annotations belong to the callee's match context, not the caller's.
   def lookup_def_return(node : ASTNode, owner : Type?, definition : Def) : Type
     saved_def = @current_def
@@ -10917,13 +10957,14 @@ pub class MainVisitor < TypeNodeHost
         if ba = target_def.block_arg
           # Hosted match_block_arg (call.cr 1330-1420): an untyped `&block` the body reads is typed as `&block : ->`,
           # a proc of no arguments returning nil.
-          if restriction = ba.restriction || ProcNotation.new
-            if restriction.is_a?(ProcNotation)
-              notation = restriction.as(ProcNotation)
-              input_types = [] of Type
-              if inputs = notation.inputs
-                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }
-              end
+          restriction = ba.restriction
+          if restriction && block_notation(target_def, rec_type).nil?
+            refuse_block_type(blk, restriction, rec_type, target_def)
+            return nil
+          end
+          if notation = block_notation(target_def, rec_type) || ProcNotation.new
+            if taken_types = block_input_types(blk, notation, rec_type, target_def)
+              input_types = taken_types
               if existing = blk.fun_literal
                 captured_block_type = child_type(existing)
                 # Hosted call.cr:1424-1432 restricts every typed ProcLiteral's
@@ -11936,9 +11977,8 @@ pub class MainVisitor < TypeNodeHost
     return true if blk.nil?
     ba = target_def.block_arg
     return true if ba.nil?
-    restriction = ba.restriction
-    return true unless restriction.is_a?(ProcNotation)
-    notation = restriction.as(ProcNotation)
+    notation = block_notation(target_def, rec_type)
+    return true if notation.nil?
     output = notation.output
     return true if output.nil?
     return true if output.is_a?(Underscore)
@@ -11949,17 +11989,12 @@ pub class MainVisitor < TypeNodeHost
     inputs = notation.inputs || [] of ASTNode
     i = 0
     while i < inputs.size
-      return true if inputs[i].is_a?(Splat) || FreeBindings.unbound?(inputs[i], free, output_bound)
+      return true if FreeBindings.unbound?(inputs[i], free, output_bound)
       i += 1
     end
-    input_types = [] of Type
-    i = 0
-    while i < inputs.size
-      input_type = TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def)))
-      return true if input_type.is_a?(UnresolvedType)
-      input_types << input_type
-      i += 1
-    end
+    input_types = block_input_types(blk, notation, rec_type, target_def)
+    return false if input_types.nil?
+    return true if input_types.any? { |type| type.is_a?(UnresolvedType) }
     block_type = type_block_before_body(blk, input_types, writer_type)
     anchor : ASTNode = blk
     if s = site
@@ -11988,7 +12023,12 @@ pub class MainVisitor < TypeNodeHost
     end
     @def_free_types[target_def] = output_bound unless output_bound.empty?
     set_type(blk, block_type)
-    return true if FreeBindings.unbound?(output, free, output_bound)
+    if FreeBindings.unbound?(output, free, output_bound)
+      # `& : Int32 -> Array(U)` whose block answers an Int32 (hosted call.cr 1489-1504): nothing of it matched.
+      return true if output.is_a?(Path) || block_type.is_a?(NoReturnType) || unbound_output_takes?(output, block_type, free, output_bound, rec_type, target_def)
+      refuse(anchor, "expected block to return #{output}, not #{block_type.to_s}")
+      return false
+    end
     expected = lookup_def_return(output, rec_type, target_def)
     unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
       refuse(anchor, "expected block to return #{expected.to_s}, not #{block_type.to_s}")
@@ -13538,7 +13578,7 @@ pub class MainVisitor < TypeNodeHost
       end
       unless block_type.is_a?(ProcInstanceType)
         @needs_type_filters = saved_call_ntf
-        return refuse(node, "expected a function type, not #{block_type.as(Type).to_s}")
+        return refuse(block_arg, "expected a function type, not #{block_type.as(Type).to_s}")
       end
       vars = [] of Var
       args = [] of ASTNode

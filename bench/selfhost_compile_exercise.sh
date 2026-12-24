@@ -4758,8 +4758,8 @@ mutate_compiler_source "a captured block's output binds without the type system"
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
 mutate_compiler_source "a captured block's input keeps the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, target_def)) }' \
+  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
+  '        types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, definition))' \
   -- check_port_fn alias_imports_port
 # An alias is read with the imports of the file that wrote it.
 mutate_compiler_source "an alias is read with the imports of the file that asks for it" \
@@ -5673,8 +5673,8 @@ mutate_compiler_source "a proc literal in a class method of a generic class has 
 # A block's input and a generic's argument written under free variables are the virtual type of a class with subclasses.
 mutate_compiler_source "a captured block's input is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
-  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
+  '        types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition))' \
   -- check_port_fn virtual_args_port
 mutate_compiler_source "a generic's argument under a free variable is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -6058,15 +6058,10 @@ mutate_compiler_source "a free variable's type node has no type arguments" \
   '    if members = (type_var_nodes(owner) if false)' \
   -- check_port_fn macro_type_class_port
 # A block's input types are virtual types.
-mutate_compiler_source "a yielded block's input type is the plain class" \
+mutate_compiler_source "a block's input type is the plain class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      input_type = TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def)))' \
-  '      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))' \
-  -- check_port_fn block_input_virtual_port
-mutate_compiler_source "a captured block's input type is the plain class" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
-  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
+  '        types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition))' \
   -- check_port_fn block_input_virtual_port
 # A lib's alias is the type it names in a fun's argument and return types; a typedef'd pointer is called as the pointer is.
 mutate_compiler_source "a lib fun's argument type keeps the alias written" \

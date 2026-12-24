@@ -1942,7 +1942,7 @@ prove_mutation "a typeof in a local's declared type is looked up as a constant" 
   builds_mutation_check pipeline_typeof_declaration "undefined constant typeof(x)" || status=1
 FORWARD_REFUSED="read before assignment to local variable 'block'"
 prove_mutation "an untyped captured block parameter is not typed as a proc" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          if restriction = ba.restriction || ProcNotation.new' '          if restriction = ba.restriction' -- \
+  '          if notation = block_notation(target_def, rec_type) || ProcNotation.new' '          if notation = block_notation(target_def, rec_type)' -- \
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
 prove_mutation "a captured block parameter with no output returns the block's value" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1977,7 +1977,7 @@ prove_mutation "a yield with fewer values than its block's parameters is not ref
   refuses_with_mutation_check pipeline_yield_too_many_block_params_broken "too many block parameters (given 2, expected maximum 1)" || status=1
 prove_mutation "an unread block's splat parameter takes one input, not a tuple of them" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          spread.insert(splat_index, tuple_type_of(@program, packed))' '          spread.insert(splat_index, packed[0])' -- \
+  '      return inputs[0, splat_index] + [tuple_type_of(@program, packed)] +' '      return inputs[0, splat_index] + [packed[0]] +' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_splat_broken "expected block to return Int32, not String" || status=1
 # Two guards leave a generated new's variable only its initialize's block output names to the call: the generated-new one
 # (the generated def carries no block parameter) and the one for a variable no text of the def names (hosted

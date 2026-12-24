@@ -1031,6 +1031,11 @@ late_narrowing_port() {
 dead_ends_port() {
   prelude_port dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi
 }
+# What ends its own flow and not the caller's: a program each, since one call that is noticed types the whole program again.
+dead_end_port() { prelude_port "dead_end_$1" "$REPO/bench/fixtures/compile_dead_ends" "$1.iyi"; }
+dead_end_call_port() { dead_end_port call; }
+dead_end_loop_port() { dead_end_port loop; }
+dead_end_block_port() { dead_end_port block; }
 # A closure made in a yielded block is typed with what the block leaves its variables.
 block_closures_port() {
   prelude_port block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi
@@ -1873,16 +1878,26 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_ends.txt")" = "$(printf 'before\n1\n13\n1\n23\n23\n43\n30\nzero\n1\n9\n10\n11\nleft\nstays c Char\nout c 1\nout c 0\nInt32\nString\ncalled 5\nlooped 6\nyielded 7')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_ends.txt")" = "$(printf 'before\n1\n13\n1\n23\n23\n43\n30\nzero\n1\n9\n10\n11\nleft\nstays c Char\nout c 1\nout c 0\nInt32\nString')" ] \
    && dead_ends_port; then
   echo "  compile_dead_ends: identical stdout ($(tr -d '\r' < "$WORK/out_cr_dead_ends.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_dead_ends diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
+for part in call loop block; do
+  rm -f "$WORK/why"
+  if prelude_shipped "dead_end_$part" "$REPO/bench/fixtures/compile_dead_ends" "$part.iyi" \
+     && [ "$(tr -d '\r' < "$WORK/out_cr_dead_end_$part.txt")" = 'after 5' ] && dead_end_port "$part"; then
+    echo "  compile_dead_ends/$part: identical stdout"
+  else
+    echo "  FAIL: compile_dead_ends/$part diverged: $(cat "$WORK/why" 2>/dev/null)"
+    status=1
+  fi
+done
 rm -f "$WORK/why"
 if prelude_shipped block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_block_closures.txt")" = "$(printf '(Int32 | String) 2\n(Int32 | String) w\n(Int32 | String) 2\n(Int32 | String) w\n(Float64 | Nil) \ntrue 1\ntrue 2\n(Float64 | Nil) 1.5\nfalse 1\nfalse 2\n1\n4\n4\n(Char | Int32) c\n(Char | Int32) 1\n(Char | Int32) 1\n(Char | Int32) 2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_closures.txt")" = "$(printf '(Int32 | String) 2\n(Int32 | String) w\n(Int32 | String) 2\n(Int32 | String) w\n(Float64 | Nil) \ntrue 1\ntrue 2\n(Float64 | Nil) 1.5\nfalse 1\nfalse 2\n1\n4\n4\n(Char | Int32) c\n(Char | Int32) 1\n(Char | Int32) 1\n(Char | Int32) 2\n(Int32 | String | Nil) 1\n(Int32 | String | Nil) 1\ns\n(Int32 | String | Nil) x\n(Int32 | String | Nil) x\ns')" ] \
    && block_closures_port; then
   echo "  compile_block_closures: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_closures.txt" | tr '\n' ' '))"
 else
@@ -1909,7 +1924,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped pointer_union "$REPO/bench/fixtures/compile_pointer_union" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_union.txt")" = "$(printf '(Int32 | Node | String)\n5\n(Int32 | Node | String)\nstr\n(Int32 | Node | String)\nnode\n9\nchanged\nother\ncopy 4\nhash 4\narray 8\n3\n4\n8\n7\n1\n8\n8\n10\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\nt1\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\n40\n41\n50\n41\n51\n60\n61\n60\nfalse\n70\n71\nB\nB')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_union.txt")" = "$(printf '(Int32 | Node | String)\n5\n(Int32 | Node | String)\nstr\n(Int32 | Node | String)\nnode\n9\nchanged\nother\ncopy 4\nhash 4\narray 8\n3\n4\n8\n7\n1\n8\n8\n10\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\nt1\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\n40\n41\n50\n41\n51\n7\nseven\n60\n61\n60\nfalse\n70\n71\nB\nB')" ] \
    && pointer_union_port; then
   echo "  compile_pointer_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_union.txt" | tr '\n' ' '))"
 else
@@ -2799,6 +2814,7 @@ refusal_parity "a trait with an associated type named bare is no union member of
 refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
 refusal_parity "a captured block whose type its call needs, ending in a call nothing answers" bench/fixtures/compile_untyped_block_refused.iyi
+refusal_parity "a call in a captured block that a loop types again" bench/fixtures/compile_closure_refused_again.iyi
 # 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
 # it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
 refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
@@ -3387,6 +3403,9 @@ check_refusal() {
       ;;
     compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
       expected="can't use Coll in unions yet, use a more specific type"
+      ;;
+    compile_closure_refused_again.iyi)
+      expected="undefined method 'size' for Int32"
       ;;
     compile_untyped_block_refused.iyi)
       expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
@@ -5416,6 +5435,18 @@ mutate_compiler_source "a closure in a yielded block is typed again only where a
   '    @settle_depth > 0 || @loop_hint_depth > 0' \
   '    @settle_depth > 0' \
   -- check_port_fn block_closures_port
+# A pass thrown away takes back the types of the literal's own locals, so the literal goes with them.
+mutate_compiler_source "a proc literal typed in a pass thrown away stands" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      note_settle_type(node)\n      set_type(node, TypeQueries.proc_of' \
+  '      set_type(node, TypeQueries.proc_of' \
+  -- check_port_fn block_closures_port
+# A pass thrown away takes a closure's refusals along.
+mutate_compiler_source "a closure refused in a pass thrown away is taken as it was" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    return false if made.refused\n' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi"
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5451,19 +5482,19 @@ mutate_compiler_source "a call whose body ends its flow ends the caller's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    @flow_dead = old_flow_dead\n    @with_scope = old_with_scope' \
   $'    @with_scope = old_with_scope' \
-  -- check_port_fn dead_ends_port
+  -- check_port_fn dead_end_call_port
 # A loop may not have turned once.
 mutate_compiler_source "a loop whose body ends the flow ends the code after it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    # A body that ends the flow does not end it after the loop: the condition may not have held once.\n    @flow_dead = false\n' \
   $'' \
-  -- check_port_fn dead_ends_port
+  -- check_port_fn dead_end_loop_port
 # A block ends itself, not the def that yields to it.
 mutate_compiler_source "a block that ends its flow ends the code after the yield" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    @flow_dead = old_flow_dead\n    @current_in_new = old_in_new' \
   $'    @current_in_new = old_in_new' \
-  -- check_port_fn dead_ends_port
+  -- check_port_fn dead_end_block_port
 # Hosted's visitor of a block has no loop.
 mutate_compiler_source "a block written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \
@@ -5482,11 +5513,25 @@ mutate_compiler_source "an overload that takes some members of a union binds its
   $'    made.kept_bound = bound if narrowed\n' \
   '' \
   -- check_port_fn union_members_free_port
-# The value written through a pointer in a union is widened to what the pointer holds.
-mutate_compiler_source "value= on a union of pointers stores a value of the argument's type" \
+# Each arm of a call on a union of pointers is the primitive of its own pointer.
+mutate_compiler_source "a pointer in a union of them has no primitives" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  if name.starts_with?("pointer_")
+' \
+  '  if name.starts_with?("pointer_") && false
+' \
+  -- check_port_fn pointer_union_port
+# The value written through a pointer is widened to what the pointer holds.
+mutate_compiler_source "value= on a pointer stores a value of the argument's type" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '    assign(low, values[0], target, actual, values[1])' \
   '    assign(low, values[0], target, target, values[1])' \
+  -- check_port_fn pointer_union_port
+# An aggregate given to `value=` stays the address it is at.
+mutate_compiler_source "value= on a union of pointers takes an aggregate loaded" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  ' && primitive_name(arm.definition.body) != "pointer_set"' \
+  '' \
   -- check_port_fn pointer_union_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \

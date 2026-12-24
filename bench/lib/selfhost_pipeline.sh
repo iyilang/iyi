@@ -2701,7 +2701,7 @@ fi
 # programs of the NoReturn battery printed the wrong panic). Each mutation drops one refusal: that literal builds. A literal
 # another element or its `of` gives a type runs (pipeline_noreturn_literals, above): the last mutation refuses it.
 NORETURN_LITERAL_REFUSAL="that is a call with a NoReturn argument"
-for literal_fixture in pipeline_noreturn_literal_array pipeline_noreturn_literal_hash; do
+for literal_fixture in pipeline_noreturn_literal_array pipeline_noreturn_literal_hash pipeline_noreturn_literal_case; do
   if gate_run "$IYI" build -o "$WORK_NATIVE/$literal_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$literal_fixture.iyi" > "$WORK/$literal_fixture.hosted" 2>&1; then
     if port_refuses_with "$WORK/tool$EXE" "$literal_fixture" "$NORETURN_LITERAL_REFUSAL"; then
       echo "  $literal_fixture built by hosted, refused by the port: $NORETURN_LITERAL_REFUSAL"
@@ -2718,6 +2718,11 @@ prove_mutation "an array literal element that is a call with a NoReturn argument
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    refuse_noreturn_entry(node, "an array literal element")' '    nil' -- \
   refuses_with_mutation_check pipeline_noreturn_literal_array "$NORETURN_LITERAL_REFUSAL" || status=1
+prove_mutation "an array literal in an arm of a case is expanded with the case" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  $'  def transform(node : ArrayLiteral) : ASTNode\n    return node if visited_apart?(node)' \
+  '  def transform(node : ArrayLiteral) : ASTNode' -- \
+  refuses_with_mutation_check pipeline_noreturn_literal_case "$NORETURN_LITERAL_REFUSAL" || status=1
 prove_mutation "a hash literal entry that is a call with a NoReturn argument is typed as written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    refuse_noreturn_entry(node, "a hash literal entry")' '    nil' -- \

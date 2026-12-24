@@ -4467,7 +4467,8 @@ mutate_compiler_source "a named argument's free variable restriction is looked u
   '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
   '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
   -- check_port_fn free_nil_default_port
-# The classes of a union a def with free variables answers are virtual types.
+# The classes of a union a def with free variables answers are virtual types. What holds a union makes its members virtual too
+# (types.iyi virtual_type): the check switches that rule off.
 mutate_compiler_source "a union looked up with free variables holds plain classes" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
@@ -4476,7 +4477,10 @@ mutate_compiler_source "a union looked up with free variables holds plain classe
   '      member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
       return member if member.is_a?(LookupError)
       members << member.as(Type)' \
-  -- check_port_fn free_union_virtual_port
+  -- mutation_with_line "$REPO/src/compiler/types/types.iyi" \
+  '      if members.any? { |member| virtual_type(member) != member }' \
+  '      if false' \
+  check_port_fn free_union_virtual_port
 # What a macro reads of the type a free variable names: its metaclass and its type arguments.
 mutate_compiler_source "a free variable's type node reads no relatives" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \

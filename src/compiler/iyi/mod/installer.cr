@@ -120,14 +120,15 @@ module Iyi::Mod
       end
     end
 
-    # What *root*'s graph selects, and nothing else. An exploratory walk
-    # verifies known manifest hashes but does not write, so `mod tidy
-    # --check` and trials of a manifest leave the project untouched.
-    def self.selections(dir : String, root : ModFile, sums : Sum::Checker? = nil) : Array(Selection)
+    # What *root*'s graph selects, and every requirement edge it read. An
+    # exploratory walk verifies known manifest hashes but does not write, so
+    # `mod graph`, `mod why`, `mod tidy --check` and trials of a manifest
+    # leave the project untouched.
+    def self.resolution(dir : String, root : ModFile, sums : Sum::Checker? = nil) : Resolution
       replaced = replaced_directories(dir, root)
       manifests = {} of String => ModFile
       checks = sums || Sum.checker(dir)
-      Resolver.resolve(root) do |path, version|
+      Resolver.resolve_with_edges(root) do |path, version|
         if local = replaced[path]?
           manifests[path] ||= local_manifest(path, local, root.replacements[path])
         else
@@ -136,6 +137,11 @@ module Iyi::Mod
           ModFile.parse(text, source)
         end
       end
+    end
+
+    # What *root*'s graph selects, and nothing else.
+    def self.selections(dir : String, root : ModFile, sums : Sum::Checker? = nil) : Array(Selection)
+      resolution(dir, root, sums).selections
     end
 
     # Each replacement's directory, made absolute against the manifest's

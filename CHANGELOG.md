@@ -203,6 +203,16 @@
   variable set, the refusals, and a mutation proof that a setter which
   checks the value and never hands it to the collector is caught.
 
+- **`iyi mod graph` and `iyi mod why MODULE` explain the selected module
+  graph** (SPEC.md III.7). `graph` prints every requirement edge the
+  resolver read - root edges without a version, dependency edges at the
+  exact version whose manifest wrote them, including a version MVS outbids -
+  and `why` names the highest minimum selected for a module and every
+  requirement that asks for it, each with a path from the root. Neither
+  writes `iyi.mod` or `iyi.sum`, and the self-hosted command driver parses
+  both verbs as the hosted one does; `bench/packages_get.sh` and
+  `bench/selfhost_command_exercise.sh` hold them.
+
 - **The self-hosted compiler builds, as the hosted one does, programs it
   refused or built differently** (sdogruyol). The loader takes a program
   that requires the prelude itself, a require cycle (a file being loaded

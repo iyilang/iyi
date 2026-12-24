@@ -8189,6 +8189,17 @@ so there is no second kind of line to keep in step. `iyi.sum` keeps one
 entry per module that builds. `--check` writes nothing and exits 1 when a
 change is due.
 
+**`iyi mod graph` and `iyi mod why` read the graph MVS walks.** `graph`
+prints one edge per requirement the resolver read: the root module names
+each line without a version of its own, and a dependency is named at the
+exact version whose manifest wrote the edge, including a version another
+minimum outbids because its requirements still count. `why MODULE` names
+the selected version - the highest minimum - and every requirement that
+asks for the module, each with a path from the root to the manifest that
+wrote it; a requirement read from an outbid manifest is included too. A
+module nothing requires is named as such rather than handed an empty
+answer, and neither verb writes `iyi.mod` or `iyi.sum`.
+
 **A package's reach is said when it arrives and when it moves.** Go's
 `go get` names the version and nothing about what came with it; an
 upgrade that starts opening sockets reads the same as one that fixed a

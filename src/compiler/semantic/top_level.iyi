@@ -2959,6 +2959,8 @@ pub class NonGenericClassType < ClassType
   # `extern_union?` for a union.
   property extern : Bool = false
   property extern_union : Bool = false
+  # Marked `@[Packed]`: its fields follow one another with nothing between them (hosted `packed?`).
+  property packed : Bool = false
 
   # The hosted program makes `Nil`, `Bool`, `Char`, the integers, the floats and `Symbol` PrimitiveTypes, for which
   # `class?` is false; the port declares them as plain classes of the program's own table.
@@ -9148,6 +9150,10 @@ pub class TopLevelVisitor < Visitor
     found
   end
 
+  def packed_annotation?(ann : Annotation) : Bool
+    lookup_annotation_type(ann.path).object_id == @program.types["Packed"].object_id
+  end
+
   # Hosted lookup_annotation (semantic_visitor.cr 2297-2311), asked of every annotation written before a declaration that
   # takes them (process_annotations): one that names no type, or a type that is no annotation, is an error, and the
   # declaration is not read past it.
@@ -9180,6 +9186,8 @@ pub class TopLevelVisitor < Visitor
       end
       refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id
       type.add_annotation(annotation_type.as(AnnotationType), ann)
+      # Hosted top_level_visitor.cr 310: on a struct that is not generic.
+      type.as(NonGenericClassType).packed = true if type.is_a?(NonGenericClassType) && type.struct? && packed_annotation?(ann)
       if annotation_type.object_id == @program.types["Share"].object_id
         # A claim, kept for a module that says it handles what the compiler does not check
         # (hosted top_level_visitor.cr 239-250, SPEC.md III.13).
@@ -11489,6 +11497,7 @@ pub class TopLevelVisitor < Visitor
     type.struct = true
     type.extern = true
     type.extern_union = node.union
+    type.packed = !node.union && @pending_annotations.any? { |ann| packed_annotation?(ann) }
     if loc = node.location
       type.add_location(loc)
     end

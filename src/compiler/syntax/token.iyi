@@ -575,6 +575,13 @@ pub class Token
   @file_index : Int32 = -1
   @extra_index : Int32 = -1
 
+  # The token is in the file *index* names, where no macro and no pragma has put it elsewhere: what `location` would ask.
+  def in_file(index : Int32) : Nil
+    @file_index = index
+    @extra_index = 0
+    nil
+  end
+
   def filename=(value : String) : String
     @file_index = -1
     @filename = value

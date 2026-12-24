@@ -1,0 +1,123 @@
+# The files a program is going to read, parsed on several threads before the loader comes to them.
+#
+# The loader reads a file where an `import` or a `require` reaches it, depth first and once, and it decides everything: what
+# a name resolves to, in which order files stand, what is refused. All of that is unchanged. But what a file parses to
+# depends on its text, its name and the package its header is read under, and on nothing the walk has done; so the files the
+# program names are guessed first, from their text alone, and parsed side by side. The loader takes a tree it finds here for
+# the same text under the same name and package, and parses the file itself otherwise. A guess that is wrong costs time only.
+@[Unsafe("the parses run side by side: each writes its own tree and what it noted, and nobody adds a place's file or a host name meanwhile")]
+module compiler/parse_ahead
+
+import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
+import compiler/foundation/location::{LocationTable}
+import compiler/syntax/ast::{ASTNode}
+import compiler/syntax/parser::{Parser}
+import std/file
+
+# One file to parse: its name as the loader will call it, its text, and the package it is read under.
+pub class AheadFile
+  getter name : String
+  getter source : String
+  getter package : String?
+  getter place : Int32
+  property parser : Parser? = nil
+  property tree : ASTNode? = nil
+
+  def initialize(@name : String, @source : String, @package : String?)
+    @place = LocationTable.file_index(@name, "", false)
+  end
+end
+
+# A thread's text for each this many bytes: a megabyte of the standard library takes 60 ms alone.
+AHEAD_SHARE = 131072_i64
+
+class ParseWork < ParallelWork
+  def initialize(@files : Array(AheadFile))
+  end
+
+  # A parse that ends in a refusal, or meets what only the loader's own can read, leaves no tree and ends this worker.
+  def run(step : Int32, worker : Int32) : Nil
+    file = @files[step]
+    parser = Parser.new(file.source, file.name)
+    parser.host_paths = true
+    parser.iyi_package_name = file.package
+    parser.read_apart(file.place)
+    file.tree = parser.parse_text
+    file.parser = parser
+    nil
+  end
+end
+
+pub class ParseAhead
+  @files : Hash(String, AheadFile) = Hash(String, AheadFile).new
+
+  # Whether a parse can be made beside another at all: not with one thread.
+  def self.possible? : Bool
+    parallel_threads(2, AHEAD_SHARE * 2, AHEAD_SHARE) > 1
+  end
+
+  # Parses *files* now, when there is work for more than one thread.
+  def initialize(files : Array(AheadFile))
+    weight = files.sum { |file| file.source.bytesize.to_i64 }
+    threads = parallel_threads(files.size, weight, AHEAD_SHARE)
+    if threads > 1
+      # The longest file is the one everyone waits for.
+      order = files.dup
+      order.sort_in_place_by { |file| -file.source.bytesize }
+      run_parallel(ParseWork.new(order), order.size, threads)
+      files.each { |file| @files[file.name] = file if file.tree }
+    end
+  end
+
+  # The tree of *name*, whose text the loader read as *source*, or nil. It is given once.
+  def take(name : String, source : String, package : String?) : ASTNode?
+    file = @files.delete(name)
+    return nil if file.nil? || file.package != package || file.source != source
+    if parser = file.parser
+      parser.tell_notes
+    end
+    file.tree
+  end
+end
+
+# The paths *text*'s lines import and require: {path, whether it is an import}. Read from the text alone, so a guess: a line
+# that begins with `import` or `require` names a file, but one deep in a macro's conditions, which most programs do not meet.
+pub def written_loads(text : String) : Array(Tuple(String, Bool))
+  found = [] of Tuple(String, Bool)
+  depth = 0
+  start = 0
+  size = text.bytesize
+  while start < size
+    stop = text.byte_index("\n", start) || size
+    at = start
+    while at < stop && (text.byte_at(at) == 32_u8 || text.byte_at(at) == 9_u8)
+      at += 1
+    end
+    case at < stop ? text.byte_at(at) : 0_u8
+    when 123_u8 # {
+      if stop - at > 5 && text.byte_at(at + 1) == 37_u8
+        line = text[at, stop - at]
+        depth += 1 if line.starts_with?("{% if ") || line.starts_with?("{% unless ") || line.starts_with?("{% for ")
+        depth -= 1 if line.includes?("{% end %}")
+      end
+    when 105_u8, 112_u8, 114_u8 # i, p, r
+      line = text[at, stop - at]
+      if line.starts_with?("require \"")
+        quote = line.byte_index("\"", 9)
+        found << {line[9, quote - 9], false} if quote && depth < 2
+      else
+        line = line[4, line.bytesize - 4] if line.starts_with?("pub import ")
+        if line.starts_with?("import ") && at == start
+          from = 7
+          to = from
+          while to < line.bytesize && (byte = line.byte_at(to)) != 58_u8 && byte != 32_u8 && byte != 35_u8 && byte != 13_u8
+            to += 1
+          end
+          found << {line[from, to - from], true} if to > from
+        end
+      end
+    end
+    start = stop + 1
+  end
+  found
+end

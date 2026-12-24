@@ -253,7 +253,32 @@ pub class Parser < Lexer
   end
 
   def token_end_location : Location
-    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file, @macro_site_column, @macro_text)
+    place_at(@line_number, @column_number > 0 ? @column_number - 1 : 0)
+  end
+
+  # What the parse noted for the whole compile: the calls written with a `!`, those behind a `//` (CallMarks), and the defs
+  # that read their block (CapturingDefs).
+  @banged : Array(Location) = [] of Location
+  @divided : Array({Location, Location}) = [] of {Location, Location}
+  @capturing : Array(String) = [] of String
+
+  # The text is parsed on a thread beside others (`parse_text`): its file's place is known (*place*), and a text that names
+  # places elsewhere, asks for the file's host name or is refused ends the parse.
+  def read_apart(place : Int32) : Nil
+    @apart = true
+    @source_place = place
+    leave_apart if location_pragma_text?
+    nil
+  end
+
+  def tell_notes : Nil
+    @banged.each { |place| CallMarks.bang(place) }
+    @divided.each { |pair| CallMarks.divide(pair[0], pair[1]) }
+    @capturing.each { |name| CapturingDefs.add(name) }
+    @banged.clear
+    @divided.clear
+    @capturing.clear
+    nil
   end
 
   def set_slash_is_regex(val : Bool) : Nil
@@ -277,6 +302,13 @@ pub class Parser < Lexer
   end
 
   def parse : ASTNode
+    tree = parse_text
+    tell_notes
+    tree
+  end
+
+  # `parse`, with what the text noted for the whole compile left untold (tell_notes).
+  def parse_text : ASTNode
     next_token_skip_statement_end
     nodes = parse_expressions
     check_end_of_file
@@ -1184,7 +1216,9 @@ pub class Parser < Lexer
   # nothing has their names (hosted iyi_mark_after_floor_div).
   private def mark_after_division(node : ASTNode, at : Location) : Nil
     return nil unless node.is_a?(Call) && node.as(Call).obj.nil?
-    CallMarks.divide(node.location, at)
+    if place = node.location
+      @divided << {place, at}
+    end
     node.as(Call).args.each { |arg| mark_after_division(arg, at) }
     nil
   end
@@ -1423,7 +1457,9 @@ pub class Parser < Lexer
           syntax_error("`!` can't propagate out of a `defer`\n\nA `defer` runs while the scope is already being left, and may be\ncarrying an error of its own. Handle the failure here \u2014 `.or_panic`\nor ignore it \u2014 see SPEC.md III.1.4.")
         end
         check_void_value(res, location)
-        CallMarks.bang(res.location) if res.is_a?(Call)
+        if res.is_a?(Call) && (place = res.location)
+          @banged << place
+        end
         res = Propagate.new(res).at(location)
         next_token
         if @token.type == TokenKind::SPACE
@@ -1669,10 +1705,12 @@ pub class Parser < Lexer
     when TokenKind::MAGIC_END_LINE
       syntax_error("__END_LINE__ can only be used in default parameter value", @token.location)
     when TokenKind::MAGIC_FILE
+      leave_apart
       loc = @token.location
       file = @host_paths && !loc.pragma_file ? HostNames.of(loc.filename) : loc.filename
       node_and_next_token(StringLiteral.new(file).at(loc))
     when TokenKind::MAGIC_DIR
+      leave_apart
       loc = @token.location
       dir = @host_paths && !loc.pragma_file ? MagicConstant.expand_host_dir(loc) : MagicConstant.expand_dir(loc)
       node_and_next_token(StringLiteral.new(dir).at(loc))
@@ -4749,6 +4787,7 @@ pub class Parser < Lexer
     if @type_nest > 0
       # Hosted `raise "...", @token` (parser.cr parse_require) is printed as its bare sentence, with no `Syntax error in`
       # location: a program refused for it says exactly that.
+      leave_apart
       message = "can't require inside type declarations"
       @refusal = SyntaxException.new(message, location.line_number, location.column_number, location.filename)
       refuse(ErrorTelling.on? ? ErrorTelling.note(message, message, location, 0) : message)
@@ -5768,7 +5807,7 @@ pub class Parser < Lexer
     a_def.calls_initialize = @calls_initialize
     a_def.calls_previous_def = @calls_previous_def
     a_def.uses_block_arg = @uses_block_arg
-    CapturingDefs.add(a_def.name) if @uses_block_arg
+    @capturing << a_def.name if @uses_block_arg
     a_def.macro_yields = @definition_macro_yields
     prepare_parse_def
     a_def

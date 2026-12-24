@@ -27,6 +27,7 @@ import compiler/mod/resolution::{ImportResolution}
 import compiler/mod/zip::{ModZip}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/foundation/location::{Location, MacroTexts}
+import compiler/parse_ahead::{AheadFile, ParseAhead, written_loads}
 
 # Resolves module import paths against search paths and relative directories.
 pub class IyiPath
@@ -598,6 +599,8 @@ pub class Loader
   # The imports being loaded, outermost first, by the path each resolved to: a refusal that is no one node's is told under
   # each of them (hosted `while importing "x"`, SemanticVisitor#import_file).
   property import_trail : Array(String)
+  # The trees of the files guessed and parsed before the walk (ParseAhead).
+  @ahead : ParseAhead? = nil
 
   def initialize(@iyi_path : IyiPath = IyiPath.new)
     @import_trail = [] of String
@@ -663,9 +666,11 @@ pub class Loader
       unless prelude_fn = found_prelude
         refuse_missing_prelude(cleaned_root)
       end
+      @ahead = ParseAhead.new(ahead_files(Loader.clean_path(prelude_fn), cleaned_root)) if ParseAhead.possible?
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     end
     resolve_file(cleaned_root, nil, true)
+    @ahead = nil
     @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
     resolve_finished_hooks
 
@@ -847,6 +852,63 @@ pub class Loader
     fn
   end
 
+  # The files the walk is likely to load, the prelude's and the entry's *root* first: what each names is read from its text
+  # (written_loads) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
+  # wrong is not asked for, and one that is not guessed is parsed by the walk.
+  private def ahead_files(prelude : String, root : String) : Array(AheadFile)
+    files = [] of AheadFile
+    seen = Set(String).new
+    # Each file with the package its own imports are read in.
+    queue = [{prelude, nil, nil}] of {String, String?, Tuple(String, String)?}
+    if entry = EntrySource.read?(root)
+      header = IyiPath.module_header_of(entry)
+      queue << {root, header ? root_package_name_for(header, root) : nil, nil}
+    end
+    at = 0
+    while at < queue.size
+      name, package, checkout = queue[at]
+      at += 1
+      next if seen.includes?(name)
+      seen.add(name)
+      source = EntrySource.read?(name)
+      next if source.nil? || ModZip.malformed_at(source)
+      files << AheadFile.new(name, source, package)
+      written_loads(source).each do |path, imported|
+        if imported
+          if load = ahead_import(path, checkout)
+            queue << load
+          end
+        elsif path.starts_with?(".") && !path.ends_with?("*")
+          found = Loader.collapse(Loader.clean_path(Loader.join(Loader.dirname(name), path.ends_with?(".iyi") ? path : "#{path}.iyi")))
+          queue << {found, nil, nil}
+        end
+      end
+    end
+    files
+  end
+
+  # The file an `import` of *written* most likely loads, the package its header is read under and the checkout it is in.
+  private def ahead_import(written : String, checkout : Tuple(String, String)?) : {String, String?, Tuple(String, String)?}?
+    path = checkout ? written : Installer.expand(written, @mod_table)
+    if (inside = checkout) && !path.includes?(".")
+      own = Loader.clean_path(File.join(inside[1], "#{path}.iyi"))
+      return {own, ModFile.package_name(inside[0]), inside} if File.file?(own)
+    end
+    @mod_table.each do |prefix, dir|
+      next unless path == prefix || path.starts_with?(prefix + "/")
+      inner = path == prefix ? ModFile.root_module(prefix) : path[prefix.bytesize + 1, path.bytesize - prefix.bytesize - 1]
+      file = Loader.clean_path(File.join(dir, "#{inner}.iyi"))
+      return {file, ModFile.package_name(prefix), {prefix, dir}}
+    end
+    roots = checkout ? @iyi_path.entries : [@project_root, @header_root] + @iyi_path.entries
+    roots.each do |dir|
+      next if dir.nil?
+      file = Loader.clean_path(Loader.join(dir, "#{path}.iyi"))
+      return {file, checkout ? nil : root_package_name_for(path, file), nil} if File.file?(file)
+    end
+    nil
+  end
+
   # Loads *filename*. *by_import*: the entry or an `import` reaches it (the file joins import_chain while it loads).
   # *found_as*: the name hosted gives the file an `import` found (IyiPath#import_raw), nil for the entry and a `require`.
   private def resolve_file(filename : String, importing_file : String?, by_import : Bool, found_as : String? = nil, module_path : String? = nil) : Nil
@@ -902,10 +964,17 @@ pub class Loader
       @file_packages[clean_fn] = inside[0]
     end
 
-    parser = Parser.new(source, clean_fn)
-    parser.host_paths = true
-    parser.iyi_package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
-    ast = parser.parse
+    package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
+    ast : ASTNode? = nil
+    if ahead = @ahead
+      ast = ahead.take(clean_fn, source, package_name)
+    end
+    if ast.nil?
+      parser = Parser.new(source, clean_fn)
+      parser.host_paths = true
+      parser.iyi_package_name = package_name
+      ast = parser.parse
+    end
 
     import_paths = [] of ImportEntry
     user_import_paths = [] of String

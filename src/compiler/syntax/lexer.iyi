@@ -7,7 +7,7 @@ pub import compiler/foundation/errors
 pub import compiler/foundation/enums
 pub import compiler/foundation/string_pool
 pub import compiler/syntax/token
-import compiler/foundation/location::{Location, LocMark}
+import compiler/foundation/location::{Location, LocMark, LocationTable}
 import compiler/foundation/errors::{raise, ErrorTelling, SyntaxException}
 import compiler/foundation/string_pool::{StringPool}
 import std/unicode::{Unicode}
@@ -188,6 +188,10 @@ pub class Lexer
   @stacked_origin : String = ""
   # The file the text was read from, as the lexer was given it.
   @source_name : String = ""
+  # That file's index in the table of places, -1 until a place in it is asked for.
+  @source_place : Int32 = -1
+  # Whether the text is read beside other files, on a thread of its own (Parser#read_apart).
+  @apart : Bool = false
 
   def initialize(source : String, filename : String = "", string_pool : StringPool? = nil)
     # Strip UTF-8 BOM if present (0xEF, 0xBB, 0xBF)
@@ -529,7 +533,24 @@ pub class Lexer
     @token.origin_line = origin_line_here
     @token.pragma_file = @pragma_file
     @token.macro_origin = @origin
+    @token.in_file(source_place) if in_source?
     @place_told = true
+  end
+
+  # Whether the lexer is in the file the text was read from, with nothing a macro or a pragma adds to its places.
+  private def in_source? : Bool
+    !@macro_expansion && !@pragma_file && !@stacked && @macro_text == 0 && @macro_site_line == 0 && @macro_site_column == 0 && @origin.empty? && @filename.object_id == @source_name.object_id
+  end
+
+  private def source_place : Int32
+    @source_place = LocationTable.file_index(@source_name, "", false) if @source_place < 0
+    @source_place
+  end
+
+  # The place *line*, *column* of the text being read.
+  def place_at(line : Int32, column : Int32) : Location
+    return Location.new(source_place, line, column, 0) if in_source?
+    Location.new(@filename, line, column, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file, @macro_site_column, @macro_text)
   end
 
   # Fires the location pragmas at or before *start*, the byte the next token starts at (hosted next_token: one that
@@ -800,13 +821,20 @@ pub class Lexer
     @token
   end
 
+  # Ends a parse that is made apart: the text is read again alone, and what is wrong with it is told then.
+  def leave_apart : Nil
+    IyiScheduler.panic_current("") if @apart
+    nil
+  end
+
   def raise_syntax_error(msg : String, line : Int32 = @line_number, col : Int32 = @column_number) : NoReturn
+    leave_apart
     refuse(noted_syntax_error(msg, Location.new(@filename, line, col, @macro_expansion, @macro_site_line, 0, "", false, @macro_site_column, @macro_text)))
   end
 
   # Ends the read with *text*, in silence when the caller asked for that (quiet_refusal).
   def refuse(text : String) : NoReturn
-    IyiScheduler.panic_current(text) if @quiet_refusal
+    IyiScheduler.panic_current(text) if @quiet_refusal || @apart
     raise text
   end
 

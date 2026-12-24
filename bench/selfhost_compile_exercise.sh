@@ -909,6 +909,10 @@ late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
   prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
 }
+# A block or proc literal written in a loop is in no loop of its own.
+loop_captures_port() {
+  prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
+}
 # Code the typing took for dead and the program reaches panics with the shipped compiler's words, once in each task.
 untyped_reached_port() {
   prelude_port untyped_reached "$REPO/bench/fixtures/compile_untyped_reached" main.iyi || return 1
@@ -1721,6 +1725,15 @@ if late_narrowing_port; then
   echo "  compile_late_narrowing: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_narrowing.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_narrowing: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_captures.txt")" = "$(printf 'Array(Int32)\nblock String s2\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\ncondition (Int32 | String) s2\ncondition (Int32 | String) 1\nliteral String s2\nliteral String s3\nouter (Int32 | String | Nil) 1\nouter (Int32 | String | Nil) s2\nouter (Int32 | String | Nil) s3\n-1\n0\n2\n4\n0\n4\n4\nsunk String f\nsunk String f\n2\ncleanup s2\n2\ncleanup s3\n2\n1\n3')" ] \
+   && loop_captures_port; then
+  echo "  compile_loop_captures: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_captures.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_loop_captures diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4687,6 +4700,18 @@ mutate_compiler_source "a block's write to a variable its branch narrowed out is
   $'        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }\n' \
   '' \
   -- check_port_fn block_narrowed_out_port
+# Hosted's visitor of a block has no loop.
+mutate_compiler_source "a block written in a loop is in that loop" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    walker = ClosureWalk.new(@facts, @visitor, frame, false, true)' \
+  '    walker = ClosureWalk.new(@facts, @visitor, frame, @h_while, true)' \
+  -- check_port_fn loop_captures_port
+# Nor has that of a proc literal.
+mutate_compiler_source "a proc literal written in a loop is in that loop" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))' \
+  '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while))' \
+  -- check_port_fn loop_captures_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \
   "$REPO/src/compiler/lower/class_var.iyi" \

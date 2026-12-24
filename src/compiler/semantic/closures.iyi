@@ -408,7 +408,7 @@ pub class ClosureWalk < Visitor
   # `h_while` and `h_block` are hosted's visitor state where the walk is: a `while` body of this visitor
   # (MainVisitor#inside_while?; each block and proc literal is typed by a visitor of its own with no loop), and a
   # yielded block's visitor outside any `while` in it (MainVisitor#@block, which visit(While) clears for the body).
-  def initialize(@facts : ClosureFacts, @visitor : MainVisitor, @frame : ClosureFrame, @inside_while : Bool = false, @h_while : Bool = false, @h_block : Bool = false)
+  def initialize(@facts : ClosureFacts, @visitor : MainVisitor, @frame : ClosureFrame, @h_while : Bool = false, @h_block : Bool = false)
   end
 
   # Inside a `typeof` (hosted check_closured returns at once there).
@@ -558,13 +558,13 @@ pub class ClosureWalk < Visitor
       if type = value
         binding.record_type(type, @visitor.program)
       end
-      binding.variable.mutably = true if @inside_while
+      binding.variable.mutably = true if @h_while
       capture(name, true)
       hosted_assign(binding, target, true)
       note_block_write(binding, value)
     elsif type = fresh
       bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
-      bound.variable.mutably = true if @inside_while
+      bound.variable.mutably = true if @h_while
       hosted_assign(bound, target, false) if assigns
       note_block_write(bound, value)
     end
@@ -704,17 +704,14 @@ pub class ClosureWalk < Visitor
   end
 
   def visit(node : While) : Bool
-    previous = @inside_while
     saved_while = @h_while
     saved_block = @h_block
-    @inside_while = true
     node.cond.accept(self)
     @h_while = true
     @h_block = false
     node.body.accept(self)
     @h_while = saved_while
     @h_block = saved_block
-    @inside_while = previous
     false
   end
 
@@ -893,7 +890,7 @@ pub class ClosureWalk < Visitor
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
-    walker = ClosureWalk.new(@facts, @visitor, frame, @inside_while, false, true)
+    walker = ClosureWalk.new(@facts, @visitor, frame, false, true)
     node.body.accept(walker)
     walker.mark_stale_writes
     take_block(walker)
@@ -915,7 +912,7 @@ pub class ClosureWalk < Visitor
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
-    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while, false, false))
+    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))
     frame.finish(@visitor.program)
     false
   end

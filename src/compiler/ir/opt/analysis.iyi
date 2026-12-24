@@ -4,7 +4,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, AsmAux}
 import compiler/ir/function::{Function}
 import compiler/ir/numbering::{Numbering, ValueInts, BlockInts}
-import compiler/ir/rows::{int_row}
+import compiler/ir/rows::{int_row, int_row_again}
 
 pub struct Use
   getter user : Inst
@@ -27,11 +27,12 @@ end
 # from the instruction and the index. The entries of a value's uses are a chain, in the order they were added; a chain an
 # edit put out of program order is sorted when it is next asked for.
 #
-# A table is made for a function several times a compile, so it is two rows of numbers and one of instructions, and its
-# making reads each operand once.
+# A table is made for a function several times a compile, so it is two rows of numbers and one of instructions, its making
+# reads each operand once, and the rows of a table nobody holds any more are taken for the next one (`make`).
 pub class DefUse
-  # An entry no chain holds.
-  FREE = -2
+  # What an entry's links are over what is kept of them, so that a zero says that no chain holds the entry (FREE).
+  FREE  = -2
+  SHIFT =  2
 
   # What the row of a value holds, by its place in it, zero where it has none: the first and the last entry of its chain
   # plus 1, how many there are, whether they are out of order, and for an instruction its place in the program plus 1, its
@@ -46,11 +47,28 @@ pub class DefUse
   WIDTH    = 7
 
   @rows : Array(Int32)
-  # By entry: the instruction, and in two numbers the next and the previous entry of the chain, -1 for none.
+  # By entry: the instruction, and in two numbers the next and the previous entry of the chain, -1 for none, each plus SHIFT.
   @users : Array(Inst)
   @links : Array(Int32)
+  # How many numbers the two rows were made for.
+  @rows_room : Int32
+  @links_room : Int32
+  @base : Int32
+  @last_order : Int32
 
   def initialize(fn : Function)
+    @base = 0
+    @last_order = 0
+    @rows = [] of Int32
+    @rows_room = 0
+    @links = [] of Int32
+    @links_room = 0
+    @users = [] of Inst
+    make(fn)
+  end
+
+  # The table of the function as it is now, in the place of what this one held.
+  def make(fn : Function) : Nil
     Numbering.enter(fn)
     @base = Numbering.value_base
     operands = 0
@@ -63,10 +81,16 @@ pub class DefUse
       end
     end
     values = Numbering.value_count
-    @rows = int_row((values + (values >> 3) + 8) * WIDTH, 0)
-    @users = Array(Inst).new(operands)
-    @links = int_row(operands * 2, FREE)
-    @last_order = 0
+    size = (values + (values >> 3) + 8) * WIDTH
+    @rows = int_row_again(@rows, @rows_room, size)
+    @rows_room = size if size > @rows_room
+    @links = int_row_again(@links, @links_room, operands * 2)
+    if operands * 2 > @links_room
+      @links_room = operands * 2
+      @users = Array(Inst).new(operands)
+    else
+      @users.clear
+    end
     fill(fn)
   end
 
@@ -93,10 +117,10 @@ pub class DefUse
           if last < 0
             rows[row + HEAD] = entry + 1
           else
-            links[last * 2] = entry
+            links[last * 2] = entry + SHIFT
           end
-          links[entry * 2] = -1
-          links[entry * 2 + 1] = last
+          links[entry * 2] = SHIFT - 1
+          links[entry * 2 + 1] = last + SHIFT
           rows[row + TAIL] = entry + 1
           rows[row + COUNT] = rows[row + COUNT] + 1
         end
@@ -124,11 +148,19 @@ pub class DefUse
   end
 
   private def next_of(entry : Int32) : Int32
-    @links[entry * 2]
+    @links[entry * 2] - SHIFT
+  end
+
+  private def set_next(entry : Int32, following : Int32) : Nil
+    @links[entry * 2] = following + SHIFT
+  end
+
+  private def set_previous(entry : Int32, preceding : Int32) : Nil
+    @links[entry * 2 + 1] = preceding + SHIFT
   end
 
   private def previous_of(entry : Int32) : Int32
-    @links[entry * 2 + 1]
+    @links[entry * 2 + 1] - SHIFT
   end
 
   # The operand index of an entry.
@@ -154,11 +186,11 @@ pub class DefUse
     entries.sort_in_place { |a, b| a == b ? 0 : (after?(a, b) ? 1 : -1) }
     previous = -1
     entries.each do |e|
-      @links[e * 2 + 1] = previous
-      @links[previous * 2] = e if previous >= 0
+      set_previous(e, previous)
+      set_next(previous, e) if previous >= 0
       previous = e
     end
-    @links[previous * 2] = -1
+    set_next(previous, -1)
     @rows[at + HEAD] = entries[0] + 1
     @rows[at + TAIL] = previous + 1
     @rows[at + UNSORTED] = 0
@@ -238,20 +270,20 @@ pub class DefUse
         following = next_of(old + k)
         preceding = previous_of(old + k)
         value = place(user.args[k])
-        @links << following << preceding
+        @links << following + SHIFT << preceding + SHIFT
         if following >= 0
-          @links[following * 2 + 1] = start + k
+          set_previous(following, start + k)
         else
           @rows[value + TAIL] = start + k + 1
         end
         if preceding >= 0
-          @links[preceding * 2] = start + k
+          set_next(preceding, start + k)
         else
           @rows[value + HEAD] = start + k + 1
         end
-        @links[(old + k) * 2] = FREE
+        set_next(old + k, FREE)
       else
-        @links << FREE << -1
+        @links << 0 << 0
       end
       k = k + 1
     end
@@ -279,11 +311,11 @@ pub class DefUse
     if last < 0
       @rows[row + HEAD] = entry + 1
     else
-      @links[last * 2] = entry
+      set_next(last, entry)
       @rows[row + UNSORTED] = 1 if after?(last, entry)
     end
-    @links[entry * 2] = -1
-    @links[entry * 2 + 1] = last
+    set_next(entry, -1)
+    set_previous(entry, last)
     @rows[row + TAIL] = entry + 1
     @rows[row + COUNT] = @rows[row + COUNT] + 1
     nil
@@ -300,16 +332,16 @@ pub class DefUse
     row = place(value)
     preceding = previous_of(entry)
     if following >= 0
-      @links[following * 2 + 1] = preceding
+      set_previous(following, preceding)
     else
       @rows[row + TAIL] = preceding + 1
     end
     if preceding >= 0
-      @links[preceding * 2] = following
+      set_next(preceding, following)
     else
       @rows[row + HEAD] = following + 1
     end
-    @links[entry * 2] = FREE
+    set_next(entry, FREE)
     @rows[row + COUNT] = @rows[row + COUNT] - 1
     @rows[row + UNSORTED] = 0 if @rows[row + COUNT] == 0
     nil
@@ -726,20 +758,28 @@ pub class KeptTables
   @@base : Int32 = 0
   @@cfg : Cfg? = nil
   @@dom : DomTree? = nil
+  # Stays when it no longer holds, for its rows: a pass asks for the uses where it begins and keeps them until it ends.
   @@uses : DefUse? = nil
+  @@uses_hold : Bool = false
   # Every table is made again and compared (IYI_VERIFY_PASSES).
   @@check : Bool = false
 
   def self.start(check : Bool) : Nil
-    forget
+    finish
     @@check = check
+  end
+
+  # Nothing is kept past the passes.
+  def self.finish : Nil
+    forget
+    @@uses = nil
   end
 
   def self.forget : Nil
     @@fn = nil
     @@cfg = nil
     @@dom = nil
-    @@uses = nil
+    @@uses_hold = false
   end
 
   # The numbers the tables are read by are the function's while its range is the last one.
@@ -775,8 +815,13 @@ pub class KeptTables
   def self.uses(fn : Function) : DefUse
     at(fn)
     kept = @@uses
-    if kept
+    if kept && @@uses_hold
       raise "BUG: the uses of @#{fn.name} changed unsaid" if @@check && !kept.same?(fn)
+      return kept
+    end
+    @@uses_hold = true
+    if kept
+      kept.make(fn)
       return kept
     end
     made = DefUse.new(fn)

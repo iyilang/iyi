@@ -60,6 +60,20 @@ pub def int_row(n : Int32, value : Int32) : Array(Int32)
   row
 end
 
+# A row of *n* zeroes in the place of *row*, which was made for *room* elements and which nobody reads any more: the same row when
+# they fit, and a new one when not.
+pub def int_row_again(row : Array(Int32), room : Int32, n : Int32) : Array(Int32)
+  return int_row(n, 0) if n > room
+  row.unsafe_set_size(n)
+  ptr = row.to_unsafe
+  k = 0
+  while k < n
+    ptr[k] = 0
+    k = k + 1
+  end
+  row
+end
+
 pub def long_row(n : Int32) : Array(Int64)
   Array(Int64).unsafe_build(n)
 end

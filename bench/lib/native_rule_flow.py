@@ -1151,9 +1151,10 @@ void ABI refill(void *which, int64_t n) { (void)which; list.size = (int32_t)((ui
 void ABI poke(""", 1)
     made["helpers"] = made["helpers"].replace("void ABI poke(", """static uint64_t arena[1 << 16], used;
 void ABI fail(int64_t code) { failed = (uint64_t)code * 977 + 1; longjmp(back, 1); }
-void *ABI take(int64_t size, _Bool clear, int64_t bits, int64_t type) {
+/* An i1 is one bit of its register, and the rest of it anything. */
+void *ABI take(int64_t size, uint8_t clear, int64_t bits, int64_t type) {
   uint64_t *at = arena + used + 2; if (used > (1 << 16) - 64) used = 0; else used += (uint64_t)size / 8 + 2;
-  at[-1] = 0; at[-2] = (uint64_t)bits * 1000 + (uint64_t)type; memset(at, clear ? 0 : 0xab, (size_t)size); LEVEL; SPOIL; return at; }
+  at[-1] = 0; at[-2] = (uint64_t)bits * 1000 + (uint64_t)type; memset(at, clear & 1 ? 0 : 0xab, (size_t)size); LEVEL; SPOIL; return at; }
 void ABI kept(uint64_t *at, int64_t size, uint64_t *into) { uint64_t h = at[-1] * 31 + at[-2]; for (int k = 0; k < size / 8; k++) h = h * 31 + at[k]; into[(uint64_t)h % 8] += h; LEVEL; SPOIL; }
 void ABI poke(""", 1)
     made = {name: text.replace("#include <string.h>\n", "#include <string.h>\n#include <setjmp.h>\nextern jmp_buf back; extern uint64_t failed;\n", 1) for name, text in made.items()}

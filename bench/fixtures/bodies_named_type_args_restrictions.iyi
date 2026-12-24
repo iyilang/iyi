@@ -56,6 +56,25 @@ def nta_arms(x : NamedTuple(a: String))
   "string"
 end
 
+class NtaBase
+end
+
+class NtaKid < NtaBase
+end
+
+# A proc whose result is a subclass's is met only by the type looked up whole.
+def nta_proc(x)
+  "other"
+end
+
+def nta_proc(x : NamedTuple(a: Int32 -> NtaBase))
+  "proc"
+end
+
+def nta_any(x : NamedTuple(a: _, b: Int32))
+  "any"
+end
+
 puts nta_only({a: 1})
 puts nta_only({a: "s"})
 puts nta_only(1)
@@ -71,3 +90,5 @@ puts nta_nil({a: 1})
 puts NtaOwner(Int32).new.take({a: 1})
 puts nta_arms({a: 1})
 puts nta_arms({a: "x"})
+puts nta_proc({a: ->(x : Int32) { NtaKid.new }})
+puts nta_any({a: 'c', b: 1})

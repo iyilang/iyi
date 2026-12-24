@@ -22,6 +22,13 @@ class Statement
     args.nil? ? "nil" : [] of A
     args.nil? ? "nil" : args.size.to_s
   end
+
+  # A proc by name: what it takes and gives binds both.
+  def mapped(xs : Array(A), by : A -> B) forall A, B
+    r = [] of B
+    xs.each { |x| r << by.call(x) }
+    r
+  end
 end
 
 s = Statement.new
@@ -42,3 +49,4 @@ puts s.sized(nil) { |n| n + 1 }
 puts s.sized(args: nil) { |n| n + 1 }
 puts s.sized([1, 2, 3]) { |n| n + 1 }
 puts s.sized_with([1, 2])
+puts s.mapped([1, 2], by: ->(x : Int32) { x.to_s }).inspect

@@ -1,6 +1,6 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Union, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Underscore, Union, Visibility}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorSites}
 import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
@@ -547,6 +547,8 @@ pub class ArgRestriction
     if node.is_a?(Splat)
       return ArgRestriction.restrict_argument(ts, scope, node.as(Splat).exp, arg_type, owner, free, bound, self_type)
     end
+    # `NamedTuple(name: _)`: `_` takes any type (hosted Type#restrict(Underscore)).
+    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)
     if arg_type.is_a?(UnionMetaclassType)
       return ArgRestriction.restrict_union_metaclass(ts, scope, node, arg_type.as(UnionMetaclassType), owner, free, bound, self_type)
     end

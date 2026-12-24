@@ -14974,7 +14974,7 @@ pub class MainVisitor < TypeNodeHost
     names.each do |text|
       plain = true
       text.each_char do |ch|
-        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|'
+        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|' || ch == '.'
       end
       next unless plain
       # Written as the type of a declaration, which reads a union and a named tuple's keys as types.
@@ -15503,15 +15503,12 @@ pub class MainVisitor < TypeNodeHost
   # arguments have, or an argument dispatch over them (`@super_arms`), as for any call.
   def super_named_target(node : Call, scope : Type, candidates : Array(Def), lookup_in : Type) : Def?
     found : Match? = nil
-    found_owner : ModuleType? = nil
     candidates.each do |definition|
       next unless CallMatch.yields?(definition) == !node.block.nil?
       match = signature_match(node, scope, definition)
       next if match.nil?
-      # The nearest ancestor with a def that accepts the call answers it.
+      # The nearest ancestor's overload may take one member of an argument's union only: a farther one takes the rest.
       if found
-        this_owner = @program.def_owner(definition)
-        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id
         arms = lookup_call_arms(lookup_in, scope, definition.name, node.args, node, ArmWalk::Parents)
         unless arms.cover_all?
           refuse_uncovered(node, lookup_in, definition.name, node.args)
@@ -15525,7 +15522,6 @@ pub class MainVisitor < TypeNodeHost
         break
       end
       found = match
-      found_owner = @program.def_owner(definition)
     end
     if found.nil?
       if candidates.empty?

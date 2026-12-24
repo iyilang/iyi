@@ -12,12 +12,17 @@ def noting(& : Array(String) -> _) : Nil
   answer = yield notes
   puts "#{typeof(answer)} #{answer.inspect} #{notes}"
 end
+
 def use_0
   re = Regex.new("(\\w+)=(\\d+)")
   text = "a=1 bb=22 c=x"
-  r = (case text; when re; "yes"; else "no"; end)
+  r = (case text
+  when re; "yes"
+  else     "no"
+  end)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_0
 
 def use_1
@@ -26,6 +31,7 @@ def use_1
   r = text.gsub(re, "Q")
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_1
 
 def use_2
@@ -34,6 +40,7 @@ def use_2
   r = text.gsub(re) { |m| m.size.to_s }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_2
 
 def use_3
@@ -42,6 +49,7 @@ def use_3
   r = (m = re.match(text)) ? m.to_a : nil
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_3
 
 def use_4
@@ -50,6 +58,7 @@ def use_4
   r = (m = re.match(text)) ? m.captures : nil
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_4
 
 def use_5
@@ -58,6 +67,7 @@ def use_5
   r = text.match(re)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_5
 
 def use_6
@@ -66,6 +76,7 @@ def use_6
   r = re.match?(text)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_6
 
 def use_7
@@ -74,6 +85,7 @@ def use_7
   r = text.matches?(re)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_7
 
 def use_8
@@ -82,6 +94,7 @@ def use_8
   r = re =~ text
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_8
 
 def use_9
@@ -90,6 +103,7 @@ def use_9
   r = re.replace(text, "\\2=\\1")
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_9
 
 def use_10
@@ -98,6 +112,7 @@ def use_10
   r = re.replace(text) { |m| m.upcase }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_10
 
 def use_11
@@ -106,6 +121,7 @@ def use_11
   r = text.scan(re)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_11
 
 def use_12
@@ -114,6 +130,7 @@ def use_12
   r = re.scan(text)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_12
 
 def use_13
@@ -122,6 +139,7 @@ def use_13
   r = re.split(text)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_13
 
 def use_14
@@ -130,6 +148,7 @@ def use_14
   r = text.sub(re, "Q")
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_14
 
 def use_15
@@ -138,5 +157,5 @@ def use_15
   r = text =~ re
   puts "#{typeof(r)} #{r.inspect}"
 end
-use_15
 
+use_15

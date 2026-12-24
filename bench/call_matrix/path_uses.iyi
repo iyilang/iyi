@@ -11,11 +11,13 @@ def noting(& : Array(String) -> _) : Nil
   answer = yield notes
   puts "#{typeof(answer)} #{answer.inspect} #{notes}"
 end
+
 def use_0
   a = Path.new("/usr/lib/x.tar.gz")
   r = "#{a}"
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_0
 
 def use_1
@@ -23,6 +25,7 @@ def use_1
   r = Path["a", "b"]
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_1
 
 def use_2
@@ -30,6 +33,7 @@ def use_2
   r = a / "b" / "c"
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_2
 
 def use_3
@@ -37,6 +41,7 @@ def use_3
   r = a.each_part { |x| puts x }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_3
 
 def use_4
@@ -44,6 +49,7 @@ def use_4
   r = [a, Path.new("/a")].sorted.map(&.to_s)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_4
 
 def use_5
@@ -51,6 +57,7 @@ def use_5
   r = a.parents.map(&.to_s)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_5
 
 def use_6
@@ -58,5 +65,5 @@ def use_6
   r = a.parts.map { |x| x.size }
   puts "#{typeof(r)} #{r.inspect}"
 end
-use_6
 
+use_6

@@ -109,7 +109,7 @@ noting do |notes|
 end
 noting do |notes|
   Regex.new("[aeiou]+").each_match("foo 12 bar") do |x|
-    next  if x.inspect.size == 1
+    next if x.inspect.size == 1
     notes << "#{x.inspect}"
   end
 end

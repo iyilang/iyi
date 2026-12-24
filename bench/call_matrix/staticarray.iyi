@@ -120,7 +120,7 @@ noting do |notes|
 end
 noting do |notes|
   StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.each do |x|
-    next  if x.size == 1
+    next if x.size == 1
     notes << "#{x}"
   end
 end

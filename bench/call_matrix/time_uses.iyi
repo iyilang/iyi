@@ -11,11 +11,13 @@ def noting(& : Array(String) -> _) : Nil
   answer = yield notes
   puts "#{typeof(answer)} #{answer.inspect} #{notes}"
 end
+
 def use_0
   t = Time.utc(2026, 2, 28, 23, 0, 0)
   r = t.day_of_week.saturday?
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_0
 
 def use_1
@@ -23,6 +25,7 @@ def use_1
   r = t + Span.new(days: 1_i64)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_1
 
 def use_2
@@ -30,6 +33,7 @@ def use_2
   r = t.shift(months: 1)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_2
 
 def use_3
@@ -37,5 +41,5 @@ def use_3
   r = t.to_s("%F %T")
   puts "#{typeof(r)} #{r.inspect}"
 end
-use_3
 
+use_3

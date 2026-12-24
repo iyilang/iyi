@@ -100,7 +100,7 @@ noting do |notes|
 end
 noting do |notes|
   {Pt.new(1, 2), Item.new("q", 4)}.each do |x|
-    next  if x.inspect.size == 1
+    next if x.inspect.size == 1
     notes << "#{x.inspect}"
   end
 end

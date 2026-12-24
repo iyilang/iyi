@@ -11,11 +11,13 @@ def noting(& : Array(String) -> _) : Nil
   answer = yield notes
   puts "#{typeof(answer)} #{answer.inspect} #{notes}"
 end
+
 def use_0
   text = "a,b\n1,\"x, y\"\n2,z\n"
   r = CSV.build([["a", "b\"c"], ["1", "2,3"]])
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_0
 
 def use_1
@@ -23,6 +25,7 @@ def use_1
   r = CSV.parse(text)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_1
 
 def use_2
@@ -30,6 +33,7 @@ def use_2
   r = CSV.parse(text).each_with_index { |r, i| puts "#{i} #{r.join("/")}" }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_2
 
 def use_3
@@ -37,6 +41,7 @@ def use_3
   r = CSV.parse(text).map { |r| r[1] }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_3
 
 def use_4
@@ -44,5 +49,5 @@ def use_4
   r = CSV.parse(text).map(&.size)
   puts "#{typeof(r)} #{r.inspect}"
 end
-use_4
 
+use_4

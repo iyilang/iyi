@@ -11,11 +11,13 @@ def noting(& : Array(String) -> _) : Nil
   answer = yield notes
   puts "#{typeof(answer)} #{answer.inspect} #{notes}"
 end
+
 def use_0
   n = 3
   r = "#{n}#{n > 2 ? "x" : 1}#{[n]}#{{n, n}}#{nil}"
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_0
 
 def use_1
@@ -23,6 +25,7 @@ def use_1
   r = "abc" * 2 + "d"
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_1
 
 def use_2
@@ -30,6 +33,7 @@ def use_2
   r = "abc"[-1]
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_2
 
 def use_3
@@ -37,6 +41,7 @@ def use_3
   r = "abc"[0, 2]
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_3
 
 def use_4
@@ -44,6 +49,7 @@ def use_4
   r = %w[a b c]
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_4
 
 def use_5
@@ -51,6 +57,7 @@ def use_5
   r = "abc"[0..1]
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_5
 
 def use_6
@@ -58,6 +65,7 @@ def use_6
   r = String.build(16) { |s| s << "z" }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_6
 
 def use_7
@@ -65,6 +73,7 @@ def use_7
   r = String.build { |s| n.times { |i| s << i } }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_7
 
 def use_8
@@ -72,6 +81,7 @@ def use_8
   r = String.build { |s| s << "a" << n << 'c' << 1.5 }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_8
 
 def use_9
@@ -79,6 +89,7 @@ def use_9
   r = String.build { |s| [1, 2].each { |x| s << x; s << "," } }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_9
 
 def use_10
@@ -86,6 +97,7 @@ def use_10
   r = "héllo".chars.map(&.ord)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_10
 
 def use_11
@@ -93,6 +105,7 @@ def use_11
   r = "abc".each_char { |c| print c.upcase }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_11
 
 def use_12
@@ -100,6 +113,7 @@ def use_12
   r = %w[bb a ccc].sorted_by(&.size)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_12
 
 def use_13
@@ -107,6 +121,7 @@ def use_13
   r = "a,b,c".split(',', 2)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_13
 
 def use_14
@@ -114,5 +129,5 @@ def use_14
   r = "a-b".split("-").map(&.upcase)
   puts "#{typeof(r)} #{r.inspect}"
 end
-use_14
 
+use_14

@@ -105,7 +105,7 @@ noting do |notes|
 end
 noting do |notes|
   '\n'.each_byte do |x|
-    next  if x.to_i == 1
+    next if x.to_i == 1
     notes << "#{x.to_s}"
   end
 end
@@ -247,7 +247,7 @@ noting do |notes|
 end
 noting do |notes|
   "Hello, wörld".each_byte do |x|
-    next  if x.to_i == 1
+    next if x.to_i == 1
     notes << "#{x.to_s}"
   end
 end
@@ -527,7 +527,7 @@ noting do |notes|
 end
 noting do |notes|
   Unicode.each_case_orbit do |x|
-    next  if x.size == 1
+    next if x.size == 1
     notes << "#{x.inspect}"
   end
 end

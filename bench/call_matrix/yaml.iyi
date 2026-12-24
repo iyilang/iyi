@@ -11,11 +11,13 @@ def noting(& : Array(String) -> _) : Nil
   answer = yield notes
   puts "#{typeof(answer)} #{answer.inspect} #{notes}"
 end
+
 def use_0
   y = YAML.parse("a: 1\nb:\n  - x\n  - y\nc: {d: true}\n")
   r = y["b"].as_a.map { |v| v.as_s }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_0
 
 def use_1
@@ -23,6 +25,7 @@ def use_1
   r = y["b"].as_a.map(&.as_s)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_1
 
 def use_2
@@ -30,6 +33,7 @@ def use_2
   r = y["c"]["d"].as_bool
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_2
 
 def use_3
@@ -37,6 +41,7 @@ def use_3
   r = y.as_h.each { |k, v| puts k, v }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_3
 
 def use_4
@@ -44,6 +49,7 @@ def use_4
   r = y.as_h.map { |k, v| "#{k}=#{v}" }
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_4
 
 def use_5
@@ -51,6 +57,7 @@ def use_5
   r = y["a"].as_i
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_5
 
 def use_6
@@ -58,6 +65,7 @@ def use_6
   r = y.dig("b", 1)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_6
 
 def use_7
@@ -65,6 +73,7 @@ def use_7
   r = YAML.dump(y)
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_7
 
 def use_8
@@ -72,6 +81,7 @@ def use_8
   r = YAML.from_yaml("- 1\n- 2\n", Array(Int32))
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_8
 
 def use_9
@@ -79,6 +89,7 @@ def use_9
   r = YAML.parse?("a: [")
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_9
 
 def use_10
@@ -86,6 +97,7 @@ def use_10
   r = YAML.parse_all("a: 1\n---\nb: 2\n").size
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_10
 
 def use_11
@@ -93,6 +105,7 @@ def use_11
   r = YAML.to_yaml({"a" => [1, 2], "b" => [3]})
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_11
 
 def use_12
@@ -100,6 +113,7 @@ def use_12
   r = YAML.to_yaml([1, 2])
   puts "#{typeof(r)} #{r.inspect}"
 end
+
 use_12
 
 def use_13
@@ -107,5 +121,5 @@ def use_13
   r = y["q"]?
   puts "#{typeof(r)} #{r.inspect}"
 end
-use_13
 
+use_13

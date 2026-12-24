@@ -77,7 +77,7 @@ noting do |notes|
 end
 noting do |notes|
   Path.new("a/../b.txt").each_parent do |x|
-    next  if x.inspect.size == 1
+    next if x.inspect.size == 1
     notes << "#{x.inspect}"
   end
 end

@@ -4,9 +4,10 @@ one fixture tree, and compares what a person or a script can see: the exit statu
 
   selfhost_tools_compare.py --hosted DIR --port DIR --work DIR [--floor FILE] [--only NAME]... [-j N] [-v] [-o TSV]
 
-DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same yet, `missing` (the port
-refuses it by name) or `differs`; every other case is the same. A case below its line fails, and so does one above it: the
+DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same, `hosted` (the port leaves
+it to iyi-hosted by name) or `differs`; every other case is the same. A case below its line fails, and so does one above it: the
 line is taken out in the commit that raises it. --only runs the cases of those names and takes no floor: each must be the same.
+--handed runs the floor's `hosted` cases alone, for a port with iyi-hosted beside it: each must be the same.
 """
 import argparse
 import difflib
@@ -20,9 +21,12 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from selfhost_tools_cases import CASES, TREE  # noqa: E402
 
-# What `iyi foo` runs when there is an `iyi-foo` on PATH.
-EXTENSION = '#!/bin/sh\necho "ext $@"\necho "$IYI_EXEC_PATH" | sed "s/.*inst.//"\nexit 4\n'
-RANK = {"missing": 0, "differs": 1, "same": 2}
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+# What `iyi foo` runs when there is an `iyi-foo` on PATH: a program, which Windows wants.
+EXTENSION = 'puts "ext #{Program.args.join(" ")}"\nputs (Program.env("IYI_EXEC_PATH") || "").split("inst").last[1, 9]\nexit(4)\n'
+RANK = {"hosted": 0, "differs": 1, "same": 2}
+SHELL = next((path for path in ("C:/Program Files/Git/bin/bash.exe", "/bin/sh") if os.path.exists(path)), "sh")
 
 
 def name(case):
@@ -61,10 +65,12 @@ def left_behind(root):
             data = open(full, "rb").read() if os.path.isfile(full) else b"?"
             if shown in TREE and content(TREE[shown]) == data:
                 continue
-            if data[:4] == b"\x7fELF":
+            if data[:4] == b"\x7fELF" or data[:4] == b"\xcf\xfa\xed\xfe" and not shown.endswith(".o") or data[:2] == b"MZ":
                 said = "<program>"
             elif shown.endswith((".o", ".obj", ".bc", ".ll", ".s")):
                 said = "<object>"
+            elif shown.endswith((".pdb", ".dwarf")):
+                said = "<debug information>"
             else:
                 said = data.decode("utf8", "replace")
             found.append(f"{shown} {said}")
@@ -83,12 +89,19 @@ def run_case(index, who, inst, case, options):
     env = {key: value for key, value in os.environ.items() if not key.startswith(("IYI_", "CRYSTAL_")) and key != "NO_COLOR"}
     # PWD stays the caller's: a program that changes directory for a child and leaves it is a caller iyi has.
     env.update(TMPDIR=tmp, IYI_CACHE_DIR=cache, HOME=os.path.join(options.work, "home"), LC_ALL="C.UTF-8")
-    env["PATH"] = os.pathsep.join([os.path.join(inst, "bin"), os.path.join(options.work, "ext"), "/usr/local/bin", "/usr/bin", "/bin"])
+    env.update(TMP=tmp, TEMP=tmp, USERPROFILE=env["HOME"])
+    # Hosted links with what a developer's prompt puts on PATH.
+    tools = [os.environ["PATH"]] if WINDOWS else ["/usr/local/bin", "/usr/bin", "/bin"]
+    env["PATH"] = os.pathsep.join([os.path.join(inst, "bin"), os.path.join(options.work, "ext")] + tools)
     for key, value in case.get("env", {}).items():
         env[key] = value.replace("@ROOT@", root).replace("@INST@", inst)
 
     def plain(text):
-        text = text.replace(base, "<W>").replace(inst, "<INST>").replace(cache, "<CACHE>")
+        text = text.replace("\r\n", "\n")
+        for path, shown in ((base, "<W>"), (inst, "<INST>"), (cache, "<CACHE>")):
+            # As Windows, a JSON string and a shell write it.
+            for spelled in dict.fromkeys((os.path.realpath(path), path, path.replace("\\", "\\\\"), path.replace("\\", "/"))):
+                text = text.replace(spelled, shown)
         text = re.sub(r"\binst[A-Z]\b", "inst", text)
         # The other toolchain's library, a directory the port has no program for.
         text = text.replace("<INST>/bin/../share/iyi/crystal:", "").replace("<INST>/bin/../share/iyi/crystal, ", "")
@@ -109,9 +122,9 @@ def run_case(index, who, inst, case, options):
     parts = []
     for argv in case.get("runs") or [case["argv"]]:
         argv = [arg.replace("@ROOT@", root) for arg in argv]
-        command = [os.path.join(inst, "bin", "iyi")] + argv
+        command = [os.path.join(inst, "bin", "iyi" + EXE)] + argv
         if argv and argv[0] == "$":
-            command = ["/bin/sh", "-c", argv[1]]
+            command = [SHELL, "-c", argv[1]]
         try:
             ran = subprocess.run(command, cwd=os.path.join(root, case.get("cwd", ".")), env=env, input=case.get("stdin", "").encode(),
                                  capture_output=True, timeout=600)
@@ -129,8 +142,8 @@ def run_case(index, who, inst, case, options):
 def verdict(hosted, port):
     if hosted == port:
         return "same"
-    if "self-hosted compiler" in port or "native compiler" in port or "native backend" in port:
-        return "missing"
+    if "iyi-hosted, the one built on Crystal" in port:
+        return "hosted"
     return "differs"
 
 
@@ -141,6 +154,7 @@ def main():
     parser.add_argument("--work", required=True)
     parser.add_argument("--floor")
     parser.add_argument("--only", action="append", default=[])
+    parser.add_argument("--handed", action="store_true")
     parser.add_argument("--match", nargs="+", default=[], help="the cases whose name holds this text, for work by hand")
     parser.add_argument("-j", type=int, default=2)
     parser.add_argument("-n", type=int, default=20, help="lines of a difference to show")
@@ -163,9 +177,9 @@ def main():
     os.makedirs(os.path.join(options.work, "ext"), exist_ok=True)
     os.makedirs(os.path.join(options.work, "home"), exist_ok=True)
     extension = os.path.join(options.work, "ext", "iyi-ext")
-    with open(extension, "w") as out:
+    with open(extension + ".iyi", "w") as out:
         out.write(EXTENSION)
-    os.chmod(extension, 0o755)
+    subprocess.run([os.path.join(port, "bin", "iyi" + EXE), "build", "-o", extension + EXE, extension + ".iyi"], check=True, stdout=subprocess.DEVNULL)
 
     floor = {}
     if options.floor:
@@ -173,19 +187,22 @@ def main():
             if line.startswith("#") or not line.strip():
                 continue
             held, _, case = line.rstrip("\n").partition("\t")
-            if held not in ("missing", "differs") or case not in names:
-                sys.exit(f"  FAILED: {options.floor}:{number}: `missing` or `differs`, a tab and the name of a case: {line.rstrip()!r}")
+            if held not in ("hosted", "differs") or case not in names:
+                sys.exit(f"  FAILED: {options.floor}:{number}: `hosted` or `differs`, a tab and the name of a case: {line.rstrip()!r}")
             floor[case] = held
 
     chosen = [(index, case) for index, case in enumerate(CASES)
               if (not options.only or names[index] in options.only)
+              and (not options.handed or floor.get(names[index]) == "hosted")
               and (not options.match or any(text in names[index] for text in options.match))]
 
     def both(item):
         index, case = item
         return index, run_case(index, "H", hosted, case, options), run_case(index, "P", port, case, options)
 
-    counts = {"same": 0, "differs": 0, "missing": 0}
+    if options.handed:
+        floor = {}
+    counts = {"same": 0, "differs": 0, "hosted": 0}
     rows, bad = [], 0
     with ThreadPoolExecutor(options.j) as pool:
         for index, one, other in pool.map(both, chosen):
@@ -208,7 +225,7 @@ def main():
                 for line in diff[2:2 + options.n]:
                     print("      " + line[:240])
             sys.stdout.flush()
-    print(f"  {counts['same']} same, {counts['differs']} differ, {counts['missing']} missing, of {len(chosen)}")
+    print(f"  {counts['same']} same, {counts['differs']} differ, {counts['hosted']} left to iyi-hosted, of {len(chosen)}")
     shutil.rmtree(os.path.join(options.work, "w"), ignore_errors=True)
     if options.o:
         with open(options.o, "w") as out:

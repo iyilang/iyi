@@ -487,8 +487,15 @@ pub class DeclaredWrites < Visitor
   @gathered : Int32 = 0
   # A declaration with a value a macro's write widened in an earlier typing (ClosuredHints#declared).
   property unforeseen : Bool = false
+  # The lists inside the one asked about, and whether a macro is written among them, which is expanded where its list is typed.
+  getter lists : Array(Expressions) = [] of Expressions
+  getter macros : Bool = false
 
   def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      @lists << node
+      return true
+    end
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
       node.as(ProcLiteral).def.body.accept(self)
@@ -509,6 +516,8 @@ pub class DeclaredWrites < Visitor
       node.as(MultiAssign).targets.each { |target| add_target(target) }
     elsif node.is_a?(Out)
       add_target(node.as(Out).exp)
+    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      @macros = true
     elsif node.is_a?(Call)
       if macro_expansion = node.as(Call).expanded
         macro_expansion.accept(self)
@@ -6377,6 +6386,14 @@ pub class MainVisitor < TypeNodeHost
     end
     @declared_settle_from[node] = found
     @declared_settle_limit[node] = SETTLE_PASSES + scan.declared.size
+    # A list that declares none holds no list that does.
+    if scan.declared.empty? && !scan.macros
+      scan.lists.each do |list|
+        next if @declared_settle_from.has_key?(list)
+        @declared_settle_from[list] = -1
+        @declared_settle_limit[list] = SETTLE_PASSES
+      end
+    end
     found
   end
 

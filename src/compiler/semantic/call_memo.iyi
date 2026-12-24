@@ -34,13 +34,10 @@ end
 # do not change, and a lookup that refuses, casts a literal or dispatches is made each time. Everything is dropped when the
 # program's shape changes (SemanticProgram#shape_epoch: a def, a type or an include added).
 pub class CallMemo
-  @table : Array(KeptLookup?)
+  # Made at the first answer: a visitor made inside another takes the other's memo.
+  @table : Array(KeptLookup?) = [] of KeptLookup?
   @size : Int32 = 0
   @epoch : Int64 = -1_i64
-
-  def initialize
-    @table = Array(KeptLookup?).new(1024, nil)
-  end
 
   def self.id(held : Reference?) : UInt64
     held ? held.object_id : 0_u64
@@ -83,7 +80,7 @@ pub class CallMemo
   def keep(epoch : Int64, mix : UInt64, lookup_in : Type, owner : Type, name : String, flags : Int32, arg_types : Array(Type), scope : ModuleType?, imports : Hash(String, Array(Def))?, file : FileModule?, matches : Matches) : Nil
     if @epoch != epoch
       @epoch = epoch
-      @table = Array(KeptLookup?).new(1024, nil) if @size > 0
+      @table = Array(KeptLookup?).new(1024, nil) if @size > 0 || @table.empty?
       @size = 0
     end
     grow if @size > @table.size

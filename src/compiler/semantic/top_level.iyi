@@ -994,17 +994,21 @@ pub abstract class ModuleType < NamedType
   def place_by_strictness(l : Array(Def), a_def : Def) : Nil
     yields = DeclarationOrder.yields?(a_def)
     at = 0
+    # Nothing is declared while the def finds its place, so a path in a restriction names one type throughout.
+    @program.placing_paths = l.empty? ? nil : Hash(UInt64, Type?).new
     while at < l.size
-      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)
+      if yields == DeclarationOrder.yields?(l[at]) && DeclarationOrder.stricter?(a_def, l[at], self)
+        break unless DeclarationOrder.stricter?(l[at], a_def, self)
+        @program.placing_paths = nil
         old = l[at]
         a_def.previous = old
         old.next = a_def
         l[at] = a_def
         return
       end
-      break if DeclarationOrder.before?(a_def, l[at], self, yields)
       at += 1
     end
+    @program.placing_paths = nil
     l.insert(at, a_def)
   end
 
@@ -1047,7 +1051,7 @@ pub abstract class ModuleType < NamedType
   def same_def_signature?(a : Def, b : Def) : Bool
     # A splat is a different overload: `push(value)` does not replace `push(*values)`.
     # Hosted compare_strictness keeps both. Text of the restriction is not enough.
-    return false unless a.splat_index == b.splat_index
+    return false unless a.splat_index == b.splat_index && a.args.size == b.args.size
     # Hosted old_restriction_of? (restrictions.cr:380-381): a def that yields and one that does not are neither
     # stricter than the other, so a written `def self.new(x : T, &)` whose unused `&` the normalizer dropped keeps the
     # `new` its initialize made.
@@ -1060,7 +1064,6 @@ pub abstract class ModuleType < NamedType
     if a_double && b_double
       return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)
     end
-    return false unless a.args.size == b.args.size
     i = 0
     while i < a.args.size
       return false unless restrictions_match?(a.args[i].restriction, b.args[i].restriction, a.free_vars, b.free_vars)
@@ -1088,6 +1091,7 @@ pub abstract class ModuleType < NamedType
       b_free = b_vars ? b_vars.includes?(rb.to_s) : nil
       return false unless a_free == b_free
     end
+    return ra.global == rb.global && ra.names == rb.names if ra.is_a?(Path) && rb.is_a?(Path)
     ra.to_s == rb.to_s
   end
 
@@ -1548,17 +1552,6 @@ end
 # compare_strictness_old calls less strict. Compare at insertion, not dump time:
 # an unresolved type or a later include must not change an earlier decision.
 pub class DeclarationOrder
-  def self.before?(first : Def, second : Def, owner : ModuleType, first_yields : Bool) : Bool
-    return false unless first_yields == yields?(second)
-    stricter?(first, second, owner) && !stricter?(second, first, owner)
-  end
-
-  # Hosted compare_strictness answering 0: each def is as strict as the other.
-  def self.equivalent?(first : Def, second : Def, owner : ModuleType, first_yields : Bool) : Bool
-    return false unless first_yields == yields?(second)
-    stricter?(first, second, owner) && stricter?(second, first, owner)
-  end
-
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DeclarationYieldFinder.new
@@ -1790,6 +1783,10 @@ pub class DeclarationOrder
     end
     # Hosted lookup_path leaves a private item out (path_lookup.cr include_private: false): no type, no refusal.
     program = owner.program
+    placing = program.placing_paths
+    if placing && placing.has_key?(path.object_id)
+      return placing[path.object_id]
+    end
     saved_private = program.private_paths_unresolved
     program.private_paths_unresolved = true
     # With the imports of the file that wrote the path: defs restricted by an alias of a union are placed again once every
@@ -1801,6 +1798,7 @@ pub class DeclarationOrder
     found = program.lookup_type_path?(path, owner)
     program.current_imports = saved_imports
     program.private_paths_unresolved = saved_private
+    placing[path.object_id] = found if placing
     found
   end
 
@@ -4634,6 +4632,8 @@ pub class SemanticProgram < NonGenericModuleType
   # included, a superclass set. Work that reads only the shape (define_new_methods, the
   # call-lookup levels) records the count it ran at and is redone only once it moves.
   getter shape_epoch : Int64 = 0_i64
+  # What the paths compared while one def takes its place among its overloads name (ModuleType#place_by_strictness).
+  property placing_paths : Hash(UInt64, Type?)? = nil
   property new_methods_epoch : Int64 = -1_i64
   # Ticks as generic class instances are made (TypeInstances#instantiate_generic), so a call typed on a generic class
   # can tell which of its including types hosted's lookup saw (MainVisitor#generic_notice_missed).

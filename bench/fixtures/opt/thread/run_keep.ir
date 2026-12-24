@@ -29,3 +29,27 @@ end:
 bad:
   unreachable
 }
+
+; The head of a loop, whose flag each way in knows: the loop keeps its head.
+define external i32 @head_of_loop(i1 %c, i32 %n, ptr %p) {
+entry:
+  br i1 %c, label %a, label %b
+a:
+  store i32 1, ptr %p, align 4
+  br label %head
+b:
+  store i32 2, ptr %p, align 4
+  br label %head
+head:
+  %i = phi i32 [ 0, label %a ], [ 5, label %b ], [ %j, label %body ]
+  %v = load i32, ptr %p, align 4
+  br i1 %c, label %body, label %out
+body:
+  %j = add i32 %i, %v
+  %more = icmp slt i32 %j, %n
+  br i1 %more, label %head, label %end
+out:
+  ret i32 %i
+end:
+  ret i32 %j
+}

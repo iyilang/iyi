@@ -1,0 +1,28 @@
+; iyi-ir 1
+source_filename = "sroa-slot_phi_written"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%Pair = type { i64, i64 }
+define external i64 @written(i1 %c, i64 %x, i64 %y) {
+entry:
+  %a = alloca %Pair, align 8
+  %b = alloca %Pair, align 8
+  %a1 = getelementptr inbounds %Pair, ptr %a, i32 0, i32 1
+  %b1 = getelementptr inbounds %Pair, ptr %b, i32 0, i32 1
+  store i64 %x, ptr %a, align 8
+  store i64 %y, ptr %a1, align 8
+  store i64 %y, ptr %b, align 8
+  store i64 %x, ptr %b1, align 8
+  br i1 %c, label %one, label %two
+one:
+  br label %join
+two:
+  br label %join
+join:
+  %p = phi ptr [ %a, label %one ], [ %b, label %two ]
+  store i64 9, ptr %a, align 8
+  %0 = getelementptr inbounds %Pair, ptr %p, i64 0, i32 0
+  %1 = load i64, ptr %0, align 8
+  ret i64 %1
+}
+

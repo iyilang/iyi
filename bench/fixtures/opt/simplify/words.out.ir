@@ -41,3 +41,20 @@ entry:
   ret i32 %r
 }
 
+define external i64 @high_of_both(i64 %x, i64 %y) {
+entry:
+  %a = and i64 %x, 9223372036854775807
+  %b = shl i64 %y, 32
+  %c = or i64 %a, %b
+  %r = lshr i64 %c, 32
+  ret i64 %r
+}
+
+define external i64 @there_and_back(i64 %x) {
+entry:
+  %a = and i64 %x, 1099511627775
+  %b = shl i64 %a, 32
+  %r = lshr i64 %b, 32
+  ret i64 %r
+}
+

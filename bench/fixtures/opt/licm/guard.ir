@@ -31,4 +31,23 @@ bad:
 done:
   ret i32 %i
 }
+
+; The test reads what the head makes, and the way out hands on what the head held.
+define external i32 @handed_on(ptr %a, i32 %n, i32 %from) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  br label %head
+head:
+  %i = phi i32 [ %from, label %entry ], [ %j, label %body ]
+  %half = lshr i32 %i, 1
+  %more = icmp slt i32 %half, %n
+  br i1 %more, label %body, label %done
+body:
+  %size = load i32, ptr %size_ptr, align 4
+  %j = add i32 %i, %size
+  br label %head
+done:
+  %last = phi i32 [ %half, label %head ]
+  ret i32 %last
+}
 declare external void @raise()

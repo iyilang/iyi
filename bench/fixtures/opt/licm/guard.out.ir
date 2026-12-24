@@ -38,5 +38,31 @@ licm.ended:
   br label %done
 }
 
+define external i32 @handed_on(ptr %a, i32 %n, i32 %from) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %0 = lshr i32 %from, 1
+  %1 = icmp slt i32 %0, %n
+  br i1 %1, label %licm.enter, label %licm.never
+head:
+  %i = phi i32 [ %from, label %licm.enter ], [ %j, label %body ]
+  %half = lshr i32 %i, 1
+  %more = icmp slt i32 %half, %n
+  br i1 %more, label %body, label %licm.ended
+body:
+  %j = add i32 %i, %size
+  br label %head
+done:
+  %last = phi i32 [ %half, label %licm.ended ], [ %0, label %licm.never ]
+  ret i32 %last
+licm.enter:
+  %size = load i32, ptr %size_ptr, align 4
+  br label %head
+licm.never:
+  br label %done
+licm.ended:
+  br label %done
+}
+
 declare external void @raise()
 

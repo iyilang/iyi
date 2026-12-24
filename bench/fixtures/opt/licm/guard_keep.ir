@@ -11,13 +11,14 @@ entry:
   br label %head
 head:
   %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %sum = phi i32 [ 0, label %entry ], [ %more_sum, label %next ]
   %more = icmp slt i32 %i, %n
   br i1 %more, label %body, label %done
 body:
   br i1 %there, label %yes, label %bad
 yes:
   %size = load i32, ptr %size_ptr, align 4
-  store i32 %size, ptr @seen, align 4
+  %more_sum = add i32 %sum, %size
   br label %next
 next:
   %j = add nsw i32 %i, 1
@@ -26,7 +27,7 @@ bad:
   call void () @raise()
   unreachable
 done:
-  ret i32 %i
+  ret i32 %sum
 }
 
 ; The array's size is written in the loop.
@@ -45,6 +46,29 @@ body:
   %j = add nsw i32 %i, 1
   br label %head
 done:
+  ret i32 %i
+}
+
+; The way out of the test and the one out of the body meet where the count is read.
+define external i32 @left_twice(ptr %a, i32 %n, i32 %k) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %size = load i32, ptr %size_ptr, align 4
+  %found = icmp eq i32 %size, %k
+  br i1 %found, label %out, label %next
+next:
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  store i32 1, ptr @seen, align 4
+  br label %out
+out:
   ret i32 %i
 }
 @seen = internal global i32 0

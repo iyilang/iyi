@@ -573,6 +573,7 @@ bodies_private_pos_include.iyi	private constant TcPos::Mod referenced
 bodies_private_pos_alias.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_proc.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_block.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_block_type.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_alias_decl.iyi	private constant TcPosMod::N referenced
 bodies_visibility_unit/outside_type.iyi	App::HiddenType does not export App::HiddenType::Inner. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
 bodies_visibility_unit/outside_alias.iyi	App::HiddenType does not export App::HiddenType::Num. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
@@ -887,7 +888,7 @@ body_prove prove_mutation "every type position refuses a path to a private item"
   '    if false' -- typecheck_at_expected 'bodies_private_pos_*' || status=1
 body_prove prove_mutation "a block parameter's type refuses a path to a private item at a call with a block" "$MAIN_VISITOR" \
   '        if message = private_path_in_type?(restriction, writer_type)' \
-  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block.iyi || status=1
+  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block_type.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its base type" "$MAIN_VISITOR" \
   '      owner = virtual.base_type' \
   '      owner = virtual' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1

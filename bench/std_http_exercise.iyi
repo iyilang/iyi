@@ -1691,7 +1691,7 @@ group do |g|
       n = body.bytesize - at < 7 ? body.bytesize - at : 7
       trickle.write(body[at, n]).or_panic
       at = at + n
-      sleep(1) if at % 70 == 0
+      sleep(20)
     end
     assert_str expect, HTTP.parse_response(read_response(trickle)).body, "read in seven-byte pieces, a quoted boundary"
     trickle.close

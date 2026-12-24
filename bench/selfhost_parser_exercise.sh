@@ -2586,6 +2586,9 @@ run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$
 run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$LEXER" \
   $'      if delimiter_state.kind == DelimiterKind::HEREDOC\n        # A heredoc ends only' \
   $'      if false\n        # A heredoc ends only'
+run_proof_in "mutation 94: an escape in a heredoc writes the terminator that starts with its letter" "$LEXER" \
+  '          heredoc = delimiter_state.kind == DelimiterKind::HEREDOC' \
+  '          heredoc = false'
 run_proof_in "mutation 79: a heredoc opener in macro text queues no body, so its quote opens a string" "$LEXER" \
   '        if delimiter_state.nil? && @delimiter_state_stack.empty?' \
   '        if false && @delimiter_state_stack.empty?'

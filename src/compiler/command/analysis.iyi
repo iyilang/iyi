@@ -118,7 +118,7 @@ pub class Analysis
   end
 
   # Reads the project's own artifacts, when the command names no directory of them: for a module whose source is not there.
-  def self.adopt_workspace(opts : CompilerOptions) : Nil
+  private def self.adopt_workspace(opts : CompilerOptions) : Nil
     return if opts.use_iyimod || opts.filenames.empty?
     entry = File.expand_path(opts.filenames[0])
     text = EntrySource.read?(entry)

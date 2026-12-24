@@ -339,6 +339,7 @@ pub class ErrorReport
     node = refusal.node
     if site = ErrorSites.exactly(refusal.reason)
       frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
+      frame.edit = site.edit
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
         nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }

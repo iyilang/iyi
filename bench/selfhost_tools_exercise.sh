@@ -161,6 +161,12 @@ prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
   -- asks "check hello.iyi err.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the edit of a refused call is lost" "$REPO/src/compiler/semantic/error_report.iyi" \
+  '      frame.edit = site.edit
+      if (cause' '      if (cause' \
+  -- asks "fix spawn_old.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "what unsafe code a spawn reaches is not noted" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
   '    note_unsafe(std, level == "all") if level != "fallback"' '    nil' \
   -- asks "check --explain-spawn spawn_raw.iyi" || status=1

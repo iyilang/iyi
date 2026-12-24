@@ -11299,6 +11299,12 @@ pub class MainVisitor < TypeNodeHost
                 proc_nexts = [] of Type?
                 @jump_proc = literal_def
                 @jump_block = nil
+                # The parameters are this proc's own, whatever variables of their names a block around it routes to its writer.
+                saved_proc_var_owners = @var_owners
+                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) }
+                  @var_owners = saved_proc_var_owners.dup
+                  literal_args.each { |arg| @var_owners.delete(arg.name) }
+                end
                 @var_unions = LocalTable.new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
@@ -11344,6 +11350,7 @@ pub class MainVisitor < TypeNodeHost
                 @def_var_unions[literal_def] = @var_unions
                 @def_nil_resets[literal_def] = @nil_resets
                 @var_unions = saved_proc_var_unions
+                @var_owners = saved_proc_var_owners
                 @nil_candidates = saved_proc_nil_candidates
                 @nil_resets = saved_proc_nil_resets
                 @var_declared = saved_proc_var_declared

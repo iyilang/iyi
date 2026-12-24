@@ -677,6 +677,21 @@ pub class CallMatch
         next
       end
       restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
+      if restriction.error && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
+        # Hosted restricts the argument by the written arguments, not by the type they make: `{Number, Int32}`, which is no
+        # type a value has, takes a pair whose first member is a number.
+        generic_match = ArgRestriction.restrict_generic(ts, defining, written, arg_type, owner, match_free, bound, self_type)
+        if generic_match.error.nil?
+          return MatchAttempt.none if generic_match.type.nil?
+          taken = generic_match.type.as(Type)
+          matched << taken
+          declared << taken
+          exact = false unless CallMatch.covers?(arg_type, taken)
+          mandatory[i] = true
+          i += 1
+          next
+        end
+      end
       if restriction.error
         return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, written, arg_type)
       end

@@ -850,6 +850,10 @@ block_splat_port() {
 proc_result_port() {
   prelude_port proc_result "$REPO/bench/fixtures/compile_proc_result" main.iyi
 }
+# A parameter may be written with a type no value is stored as, inside a union, a tuple, a splat or a proc.
+abstract_arguments_port() {
+  prelude_port abstract_arguments "$REPO/bench/fixtures/compile_abstract_arguments" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1667,6 +1671,15 @@ if prelude_shipped proc_result "$REPO/bench/fixtures/compile_proc_result" main.i
   echo "  compile_proc_result: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_result.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_proc_result diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped abstract_arguments "$REPO/bench/fixtures/compile_abstract_arguments" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_arguments.txt")" = "$(printf 'a=1 b=2.5 c=x 3\n1.5 nil\ns 3\n1.5 2\n3\n2\n4\ns\nnone\n3\nRight')" ] \
+   && abstract_arguments_port; then
+  echo "  compile_abstract_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_arguments.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_abstract_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4410,6 +4423,18 @@ mutate_compiler_source "a proc written with an arrow takes a proc of another res
   '    unless written.is_a?(ProcNotation) && written.output &&' \
   '    unless false && written.is_a?(ProcNotation) && written.output &&' \
   -- check_port_fn proc_result_port
+# Hosted's lookup raises there, and the definition is left to its calls.
+mutate_compiler_source "a def whose parameter holds Number is typed on its own" \
+  "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  '    found = holds_storable?(scope, written) ? @program.lookup_type_node?(written, scope) : nil' \
+  '    found = @program.lookup_type_node?(written, scope)' \
+  -- check_port_fn abstract_arguments_port
+# Hosted restricts each member by the written one.
+mutate_compiler_source "a tuple that holds Number takes no tuple" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '      if restriction.error && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
+  '      if false && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
+  -- check_port_fn abstract_arguments_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

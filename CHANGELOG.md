@@ -2702,6 +2702,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler accepts a def whose parameter is written with
+  a type no variable holds.** `def attr(value : Number | String | Nil)` with
+  a return type was refused with "can't use Number in unions yet" though the
+  calls give it `Int32` and `Float64`; `{Number, Int32}`, `Number*` and
+  `Hash(String, Int | String)` were as well.
+
 - **The self-hosted compiler passes a proc of any result where
   `Proc(Int32, Nil)` is asked for.** `->(n : Int32) { list << n }` was
   refused with "expected argument #1 ... to be Proc(Int32, Nil), not

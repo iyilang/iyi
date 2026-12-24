@@ -4922,13 +4922,13 @@ mutate_compiler_source "an integer literal past a free variable's type is a retr
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_range_refused.iyi"
 mutate_compiler_source "a call on a virtual type is named by the virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return owner\n    end\n    if type.is_a?(VirtualMetaclassType)' \
-  $'      return type\n    end\n    if type.is_a?(VirtualMetaclassType)' \
+  '      return type.as(VirtualType).base_type' \
+  '      return type' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_concrete_refused.iyi"
 mutate_compiler_source "a call on the virtual type of an abstract class is named by the base" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'          owner = concrete' \
-  $'          owner = virtual.base_type' \
+  '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
+  '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_abstract_refused.iyi"
 mutate_compiler_source "a class method on a virtual type is named by the virtual metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7016,8 +7016,8 @@ mutate_compiler_source "a global path is not looked up in the program's ancestor
   -- check_port_fn global_path_port
 mutate_compiler_source "a global path reads no imported name" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    found = imported_type_in(headerless_imports, name)' \
-  '    found = nil' \
+  $'    found = imported_type_in(headerless_imports, name)\n    return moved_package_item(name, written)' \
+  $'    found = nil\n    return moved_package_item(name, written)' \
   -- check_port_fn global_path_port
 mutate_compiler_source "a file with a header reaches the names the entry imported" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

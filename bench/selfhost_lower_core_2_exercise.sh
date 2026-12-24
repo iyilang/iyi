@@ -200,11 +200,13 @@ if struct_receiver_check; then
   prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
   prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "  pointer = struct_address(low, read.obj, owner)" "  wants = low.needs_value
+    "  pointer = struct_address(low, read.obj, owner)
+  return pointer if" "  wants = low.needs_value
   low.needs_value = true
   visit_node(low, read.obj)
   low.needs_value = wants
-  pointer = self_argument(low, read.obj, low.last.as(Value), owner)" -- struct_receiver_check || status=1
+  pointer = self_argument(low, read.obj, low.last.as(Value), owner)
+  return pointer if" -- struct_receiver_check || status=1
   prove_mutation "a struct receiver of a call dispatched on its argument is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "      receiver = struct_address(low, receiver_node, runtime_type)" \
     "      receiver = self_argument(low, receiver_node, lower_receiver(low, node), runtime_type)" -- struct_receiver_check || status=1

@@ -1,0 +1,15 @@
+class Desk
+  private class Lamp
+  end
+
+  def self.lamp
+    Lamp.new
+  end
+end
+
+def with_lamp(& : Int32 -> Desk::Lamp) : Int32
+  yield 1
+  3
+end
+
+puts with_lamp { |watts| Desk.lamp }

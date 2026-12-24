@@ -8675,23 +8675,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # Hosted raise_undefined_method (call_error.cr:1611-1626) for a call with a receiver: the owner is the type the lookup
-  # ran in (`matches.owner`, a virtual receiver's base type, or for an abstract base its first concrete subtype in
-  # hosted subtypes order, generic types left out, method_lookup.cr:497-585), and the receiver's compile-time type
-  # follows when it is another type: a union, a virtual type or a virtual metaclass.
-  # The type hosted names in what it says about a call on a virtual type: it checks the call against each subtype in turn, so
-  # the base's own when that is concrete, else the first concrete subtype (`B#a` for `B+`, `K#a` for an abstract B whose
-  # first subclass is K, `K.class` for the metaclass of that virtual type).
+  # The type hosted names in what it says about a call on a virtual type: its base (`B#a` for `B+`, `B.class` for the
+  # metaclass of that virtual type). Where the base is abstract the call is refused for the first concrete subtype that
+  # cannot take it (virtual_dispatch_arms; hosted method_lookup.cr:497-585), and that type comes here.
   def virtual_report_type(type : Type) : Type
     if type.is_a?(VirtualType)
-      virtual = type.as(VirtualType)
-      owner = virtual.base_type
-      if owner.abstract?
-        if concrete = virtual.hosted_subtypes.find { |t| !t.abstract? }
-          owner = concrete
-        end
-      end
-      return owner
+      return type.as(VirtualType).base_type
     end
     if type.is_a?(VirtualMetaclassType)
       inner = virtual_report_type(type.as(VirtualMetaclassType).instance_type)
@@ -8705,6 +8694,9 @@ pub class MainVisitor < TypeNodeHost
     TypeRenderer.message_name(type)
   end
 
+  # Hosted raise_undefined_method (call_error.cr:1611-1626) for a call with a receiver: the owner is the type the lookup
+  # ran in, and the receiver's compile-time type follows when it is another type: a union, a virtual type or a virtual
+  # metaclass.
   def undefined_method_text(name : String, rec_type : Type, obj_t : Type?, obj_node : ASTNode? = nil) : String
     # A receiver of a lib's typedef is looked up as the type it names, and told about as the typedef.
     owner = obj_t.is_a?(TypeDefType) ? obj_t.as(Type) : virtual_report_type(rec_type)
@@ -8722,37 +8714,6 @@ pub class MainVisitor < TypeNodeHost
       text = "#{text} (compile-time type is #{obj_t.as(Type).full_name})"
     end
     text
-  end
-
-  # The refusal of the first path in the written type *node* that reaches a private item after its first
-  # (SemanticProgram#private_path_error?), looked up from *scope*; nil when there is none.
-  def private_path_in_type?(node : ASTNode, scope : ModuleType) : String?
-    if node.is_a?(Path)
-      return nil if node.as(Path).iyi_synthetic
-      return @program.private_path_error?(node.as(Path), scope)
-    end
-    parts = [] of ASTNode
-    if node.is_a?(Generic)
-      parts << node.as(Generic).name
-      node.as(Generic).type_vars.each { |var| parts << var }
-    elsif node.is_a?(Union)
-      node.as(Union).types.each { |member| parts << member }
-    elsif node.is_a?(Metaclass)
-      parts << node.as(Metaclass).name
-    elsif node.is_a?(ProcNotation)
-      if inputs = node.as(ProcNotation).inputs
-        inputs.each { |input| parts << input }
-      end
-      if output = node.as(ProcNotation).output
-        parts << output
-      end
-    end
-    parts.each do |part|
-      if message = private_path_in_type?(part, scope)
-        return message
-      end
-    end
-    nil
   end
 
   # Hosted call_error.cr raise_undefined_method (1594-1613): a receiverless call that names no def in its scope or the
@@ -11384,17 +11345,6 @@ pub class MainVisitor < TypeNodeHost
               @def_free_types[target_def] = bound
             end
           end
-        end
-      end
-    end
-    # Hosted match_block_arg (call.cr:1255-1274) looks a block parameter's input types up at every call with a block,
-    # and that lookup refuses a path to a private item. The port types such a block from the yielded values, so it
-    # asks the same check of the paths the restriction names.
-    if block && !target_def.uses_block_arg?
-      if (ba = target_def.block_arg) && (restriction = ba.restriction)
-        if message = private_path_in_type?(restriction, writer_type)
-          refuse(site || call_node || target_def, message)
-          return nil
         end
       end
     end

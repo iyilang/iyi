@@ -884,15 +884,12 @@ body_prove prove_mutation "a unit's unmarked type reached through its path meets
 body_prove prove_mutation "every type position refuses a path to a private item" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if path.names.size > 1 && !path.iyi_synthetic && path.location' \
   '    if false' -- typecheck_at_expected 'bodies_private_pos_*' || status=1
-body_prove prove_mutation "a block parameter's type refuses a path to a private item at a call with a block" "$MAIN_VISITOR" \
-  '        if message = private_path_in_type?(restriction, writer_type)' \
-  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block_type.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its base type" "$MAIN_VISITOR" \
-  '      owner = virtual.base_type' \
-  '      owner = virtual' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
+  '      return type.as(VirtualType).base_type' \
+  '      return type' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
 body_prove prove_mutation "an abstract virtual base's undefined method names its first concrete subtype" "$MAIN_VISITOR" \
-  '      if owner.abstract?' \
-  '      if false' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
+  '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
+  '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its compile-time type" "$MAIN_VISITOR" \
   '    elsif obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
   '    elsif obj_t.is_a?(VirtualMetaclassType)' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
@@ -992,8 +989,8 @@ body_prove prove_mutation_all "a def a super reached has the ancestor super foun
   '          @super_owners[instantiated_def] = lookup' \
   '          nil' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1
 body_prove prove_mutation "super in a proc literal of a def typed for a virtual self walks from its base type" "$MAIN_VISITOR" \
-  '      owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)' \
-  '      nil' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1
+  $'|| scope\n      owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)' \
+  '|| scope' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1
 body_prove prove_mutation_all "a def a super reached is an instance apart from the plain call's for the same self" "$MAIN_VISITOR" \
   '      dkey = "#{key}|super"' \
   '      dkey = key' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1

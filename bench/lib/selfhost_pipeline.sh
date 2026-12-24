@@ -2352,8 +2352,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    generic = @generic_type.macro_implements?(other)' '    generic = false' -- \
     closure_run_mutation_check pipeline_macro_typenode || status=1
   prove_mutation "a proc whose result is Nil takes only a Nil result" "$REPO/src/compiler/types/types.iyi" \
-    '    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)' \
-    '    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType)' -- \
+    $'macro_same?(their.arg_types[i])\n      i = i + 1\n    end\n    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)' \
+    $'macro_same?(their.arg_types[i])\n      i = i + 1\n    end\n    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType)' -- \
     closure_run_mutation_check pipeline_macro_typenode || status=1
   prove_mutation "a virtual type is the same type as its base" "$REPO/src/compiler/types/types.iyi" \
     '    other.is_a?(VirtualType) && @base_type.macro_same?(other.as(VirtualType).base_type)' \

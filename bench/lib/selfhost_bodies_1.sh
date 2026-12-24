@@ -1495,13 +1495,9 @@ prove_mutation "a def restricted by an alias of a union keeps its declaration-pa
   bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
 # An abstract Base+'s undefined method names Base's first concrete subtype in hosted subtypes order, which leaves the
 # generic class out (types.cr collect_subtypes): OwnerGen is declared first, OwnerA is named.
-prove_mutation "an abstract base's undefined method names the port walk's first subtype" "$MAIN_VISITOR" \
-  '        if concrete = virtual.hosted_subtypes.find { |t| !t.abstract? }' \
-  '        if concrete = virtual.subtypes.first?' -- call_refusal_mutant_at_expected \
-  bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
-prove_mutation "hosted subtypes keep a generic class" "$REPO/src/compiler/types/types.iyi" \
-  '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)' \
-  '    unless TypeQueries.unbound?(type)' -- call_refusal_mutant_at_expected \
+prove_mutation "a call on a virtual type is checked against a generic class below it" "$MAIN_VISITOR" \
+  '      next if subtype.is_a?(GenericClassType) || TypeQueries.unbound?(subtype)' \
+  '      nil' -- call_refusal_mutant_at_expected \
   bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
 # The expected type of an alias restriction is named resolved (call_error.cr:967 lookup_type?), not by the alias.
 prove_mutation "an alias restriction is named by the alias" "$MAIN_VISITOR" \

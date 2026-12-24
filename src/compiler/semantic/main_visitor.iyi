@@ -91,6 +91,8 @@ pub class Refusal
   property source : Refusal? = nil
   # The calls whose defs' bodies were being typed, innermost first.
   property call_frame : CallFrame? = nil
+  # A definition probe met it, not the program's own code.
+  property probe : Bool = false
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
   end
@@ -1821,6 +1823,7 @@ pub class MainVisitor < TypeNodeHost
     ErrorSites.keep(reason)
     refusal = Refusal.new(reason, file, line, column, def_name, node)
     refusal.call_frame = @call_frame
+    refusal.probe = (collect = @probe_collect) ? collect.live : false
     @refusals << refusal
     @speculation.taint = @speculation.taint + 1
     nil
@@ -9777,8 +9780,11 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(receiver))
       result = found.as(Type) unless found.is_a?(LookupError)
     end
-    # In the def, whose trait's associated type is what the receiver's impl answers.
-    result = lookup_def_return(node, receiver, definition) if result.nil?
+    if result.nil?
+      # In a trait's def an associated type is what the receiver's impl answers.
+      trait_def = (owner = @program.def_owner(definition)) ? owner.trait? : false
+      result = trait_def ? lookup_def_return(node, receiver, definition) : lookup_under(node, receiver)
+    end
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -9792,6 +9798,8 @@ pub class MainVisitor < TypeNodeHost
     return nil if receiver && !receiver.is_a?(Path)
     macros = macros_of_call(call_node, name, owner)
     return nil if macros.nil? || macros.empty?
+    # One that takes these arguments is not reached from here: the call names nothing.
+    return nil if macros.any? { |definition| @program.macro_matches_call?(definition, call_node) }
     named = [] of String
     if written = call_node.named_args
       written.each { |argument| named << argument.name }

@@ -16,7 +16,7 @@ import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
-import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, Var, Visibility}
+import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
 import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
@@ -238,6 +238,19 @@ pub class ErrorReport
     outer
   end
 
+  # *told* inside the macro calls whose expansions hold its place, for what hosted reads after it expanded them.
+  def self.in_expansions(told : ErrorFrame) : ErrorFrame
+    frame = told
+    place = told.location
+    while place && (text = place.macro_text || place.pasted_by) && (site = text.site)
+      outer = ErrorFrame.new("expanding macro", site, text.name.starts_with?("macro_") ? 0 : text.name.size)
+      outer.inner = frame
+      frame = outer
+      place = site
+    end
+    frame
+  end
+
   # The node a refusal is about and the calls around it, outwards.
   private def sites_around(refusal : Refusal) : Array(ASTNode)
     sites = [refusal.node]
@@ -292,6 +305,8 @@ pub class ErrorReport
     end
     if site = ErrorSites.of(message)
       frame = ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
+      # Hosted types the declared variables once every macro call is expanded, and says which it reads them through.
+      return ErrorReport.in_expansions(frame) if ErrorSites.reading.is_a?(TypeDeclaration)
       return ErrorReport.in_macro(frame, site, ErrorSites.reading)
     end
     if node = ErrorSites.reading
@@ -322,7 +337,7 @@ pub class ErrorReport
       frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
-        nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
+        nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
         frame.trace = ErrorTrace.new("", [] of ErrorFrame, reason.reason, nodes)
       elsif @traced
         frame.trace = owner_trace(site.hint, refusal)
@@ -336,7 +351,8 @@ pub class ErrorReport
     else
       frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
     end
-    called(frame, refusal.call_frame)
+    frame = called(frame, refusal.call_frame)
+    refusal.probe ? frame : ErrorReport.in_expansions(frame)
   end
 
   # *told* inside the calls that led to it, as a full trace shows them.

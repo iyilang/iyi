@@ -7,9 +7,8 @@
 #    bench/fixtures/error_text, plainly and with --error-trace: the whole text (the frames shown, each place and its
 #    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
 #    accept_* are ones a rule must not catch: both compilers build them.
-#    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: one lacks the first of hosted's
-#    frames (a `getter`). One that became equal fails the
-#    gate until it leaves the list.
+#    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
+#    `getter` with a missing type. One that became equal fails the gate until it leaves the list.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
 # A program is given by its name, from the fixtures' own directory, so the text carries no path of this machine. The number
@@ -31,7 +30,7 @@ exec 9>&1
 status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
-TRACE_OPEN=" field_type_near "
+TRACE_OPEN=" field_type_near expansion_getter "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in
@@ -197,8 +196,8 @@ prove_mutation "a yield in a block is told at the call that types it" "$SEMANTIC
   '    while false && frame && !same_written_def?(frame.definition)' \
   -- told_the_same yield_in_block || status=1
 prove_mutation "a restriction's associated type is looked up outside its def" "$SEMANTIC/main_visitor.iyi" \
-  '    result = lookup_def_return(node, receiver, definition) if result.nil?' \
-  '    result = lookup_under(node, receiver) if result.nil?' \
+  '      result = trait_def ? lookup_def_return(node, receiver, definition) : lookup_under(node, receiver)' \
+  '      result = lookup_under(node, receiver)' \
   -- told_the_same assoc_argument || status=1
 prove_mutation "a macro's raise in a def is told at the macro's call" "$SEMANTIC/error_report.iyi" \
   '      sites << met.site

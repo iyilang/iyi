@@ -2659,7 +2659,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_bug_mutation_check pipeline_noreturn_operands panic || status=1
   # The loop, tuple and interpolation forms of the same rule (T20Batch): each fixture is built and run as hosted's, and the
   # statements that no other path covers are proved one by one.
-  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp; do
+  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp pipeline_noreturn_cut; do
     if closure_run_check "$WORK/tool$EXE" "$noreturn_fixture" panic; then
       echo "  $noreturn_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$noreturn_fixture.runcheck.typed.out" | cut -c1-160)"
     else
@@ -2688,6 +2688,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a call whose named argument never returns is made" "$REPO/src/compiler/lower/call.iyi" \
     '    return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }' '    nil' -- \
     closure_run_bug_mutation_check pipeline_noreturn_calls panic || status=1
+  prove_mutation "what only the port cannot build is refused in code the cleanup drops" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @inert_depth > 0 && message.starts_with?("not ported: ")' '    if false' -- \
+    closure_run_refusal_check pipeline_noreturn_cut panic || status=1
+  prove_mutation "dropped code a type filter emptied is refused with the branch it is in" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @inert_depth > 0 && message.starts_with?("not ported: ")' '    if @dead_depth == 0 && @inert_depth > 0 && message.starts_with?("not ported: ")' -- \
+    closure_run_refusal_check pipeline_noreturn_cut panic || status=1
 else
   host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi
@@ -2724,7 +2730,7 @@ prove_mutation "a hash literal entry that is a call with a NoReturn argument is 
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an interpolation with a part that never returns is a literal's untyped element" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?' '        nil' -- \
+    '        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && (made = entry.as(Call).obj).is_a?(Path) && made.as(Path).global' '        nil' -- \
     closure_run_refusal_check pipeline_noreturn_interp panic || status=1
 fi
 
@@ -2766,7 +2772,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a primitive has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    return true if type.is_a?(NonGenericClassType)' \
     '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
-    closure_run_mutation_check pipeline_macro_primitive_ivars || status=1
+    closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    elsif owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' \
     '    elsif false && owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType)' -- \
@@ -2967,8 +2973,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     status=1
   fi
   prove_mutation "an annotation written as a call's argument has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no type"' \
-    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no value"' -- \
+    '"can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no type"))' \
+    '"can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no value"))' -- \
     closure_run_mutation_check pipeline_macro_ann_value panic || status=1
 else
   host_limited "selfhost_pipeline: the annotation as an argument run checks need a host that runs the programs they build"
@@ -3744,7 +3750,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   prove_mutation "a proc is stored in a mixed union as its pair" \
     "$REPO/src/compiler/lower/cast.iyi" \
-    '  if value_type.is_a?(ProcInstanceType)
+    '  if value_type.is_a?(ProcInstanceType) || value_type.is_a?(NilableProcType)
     store_aligned(low, value, field)' \
     '  if false
     store_aligned(low, value, field)' -- \
@@ -4415,11 +4421,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "a class variable a virtual self reads is the copy of the class above" "$REPO/src/compiler/lower/class_var.iyi" \
-    '    return virtual_class_var_pointer(low, cvar, owner) if owner.is_a?(VirtualType) || owner.is_a?(VirtualMetaclassType)' '    nil' -- \
+    '    return virtual_class_var_pointer(low, cvar, virtual.as(Type))' '    nil' -- \
     closure_run_mutation_check pipeline_class_var_virtual || status=1
   prove_mutation "every class a virtual self may be reads the copy of the class above" "$REPO/src/compiler/lower/class_var.iyi" \
-    '    context = LowerContext.new(fn, fun_type, klass, Hash(String, LowerVar).new)' \
-    '    context = LowerContext.new(fn, fun_type, base, Hash(String, LowerVar).new)' -- \
+    '    context = LowerContext.new(fn, ft, owner, Hash(String, LowerVar).new)' \
+    '    context = LowerContext.new(fn, ft, base, Hash(String, LowerVar).new)' -- \
     closure_run_mutation_check pipeline_class_var_virtual || status=1
   prove_mutation "a slash after a call's name opens a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
     '        # `k.v/2` divides; after a space a `/` may open a regex argument.
@@ -4461,9 +4467,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     return' '  if cvar.type.is_a?(NilableProcType)
     return' -- closure_run_refusal_check pipeline_class_var_values || status=1
   prove_mutation "the class of a class value whose class has subclasses is unknown" "$REPO/src/compiler/types/unification.iyi" \
-    '    if type.is_a?(VirtualMetaclassType)
-      return' '    if false && type.is_a?(VirtualMetaclassType)
-      return' -- closure_run_refusal_check pipeline_class_var_values || status=1
+    '    if type.is_a?(VirtualMetaclassType) || type.is_a?(GenericClassInstanceMetaclassType)' \
+    '    if type.is_a?(GenericClassInstanceMetaclassType)' -- closure_run_refusal_check pipeline_class_var_values || status=1
   prove_mutation "a constant initialised at run time keeps the zero of its global" "$REPO/src/compiler/lower/const.iyi" \
     '      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))
       assign(low, global, t, t, val)' '      global.initializer = ir.int? ? low.builder.const_int(ir, 0_i64) : (ir.float? ? low.builder.const_float(ir, 0.0) : low.builder.const_null(ir))' -- \
@@ -5335,7 +5340,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a bare free name in a union restriction is matched in written order, before the generic that names it, for a union argument" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      bare = arg_type.is_a?(UnionType) && alternative.is_a?(Path)' '      bare = false && alternative.is_a?(Path)' -- \
+    '      bare = !single && !bare_name.nil?' '      bare = false' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a union restriction takes an argument only when every member of it is taken" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -7589,10 +7594,13 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, TypeIndirection.remove_indirection(const_t.as(Type)))' \
     -- prelude_mutation pipeline_class_metaclass || status=1
+  # The cast falls back to the written type when what it filtered is not the type the typing found: the check switches that off.
   prove_mutation "as? filters by the target's including types" "$REPO/src/compiler/lower/lower.iyi" \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_raw.as(Type))' \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_type)' \
-    -- prelude_mutation pipeline_generic_match || status=1
+    -- mutation_with_line "$REPO/src/compiler/lower/lower.iyi" \
+    '    result_t = to_raw.as(Type) if found.as(Type).full_name != res_t.as(Type).full_name' '' \
+    prelude_mutation pipeline_generic_match || status=1
   # `o.as?(GB)` is a nilable GB laid out and identified as GB's including union: the id numbers that union before
   # Class; as a nilable reference union it numbers nothing, and laid out as GB itself it is an i1.
   prove_mutation "a generic class with Nil is a nilable reference union" "$REPO/src/compiler/types/unification.iyi" \

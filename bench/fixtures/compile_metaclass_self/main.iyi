@@ -1,0 +1,59 @@
+# Class methods called on a class only the program's run knows: `self` as the declared answer is the instance, and the class of a
+# class is Class.
+class Shape
+  getter side : Int32
+
+  def initialize(@side : Int32)
+  end
+
+  def self.make(side : Int32) : self
+    new(side)
+  end
+
+  def self.pair(side : Int32) : Array(self)
+    [new(side), new(side + 1)]
+  end
+
+  def self.label : String
+    "shape #{self}"
+  end
+
+  def area : Int32
+    @side
+  end
+end
+
+class Square < Shape
+  def self.label : String
+    "square, " + super
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Tile < Square
+end
+
+kinds = [Shape, Square, Tile]
+kinds.each do |kind|
+  shape = kind.make(3)
+  puts shape.area, shape.class, typeof(shape), kind.label
+  puts kind.pair(2).map(&.area).sum
+  puts typeof(kind.class), kind.class, typeof(shape.class)
+end
+
+def show(kind) : Nil
+  case kind
+  when Square.class then puts "a square's"
+  when Shape.class  then puts "a shape's"
+  else                   puts "other"
+  end
+  puts typeof(kind.class)
+end
+
+kinds.each { |kind| show(kind) }
+show(Int32)
+show(Array(Int32))
+puts typeof(Array(Int32).class)

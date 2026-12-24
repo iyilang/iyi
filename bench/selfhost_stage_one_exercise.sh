@@ -364,8 +364,8 @@ check_build_beside_taken_name() {
 
 # Eight lanes build into one directory at once, 120 times each, a program that exits with its lane's number: every
 # output is its own program. A link that gives its name up before the rename lets two builds write one file (#409: 6 of
-# 720 programs were another build's, with status 0). The first wrong one ends every lane; a broken link had one by turn
-# 44 in each of twelve runs, by turn 14 on average.
+# 720 programs were another build's, with status 0). The first wrong one ends every lane. The broken copy waits 20 ms
+# between the two, since a runner of four cores once made all 960 builds without two of them meeting there.
 check_parallel_links() {
   rm -rf "$WORK/out/parallel"
   mkdir -p "$WORK/out/parallel"
@@ -1438,7 +1438,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   fi
   mutations_run=$((mutations_run + 1))
   if prove_mutation "the link gives its name up before it writes" "$REPO/src/compiler/lower/program.iyi" \
-    $'  defer begin\n    File.delete(temp) if !renamed && File.exists?(temp)\n  end' '  File.delete(temp)' \
+    $'  defer begin\n    File.delete(temp) if !renamed && File.exists?(temp)\n  end' $'  File.delete(temp)\n  sleep(20)' \
     -- check_parallel_links_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else

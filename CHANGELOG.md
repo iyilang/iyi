@@ -1389,6 +1389,20 @@
   from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
   in 13% and 11% fewer instructions. What the compiler writes is the same.
 
+- **The self-hosted compiler builds an ordinary program with `--release` in a
+  third of the memory and three fifths of the instructions.** The optimizer
+  keeps its tables by the number a value carries, not in hash tables made
+  again for every pass, a pass that changed nothing is not run again on the
+  same function, a string's bytes share 256 constants, and a function's IR is
+  given up once its code is written. Between functions the compile collects
+  and gives back the pages its front end filled. On Linux x86_64, one CPU,
+  iyi-web's cookies and JSON API examples peak at 0.82 and 0.77 GB, from
+  2.9 and 2.8, in 41% and 39% fewer instructions, and hello and
+  `samples/iyi/collections.iyi` at 174 and 190 MB, from 405 and 487, under
+  what the hosted compiler takes. Without `--release` the two examples peak at
+  1.09 and 0.77 GB, from 1.17 and 0.96. What the compiler writes is the
+  same.
+
 - **A program the self-hosted compiler refuses is typed once or twice, not up
   to 64 times.** Every def that does not type is found in one pass; a second
   one runs only when a generic instance made late may have caused the refusal,
@@ -2776,6 +2790,22 @@
   parameter whose type the file imports was looked up with another file's
   imports, and the generic overload was called instead of the specific one.
 
+- **The self-hosted compiler runs the overload and the branch hosted runs in
+  more programs.** `x : Array(T) | T` took no array, and `x : B | C` on a
+  named, `*` or `**` parameter took any class under the one `B` and `C`
+  share, so another overload ran. A variable a loop writes kept a type that
+  only an earlier look at the loop gave it. `x.is_a?(Module)` is true for an
+  instance of a generic class that is made further down in the program, and a
+  call on `Module | Nil` reaches it; hosted misses the first.
+
+- **The self-hosted compiler builds programs it refused or crashed on.** A
+  `break` with a value in a `while`, `self` as the declared type of a class
+  method called on a class picked at run time, `super` with named arguments
+  beside several overloads, a tuple read out of a union that holds a wider
+  one. Code that no type can reach, and that runs all the same
+  (`if x.nil? && (x = f)`), ends in hosted's `can't execute ...` panic, not in
+  an illegal instruction.
+
 - **The self-hosted compiler keeps what a block returns out of a method
   called in a loop's block.** Under a local declared with a type
   (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
@@ -2809,6 +2839,9 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler takes code after a call that never returns.**
+  The `!` of a call and an element of an array or hash literal, given a value
+  such a call would have made, were refused though the code is dropped.
 - **The self-hosted compiler builds a class variable set to a call in a class
   a nested macro site writes.** `{% for n in %w(V) %} class {{n.id}};
   @@cv = make; end {% end %}` inside a class body stopped the compiler when

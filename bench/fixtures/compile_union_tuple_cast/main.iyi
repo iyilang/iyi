@@ -1,0 +1,45 @@
+# A union that holds a tuple of wider members than the one read out of it, and a nilable proc put in a union.
+def keep(*values)
+  values
+end
+
+def pick(k : Int32) : Proc(Int32, Int32)?
+  k == 0 ? nil : ->(q : Int32) { q + 1 }
+end
+
+def step(k : Int32) : Nil
+  z = "text"
+  puts z
+  z = keep(1.as(Int32 | String | Nil), true.as(Bool | Char))
+  puts typeof(z), z
+  z = keep("a".as(Int32 | String), 'c'.as(Bool | Char)) if k > 0
+  puts typeof(z), z
+  if z.is_a?(Tuple(String | Int32, Bool | Char))
+    puts "narrow #{z[0]} #{z[1]}"
+  end
+  z = pick(k)
+  puts typeof(z), z.nil?
+  z = 7 if k > 1
+  case z
+  when Proc(Int32, Int32) then puts z.call(4)
+  when Int32              then puts "int #{z}"
+  else                         puts "nil"
+  end
+end
+
+# The members of the narrower one are laid out in another way than the wider one's.
+def layout(k : Int32) : Nil
+  z = "text"
+  puts z
+  z = keep(1.as(Int32 | String | Nil), true.as(Bool | Char))
+  puts z[1]
+  z = keep(5, 'c')
+  puts typeof(z), z[0] + 1, z[1]
+  z = keep(6_i64, "s") if k > 0
+  puts typeof(z), z
+  z = k if k > 1
+  puts z
+end
+
+3.times { |k| step(k) }
+3.times { |k| layout(k) }

@@ -296,6 +296,55 @@ else
 fi
 
 echo
+echo "== the idle trim after collections it did not run beside"
+# bench/trim_rest.iyi, release: blocks carved side by side in the classes
+# whose chunk is longer than a page and no whole number of pages, one in
+# three kept, three, five and seven collections with no allocation of
+# the class, the dead chunks allocated again and written, one idle trim,
+# every block read back and every arena's counts of idle and warm pages
+# read against its bitmaps; then four threads for three seconds beside a
+# trim every third collection. The trim back to back above cools a run's
+# pages while the chunk over them is still free, and never meets the
+# chunk linked a second time.
+if ! "$IYI" build --release -o "$WORK/trim_rest" "$REPO/bench/trim_rest.iyi" >"$WORK/trim_rest.build.log" 2>&1; then
+  echo "  trim rest: build failed"; sed -n '1,12p' "$WORK/trim_rest.build.log"; status=1
+elif "$WORK/trim_rest" 4 3 >"$WORK/trim_rest.out" 2>&1 &&
+     grep -q "^trim rest: directed: 9 passes, every block read back whole and every arena's counts its bitmaps'$" "$WORK/trim_rest.out" &&
+     grep -q "^trim rest: 4 threads for 3 s .* every block read back whole$" "$WORK/trim_rest.out"; then
+  tail -2 "$WORK/trim_rest.out" | sed 's/^/  /'
+else
+  echo "  trim rest failed:"; tail -3 "$WORK/trim_rest.out" | sed 's/^/    /'; status=1
+fi
+# The same program against a prelude whose sweep leaves the idle bits
+# under a chunk it links a second time: the directed passes must end it
+# with status 1, on its only run. Proven on four-kilobyte pages, where
+# every pass fails; darwin arm64's sixteen were not measured, and a copy
+# that passes there is reported, not failed.
+mkdir -p "$WORK/stalebits/iyi"
+if ! awk '{ if (sub(/^          if IyiHeap\.page_idle\?\(arena, stale\)$/, "          if false")) found = 1; print } END { if (!found) exit 3 }' \
+     "$REPO/src/iyi/prelude.iyi" > "$WORK/stalebits/prelude.iyi"; then
+  echo "  idle bits left under a chunk linked again: the line it edits is not in the prelude any more"; status=1
+else
+  cp -R "$REPO/src/iyi/." "$WORK/stalebits/iyi/"
+  mv "$WORK/stalebits/prelude.iyi" "$WORK/stalebits/iyi/prelude.iyi"
+  if ! IYI_PATH="$WORK/stalebits:$REPO/src" "$IYI" build --release -o "$WORK/stalebits/program" \
+       "$REPO/bench/trim_rest.iyi" >"$WORK/stalebits/build.log" 2>&1; then
+    echo "  idle bits left under a chunk linked again: the patched prelude did not build"
+    sed -n '1,12p' "$WORK/stalebits/build.log"; status=1
+  else
+    "$WORK/stalebits/program" >"$WORK/stalebits/out" 2>&1
+    rc=$?
+    if [ "$rc" -eq 1 ] && grep -q "^FAIL: trim rest: [1-9] of 9 directed passes" "$WORK/stalebits/out"; then
+      echo "  idle bits left under a chunk linked again: exits 1 at \"$(grep -m1 '^FAIL: trim rest' "$WORK/stalebits/out")\""
+    elif [ "$rc" -eq 0 ] && [ "$(uname -s)" = Darwin ]; then
+      echo "  idle bits left under a chunk linked again: not proven here, the copy passed on this platform's pages"
+    else
+      echo "  idle bits left under a chunk linked again: not caught (status $rc):"; tail -3 "$WORK/stalebits/out" | sed 's/^/    /'; status=1
+    fi
+  fi
+fi
+
+echo
 echo "== the listed pages counted once per clear, and counted before they are listed"
 # The listed pages are counted off once per clear, not once per page read
 # listed. Two refills adopting the batches of adjacent slices both read the

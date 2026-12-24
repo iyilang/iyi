@@ -12079,7 +12079,7 @@ pub class MainVisitor < TypeNodeHost
     if block_type.nil?
       # Hosted call.cr 1472-1481: a block a narrowed-out branch left without a type gives its free output nothing
       # to bind (`[1, 2].map { |i| t.v + i }`), and hosted refuses the call. Elsewhere the body's own refusal stands.
-      if @dead_depth > 0 && @speculation.depth == 0
+      if @dead_depth > 0
         refuse(anchor, UNTYPED_BLOCK)
         return false
       end

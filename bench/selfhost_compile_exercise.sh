@@ -1044,6 +1044,10 @@ dead_end_port() { prelude_port "dead_end_$1" "$REPO/bench/fixtures/compile_dead_
 dead_end_call_port() { dead_end_port call; }
 dead_end_loop_port() { dead_end_port loop; }
 dead_end_block_port() { dead_end_port block; }
+# A block in unreachable code that reads a variable a closure writes.
+dead_block_closured_port() {
+  prelude_port dead_block_closured "$REPO/bench/fixtures/compile_dead_block_closured" main.iyi
+}
 # A closure made in a yielded block is typed with what the block leaves its variables.
 block_closures_port() {
   prelude_port block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi
@@ -2021,6 +2025,15 @@ for part in call loop block; do
     status=1
   fi
 done
+rm -f "$WORK/why"
+if prelude_shipped dead_block_closured "$REPO/bench/fixtures/compile_dead_block_closured" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_block_closured.txt")" = "$(printf '(Float64 | Int32)\n2.5\n0\n1')" ] \
+   && dead_block_closured_port; then
+  echo "  compile_dead_block_closured: identical stdout"
+else
+  echo "  FAIL: compile_dead_block_closured diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 rm -f "$WORK/why"
 if prelude_shipped block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_block_closures.txt")" = "$(printf '(Int32 | String) 2\n(Int32 | String) w\n(Int32 | String) 2\n(Int32 | String) w\n(Float64 | Nil) \ntrue 1\ntrue 2\n(Float64 | Nil) 1.5\nfalse 1\nfalse 2\n1\n4\n4\n(Char | Int32) c\n(Char | Int32) 1\n(Char | Int32) 1\n(Char | Int32) 2\n(Int32 | String | Nil) 1\n(Int32 | String | Nil) 1\ns\n(Int32 | String | Nil) x\n(Int32 | String | Nil) x\ns')" ] \
@@ -5841,6 +5854,12 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
   $'    return false if made.refused\n' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
+# A pass thrown away leaves its refusal behind: the next one may type the block.
+mutate_compiler_source "an untyped block in unreachable code is refused in the last pass only" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  -- check_port_fn dead_block_closured_port
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -3092,6 +3092,8 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler builds a block in unreachable code that reads
+  a variable a closure writes.** It refused it with `undefined constant T`.
 - **The self-hosted compiler no longer runs `[f(raise "x")]` in a `case`
   arm with another panic than the program's.** It refuses the literal by
   name there, as it does everywhere else.

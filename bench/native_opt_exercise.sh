@@ -2977,8 +2977,8 @@ prove_mutation 'KB2: the first side of an or goes though its bits are read' src/
   -- mutation_check KB2 simplify words || fail 'KB2 was not caught'
 mutation_result KB2
 prove_mutation 'KB3: a mask that cuts some of the bits goes' src/compiler/ir/opt/simplify.iyi \
-  '      return value if (possible & ~mask) == 0_u64 # word-mask' \
-  '      return value if possible != 0_u64 # word-mask' \
+  '    return value if (possible & ~mask) == 0_u64 # word-mask' \
+  '    return value if possible != 0_u64 # word-mask' \
   -- mutation_check KB3 simplify words || fail 'KB3 was not caught'
 mutation_result KB3
 prove_mutation 'KB6: a field is what any insert of another field put' src/compiler/ir/opt/simplify.iyi \

@@ -3123,7 +3123,7 @@ mutation_result PR5
 prove_mutation 'SS11: a copy of a part of a slot makes the two one' src/compiler/ir/opt/stack_share.iyi \
   '    return -1 unless to.offset == 0_i64 && from.offset == 0_i64 && size == @slots[to.slots[0]].size && size <= @slots[from.slots[0]].size # stack-share-twin' \
   '    return -1 unless to.offset == 0_i64 && from.offset == 0_i64 && (size.nil? || size > 0_i64) && size <= @slots[from.slots[0]].size # stack-share-twin' \
-  -- mutation_check SS11 stack-share one_instruction || fail 'SS11 was not caught'
+  -- mutation_check SS11 stack-share twin_keep || fail 'SS11 was not caught'
 mutation_result SS11
 prove_mutation 'SS12: the source of a copy is written while the copy is read' src/compiler/ir/opt/stack_share.iyi \
   '          parted = access.source >= 0 && !set?(row, access.source) # stack-share-twin-kept' \

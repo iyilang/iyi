@@ -970,7 +970,7 @@ prove_mutation "verifier: a use of a void instruction's result is accepted" \
 prove_mutation "inst: an instruction with no targets hands out one list that every such instruction shares" \
   src/compiler/ir/inst.iyi \
   $'  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    blocks = [] of Block\n    @targets = blocks\n    blocks\n  end' \
-  $'  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
+  $'  @[ThreadLocal]\n  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
   builder_check
 prove_mutation "inst: an operand list made on first use is not kept, so a phi's incoming values are lost" \
   src/compiler/ir/inst.iyi \

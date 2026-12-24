@@ -7461,7 +7461,6 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Hosted check_class_var_initializers tells it at the variable's declaration.
   # A value of the wrong type for a class variable is told at the value. *declared*: the variable of a declaration, for
   # which a `nil` is no initializer.
   private def class_var_mismatch(value : ASTNode, name : String, owner : Type?, expected : Type, got : Type, declared : ASTNode? = nil) : String
@@ -7471,6 +7470,7 @@ pub class MainVisitor < TypeNodeHost
     ErrorSites.at(value, "class variable '#{name}' of #{owner} must be #{shown_name(expected)}, not #{shown_name(got)}")
   end
 
+  # Hosted check_class_var_initializers tells it at the variable's declaration.
   private def unset_class_var(node : ASTNode, variable : MetaTypeVar, owner : ModuleType) : String
     message = "class variable '#{variable.name}' of #{owner.to_s} is not nilable (it's #{variable.type.to_s}) so it must have an initializer"
     variable.location.nil? ? ErrorSites.at(node, message) : ErrorSites.at_place(variable.location, message, variable.name.size)

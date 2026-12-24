@@ -1,0 +1,64 @@
+module geo/shape
+
+import util/num::{half}
+
+# Something with a surface.
+pub trait Shape
+  # How much it covers.
+  abstract def area : Int32
+
+  def twice : Int32
+    area * 2
+  end
+end
+
+# A square of one side.
+pub struct Square
+  getter side : Int32
+
+  def initialize(@side : Int32)
+  end
+
+  def grown(by : Int32, times : Int32 = 1) : Square
+    Square.new(@side + by * times)
+  end
+end
+
+impl Shape for Square
+  def area : Int32
+    @side * @side
+  end
+end
+
+pub class Circle
+  property radius : Int32 = 1
+  @name : String
+
+  def initialize(@radius : Int32, @name : String = "circle")
+  end
+
+  def label : String
+    "#{@name} #{half(@radius)}"
+  end
+end
+
+impl Shape for Circle
+  def area : Int32
+    3 * @radius * @radius
+  end
+end
+
+pub enum Color
+  Red
+  Green
+end
+
+pub def total(shapes : Array(Square)) : Int32
+  sum = 0
+  shapes.each { |shape| sum += shape.area }
+  sum
+end
+
+def hidden(n : Int32) : Int32
+  n + 1
+end

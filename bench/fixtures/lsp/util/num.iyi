@@ -1,0 +1,16 @@
+module util/num
+
+pub LIMIT = 10
+
+# Half of it, down.
+pub def half(n : Int32) : Int32
+  n // 2
+end
+
+pub def pick(list : Array(T), at : Int32) : T forall T
+  list[at]
+end
+
+pub macro twice_of(x)
+  {{x}} + {{x}}
+end

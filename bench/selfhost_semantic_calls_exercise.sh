@@ -247,8 +247,8 @@ prove_mutation "a type path as receiver resolves to its instance, not its metacl
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "undefined method names a program's calls by the program, not top-level" "$ERROR_FILE" \
-  "? \"top-level\" : owner.to_s" \
-  "? \"program\" : owner.to_s" \
+  "? \"top-level\" : TypeRenderer.message_name(owner)" \
+  "? \"program\" : TypeRenderer.message_name(owner)" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

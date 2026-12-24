@@ -42,10 +42,12 @@
 # Macro-text fixtures: the port formatter writes an empty block as `{  }`, puts the body of a `do`/`begin` inside an
 # interpolation at the margin where hosted indents it, and joins a string continued by a backslash at a line end
 # (bodies_macro_expr_text.iyi, bodies_macro_string_text.iyi).
+# The two magic_names files hold a `#<loc:...>` pragma, which hosted deletes and the port keeps.
 bench/fixtures/bodies_macro_expr_text.iyi
 bench/fixtures/bodies_macro_string_text.iyi
 bench/fixtures/compile_header_forms/src/bom/main.iyi
 bench/fixtures/expr_combined.iyi
+bench/fixtures/magic_names/lib/where/moved.iyi
 bench/fixtures/magic_names/pragma_import.iyi
 bench/fixtures/pipeline_std_tail.iyi
 bench/fixtures/spawnshare_corpus.iyi

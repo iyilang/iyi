@@ -383,7 +383,11 @@ port_refusal() {
     *) return 1 ;;
   esac
   text="$(awk -v n="${site##*:}" 'NR == n { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }' "$REPO/${site%:*}")"
-  [ "$text" = 'raise(message) unless LateInstances.defer?' ] || [ "$text" = 'raise(reason)' ]
+  # Raised where it is met, kept from a pass until the types settle, met in the typing thrown away, or a probe's.
+  case "$text" in
+    'raise(message) unless LateInstances.defer?' | 'raise(kept.reason)' | 'raise(reason)' | 'raise(collect.messages[0])') return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # expected_refusal <status> <stderr-file> <source-file|refuse_port> <message-ERE>

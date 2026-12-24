@@ -801,6 +801,10 @@ pointer_of_union_port() {
 is_a_union_port() {
   prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
 }
+# A trait asked of a value whose class does not implement it: the classes below that do answer it.
+trait_below_port() {
+  prelude_port trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1046,6 +1050,10 @@ inherited_new_shadow_port() {
 recursive_alias_overload_port() {
   prelude_port recursive_alias_overload "$REPO/bench/fixtures/compile_recursive_alias_overload" main.iyi
 }
+# Overloads placed again once the aliases resolve read each restriction with the imports of the file that wrote it.
+overload_imports_port() {
+  prelude_port overload_imports "$REPO/bench/fixtures/compile_overload_imports" main.iyi
+}
 # A recursive alias holding an alias its file imported (`Bytes`), met as the argument type of `Array#==`, is read with that file's imports.
 alias_file_imports_port() {
   prelude_port alias_file_imports "$REPO/bench/fixtures/compile_alias_file_imports" main.iyi
@@ -1132,6 +1140,10 @@ mod_pair_port() {
 }
 # mod_refusal TAG EDIT...: both compilers refuse the fixture as edited by the shell commands EDIT (run in a seeded copy's
 # proj directory), with the same first Error line.
+# The two copies' directories read DIR, however the host spells a path (Windows writes \).
+mod_refusal_text() {
+  tr '\\' '/' | sed -E 's#[^ ]*/mp_[hp]/#DIR/#g; s#[^ ]*/mp_[hp]$#DIR#'
+}
 mod_refusal() {
   local tag=$1 edit=$2 entry=${3:-main.iyi} rc_h=0 rc_p=0 dir
   for dir in "$MP_H" "$MP_P"; do
@@ -1140,14 +1152,14 @@ mod_refusal() {
   done
   (cd "$MP_H/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_H")/cache" "$IYI" build -o "$(native_path "$MP_H")/out_cr$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || rc_h=$?
   local expected got
-  expected="$(hosted_message "$WORK/cr_$tag.log" | sed "s#$(native_path "$MP_H")#DIR#g")"
+  expected="$(hosted_message "$WORK/cr_$tag.log" | mod_refusal_text)"
   if [ "$rc_h" -eq 0 ] || [ -z "$expected" ]; then
     printf '%s\n' "$tag: the shipped compiler builds it (rc=$rc_h)" > "$WORK/why"
     return 1
   fi
   rm -f "$MP_P/out_iyi$EXE"
   (cd "$MP_P/proj/app" && IYI_CACHE_DIR="$(native_path "$MP_P")/cache" "$COMPILE" "$entry" -o "$(native_path "$MP_P")/out_iyi$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || rc_p=$?
-  got="$(port_message "$WORK/iyi_$tag.log" | sed "s#$(native_path "$MP_P")#DIR#g")"
+  got="$(port_message "$WORK/iyi_$tag.log" | mod_refusal_text)"
   if [ "$rc_p" -ne 1 ] || [ -e "$MP_P/out_iyi$EXE" ] || [ "$got" != "$expected" ]; then
     printf '%s\n' "$tag is refused (rc=$rc_p) with: $got (the shipped compiler: $expected)" > "$WORK/why"
     return 1
@@ -1355,7 +1367,9 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi \
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_lib_to_unsafe and compile_proc_to_c call strlen, atoi and qsort, which the native linker's import table does not list"
+elif prelude_shipped lib_to_unsafe "$REPO/bench/fixtures/compile_lib_to_unsafe" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt")" = "$(printf '5\n0\n4096\n6\n12')" ] \
    && lib_to_unsafe_port; then
   echo "  compile_lib_to_unsafe: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_to_unsafe.txt" | tr '\n' ' '))"
@@ -1677,6 +1691,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_below.txt")" = "$(printf 'drawn [ok] true false false\nsized 11 true true true true\nplain hi false false false\nsized 11 true true true true\n3\n[ok] <vol> - <w>\n<vol>\n11\ntrue\n<vol>\n11\n[0, 3]\n3\nArray(Drawn)\nDrawn\n[ok].\n[false, true]\n[0, 8]\n["dry", "pulled 8"]\ntrue\ntrue\n[true, false]\nNil\nno source\n')" ] \
+   && trait_below_port; then
+  echo "  compile_trait_below: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_below.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_trait_below diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5\nbranched\nasked\nset before')" ] \
    && leaf_assign_port; then
@@ -1695,7 +1718,9 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped proc_to_c "$REPO/bench/fixtures/compile_proc_to_c" main.iyi \
+if [ "$HOST_OS" = windows ]; then
+  : # said at compile_lib_to_unsafe
+elif prelude_shipped proc_to_c "$REPO/bench/fixtures/compile_proc_to_c" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_proc_to_c.txt")" = "$(printf '[1, 3, 5, 9]\n[9, 5, 3, 1]')" ] \
    && proc_to_c_port; then
   echo "  compile_proc_to_c: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_to_c.txt" | tr '\n' ' '))"
@@ -1836,6 +1861,15 @@ if prelude_shipped recursive_alias_overload "$REPO/bench/fixtures/compile_recurs
   echo "  compile_recursive_alias_overload: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_alias_overload.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: overloads next to a recursive alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped overload_imports "$REPO/bench/fixtures/compile_overload_imports" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_overload_imports.txt")" = "$(printf 'key\nnilable key\nany\nkey\nkey\nnilable key\nany')" ] \
+   && overload_imports_port; then
+  echo "  compile_overload_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_overload_imports.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: overloads beside an alias of a union were ordered without their file's imports: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2689,6 +2723,9 @@ check_refusal() {
       ;;
     compile_noreturn_class_refused.iyi)
       expected="undefined method 'zork' for NoReturn.class"
+      ;;
+    compile_macro_number_zero_refused.iyi)
+      expected="Division by 0"
       ;;
     compile_ivar_union_refused.iyi)
       expected="instance variable '@a' of K must be (Int32 | Nil), not (Int32 | String | Nil)"
@@ -3702,7 +3739,7 @@ mutate_compiler_source "a method called on a value of a typedef is told about th
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typedef_value_refused.iyi"
 mutate_compiler_source "new on a typedef's name is told about the typedef, not its metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : owner.full_name' \
+  $'owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : shown_name(owner)' \
   $'owner_name = owner.full_name' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typedef_new_refused.iyi"
 mutate_compiler_source "a proc literal in a constant is the def previous_def asks about" \
@@ -4112,7 +4149,7 @@ mutate_compiler_source "a struct value under a trait member is not a member" \
   '  if !member && TypeQueries.reference_like?(value_type)' \
   -- check_port_fn struct_trait_union_port
 # A lib argument a `to_unsafe` converts is that call's value.
-mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        target.arg_nodes[position] = converted' \
   '        target.arg_nodes[position] = original' \
@@ -4139,7 +4176,7 @@ mutate_compiler_source "pointerof is an unsupported path of a Share block" \
   '    elsif node.is_a?(PointerOf)' \
   '    elsif node.is_a?(PointerOf) && false' \
   -- check_port_fn share_pointerof_port
-mutate_compiler_source "a proc passed to a C function is the proc, not its function pointer" \
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a proc passed to a C function is the proc, not its function pointer" \
   "$REPO/src/compiler/lower/call.iyi" \
   '            values << proc_function_for_c(low, v.as(Value))' \
   '            values << v.as(Value)' \
@@ -4219,6 +4256,24 @@ mutate_compiler_source "a pointer to a local assigned another type later is not 
   '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
   '        @@found.pointers[key] = true if false' \
   -- check_port_fn pointer_of_union_port
+# A trait is a module: a test for it looks at the subclasses that implement it.
+mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
+  '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleType)' \
+  -- check_port_fn trait_below_port
+# It is the common ancestor of a value of it and one of a class that implements it.
+mutate_compiler_source "a trait's value and an implementer's make a union, not the trait" \
+  "$REPO/src/compiler/types/merge.iyi" \
+  '    TypeQueries.module_like?(t) || t.is_a?(GenericClassType)' \
+  '    t.is_a?(NonGenericModuleType) || t.is_a?(GenericClassType)' \
+  -- check_port_fn trait_below_port
+# A type that implements an instance of a trait implements the trait.
+mutate_compiler_source "a class that answers a trait's associated type is not that trait" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    @generic_type.as(TraitType).subtype_of?(target)' \
+  '    false' \
+  -- check_port_fn trait_below_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
@@ -4234,7 +4289,7 @@ mutate_compiler_source "is_a? of a Union(B, C) tests for the class they share" \
 # Hosted NilableCast#update types it Nil.
 mutate_compiler_source "x.as?(Int) of a value that is never an Int is an Int or nil" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '  if filtered.nil? && !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type)' \
+  '  if filtered.nil? && (bare_generic_trait?(to_type) || !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type))' \
   '  if false' \
   -- check_port_fn is_a_union_port
 # Hosted UnionType#virtual_type.
@@ -4497,11 +4552,15 @@ mutate_compiler_source "a default's restriction binds no free variable for the b
   '      bound.each { |name, type| recorded[name] = type if false }' \
   -- check_port_fn free_metaclass_named_port
 # A free variable under `.class` binds from a named argument.
+# The matcher restricts a named argument by the written type, which reads the binding itself: the check switches that rule off.
 mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
   '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
-  -- check_port_fn free_metaclass_named_port
+  -- mutation_with_line "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+  check_port_fn free_metaclass_named_port
 # The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
 # own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
 # replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it
@@ -4800,6 +4859,14 @@ mutate_compiler_source "a global path reads the old package spelling" \
   '    return nil if found.nil?
 ' \
   -- check_port_fn moved_package_port
+mutate_compiler_source "a restriction compared for the overload order is read with the imports of the file that wrote it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if imports = program.written_imports(path)
+      program.current_imports = imports
+    end
+' \
+  '' \
+  -- check_port_fn overload_imports_port
 mutate_compiler_source "an alias value is read with the imports of the file that wrote it" \
   "$REPO/src/compiler/types/lookup.iyi" \
   '    if imports = program.written_imports(alias_type.value)
@@ -5241,16 +5308,16 @@ mutate_compiler_source "a macro's single beside a double is compared as a single
   '    left.kind == NumberKind::F64 || right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
   '    left.kind == NumberKind::F64 && right.kind == NumberKind::F64 ? NumberKind::F64 : NumberKind::F32' \
   -- check_port_fn macro_numbers_port
-mutate_compiler_source "a macro's whole power of a double is the correctly rounded one" \
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a macro's whole power of a double is the correctly rounded one" \
   "$REPO/src/compiler/macros/numbers.iyi" \
-  '    if right.kind == NumberKind::I32' \
-  '    if false' \
+  '    squared = right.kind == NumberKind::I32' \
+  '    squared = false' \
   -- check_port_fn macro_numbers_port
 mutate_compiler_source "a macro's remainder by zero is answered" \
   "$REPO/src/compiler/macros/numbers.iyi" \
   '    return result.as(MathError).message if result.is_a?(MathError)' \
   '    return NumberLiteral.new("0", NumberKind::I32) if result.is_a?(MathError)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi" --prelude
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

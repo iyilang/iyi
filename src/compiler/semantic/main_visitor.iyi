@@ -2385,6 +2385,9 @@ pub class MainVisitor < TypeNodeHost
         candidates.concat(part.as(Call).args)
       end
       candidates.each do |entry|
+        # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it,
+        # which has no place of its own, is no such element.
+        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?
         if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
           refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
           return
@@ -4414,7 +4417,7 @@ pub class MainVisitor < TypeNodeHost
           # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
           # the value's type alone.
           unless val_type.subtype_of?(ivar.type)
-            return refuse(node, "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{ivar.type.full_name}, not #{val_type.full_name}")
+            return refuse(node, "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
           end
           check_initialize_assign(node, ivar_node.name, ivar, mod_type)
           set_type(ivar_node, ivar.type)
@@ -4437,7 +4440,7 @@ pub class MainVisitor < TypeNodeHost
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
           return false if val_type.nil?
           unless val_type.subtype_of?(ivar.type)
-            return refuse(node, "instance variable '#{ivar_node.name}' of #{gen_type.full_name} must be #{ivar.type.full_name}, not #{val_type.full_name}")
+            return refuse(node, "instance variable '#{ivar_node.name}' of #{shown_name(gen_type)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
           end
           check_initialize_assign(node, ivar_node.name, ivar, gen_type)
           set_type(ivar_node, ivar.type)
@@ -4742,7 +4745,7 @@ pub class MainVisitor < TypeNodeHost
     end
     merged = (before = declared.assigned) ? @program.type_merge(before, written) : written
     unless merged.subtype_of?(frozen)
-      refuse(target, "type must be #{frozen.full_name}, not #{merged.full_name}")
+      refuse(target, "type must be #{shown_name(frozen)}, not #{shown_name(merged)}")
       return nil
     end
     if (flow = declared.flow) && declared.widened_at < 0 && merged != flow
@@ -4772,7 +4775,7 @@ pub class MainVisitor < TypeNodeHost
       unless declared.type.nilable?
         merged = (before = declared.assigned) ? @program.type_merge(before, @program.nil_type) : @program.nil_type
         site = declared.site || declared.node
-        refuse(site, "type must be #{declared.type.full_name}, not #{merged.full_name}")
+        refuse(site, "type must be #{shown_name(declared.type)}, not #{shown_name(merged)}")
         return nil
       end
     end
@@ -5032,8 +5035,8 @@ pub class MainVisitor < TypeNodeHost
           return refuse(val, refusal)
         end
         # Hosted type_assign: the fresh MetaVar's type is the value's (bindings.cr raise_frozen_type).
-        return refuse(node.var, "type must be #{decl_type.full_name}, not #{val_type.full_name}") if node.var.is_a?(Var)
-        return refuse(node, "expected type #{decl_type.full_name}, got #{val_type.full_name}")
+        return refuse(node.var, "type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}") if node.var.is_a?(Var)
+        return refuse(node, "expected type #{shown_name(decl_type)}, got #{shown_name(val_type)}")
       end
       if node.var.is_a?(Var)
         v = node.var.as(Var)
@@ -7824,11 +7827,15 @@ pub class MainVisitor < TypeNodeHost
     type
   end
 
+  def shown_name(type : Type) : String
+    TypeRenderer.message_name(type)
+  end
+
   def undefined_method_text(name : String, rec_type : Type, obj_t : Type?, obj_node : ASTNode? = nil) : String
     # A receiver of a lib's typedef is looked up as the type it names, and told about as the typedef.
     owner = obj_t.is_a?(TypeDefType) ? obj_t.as(Type) : virtual_report_type(rec_type)
     # A typedef named as the type itself is its metaclass when it is the receiver written (`LibNet::BufT.new`).
-    owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : owner.full_name
+    owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : shown_name(owner)
     text = "undefined method '#{name}' for #{owner_name}"
     # Hosted prints the compile-time type with `to_s`, which drops the `+` of a union's virtual members
     # (types.cr UnionType#to_s_with_options); a virtual type keeps its own `+`.
@@ -7967,9 +7974,9 @@ pub class MainVisitor < TypeNodeHost
     if rec_type.is_a?(SemanticProgram)
       name
     elsif rec_type.is_a?(MetaclassType)
-      "#{rec_type.as(MetaclassType).instance_type.full_name}.#{name}"
+      "#{shown_name(rec_type.as(MetaclassType).instance_type)}.#{name}"
     else
-      "#{rec_type.full_name}##{name}"
+      "#{shown_name(rec_type)}##{name}"
     end
   end
 
@@ -8874,7 +8881,7 @@ pub class MainVisitor < TypeNodeHost
       arg_types_strs = [] of String
       args.each do |arg|
         if arg_type = type_of?(arg)
-          arg_types_strs << arg_type.to_s
+          arg_types_strs << shown_name(arg_type)
         else
           arg_types_strs << arg.to_s
         end
@@ -9024,18 +9031,18 @@ pub class MainVisitor < TypeNodeHost
     if found_key = chosen
       uniq_exp = [] of String
       expected_list.each do |t|
-        text = t.devirtualize.to_s
+        text = shown_name(t.devirtualize)
         uniq_exp << text unless uniq_exp.includes?(text)
       end
       expected_types_str = CallError.to_sentence(uniq_exp.sorted)
-      actual_type_str = e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize.to_s
+      actual_type_str = shown_name(e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize)
       if (widened = widen_expected) && widen_key == found_key && !literal_beyond_range?(call_node, args, found_key, widened)
         refuse_call(call_node, "not ported: #{actual_type_str} against a free variable bound to #{widened.devirtualize.to_s} in '#{method_disp}'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported\n\n#{overloads_str}")
       else
         refuse_call(call_node, "expected argument #{found_key} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
       end
     else
-      arg_types_strs = args.map { |a| type_of(a).to_s }
+      arg_types_strs = args.map { |a| shown_name(type_of(a)) }
       refuse_call(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}")
     end
   end

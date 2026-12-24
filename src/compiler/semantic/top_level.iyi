@@ -1753,7 +1753,14 @@ pub class DeclarationOrder
     program = owner.program
     saved_private = program.private_paths_unresolved
     program.private_paths_unresolved = true
+    # With the imports of the file that wrote the path: defs restricted by an alias of a union are placed again once every
+    # file is read (place_again), when the imports in force are another file's.
+    saved_imports = program.current_imports
+    if imports = program.written_imports(path)
+      program.current_imports = imports
+    end
     found = program.lookup_type_path?(path, owner)
+    program.current_imports = saved_imports
     program.private_paths_unresolved = saved_private
     found
   end

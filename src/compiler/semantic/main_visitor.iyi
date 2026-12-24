@@ -13490,13 +13490,19 @@ pub class MainVisitor < TypeNodeHost
   # *place* is where it was written.
   def untyped_raise(node : ASTNode, missing : ASTNode?, place : ASTNode) : Call?
     return nil unless @program.defs["raise"]?
+    raiser = untyped_raise_call(node, missing, place)
+    raiser.accept(self)
+    type_of?(raiser).nil? ? nil : raiser
+  end
+
+  # The same `raise`, untyped: what stands for an operand in the words of the `raise` around it.
+  def untyped_raise_call(node : ASTNode, missing : ASTNode?, place : ASTNode) : Call
     where = node.location || place.location
     message = "can't execute `#{node}` at #{where.nil? ? "" : HostNames.place(where)}"
     message = "#{message}: `#{missing}` has no type" if missing
     raiser = Call.global("raise", StringLiteral.new(message))
     raiser.at(node.location ? node : place)
-    raiser.accept(self)
-    type_of?(raiser).nil? ? nil : raiser
+    raiser
   end
 
   # Hosted types the call with the scope as owner and codegen passes the yield's scope value as its self (codegen/

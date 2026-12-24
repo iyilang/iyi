@@ -19,6 +19,7 @@ def fill(x : Int32?, step : Int32) : Nil
     when 4
       y = x
       puts y
+    when 5 then puts "filled #{typeof(x)} #{x.class}"
     else
       t = {double(1), x}
       puts t
@@ -31,7 +32,7 @@ end
 fill(3, 0)
 
 group do |g|
-  6.times do |step|
+  7.times do |step|
     task = g.spawn(unit: :same) do
       fill(nil, step)
       0

@@ -1780,8 +1780,8 @@ if prelude_shipped untyped_reached "$REPO/bench/fixtures/compile_untyped_reached
   "$WORK/cr_untyped_reached$EXE" > /dev/null 2> "$WORK/cr_untyped_reached.err" || true
 fi
 grep -o "can't execute .*" "$WORK/cr_untyped_reached.err" 2>/dev/null | tr -d '\r' > "$WORK/cr_untyped_reached.said" || true
-if [ "$(wc -l < "$WORK/cr_untyped_reached.said" | tr -d ' ')" = 6 ] && untyped_reached_port; then
-  echo "  compile_untyped_reached: six panics with the shipped build's words ($(head -1 "$WORK/cr_untyped_reached.said"))"
+if [ "$(wc -l < "$WORK/cr_untyped_reached.said" | tr -d ' ')" = 7 ] && untyped_reached_port; then
+  echo "  compile_untyped_reached: seven panics with the shipped build's words ($(head -1 "$WORK/cr_untyped_reached.said"))"
 else
   echo "  FAIL: compile_untyped_reached: $(cat "$WORK/why" 2>/dev/null)"
   status=1
@@ -4616,13 +4616,13 @@ mutate_compiler_source "a call on a module in a union keeps the includers its fi
 # An expression with no type that the program reaches says so.
 mutate_compiler_source "a call the typing found dead traps without a word" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '  if raiser = low.analysed.untyped_raise(node, missing, place || node)' \
-  '  if (raiser = low.analysed.untyped_raise(node, missing, place || node)) && false' \
+  '  if raiser = low.analysed.untyped_raise(as_cleaned(low, node), missing_operand(low, node), place || node)' \
+  '  if (raiser = low.analysed.untyped_raise(as_cleaned(low, node), missing_operand(low, node), place || node)) && false' \
   -- check_port_fn untyped_reached_port
 # What is evaluated before the operand with no type is evaluated.
 mutate_compiler_source "a call with an operand that is itself a raise names that operand and runs nothing before it" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '  if untyped.nil? && values.any?' \
+  '  if untyped_operand(low, values).nil? && values.any?' \
   '  if false && values.any?' \
   -- check_port_fn untyped_reached_port
 # The free variable an earlier alternative of the union bound stays bound to it.
@@ -4739,6 +4739,12 @@ mutate_compiler_source "a block's write to a variable its branch narrowed out is
   $'        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }\n' \
   '' \
   -- check_port_fn block_narrowed_out_port
+# An operand that is a raise of its own is written as one.
+mutate_compiler_source "a raise names an operand as written though the cleanup made it a raise" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  $'    return cleaned_operand(low, first)\n  end\n  low.analysed.untyped_raise_call(' \
+  $'    return cleaned_operand(low, first)\n  end\n  return operand\n  low.analysed.untyped_raise_call(' \
+  -- check_port_fn untyped_reached_port
 # A branch that is a lone `if` ends as that `if` does, and one of several statements as its list does.
 mutate_compiler_source "an if whose branch ends in dead code goes on" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -781,11 +781,11 @@ prove_mutation 'the self of an owning type'"'"'s block is not asked' "$REPO/src/
   '    if self_type = walk.self_capture
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' \
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why}; #{consequence}", nil)' \
   '    if self_type = (false ? walk.self_capture : nil)
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' -- \
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why}; #{consequence}", nil)' -- \
   check_boundary_mutation m-owning-self lock_self_ivar || exit 1
 prove_mutation 'a def'"'"'s @[Share(crossing:)] is not read' "$REPO/src/compiler/semantic/top_level.iyi" \
   '          node.share_crossing = crossing' '          nil' -- \

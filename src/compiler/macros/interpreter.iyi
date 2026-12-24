@@ -9,6 +9,7 @@ import compiler/foundation/errors::{ErrorTelling}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/semantic/error_sites::{ErrorSites, MacroTextHint}
 import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -1247,8 +1248,19 @@ pub class MacroInterpreter
     Nop.new
   end
 
+  # Tells the coverage of *node*, one of the kinds hosted's interpreter reports as it comes to them.
+  private def cover(node : ASTNode) : Nil
+    case node
+    when Var, Assign, And, Or, If, Unless, Yield, Path, ArrayLiteral, TupleLiteral, HashLiteral, Nop, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral, SymbolLiteral, RangeLiteral, MacroId, TypeNode, Def
+      MacroCoverage.note(node)
+    when Call
+      MacroCoverage.note(node) if node.obj.nil?
+    end
+  end
+
   def evaluate(node : ASTNode) : ASTNode
     return @last if halted?
+    cover(node) if MacroCoverage.on?
 
     if node.is_a?(Var)
       v = node.as(Var)
@@ -1275,7 +1287,8 @@ pub class MacroInterpreter
     end
 
     if node.is_a?(StringLiteral) || node.is_a?(NumberLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral) || node.is_a?(SymbolLiteral)
-      return node
+      # A literal of the macro's own has no place, unlike one its call wrote (hosted interpreter.cr 787-792).
+      return node.location ? node.clone_without_location : node
     end
     if node.is_a?(Path)
       path = node.as(Path)
@@ -1426,8 +1439,10 @@ pub class MacroInterpreter
         return Nop.new
       end
       obj = cl.obj.as(ASTNode)
-      receiver = evaluate(obj)
+      held = obj.is_a?(Var) ? @vars[obj.name]? : nil
+      receiver = held || evaluate(obj)
       return Nop.new if halted?
+      MacroCoverage.note(obj, cl.name_location)
       class_name = MacroMethods.node_class_name(receiver)
       inherited_string_method = (receiver.is_a?(MacroId) || receiver.is_a?(SymbolLiteral)) && MacroAnswers.receiver?("StringLiteral", cl.name)
       unless MacroAnswers.receiver?(class_name, cl.name) || inherited_string_method
@@ -1496,8 +1511,10 @@ pub class MacroInterpreter
       if_node = node.as(If)
       c = evaluate(if_node.cond)
       if MacroMethods.truthy?(c)
+        MacroCoverage.miss(if_node.else, true)
         return evaluate(if_node.then)
       else
+        MacroCoverage.miss(if_node.then, true)
         return evaluate(if_node.else)
       end
     end
@@ -1506,8 +1523,10 @@ pub class MacroInterpreter
       unl_node = node.as(Unless)
       c = evaluate(unl_node.cond)
       if MacroMethods.truthy?(c)
+        MacroCoverage.miss(unl_node.then, true)
         return evaluate(unl_node.else)
       else
+        MacroCoverage.miss(unl_node.else, true)
         return evaluate(unl_node.then)
       end
     end
@@ -1518,6 +1537,7 @@ pub class MacroInterpreter
       if MacroMethods.truthy?(l)
         return evaluate(and_node.right)
       else
+        MacroCoverage.miss(and_node.right)
         return l
       end
     end
@@ -1526,6 +1546,7 @@ pub class MacroInterpreter
       or_node = node.as(Or)
       l = evaluate(or_node.left)
       if MacroMethods.truthy?(l)
+        MacroCoverage.miss(or_node.right)
         return l
       else
         return evaluate(or_node.right)
@@ -1923,6 +1944,7 @@ pub class MacroInterpreter
   # Runs a `for` body once per element. `firsts`, `seconds` and `thirds` hold
   # the values of the first, second and third loop variables, in step.
   def run_for_body(mf : MacroFor, firsts : Array(ASTNode), seconds : Array(ASTNode), thirds : Array(ASTNode)) : Nil
+    MacroCoverage.miss(mf.body) if firsts.empty?
     i = 0
     while i < firsts.size && !halted?
       @vars[mf.vars[0].name] = firsts[i]
@@ -1940,7 +1962,17 @@ pub class MacroInterpreter
     end
   end
 
+  # An arm of an `{% if %}` that does not run, with the block a `{{yield}}` that is all of it would have run.
+  private def passed_over(arm : ASTNode) : Nil
+    return unless MacroCoverage.on?
+    MacroCoverage.miss(arm)
+    if arm.is_a?(Yield) && (block = @block)
+      MacroCoverage.miss(block.body, true)
+    end
+  end
+
   def interpret_for(mf : MacroFor) : ASTNode
+    MacroCoverage.note(mf.exp)
     exp_val = evaluate(mf.exp)
     if halted?
       return Nop.new
@@ -1957,6 +1989,7 @@ pub class MacroInterpreter
       # Hosted visit_macro_for_array_like (interpreter.cr:309-327) walks the literal's own elements with each_with_index,
       # which reads its size at every step: what the body appends is visited.
       elems = exp_val.is_a?(ArrayLiteral) ? exp_val.as(ArrayLiteral).elements : exp_val.as(TupleLiteral).elements
+      MacroCoverage.miss(mf.body) if elems.empty?
       i = 0
       while i < elems.size && !halted?
         @vars[mf.vars[0].name] = elems[i]
@@ -2094,10 +2127,14 @@ pub class MacroInterpreter
           if me.exp.is_a?(Yield)
             # The hosted compiler writes a yielded block as `begin ... end`.
             @str << "begin\n"
+            @str.emits_docs = true
             val.to_s(@str)
+            @str.emits_docs = false
             @str << " end"
           else
+            @str.emits_docs = true
             val.to_s(@str)
+            @str.emits_docs = false
           end
         end
         if pragmas
@@ -2111,11 +2148,14 @@ pub class MacroInterpreter
 
     if node.is_a?(MacroIf)
       mi = node.as(MacroIf)
+      MacroCoverage.note(mi)
       c = evaluate(mi.cond)
       if halted?
         return @last
       end
-      if MacroMethods.truthy?(c)
+      ran = MacroMethods.truthy?(c)
+      passed_over(ran ? mi.else : mi.then)
+      if ran
         interpret(mi.then)
       else
         interpret(mi.else)
@@ -2130,6 +2170,7 @@ pub class MacroInterpreter
 
     if node.is_a?(MacroVar)
       mv = node.as(MacroVar)
+      MacroCoverage.note(mv)
       key = mv.name
       # Hosted visit(MacroVar): a variable written with expressions is one per value they have (`%found{key.id}`).
       if exps = mv.exps

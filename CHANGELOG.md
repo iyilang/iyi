@@ -15,6 +15,18 @@
 
 ### Added
 
+- **The self-hosted compiler builds for the other two targets from any of
+  the three hosts, and writes objects.** `iyi build --target
+  x86_64-pc-windows-msvc hello.iyi` on Linux writes the program Windows
+  runs, with no linker or SDK of Windows there, and the same goes for
+  `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`. `--cross-compile`
+  writes the object and prints the command that links it, `--emit obj`
+  writes it beside the program, `--link-flags` gives a Linux program's link
+  to the C compiler driver, and `--mattr` takes the instruction sets a CPU
+  has beyond the ones the code uses. `iyi mcp` serves the verbs as tools and
+  `iyi tool macro_code_coverage` reports the lines of macros that ran. What
+  needs LLVM or Crystal's library is refused in one sentence that says so.
+
 - **The self-hosted compiler runs `iyi lsp`.** Diagnostics as they are
   typed and on request, for a file and for the workspace, formatting,
   hover, definition, type definition, implementation, references,
@@ -50,10 +62,28 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 632 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 668 command
   lines under both compilers in one fixture tree and compares streams,
-  status and files; 65 are not the same yet, each a line of
-  `bench/selfhost_tools.floor`, and twenty-three broken copies are caught.
+  status and files; 36 are not the same yet, each a line of
+  `bench/selfhost_tools.floor`, and thirty-two broken copies are caught.
+
+- **The self-hosted compiler writes and reads a module's artifact, and
+  answers what is asked of one.** `--emit-iyimod` in a build that generates
+  no code writes the bytes hosted writes, for every std module but the
+  numbers of the temporaries in five modules' bodies, and `iyi doc`, `mod
+  context` (with `--json` and `--budget`), `mod release` and the lines `get`
+  prints of what a move changed say what hosted says. `--use-iyimod` and a
+  project's own `mods` are read, hosted's artifacts too, and one that is no
+  longer its module is refused with hosted's reason. A build that generates
+  code writes the module's own bodies in place of hosted's machine code: this
+  compiler builds a program from such artifacts alone, hosted reads their
+  declarations and refuses to link them by name, and this one refuses to link
+  hosted's. `iyi check` and `iyi build` note a spawn that changed sides since
+  the artifact was written, a def a module exports is told as exported in a
+  hint, and `{% unless %}` in a def is printed as written.
+  `bench/selfhost_artifact_exercise.sh` compares both compilers' artifacts of
+  every std module and of a program, reads each with the other, and catches
+  nine broken copies.
 
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over

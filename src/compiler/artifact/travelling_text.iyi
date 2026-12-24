@@ -1,0 +1,233 @@
+# Text that travels in an artifact, and where each node of it was written (`Section::SourcePositions`): a body the consumer
+# compiles (`MonoBodies`) and a module's own top level (`Initialiser`). Hosted IyiMod.located_source and
+# SemanticVisitor#iyi_initialiser_source.
+
+module compiler/artifact/travelling_text
+
+import compiler/artifact/iyimod::{SourcePosition}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, Assign, AssocTypeDecl, ASTNode, Call, ClassDef, ClassVar, CStructOrUnionDef, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, ImplDef, ImportDecl, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, ModuleHeader, Nop, Path, Require, StringBuilder, TraitDef, TypeDeclaration, TypeDef, UsingDecl, VisibilityModifier}
+
+pub class TravellingText
+  getter text : String
+  getter positions : Array(SourcePosition)
+
+  def initialize(@text : String, @positions : Array(SourcePosition))
+  end
+
+  def self.of(node : ASTNode) : TravellingText
+    of([node] of ASTNode)
+  end
+
+  # *nodes* as they print, joined by newlines, with one place for each byte a node starts at: the innermost node's, which
+  # is the one whose token is read there. A node a macro wrote is placed at the call that expanded it.
+  def self.of(nodes : Array(ASTNode)) : TravellingText
+    sb = StringBuilder.new
+    sb.recording = true
+    sb.placing = true
+    nodes.each_with_index do |node, index|
+      sb.newline if index > 0
+      node.to_s(sb)
+    end
+    positions = [] of SourcePosition
+    sb.marks.each do |mark|
+      at = mark.location
+      # A place in a macro's text is where the outermost call or site was written.
+      while (text = at.macro_text) && (outer = text.site)
+        at = outer
+      end
+      place = SourcePosition.new(mark.pos, HostNames.of(at.filename), at.expanded_line, at.expanded_column)
+      if (last = positions.last?) && last.offset == place.offset
+        positions[positions.size - 1] = place
+      else
+        positions << place
+      end
+    end
+    TravellingText.new(sb.to_s, positions)
+  end
+end
+
+# What a module's file runs when the program starts, taken once its declarations are read, when a macro call holds what it
+# expanded to: the statements an artifact carries, and whether something runs that it cannot carry.
+pub class ModuleInitialiser
+  getter written : TravellingText
+  getter uncarried : Bool
+
+  def initialize(unit : ASTNode)
+    statements = [] of ASTNode
+    ModuleInitialiser.collect(unit, statements)
+    @written = TravellingText.of(statements)
+    @uncarried = ModuleInitialiser.uncarried?(unit)
+  end
+
+  def self.expansion(node : ASTNode) : ASTNode?
+    node.is_a?(Call) ? node.as(Call).expanded : nil
+  end
+
+  # Hosted iyi_initialiser?: anything that is not a declaration runs.
+  def self.runs?(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.any? { |child| runs?(child) }
+    elsif node.is_a?(ModuleDef)
+      runs?(node.as(ModuleDef).body)
+    elsif node.is_a?(ClassDef)
+      runs?(node.as(ClassDef).body)
+    elsif node.is_a?(TraitDef)
+      runs?(node.as(TraitDef).body)
+    elsif node.is_a?(ImplDef)
+      runs?(node.as(ImplDef).body)
+    elsif node.is_a?(LibDef)
+      lib_body_runs?(node.as(LibDef).body)
+    elsif node.is_a?(EnumDef)
+      enum_body_runs?(node.as(EnumDef))
+    elsif node.is_a?(VisibilityModifier)
+      runs?(node.as(VisibilityModifier).exp)
+    elsif declares?(node) || node.is_a?(Arg)
+      false
+    elsif expanded = expansion(node)
+      runs?(expanded)
+    else
+      true
+    end
+  end
+
+  def self.declares?(node : ASTNode) : Bool
+    node.is_a?(Nop) || node.is_a?(ModuleHeader) || node.is_a?(ImportDecl) || node.is_a?(UsingDecl) || node.is_a?(Def) ||
+      node.is_a?(Macro) || node.is_a?(AnnotationDef) || node.is_a?(Alias) || node.is_a?(TypeDeclaration) ||
+      node.is_a?(AssocTypeDecl) || node.is_a?(Annotation) || node.is_a?(Include) || node.is_a?(Extend)
+  end
+
+  # Hosted iyi_lib_body_initialiser?: a lib's prototypes, layouts and symbols run nothing; its constants are not carried here.
+  def self.lib_body_runs?(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.any? { |child| lib_body_runs?(child) }
+    elsif node.is_a?(FunDef) || node.is_a?(TypeDef) || node.is_a?(CStructOrUnionDef) || node.is_a?(ExternalVar) || node.is_a?(Nop)
+      false
+    elsif expanded = expansion(node)
+      lib_body_runs?(expanded)
+    else
+      runs?(node)
+    end
+  end
+
+  # Hosted iyi_type_body_initialiser?: a type body's constants, class variables and, in a class, its fields' defaults travel
+  # with their declarations; any other statement does not. *fields* is whether the body is a class's.
+  def self.type_body_runs?(node : ASTNode, fields : Bool = false) : Bool
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.any? { |child| type_body_runs?(child, fields) }
+    elsif node.is_a?(ClassDef)
+      type_body_runs?(node.as(ClassDef).body, true)
+    elsif node.is_a?(ModuleDef)
+      type_body_runs?(node.as(ModuleDef).body)
+    elsif node.is_a?(VisibilityModifier)
+      type_body_runs?(node.as(VisibilityModifier).exp, fields)
+    elsif node.is_a?(Assign)
+      target = node.as(Assign).target
+      !(target.is_a?(Path) || target.is_a?(ClassVar) || (fields && target.is_a?(InstanceVar)))
+    elsif expanded = expansion(node)
+      type_body_runs?(expanded, fields)
+    else
+      runs?(node)
+    end
+  end
+
+  # A macro written among an enum's members writes members and methods.
+  private def self.enum_body_runs?(node : EnumDef) : Bool
+    node.members.any? { |member| !(member.is_a?(MacroIf) || member.is_a?(MacroFor) || member.is_a?(MacroExpression)) && runs?(member) }
+  end
+
+  # Hosted iyi_uncarried_initialiser?.
+  def self.uncarried?(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.any? { |child| uncarried?(child) }
+    elsif node.is_a?(ModuleDef)
+      node.as(ModuleDef).iyi_unit ? uncarried?(node.as(ModuleDef).body) : type_body_runs?(node.as(ModuleDef).body)
+    elsif node.is_a?(VisibilityModifier)
+      uncarried?(node.as(VisibilityModifier).exp)
+    elsif node.is_a?(ClassDef)
+      type_body_runs?(node)
+    elsif node.is_a?(TraitDef)
+      runs?(node.as(TraitDef).body)
+    elsif node.is_a?(ImplDef)
+      runs?(node.as(ImplDef).body)
+    elsif node.is_a?(LibDef)
+      lib_body_runs?(node.as(LibDef).body)
+    elsif node.is_a?(EnumDef)
+      enum_body_runs?(node.as(EnumDef))
+    else
+      false
+    end
+  end
+
+  # Hosted iyi_collect_initialiser: the module's own statements in the order written, and the constants its types declare
+  # under the names a consumer reads them by. The annotations above a constant travel above it.
+  def self.collect(node : ASTNode, statements : Array(ASTNode)) : Nil
+    if node.is_a?(Expressions)
+      each_annotated(node.as(Expressions), statements) { |child| collect(child, statements) }
+    elsif node.is_a?(ModuleDef)
+      if node.as(ModuleDef).iyi_unit
+        collect(node.as(ModuleDef).body, statements)
+      else
+        collect_constants(node.as(ModuleDef).body, statements, node.as(ModuleDef).name.to_s)
+      end
+    elsif node.is_a?(ClassDef)
+      collect_constants(node.as(ClassDef).body, statements, node.as(ClassDef).name.to_s)
+    elsif node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(LibDef) || node.is_a?(EnumDef) || node.is_a?(Require) || declares?(node)
+      nil
+    elsif node.is_a?(VisibilityModifier)
+      statements << node if runs?(node.as(VisibilityModifier).exp)
+    elsif expanded = expansion(node)
+      collect(expanded, statements)
+    else
+      statements << node
+    end
+  end
+
+  # Hosted iyi_collect_type_constants, *prefix* being the names of the types the body is in.
+  def self.collect_constants(node : ASTNode, statements : Array(ASTNode), prefix : String) : Nil
+    if node.is_a?(Expressions)
+      each_annotated(node.as(Expressions), statements) { |child| collect_constants(child, statements, prefix) }
+    elsif node.is_a?(ClassDef)
+      collect_constants(node.as(ClassDef).body, statements, "#{prefix}::#{node.as(ClassDef).name}")
+    elsif node.is_a?(ModuleDef)
+      collect_constants(node.as(ModuleDef).body, statements, "#{prefix}::#{node.as(ModuleDef).name}")
+    elsif node.is_a?(VisibilityModifier)
+      collect_constants(node.as(VisibilityModifier).exp, statements, prefix)
+    elsif node.is_a?(Assign)
+      target = node.as(Assign).target
+      return unless target.is_a?(Path)
+      path = Path.new(prefix.split("::") + target.as(Path).names)
+      path.location = target.location
+      qualified = Assign.new(path, node.as(Assign).value)
+      qualified.location = node.location
+      qualified.visibility = node.visibility
+      statements << qualified
+    elsif expanded = expansion(node)
+      collect_constants(expanded, statements, prefix)
+    end
+  end
+
+  private def self.each_annotated(list : Expressions, statements : Array(ASTNode), & : ASTNode -> Nil) : Nil
+    pending = [] of ASTNode
+    list.expressions.each do |child|
+      if child.is_a?(Annotation)
+        pending << child
+        next
+      end
+      at = statements.size
+      yield child
+      if statements.size > at && constant?(child) && !pending.empty?
+        rest = statements[at, statements.size - at]
+        statements.truncate(0, at)
+        statements.concat(pending)
+        statements.concat(rest)
+      end
+      pending.clear
+    end
+  end
+
+  private def self.constant?(node : ASTNode) : Bool
+    assigned = node.is_a?(VisibilityModifier) ? node.as(VisibilityModifier).exp : node
+    assigned.is_a?(Assign) && assigned.as(Assign).target.is_a?(Path)
+  end
+end

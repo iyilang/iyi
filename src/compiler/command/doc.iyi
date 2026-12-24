@@ -1,0 +1,314 @@
+# `iyi doc`, ported from src/compiler/iyi/command/doc.cr: what a caller can use of a module, from its source or its
+# artifact, of a type of the prelude, or of every exporting module of a package as JSON.
+
+module compiler/command/doc
+
+import compiler/artifact/iyimod::{IyiMod, Signature}
+import compiler/artifact/collect::{ModuleCollector}
+import compiler/command/analysis::{Analysis}
+import compiler/command/driver::{CommandDriver, Exit}
+import compiler/command/mod_commands::{ModCommands}
+import compiler/command/surface::{ModuleSurface}
+import compiler/command/surface_build::{PackageSurface, SurfaceBuild}
+import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/loader::{IyiPath, Loader}
+import compiler/mod/fetcher::{Fetcher}
+import compiler/mod/installer::{Installer}
+import compiler/mod/modfile::{mod_fail, ModErrors, ModFile}
+import compiler/mod/reach::{ModReach}
+import compiler/mod/zip::{ModZip}
+import compiler/semantic/match::{NumericAutocast}
+import compiler/semantic/top_level::{AliasType, ClassType, LibType, ModuleType, SemanticProgram, TopLevelVisitor, Type}
+import compiler/syntax/ast::{Primitive, Visibility}
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{Builder}
+import std/text
+
+pub class DocCommand
+  @here : String
+
+  def initialize(@config_path : String?)
+    @here = hosted_current_dir
+  end
+
+  def run(options : Hash(String, String)) : Int32
+    return package(options["directory"]?) if options["json"]? == "true"
+    subject = options["doc_target"]
+    return artifact(subject) if subject.ends_with?(".iyimod")
+    return source(File.expand_path(subject, @here)) if CommandDriver.source_name?(subject)
+    return prelude_index if subject == "prelude"
+    return prelude_type(subject) if prelude_name?(subject)
+    found = [] of String
+    if refusal = ModErrors.caught { module_file(subject).each { |file| found << file } }
+      return refuse("doc: #{refusal}")
+    end
+    if file = found.first?
+      return file.ends_with?(".iyimod") ? artifact(file) : source(file)
+    end
+    return refuse(not_found(subject)) if module_spelling?(subject)
+    name = CommandDriver.program_name
+    refuse("expected a module path (`#{name} doc app/greeter`), a .iyi file, a .iyimod artifact, or a type of the prelude " \
+           "(`#{name} doc String`)")
+  end
+
+  private def refuse(message : String) : Int32
+    STDERR.puts "Error: #{message}"
+    Exit::USAGE_ERROR.value
+  end
+
+  # `String`, `Hash::Entry`: a capital, then letters, digits, underscores and `::`.
+  private def prelude_name?(name : String) : Bool
+    first = name[0]?
+    return false if first.nil? || !first.ascii_uppercase?
+    name.chars.all? { |char| char.ascii_letter? || char.ascii_number? || char == '_' || char == ':' }
+  end
+
+  private def module_spelling?(name : String) : Bool
+    return false if name.ends_with?(".cr")
+    ModErrors.caught { ModFile.check_module_path(name) }.nil?
+  end
+
+  private def not_found(name : String) : String
+    roots = [@here] + Analysis.search_path(@config_path).entries
+    artifacts = File.join(@here, Analysis::WORKSPACE)
+    roots << artifacts if File.directory?(artifacts)
+    packages = File.file?(File.join(@here, Installer::MANIFEST)) ? ", and through this project's #{Installer::MANIFEST}" : ""
+    "can't find module '#{name}'. A module's path is its file's path, so this one is `#{name}.iyi` (or `#{name}.iyimod` in " \
+    "#{Analysis::WORKSPACE}), looked for under #{roots.join(", ")}#{packages}"
+  end
+
+  # The file the module path *path* names, as a build resolves an import of it - the project's requirements, its root, the
+  # search path - and then the project's artifacts. Empty when there is none.
+  private def module_file(path : String) : Array(String)
+    none = [] of String
+    return none if path.empty? || path.ends_with?(".cr")
+    if File.file?(File.join(@here, Installer::MANIFEST))
+      table = Installer.table_for(@here)
+      expanded = Installer.expand(path, table)
+      table.each do |row|
+        prefix = row[0]
+        next if prefix.starts_with?('@')
+        if expanded == prefix
+          inner = ModFile.root_module(prefix)
+        elsif expanded.starts_with?("#{prefix}/")
+          inner = expanded[prefix.bytesize + 1, expanded.bytesize - prefix.bytesize - 1]
+        else
+          next
+        end
+        file = File.join(row[1], "#{inner}.iyi")
+        return [File.expand_path(file, @here)] if File.file?(file)
+      end
+    end
+    ([@here] + Analysis.search_path(@config_path).entries).each do |root|
+      [".iyi", ".cr"].each do |extension|
+        candidate = File.join(root, "#{path}#{extension}")
+        return [File.expand_path(candidate, @here)] if File.file?(candidate) && spelled_as?(root, "#{path}#{extension}")
+      end
+    end
+    mods = File.join(@here, Analysis::WORKSPACE)
+    candidate = File.join(mods, "#{path}.iyimod")
+    return [candidate] if File.file?(candidate) && spelled_as?(mods, "#{path}.iyimod")
+    none
+  end
+
+  # Whether each segment of *relative* is a name under *root* as it is written, case included: a file system that ignores
+  # case answers for a module path the grammar refuses.
+  private def spelled_as?(root : String, relative : String) : Bool
+    directory = root
+    relative.split('/').each do |segment|
+      next if segment.empty? || segment == "."
+      return false unless segment == ".." || Dir.children(directory).includes?(segment)
+      directory = File.join(directory, segment)
+    end
+    true
+  end
+
+  private def artifact(path : String) : Int32
+    read = ModCommands.read(path)
+    return Exit::USAGE_ERROR.value if read.nil?
+    STDOUT.print ModuleSurface.text(read)
+    0
+  end
+
+  # The module of a file, compiled alone.
+  private def source(filename : String) : Int32
+    text = File.read?(filename)
+    return refuse("#{filename} cannot be read: #{text.message}") unless text.is_a?(String)
+    unless ModZip.valid_utf8?(text)
+      return refuse("file '#{relative(filename)}' is not a valid iyi source file: it holds bytes that are not UTF-8 text")
+    end
+    name = IyiPath.module_header_of(text)
+    return refuse("#{filename} declares no module, and a module is what `doc` reads") if name.nil?
+    # The directory the declared path hangs under.
+    root = File.dirname(filename)
+    (name.split('/').size - 1).times { root = File.dirname(root) }
+    declared = File.join(root, "#{name}.iyi")
+    unless File.file?(declared) && File.same?(declared, filename)
+      return refuse("#{filename} declares `module #{name}`, and a module's path is its file's path (SPEC.md R-1, IV.6): a module " \
+                    "by that name is read from #{name}.iyi")
+    end
+    table = [] of Array(Tuple(String, String))
+    if refusal = ModErrors.caught { table << Installer.table_for(root) }
+      return refuse(refusal)
+    end
+    build = SurfaceBuild.new([name], File.join(Fetcher.tempname("iyi-doc", Dir.tempdir), "doc_entry.iyi"), @config_path, root, table[0], Analysis.workspace(root))
+    if refusal = build.refusal
+      return refuse("#{filename} does not compile alone: #{refusal}")
+    end
+    made = build.module_named(name)
+    return refuse("compiled, but no artifact carries module '#{name}'") if made.nil?
+    STDOUT.print ModuleSurface.text(made)
+    0
+  end
+
+  # Every exporting module of the package in *directory*, with its artifact's API.
+  private def package(directory : String?) : Int32
+    package = File.expand_path(directory || @here, @here)
+    path = File.join(package, Installer::MANIFEST)
+    written = [] of String
+    refusal = ModErrors.caught do
+      manifest = ModFile.parse(ModReach.text_of(path), path)
+      modules = PackageSurface.modules(package).sorted
+      mod_fail("#{relative(package)} has no exporting modules") if modules.empty?
+      build = SurfaceBuild.new(modules, File.join(Fetcher.tempname("iyi-doc-package", Dir.tempdir), "entry.iyi"), @config_path, package, Installer.table_for(package))
+      if reason = build.refusal
+        mod_fail("#{relative(package)} does not compile: #{reason}")
+      end
+      json = Builder.new
+      json.object do
+        json.field("package", manifest.path)
+        json.field("kind", manifest.kind)
+        json.field("compiler", CommandDriver::IYI_VERSION)
+        json.field("modules") do
+          json.array do
+            modules.each do |name|
+              made = build.module_named(name)
+              mod_fail("compiled, but no artifact carries module '#{name}'") if made.nil?
+              json.object do
+                json.field("module", name)
+                json.field("api") { IyiMod.api_json(made, json) }
+              end
+            end
+          end
+        end
+      end
+      written << json.to_s
+    end
+    return refuse("doc: #{refusal}") if refusal
+    STDOUT.puts written[0]
+    0
+  end
+
+  private def relative(path : String) : String
+    relative_to(path, @here, {{ flag?(:win32) }})
+  end
+
+  # --- the prelude ---
+
+  private def prelude : SemanticProgram?
+    typed = Analysis.prelude(@config_path, true)
+    typed ? typed.prog : nil
+  end
+
+  # The prelude's types, one line each: the kind, the name, the first line of the comment. The runtime's own are left out.
+  private def prelude_index : Int32
+    prog = prelude
+    return refuse("the prelude does not compile") if prog.nil?
+    rows = [] of {String, String, String}
+    prog.types.each do |name, type|
+      next if name.starts_with?("Iyi") || name.starts_with?("Lib") || name.starts_with?("__")
+      next if type.is_a?(LibType) || !type.is_a?(ModuleType) || type.private?
+      next unless (type.locations || [] of Location).any? { |place| in_prelude?(place) }
+      parameters = ModuleCollector.parameter_names(type)
+      rows << {kind(type), parameters.empty? ? name : "#{name}(#{parameters.join(", ")})", (type.doc || "").lines.first? || ""}
+    end
+    rows = rows.sorted { |a, b| a[1] <=> b[1] }
+    width = 0
+    rows.each { |row| width = row[0].size + 1 + row[1].size if row[0].size + 1 + row[1].size > width }
+    rows.each do |row|
+      head = "#{row[0]} #{row[1]}"
+      STDOUT.puts row[2].empty? ? head : "#{head}#{" " * (width - head.size + 2)}# #{row[2]}"
+    end
+    0
+  end
+
+  private def kind(type : Type) : String
+    IyiMod.drop_prefix(type.type_desc, "generic ")
+  end
+
+  # Asked of the file a macro's text came from: the number primitives are written by one.
+  private def in_prelude?(place : Location) : Bool
+    posix = Loader.windows_separators(TopLevelVisitor.expanded_source(place.filename))
+    posix.includes?("/src/iyi/") || posix.starts_with?("src/iyi/")
+  end
+
+  # What a type of the prelude can do: its header, then each public method's comment and signature.
+  private def prelude_type(name : String) : Int32
+    prog = prelude
+    return refuse("the prelude does not compile") if prog.nil?
+    type : Type? = nil
+    holder : ModuleType = prog
+    parts = name.split("::")
+    parts.each_with_index do |part, index|
+      type = holder.types[part]?
+      break if type.nil? || index == parts.size - 1
+      break type = nil unless type.is_a?(ModuleType)
+      holder = type.as(ModuleType)
+    end
+    return refuse("the prelude has no type #{name}") if type.nil?
+    if type.is_a?(AliasType)
+      # Another name for its target, and what it can do is what the target can.
+      target = prog.remove_alias(type)
+      STDOUT.print ModuleSurface.comment(type.doc || "", "")
+      STDOUT.print "alias #{type.to_s} = #{target.to_s}\n\n"
+      type = target
+    end
+    STDOUT.print ModuleSurface.comment(type.doc || "", "")
+    header = "#{kind(type)} #{type.to_s}"
+    if type.is_a?(ClassType) && (superclass = type.superclass)
+      named = superclass.to_s
+      header += " < #{named}" unless named == "Reference" || named == "Struct" || named == "Object"
+    end
+    STDOUT.puts header
+    prelude_methods(type).each do |signature|
+      STDOUT.puts ""
+      STDOUT.print ModuleSurface.comment(signature.doc, "  ")
+      STDOUT.puts "  #{IyiMod.render_signature(signature)}"
+    end
+    STDOUT.puts "end"
+    if NumericAutocast.integer_bits(type) > 0
+      STDOUT.print "\n# `import std/int` gives #{type.to_s} the rest of the integer tower's surface:\n" \
+                   "# arithmetic and comparison with every integer type, `//`, `%`, `<<`, `>>`,\n" \
+                   "# `<=>`, the bit counts and every `to_*` conversion (`iyi doc std/int`).\n"
+    end
+    0
+  end
+
+  # The compiler's own hooks on every type, which no program calls.
+  HOOKS = ["allocate", "initialize", "crystal_type_id", "crystal_instance_type_id", "class_crystal_instance_type_id"]
+
+  private def prelude_methods(type : Type) : Array(Signature)
+    signatures = [] of Signature
+    return signatures unless type.is_a?(ModuleType)
+    [type.as(ModuleType), type.as(ModuleType).metaclass].each do |side|
+      next unless side.is_a?(ModuleType)
+      side.as(ModuleType).defs.each_value do |defs|
+        defs.each do |item|
+          if item.body.is_a?(Primitive)
+            place = item.location
+            next if place.nil? || !in_prelude?(place)
+          end
+          next if item.visibility == Visibility::Private || item.visibility == Visibility::Protected
+          next if HOOKS.includes?(item.name) || item.name.starts_with?("__")
+          signatures << IyiMod.signature(item)
+        end
+      end
+    end
+    signatures.sorted do |a, b|
+      order = a.receiver <=> b.receiver
+      order == 0 ? a.name <=> b.name : order
+    end
+  end
+end

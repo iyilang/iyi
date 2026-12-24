@@ -1,0 +1,35 @@
+module test/language/dyn_namespaced_super_test
+
+module App
+  module Cmp
+    trait Eq
+      abstract def eq : Int32
+    end
+  end
+end
+
+trait Ord : App::Cmp::Eq
+  def same : Int32
+    eq
+  end
+end
+
+struct User
+end
+
+impl App::Cmp::Eq for User
+  def eq : Int32
+    7
+  end
+end
+
+impl Ord for User
+end
+
+def use(x : Ord) : Int32
+  x.eq
+end
+
+test "parses a namespaced supertrait" do
+  assert_eq 7, use(User.new)
+end

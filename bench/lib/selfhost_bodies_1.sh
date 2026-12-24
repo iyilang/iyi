@@ -1757,7 +1757,7 @@ body_prove prove_mutation "super does not set the variables of the ancestors" "$
     nil
   end" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable read before super assigns it is not refused" "$MAIN_VISITOR" \
-  "      if used && used.includes?(name)
+  "      if used && used.has_key?(name)
         refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)" \
   "      if false
         refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)" -- ivarinit_at_expected || status=1

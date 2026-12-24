@@ -7,9 +7,8 @@
 #    bench/fixtures/error_text, plainly and with --error-trace: the whole text (the frames shown, each place and its
 #    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
 #    accept_* are ones a rule must not catch: both compilers build them.
-#    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: one lacks the first of hosted's
-#    frames (a `getter`). One that became equal fails the
-#    gate until it leaves the list.
+#    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
+#    `getter` with a missing type. One that became equal fails the gate until it leaves the list.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
 # A program is given by its name, from the fixtures' own directory, so the text carries no path of this machine. The number
@@ -33,7 +32,7 @@ exec 9>&1
 status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
-TRACE_OPEN=" field_type_near "
+TRACE_OPEN=" field_type_near expansion_getter "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in
@@ -135,6 +134,11 @@ else
   echo "  FAIL: the port tells a program otherwise"
   status=1
 fi
+# A broken copy is caught by a text that differs: with one that differs already the proofs would prove nothing.
+if [ "$status" -ne 0 ]; then
+  echo "SOME SELFHOST ERROR TEXT CHECKS FAILED (no broken copy was tried)"
+  exit 1
+fi
 
 echo
 echo "== 2. A rule or a text taken out of the port is caught"
@@ -147,8 +151,8 @@ prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
   '      return false' \
   -- told_the_same break || status=1
 prove_mutation "an exported def need not say its types" "$SEMANTIC/top_level.iyi" \
-  '    check_types_written(node) if node.visibility' \
-  '    check_types_written(node) if false && node.visibility' \
+  '    if @current_type.iyi_unit && node.visibility == Visibility::Public' \
+  '    if false && @current_type.iyi_unit' \
   -- told_the_same exported || status=1
 prove_mutation "a type parameter's bound is not checked" "$SEMANTIC/main_visitor.iyi" \
   '    check_bounds(call_node || site || target_def, rec_type, target_def) if target_def.free_var_bounds' \
@@ -199,18 +203,34 @@ prove_mutation "a yield in a block is told at the call that types it" "$SEMANTIC
   '    while false && frame && !same_written_def?(frame.definition)' \
   -- told_the_same yield_in_block || status=1
 prove_mutation "a restriction's associated type is looked up outside its def" "$SEMANTIC/main_visitor.iyi" \
-  '    result = lookup_def_return(node, receiver, definition) if result.nil?' \
-  '    result = lookup_under(node, receiver) if result.nil?' \
+  '      result = trait_def ? lookup_def_return(node, receiver, definition) : lookup_under(node, receiver)' \
+  '      result = lookup_under(node, receiver)' \
   -- told_the_same assoc_argument || status=1
 prove_mutation "a macro's raise in a def is told at the macro's call" "$SEMANTIC/error_report.iyi" \
-  '      site = met.site
-      call = met.outer
-    end
-    site' \
-  '      call = met.outer
-    end
-    site' \
+  '      sites << met.site
+      call = met.outer' \
+  '      call = met.outer' \
   -- told_the_same macro_raise_def || status=1
+prove_mutation "a macro's raise of an argument is told at the macro's call alone" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?' \
+  '          ErrorSites.macro_raised(receiver, said) if ErrorTelling.on?' \
+  -- told_the_same macro_raise_node || status=1
+prove_mutation "a macro method's error is told in the macro alone" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          ErrorSites.at(read, message, MacroTextHint.new(node))' \
+  '          ErrorSites.at(node, message, MacroTextHint.new(node))' \
+  -- told_the_same macro_method || status=1
+prove_mutation "a type parameter nothing introduces is any missing name" "$SEMANTIC/match.iyi" \
+  '    message = ArgRestriction.unbound_name(written, message) if written' \
+  '    nil' \
+  -- told_the_same forall_wanted || status=1
+prove_mutation "an error in a module is not told inside its import" "$REPO/src/compiler/compiler.iyi" \
+  '    i = loading.size - 1
+    while i >= 0
+      frames = frames.map do |frame|' \
+  '    i = -1
+    while i >= 0
+      frames = frames.map do |frame|' \
+  -- told_the_same import_impl || status=1
 prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi" \
   '    return nil if macros.nil? || macros.empty?' \
   '    return nil' \

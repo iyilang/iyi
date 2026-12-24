@@ -122,7 +122,7 @@ forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded block uses fresh node identity" "$MAIN_VISITOR" \
   '    if callee.uses_block_arg?' '    if false && callee.uses_block_arg?' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded stack key uses node identity" "$MAIN_VISITOR" \
-  '      key << block_key(target_def, blk, call_node)' '      key << "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
+  '        key << proc_key(literal_type)' '        key << "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded cache key uses node identity" "$MAIN_VISITOR" \
   '      key << block_key(origin, blk, call_node)' '      key << "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "yielding callees share forwarded block identity" "$MAIN_VISITOR" \

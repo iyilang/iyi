@@ -842,6 +842,10 @@ module_generic_port() {
 field_unions_port() {
   prelude_port field_unions "$REPO/bench/fixtures/compile_field_unions" main.iyi
 }
+# A splat in a yield gives the tuple's members, and a block's splat parameter takes what the others leave.
+block_splat_port() {
+  prelude_port block_splat "$REPO/bench/fixtures/compile_block_splat" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1641,6 +1645,15 @@ if prelude_shipped field_unions "$REPO/bench/fixtures/compile_field_unions" main
   echo "  compile_field_unions: identical stdout ($(tr -d '\r' < "$WORK/out_cr_field_unions.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_field_unions diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_splat "$REPO/bench/fixtures/compile_block_splat" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_splat.txt")" = "$(printf '{1, "two", 3.5}\n1\n{"two", 3.5}\n{1, "two"}\n3.5\n1\n{"two"}\n3.5\n1\ntwo\n3.5\n{}\n1\n3\ntwo\nTuple(String, Float64)\n{ {1, "x"} }\n{ {1, "x"}, 0 }\nxx\n1\n9\n{1, '\''c'\'', nil}\n1\nx\nz\n0\n{1, "x", '\''z'\''}\n{1, "a"}\nTuple(Int32 | String, Int32 | String)\n{"b", 2}\nTuple(Int32 | String, Int32 | String)\ntwo')" ] \
+   && block_splat_port; then
+  echo "  compile_block_splat: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_splat.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_splat diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4366,6 +4379,12 @@ mutate_compiler_source "a field's type is a name alone to a macro" \
   '      fact.type_shape = -> : MacroMemberNode { member_shape(held, true) }' \
   '      fact.type_shape = nil' \
   -- check_port_fn field_unions_port
+# Hosted codegen.cr visit(Yield) takes them from the splat's place.
+mutate_compiler_source "a block's splat parameter takes the first value" \
+  "$REPO/src/compiler/lower/block.iyi" \
+  '    assign(low, aggregate_field(low, type, tuple, i), member, types[splat_index + i], values[splat_index + i])' \
+  '    assign(low, aggregate_field(low, type, tuple, i), member, types[i], values[i])' \
+  -- check_port_fn block_splat_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

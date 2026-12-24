@@ -2702,6 +2702,10 @@
 
 ### Fixed
 
+- **The self-hosted compiler splats a tuple in a yield and into a block's
+  parameters.** `yield *pair` and `{ |first, *rest| ... }` were refused by
+  name.
+
 - **The self-hosted compiler answers what a macro asks of an instance
   variable's type.** `ivar.type.union_types`, `type_vars`, `has_method?`,
   `name(generic_args: false)` and `instance_vars`, and `instance_vars` of a

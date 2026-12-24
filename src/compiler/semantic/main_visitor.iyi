@@ -7088,7 +7088,16 @@ pub class MainVisitor < TypeNodeHost
       yn << node
     end
     node.exps.each do |exp|
-      exp.accept(self)
+      unless exp.is_a?(Splat)
+        exp.accept(self)
+        next
+      end
+      # Hosted bindings.cr 925-928: a splatted value gives the block its tuple's members.
+      exp.exp.accept(self)
+      if spread = child_type(exp.exp)
+        return refuse(exp, "expected splat expression to be a tuple type, not #{spread.full_name}") unless spread.is_a?(TupleInstanceType)
+        set_type(exp, spread)
+      end
     end
     block_typed_before = false
     if blk = @current_call_block
@@ -7111,28 +7120,33 @@ pub class MainVisitor < TypeNodeHost
     end
     if blk = @current_call_block
       yielded = [] of Type?
-      node.exps.each { |exp| yielded << child_type(exp) }
-      # Hosted bindings.cr TypeOf block args (964-975): one tuple yielded to a block of several parameters, none a
-      # splat, is unpacked; a block with more parameters than the tuple has elements is refused.
-      if yielded.size == 1 && !node.exps[0].is_a?(Splat) && (lone = yielded[0]) && lone.is_a?(TupleInstanceType) && blk.args.size > 1 && blk.splat_index.nil?
-        elements = lone.as(TupleInstanceType).tuple_types
-        if blk.args.size > elements.size
-          return refuse(blk, "too many block parameters (given #{blk.args.size}, expected maximum #{elements.size})")
+      values = [] of Type
+      node.exps.each do |exp|
+        given = child_type(exp)
+        if exp.is_a?(Splat) && given.is_a?(TupleInstanceType)
+          given.as(TupleInstanceType).tuple_types.each do |member|
+            yielded << member
+            values << member
+          end
+        else
+          yielded << given
+          values << given if given
+        end
+      end
+      # Hosted bindings.cr gather_yield_block_arg_types (915-975): a block's splat parameter takes the values the others
+      # leave, as one tuple, one tuple yielded to several parameters is unpacked, and a block takes no more parameters
+      # than its yield gives it values (a splat parameter may take none). A yield with a value not typed (what reads a
+      # variable the filters narrowed away) checks nothing: hosted returns at the first untyped expression.
+      if values.size == yielded.size
+        if blk.splat_index && values.size < blk.args.size - 1
+          return refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{values.size})")
+        end
+        values = block_parameter_types(blk, values)
+        if blk.args.size > values.size
+          return refuse(blk, "too many block parameters (given #{blk.args.size}, expected maximum #{values.size})")
         end
         yielded = [] of Type?
-        elements.each { |element| yielded << element }
-      end
-      # Hosted bindings.cr 969-975: a block takes no more parameters than its yield gives it values (a splat parameter
-      # takes what the others leave, so it may take none). A yield with a value not typed (what reads a variable the
-      # filters narrowed away) checks nothing: gather_yield_block_arg_types returns at the first untyped expression.
-      unless node.exps.any? { |exp| exp.is_a?(Splat) } || yielded.any? { |given| given.nil? }
-        if blk.splat_index
-          if yielded.size < blk.args.size - 1
-            return refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{yielded.size})")
-          end
-        elsif blk.args.size > yielded.size
-          return refuse(blk, "too many block parameters (given #{blk.args.size}, expected maximum #{yielded.size})")
-        end
+        values.each { |value| yielded << value }
       end
       # A yield of a value with no type (unreachable code) gives hosted's block no types (gather_yield_block_arg_types
       # returns first), and the block is typed by the yields that do. The port types the block at every yield and the

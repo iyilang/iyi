@@ -1005,10 +1005,9 @@ echo '== 5. diamond-chain scaling'
 # diamonds. A verified smaller copy checks the generator outside the timing.
 # Each size is run five times, K and 2K interleaved, and the least figure is
 # kept: the child's CPU time where the host reports it, so other jobs on the
-# machine do not stretch it, and elapsed time elsewhere. The allocation shape
-# starts at 4096: at 2048 its 2K run took 0.493 s of CPU on a CI Linux runner,
-# under the 0.5 s a ratio needs to mean anything.
-if ! "$PY" - "$(native_path "$DRV")" "$(native_path "$WORK")" "${NATIVE_OPT_SCALE_K:-2048}" "${NATIVE_OPT_RELEASE_SCALE_K:-4096}" "${NATIVE_OPT_LOOP_SCALE_K:-4096}" "${NATIVE_OPT_ALLOC_SCALE_K:-8192}" "${NATIVE_OPT_INDEGREE_SCALE_K:-2048}" "${NATIVE_OPT_CALLBACK_SCALE_K:-2048}" <<'PY'
+# machine do not stretch it, and elapsed time elsewhere. The sizes below are
+# where each shape starts.
+if ! "$PY" - "$(native_path "$DRV")" "$(native_path "$WORK")" "${NATIVE_OPT_SCALE_K:-2048}" "${NATIVE_OPT_RELEASE_SCALE_K:-4096}" "${NATIVE_OPT_LOOP_SCALE_K:-2048}" "${NATIVE_OPT_ALLOC_SCALE_K:-4096}" "${NATIVE_OPT_INDEGREE_SCALE_K:-2048}" "${NATIVE_OPT_CALLBACK_SCALE_K:-2048}" <<'PY'
 import os, subprocess, sys, time
 try:
     import resource
@@ -1273,62 +1272,35 @@ def method():
     return '%s, least of %d, interleaved' % ('cpu' if resource else 'elapsed', ROUNDS)
 
 failed = False
-try:
-    run(max(8, k // 8), True)
-    small, large = scaling(k)
-    ratio = large / small if small > 0 else float('inf')
-    print('  K=%d %.3fs, 2K=%d %.3fs, ratio %.3f (%s)' %
-          (k, small, 2 * k, large, ratio, method()))
-    if large < 0.5:
-        raise RuntimeError('2K run is under 0.5s; increase NATIVE_OPT_SCALE_K')
-    if ratio > 3.0:
-        raise RuntimeError('2K/K exceeds 3.0')
-except RuntimeError as exc:
-    print(str(exc), file=sys.stderr)
-    failed = True
-print('== 6. release call-chain scaling')
-try:
-    run(max(8, release_k // 8), True, tier='release')
-    small, large = scaling(release_k, 'release')
-    ratio = large / small if small > 0 else float('inf')
-    print('  release K=%d %.3fs, 2K=%d %.3fs, ratio %.3f (%s)' %
-          (release_k, small, 2 * release_k, large, ratio, method()))
-    if large < 0.5:
-        raise RuntimeError('release 2K run is under 0.5s; increase NATIVE_OPT_RELEASE_SCALE_K')
-    if ratio > 3.0:
-        raise RuntimeError('release 2K/K exceeds 3.0')
-except RuntimeError as exc:
-    print(str(exc), file=sys.stderr)
-    failed = True
-for shape in ('sequential-loops', 'nested-loops'):
-    print('== 6. release %s scaling' % shape)
+
+def judge(k, name, tier='default', shape='calls'):
+    # A ratio means something from half a second on. How many that takes is the machine's: the sizes double until the larger run
+    # is long enough (a Windows machine read 0.922 s and, idle, 0.359 s for the same 4096 diamonds).
+    global failed
     try:
-        run(max(8, loop_k // 8), True, tier='release', shape=shape)
-        small, large = scaling(loop_k, 'release', shape)
+        run(max(8, k // 8), True, tier=tier, shape=shape)
+        small, large = scaling(k, tier, shape)
+        doublings = 0
+        while large < 0.5 and doublings < 4:
+            k *= 2
+            doublings += 1
+            small, large = scaling(k, tier, shape)
         ratio = large / small if small > 0 else float('inf')
-        print('  %s K=%d %.3fs, 2K=%d %.3fs, ratio %.3f (%s)' %
-              (shape, loop_k, small, 2 * loop_k, large, ratio, method()))
+        print('  %s K=%d %.3fs, 2K=%d %.3fs, ratio %.3f (%s)' % (name, k, small, 2 * k, large, ratio, method()))
         if large < 0.5:
-            raise RuntimeError('%s 2K run is under 0.5s; increase NATIVE_OPT_LOOP_SCALE_K' % shape)
+            raise RuntimeError('%s: the 2K run is under 0.5s' % name)
         if ratio > 3.0:
-            raise RuntimeError('%s 2K/K exceeds 3.0' % shape)
+            raise RuntimeError('%s: 2K/K exceeds 3.0' % name)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         failed = True
-print('== 6. release allocation-site scaling')
-try:
-    run(max(8, alloc_k // 8), True, tier='release', shape='allocations')
-    small, large = scaling(alloc_k, 'release', 'allocations')
-    ratio = large / small if small > 0 else float('inf')
-    print('  allocations K=%d %.3fs, 2K=%d %.3fs, ratio %.3f (%s)' %
-          (alloc_k, small, 2 * alloc_k, large, ratio, method()))
-    if large < 0.5:
-        raise RuntimeError('allocation 2K run is under 0.5s; increase NATIVE_OPT_ALLOC_SCALE_K')
-    if ratio > 3.0:
-        raise RuntimeError('allocation 2K/K exceeds 3.0')
-except RuntimeError as exc:
-    print(str(exc), file=sys.stderr)
-    failed = True
+
+judge(k, 'diamonds')
+print('== 6. release call-chain scaling')
+judge(release_k, 'calls', 'release')
+for shape in ('sequential-loops', 'nested-loops', 'allocations', 'callbacks'):
+    print('== 6. release %s scaling' % shape)
+    judge({'allocations': alloc_k, 'callbacks': callback_k}.get(shape, loop_k), shape, 'release', shape)
 print('== 6. release high-indegree scaling')
 try:
     run(8, True, tier='release', shape='high-indegree')
@@ -1363,20 +1335,6 @@ try:
             raise RuntimeError('high-indegree 2K/K exceeds 3.0')
         if small != 6 * indegree_k + 2 or large != 12 * indegree_k + 2:
             raise RuntimeError('high-indegree graph has an unexpected edge count')
-except RuntimeError as exc:
-    print(str(exc), file=sys.stderr)
-    failed = True
-print('== 6. release callback scaling')
-try:
-    run(max(8, callback_k // 8), True, tier='release', shape='callbacks')
-    small, large = scaling(callback_k, 'release', 'callbacks')
-    ratio = large / small if small > 0 else float('inf')
-    print('  callbacks K=%d %.3fs, 2K=%d %.3fs, ratio %.3f (%s)' %
-          (callback_k, small, 2 * callback_k, large, ratio, method()))
-    if large < 0.5:
-        raise RuntimeError('callback 2K run is under 0.5s; increase NATIVE_OPT_CALLBACK_SCALE_K')
-    if ratio > 3.0:
-        raise RuntimeError('callback 2K/K exceeds 3.0')
 except RuntimeError as exc:
     print(str(exc), file=sys.stderr)
     failed = True

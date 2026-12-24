@@ -14,6 +14,11 @@ TREE = {
  "spawns.iyi": 'c = Channel(Int32).new(2)\ngroup do |g|\n  g.spawn { c.send(1) }\n  g.spawn(unit: :same) { c.send(2) }\n  g.spawn(unit: :new) { c.send(3) }\nend\nputs c.receive\n',
  "spawn_new.iyi": 'x = [1, 2]\ngroup do |g|\n  g.spawn(unit: :new) { x << 3 }\nend\nputs x.size\n',
  "old.iyi": '@[Deprecated]\nclass Old\n  @[Deprecated("no")]\n  def self.make : Old\n    new\n  end\n\n  @[Deprecated("b instead")]\n  def a : Int32\n    1\n  end\nend\n\n@[Deprecated("two")]\nmacro twice(e)\n  {{e}}\n  {{e}}\nend\n\n@[Deprecated("a literal")]\nLIMIT = 3\n\nclass Kid < Old\nend\n\ndef f(x : Int32) : Int32\n  Kid.new.a + x\nend\n\nputs Old.make.a + LIMIT\nputs f(1)\nputs f(2)\ntwice(puts "t")\n',
+ "using.iyi": 'module using\n\nimport app/lib\nusing app/lib::{helper}\nusing std/math\n\nputs 1\n',
+ "chars.iyi": 'puts "abc".index("b")\nputs [1, 2].join(\',\')\nputs "abc".upcse\n',
+ "raw.iyi": 'p = Pointer(Int32).malloc(1)\np.value = 3\nputs p.value\n',
+ "marked.iyi": '@[Unsafe("no need")]\nmodule marked\n\ndef one : Int32\n  1\nend\n\nputs one\n',
+ "latin.iyi": "LATIN1",
  "empty.iyi": '',
  "bad.txt": 'puts 1\n',
  "UP.IYI": 'puts 1\n',
@@ -133,3 +138,5 @@ m("mod download from a mirror", "iyi mod download example.com/me/libb@v1.0.0", "
 m("damaged cache", "iyi get example.com/me/liba@v0.1.0", "echo x >> ../cache/mod/example.com/me/liba@v0.1.0/liba.iyi; iyi mod verify", "iyi mod tidy", "iyi run user.iyi")
 g("check", "check spawns.iyi", "check --explain-spawn spawns.iyi", "check --explain-spawn-std spawns.iyi", "check spawn_new.iyi", "check old.iyi", "check -f json old.iyi", "check -f json --explain-spawn spawns.iyi", "check --exclude-warnings adir old.iyi")
 g("build flags", "build --explain-spawn spawns.iyi", "build spawn_new.iyi")
+g("check", "check raw.iyi", "check -f json raw.iyi", "check marked.iyi", "check -f json marked.iyi", "check using.iyi", "check -f json using.iyi", "check -f json chars.iyi", "check latin.iyi", "run latin.iyi")
+g("fix", "fix using.iyi", "fix chars.iyi", "fix --json chars.iyi", "fix raw.iyi", "fix marked.iyi", "fix --json marked.iyi", "fix spawn_new.iyi", "fix latin.iyi", "fix app", "fix old.iyi", "fix --json app/app.iyi", ["fix", ""])

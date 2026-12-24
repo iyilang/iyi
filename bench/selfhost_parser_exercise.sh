@@ -64,7 +64,7 @@ for phrase in \
   "testing call and block parsing... ok (calls and blocks verified)" \
   "testing control expressions (if, unless, while, until, case, modifiers)... ok (control expressions verified)" \
   "testing declaration parsing... ok (declarations verified)" \
-  "testing real syntax fixtures parsing... ok (2679 nodes across 38 fixtures)" \
+  "testing real syntax fixtures parsing... ok (2680 nodes across 38 fixtures)" \
   "ALL SELFHOST PARSER CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
     echo "  MISSING REPORTED CHECK: '$phrase'"
@@ -2102,7 +2102,7 @@ run_proof "mutation 8: altering enum member value parsing in parse_enum_body_exp
 
 # Mutation 9: break trait implementation target parsing in parse_impl_def
 run_proof "mutation 9: altering trait implementation target parsing in parse_impl_def" \
-  'target = parse_path(false, @token.location)' 'target = parse_path(true, @token.location)'
+  'target = parse_bare_proc_type' 'target = parse_path(true, @token.location)'
 
 # Mutation 10: break adjacent string concatenation across backslash-newline
 run_proof "mutation 10: altering adjacent string concatenation in parse_delimiter" \
@@ -2266,8 +2266,8 @@ run_proof_in "mutation 27: a comma does not continue a call across the line brea
   $'        next_token_skip_space_or_newline\n        if (@token.keyword == Keyword::END' \
   $'        next_token_skip_space\n        if (@token.keyword == Keyword::END'
 run_proof_in "mutation 28: a control keyword before a colon is refused as a void value" "$PARSER" \
-  'syntax_error("void value expression", @token.location) unless next_comes_colon_space?' \
-  'syntax_error("void value expression", @token.location)'
+  'syntax_error("void value expression", @token.location, @token.value.size) unless next_comes_colon_space?' \
+  'syntax_error("void value expression", @token.location, @token.value.size)'
 run_proof_in "mutation 29: discard the closing call delimiter location" "$PARSER" \
   'CallArgs.new(args, block, block_arg, named_args, false, end_location, true)' \
   'CallArgs.new(args, block, block_arg, named_args, false, nil, true)'

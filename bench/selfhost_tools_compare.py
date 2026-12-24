@@ -36,12 +36,17 @@ def name(case):
     return text
 
 
+def content(text):
+    """A file of the tree: its text, or the one that is no UTF-8."""
+    return b'puts "\xe9"\n' if text == "LATIN1" else text.encode()
+
+
 def write_tree(root):
     for path, text in TREE.items():
         full = os.path.join(root, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w") as out:
-            out.write(text)
+        with open(full, "wb") as out:
+            out.write(content(text))
 
 
 def left_behind(root):
@@ -53,7 +58,7 @@ def left_behind(root):
             full = os.path.join(folder, entry)
             shown = os.path.relpath(full, root)
             data = open(full, "rb").read() if os.path.isfile(full) else b"?"
-            if shown in TREE and TREE[shown].encode() == data:
+            if shown in TREE and content(TREE[shown]) == data:
                 continue
             if data[:4] == b"\x7fELF":
                 said = "<program>"

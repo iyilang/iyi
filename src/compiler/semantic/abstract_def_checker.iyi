@@ -24,6 +24,8 @@ module compiler/semantic/abstract_def_checker
 # The hosted positional-parameter-name warning (`check_positional_param_names`) is
 # a warning: the port reports no warnings, and it changes no verdict.
 
+import compiler/foundation/errors::{raise}
+import compiler/semantic/error_sites::{raise_at, raise_at_place}
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, NamedArgument, Path, ProcNotation, Self, Union}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ImplScope, ModuleType, NamedType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeHook, TypeParameterType, UnionType}
@@ -144,7 +146,8 @@ pub class AbstractDefChecker
       if subtype.abstract? || AbstractDefChecker.module_like?(subtype)
         check_implemented_in_subtypes(base, subtype, method, seen)
       else
-        raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{AbstractDefChecker.label(subtype)}"
+        places = subtype.locations
+        raise_at_place places ? places.first? : nil, "abstract `def #{def_full_name(base, method)}` must be implemented by #{AbstractDefChecker.label(subtype)}"
       end
     end
     nil
@@ -511,7 +514,7 @@ pub class AbstractDefChecker
     end
     original = bound_type(base_node.as(ASTNode), base, nil, base_free)
     if original.nil?
-      raise "can't resolve return type #{base_node}" if base_free.nil?
+      raise_at base_node, "can't resolve return type #{base_node}" if base_free.nil?
       raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)}, a def with free variables (hosted AbstractDefChecker#check_return_type)"
     end
     base_type = original.as(Type)
@@ -524,15 +527,15 @@ pub class AbstractDefChecker
     end
     return_node = method.return_type
     if return_node.nil?
-      raise "this method overrides #{def_full_name(base, base_method)} which has an explicit return type of #{original}.\nPlease add an explicit return type (#{base_type} or a subtype of it) to this method as well.\n"
+      raise_at method, "this method overrides #{def_full_name(base, base_method)} which has an explicit return type of #{original}.\nPlease add an explicit return type (#{base_type} or a subtype of it) to this method as well.\n"
     end
     return_type = bound_type(return_node.as(ASTNode), holder, nil, free)
     if return_type.nil?
-      raise "can't resolve return type #{return_node}" if free.nil?
+      raise_at return_node, "can't resolve return type #{return_node}" if free.nil?
       raise "not ported: the return type #{return_node} of #{def_full_name(holder, method)}, a def with free variables (hosted AbstractDefChecker#check_return_type)"
     end
     unless return_type.as(Type).implements?(base_type)
-      raise "this method must return #{base_type}, which is the return type of the overridden method #{def_full_name(base, base_method)}, or a subtype of it, not #{return_type}"
+      raise_at return_node, "this method must return #{base_type}, which is the return type of the overridden method #{def_full_name(base, base_method)}, or a subtype of it, not #{return_type}"
     end
     nil
   end

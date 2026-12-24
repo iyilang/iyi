@@ -4,20 +4,18 @@
 
 module compiler/semantic/deprecations
 
-import compiler/foundation/location::{Location}
 import compiler/macros/trace::{MacroTrace}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{AliasType, Deprecated, MetaclassType, ModuleType, PortWarnings, SemanticProgram, Type}
 import compiler/types/types::{GenericInstanceType}
-import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Path, TypeOf, Var}
+import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, Macro, Path, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 
 pub class DeprecationCheck < Visitor
   @visited : Set(UInt64) = Set(UInt64).new
   @owners : Hash(UInt64, Type) = Hash(UInt64, Type).new
-  # The def being walked, and the place its innermost macro call was written.
+  # The def being walked.
   @current : Def? = nil
-  @site : Location? = nil
 
   def initialize(@program : SemanticProgram, @visitor : MainVisitor)
     @visitor.typed_instances.each do |instance|
@@ -50,8 +48,7 @@ pub class DeprecationCheck < Visitor
   def visit_any(node : ASTNode) : Bool
     expanded = @visitor.expansions[node]?
     return true if expanded.nil?
-    macro_code = node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
-    macro_code ? at_site(node) { expanded.accept(self) } : expanded.accept(self)
+    expanded.accept(self)
     false
   end
 
@@ -103,7 +100,7 @@ pub class DeprecationCheck < Visitor
 
   def visit(node : Call) : Bool
     if expanded = node.expanded
-      at_site(node) { expanded.accept(self) }
+      expanded.accept(self)
       return false
     end
     true
@@ -125,12 +122,9 @@ pub class DeprecationCheck < Visitor
     unless @visited.includes?(target.object_id)
       @visited.add(target.object_id)
       outer = @current
-      site = @site
       @current = target
-      @site = nil
       target.body.accept(self)
       @current = outer
-      @site = site
     end
     message = Deprecated.of(target)
     return if message.nil?
@@ -171,14 +165,6 @@ pub class DeprecationCheck < Visitor
     end
   end
 
-  # What is written by the block's nodes was written by the macro *node* calls.
-  private def at_site(node : ASTNode, &block) : Nil
-    outer = @site
-    @site = outer || node.location
-    yield
-    @site = outer
-  end
-
   private def warn(node : ASTNode, name : String, message : String) : Nil
     place = node.location
     size = 1
@@ -187,10 +173,6 @@ pub class DeprecationCheck < Visitor
       size = node.name.size
     elsif node.is_a?(Path)
       size = node.to_s.size
-    end
-    if site = @site
-      place = site
-      size = 1
     end
     PortWarnings.add(place, size, message.empty? ? "Deprecated #{name}." : "Deprecated #{name}. #{message}") if place
   end

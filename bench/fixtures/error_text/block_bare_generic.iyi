@@ -1,0 +1,10 @@
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+def each_box(&blk : Box -> Nil) : Nil
+  yield Box.new(1)
+end
+
+each_box { |b| puts 1 }

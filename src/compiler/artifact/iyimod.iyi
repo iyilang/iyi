@@ -4,6 +4,7 @@ module compiler/artifact/iyimod
 import std/int
 import std/digest::{MD5}
 import std/json::{Builder}
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Def, Arg, Path, Nop}
 import compiler/syntax/visitor::{Visitor}
 

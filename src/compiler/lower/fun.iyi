@@ -20,6 +20,7 @@ module compiler/lower/fun
 # The body is lowered through the dispatch the lowering installed (`BodyVisit`,
 # context.iyi), because iyi refuses an import cycle and the dispatch imports this file.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Arg, Asm, Assign, Call, ClassDef, Def, ModuleDef, PointerOf, ProcLiteral, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/ir/function::{Function, Linkage}

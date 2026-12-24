@@ -1,12 +1,15 @@
 module compiler/semantic/instance_vars
 
+import compiler/foundation/errors::{raise}
+import compiler/semantic/error_sites::{raise_at, raise_at_place, ErrorSites}
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var, DoubleSplat}
+import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, ImplDef, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, Unless, Var, DoubleSplat}
 import compiler/syntax/ast::{AlignOf, And, Block, OpAssign, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, NilType, UnionType, abstract_root_type?, bare_generic_trait?, declare_finished_hooks}
 import compiler/semantic/call_error::{CallError}
+import compiler/semantic/lib_checks::{LibChecks}
 import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require, Union}
 import compiler/semantic/type_nodes::{type_node_metaclass, type_node_system}
 import compiler/semantic/method_lookup::{MethodLookup}
@@ -192,6 +195,15 @@ class GuessVisitor < Visitor
   end
 
   def visit(node : ModuleDef) : Bool
+    false
+  end
+
+  # The body of an `impl` is its target's and a trait's its own: neither assigns a variable of the module around it.
+  def visit(node : ImplDef) : Bool
+    false
+  end
+
+  def visit(node : TraitDef) : Bool
     false
   end
 
@@ -1009,7 +1021,7 @@ class GuessVisitor < Visitor
   # Hosted type_guess_visitor.cr (process_assign, process_multi_assign, visit(UninitializedVar)): an instance variable
   # assigned in a class method's body is refused, called or not.
   def refuse_metaclass_ivar(target : ASTNode) : Nil
-    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+    raise_at target, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
   end
 
   def note_cant_use(key : String) : Nil
@@ -1317,13 +1329,13 @@ class TopLevelDefScan < Visitor
   end
 
   def assigned(target : ASTNode) : Nil
-    raise "can't use class variables at the top level" if target.is_a?(ClassVar)
+    raise_at target, "can't use class variables at the top level" if target.is_a?(ClassVar)
     metaclass_ivar(target)
     nil
   end
 
   def metaclass_ivar(target : ASTNode) : Nil
-    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead" if target.is_a?(InstanceVar) && @class_method
+    raise_at target, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead" if target.is_a?(InstanceVar) && @class_method
     nil
   end
 end
@@ -1665,8 +1677,10 @@ def declare_module_copies(program : SemanticProgram, owners : OwnerTable, pendin
     held : MetaTypeVar? = klass.lookup_instance_var?(name)
     declared : Type? = guessed
     initializer : ASTNode? = nil
+    place : Location? = nil
     if found = held
       next unless nilable
+      place = found.location
       declared = found.type?
       initializer = found.initializer
     elsif unsure.includes?(name)
@@ -1676,7 +1690,7 @@ def declare_module_copies(program : SemanticProgram, owners : OwnerTable, pendin
     next if held && declared.nilable?
     # Hosted raise_nil_instance_var: a variable only ever assigned nil says nothing about its type.
     next if declared.nil_type?
-    copy = MetaTypeVar.new(name, nilable ? program.nilable_type(declared) : declared, initializer)
+    copy = MetaTypeVar.new(name, nilable ? program.nilable_type(declared) : declared, initializer, place)
     copy.owner = klass
     klass.instance_vars[name] = copy
   end
@@ -1718,11 +1732,36 @@ def collect_module_candidates(type : ModuleType, owners : OwnerTable, pending_by
 end
 
 # Declares the guessed variables of one class, after its superclasses.
+# Whether values of *owner* have a layout of their own to put a variable in (hosted Type#allows_instance_vars?).
+def allows_instance_vars?(program : SemanticProgram, owner : ModuleType) : Bool
+  return false if LibChecks.primitive?(owner)
+  return true unless owner.namespace.nil? || owner.namespace.is_a?(SemanticProgram)
+  case owner.name
+  when "Object", "Value", "Struct", "Reference", "Class", "Number", "Int", "Float", "Tuple", "NamedTuple", "Pointer", "StaticArray", "Union", "Enum", "Proc", "ReferenceStorage"
+    named = program.types[owner.name]?
+    named.nil? || named.object_id != owner.object_id
+  else
+    true
+  end
+end
+
+# What hosted's declare_meta_type_var refuses of a variable *owner* would hold, declared at *place*.
+def check_ivar_owner(program : SemanticProgram, owners : OwnerTable, owner : ModuleType, place : Location?, size : Int32) : Nil
+  if owner.is_a?(NonGenericModuleType) || owner.is_a?(GenericModuleType)
+    if extender = extending_type(owners, owner, [] of ModuleType)
+      raise_at_place(place, "can't declare instance variables in #{owner.to_s} because #{extender.to_s} extends it")
+    end
+  end
+  raise(ErrorSites.at_place(place, "can't declare instance variables in #{owner.to_s}", size)) unless allows_instance_vars?(program, owner)
+  nil
+end
+
 def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGuesses) : Nil
   og.order.each do |name|
     guess = og.guesses[name]
     next if og.owner.instance_vars[name]?
     next if og.owner.lookup_instance_var?(name)
+    check_ivar_owner(program, owners, og.owner, guess.location, 0)
 
     type = guess.type
     if nilable_ivar?(og, name)
@@ -1733,9 +1772,10 @@ def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGu
       # A macro a class body calls without it being expanded here (`property joiner : Fiber?` in a declarations-only load)
       # may declare it: hosted, which expands it, sees the written type.
       next if og.macro_declared.includes?(name) || og.declared_names.includes?(name)
-      raise "instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information"
+      raise_at_place(guess.location, "instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information")
     end
 
+    LibChecks.check_extern(guess.location, type) if og.owner.is_a?(NonGenericClassType) && og.owner.as(NonGenericClassType).extern
     og.owner.instance_vars[name] = MetaTypeVar.new(name, type, og.initializers[name]?, guess.location)
   end
   nil
@@ -1854,8 +1894,29 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       program.uninferable_ivars.add("#{og.owner.full_name} #{name}")
     end
   end
+  if program.iyi_prelude
+    owners.each do |og|
+      (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
+        if imports = pi.imports
+          program.current_imports = imports
+        end
+        program.check_written_arguments(pi.restriction, pi.owner)
+      end
+    end
+    program.current_imports = saved_imports
+  end
   # Every owner's non-nilable names, as hosted computes them before it declares anything.
   compute_all_nonnil(program, owners, pending_by_owner)
+
+  # What a module's own assignments declare is no variable of the module here, but each type that takes it.
+  owners.each do |og|
+    next unless og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)
+    og.order.each do |name|
+      if guess = og.guesses[name]?
+        check_ivar_owner(program, owners, og.owner, guess.location, 0)
+      end
+    end
+  end
 
   max_depth = 0
   owners.each do |og|
@@ -1868,15 +1929,11 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     owners.each do |og|
       next unless class_depth(og.owner) == depth
       owned = pending_by_owner[og.owner.full_name]? || [] of PendingIvar
-      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)
+      check_module_copies(program, og.owner) if og.owner.is_a?(NonGenericClassType)
       [true, false].each do |explicit_pass|
         owned.each do |pi|
           next unless pi.explicit == explicit_pass
-          if explicit_pass && (og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType))
-            if extender = extending_type(owners, og.owner, [] of ModuleType)
-              raise "can't declare instance variables in #{og.owner} because #{extender} extends it"
-            end
-          end
+          check_ivar_owner(program, owners, og.owner, pi.location, pi.explicit ? 0 : pi.name.size)
           inherited : MetaTypeVar? = nil
           if found = og.owner.lookup_instance_var?(pi.name)
             own_class = og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
@@ -1902,10 +1959,10 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           end
           # Hosted declare_instance_var: a generic module (a trait with associated types, named bare) is no variable's type.
           if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)
-            raise "can't use #{arg_type.full_name} as the type of an instance variable yet, use a more specific type"
+            raise_at pi.restriction, "can't use #{arg_type.to_s} as the type of an instance variable yet, use a more specific type"
           end
           if supervar = inherited
-            check_redeclared(og.owner, pi.name, supervar, arg_type)
+            check_redeclared(program, og.owner, pi.name, supervar, arg_type, pi.location)
             next
           end
           # Hosted guesses a variable an initialize parameter assigns (`@a = a` with `a : T`, `initialize(@a : T)`) as it
@@ -1922,10 +1979,10 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           if arg_type && pi.virtual && !pi.explicit && nilable_ivar?(og, pi.name) && !arg_type.nilable?
             arg_type = program.nilable_type(arg_type)
           end
-          mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)
+          mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer, pi.location)
           mv.owner = pi.owner
           pi.owner.instance_vars[pi.name] = mv
-          program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports)
+          program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports, pi.location)
         end
       end
       if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType) || og.owner.is_a?(GenericModuleType)
@@ -2000,10 +2057,10 @@ def check_cant_use_types(owners : OwnerTable) : Nil
   owners.each do |og|
     og.cant_use.each do |key, type_name|
       if key.starts_with?("@@")
-        raise "can't use #{type_name} as the type of class variable '#{key}' of #{og.owner.full_name}, use a more specific type"
+        raise "can't use #{type_name} as the type of class variable '#{key}' of #{og.owner.to_s}, use a more specific type"
       end
       next if og.guesses.has_key?(key) || og.owner.instance_vars[key]?
-      raise "can't use #{type_name} as the type of instance variable '#{key}' of #{og.owner.full_name}, use a more specific type"
+      raise "can't use #{type_name} as the type of instance variable '#{key}' of #{og.owner.to_s}, use a more specific type"
     end
   end
   nil
@@ -2094,6 +2151,9 @@ def module_holds_ivar?(type : ModuleType, name : String, seen : Array(UInt64)) :
 end
 
 def raise_at_initialize(info : InitializeInfo, message : String) : Nil
+  if d = info.definition
+    raise_at d, message
+  end
   raise message
 end
 
@@ -2103,10 +2163,10 @@ def raise_doesnt_explicitly(info : InitializeInfo, name : String, holder : Modul
   field = name.lchop('@')
   if (d = info.definition) && (loc = d.location) && loc.filename.ends_with?(".iyi")
     if value = self_setter_value(d.body, field)
-      raise "`self.#{field} = #{value}` calls a setter, and does not assign the field, so this 'initialize' leaves '#{name}' of #{holder} unset: write `#{name} = #{value}`, or take it as `def initialize(#{name} : #{type})`"
+      raise_at d, "`self.#{field} = #{value}` calls a setter, and does not assign the field, so this 'initialize' leaves '#{name}' of #{holder} unset: write `#{name} = #{value}`, or take it as `def initialize(#{name} : #{type})`"
     end
   end
-  raise "this 'initialize' doesn't explicitly initialize instance variable '#{name}' of #{holder}, rendering it nilable\n\nThe instance variable '#{name}' is initialized in other 'initialize' methods,\nand by not initializing it here it's not clear if the variable is supposed\nto be nilable or if this is a mistake.\n\nTo fix this error, either assign nil to it here:\n\n  #{name} = nil\n\nOr declare it as nilable outside at the type level:\n\n  #{name} : (#{type})?"
+  raise_at_initialize info, "this 'initialize' doesn't explicitly initialize instance variable '#{name}' of #{holder}, rendering it nilable\n\nThe instance variable '#{name}' is initialized in other 'initialize' methods,\nand by not initializing it here it's not clear if the variable is supposed\nto be nilable or if this is a mistake.\n\nTo fix this error, either assign nil to it here:\n\n  #{name} = nil\n\nOr declare it as nilable outside at the type level:\n\n  #{name} : (#{type})?"
 end
 
 # Hosted iyi_self_setter_value: the value of the first top-level statement `self.field = value`.
@@ -2209,13 +2269,13 @@ end
 # already has it: the copy is accepted only with the same type, as a redeclaration is. The copy comes before the class's
 # own declaration of the name, which is compared after it (`check_redeclared`). Generic modules are not read: their copy takes the include's
 # arguments.
-def check_module_copies(owner : ModuleType) : Nil
+def check_module_copies(program : SemanticProgram, owner : ModuleType) : Nil
   owner.parents.each do |parent|
     next unless parent.is_a?(NonGenericModuleType)
     parent.as(NonGenericModuleType).all_instance_vars.each do |name, copy|
       next unless superclass_holds?(owner, name)
       if (above = owner.as(ClassType).superclass) && (existing = above.lookup_instance_var?(name))
-        check_redeclared(owner, name, existing, copy.type)
+        check_redeclared(program, owner, name, existing, copy.type, copy.location)
       end
     end
   end
@@ -2225,8 +2285,13 @@ end
 # Hosted process_owner_instance_var_declaration: *owner* declares *name* as *declared* while a superclass already holds
 # it, which is accepted only for the same type. The superclass is the nearest one that holds the variable itself, or
 # through a module it includes (that includer's copy).
-def check_redeclared(owner : ModuleType, name : String, existing : MetaTypeVar, declared : Type) : Nil
-  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s
+def check_redeclared(program : SemanticProgram, owner : ModuleType, name : String, existing : MetaTypeVar, declared : Type, place : Location?) : Nil
+  if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s
+    if (first = existing.owner) && first.object_id != owner.object_id && (repeated = program.ivar_annotations_recorded(owner, name)) && !repeated.empty?
+      raise_at(repeated[0], "can't annotate #{name} in #{owner.to_s} because it was first defined in #{first.to_s}")
+    end
+    return nil
+  end
   holder = owner.as(ClassType).superclass
   while current = holder
     break unless current.is_a?(ModuleType)
@@ -2234,11 +2299,12 @@ def check_redeclared(owner : ModuleType, name : String, existing : MetaTypeVar, 
     break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)
     holder = holds.is_a?(ClassType) ? holds.as(ClassType).superclass : nil
   end
-  raise "instance variable '#{name}' of #{holder || owner}, with #{owner} < #{holder || owner}, is already declared as #{existing.type} (trying to re-declare it in #{owner} as #{declared})"
+  raise_at_place place, "instance variable '#{name}' of #{holder || owner}, with #{owner} < #{holder || owner}, is already declared as #{existing.type} (trying to re-declare it in #{owner} as #{declared})"
 end
 
 def raise_not_initialized_directly(owner : ModuleType, name : String) : Nil
-  raise "instance variable '#{name}' of #{owner} was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported."
+  declared = owner.lookup_instance_var?(name)
+  raise ErrorSites.at_place(declared ? declared.location : nil, "instance variable '#{name}' of #{owner} was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported.", name.size)
 end
 
 # Hosted check_class_var_errors's loop over `owner.ancestors`: *var* (*owner*'s class variable *name*) takes an
@@ -2253,11 +2319,11 @@ pub def check_class_var_ancestors(owner : ModuleType, name : String, var : MetaT
     next if ancestor_var.nil?
     if var.type.implements?(ancestor_var.type)
       if declared && !ancestor_var.type.implements?(written)
-        raise "class variable '#{name}' of #{owner.full_name} must be #{written}, not #{ancestor_var.type}"
+        raise_at_place(var.location, "class variable '#{name}' of #{owner.to_s} must be #{written}, not #{ancestor_var.type}")
       end
       var.var_type = ancestor_var.type
     else
-      raise "class variable '#{name}' of #{owner.full_name} is already defined as #{ancestor_var.type} in #{ancestor.full_name}"
+      raise_at_place(var.location, "class variable '#{name}' of #{owner.to_s} is already defined as #{ancestor_var.type} in #{ancestor.to_s}")
     end
   end
   nil
@@ -2299,7 +2365,7 @@ def augment_restrictions(program : SemanticProgram) : Nil
   saved_imports = program.current_imports
   program.type_bodies.each do |body|
     owner = body.type
-    next if owner.is_a?(MetaclassType)
+    next if owner.is_a?(MetaclassType) || body.impl
     next unless owner.is_a?(ClassType) || owner.is_a?(GenericClassType)
     program.current_imports = body.imports
     body.body.accept(RestrictionsAugmenter.new(program, owner, fronts))

@@ -1950,12 +1950,14 @@ pub class CommandDriver
         paths << option
       end
     end
+    # An empty name is an unset variable of the shell's, and names no file.
+    paths = paths.reject { |path| path.empty? }
     if paths.empty?
       abort "fix: which file? Usage: #{CommandDriver.program_name} fix [--json] <file or directory>...", Exit::USAGE_ERROR
       return
     end
     @subcommand_options["json"] = json_mode.to_s
-    @subcommand_options["target"] = paths.join(",")
+    @subcommand_options["target"] = paths.join("\n")
   end
 
   private def bind : Nil

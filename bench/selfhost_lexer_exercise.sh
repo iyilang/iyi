@@ -453,7 +453,7 @@ check_octal_fixture() {
 
 prove_mutation "altering the octal escape to read two digits" \
   "$REPO/src/compiler/syntax/lexer.iyi" \
-  "while count < 3 && peek_next_char >= '0' && peek_next_char <= '7'" \
+  "while count <= 3 && peek_next_char >= '0' && peek_next_char <= '7'" \
   "while count < 2 && peek_next_char >= '0' && peek_next_char <= '7'" \
   -- check_octal_fixture || status=1
 # check_lexer_refusals: the mutant's refusal of a case words it other than hosted's (or accepts it). The mutant is built in
@@ -485,14 +485,14 @@ prove_mutation "a NUL byte short of the end is taken for the end of the source" 
 
 prove_mutation "an unsuffixed integer past a UInt64 is taken for an Int128" \
   "$REPO/src/compiler/syntax/lexer.iyi" \
-  $'    elsif sz < 39\n      integer_doesnt_fit(literal, limit_type, "i128")' \
+  $'    elsif sz < 39\n      integer_doesnt_fit(literal, limit_type, "i128", start_pos)' \
   $'    elsif sz < 39\n      NumberKind::I128' \
   -- check_lexer_refusals || status=1
 
 prove_mutation "a suffixed integer past its kind is taken as written" \
   "$REPO/src/compiler/syntax/lexer.iyi" \
-  $'    unless fits\n      raise_syntax_error("#{literal} doesn\'t fit in an #{type_name}")' \
-  $'    unless true\n      raise_syntax_error("#{literal} doesn\'t fit in an #{type_name}")' \
+  $'    unless fits\n      number_error("#{literal} doesn\'t fit in an #{type_name}", start_pos)' \
+  $'    unless true\n      number_error("#{literal} doesn\'t fit in an #{type_name}", start_pos)' \
   -- check_lexer_refusals || status=1
 
 check_number_range_fixture() {

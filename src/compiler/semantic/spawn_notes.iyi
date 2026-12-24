@@ -7,9 +7,10 @@
 module compiler/semantic/spawn_notes
 
 import compiler/foundation/location::{Location}
+import compiler/semantic/error_sites::{raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, SpawnVerdict}
-import compiler/syntax/ast::{AnnotationDef, ASTNode, Call, Def, If, Macro, TypeOf}
+import compiler/syntax/ast::{AnnotationDef, ASTNode, Call, ClassVar, Def, If, InstanceVar, Macro, Path, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import std/file::{File}
 
@@ -21,13 +22,28 @@ pub class SpawnNote
   end
 end
 
+# The first variable or constant of a tree written *name*.
+class FirstMention < Visitor
+  getter found : ASTNode? = nil
+
+  def initialize(@name : String)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false unless @found.nil?
+    if (node.is_a?(Var) || node.is_a?(Path) || node.is_a?(ClassVar) || node.is_a?(InstanceVar)) && node.to_s == @name
+      @found = node
+      return false
+    end
+    true
+  end
+end
+
 pub class SpawnNotes < Visitor
   @@notes : Array(SpawnNote) = [] of SpawnNote
 
   @visited : Set(UInt64) = Set(UInt64).new
   @met : Array(Call) = [] of Call
-  # Inside a macro's expansion, the call that was written.
-  @site : Location? = nil
   @places : Array(Location) = [] of Location
 
   def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis)
@@ -48,6 +64,40 @@ pub class SpawnNotes < Visitor
       entries.each { |entry| entry.value.accept(walk) }
     end
     walk.report(level, own, std, excluded) unless level == "none"
+  end
+
+  # Refuses *call* as hosted does: about the option its placement was written with, about the call, or, for what the block
+  # captures or reaches, about the first place in the block that names it.
+  def self.refuse(call : Call, verdict : SpawnVerdict) : NoReturn
+    if (named = call.named_args) && named.size == 1 && verdict.reason.starts_with?("`unit:")
+      raise_at named[0].value, verdict.reason
+    end
+    if (block = call.block) && !verdict.reason.starts_with?("a spawn is placed one way") && !verdict.reason.includes?(" answers `")
+      if name = SpawnNotes.named_in(verdict.reason)
+        mention = FirstMention.new(name)
+        block.body.accept(mention)
+        if found = mention.found
+          raise_at found, verdict.reason
+        end
+      end
+      raise_at_place block.location, verdict.reason
+    end
+    raise_at call, verdict.reason
+  end
+
+  # What *reason* says the block captures, assigns or names: the first word it quotes after saying so.
+  def self.named_in(reason : String) : String?
+    [" captures `", " assigns `", " names the constant `", " names the class variable `"].each do |said|
+      if at = reason.index(said)
+        from = at + said.bytesize
+        finish = from
+        while finish < reason.bytesize && reason[finish] != ' ' && reason[finish] != '`'
+          finish += 1
+        end
+        return reason[from, finish - from]
+      end
+    end
+    nil
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -82,10 +132,7 @@ pub class SpawnNotes < Visitor
   def visit(node : Call) : Bool
     expanded = node.expanded
     return true if expanded.nil?
-    outer = @site
-    @site = outer || node.location
     expanded.accept(self)
-    @site = outer
     false
   end
 
@@ -98,11 +145,16 @@ pub class SpawnNotes < Visitor
       arms.each { |arm| reach(arm.definition) }
     end
     if boundary = @analysis.boundaries[node]?
-      raise boundary.reason if boundary.target == SpawnTarget::Refused
+      SpawnNotes.refuse(node, boundary) if boundary.target == SpawnTarget::Refused
     end
     if verdict = @analysis.verdicts[node]?
-      raise verdict.reason if verdict.target == SpawnTarget::Refused
-      if place = @site || node.name_location || node.location
+      SpawnNotes.refuse(node, verdict) if verdict.target == SpawnTarget::Refused
+      # A spawn a macro wrote is where the macro was called.
+      place = node.name_location || node.location
+      while place && (text = place.macro_text)
+        place = text.site
+      end
+      if place
         @met << node
         @places << place
       end
@@ -113,10 +165,7 @@ pub class SpawnNotes < Visitor
   private def reach(target : Def) : Nil
     return if @visited.includes?(target.object_id)
     @visited.add(target.object_id)
-    outer = @site
-    @site = nil
     target.body.accept(self)
-    @site = outer
   end
 
   # One note for each place and verdict: a def typed for two `T`s has its spawn placed twice, usually alike.

@@ -3,10 +3,12 @@
 
 module compiler/command/analysis
 
+import compiler/command/json_report::{JsonReport}
 import compiler/command/driver::{CompilerOptions}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/loader::{Loader, IyiPath}
@@ -59,6 +61,10 @@ pub class Analysis
     config.flags << "debug" unless opts.debug == "none"
     config.flags << "static" if opts.static_link
     config.debug_lines = opts.debug != "none"
+    # A refusal is told as the hosted compiler tells it: the place, the line and the sentence.
+    config.tell_errors = true
+    config.error_trace = opts.error_trace
+    config.color = opts.color && ErrorText.colored?
     config.no_codegen = opts.no_codegen
     config.top_level_only = top_level_only
     config.explain_spawn = opts.explain_spawn
@@ -75,7 +81,15 @@ pub class Analysis
     compiler.compile(opts.filenames[0])
     refusal = compiler.refusal
     return true if refusal.nil?
-    STDERR.puts "Error: #{refusal}"
+    if opts.output_format == "json"
+      frames = [] of String
+      compiler.error_frames.each { |error| frames.concat(JsonReport.frames(error)) }
+      frames << JsonReport.message(refusal) if frames.empty?
+      STDERR.puts JsonReport.array(frames)
+    else
+      # Hosted ends the text with a line's end of its own, whatever the text ends with.
+      STDERR.print "#{compiler.error_text || "Error: #{refusal}"}\n"
+    end
     false
   end
 

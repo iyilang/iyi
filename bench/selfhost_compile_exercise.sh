@@ -3012,7 +3012,7 @@ mutate_compiler_source "a class variable no declaration holds is declared by a h
 mutate_compiler_source "the generic's class variable is named without its type variables" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '|| InlineMacroLedger.def_hidden_assign?(node)
-            return refuse(node, "can'"'"'t infer the type of class variable '"'"'#{cvar_node.name}'"'"' of #{mod_type}")' \
+            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))' \
   '|| InlineMacroLedger.def_hidden_assign?(node)
             return refuse(node, "can'"'"'t infer the type of class variable '"'"'#{cvar_node.name}'"'"' of #{mod_type.full_name}")' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_cvar_generic_refused.iyi"
@@ -3587,8 +3587,8 @@ mutate_compiler_source "a module may include itself" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_include_self_refused.iyi"
 mutate_compiler_source "a C struct field assigned another type is told what the field has and what it was given" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        return refuse(node, "field \'#{field_name}\' of #{scope.as(NonGenericClassType).type_desc}' \
-  $'        return refuse(node, "field is not ported: \'#{field_name}\' of #{scope.as(NonGenericClassType).type_desc}' \
+  $'        return refuse(node, ErrorSites.at_place ivar.as(MetaTypeVar).location, "field \'#{field_name}\' of #{scope.as(NonGenericClassType).type_desc}' \
+  $'        return refuse(node, ErrorSites.at_place ivar.as(MetaTypeVar).location, "field is not ported: \'#{field_name}\' of #{scope.as(NonGenericClassType).type_desc}' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cfield_unsafe_refused.iyi"
 mutate_compiler_source "a named argument is named by its position" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -3642,7 +3642,7 @@ mutate_compiler_source "new of a generic class by its bare name is told about al
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_new_refused.iyi"
 mutate_compiler_source "an instance variable read is told as undefined" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.\n    refuse(node, "can\'t infer the type of instance variable \'#{node.name}\' of #{owner.full_name}")' \
+  $'    # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.\n    refuse(node, untyped_variable(node, "instance variable", node.name, owner))' \
   $'    refuse(node, "undefined instance variable \'#{node.name}\' for #{owner.full_name}")' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_read_refused.iyi"
 mutate_compiler_source "a name the module does not declare is told it is not exported" \
@@ -3971,8 +3971,8 @@ mutate_compiler_source "a definition met again is looked up without its file's i
 # An alias in a proc literal's parameter or return type is the type it stands for.
 mutate_compiler_source "a proc literal's parameter type is the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      t = TypeQueries.virtual_type(unaliased_proc_type(restriction.as(ASTNode), lookup_under(restriction.as(ASTNode), @scope)))' \
-  '      t = TypeQueries.virtual_type(lookup_under(restriction.as(ASTNode), @scope))' \
+  '      written = unaliased_proc_type(restriction.as(ASTNode), lookup_under(restriction.as(ASTNode), @scope))' \
+  '      written = lookup_under(restriction.as(ASTNode), @scope)' \
   -- check_port_fn proc_alias_port
 mutate_compiler_source "a proc literal's return type is the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -4948,12 +4948,12 @@ mutate_compiler_source "a top-level def is not read by the guess pass" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_def_cvar_refused.iyi"
 mutate_compiler_source "a top-level class method's instance variable is not refused" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  $'    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead" if target.is_a?(InstanceVar) && @class_method\n' \
+  $'    raise_at target, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead" if target.is_a?(InstanceVar) && @class_method\n' \
   $'    nil\n' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_toplevel_receiver_def_ivar_refused.iyi"
 mutate_compiler_source "an instance variable a class method assigns is not refused" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  $'  def refuse_metaclass_ivar(target : ASTNode) : Nil\n    raise "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"\n  end' \
+  $'  def refuse_metaclass_ivar(target : ASTNode) : Nil\n    raise_at target, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"\n  end' \
   $'  def refuse_metaclass_ivar(target : ASTNode) : Nil\n    nil\n  end' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_refused.iyi"
 mutate_compiler_source "a class variable assigned in another's value is its initializer" \
@@ -4979,7 +4979,7 @@ mutate_compiler_source "a trait with an associated type named bare is an instanc
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
 mutate_compiler_source "a bare trait with an associated type is a member of a union a quiet lookup reads" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'        raise("can\'t use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)\n' \
+  $'        raise_at(subnode, "can\'t use #{t.to_s} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)\n' \
   $'' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
 mutate_compiler_source "a bare trait with an associated type is a member of a union a body's type node writes" \
@@ -5094,7 +5094,7 @@ mutate_compiler_source "an enum reopened takes another base type" \
 # included: dropping the test builds compile_enum_alias_refused, naming the type by its name builds the other.
 mutate_compiler_source "an enum takes any alias as its base type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    raise("enum base type must be an integer type") unless integer_primitive?(found)' \
+  '    raise_at(written, "enum base type must be an integer type") unless integer_primitive?(found)' \
   '    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
 mutate_compiler_source "an enum base type is an integer type by its name" \

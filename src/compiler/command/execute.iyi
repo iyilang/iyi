@@ -6,6 +6,7 @@ import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/affected_check::{AffectedCheck}
 import compiler/command/analysis::{Analysis}
 import compiler/command/environment::{EnvironmentCommand}
+import compiler/command/fix::{FixCommand}
 import compiler/command/get::{GetCommand}
 import compiler/command/init::{InitCommand}
 import compiler/command/json_report::{JsonReport}
@@ -14,6 +15,7 @@ import compiler/command/source_tools::{FlagsTool}
 import compiler/command/tool_commands::{ToolCommands}
 import compiler/compiler::{Compiler}
 import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
 import compiler/semantic/spawn_notes::{SpawnNotes}
@@ -45,6 +47,8 @@ pub class CommandExecutor
       return EnvironmentCommand.env(names ? names.split('\n') : [] of String, config_path, config_library)
     when "clear_cache"
       return EnvironmentCommand.clear_cache(options["verbose"]? == "true")
+    when "fix"
+      return FixCommand.new(config_path, options["json"]? == "true").run((options["target"]? || "").split('\n'))
     when "get"
       ModReach.roots = Analysis.search_path(config_path).entries
       return ModCommands.guarded("get: ") { GetCommand.new(options).run }
@@ -269,7 +273,8 @@ pub class CommandExecutor
       suffix = ".exe"
       name = name[0, name.bytesize - 4] if name.ends_with?(".exe")
     {% end %}
-    temp = File.join(Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
+    # In the cache, as hosted: a temporary directory may be missing, or be one no program may be started from.
+    temp = File.join(macro_cache_root || Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
     if File.exists?(temp) || File.symlink?(temp)
       return fail("temporary output already exists: #{temp}")
     end
@@ -320,12 +325,13 @@ pub class CommandExecutor
     notes = SpawnNotes.all
     warnings = PortWarnings.frames
     if opts.output_format == "json"
-      frames = warnings.map { |warning| JsonReport.at(warning.location, warning.size, warning.message, "warning") }
+      frames = [] of String
+      warnings.each { |warning| frames.concat(JsonReport.frames(warning, "warning")) }
       notes.each { |note| frames << JsonReport.at(note.location, 0, note.message, "note") }
       STDERR.puts JsonReport.array(frames) unless frames.empty?
     else
       notes.each { |note| STDERR.puts "#{note.location}: note: #{note.message}" }
-      if report = PortWarnings.report
+      if report = PortWarnings.report(opts.color && ErrorText.colored?)
         STDERR.puts report
       end
     end

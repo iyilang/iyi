@@ -112,6 +112,11 @@ pub class ModZip
 
   # Whether *text* is well-formed UTF-8.
   def self.valid_utf8?(text : String) : Bool
+    ModZip.malformed_at(text).nil?
+  end
+
+  # Where the first byte that begins no character of *text* is, or nil when it is well-formed UTF-8.
+  def self.malformed_at(text : String) : Int32?
     size = text.bytesize
     i = 0
     while i < size
@@ -144,18 +149,18 @@ pub class ModZip
         extra = 3
         high = 0x8f_u8
       else
-        return false
+        return i
       end
-      return false if i + extra >= size
-      return false if text.byte_at(i + 1) < low || text.byte_at(i + 1) > high
+      return i if i + extra >= size
+      return i if text.byte_at(i + 1) < low || text.byte_at(i + 1) > high
       k = 2
       while k <= extra
-        return false if text.byte_at(i + k) < 0x80_u8 || text.byte_at(i + k) > 0xbf_u8
+        return i if text.byte_at(i + k) < 0x80_u8 || text.byte_at(i + k) > 0xbf_u8
         k += 1
       end
       i += extra + 1
     end
-    true
+    nil
   end
 
   # Extracts *archive* into the new directory *target*; every name must start with `path@version/`.

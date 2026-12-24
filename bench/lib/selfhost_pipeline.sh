@@ -1562,7 +1562,7 @@ prove_mutation "an alias's value is not resolved where it is declared" "$REPO/sr
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
   after_typing_mutation_check pipeline_check_alias_not_generic "Int32 is not a generic type, it's a struct" || status=1
 prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "    raise(\"can't apply visibility modifier\")" '    false' -- \
+  "    raise_at(node, \"can't apply visibility modifier\")" '    false' -- \
   after_typing_mutation_check pipeline_check_private_trait "can't apply visibility modifier" || status=1
 prove_mutation "an annotation its module does not export is reached by a qualified name" "$REPO/src/compiler/semantic/top_level.iyi" \
   '        kind.visibility = Visibility::Private' '        nil' -- \
@@ -1979,8 +1979,8 @@ prove_mutation "a generated new's free variable only its initialize's block outp
   builds_mutation_check pipeline_block_forward "undefined constant T" || status=1
 prove_mutation "a yielded block's output is named as written, not by the free variable's binding" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'return refuse(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.full_name}")' \
-  'return refuse(node, "expected block to return #{out_node}, not #{bt.full_name}")' -- \
+  'return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")' \
+  'return refuse_yielding_call(node, "expected block to return #{out_node}, not #{bt.to_s}")' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_free_broken "expected block to return Int32, not String" || status=1
 
 echo "== 4i-d. Variables a proc literal or captured block captures and assigns again"
@@ -2483,8 +2483,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '              return seen_annotation || NilLiteral.new' '              return NilLiteral.new' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a def keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?' \
-    '    node.annotations = nil' -- \
+    '      node.annotations = resolve_annotation_keys(@pending_annotations)' \
+    '      node.annotations = nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an instance variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations), true)' \
@@ -4448,9 +4448,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      tree = @literal_expander.expand_hash(node.as(HashLiteral), name, true)' '      return nil' -- \
     closure_run_refusal_check pipeline_generic_literals || status=1
   prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
-    '        pieces << StringLiteral.new(@token.value)
-      when' '        elements << StringLiteral.new(@token.value)
-      when' -- closure_run_refusal_check pipeline_percent_words || status=1
+    '          pieces << Piece.new(@token.value, @token.line_number)
+        elsif' '          elements << StringLiteral.new(@token.value)
+        elsif' -- closure_run_refusal_check pipeline_percent_words || status=1
   prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
     'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
   prove_mutation "a splatted tuple gives a tuple literal its first member's value again" "$REPO/src/compiler/lower/lower.iyi" \
@@ -5154,8 +5154,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_std_tail "super with named arguments the parent's overloads do not match" || status=1
   prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \
-    '      rec_type = @scope || @current_type' -- \
+    '      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \
+    '      rec_type = node.global ? @program : @scope || @current_type' -- \
     builds_mutation_check pipeline_std_tail "undefined method 'twice'" || status=1
   prove_mutation "one tuple yielded to several block parameters is typed unpacked" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5418,7 +5418,7 @@ else
 fi
 prove_mutation "a default a restriction does not take is assigned as it is" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    refuse(node, "can\'t restrict #{val_type.full_name} to #{restriction}")\n    nil' \
+  $'    refuse(node, "can\'t restrict #{val_type.to_s} to #{restriction}")\n    nil' \
   '    val_type' -- \
   refuses_with_mutation_check pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL" || status=1
 prove_mutation "a default's assignment does not carry its parameter's restriction, so a value it does not take is kept" \
@@ -5700,7 +5700,7 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
     '        return "the program links the library #{library}, and the native linker links no library but libSystem"' \
     '        frameworks << library' -- link_mutation_check || status=1
   prove_mutation "a fun takes any annotation" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '            raise("funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")' \
+    '            raise_at(ann, "funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")' \
     '            nil' -- link_mutation_check || status=1
   prove_mutation "pointerof of a lib variable leaves the lib unused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '                    owner.as(LibType).used = true' '                    nil' -- link_mutation_check || status=1
@@ -6839,13 +6839,13 @@ prove_mutation "a ReferenceStorage of a virtual type is built" "$TOP_LEVEL" \
   refuses_with_mutation_check pipeline_reference_storage_virtual_refused "Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageVirtualRefused::Animal+ (T must be a reference type)" || status=1
 prove_mutation "a primitive annotation with other than one argument is accepted" "$TOP_LEVEL" \
   '      if ann.args.size != 1
-        raise("expected Primitive annotation to have one argument")' '      if false
-        raise("expected Primitive annotation to have one argument")' -- \
+        raise_at(ann, "expected Primitive annotation to have one argument")' '      if false
+        raise_at(ann, "expected Primitive annotation to have one argument")' -- \
   refuses_with_mutation_check pipeline_primitive_args_refused "expected Primitive annotation to have one argument" || status=1
 prove_mutation "a primitive annotation's argument need not be a symbol" "$TOP_LEVEL" \
   '      unless arg.is_a?(SymbolLiteral)
-        raise("expected Primitive argument to be a symbol literal")' '      if false
-        raise("expected Primitive argument to be a symbol literal")' -- \
+        raise_at(arg, "expected Primitive argument to be a symbol literal")' '      if false
+        raise_at(arg, "expected Primitive argument to be a symbol literal")' -- \
   refuses_with_mutation_check pipeline_primitive_symbol_refused "expected Primitive argument to be a symbol literal" || status=1
 prove_mutation "an unknown primitive type is accepted" "$TOP_LEVEL" \
   '      unless value == "ReferenceStorageType"' '      unless value == "ReferenceStorageType" || true' -- \
@@ -6921,12 +6921,12 @@ prove_mutation "a type nested 300 deep is too nested" "$REPO/src/compiler/semant
   '  nest > 300' '  nest > 299' -- \
   prelude_mutation pipeline_nest_300_builds || status=1
 prove_mutation "a tuple literal's nesting is not checked" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return refuse(node, "tuple type too nested: #{tuple.full_name}") if generic_type_too_nested?(tuple.generic_nest)' \
-  '    return refuse(node, "tuple type too nested: #{tuple.full_name}") if false' -- \
+  '    return refuse(node, "tuple type too nested: #{tuple.to_s}") if generic_type_too_nested?(tuple.generic_nest)' \
+  '    return refuse(node, "tuple type too nested: #{tuple.to_s}") if false' -- \
   refuses_with_mutation_check pipeline_nest_runaway_tuple_refused "tuple type too nested" || status=1
 prove_mutation "a named tuple literal's nesting is not checked" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return refuse(node, "named tuple type too nested: #{named.full_name}") if generic_type_too_nested?(named.generic_nest)' \
-  '    return refuse(node, "named tuple type too nested: #{named.full_name}") if false' -- \
+  '    return refuse(node, "named tuple type too nested: #{named.to_s}") if generic_type_too_nested?(named.generic_nest)' \
+  '    return refuse(node, "named tuple type too nested: #{named.to_s}") if false' -- \
   refuses_with_mutation_check pipeline_nest_runaway_named_tuple_refused "named tuple type too nested" || status=1
 prove_mutation "a tuple type written as a generic is not checked for its nesting" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  return false if too_nested_generic?(visitor, node, instance)' '  return false if false' -- \
@@ -9421,8 +9421,8 @@ macro_statement_mutation_check() {
 # A def body's site is expanded again by the body typer, which refuses it there; left untyped instead, the lowering
 # meets it unexpanded.
 prove_mutation_all "a macro site whose expansion fails is left untyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          return refuse(node, "macro control expansion: #{reason}")' \
-  '          return untyped(node, "macro control expansion: #{reason}")' -- macro_statement_mutation_check pipeline_macro_def_statement_broken || status=1
+  '    refuse(node, ErrorTelling.on? ? reason : "macro control expansion: #{reason}")' \
+  '    untyped(node, "macro control expansion: #{reason}")' -- macro_statement_mutation_check pipeline_macro_def_statement_broken || status=1
 # A top-level site the declarations pass refused is refused by name before the top-level code is extracted
 # (compiler.iyi), with the pass's reason, hosted's sentence; let through, it is sorted as a declaration
 # (Compiler.extract_declarations drops macro nodes), the body typer never sees it and the program builds.

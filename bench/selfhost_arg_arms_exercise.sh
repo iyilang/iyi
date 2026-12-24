@@ -295,9 +295,6 @@ prove_mutation 'positional widened types are used for coverage' "$REPO/src/compi
 prove_mutation 'named widened types are used for coverage' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          type = matches[0].named_arg_types[i].type' \
   '          type = named[i].type' -- check_arms || status=1
-prove_mutation 'a call its own level covers goes on to the parents' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'if covered || (walk == ArmWalk::Modules' \
-  'if (walk == ArmWalk::Modules' -- check_arms || status=1
 prove_mutation 'a supplied block can bind free names in its output' "$REPO/src/compiler/semantic/match.iyi" \
   '                    deferred = true if FreeBindings.mentions?(output, [free_names[j]])' \
   '                    nil' -- check_arms || status=1

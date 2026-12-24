@@ -7127,6 +7127,11 @@ mutate_compiler_source "a modifier before a top-level call is dropped" \
   '      top_level << node # refused where it is typed, unless the call is a macro'"'"'s' \
   '      top_level << node.exp' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
+mutate_compiler_source "a call its own level covers goes on to the parents" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if covered || (walk == ArmWalk::Modules' \
+  'if (walk == ArmWalk::Modules' \
+  -- check_port_fn typing_port literal_overloads
 mutate_compiler_source "a splat's elements bind a free name by their own types, cast or not" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        if arg_type = (given ? given[index]? : nil) || child_type(arg)' \

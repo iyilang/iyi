@@ -142,3 +142,22 @@ def told(job : (Int32 -> Nil) | (Int32 -> Int32))
 end
 
 puts told(->(x : Int32) { x + 1 })
+
+# Overloads that take the whole of a union leave the superclass's out of the call.
+class Desk
+  def file(sheet : Int32 | String)
+    'd'
+  end
+end
+
+class Shelf < Desk
+  def file(sheet : Int32)
+    1
+  end
+
+  def file(sheet : String)
+    "s"
+  end
+end
+
+[1, "a"].each { |sheet| puts typeof(Shelf.new.file(sheet)), Shelf.new.file(sheet) }

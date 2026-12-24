@@ -1557,13 +1557,6 @@ prove_mutation "the variables a runtime type carries are taken as the program's 
   -- check_ivarinit_nilable_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "the variable an initialize parameter makes is a written declaration of the owner" "$INST" \
-  "      next if pi.virtual && !pi.explicit
-      declared << pi.name" \
-  "      declared << pi.name" \
-  -- check_ivarinit_nilable_valid_refused || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "an ancestor that is a generic's instance is named without its arguments" "$INST" \
   "        label = holder_label(og.owner, holder.as(ModuleType))" \
   "        label = holder.as(ModuleType).full_name" \

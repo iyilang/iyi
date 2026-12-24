@@ -4922,18 +4922,18 @@ mutate_compiler_source "an integer literal past a free variable's type is a retr
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_range_refused.iyi"
 mutate_compiler_source "a call on a virtual type is named by the virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return type.as(VirtualType).base_type' \
-  '      return type' \
+  '    return type.as(VirtualType).base_type if type.is_a?(VirtualType)' \
+  '    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_concrete_refused.iyi"
 mutate_compiler_source "a call on the virtual type of an abstract class is named by the base" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
   '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_abstract_refused.iyi"
-mutate_compiler_source "a class method on a virtual type is named by the virtual metaclass" \
+mutate_compiler_source "a class method on a virtual type is named by the class, not its metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return inner.as(ModuleType).metaclass if inner.is_a?(ModuleType)' \
-  $'      return type if inner.is_a?(ModuleType)' \
+  '        lookup_subtype = type_node_metaclass(subtype) || subtype' \
+  '        lookup_subtype = subtype' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_meta_refused.iyi"
 mutate_compiler_source "a method called on a value of a typedef is told about the type it names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

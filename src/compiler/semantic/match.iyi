@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Union, Yield}
+import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Underscore, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
@@ -470,13 +470,11 @@ pub class CallMatch
 
   # *type* restricted by what a parameter of any kind writes: each alternative of a union by itself (`x : B | C` takes no A,
   # the class both come from), any other type by *allowed*, the type it names.
-  def self.restrict_written(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, allowed : Type, owner : Type?, bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_written(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, allowed : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult
     if written.is_a?(Union)
-      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound)
+      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound, free, self_type)
     end
-    restricted = ArgRestriction.restrict_by_written(ts, written, type, allowed)
-    return RestrictResult.no_match if restricted.nil?
-    RestrictResult.matched(restricted.as(Type))
+    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)
   end
 
   # The names of the types *partial* in the order the union *written* lists them, which is the order hosted records a
@@ -558,6 +556,7 @@ pub class CallMatch
     splat_restriction = CallMatch.splat_restriction_of(definition, splat)
     dsplat = definition.double_splat
     dsplat_restriction = dsplat.nil? ? nil : dsplat.as(Arg).restriction
+    dsplat_restriction = nil if dsplat_restriction.is_a?(Underscore)
     dsplat_collects = dsplat_restriction.is_a?(DoubleSplat)
     if !block_checked && CallMatch.yields?(definition) != signature.block
       return MatchAttempt.none
@@ -727,22 +726,10 @@ pub class CallMatch
       if allowed.nil?
         matched << arg_type
       else
-        by_written = CallMatch.restrict_written(ts, defining, written, arg_type, allowed.as(Type), owner, bound)
+        by_written = CallMatch.restrict_written(ts, defining, written, arg_type, allowed.as(Type), owner, match_free, bound, self_type)
         return MatchAttempt.failed(by_written.error.to_s) if by_written.error
         restricted = by_written.type
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
-        # Hosted GenericInstanceType#restrict compares each type argument against
-        # its written restriction (iyi/semantic/restrictions.cr:1185-1277).
-        # The literal itself retains its inferred element type.
-        # A type that is no instance of the written generic meets it through its parents (restrictions.cr 1006-1013):
-        # `x : Named(V)` in Hold(V) takes a Kid that includes Named(Int32) for Hold(Int32).
-        if restricted.nil? && written.is_a?(Generic)
-          generic_match = ArgRestriction.restrict_generic_or_parents(ts, defining, written.as(Generic), arg_type, owner, match_free, bound, self_type)
-          return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-          restricted = generic_match.type
-        end
-        # A restriction naming an instance as a type (an alias) restricts it by its arguments as well.
-        restricted = ArgRestriction.restrict_instance(ts, arg_type, allowed.as(Type)) if restricted.nil? && !written.is_a?(Generic)
         if restricted.nil?
           nodes = signature.autocast_nodes
           if nodes && i < nodes.size
@@ -800,15 +787,9 @@ pub class CallMatch
             return MatchAttempt.refused(refusal)
           end
           if allowed
-            by_written = CallMatch.restrict_written(ts, defining, splat_restriction, element, allowed.as(Type), owner, bound)
+            by_written = CallMatch.restrict_written(ts, defining, splat_restriction, element, allowed.as(Type), owner, match_free, bound, self_type)
             return MatchAttempt.failed(by_written.error.to_s) if by_written.error
             restricted = by_written.type
-            if restricted.nil? && splat_restriction.is_a?(Generic) && element.is_a?(GenericInstanceType)
-              generic_match = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound, self_type)
-              return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-              restricted = generic_match.type
-            end
-            restricted = ArgRestriction.restrict_instance(ts, element, allowed.as(Type)) if restricted.nil? && !splat_restriction.is_a?(Generic)
             if restricted.nil?
               nodes = signature.autocast_nodes
               if nodes && i < nodes.size
@@ -853,15 +834,10 @@ pub class CallMatch
                 return MatchAttempt.failed(restriction.error.to_s)
               end
               allowed = restriction.type.as(Type)
-              by_written = CallMatch.restrict_written(ts, defining, dsplat_restriction, value, allowed, owner, bound)
+              by_written = CallMatch.restrict_written(ts, defining, dsplat_restriction, value, allowed, owner, match_free, bound, self_type)
               return MatchAttempt.failed(by_written.error.to_s) if by_written.error
               restricted = by_written.type
               restricted = allowed if named_arg.type.is_a?(NoReturnType)
-              if restricted.nil? && dsplat_restriction.is_a?(Generic) && value.is_a?(GenericInstanceType)
-                generic_match = ArgRestriction.restrict_argument(ts, defining, dsplat_restriction.as(Generic), value, owner, match_free, bound, self_type)
-                return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-                restricted = generic_match.type
-              end
               if restricted.nil?
                 nodes = signature.named_autocast_nodes
                 if nodes && named_i < nodes.size
@@ -932,16 +908,10 @@ pub class CallMatch
         end
         if !allowed.nil?
           written_named = definition.args[index].restriction
-          by_written = CallMatch.restrict_written(ts, defining, written_named, value, allowed.as(Type), owner, bound)
+          by_written = CallMatch.restrict_written(ts, defining, written_named, value, allowed.as(Type), owner, match_free, bound, self_type)
           return MatchAttempt.failed(by_written.error.to_s) if by_written.error
           restricted = by_written.type
           restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)
-          if restricted.nil? && written_named.is_a?(Generic) && value.is_a?(GenericInstanceType)
-            generic_match = ArgRestriction.restrict_argument(ts, defining, written_named.as(Generic), value, owner, match_free, bound, self_type)
-            return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-            restricted = generic_match.type
-          end
-          restricted = ArgRestriction.restrict_instance(ts, value, allowed.as(Type)) if restricted.nil? && !written_named.is_a?(Generic)
           if restricted.nil?
             nodes = signature.named_autocast_nodes
             if nodes && named_i < nodes.size

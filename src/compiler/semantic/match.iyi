@@ -81,8 +81,10 @@ pub class MatchAttempt
     MatchAttempt.new(nil, message, true)
   end
 
+  NONE = MatchAttempt.new(nil, nil)
+
   def self.none : MatchAttempt
-    MatchAttempt.new(nil, nil)
+    NONE
   end
 
   def self.failed(message : String) : MatchAttempt
@@ -489,11 +491,14 @@ pub class CallMatch
     end
   end
 
+  # The lists of an attempt that has nothing to put in them: nearly every call names no argument and nearly every def has
+  # no splat and no free name. Nothing is ever added to these.
+  NO_NAMES = [] of String
+  NO_TYPES = [] of Type
+  NO_NAMED = [] of NamedArgumentType
+
   def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil, preset : Hash(String, Type)? = nil) : MatchAttempt
-    free_names = [] of String
-    if definition.free_vars
-      free_names = definition.free_vars.as(Array(String))
-    end
+    free_names = definition.free_vars || NO_NAMES
     bound = Hash(String, Type).new
     count = definition.args.size
     splat = definition.splat_index
@@ -517,7 +522,7 @@ pub class CallMatch
     if splat && splat_restriction && !splat_restriction.is_a?(Splat) && given - prefix == 0
       return MatchAttempt.none
     end
-    splat_types = [] of Type
+    splat_types = splat ? [] of Type : NO_TYPES
     if splat
       si = prefix
       while si < given
@@ -594,7 +599,7 @@ pub class CallMatch
     exact = true
     # The free names the restrictions of the arguments before this one bound (hosted's has_unbound_free_var? is false
     # for them), for the union restriction that writes two names that are still unbound.
-    opened = [] of String
+    opened = match_free.empty? ? NO_NAMES : [] of String
     ambiguity : String? = nil
     union_cast = false
     i = 0
@@ -754,9 +759,9 @@ pub class CallMatch
       end
     end
 
-    named_matched = [] of NamedArgumentType
     named_list = signature.named_args
-    dsplat_entries = [] of NamedArgumentType
+    named_matched = named_list ? [] of NamedArgumentType : NO_NAMED
+    dsplat_entries = dsplat ? [] of NamedArgumentType : NO_NAMED
     found_unmatched = false
     if named_list
       named_i = 0

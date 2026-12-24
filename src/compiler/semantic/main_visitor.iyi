@@ -388,7 +388,7 @@ pub class DeclaredWrites < Visitor
   getter declared : Array(String) = [] of String
   getter written : Set(String) = Set(String).new
   # A declaration with a value a macro's write widened in an earlier typing (ClosuredHints#declared).
-  getter unforeseen : Bool = false
+  property unforeseen : Bool = false
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
@@ -724,8 +724,9 @@ end
 # variable at a loop or at a call with a block (hosted wraps each in a fresh MetaVar there). `start` holds the types the
 # branch's own filter gave its variables.
 pub class RebindFrame
-  @names : Set(String) = Set(String).new
-  @start : Hash(String, Type) = Hash(String, Type).new
+  # Both nil until a name goes in: most branches rebind nothing and filter nothing.
+  @names : Set(String)? = nil
+  @start : Hash(String, Type)? = nil
   property all : Bool = false
   # A bit for each name in the tables (name_bit): where an `if` ends every local of the def is asked about, and a branch
   # touches few of them, so most names are told from their bit and not hashed.
@@ -740,22 +741,27 @@ pub class RebindFrame
 
   def rebind(name : String) : Nil
     @names_bits = @names_bits | RebindFrame.name_bit(name)
-    @names.add(name)
+    names = @names ||= Set(String).new
+    names.add(name)
     nil
   end
 
   def start_at(name : String, type : Type) : Nil
     @start_bits = @start_bits | RebindFrame.name_bit(name)
-    @start[name] = type
+    start = @start ||= Hash(String, Type).new
+    start[name] = type
     nil
   end
 
   def started?(name : String) : Type?
-    (@start_bits & RebindFrame.name_bit(name)) == 0_u64 ? nil : @start[name]?
+    return nil if (@start_bits & RebindFrame.name_bit(name)) == 0_u64
+    (start = @start) ? start[name]? : nil
   end
 
   def rebound?(name : String) : Bool
-    @all || ((@names_bits & RebindFrame.name_bit(name)) != 0_u64 && @names.includes?(name))
+    return true if @all
+    return false if (@names_bits & RebindFrame.name_bit(name)) == 0_u64
+    (names = @names) ? names.includes?(name) : false
   end
 
   # Whether the branch left *name* bound as its filter bound it: hosted `then_var.same?(before_then_vars[name]?)`.
@@ -5912,19 +5918,24 @@ pub class MainVisitor < TypeNodeHost
       return cached
     end
     found = -1
-    declared = 0
-    written = Set(String).new
+    # One scan for the list, its last statement first: what it holds as written is what this statement and the later ones
+    # write, and a statement's declarations are those past `before`.
+    scan = DeclaredWrites.new
     j = node.expressions.size - 1
     while j >= 0
-      scan = DeclaredWrites.new
+      before = scan.declared.size
+      scan.unforeseen = false
       node.expressions[j].accept(scan)
-      declared += scan.declared.size
-      scan.written.each { |name| written.add(name) }
-      found = j if scan.unforeseen || scan.declared.any? { |name| written.includes?(name) }
+      settles = scan.unforeseen
+      while before < scan.declared.size && !settles
+        settles = scan.written.includes?(scan.declared[before])
+        before = before + 1
+      end
+      found = j if settles
       j = j - 1
     end
     @declared_settle_from[node] = found
-    @declared_settle_limit[node] = SETTLE_PASSES + declared
+    @declared_settle_limit[node] = SETTLE_PASSES + scan.declared.size
     found
   end
 
@@ -13798,8 +13809,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def generic_class_member?(receiver : Type) : Bool
-    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
-    members.any? { |member| member.is_a?(GenericClassType) }
+    return receiver.as(UnionType).union_types.any? { |member| member.is_a?(GenericClassType) } if receiver.is_a?(UnionType)
+    receiver.is_a?(GenericClassType)
   end
 
   # Makes the generic instances a refused earlier run found (LateInstances), in the order it made them, before the root
@@ -13908,8 +13919,8 @@ pub class MainVisitor < TypeNodeHost
   # A receiver whose concrete types can grow by subclassing: a virtual type or a virtual
   # metaclass, or a union holding one.
   def virtual_receiver?(receiver : Type) : Bool
-    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
-    members.any? { |member| member.is_a?(VirtualType) || member.is_a?(VirtualMetaclassType) }
+    return receiver.as(UnionType).union_types.any? { |member| virtual_receiver?(member) } if receiver.is_a?(UnionType)
+    receiver.is_a?(VirtualType) || receiver.is_a?(VirtualMetaclassType)
   end
 
   # The subclasses of every virtual member of *receiver*, counted; *counts* keeps a base's

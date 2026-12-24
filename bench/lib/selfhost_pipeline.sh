@@ -3608,8 +3608,7 @@ else
 fi
 prove_mutation "a declaration a macro's write widened is settled from when the program is typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      found = j if scan.unforeseen || scan.declared.any? { |name| written.includes?(name) }' \
-  '      found = j if scan.declared.any? { |name| written.includes?(name) }' -- \
+  '      settles = scan.unforeseen' '      settles = false' -- \
   builds_mutation_check pipeline_declared_macro_write "$DECLARED_MACRO_UNSEEN" || status=1
 prove_mutation "a declaration a write met only while typing widens is noted for the next typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

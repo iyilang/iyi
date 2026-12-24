@@ -10,7 +10,9 @@ module Iyi
     @deprecated_methods_detected = Set(String).new
     @deprecated_macros_detected = Set(String).new
     @deprecated_annotations_detected = Set(String).new
-    @discarded_calls = Set(Location).new
+    # By file, line and column: a macro's expansion is a file of its own, and
+    # an argument written twice by a macro is one place.
+    @discarded_calls = Set({String | VirtualFile | Nil, Int32, Int32}).new
 
     def check_discarded_result(node : ASTNode) : Nil
       return unless @warnings.level.all?
@@ -24,7 +26,7 @@ module Iyi
       when Call
         return unless location = node.location
         return unless target = node.target_defs.try(&.find { |d| d.annotation(must_use_annotation) })
-        return unless @discarded_calls.add?(location)
+        return unless @discarded_calls.add?({location.filename, location.line_number, location.column_number})
         @warnings.add_warning(node, "Return value of #{target.short_reference} must be used")
       end
     end

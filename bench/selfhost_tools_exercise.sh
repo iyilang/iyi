@@ -183,6 +183,11 @@ prove_mutation "main.iyi comes before src/main.iyi" "$COMMAND/driver.iyi" \
   '["src/main.iyi", "main.iyi"]' '["main.iyi", "src/main.iyi"]' \
   -- asks "run . [cwd proj]" || status=1
 
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "two expansions of a macro count as one place" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  '"#{place}:#{place.text_index}"' '"#{place}"' \
+  -- asks "each expansion of a macro is told" || status=1
+
 echo "  $MUTATIONS_RUN mutations tried"
 echo
 if [ "$status" -eq 0 ]; then

@@ -89,7 +89,7 @@ def check(path):
             found = re.fullmatch(r"rsp\+(\d+)(?: rbp@cfa([+-]\d+))?", row)
             places += 1
             for distance, saved, own in states:
-                if not found or int(found[1]) != distance or not own and found[2] is None or found[2] is not None and saved is not None and int(found[2]) != saved:
+                if not found or int(found[1]) != distance or not own and found[2] is None or found[2] is not None and int(found[2]) != saved:
                     wrong += 1
                     if wrong <= 12:
                         print(f"{path}: {names.get(start, hex(start))}+{at - start} ({' '.join(code[at])}): the table says {row}, the code {distance}, rbp {'untouched' if own else 'changed'}, saved at {saved}")

@@ -9,9 +9,9 @@ import compiler/semantic/top_level::{Type}
 # that is there leaves the names shared, which also tells a merge at once that two branches bound the same locals in the same
 # order (starts_with_names?).
 pub class LocalTable
-  # A table with more names than this finds them by hash. The names come from the lexer's pool, so one that is there is
-  # nearly always the very string, found by comparing addresses.
-  SCANNED = 24
+  # A table with more names than this finds them by hash. Below it the list is read: a name that is there is nearly always
+  # the very string of the lexer's pool, and one of another length is told without reading either.
+  SCANNED = 128
 
   @names : Array(String)
   @types : Array(Type)
@@ -68,15 +68,11 @@ pub class LocalTable
     end
     names = @names
     count = names.size
-    id = name.object_id
+    size = name.bytesize
     place = 0
     while place < count
-      return place if names[place].object_id == id
-      place = place + 1
-    end
-    place = 0
-    while place < count
-      return place if names[place] == name
+      held = names[place]
+      return place if held.object_id == name.object_id || (held.bytesize == size && held == name)
       place = place + 1
     end
     -1
@@ -119,15 +115,39 @@ pub class LocalTable
   def delete(name : String) : Type?
     place = place_of(name)
     return nil if place < 0
-    own_names
-    own_types
     type = @types[place]
-    @names.delete_at(place)
-    @types.delete_at(place)
-    @bits = 0_u64
-    @names.each { |kept| @bits = @bits | LocalTable.name_bit(kept) }
-    find_places
+    delete_places([place])
     type
+  end
+
+  # The places of the names the block holds for, in rising order.
+  def places_where(& : String -> Bool) : Array(Int32)
+    found = [] of Int32
+    @names.each_with_index { |name, place| found << place if yield name }
+    found
+  end
+
+  # Takes out the locals at *places*, which are in rising order.
+  def delete_places(places : Array(Int32)) : Nil
+    return if places.empty?
+    names = Array(String).new(@names.size)
+    types = Array(Type).new(@names.size)
+    @bits = 0_u64
+    next_out = 0
+    each do |name, type|
+      if next_out < places.size && places[next_out] == names.size + next_out
+        next_out = next_out + 1
+      else
+        names << name
+        types << type
+        @bits = @bits | LocalTable.name_bit(name)
+      end
+    end
+    @names = names
+    @types = types
+    @names_shared = false
+    @types_shared = false
+    find_places
   end
 
   def clear : Nil

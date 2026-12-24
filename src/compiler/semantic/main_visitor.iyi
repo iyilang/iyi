@@ -5577,7 +5577,7 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         LateInstances.deferred ? LateInstances.join_roots : LateInstances.begin_root
-        @var_unions.keys.each { |name| @var_unions.delete(name) if name.starts_with?("__iyi_dt_") }
+        @var_unions.delete_places(@var_unions.places_where { |name| name.starts_with?("__iyi_dt_") })
         @untyped_locals.keys.each { |name| @untyped_locals.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_candidates.to_a.each { |name| @nil_candidates.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_resets.to_a.each { |name| @nil_resets.delete(name) if name.starts_with?("__iyi_dt_") }
@@ -6105,6 +6105,7 @@ pub class MainVisitor < TypeNodeHost
     then_vars = merged_vars.dup
     cond_count = cond_vars.size
     if then_vars.starts_with_names?(cond_vars) && else_vars.starts_with_names?(cond_vars)
+      dropped = [] of Int32
       i = 0
       while i < then_vars.size
         name = then_vars.name_at(i)
@@ -6112,12 +6113,13 @@ pub class MainVisitor < TypeNodeHost
         else_value = i < cond_count ? else_vars.type_at(i) : else_vars[name]?
         merged = merge_if_var(name, then_value, else_value, i < cond_count ? cond_vars.type_at(i) : nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
         if merged.nil?
-          merged_vars.delete(name)
+          dropped << i # dropped-by-the-merge
         elsif merged.as(Type).object_id != then_value.object_id
           merged_vars[name] = merged.as(Type)
         end
         i = i + 1
       end
+      merged_vars.delete_places(dropped)
       i = cond_count
       while i < else_vars.size
         name = else_vars.name_at(i)

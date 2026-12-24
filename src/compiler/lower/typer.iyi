@@ -512,6 +512,7 @@ pub class LowerTyper
       @table.set_body(named, c_union_fields(type), false)
       return named
     end
+    raise "not ported: the layout of #{type.full_name}, which is marked @[Packed]" if TypeQueries.packed?(type)
     id_in_front = !type.struct? && !@iyi_layout
     fields = [] of IrType
     if id_in_front

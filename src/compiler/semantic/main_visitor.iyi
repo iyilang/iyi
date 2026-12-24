@@ -14198,6 +14198,10 @@ pub class MainVisitor < TypeNodeHost
       owner = @program.def_owner(current.as(Def))
       raise "BUG: expansion call has no defining owner" if owner.nil?
       lookup_owner = body_lookup_owner(owner.as(ModuleType), rec_type)
+      # A class method's is the metaclass of the instance `class B < A(Int32)` inherits it from.
+      if owner.is_a?(MetaclassType) && lookup_owner.is_a?(GenericClassInstanceType)
+        lookup_owner = lookup_owner.metaclass
+      end
       # Hosted lookup_matches_checking_expansion: the expansion resolves in its def's original owner, which for a
       # private top-level def is its file's scope.
       if scope = @program.private_def_scope(current.as(Def))

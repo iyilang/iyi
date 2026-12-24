@@ -472,7 +472,7 @@ src/std/tls.iyi 906
 src/std/toml.iyi 262
 src/std/traits.iyi 64
 src/std/tuple.iyi 38
-src/std/udp.iyi 67
+src/std/udp.iyi 69
 src/std/unicode.iyi 428
 src/std/unit.iyi 14
 src/std/uri.iyi 97

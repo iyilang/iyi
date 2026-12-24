@@ -1403,7 +1403,27 @@ class ::File
   # ```
   @[Effect(:file_write, :touch)]
   def self.touch(path : String | Path, time : Int64 = 0_i64) : Nil
-    p = path.to_s
+    failure = touch_failure(path.to_s, time)
+    raise failure.to_s unless failure.nil?
+  end
+
+  # Touches *path* as `touch` does, answering true when it succeeded and
+  # false when it was refused: a *time* Windows cannot hold, a path that
+  # cannot be opened or converted, a file that cannot be created, or times
+  # the system will not set.
+  @[Effect(:file_write, :touch)]
+  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
+    touch_failure(path.to_s, time).nil?
+  end
+
+  # The work of `touch` and `touch?`: nil when *p* was touched, or the
+  # message `touch` raises and `touch?` answers false for.
+  @[Effect(:file_write, :touch)]
+  private def self.touch_failure(p : String, time : Int64) : String?
+    {% if !flag?(:linux) && !flag?(:darwin) && !flag?(:win32) %}
+      return "Cannot touch #{p}: this target has no filesystem"
+    {% end %}
+    return "path contains a NUL byte" unless p.byte_index("\u0000").nil?
     {% if flag?(:win32) %}
       # A FILETIME counts 100-nanosecond ticks from 1601 up to 2^63, the
       # year 30828, and a tick count of 0 is "leave the time as it is".
@@ -1411,18 +1431,19 @@ class ::File
       # `touch(path, 1_000_000_000_000)` panicked "arithmetic overflow",
       # after the file was made. Refused first, and by name.
       if time < -11644473599_i64 || time > 910692730085_i64
-        raise "Cannot touch #{p}: #{time} is not a second a Windows file time holds, " \
-              "which runs from -11644473599 (1601) to 910692730085 (30828)"
+        return "Cannot touch #{p}: #{time} is not a second a Windows file time holds, " \
+               "which runs from -11644473599 (1601) to 910692730085 (30828)"
       end
     {% end %}
     # Made only when `info?` finds nothing there. `exists?` opened the
     # file to read, so a file this user may write but not read was
     # "missing", and the write that made it emptied it.
-    File.write(p, "") if info?(p).nil?
+    if info?(p).nil?
+      failed = write?(p, "")
+      return "cannot write #{p}" unless failed.nil?
+    end
     {% if flag?(:linux) %}
-      if Std::File::LibC.utimensat(sys_path(p), time) != 0
-        raise "Cannot touch #{p}"
-      end
+      return "Cannot touch #{p}" if Std::File::LibC.utimensat(sys_path(p), time) != 0
     {% elsif flag?(:darwin) %}
       times = Pointer(Void).new(0_u64)
       if time != 0_i64
@@ -1433,9 +1454,7 @@ class ::File
         tv[3] = 0_i64
         times = tv.as(Void*)
       end
-      if Std::File::LibC.utimes(sys_path(p), times) != 0
-        raise "Cannot touch #{p}"
-      end
+      return "Cannot touch #{p}" if Std::File::LibC.utimes(sys_path(p), times) != 0
     {% elsif flag?(:win32) %}
       # FILE_WRITE_ATTRIBUTES (0x100) is the whole of what SetFileTime asks
       # for, and FILE_FLAG_BACKUP_SEMANTICS (0x2000000) is what opens a
@@ -1443,13 +1462,9 @@ class ::File
       # pair: a FILETIME is 100-nanosecond ticks from 1601-01-01, and *time* 0
       # is the clock, which the kernel reads out in those ticks already.
       wpath = __iyi_wide_path(sys_path(p))
-      if wpath.address == 0_u64
-        raise "Cannot touch #{p}: the path is not valid UTF-8"
-      end
+      return "Cannot touch #{p}: the path is not valid UTF-8" if wpath.address == 0_u64
       handle = Std::File::LibKernel32.CreateFileW(wpath, 0x100, 0x7, Pointer(Void).new(0_u64), 3, 0x2000000, Pointer(Void).new(0_u64))
-      if handle.address == 0xFFFFFFFFFFFFFFFF_u64
-        raise "Cannot touch #{p}: #{win_error}"
-      end
+      return "Cannot touch #{p}: #{win_error}" if handle.address == 0xFFFFFFFFFFFFFFFF_u64
       ticks = uninitialized Int64
       if time == 0_i64
         Std::File::LibKernel32.GetSystemTimeAsFileTime(pointerof(ticks))
@@ -1458,17 +1473,9 @@ class ::File
       end
       written = Std::File::LibKernel32.SetFileTime(handle, Pointer(Int64).new(0_u64), pointerof(ticks), pointerof(ticks))
       Std::File::LibKernel32.CloseHandle(handle)
-      if written == 0
-        raise "Cannot touch #{p}: #{win_error}"
-      end
+      return "Cannot touch #{p}: #{win_error}" if written == 0
     {% end %}
-  end
-
-  # Touches *path* as `touch` does and answers true. It does not answer
-  # false today: where `touch` panics, this panics too.
-  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
-    touch(path, time)
-    true
+    nil
   end
 
   {% if flag?(:win32) %}

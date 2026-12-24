@@ -599,7 +599,12 @@ def tuple_member(low : Lowerer, typ : Type, value : Value, primitive : Primitive
       dst_index = low.builder.const_int(low.module.types.int32, (index - first).to_i64)
       ptr = low.builder.inbounds_gep(tuple_ir, tuple_pointer, [zero, field] of Value)
       destination = low.builder.inbounds_gep(result_ir, result, [zero, dst_index] of Value)
-      store_pointer_value(low, destination, to_lhs(low, ptr, elements[index]), elements[index])
+      # A member passed by value is copied from where it lies; any other is loaded, a String's or a class's pointer too.
+      if passed_by_value?(elements[index])
+        store_pointer_value(low, destination, ptr, elements[index])
+      else
+        store_aligned(low, to_lhs(low, ptr, elements[index]), destination)
+      end
       index = index + 1
     end
     return result

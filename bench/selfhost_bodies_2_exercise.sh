@@ -43,7 +43,7 @@ body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$R
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
   "      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)" \
-  "      found = LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
+  "      found = LookupError.new(\"unbound union\").as(Type | LookupError)" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1

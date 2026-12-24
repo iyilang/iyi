@@ -1,0 +1,31 @@
+; iyi-ir 1
+source_filename = "thread-run_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The sum is read where both sides meet again.
+define external i32 @read_behind(ptr %p, i1 %in) {
+entry:
+  br i1 %in, label %plain, label %wraps
+plain:
+  br label %join
+wraps:
+  br label %join
+join:
+  %x = phi i32 [ 4, label %plain ], [ 5, label %wraps ]
+  %s = intrinsic llvm.sadd.with.overflow.i32(i32 %x, i32 1)
+  %y = extractvalue { i32, i1 } %s, 0
+  %o = extractvalue { i32, i1 } %s, 1
+  br i1 %o, label %bad, label %fine
+fine:
+  br i1 %in, label %back, label %back_wrapped
+back:
+  store i32 1, ptr %p, align 4
+  br label %end
+back_wrapped:
+  store i32 2, ptr %p, align 4
+  br label %end
+end:
+  ret i32 %y
+bad:
+  unreachable
+}

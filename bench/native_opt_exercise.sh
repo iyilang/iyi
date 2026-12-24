@@ -424,6 +424,28 @@ fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
 fixture_check deadfn asm_names changed
 fixture_check deadfn asm_dotted keep
+# A parameter every call passes one constant for, a tag a way in gives as a constant, an index counted from the end, a check known
+# behind an update, a loop's test made ahead of it, a copy of all of an array, and the words of a union.
+fixture_check fixed-params one changed
+fixture_check fixed-params keep keep
+fixture_check cfg-simplify tags changed
+fixture_check cfg-simplify tags_keep keep
+fixture_check ifconv wrap changed
+fixture_check ifconv wrap_keep keep
+fixture_check prove round_trip changed
+fixture_check prove derived changed
+fixture_check prove recurring changed
+fixture_check divide known changed
+fixture_check divide keep keep
+fixture_check licm guard changed
+fixture_check licm guard_keep keep
+fixture_check licm float_constants changed
+fixture_check thread run changed
+fixture_check thread run_keep keep
+fixture_check simplify words changed
+fixture_check simplify small_forms changed
+fixture_check sroa aggregate_phi changed
+fixture_check sroa union_words changed
 
 echo '== 2e. inliner chain decisions and callee cache invalidation'
 if ! "$PY" - "$(native_path "$DRV")" "$(native_path "$WORK")" <<'PY'
@@ -743,7 +765,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi

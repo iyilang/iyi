@@ -8,7 +8,7 @@ import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
-import compiler/syntax/ast::{AnnotationDef, NodeType, UsingDecl}
+import compiler/syntax/ast::{AnnotationDef, UsingDecl}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, Splat, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
@@ -99,7 +99,7 @@ module TypeNameEpoch
   end
 end
 
-pub abstract class Type < NodeType
+pub abstract class Type
   # What CallMemo.steady? answered for the type: 0 when it was not asked yet, 1 for yes, 2 for no.
   property steadiness : Int32 = 0
 

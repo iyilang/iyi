@@ -38,7 +38,7 @@ end
 
 pub class Lexer
   property doc_enabled : Bool
-  property warns : Bool = false
+  @warnings : Array({Location, String})? = nil
   property comments_enabled : Bool
   property count_whitespace : Bool
   property wants_raw : Bool
@@ -1834,11 +1834,20 @@ pub class Lexer
     before == 32_u8 || before == 9_u8 || before == 10_u8 || before == 13_u8
   end
 
-  # A warning about the source being read, when what reads it asked for them (*warns*). A parse made apart ends at one: the
-  # warnings come in the order the files are read.
+  # A warning about the source being read.
   def warn(location : Location, message : String) : Nil
-    leave_apart(message)
-    PortWarnings.add(location, 1, message) if @warns
+    told = @warnings || [] of {Location, String}
+    told << {location, message}
+    @warnings = told
+    nil
+  end
+
+  # Adds the warnings to the build's: for the loader, whose parse is the one of the file.
+  def tell_warnings : Nil
+    if told = @warnings
+      told.each { |warning| PortWarnings.add(warning[0], 1, warning[1]) }
+    end
+    nil
   end
 
   private def consume_variable(kind : TokenKind, start_pos : Int32)

@@ -31,7 +31,6 @@ import compiler/artifact/shelf::{ArtifactShelf, ArtifactTerms}
 import compiler/artifact/travelling_text::{ModuleInitialiser}
 import compiler/artifact/write::{ArtifactBuild, ArtifactWriter}
 import compiler/syntax/token::{NumberKind}
-import compiler/macros/trace::{MacroTrace}
 import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/engine::{MacroEngine}
@@ -502,10 +501,6 @@ pub class Compiler
     # left. What follows a module compiled while it was lowered allocates too little to pay for one.
     note_lowered_heap
     Compiler.forget_typed_program
-    # A node leads to its type, and a type to the whole program: what the loading keeps of them goes too.
-    ErrorSites.forget_macro_raise
-    MacroTrace.forget
-    @loader.forget_macros(flags)
     clear_dead_stack
     if @streamed.nil?
       tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage

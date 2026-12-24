@@ -195,8 +195,8 @@ pub class ParseAhead
     end
   end
 
-  # Lets go of every tree, when the loader has all it takes. The threads' stacks still name the pieces, and a tree whose
-  # nodes are typed leads to the whole program: it would be kept until the threads have work again, in the native phase.
+  # Lets go of every tree, when the loader has all it takes: the threads' stacks still name the pieces until the threads
+  # have work again, in the native phase.
   def forget : Nil
     @pieces.each { |piece| piece.forget }
     @files = Hash(String, AheadFile).new
@@ -221,6 +221,8 @@ pub class ParseAhead
       parser.host_paths = true
       parsers << parser
     end
-    Parser.join_pieces(parsers)
+    whole = Parser.join_pieces(parsers)
+    parsers.each { |parser| parser.tell_warnings } if whole
+    whole
   end
 end

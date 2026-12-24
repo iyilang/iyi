@@ -4543,8 +4543,9 @@ pub class MainVisitor < TypeNodeHost
     return false unless node.is_a?(Call)
     receiver = node.as(Call).obj
     return false unless receiver.is_a?(Path)
-    return false unless (answered = child_type(node)) && answered.nil_type?
-    child_type(receiver).is_a?(LibType)
+    # An argument a macro did not write in its expansion has no type.
+    return false unless (answered = type_of?(node)) && answered.nil_type?
+    type_of?(receiver).is_a?(LibType)
   end
 
   # Hosted PointerOf#map_type (bindings.cr 388-430): a pointer to a local types what the local holds, so a local given a value
@@ -14120,7 +14121,9 @@ pub class MainVisitor < TypeNodeHost
       subtype = subtypes[i]
       i += 1
       next if subtype.is_a?(GenericClassType) || TypeQueries.unbound?(subtype)
-      next if subtype.abstract? && TypeQueries.subclasses(subtype).empty?
+      # An abstract class nothing inherits has no instance; the class itself is a value of the metaclass.
+      next if !metaclass && subtype.abstract? && TypeQueries.subclasses(subtype).empty?
+      next if metaclass && node.name == "new" && subtype.is_a?(GenericClassInstanceType) && subtype.abstract?
       owner : Type = TypeQueries.virtual_type(subtype)
       lookup_subtype : Type = subtype
       if metaclass

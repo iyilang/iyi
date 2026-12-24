@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, AlignOf, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
@@ -10,7 +10,7 @@ import compiler/foundation/location::{Location, LocMark}
 import compiler/semantic/error_sites::{ErrorSites, MacroTextHint}
 import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
 import compiler/macros/ast::{MacroId, TypeNode}
-import compiler/macros/type_facts::{MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
@@ -824,11 +824,10 @@ pub class MacroInterpreter
 
     if na = call.named_args
       na.each do |named_arg|
-        a_macro.args.each do |ma|
-          if ma.name == named_arg.name
-            @vars[ma.name] = call_argument(named_arg.value)
-          end
-        end
+        # One that no parameter takes is a variable of its own name too.
+        name = named_arg.name
+        a_macro.args.each { |ma| name = ma.name if ma.external_name == named_arg.name }
+        @vars[name] = call_argument(named_arg.value)
       end
     end
 
@@ -838,7 +837,7 @@ pub class MacroInterpreter
         na.each do |named_arg|
           matched = false
           a_macro.args.each do |ma|
-            if ma.name == named_arg.name
+            if ma.external_name == named_arg.name
               matched = true
             end
           end
@@ -1298,9 +1297,18 @@ pub class MacroInterpreter
       if isa.nil_check
         return BoolLiteral.new(MacroMethods.node_class_name(rec) == "NilLiteral")
       end
-      const_name = isa.const.is_a?(Path) ? isa.const.as(Path).names.last : ""
-      actual = MacroMethods.node_class_name(rec)
-      return BoolLiteral.new(actual == const_name || const_name == "ASTNode")
+      return BoolLiteral.new(node_is_a?(MacroMethods.node_class_name(rec), isa.const))
+    end
+
+    if node.is_a?(SizeOf) || node.is_a?(AlignOf)
+      measured = node.is_a?(SizeOf) ? node.as(SizeOf).exp : node.as(AlignOf).exp
+      layout = written_layout(measured)
+      return Nop.new if halted?
+      if layout.nil?
+        fail_at(node, node.is_a?(SizeOf) ? "argument to `sizeof` inside macros must be a type with a stable size" : "argument to `alignof` inside macros must be a type with a stable alignment")
+        return Nop.new
+      end
+      return NumberLiteral.new((node.is_a?(SizeOf) ? layout.size : layout.align).to_s)
     end
 
     if node.is_a?(InstanceVar)
@@ -1688,6 +1696,118 @@ pub class MacroInterpreter
       end
     end
     evaluate(node)
+  end
+
+  # Whether *node* is a node of the kind *kind* names, as `is_a?` asks in macro code (hosted macros/types.cr): the class
+  # itself, a class above it, or a member of a union. A name of no node kind has no nodes.
+  private def node_is_a?(class_name : String, kind : ASTNode) : Bool
+    return kind.as(Union).types.any? { |member| node_is_a?(class_name, member) } if kind.is_a?(Union)
+    return false unless kind.is_a?(Path) && kind.as(Path).names.size == 1
+    name = kind.as(Path).names[0]
+    case name
+    when "ASTNode"         then true
+    when "BinaryOp"        then class_of?("BinaryOp And Or", class_name)
+    when "UnaryExpression" then class_of?("UnaryExpression Not PointerOf SizeOf InstanceSizeOf AlignOf InstanceAlignOf Out Splat DoubleSplat MacroVerbatim", class_name)
+    when "ControlExpression"
+      class_of?("ControlExpression Return Break Next", class_name)
+    else name == class_name
+    end
+  end
+
+  private def class_of?(names : String, name : String) : Bool
+    names.split(' ').includes?(name)
+  end
+
+  # The layout of a type written in macro code, nil when it has no stable one (hosted interpreter.cr visit(SizeOf),
+  # stable_abi?). The macro has failed when the type names nothing or is no type.
+  def written_layout(written : ASTNode) : MacroLayout?
+    case written
+    when ProcNotation
+      return MacroLayout.proc_value
+    when Metaclass
+      return MacroLayout.new(4, 4)
+    when Union
+      return union_layout(written.as(Union).types)
+    when Generic
+      return generic_layout(written.as(Generic))
+    when Path
+      found = evaluate(written)
+      return nil if halted?
+      return found.is_a?(TypeNode) ? type_layout(found.as(TypeNode)) : nil
+    end
+    fail_at(written, "can't resolve #{written} (#{MacroMethods.node_class_name(written)})")
+    nil
+  end
+
+  private def union_layout(written : Array(ASTNode)) : MacroLayout?
+    members = written_layouts(written.uniq(&.to_s))
+    members ? MacroLayout.union(members) : nil
+  end
+
+  private def written_layouts(written : Array(ASTNode)) : Array(MacroLayout)?
+    layouts = [] of MacroLayout
+    written.each do |type|
+      layout = written_layout(type)
+      return nil if layout.nil?
+      layouts << layout
+    end
+    layouts
+  end
+
+  private def generic_layout(written : Generic) : MacroLayout?
+    base = evaluate(written.name)
+    return nil if halted? || !base.is_a?(TypeNode)
+    # A generic is printed with its parameters (`StaticArray(T, N)`).
+    name = base.as(TypeNode).name
+    if paren = name.index('(')
+      name = name[0, paren]
+    end
+    case name
+    when "Pointer"
+      MacroLayout.new(8, 8)
+    when "Proc"
+      MacroLayout.proc_value
+    when "Tuple", "NamedTuple"
+      types = written.type_vars
+      if named = written.named_args
+        types = named.map(&.value)
+      end
+      fields = written_layouts(types)
+      fields ? MacroLayout.fields(fields) : nil
+    when "StaticArray"
+      element = written_layout(written.type_vars[0])
+      count = written.type_vars[1]?
+      return nil if element.nil? || !count.is_a?(NumberLiteral)
+      size = count.as(NumberLiteral).value.to_i?
+      size ? MacroLayout.new(element.size * size, element.align) : nil
+    when "Union"
+      union_layout(written.type_vars)
+    else
+      facts = base.as(TypeNode).facts
+      facts && facts.is_class ? MacroLayout.reference : nil
+    end
+  end
+
+  # The layout of the type a node holds: a union's from its members, a written instance's from its text, and any other
+  # type's as the program answers it.
+  private def type_layout(node : TypeNode) : MacroLayout?
+    facts = node.facts
+    if facts && (members = facts.union_members)
+      layouts = [] of MacroLayout
+      members.each do |member|
+        held = TypeNode.new(member.name, member.type_args, member.sized)
+        held.facts = member.facts
+        layout = type_layout(held)
+        return nil if layout.nil?
+        layouts << layout
+      end
+      return MacroLayout.union(layouts)
+    end
+    return written_layout(Parser.new(node.name).parse_written_type) if node.name.includes?("(") || node.name.includes?(" | ")
+    if facts.nil? || facts.type_key == 0_u64
+      return MacroLayout.scalar(node.name)
+    end
+    MacroLayout.of_key(facts.type_key)
   end
 
   def evaluate_generic_type(g : Generic) : ASTNode

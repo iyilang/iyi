@@ -2174,12 +2174,10 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       saved_needs_value = low.needs_value
       saved_last = low.last
       cur = low.current_context
-      meta = if real.is_a?(GenericClassInstanceType)
-               real.as(GenericClassInstanceType).metaclass
-             else
-               real.as(ClassType).metaclass
-             end
-      low.context = LowerContext.new(cur.fun, cur.fun_type, meta, Hash(String, LowerVar).new)
+      # Its self is the class that writes it, as typed: `@n : Int32 = (@@next += 1)` of A counts A's in a B too.
+      # The context of a class method: the class itself, or a generic instance's metaclass, which is passed.
+      owner : Type = type.is_a?(GenericClassInstanceType) ? type.as(GenericClassInstanceType).metaclass : type
+      low.context = LowerContext.new(cur.fun, cur.fun_type, owner, Hash(String, LowerVar).new)
       low.current_context.inherit_preempt(cur)
       preallocate_locals(low, init.value, [] of String)
       low.needs_value = true

@@ -16,12 +16,12 @@ pub class CollectorGrowth
   # collected seven times for a heap that peaks at 125 MB, each collection a fixed price of stopping and sweeping.
   SMALL_LIVE = 33554432_u64
 
-  # The growth of a compile that runs no optimizer pass, and the budget past which it falls (growth_for). Against 800 under
-  # 32 MB live and 200 above (tneko, 2 cores, clock held down by its heat): an iyi-web hello took 10.2 s and not 11.6 and
-  # peaks at 1,154 MB, where a flat 800 took as long at 1,819 MB and hosted peaks at 1,426. std/json's exercise peaks at 305
-  # MB, under hosted's 344, where 800 passes it. The compiler's own source takes the time and the 3.5 GB it took.
+  # The growth of a compile that runs no optimizer pass, and the budget past which it falls (growth_for). Processor time and
+  # peak, the least and the largest of four runs on a loaded box, against a growth of 200: iyi-web's hello 9.5 s at 980 MB for
+  # 10.9 at 1,211, std/http's exercise 7.3 s at 1,109 MB for 8.7 at 952. A budget of 800 MiB takes another second off
+  # iyi-web's hello and adds 130 MB; one of 480 gives most of the gain back and takes std/http's peak to 774.
   GROWTH =       600_u64
-  BUDGET = 838860800_u64
+  BUDGET = 629145600_u64
 
   # The heap (what the last collection kept plus what was allocated since) below which a collection the compile asks for
   # is not worth its price: hello reaches the native phase with 15 MB kept and 87 MB allocated since, and the collection
@@ -103,7 +103,7 @@ pub class CollectorGrowth
   end
 
   # The growth of a live set. In a compile that runs no optimizer pass: 600, less where the budget would pass BUDGET, down
-  # to 200 (from 400 MB live). In one that does: 800 for a small set and 200 for a larger. And in one over LARGE_HEAP what
+  # to 200 (from 300 MB live). In one that does: 800 for a small set and 200 for a larger. And in one over LARGE_HEAP what
   # the ceiling leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the
   # work).
   def self.growth_for(live : UInt64, large : Bool) : UInt64

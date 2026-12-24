@@ -6159,13 +6159,13 @@ mutate_compiler_source "a constant's written type is not read" \
   -- check_port_fn typed_constants_port
 mutate_compiler_source "a def's forall is not written" \
   "$REPO/src/compiler/syntax/ast.iyi" \
-  $'      sb << " forall " << free_vars.join(", ")\n' \
+  $'      sb << " forall " << fv.join(", ")\n' \
   $'      nil\n' \
   -- check_port_fn macro_rewritten_port
 mutate_compiler_source "a {% unless %} is written as an if" \
   "$REPO/src/compiler/syntax/ast.iyi" \
-  $'      if current.is_unless\n' \
-  $'      if false\n' \
+  '      sb << (current.is_unless ? "{% unless "' \
+  '      sb << (false ? "{% unless "' \
   -- check_port_fn macro_rewritten_port
 mutate_compiler_source "an argument a macro does not write is taken for a typed one" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

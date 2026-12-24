@@ -298,7 +298,7 @@ mutation 'peephole: the complement of a carry is added as the carry' "$PEEP" \
 mutation 'encoder: an update in memory is always a sum' "$ENCODE" \
   'put(alu_imm_mem(inst.cond, inst.size, mem_base(reg(inst.uses[0])' \
   'put(alu_imm_mem(0, inst.size, mem_base(reg(inst.uses[0])' release address_forms
-mutation 'encoder: a thread-local is compared at its offset from nothing' "$ENCODE" \
+NOT_WINDOWS="a Windows program reaches a thread-local through its index and %gs" mutation 'encoder: a thread-local is compared at its offset from nothing' "$ENCODE" \
   'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)
         else' \
   'mem_abs_sym(0, RelocKind::X86TpOff32, inst.sym, inst.imm)

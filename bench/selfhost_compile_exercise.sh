@@ -5922,10 +5922,8 @@ mutate_compiler_source "a written proc type is no restriction to compare through
   -- check_port_fn generic_members_port
 mutate_compiler_source "a union written inside a generic is the class its members come from" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    return false unless written.is_a?(Generic)
-    written.type_vars.any?' \
-  '    return false unless written.is_a?(ProcNotation)
-    written.inputs.as(Array(ASTNode)).any?' \
+  '    return true if written.type_vars.any?' \
+  '    return true if false && written.type_vars.any?' \
   -- check_port_fn generic_members_port
 mutate_compiler_source "an alias of a generic takes only its own instance" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

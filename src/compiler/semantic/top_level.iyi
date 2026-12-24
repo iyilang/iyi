@@ -3085,6 +3085,11 @@ pub class GenericClassType < ClassType
     "#{base_full_name}(#{printed.join(", ")})"
   end
 
+  # A union of a value tested against the generic writes it with its parameters too: `(Box(T) | Kid)`.
+  def member_name : String
+    to_s
+  end
+
   # Hosted names the built-in generics by what they are, any other by its kind.
   def type_desc : String
     if @namespace.is_a?(SemanticProgram)
@@ -3854,6 +3859,11 @@ pub class UnionType < Type
     result = "(#{arg})"
     @cached_union_full = result
     result
+  end
+
+  # As hosted prints it: a member's generic class with its parameters.
+  def macro_scope_name : String
+    to_s
   end
 
   def to_s : String

@@ -32,6 +32,7 @@
 #     and with one;
 #   - failure proofs: the remainder round's count stored over assists; helper 0
 #     waiting past the next mark; a helper that takes the next mark's finish; a
+#     mark whose helpers are never woken, and a long mark that is not said; a
 #     collection let go after the release; the
 #     stopped, bounded and verb collections let go late; a free outside the
 #     allocator's bracket; an idle pool whose workers wait for task arrival,
@@ -2099,6 +2100,76 @@ else
   fi
   printf '  exits 1 at "%s"\n' "$(grep -m1 "^iyi: a round of the mark began" taker-late.txt | cut -c1-110)"
 fi
+
+# The overdue report is for a mark that does nothing, not for a long one. Both
+# copies look every 500 ms. One slows the drain, a chain of 200,000 nodes
+# marked by one worker for some two seconds, and says nothing. The other never
+# turns the generation, so no helper wakes, and is said.
+cat > overdue.iyi <<'IYI'
+module overdue
+
+class Node
+  getter next_node : Node?
+
+  def initialize(@next_node : Node?)
+  end
+end
+
+chain = nil.as(Node?)
+200000.times { chain = Node.new(chain) }
+before = IyiMark.collections
+while IyiMark.collections < before + 2
+  Node.new(nil)
+end
+count = 0
+node = chain
+while node
+  count = count + 1
+  node = node.next_node
+end
+puts count == 200000 ? "overdue: the chain whole" : "FAIL: overdue: the chain lost nodes"
+IYI
+overdue_copy() {
+  mkdir -p "overdue-$1/iyi"
+  cp "$REPO"/src/iyi/*.iyi "overdue-$1/iyi/"
+  awk -v copy="$1" '/^      MARK_OVERDUE_NS = 10000000000_u64$/ { sub(/10000000000/, "500000000"); looks++ }
+    copy == "slow" && /^            black = black \+ 1_u64$/ {
+      print
+      print "            if black & 63_u64 == 0_u64"
+      print "              slow_until = now_ns &+ 640000_u64"
+      print "              while now_ns < slow_until"
+      print "                spin_pause"
+      print "              end"
+      print "            end"
+      changed++; next
+    }
+    copy == "stuck" && /^          open_mark_permits\(helpers\)$/ { print; armed = 1; next }
+    armed && /^          pool_word\(POOL_GENERATION\)\.value\.add\(1_u64\)$/ { armed = 0; changed++; next }
+    { armed = 0; print } END { if (looks != 1 || changed != 1) exit 3 }' \
+    "$REPO/src/iyi/prelude.iyi" > "overdue-$1/iyi/prelude.iyi" || { echo "the overdue hooks are missing or ambiguous ($1)"; exit 76; }
+  if ! IYI_PATH="$WORK/overdue-$1${PSEP}$REPO/src" "$IYI" build --release overdue.iyi -o "overdue-$1-run" > "build-overdue-$1.log" 2>&1; then
+    fail_build "build-overdue-$1.log"
+  fi
+}
+step "a long mark that goes on is not said"
+overdue_copy slow
+timeout -k 5 120 ./overdue-slow-run > overdue-slow.txt 2>&1
+code=$?
+if [ "$code" -ne 0 ] || ! grep -Fxq "overdue: the chain whole" overdue-slow.txt; then
+  echo "the slowed mark did not complete (exit $code):"; tail -5 overdue-slow.txt; fail_control "$code" overdue-slow.txt
+fi
+if grep -q "^iyi: the collector's mark has run" overdue-slow.txt; then
+  echo "FAIL: overdue: a mark that goes on was said to be stuck"; cat overdue-slow.txt; exit 1
+fi
+echo "  nothing said"
+step "failure proof: a mark whose helpers are never woken is said"
+overdue_copy stuck
+timeout -k 5 10 ./overdue-stuck-run > overdue-stuck.txt 2>&1
+code=$?
+if [ "$code" -ne 124 ] || ! grep -q "^iyi: the collector's mark has run [0-9]* ms and has done nothing since the last look at it: " overdue-stuck.txt; then
+  echo "the stuck mark was not said (exit $code):"; tail -5 overdue-stuck.txt; fail_for_status "$code" overdue-stuck.txt
+fi
+printf '  says "%s"\n' "$(grep -m1 "^iyi: the collector's mark has run" overdue-stuck.txt | cut -c1-110)"
 
 # The historical bug let the collection flag fall after threads were released.
 # The copy holds the collector after its release until the first slice

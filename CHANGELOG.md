@@ -2836,6 +2836,12 @@
   counted in". It needs two helpers and an overloaded machine; no run
   outside a forced one is known to have met it. 0.22.0 has it too.
 
+- **A long mark is no longer reported as one that does not end.** The line
+  "the collector's mark has run 10003 ms and is not over" came of the
+  mark's age alone, and a program whose heap is past the memory it may use
+  waits longer than that for its pages. The collector looks every ten
+  seconds now and says a mark that did nothing since the last look.
+
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
   needs `@[Unsafe]` was refused at the parameter, a generic made over a
@@ -33400,7 +33406,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,491-line library and nothing else. Every other
+  written against iyi's own 37,528-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

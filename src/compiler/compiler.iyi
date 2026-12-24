@@ -194,6 +194,9 @@ pub class Compiler
       forget_typed_program
       clear_dead_stack
       collect_garbage
+      # The collection left addresses of its own in the zeroed stack. The frame of compile_once is laid over them, and in a
+      # slot it never writes one would hold whatever the next run puts at that address: a type, and so the typed program.
+      clear_dead_stack
       result = compile_once(root_filename)
     end
     ClosuredHints.reset

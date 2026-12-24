@@ -1,0 +1,7 @@
+# R-3: a `.iyi` file does not declare under a prefix naming a type declared elsewhere. `Value` is the compiler's own
+# (no file declares it, so no location names this one); hosted refuses the declaration at its path
+# (iyi_check_not_reopening, top_level_visitor.cr) where the port made a module `Value::Zed` of its own beside it.
+class Value::Zed
+end
+
+puts 1

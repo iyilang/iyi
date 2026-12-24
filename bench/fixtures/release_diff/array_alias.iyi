@@ -1,0 +1,61 @@
+# Array fields and elements: stores to elements, pushes that move the buffer, and reads that follow them.
+def fill(a : Array(Int32), b : Array(Int32), n : Int32) : Int64
+  total = 0_i64
+  i = 0
+  while i < n
+    a << i
+    b << a.size
+    total = total &+ a[a.size - 1].to_i64 &+ b[b.size - 1].to_i64
+    a[0] = a[0] + 1
+    total = total &+ a[0].to_i64 &+ a.size.to_i64
+    i += 1
+  end
+  total
+end
+
+def same(a : Array(Int32), n : Int32) : Int64
+  total = 0_i64
+  i = 0
+  while i < n
+    a << i
+    total = total &+ a.size.to_i64 &+ a[0].to_i64
+    a[0] = a[0] + 3
+    a.pop if i % 3 == 2
+    i += 1
+  end
+  total
+end
+
+puts fill([1] of Int32, [2] of Int32, 1000)
+x = [5] of Int32
+puts fill(x, x, 100)
+puts same([7] of Int32, 500)
+y = [1, 2, 3] of Int32
+z = y
+z << 4
+y[1] = 20
+puts z.size
+puts z[1]
+puts y.sum
+
+# A loop that reads an array's fields only where the array is not nil: the reads do not move out of the loop, where the
+# array may be nil and the loop may run no times.
+def maybe(a : Array(Int32)?, n : Int32) : Int64
+  total = 0_i64
+  i = 0
+  while i < n
+    if a
+      total = total &+ a.size.to_i64 &+ a[0].to_i64
+    end
+    i += 1
+  end
+  total
+end
+
+holder = [nil, [4, 5] of Int32, [9] of Int32] of Array(Int32)?
+counts = [5, 3, 0] of Int32
+puts maybe(holder[0], counts[0])
+puts maybe(holder[1], counts[1])
+puts maybe(holder[0], counts[2])
+puts maybe(holder[2], counts[2])
+puts maybe(holder[0], 2)

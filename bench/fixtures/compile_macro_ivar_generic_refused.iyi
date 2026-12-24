@@ -1,0 +1,13 @@
+# A macro written in a generic class is called from the defs of its instances, and what it assigns is no declaration there
+# either: hosted refuses the variable, named with the instance.
+class Holder(T)
+  macro fill
+    @x = 1
+  end
+
+  def initialize
+    fill
+  end
+end
+
+Holder(Int32).new

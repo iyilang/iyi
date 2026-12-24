@@ -1,0 +1,149 @@
+# A class takes the `initialize` of the first ancestor that has one: with two included modules that is the one included
+# last, so the variable only the other module's initialize assigns (or a method of it) stays nil, and is typed `T | Nil`,
+# the includer's own copy of the module's declaration (hosted process_owner_guessed_instance_var_declaration). Each
+# putchar writes 'N' for nil and 'Y' with the value written after it as a letter (`'A' + value`) otherwise.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+def show(value : Int32?) : Nil
+  if value
+    LibC.putchar(89)
+    LibC.putchar(65 &+ value)
+  else
+    LibC.putchar(78)
+  end
+  nil
+end
+
+module ParamA
+  def initialize(@a : Int32 = 5)
+  end
+
+  def a
+    @a
+  end
+end
+
+module ParamB
+  def initialize(@b : Int32 = 7)
+  end
+
+  def b
+    @b
+  end
+end
+
+module AssignA
+  def initialize
+    @a = 3
+  end
+
+  def a
+    @a
+  end
+end
+
+module SetA
+  def set_a
+    @a = 2
+  end
+
+  def a
+    @a
+  end
+end
+
+module GenericA(T)
+  def initialize(@a : Int32 = 4)
+  end
+
+  def a
+    @a
+  end
+end
+
+module GenericB(T)
+  def initialize(@b : Int32 = 6)
+  end
+
+  def b
+    @b
+  end
+end
+
+module Both
+  include ParamA
+  include ParamB
+end
+
+class TwoParams
+  include ParamA
+  include ParamB
+end
+
+class TwoParamsReversed
+  include ParamB
+  include ParamA
+end
+
+class AssignThenParam
+  include AssignA
+  include ParamB
+end
+
+class Setter
+  include SetA
+  include ParamB
+end
+
+class TwoGeneric
+  include GenericA(Int32)
+  include GenericB(Int32)
+end
+
+class Nested
+  include Both
+end
+
+struct StructTwo
+  include ParamA
+  include ParamB
+end
+
+class OnlyOne
+  include ParamA
+end
+
+class Subclass < OnlyOne
+  include ParamB
+end
+
+two = TwoParams.new
+show(two.a)
+show(two.b)
+reversed = TwoParamsReversed.new
+show(reversed.a)
+show(reversed.b)
+assigned = AssignThenParam.new
+show(assigned.a)
+show(assigned.b)
+setter = Setter.new
+show(setter.a)
+setter.set_a
+show(setter.a)
+generic = TwoGeneric.new
+show(generic.a)
+show(generic.b)
+nested = Nested.new
+show(nested.a)
+show(nested.b)
+structure = StructTwo.new
+show(structure.a)
+show(structure.b)
+only = OnlyOne.new
+show(only.a)
+sub = Subclass.new
+show(sub.a)
+show(sub.b)

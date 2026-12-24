@@ -1,0 +1,51 @@
+# `@type` at the top level is the program (hosted interpreter.cr:736-738: a TypeNode of the Program): its `stringify` is `<Program>`
+# and its `name` and `id` are `main` (Type#to_s without an IO), in a top-level call, a top-level def, a top-level macro, and a
+# macro a `with ... yield` block calls from the top level, whose expansion reads the scope the call is written in. A class's macro
+# reads the class.
+macro top_name
+  {{ @type.name.stringify }}
+end
+
+macro top_id
+  {{ @type.id.stringify }}
+end
+
+class Scope
+  macro who
+    {{ @type.name.stringify }}
+  end
+
+  def go(&) : String
+    with self yield
+  end
+end
+
+class Caller
+  def run : String
+    Scope.new.go { top_name }
+  end
+
+  def run_own : String
+    Scope.new.go { who }
+  end
+end
+
+def in_def : String
+  {{ @type.name.stringify }}
+end
+
+puts {{ @type.name.stringify }}
+puts {{ @type.name(generic_args: false).stringify }}
+puts {{ @type.stringify }}
+puts {{ @type.id.stringify }}
+puts {{ @top_level.name.stringify }}
+puts {{ @top_level.stringify }}
+puts {{ (@type.name.stringify + "!").stringify }}
+puts({% if @type.name.stringify == "main" %}"is main"{% else %}"is not main"{% end %})
+puts top_name
+puts top_id
+puts in_def
+puts Scope.new.go { top_name }
+puts Scope.new.go { who }
+puts Caller.new.run
+puts Caller.new.run_own

@@ -1,0 +1,9 @@
+# A cast to Object is refused where it is typed, in a block the callee never calls as in any other code.
+def foo(&block : Int32 -> Int32)
+  1
+end
+
+foo do |a|
+  a.as(Object)
+  3
+end

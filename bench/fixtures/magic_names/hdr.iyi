@@ -1,0 +1,7 @@
+module magic_names/hdr
+
+# A file imported through the header root (the directory the module path `magic_names/hdr` roots this file in).
+import magic_names/dep/depnames::{dep_names}
+
+puts __FILE__
+dep_names

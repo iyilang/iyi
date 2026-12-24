@@ -193,7 +193,9 @@ pub struct Attribute
   end
 end
 
-pub struct DebugLoc
+# A class, not a struct: an instruction holds an 8-byte reference, where a nilable struct took 24 bytes in each, and the
+# instructions of one source place share the object. Nothing changes one once it is made.
+pub class DebugLoc
   getter file : Int32 # index into Module#files
   getter line : Int32
   getter column : Int32
@@ -258,6 +260,17 @@ end
 
 pub alias InstAux = GepAux | MemAux | CallAux | AsmAux | IntrinsicAux | Nil
 
+# What an instruction carries only when it is a switch or a wide integer constant.
+pub class InstSide
+  property cases : Array(Int64)?
+  property aux_words : Array(Int64)?
+
+  def initialize
+    @cases = nil
+    @aux_words = nil
+  end
+end
+
 # An instruction, or a constant. Constants are Insts too, but never sit in a block.
 #
 # Operand layout, by op:
@@ -280,25 +293,35 @@ pub alias InstAux = GepAux | MemAux | CallAux | AsmAux | IntrinsicAux | Nil
 #   Intrinsic:         aux is IntrinsicAux; args are the call's arguments.
 pub class Inst < Value
   getter op : Op
+  # A Br or CondBr that is a loop's back-edge checking for preemption carries its loop's ID here (hosted
+  # `iyi_back_edge`: `!llvm.loop !ID`, `ID = distinct !{!ID, !{!"iyi.preempt"}}`, codegen.cr:3172-3201): one ID per
+  # `while`, the same on its every back-edge. 0 is no mark. The printer numbers the IDs by first appearance. Declared
+  # beside `op` so that the two share a word.
+  property loop_mark : Int32
   @args : Array(Value)?
   getter aux_int : Int64
   getter aux : InstAux
   @targets : Array(Block)?
-  @cases : Array(Int64)?
+  # The cases of a switch and the words of a wide integer constant: held off the instruction, since few
+  # instructions are either.
+  @side : InstSide?
   property loc : DebugLoc?
-  # A Br or CondBr that is a loop's back-edge checking for preemption carries its loop's ID here (hosted
-  # `iyi_back_edge`: `!llvm.loop !ID`, `ID = distinct !{!ID, !{!"iyi.preempt"}}`, codegen.cr:3172-3201): one ID per
-  # `while`, the same on its every back-edge. 0 is no mark. The printer numbers the IDs by first appearance.
-  property loop_mark : Int32
-  # The 64-bit words of an integer constant wider than 64 bits, least significant first and sign-extended to whole
-  # words; aux_int is word 0. Empty for every other constant.
-  @aux_words : Array(Int64)?
 
-  def initialize(@op : Op, type : IrType, @args : Array(Value)?, @aux_int : Int64, @aux : InstAux, @targets : Array(Block)?, @cases : Array(Int64)?, name : String = "")
+  def initialize(@op : Op, type : IrType, @args : Array(Value)?, @aux_int : Int64, @aux : InstAux, @targets : Array(Block)?, cases : Array(Int64)?, name : String = "")
     super(type, name)
     @loc = nil
     @loop_mark = 0
-    @aux_words = nil
+    @side = nil
+    side.cases = cases if cases
+  end
+
+  def side : InstSide
+    if made = @side
+      return made
+    end
+    made = InstSide.new
+    @side = made
+    made
   end
 
   # Each lazily created array belongs to this instruction, including when a caller mutates it.
@@ -320,36 +343,63 @@ pub class Inst < Value
     blocks
   end
 
+  # The operand list, the successors and the cases as the instruction holds them, nil where it has none: reading one
+  # through `args`, `targets` or `cases` would make an empty list and keep it, for every instruction a pass looked at.
+  def stored_args : Array(Value)?
+    @args
+  end
+
+  def stored_targets : Array(Block)?
+    @targets
+  end
+
+  def stored_cases : Array(Int64)?
+    if holder = @side
+      holder.cases
+    end
+  end
+
   def cases : Array(Int64)
-    if values = @cases
+    holder = side
+    if values = holder.cases
       return values
     end
     values = [] of Int64
-    @cases = values
+    holder.cases = values
     values
   end
 
+  # The 64-bit words of an integer constant wider than 64 bits, least significant first and sign-extended to whole
+  # words; aux_int is word 0. Empty for every other constant.
   def aux_words : Array(Int64)
-    if words = @aux_words
+    holder = side
+    if words = holder.aux_words
       return words
     end
     words = [] of Int64
-    @aux_words = words
+    holder.aux_words = words
     words
+  end
+
+  # The words, or nil for an instruction that has none (reading them makes no side object).
+  private def stored_aux_words : Array(Int64)?
+    if holder = @side
+      holder.aux_words
+    end
   end
 
   # Word 1 of a wide ConstInt: the high 64 bits of an i128. Zero for every other constant.
   def aux_hi : Int64
-    words = @aux_words
+    words = stored_aux_words
     words && words.size > 1 ? words[1] : 0_i64
   end
 
   # Sets word 1 of a wide ConstInt. On a constant with no words yet, the words become [aux_int, hi].
   def aux_hi=(hi : Int64) : Nil
-    words = @aux_words
+    words = stored_aux_words
     if words.nil? || words.size < 2
       words = [@aux_int, hi] of Int64
-      @aux_words = words
+      side.aux_words = words
     end
     words[1] = hi
   end
@@ -357,14 +407,14 @@ pub class Inst < Value
   # Sets every word of a wide ConstInt. Word 0 becomes aux_int.
   def wide_words=(words : Array(Int64)) : Nil
     @aux_int = words[0]
-    @aux_words = words
+    side.aux_words = words
   end
 
   # The `bits`-bit words of this ConstInt, least significant first: the words it was given, or else aux_int and aux_hi
   # sign-extended to whole words.
   def int_words(bits : Int32) : Array(Int64)
     count = (bits + 63) // 64
-    stored_words = @aux_words
+    stored_words = stored_aux_words
     return stored_words if stored_words && stored_words.size == count
     return aux_words if count == 0 && stored_words.nil?
     words = [@aux_int, aux_hi] of Int64

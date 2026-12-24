@@ -19,7 +19,8 @@ module compiler/lower/context
 import compiler/ir/module::{Module}
 import compiler/ir/function::{Function}
 import compiler/syntax/ast::{ASTNode, ExceptionHandler, FunDef}
-import compiler/ir/inst::{Block, Inst}
+import compiler/ir/inst::{Block, Inst, DebugLoc}
+import compiler/foundation/location::{Location}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{TypeKind}
 import compiler/ir/builder::{Builder}
@@ -175,6 +176,7 @@ pub class LowerSavedState
   property ensure_contexts : Array(LowerContext) = [] of LowerContext
   property ensure_boundaries : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   property rescue_block : Block? = nil
+  property debug_loc : DebugLoc? = nil
 
   def initialize(@context : LowerContext?, @alloca_block : Block?, @entry_block : Block?, @insert_block : Block?, @needs_value : Bool, @in_main : Bool)
   end
@@ -286,6 +288,12 @@ pub class Lowerer
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)
+  # The module's file table index of each file name a debug place named, by the name as the front end spelled it, and
+  # for a place a pragma named (kept as written) apart.
+  # The hosted `@call_location`: the name's place in the call of the primitive being lowered, where its overflow raise is.
+  property call_location : Location? = nil
+  property debug_files : Hash(String, Int32) = Hash(String, Int32).new
+  property debug_pragma_files : Hash(String, Int32) = Hash(String, Int32).new
   # The type id of String, which its constants carry first (the hosted `llvm_id.type_id(program.string)`).
   property string_type_id : Int32
   # The type ids of the program (the hosted `llvm_id`), numbered by codegen_program before any function is lowered.
@@ -547,6 +555,7 @@ pub class Lowerer
     saved.ensure_contexts = @ensure_contexts
     saved.ensure_boundaries = @ensure_boundaries
     saved.rescue_block = @rescue_block
+    saved.debug_loc = @builder.debug_loc
     @ensure_nodes = [] of ExceptionHandler
     @ensure_contexts = [] of LowerContext
     @ensure_boundaries = Hash(UInt64, Int32).new
@@ -575,6 +584,7 @@ pub class Lowerer
     @ensure_contexts = saved.ensure_contexts
     @ensure_boundaries = saved.ensure_boundaries
     @rescue_block = saved.rescue_block
+    @builder.set_debug_loc(saved.debug_loc)
     if b = saved.insert_block
       @builder.position_at_end(b.as(Block))
     end

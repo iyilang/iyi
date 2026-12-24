@@ -18,7 +18,7 @@ module compiler/lower/typer
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/layout::{DataLayout}
 import compiler/semantic/top_level::{Type, ClassType, EnumType, LibType, MetaclassType, NilType, NonGenericClassType, NonGenericModuleType, GenericClassType, NoReturnType, VoidType, AliasType, TypeDefType, ModuleType, TraitType, UnionType}
-import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, GenericModuleInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
+import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
 import compiler/types/merge::{TypeMerge}
 import compiler/lower/unions::{mixed_union_body, mixed_union_value_area}
 import compiler/types/indirection::{TypeIndirection}
@@ -94,7 +94,7 @@ pub def passed_by_value?(type : Type) : Bool
     concrete = TypeIndirection.includers_value_type(type)
     return passed_by_value?(concrete) unless concrete.object_id == type.object_id
   end
-  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType)
+  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
     # The hosted rule (codegen/types.cr; TraitType < NonGenericModuleType there): the union of the
     # implementors is passed by value when it is a mixed union, and one implementor answers for
     # itself (NEEDS.md row 5).
@@ -172,7 +172,7 @@ pub def expand_union_types(union : UnionType) : Array(Type)
   return members unless members.any? { |member| member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) }
   expanded = [] of Type
   members.each do |member|
-    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType)
+    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType) || member.is_a?(GenericTraitInstanceType)
       includers = [] of Type
       TypeIntersect.add_including_types(member, includers)
       if includers.empty?
@@ -387,11 +387,15 @@ pub class LowerTyper
       concrete = TypeIndirection.includers_value_type(type)
       return llvm_type(concrete, wants_size) unless concrete.object_id == type.object_id
     end
-    # An instance of a generic module with includers is the union of them as well (hosted remove_indirection); one
-    # without any reaches `create_llvm_type(Type)` in hosted, a BUG there too.
-    if type.is_a?(GenericModuleInstanceType)
+    # An instance of a generic module with includers is the union of them as well (hosted remove_indirection).
+    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
       implementors = module_implementors(type)
+      # One implementor answers for itself (hosted remove_indirection of a single including type).
+      return llvm_type(implementors[0], wants_size) if implementors.size == 1
       return module_union_struct(type, implementors, wants_size) unless implementors.empty?
+      # Nothing includes it: no value of it exists, and a union with Nil that names it holds only Nil (hosted builds
+      # `@m : Gm(Int32)?` that nothing assigns); it answers `i1`, as a module without includers does.
+      return @table.int1
     end
     if (type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)) && !type.is_a?(LibType)
       # A namespace or trait has no implementors and answers `i1`: the hosted typer's answer for a

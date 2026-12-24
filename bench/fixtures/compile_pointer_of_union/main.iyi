@@ -1,0 +1,97 @@
+# A pointer to a local is typed over every value the local is ever assigned, which is how its slot is laid out: not over what a
+# condition left the read, nor over what it held so far.
+@[Unsafe("takes pointers")]
+
+struct S
+  property a : Int32
+
+  def initialize(@a : Int32)
+  end
+end
+
+def yes : Bool
+  true
+end
+
+# Narrowed by a condition.
+z = yes ? S.new(4) : "no"
+unless z.is_a?(String)
+  spot = pointerof(z)
+  held = spot.value
+  puts held.a unless held.is_a?(String)
+  puts typeof(spot)
+end
+
+# Assigned another type later.
+def later : Nil
+  x = 5
+  spot = pointerof(x)
+  puts typeof(spot)
+  first = spot.value
+  puts first if first.is_a?(Int32)
+  x = "five"
+  now = spot.value
+  puts now if now.is_a?(String)
+end
+
+def param(x : Int32 | String) : Nil
+  if x.is_a?(Int32)
+    spot = pointerof(x)
+    puts typeof(spot)
+    spot.value = "changed"
+  end
+  puts x.is_a?(String)
+end
+
+def looped : Nil
+  x = 1
+  i = 0
+  while i < 3
+    spot = pointerof(x)
+    seen = spot.value
+    puts typeof(seen)
+    x = i == 1 ? "s" : nil
+    i += 1
+  end
+end
+
+def blocked(&) : Nil
+  yield
+  yield
+end
+
+def in_block : Nil
+  x = 1.5
+  blocked do
+    spot = pointerof(x)
+    puts typeof(spot)
+    seen = spot.value
+    puts seen if seen.is_a?(Float64)
+    x = 'c'
+  end
+end
+
+def plain : Nil
+  x = 3
+  spot = pointerof(x)
+  spot.value = 9
+  puts x, typeof(spot)
+end
+
+def generic(x : T) : Nil forall T
+  spot = pointerof(x)
+  puts typeof(spot)
+  y = x
+  other = pointerof(y)
+  y = nil
+  puts typeof(other)
+end
+
+later
+param(3.as(Int32 | String))
+looped
+in_block
+plain
+generic(1)
+generic("a")
+generic(S.new(2))

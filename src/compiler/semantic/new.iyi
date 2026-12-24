@@ -28,7 +28,7 @@ import compiler/syntax/ast::{ASTNode, Arg, Assign, Block, Call, Def, DoubleSplat
 import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/top_level::{DeclarationOrder, GenericClassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, Type}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType}
+import compiler/types/types::{GenericInstanceType}
 
 # The receiverless allocation uses the instantiated constructor scope, so its
 # result is the same instance type as an explicit generic receiver. Hosted
@@ -238,29 +238,6 @@ private def ancestry_news(type : ModuleType, seen : Set(UInt64)) : Array(Def)
   [] of Def
 end
 
-# Whether a generic class instance is among the ancestors (hosted `type.ancestors.any?(GenericClassInstanceType)`,
-# new.cr:71): `< Base(Int32)`, directly or through a superclass. Before a type system is installed the program
-# holds such a superclass as the generic class itself (lookup_generic_superclass), which is never a parent
-# otherwise. An included `Mod(T)` is a module instance and does not count.
-def generic_class_instance_ancestor?(parents : Array(Type)) : Bool
-  generic_class_instance_ancestor?(parents, Set(UInt64).new)
-end
-
-# As ancestry_news: a type already searched on this walk is not searched again.
-private def generic_class_instance_ancestor?(parents : Array(Type), seen : Set(UInt64)) : Bool
-  parents.each do |parent|
-    return true if parent.is_a?(GenericClassInstanceType) || parent.is_a?(GenericClassType)
-    next if seen.includes?(parent.object_id)
-    seen.add(parent.object_id)
-    if parent.is_a?(ModuleType)
-      return true if generic_class_instance_ancestor?(parent.as(ModuleType).parents, seen)
-    elsif parent.is_a?(GenericInstanceType)
-      return true if generic_class_instance_ancestor?(parent.as(GenericInstanceType).parents, seen)
-    end
-  end
-  false
-end
-
 # Hosted Def#has_any_args? (ast.cr): a parameter, or a block (a block parameter or a yield).
 def has_any_args?(definition : Def) : Bool
   !definition.args.empty? || CallMatch.yields?(definition)
@@ -286,6 +263,7 @@ def add_argless_pair(program : SemanticProgram, type : ModuleType) : Nil
   made = argless_new(loc)
   type.metaclass.add_def(made)
   program.record_generated_new(made)
+  program.record_typing_new(made)
   init = argless_initialize(loc)
   type.add_def(init)
   program.record_generated_initialize(init)
@@ -347,7 +325,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
   end
   return if own_inits && !own_inits.empty?
   generic = type.is_a?(GenericClassType)
-  return unless generic || generic_class_instance_ancestor?(type.parents)
+  return unless generic || MethodLookup.generic_class_instance_ancestor?(type.parents)
   if inits.empty?
     add_argless_pair(program, type) unless has_default_self_new
     return
@@ -371,6 +349,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     fill_body_from_initialize(made, generic, DeclarationOrder.block_arity(init))
     type.metaclass.add_def(made)
     program.record_generated_new(made)
+    program.record_typing_new(made)
   end
   news.each do |definition|
     next if program.generated_new?(definition)
@@ -379,6 +358,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     copy = definition.clone.as(Def)
     copy.previous = definition.previous
     type.metaclass.add_def(copy)
+    program.record_typing_new(copy)
   end
   nil
 end

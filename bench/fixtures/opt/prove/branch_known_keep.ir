@@ -1,0 +1,31 @@
+; iyi-ir 1
+source_filename = "branch_known_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @join_keeps(i32 %a, i32 %b) {
+entry:
+  %c = icmp slt i32 %a, %b
+  br i1 %c, label %x, label %y
+x:
+  br label %join
+y:
+  br label %join
+join:
+  br i1 %c, label %t, label %f
+t:
+  ret i32 1
+f:
+  ret i32 2
+}
+define internal i32 @other_value_keeps(i32 %a, i32 %b) {
+entry:
+  %c = icmp slt i32 %a, %b
+  %d = icmp slt i32 %b, %a
+  br i1 %c, label %x, label %y
+x:
+  br i1 %d, label %t, label %y
+y:
+  ret i32 0
+t:
+  ret i32 1
+}

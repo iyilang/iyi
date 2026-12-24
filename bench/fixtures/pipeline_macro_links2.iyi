@@ -1,0 +1,175 @@
+# What a macro reads of a type once its declaration is complete: a `finished` hook sees every subclass and includer (the
+# class whose body holds the hook included), a class written under a generic is its generic's subclass before its body, a
+# class with an `initialize` has the `new` hosted made for it, and an enum lists its predicates and defs in the order they
+# are written.
+class Root
+end
+
+class K1 < Root
+  macro finished
+    puts({{ [Root.subclasses, Root.all_subclasses, @type.superclass.subclasses].stringify }})
+  end
+end
+
+class K2 < Root
+end
+
+module Mo
+end
+
+class M1
+  include Mo
+
+  macro finished
+    puts({{ Mo.includers.stringify }})
+  end
+end
+
+class M2
+  include Mo
+end
+
+class Gen(T)
+  macro inherited
+    puts({{ [@type.name, Gen.subclasses.size, Gen.all_subclasses].stringify }})
+  end
+end
+
+class G1 < Gen(Int32)
+end
+
+class G2 < Gen(String)
+end
+
+class V
+  def initialize(x : Int32)
+  end
+
+  def show
+    puts({{ [@type.class.methods.map(&.name), @type.methods.map(&.visibility), @type.class.has_method?(:new)].stringify }})
+  end
+end
+
+class W
+  private def initialize(x : Int32)
+  end
+end
+
+class X
+  protected def initialize(x : Int32)
+  end
+end
+
+class Y
+  def initialize
+  end
+
+  def initialize(a : Int32)
+  end
+end
+
+class Z
+end
+
+struct S
+  def initialize(@a : Int32)
+  end
+end
+
+record R, a : Int32
+
+puts({{ [V, W, X, Y, Z, S, R].map { |t| t.class.methods.map(&.name) }.stringify }})
+puts({{ [V, W, X, Y, Z, S, R].map { |t| t.methods.map(&.visibility) }.stringify }})
+puts({{ [V, W, X, Y, Z, S, R].map { |t| t.class.methods.map(&.visibility) }.stringify }})
+puts({{ [V, W, X, Y, Z, S, R].map { |t| t.class.has_method?(:new) }.stringify }})
+V.new(1).show
+
+class Box(T)
+  def put(x : T)
+  end
+end
+
+class IB < Box(Int32)
+end
+
+class BI(T)
+  def initialize(x : T)
+  end
+end
+
+class IC < BI(Int32)
+end
+
+abstract class AB(T)
+  def initialize(x : T)
+  end
+end
+
+class ID < AB(String)
+end
+
+puts({{ [IB, IC, ID].map { |t| [t.class.methods.map(&.name), t.class.has_method?(:new), t.has_method?(:initialize), t.has_method?(:new), t.class.methods.map(&.visibility)] }.stringify }})
+puts({{ [IB, IC, ID].map { |t| t.class.all_methods.map(&.name).first }.stringify }})
+
+enum E
+  A
+  B
+
+  def x
+    1
+  end
+
+  C
+
+  def y
+    2
+  end
+
+  def show
+    puts({{ @type.methods.map(&.name).stringify }})
+  end
+end
+
+@[Flags]
+enum F
+  A
+  B
+end
+
+@[Flags]
+enum G3
+  A
+
+  def z
+    1
+  end
+
+  B
+end
+
+enum H
+  def pre
+    1
+  end
+
+  A
+
+  def mid?
+    true
+  end
+
+  B
+end
+
+enum U
+  A
+  B
+
+  def a?
+    false
+  end
+end
+
+puts({{ [E, F, G3, H, U].map { |t| t.methods.map(&.name) }.stringify }})
+puts({{ E.methods.map(&.return_type).stringify }})
+E::A.show

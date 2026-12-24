@@ -1,0 +1,6 @@
+module where/inner
+
+pub def inner_names : Nil
+  puts __FILE__
+  puts __DIR__
+end

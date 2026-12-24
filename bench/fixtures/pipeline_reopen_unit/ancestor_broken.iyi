@@ -1,0 +1,10 @@
+# The prefix is found in the ancestors of the type the declaration is written in: Slot is Base's, which is declared
+# in app/base.iyi.
+import app/base::{Base}
+
+class Sub < Base
+  class Slot::In
+  end
+end
+
+puts 1

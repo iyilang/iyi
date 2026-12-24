@@ -1,0 +1,44 @@
+; iyi-ir 1
+source_filename = "branch_known"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @flag_twice(i32 %a, i32 %b) {
+entry:
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %a, i32 32)
+  %sum = extractvalue { i32, i1 } %pair, 0
+  %ov = extractvalue { i32, i1 } %pair, 1
+  %expected = intrinsic llvm.expect.i1(i1 %ov, i1 false)
+  br i1 %expected, label %trap, label %ok
+ok:
+  %big = icmp sgt i32 %sum, %b
+  br i1 %big, label %again, label %out
+again:
+  br i1 false, label %trap2, label %done
+done:
+  %r = add i32 %sum, 1
+  ret i32 %r
+out:
+  ret i32 0
+trap:
+  unreachable
+trap2:
+  unreachable
+}
+
+define internal i32 @compare_twice(i32 %a, i32 %b) {
+entry:
+  %c = icmp slt i32 %a, %b
+  br i1 %c, label %x, label %y
+x:
+  %p = add nsw i32 %a, 1
+  br i1 true, label %z, label %w
+y:
+  br i1 false, label %w, label %z
+z:
+  %zv = phi i32 [ %p, label %x ], [ 7, label %y ]
+  ret i32 %zv
+w:
+  %wv = phi i32 [ 3, label %x ], [ 5, label %y ]
+  ret i32 %wv
+}
+

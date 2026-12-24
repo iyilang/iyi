@@ -35,7 +35,7 @@ import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closu
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name}
+import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name, describe_function, set_debug_location}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
@@ -490,6 +490,9 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   low.alloca_block = nil
   low.entry_block = nil
   low.new_entry_block
+  # Hosted fun.cr:468-471: the def is named in the debug tables at its own place, and its code is at it.
+  describe_function(low, fn, target.name, target.location)
+  set_debug_location(low, target)
   # Hosted fun.cr:489-492: a function that checks at its back-edges, for the recursion pass (preempt.iyi
   # `mark_recursion`). Asking for the slow half names the word, as the hosted call does here.
   if low.current_context.iyi_preempt && !preempt_fun(low).nil?

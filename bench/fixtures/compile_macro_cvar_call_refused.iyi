@@ -1,0 +1,13 @@
+# Hosted reads a def as written when it guesses class variable types, a macro call unexpanded: a class variable that only
+# the code a macro writes into the def assigns is declared by nothing.
+class Holder
+  macro fill
+    @@x = 1
+  end
+
+  def initialize
+    fill
+  end
+end
+
+Holder.new

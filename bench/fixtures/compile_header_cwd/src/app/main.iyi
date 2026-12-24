@@ -1,0 +1,11 @@
+# The entry's header names the project root (`src`): its imports are found there, whichever directory the build is run from.
+module app/main
+
+import app/util
+import q9
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(69)

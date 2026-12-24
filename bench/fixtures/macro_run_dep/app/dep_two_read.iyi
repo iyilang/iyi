@@ -1,0 +1,3 @@
+require "../ext/two_read_r"
+
+puts r.inspect

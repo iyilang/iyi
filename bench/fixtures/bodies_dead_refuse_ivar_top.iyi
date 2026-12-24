@@ -1,0 +1,13 @@
+# A def written at the top level has no instance variables, in a block the callee never calls as anywhere else.
+def foo(&block : Int32 -> Int32)
+  1
+end
+
+def bar
+  foo do |a|
+    @x = 1
+    3
+  end
+end
+
+bar

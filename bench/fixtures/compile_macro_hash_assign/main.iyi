@@ -1,0 +1,18 @@
+# A macro keeps a table in a HashLiteral and a NamedTupleLiteral and writes it with `[]=`: an entry of an equal key is
+# replaced, a new key is added to the literal itself (hosted HashLiteral#[]= and NamedTupleLiteral#[]=).
+macro table(*names)
+  {% properties = {} of Nil => Nil %}
+  {% for name in names %}
+    {% properties[name] = {type: name.stringify.size} %}
+  {% end %}
+  {% properties[names[0]] = {type: 99} %}
+  {% for key, value in properties %}
+    {% value[:nilable] = true if value[:type] > 5 %}
+    {% value[:type] = value[:type] + 1 %}
+  {% end %}
+  {% for key, value in properties %}
+    puts "{{ key }} {{ value[:type] }} {{ value[:nilable] ? 1 : 0 }}"
+  {% end %}
+end
+
+table alpha, be, gamma_long

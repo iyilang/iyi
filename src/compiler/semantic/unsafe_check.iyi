@@ -24,7 +24,7 @@ module compiler/semantic/unsafe_check
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Call, Cast, ClassVar, Def, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, ModuleType, SemanticProgram, Type, TypeDefType, UnionType, normalize_path}
+import compiler/semantic/top_level::{AliasType, ModuleType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
 import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
@@ -551,6 +551,9 @@ pub class UnsafeCheck < Visitor
       if site = @site
         return site
       end
+      # A node outside the walk of its site (a `fun` a site declares, reached through the program's funs) is still where the
+      # outermost site that expanded it is (hosted VirtualFile#expanded_location).
+      return Location.new(at.filename, at.expanded_line, at.expanded_column) if at.site_line > 0
     end
     at
   end
@@ -588,21 +591,32 @@ pub class UnsafeCheck < Visitor
     found
   end
 
-  # The first module with an unsafe operation and no mark, the entry's first, refused at its
-  # first such operation (hosted UnsafeCheck#refuse and #refusal).
+  # Every module with an unsafe operation and no mark, the entry's first and the others by path, each refused at its first
+  # such operation (hosted UnsafeCheck#refuse and #refusal). Hosted prints one error per module, and the last of them is
+  # what a person reads at the end of the output: the later ones follow the first as `Error:` lines.
   def refuse : Nil
     return if @findings.empty?
     entry = canonical(@program.entry_file)
-    file = ""
-    if @findings.has_key?(entry)
-      file = entry
-    else
-      @findings.each_key { |name| file = name if file.empty? || name < file }
+    files = [] of String
+    files << entry if @findings.has_key?(entry)
+    others = [] of String
+    @findings.each_key { |name| others << name unless name == entry }
+    others.sorted.each { |name| files << name }
+    messages = files.map { |file| refusal_for(file) }
+    if messages.size == 1
+      raise messages[0]
     end
+    rest = messages[1, messages.size - 1].map { |message| "\nError: #{message}" }.join
+    raise "#{messages[0]}#{rest}\n#{messages.size} errors, one per definition that does not type"
+  end
+
+  # What refusing *file*, a module with an unsafe operation and no mark, says.
+  def refusal_for(file : String) : String
     found = @findings[file]
     count = @places[file].size
     header = UnsafeCheck.module_header_of(file)
-    label = header || UnsafeCheck.relative_filename(file)
+    # A file with no header is named as hosted names it: by the module path the first import wrote, else its path.
+    label = header || @program.module_paths[TopLevelVisitor.expanded_source(file)]? || UnsafeCheck.relative_filename(file)
     where = header ? "above its `module` header" : "above its first statement"
     more = ""
     if count > 1
@@ -610,7 +624,7 @@ pub class UnsafeCheck < Visitor
     end
     mark = "if this module handles raw memory, say why #{where}: `@[Unsafe(\"...\")]` (SPEC.md III.13)"
     advice = found.hint.empty? ? "I#{mark[1, mark.size - 1]}" : "#{found.hint[0, 1].upcase}#{found.hint[1, found.hint.size - 1]}or, #{mark}"
-    raise "#{found.what}, and `#{label}` is not marked unsafe#{more}. #{advice}"
+    "#{found.what}, and `#{label}` is not marked unsafe#{more}. #{advice}"
   end
 
   # The module path a file's `module` header names, or nil (hosted Compiler.module_header_of).

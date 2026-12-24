@@ -247,8 +247,8 @@ prove_mutation "a type path as receiver resolves to its instance, not its metacl
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "undefined method names a program's calls by the program, not top-level" "$ERROR_FILE" \
-  "? \"top-level\" : owner.to_s" \
-  "? \"program\" : owner.to_s" \
+  "? \"top-level\" : TypeRenderer.message_name(owner)" \
+  "? \"program\" : TypeRenderer.message_name(owner)" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -566,20 +566,20 @@ prove_mutation "a typed integer expression is not eligible for autocast" "$MATCH
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a union restriction drops its generic member" "$RESTRICT_FILE" \
-  '      members << member.as(Type)' \
-  '      members << member.as(Type) unless member.as(Type).is_a?(GenericInstanceType)' \
+  '      members << TypeQueries.virtual_type(member.as(Type))' \
+  '      members << TypeQueries.virtual_type(member.as(Type)) unless member.as(Type).is_a?(GenericInstanceType)' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a nilable restriction drops Nil" "$RESTRICT_FILE" \
-  '      members << member.as(Type)' \
-  '      members << member.as(Type) unless member.as(Type).full_name == "Nil"' \
+  '      members << TypeQueries.virtual_type(member.as(Type))' \
+  '      members << TypeQueries.virtual_type(member.as(Type)) unless member.as(Type).full_name == "Nil"' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an imported type is not found during restriction lookup" "$REPO/src/compiler/types/lookup.iyi" \
-  '        curr = program.imported_type?(name)' \
-  '        curr = nil' \
+  '        found = program.imported_type?(name)' \
+  '        found = nil' \
   -- check_calls_diverge bench/fixtures/semcall_match_import.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"

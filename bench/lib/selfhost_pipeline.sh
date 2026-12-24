@@ -4448,9 +4448,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      tree = @literal_expander.expand_hash(node.as(HashLiteral), name, true)' '      return nil' -- \
     closure_run_refusal_check pipeline_generic_literals || status=1
   prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
-    '        pieces << StringLiteral.new(@token.value)
-      when' '        elements << StringLiteral.new(@token.value)
-      when' -- closure_run_refusal_check pipeline_percent_words || status=1
+    '          pieces << Piece.new(@token.value, @token.line_number)
+        elsif' '          elements << StringLiteral.new(@token.value)
+        elsif' -- closure_run_refusal_check pipeline_percent_words || status=1
   prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
     'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
   prove_mutation "a splatted tuple gives a tuple literal its first member's value again" "$REPO/src/compiler/lower/lower.iyi" \

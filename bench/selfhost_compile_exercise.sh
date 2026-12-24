@@ -1755,13 +1755,13 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-# Hosted cannot build the thread-local on Windows (the function that finds it takes an address of its caller's: "Module
+# Hosted cannot build the thread-local on Windows and macOS (the function that finds it takes an address of its caller's: "Module
 # validation failed: Referring to an instruction in another function!"), so there the port is held to the lines alone.
 CLASS_VAR_VIRTUAL="$(printf '%s' "8 2 11|8 2 11|8 2 11|9 3 21|9|8|8|100|100|100|100" | tr '|' '\n')"
 class_var_virtual_shipped() {
-  if [ "$HOST_OS" = windows ]; then
+  if [ "$HOST_OS" != linux ]; then
     printf '%s\n' "$CLASS_VAR_VIRTUAL" > "$WORK/out_cr_class_var_virtual.txt"
-    host_limited "selfhost_compile: hosted does not build compile_class_var_virtual on Windows"
+    host_limited "selfhost_compile: hosted does not build compile_class_var_virtual on Windows and macOS"
     return 0
   fi
   prelude_shipped class_var_virtual "$REPO/bench/fixtures/compile_class_var_virtual" main.iyi

@@ -1,0 +1,77 @@
+module spill_share
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, Role}
+import compiler/native/target::{isa_amd64, is_role?, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# Two waves of values, each wave more than the target has registers, the second made after the last read of the first.
+# The spilled values of the second wave take the frame slots of the first. The allocated block is then run: a move puts
+# its number in a register, a spill store and a reload go through the slot, and each read must find its value's own
+# number. `unwinds` gives the block an unwind edge, under which every value keeps a slot of its own.
+# Prints the wrong reads and whether the frame holds one wave's slots or two waves'.
+def waves(amd64 : Bool, unwinds : Bool) : String
+  fn = MFunction.new("waves")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  if unwinds
+    fn.blocks << MBlock.new(1, "handler")
+    block.eh_succs << 1
+  end
+  movimm = amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32
+  cmpimm = amd64 ? XOp::CmpImm.value.to_i32 : MOp::CmpImm.value.to_i32
+  regs = regs_of(fn)
+  count = regs.callee_gprs.to_a.size + regs.caller_gprs.to_a.size + 12
+  wave = 0
+  while wave < 2
+    values = [] of Int32
+    k = 0
+    while k < count
+      v = fn.new_vreg(RegClass::Gpr)
+      values << v
+      m = MInst.new(movimm)
+      m.imm = v.to_i64
+      m.defs << Operand.new(OperandKind::Virtual, v)
+      # A second definition: a value written once by a move of a constant is made again rather than spilled.
+      block.insts << m
+      again = MInst.new(movimm)
+      again.imm = v.to_i64
+      again.defs << Operand.new(OperandKind::Virtual, v)
+      block.insts << again
+      k = k + 1
+    end
+    values.each do |v|
+      m = MInst.new(cmpimm)
+      m.imm = v.to_i64
+      m.uses << Operand.new(OperandKind::Virtual, v)
+      block.insts << m
+    end
+    wave = wave + 1
+  end
+  allocate_linear(fn)
+  registers = Array(Int64).new(64, -1_i64)
+  slots = Array(Int64).new(fn.frame.slots.size + 1, -1_i64)
+  wrong = 0
+  block.insts.each do |inst|
+    if is_role?(fn.isa, inst, Role::SlotStore)
+      slots[inst.uses[1].reg] = registers[inst.uses[0].reg]
+    elsif is_role?(fn.isa, inst, Role::SlotLoad)
+      registers[inst.defs[0].reg] = slots[inst.uses[0].reg]
+    elsif inst.opcode == movimm
+      registers[inst.defs[0].reg] = inst.imm
+    elsif inst.opcode == cmpimm
+      wrong = wrong + 1 if registers[inst.uses[0].reg] != inst.imm
+    end
+  end
+  spilled = 0
+  fn.vreg_home.each { |home| spilled = spilled + 1 if home < 0 }
+  size = fn.frame.slots.size
+  "#{wrong} #{spilled == 0 ? "nothing spilled" : size == spilled ? "own" : size * 2 == spilled ? "shared" : "#{size} of #{spilled}"}"
+end
+
+puts "aarch64 #{waves(false, false)} #{waves(false, true)} amd64 #{waves(true, false)} #{waves(true, true)}"

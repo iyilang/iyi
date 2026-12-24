@@ -1,0 +1,17 @@
+module bt
+
+import std/debug
+
+def make : Int32
+  raise "constant"
+end
+
+class Holder
+  @@value : Int32 = 1 // (1 - 1)
+
+  def self.value : Int32
+    @@value
+  end
+end
+
+puts Holder.value

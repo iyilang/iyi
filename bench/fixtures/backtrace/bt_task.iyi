@@ -1,0 +1,15 @@
+module bt
+
+import std/debug
+
+def inner(n : Int32) : Int32
+  raise "in a task" if n > 0
+  n
+end
+
+group do |g|
+  g.spawn do
+    [3].each { |n| inner(n) }
+    nil
+  end
+end

@@ -38,6 +38,7 @@ import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader}
+import compiler/semantic/top_level::{PortWarnings}
 import compiler/backend/backend::{Backend}
 import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
@@ -107,6 +108,7 @@ module CompileNative
     probe = false
     prelude = false
     emit_ir = false
+    no_debug = false
     print_backend = false
     asked_llvm = false
     pipeline_named = false
@@ -154,6 +156,9 @@ module CompileNative
         i = i + 2
       elsif args[i] == "--print-backend"
         print_backend = true
+        i = i + 1
+      elsif args[i] == "--no-debug"
+        no_debug = true
         i = i + 1
       elsif args[i] == "--emit" && i + 1 < args.size && args[i + 1] == "ir"
         emit_ir = true
@@ -206,6 +211,7 @@ module CompileNative
       config.stub_also = stub_also
       config.opt_tier = opt_tier
       config.release = opt_tier == OptTier::Release && single_module
+      config.debug_lines = !no_debug
       # A macro's `run` builds the program it names by asking this tool again.
       if executable = Process.executable
         config.macro_run = MacroRunBuild.tool(executable)
@@ -218,6 +224,9 @@ module CompileNative
       refusal = compiler.refusal
       unless refusal.nil?
         fail(refusal.as(String))
+      end
+      if report = PortWarnings.report
+        STDERR.puts report
       end
       print "BUILT #{output}\n" unless probe || emit_ir
       return nil

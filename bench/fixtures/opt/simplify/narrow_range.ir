@@ -1,0 +1,44 @@
+; iyi-ir 1
+source_filename = "narrow_range"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; The two compares and the or of a checked narrowing are one compare of the value with its own cut and extended form.
+define internal i32 @to32(i64 %x) {
+entry:
+  %lo = icmp slt i64 %x, -2147483648
+  %hi = icmp sgt i64 %x, 2147483647
+  %out = or i1 %lo, %hi
+  br i1 %out, label %bad, label %ok
+bad:
+  unreachable
+ok:
+  %t = trunc i64 %x to i32
+  ret i32 %t
+}
+
+define internal i16 @to16(i64 %x) {
+entry:
+  %hi = icmp sgt i64 %x, 32767
+  %lo = icmp slt i64 %x, -32768
+  %out = or i1 %hi, %lo
+  br i1 %out, label %bad, label %ok
+bad:
+  unreachable
+ok:
+  %t = trunc i64 %x to i16
+  ret i16 %t
+}
+
+define internal i8 @to8(i32 %x) {
+entry:
+  %lo = icmp slt i32 %x, -128
+  %hi = icmp sgt i32 %x, 127
+  %out = or i1 %lo, %hi
+  br i1 %out, label %bad, label %ok
+bad:
+  unreachable
+ok:
+  %t = trunc i32 %x to i8
+  ret i8 %t
+}

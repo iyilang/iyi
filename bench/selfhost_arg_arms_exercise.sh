@@ -190,6 +190,14 @@ fi
 check_arms() {
   check_arms_impl
 }
+# A named argument whose restriction writes a free variable is restricted by the written type, which binds a variable
+# that is still unbound: with that rule on, a copy that binds none beforehand gives the same arms.
+check_arms_bound_names() {
+  mutation_with_line "$REPO/src/compiler/semantic/match.iyi" \
+    '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+    '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+    check_arms_impl
+}
 
 arm_probe sem_arms_proc_call call prelude > "$WORK/proc" || { echo "FAIL: proc call probe"; exit 1; }
 printf '%s\n' 'arms=1 cover=true' 'Proc#call:' > "$WORK/expected"
@@ -311,7 +319,7 @@ prove_mutation 'named restrictions order overloads by specificity' "$REPO/src/co
           end' -- check_arms || status=1
 prove_mutation 'named restrictions bind previously unbound type variables' "$REPO/src/compiler/semantic/match.iyi" \
   '              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)' \
-  '              nil' -- check_arms || status=1
+  '              nil' -- check_arms_bound_names || status=1
 prove_mutation 'named numeric nodes participate in the autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    signature.named_autocast_nodes = named_nodes' \
   '    signature.named_autocast_nodes = nil' -- check_arms || status=1

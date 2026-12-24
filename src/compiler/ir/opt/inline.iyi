@@ -332,7 +332,9 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
     dest = blocks[source]
     source.insts.each do |inst|
       next if inst.op == Op::Ret
-      copy = Inst.new(inst.op, inst.type, [] of Value, inst.aux_int, inst.aux, [] of Block, inst.cases[0, inst.cases.size], "")
+      source_cases = inst.stored_cases
+      copy = Inst.new(inst.op, inst.type, nil, inst.aux_int, inst.aux, nil, source_cases ? source_cases[0, source_cases.size] : nil, "")
+      copy.loc = inst.loc
       values[inst] = copy
       originals << inst
       clones << copy
@@ -347,8 +349,12 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
   while k < originals.size
     original = originals[k]
     copy = clones[k]
-    original.args.each { |arg| copy.args << mapped_value(arg, values) }
-    original.targets.each { |target| copy.targets << blocks[target] }
+    if source_args = original.stored_args
+      source_args.each { |arg| copy.args << mapped_value(arg, values) }
+    end
+    if source_targets = original.stored_targets
+      source_targets.each { |target| copy.targets << blocks[target] }
+    end
     k = k + 1
   end
 

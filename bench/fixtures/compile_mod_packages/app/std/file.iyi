@@ -1,0 +1,3 @@
+module std/file
+
+raise "the consuming project's std/file was loaded for a package"

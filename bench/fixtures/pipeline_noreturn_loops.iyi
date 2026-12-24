@@ -1,0 +1,81 @@
+# A loop whose condition never returns is that condition (hosted cleanup_transformer.cr transform(While)): the body and the
+# exit are never made, and nothing may follow the terminator the condition ended in. Each case is a def of its own, since
+# the lowering of a block stops at the first statement that ends it, and only the first statement of a def after its guard
+# is lowered. None of them is reached but the last, which panics as hosted's program does.
+def foo(x)
+  true
+end
+
+def foo2(a, b)
+  a
+end
+
+def foo3(a, b = 0)
+  a
+end
+
+class K
+  def m(x)
+    1
+  end
+end
+
+def nr : NoReturn
+  raise "n"
+end
+
+def side : Int32
+  puts "side"
+  1
+end
+
+def case0(run : Bool) : Int32
+  return 0 unless run
+  while raise "x"
+    puts 1
+  end
+  0
+end
+
+def case1(run : Bool) : Int32
+  return 0 unless run
+  while foo(raise "x")
+    puts 2
+  end
+  0
+end
+
+def case2(run : Bool) : Int32
+  return 0 unless run
+  while nr
+    puts 3
+  end
+  0
+end
+
+def case3(run : Bool) : Int32
+  return 0 unless run
+  while (puts(4); raise "x")
+    puts 5
+  end
+  0
+end
+
+def case4(run : Bool) : Int32
+  return 0 unless run
+  while foo(nr) && true
+    puts 6
+  end
+  0
+end
+
+puts case0(false)
+puts case1(false)
+puts case2(false)
+puts case3(false)
+puts case4(false)
+puts "start"
+while foo(raise "x")
+  puts 7
+end
+puts "end"

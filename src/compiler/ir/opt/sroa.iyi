@@ -10,6 +10,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/analysis::{DefUse, FunctionIndex, Cfg}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
+import compiler/native/const_expr::{ConstAddress, reduce_const}
 
 class FieldAddress
   getter value : Value
@@ -43,6 +44,8 @@ class AggregateSlot
   property area_punned : Bool
   property area_derived : Bool
   property bulk : Bool
+  getter padding_geps : Array(Inst)
+  getter padding_stores : Array(Inst)
 
   def initialize(@alloca : Inst, @type : IrType)
     @addresses = [FieldAddress.new(@alloca, @type, 0_i64, [] of Int32)]
@@ -54,6 +57,8 @@ class AggregateSlot
     @area_punned = false
     @area_derived = false
     @bulk = false
+    @padding_geps = [] of Inst
+    @padding_stores = [] of Inst
   end
 
   def union_area? : Bool
@@ -67,6 +72,70 @@ end
 
 def const_int?(value : Value, expected : Int64) : Bool
   value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt && value.as(Inst).aux_int == expected && value.type.bits <= 64
+end
+
+# A length of the slot's size: a constant, or the size of a type as the front end writes it, `ptrtoint (getelementptr
+# (T, ptr null, i32 1) to i64)`, which no pass has folded to a number.
+def size_is?(mod : Module, value : Value, expected : Int64) : Bool
+  return true if const_int?(value, expected)
+  return false unless value.is_a?(Inst) && value.as(Inst).op == Op::ConstExpr && value.type.int? && value.type.bits <= 64
+  reduced = reduce_const(mod.layout, value)
+  return false if reduced.is_a?(String)
+  address = reduced.as(ConstAddress)
+  address.base.nil? && address.offset == expected # mutation SZ-len: exactly the slot's bytes, from no base
+end
+
+# The byte ranges (offset, size) of the scalar leaves of a slot's type.
+def leaf_ranges(mod : Module, type : IrType, offset : Int64, acc : Array({Int64, Int64})) : Nil
+  if scalar?(type)
+    acc << {offset, mod.layout.store_size(type)}
+  elsif type.struct? && !type.opaque?
+    k = 0
+    while k < type.fields.size
+      leaf_ranges(mod, type.fields[k], offset + mod.layout.offset_of(type, k), acc)
+      k = k + 1
+    end
+  elsif type.array?
+    k = 0_i64
+    while k < type.count
+      leaf_ranges(mod, type.element_type, offset + k * mod.layout.alloc_size(type.element_type), acc)
+      k = k + 1
+    end
+  end
+  nil
+end
+
+# A byte address into the slot that no field covers, `getelementptr i8, ptr slot, N`, which only stores of bytes inside
+# the padding between the fields use: the front end clears the padding of a struct it builds, and bytes no field
+# covers are never read through the fields, so such stores change nothing a load of the slot can see. The stores are
+# put in `stores`; nil when the address is anything else.
+def padding_address(mod : Module, slot : AggregateSlot, gep : Inst, du : DefUse, positions : FunctionIndex, cfg : Cfg, stores : Array(Inst)) : Bool
+  return false if slot.union_area? || !gep.aux.is_a?(GepAux) || gep.args.size != 2
+  source = gep.aux.as(GepAux).source_type
+  return false unless source.int? && source.bits == 8
+  offset = gep.args[1]
+  return false unless offset.is_a?(Inst) && offset.as(Inst).op == Op::ConstInt && offset.type.bits <= 64
+  start = offset.as(Inst).aux_int
+  return false if start < 0_i64
+  ranges = [] of {Int64, Int64}
+  leaf_ranges(mod, slot.type, 0_i64, ranges)
+  found = false
+  du.uses(gep).each do |use|
+    user = use.user
+    block = positions.block_of(user)
+    return false if block < 0 || !cfg.reachable?(block)
+    return false unless user.op == Op::Store && use.index == 1 && user.args.size == 2 && ordinary?(user)
+    stored = user.args[0]
+    return false if stored.type.struct? || stored.type.array?
+    size = mod.layout.store_size(stored.type)
+    return false if size <= 0_i64 || start + size > mod.layout.alloc_size(slot.type)
+    ranges.each do |range|
+      return false if start < range[0] + range[1] && range[0] < start + size # padding-overlap
+    end
+    stores << user
+    found = true
+  end
+  found
 end
 
 def ordinary?(inst : Inst) : Bool
@@ -126,6 +195,12 @@ def scan_slot(mod : Module, slot : AggregateSlot, roots : Hash(Value, AggregateS
       if inst.op == Op::Gep && use.index == 0
         next_address = descend(mod, address, inst)
         unless next_address
+          stores = [] of Inst
+          if address.value == slot.alloca && padding_address(mod, slot, inst, du, positions, cfg, stores)
+            slot.padding_geps << inst
+            stores.each { |store| slot.padding_stores << store }
+            next
+          end
           slot.valid = false
           break
         end
@@ -170,9 +245,9 @@ def scan_slot(mod : Module, slot : AggregateSlot, roots : Hash(Value, AggregateS
         end
       elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && address.value == slot.alloca
         id = inst.aux.as(IntrinsicAux).id
-        if id == IntrinsicId::Memset && use.index == 0 && inst.args.size == 4 && const_int?(inst.args[1], 0_i64) && const_int?(inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
+        if id == IntrinsicId::Memset && use.index == 0 && inst.args.size == 4 && const_int?(inst.args[1], 0_i64) && size_is?(mod, inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
           slot.bulk = true
-        elsif (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove) && (use.index == 0 || use.index == 1) && inst.args.size == 4 && const_int?(inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
+        elsif (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove) && (use.index == 0 || use.index == 1) && inst.args.size == 4 && size_is?(mod, inst.args[2], mod.layout.alloc_size(slot.type)) && const_int?(inst.args[3], 0_i64)
           other = inst.args[use.index == 0 ? 1 : 0]
           candidate = roots[other]?
           if candidate && candidate.type == slot.type
@@ -362,6 +437,8 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
   removed_geps = Hash(Inst, Bool).new
   allocations = [] of Inst
   valid.each do |slot|
+    slot.padding_geps.each { |gep| removed_geps[gep] = true }
+    slot.padding_stores.each { |store| removed_geps[store] = true }
     slot.fields.each { |field| allocations << field.slot }
     slot.addresses.each do |address|
       owner[address.value] = slot

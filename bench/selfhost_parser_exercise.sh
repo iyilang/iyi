@@ -64,7 +64,7 @@ for phrase in \
   "testing call and block parsing... ok (calls and blocks verified)" \
   "testing control expressions (if, unless, while, until, case, modifiers)... ok (control expressions verified)" \
   "testing declaration parsing... ok (declarations verified)" \
-  "testing real syntax fixtures parsing... ok (2679 nodes across 38 fixtures)" \
+  "testing real syntax fixtures parsing... ok (2680 nodes across 38 fixtures)" \
   "ALL SELFHOST PARSER CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
     echo "  MISSING REPORTED CHECK: '$phrase'"
@@ -544,7 +544,7 @@ def dump_ast(node : Iyi::ASTNode?, indent : Int32 = 0) : String
     end
     s
   when Iyi::Union
-    s = "#{p}Union\n"
+    s = "#{p}Union parens=#{node.parens?}\n"
     s += "#{p}  types:\n"
     node.types.each { |t| s += dump_ast(t, indent + 2) }
     s
@@ -804,6 +804,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
   "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
   "$REPO"/bench/fixtures/syntax_local_block.iyi \
+  "$REPO"/bench/fixtures/syntax_short_block.iyi \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
@@ -819,7 +820,9 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_string_keys.iyi \
   "$REPO"/bench/fixtures/syntax_macro_escaped_close.iyi \
   "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
-  "$REPO"/bench/fixtures/syntax_implicit_rescue.iyi; do
+  "$REPO"/bench/fixtures/syntax_implicit_rescue.iyi \
+  "$REPO"/bench/fixtures/syntax_dotted_import.iyi \
+  "$REPO"/bench/fixtures/syntax_paren_types.iyi; do
   fixture_name="${fixture#"$REPO/"}"
   fixture_native="$(native_path "$fixture")"
   "$WORK/exercise-plain$EXE" "$fixture_native" > "$WORK/iyi.ast"
@@ -1976,6 +1979,41 @@ named_forward_syntax_matches() {
     return $?
   fi
 }
+# Legality proofs of #414 (jwaldrip): syntax_short_block.iyi holds an indexed store, a `!` and the other forms of a short block;
+# each mutation undoes one of the branches the PR added to the port's parser, and the fixture's tree stops being hosted's.
+short_block_syntax_matches() {
+  local rc
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  if ! "$WORK/dump_hosted$EXE" "$REPO_NATIVE/bench/fixtures/syntax_short_block.iyi" > "$WORK/short_block.hosted"; then
+    invalid_mutant "hosted parser failed on the short-block fixture"
+    return $?
+  fi
+  if ! "$WORK/mut-exercise$EXE" "$REPO_NATIVE/bench/fixtures/syntax_short_block.iyi" > "$WORK/short_block.port" 2> "$WORK/short_block.err"; then
+    if grep -qF "Syntax error" "$WORK/short_block.err"; then return 1; fi
+    cat "$WORK/short_block.err"
+    invalid_mutant "parser exercise failed without a syntax error"
+    return $?
+  fi
+  if diff -u "$WORK/short_block.hosted" "$WORK/short_block.port"; then
+    return 0
+  else
+    rc=$?
+    if [ "$rc" -eq 1 ]; then return 1; fi
+    invalid_mutant "could not compare short-block ASTs"
+    return $?
+  fi
+}
+short_block_syntax_matches || status=1
+prove_mutation "a short block's indexed store is read as an index with one more argument" "$PARSER" \
+  '        indexed.name = "#{indexed.name}="' \
+  '        indexed.name = indexed.name' -- short_block_syntax_matches || status=1
+prove_mutation "a short block's bang is no negation" "$PARSER" \
+  '      return parse_atomic_method_suffix(Not.new(obj).at_end(end_location).at(location), location)' \
+  '      return parse_atomic_method_suffix(obj.at_end(end_location).at(location), location)' -- short_block_syntax_matches || status=1
+
 named_forward_syntax_matches || status=1
 prove_mutation "parenthesized named arguments cannot precede a forwarded block" "$PARSER" \
   '          # Hosted parse_call_args_named_args permits a trailing &block.
@@ -2114,7 +2152,9 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
     "$REPO"/bench/fixtures/syntax_call_spans.iyi \
     "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi \
-    "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi; do
+    "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
+    "$REPO"/bench/fixtures/syntax_dotted_import.iyi \
+    "$REPO"/bench/fixtures/syntax_paren_types.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
       invalid_mutant "could not convert fixture path: $fixture"
       return $?
@@ -2191,6 +2231,14 @@ run_proof_in "mutation 19: index arguments refuse a tuple literal" "$PARSER" \
   "parse_call_args_space_consumed(true, true, true)" "parse_call_args_space_consumed(false, true)"
 run_proof_in "mutation 20: a keyword name followed by a colon is refused in call arguments" "$PARSER" \
   "        return nil unless next_comes_colon_space?" "        return nil"
+# T19Apps: a package path's host-shaped segment is read before the lexer moves past it (github.com/acme/lib), and a
+# parenthesized type is a union that keeps its parentheses (`(String -> Nil)?`, which printed back as `String -> Nil | Nil`).
+run_proof_in "mutation 20a: a dotted import segment is not joined" "$PARSER" \
+  "while current_char == '.' || current_char == '-'" \
+  "while false && (current_char == '.' || current_char == '-')"
+run_proof_in "mutation 20b: a parenthesized type keeps no parentheses" "$PARSER" \
+  "          type = Union.parens(type).at(location).at_end(end_location)" \
+  "          type = Union.new([type] of ASTNode).at(location).at_end(end_location)"
 # Mutations 21 and 30-32: where the type comes, not after `of`, `uninitialized` or in a type declaration
 # (whose list `->` ends decides alone, #321), but as a hash's key, the comma after it is refused by its
 # `=>`; a mutant that reads the next token as a type refuses it with another text.

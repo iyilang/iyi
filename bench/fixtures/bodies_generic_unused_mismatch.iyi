@@ -1,0 +1,10 @@
+# A subclass of a generic instance makes the instance, and hosted types the generic's initializers in it: a String is not the
+# `Int32` the variable declares.
+class GenUnusedMismatch(T)
+  @x : Int32 = "s"
+end
+
+class GenUnusedSub < GenUnusedMismatch(Int8)
+end
+
+puts 1

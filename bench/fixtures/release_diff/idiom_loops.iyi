@@ -1,0 +1,68 @@
+@[Unsafe("raw pointers: copies between and inside buffers")]
+# Loops that copy or fill one element at a time are a memmove or a memset when they run long enough: copies of every
+# size around the point where the call takes over (16 bytes), into a separate buffer, one buffer to the bytes below
+# its own, and onto itself; fills of arrays with a value that is one byte repeated and one that is not. Every byte
+# around the run is read back, so a copy or fill that is a byte short or long shows.
+import std/int
+
+def checksum(p : Pointer(UInt8), n : Int32) : Int64
+  s = 7_i64
+  i = 0
+  while i < n
+    s = s &* 131_i64 &+ p[i].to_i64
+    i += 1
+  end
+  s
+end
+
+def prepare(p : Pointer(UInt8), n : Int32, seed : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = ((i &* 7 &+ seed) % 251).to_u8
+    i += 1
+  end
+end
+
+def copies(n : Int32) : Int64
+  src = Pointer(UInt8).malloc(400_u64)
+  dst = Pointer(UInt8).malloc(400_u64)
+  prepare(src, 400, 3)
+  prepare(dst, 400, 100)
+  (dst + 20_i64).copy_from(src + 5_i64, n)
+  s = checksum(dst, 400)
+  # Inside one buffer, to the bytes below: the loop's order is what the call keeps.
+  prepare(src, 400, 3)
+  (src + 10_i64).copy_from(src + 25_i64, n)
+  s = s &* 31_i64 &+ checksum(src, 400)
+  # Onto itself.
+  prepare(src, 400, 9)
+  (src + 40_i64).copy_from(src + 40_i64, n)
+  s = s &* 31_i64 &+ checksum(src, 400)
+  # Just past the end of the source.
+  prepare(src, 400, 5)
+  (src + 200_i64).copy_from(src + 100_i64, n < 100 ? n : 100)
+  s &* 31_i64 &+ checksum(src, 400)
+end
+
+def fills(n : Int32) : Int64
+  s = 0_i64
+  a = Array(UInt8).new(n, 0x5A_u8)
+  b = Array(Int32).new(n, 0)
+  c = Array(Int32).new(n, -1)
+  d = Array(UInt16).new(n, 257_u16)
+  e = Array(UInt16).new(n, 258_u16)
+  f = Array(Int64).new(n, 1_i64)
+  i = 0
+  while i < n
+    s = s &* 31_i64 &+ a[i].to_i64 &+ b[i].to_i64 &* 3_i64 &+ c[i].to_i64 &* 5_i64 &+ d[i].to_i64 &* 7_i64 &+ e[i].to_i64 &* 11_i64 &+ f[i].to_i64 &* 13_i64
+    i += 1
+  end
+  s &+ n.to_i64
+end
+
+sizes = [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 255, 300]
+sizes.each do |n|
+  puts "#{n} #{copies(n)} #{fills(n)}"
+end
+puts copies(-5)
+puts fills(0)

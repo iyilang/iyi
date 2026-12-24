@@ -1,0 +1,18 @@
+module bt
+
+import std/debug
+
+def gamma(n : Int32) : Int32
+  raise "boom"
+  n
+end
+
+def beta(n : Int32) : Int32
+  gamma(n) + 1
+end
+
+def alpha(n : Int32) : Int32
+  beta(n) + 1
+end
+
+puts alpha(1)

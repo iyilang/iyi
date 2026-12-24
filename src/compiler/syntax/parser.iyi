@@ -180,6 +180,18 @@ pub class Parser < Lexer
     @iyi_module_headers = [] of ModuleHeader
   end
 
+  # The package this file is a module of, when it is one (hosted Parser#iyi_package_name): its modules live under the package's
+  # name (`ModFile.package_name`), so two packages' `util`s are `Pa::Util` and `Pb::Util` and not one type. A module whose path
+  # already begins with the name - `iyi_web/dsl` in `iyi-web` - is where it was.
+  property iyi_package_name : String? = nil
+
+  # The namespace a module of *package* whose in-package path is *segments* lives in, as path segments. The one rule: the
+  # header's parse and an import's `::*` ask here, so the package's own build and a consumer's cannot name a module two ways.
+  def self.iyi_package_segments(package : String?, segments : Array(String)) : Array(String)
+    return segments if package.nil? || (segments.size > 0 && segments[0] == package)
+    [package.as(String)] + segments
+  end
+
   def token_end_location : Location
     Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file, @macro_site_column)
   end
@@ -746,11 +758,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_LT, TokenKind::OP_LT_EQ, TokenKind::OP_GT, TokenKind::OP_GT_EQ, TokenKind::OP_LT_EQ_GT
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_cmp
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -765,11 +780,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_EQ_EQ, TokenKind::OP_BANG_EQ, TokenKind::OP_EQ_TILDE, TokenKind::OP_BANG_TILDE, TokenKind::OP_EQ_EQ_EQ
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_logical_or
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -784,11 +802,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_BAR, TokenKind::OP_CARET
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_logical_and
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -803,11 +824,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_AMP
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_shift
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -822,11 +846,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_LT_LT, TokenKind::OP_GT_GT
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_add_or_sub
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -841,20 +868,26 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_PLUS, TokenKind::OP_MINUS, TokenKind::OP_AMP_PLUS, TokenKind::OP_AMP_MINUS
+        op_loc = @token.location
         method = @token.type.to_s
         next_token_skip_space_or_newline
         right = parse_mul_or_div
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       when TokenKind::NUMBER
         # hosted parser.cr 1027-1039: a number whose text starts with a sign after an operand is that sign and the
         # number, so `x -1` is a subtraction. The number is read again from the character after the sign.
         sign = @token.value[0, 1]
         if sign == "+" || sign == "-"
+          op_loc = @token.location
           method = sign
           self.current_pos = @token.start + 1
           next_token
           right = parse_mul_or_div
-          left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+          call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+          call.name_location = op_loc
+          left = call
         else
           return left
         end
@@ -872,11 +905,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_STAR, TokenKind::OP_SLASH, TokenKind::OP_SLASH_SLASH, TokenKind::OP_PERCENT, TokenKind::OP_AMP_STAR
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_pow
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -891,11 +927,14 @@ pub class Parser < Lexer
       when TokenKind::SPACE
         next_token
       when TokenKind::OP_STAR_STAR, TokenKind::OP_AMP_STAR_STAR
+        op_loc = @token.location
         method = @token.type.to_s
         set_slash_is_regex(true)
         next_token_skip_space_or_newline
         right = parse_pow
-        left = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)
+        call.name_location = op_loc
+        left = call
       else
         return left
       end
@@ -926,6 +965,24 @@ pub class Parser < Lexer
     location = @token.location
     atomic = parse_atomic
     parse_atomic_method_suffix(atomic, location)
+  end
+
+  # Hosted `lookahead { next_token.type.op_lcurly? }`: reads the next token, and keeps it only when it opens a brace.
+  def advance_to_lcurly? : Bool
+    old_pos = @pos
+    old_line = @line_number
+    old_column = @column_number
+    old_place = location_place
+    old_token = @temp_token
+    old_token.copy_from(@token)
+    next_token
+    return true if @token.type == TokenKind::OP_LCURLY
+    @pos = old_pos
+    @line_number = old_line
+    @column_number = old_column
+    self.location_place = old_place
+    @token.copy_from(old_token)
+    false
   end
 
   def lookahead_period? : Bool
@@ -1468,6 +1525,7 @@ pub class Parser < Lexer
       return parse_nil_question(Var.new("self").at(location)) unless @in_macro_expression
     end
     name = @token.value
+    name = @token.type.to_s if call_only && name.empty?
     name_end = token_end_location
     is_var = !global && var?(name)
 
@@ -1621,9 +1679,7 @@ pub class Parser < Lexer
           amp_location = @token.location
           next_token_skip_space
           if @token.type == TokenKind::OP_PERIOD
-            next_token_skip_space
-            temp_arg = Var.new(temp_arg_name)
-            block = Block.new([temp_arg], parse_block_arg_call(temp_arg)).at(amp_location)
+            block = parse_short_block(amp_location)
             skip_space_or_newline
             check(TokenKind::OP_RPAREN)
             break
@@ -1677,6 +1733,20 @@ pub class Parser < Lexer
     end
   end
 
+  def parse_short_block(amp_location : Location) : Block
+    obj = Var.new(temp_arg_name)
+    @wants_regex = false
+    if current_char == '%'
+      next_char
+      @token.type = TokenKind::OP_PERCENT
+      @token.column_number = @token.column_number + 1
+      skip_space
+    else
+      next_token_skip_space
+    end
+    Block.new([obj], parse_block_arg_call(obj)).at(amp_location)
+  end
+
   # iyi: the call a `&.name` block argument makes on the value it yields, and whatever follows it: a method chain
   # (`&.verdict.ready?`), an instance variable, an index, or a keyword form. Hosted parse_call_block_arg_after_dot
   # (src/compiler/iyi/syntax/parser.cr) takes the same branches.
@@ -1688,7 +1758,26 @@ pub class Parser < Lexer
       return parse_atomic_method_suffix(res, location)
     end
     if @token.type == TokenKind::OP_LSQUARE
-      return parse_atomic_method_suffix(obj, location)
+      indexed = parse_atomic_method_suffix(obj, location)
+      if @token.type == TokenKind::OP_EQ && indexed.is_a?(Call) && can_be_assigned?(indexed)
+        next_token_skip_space
+        exp = parse_op_assign
+        indexed.name = "#{indexed.name}="
+        indexed.args << exp
+        indexed.at_end(exp)
+      end
+      return indexed
+    end
+    if @token.type == TokenKind::OP_BANG
+      end_location = token_end_location
+      next_token
+      if @token.type == TokenKind::OP_LPAREN
+        next_token_skip_space_or_newline
+        check(TokenKind::OP_RPAREN)
+        end_location = token_end_location
+        next_token_skip_space
+      end
+      return parse_atomic_method_suffix(Not.new(obj).at_end(end_location).at(location), location)
     end
     if @token.keyword == Keyword::IS_A_QUESTION
       return parse_atomic_method_suffix(parse_is_a(obj).at(location), location)
@@ -1705,11 +1794,45 @@ pub class Parser < Lexer
     if !@in_macro_expression && @token.keyword == Keyword::NIL_QUESTION
       return parse_atomic_method_suffix(parse_nil_question(obj).at(location), location)
     end
+    old_stop_on_do = @stop_on_do
+    @stop_on_do = false
     call = parse_var_or_call(location, false, true)
-    if call.is_a?(Call)
-      call.obj = obj
+    unless call.is_a?(Call)
+      syntax_error("expecting a method name after '.'", location)
     end
-    parse_atomic_method_suffix(call, location)
+    call.obj = obj
+    result : ASTNode = call
+    if @token.type == TokenKind::OP_EQ
+      unexpected_token unless can_be_assigned?(call)
+      next_token
+      if @token.type == TokenKind::OP_LPAREN
+        skip_space
+        next_token_skip_space
+        exp = parse_op_assign
+        check(TokenKind::OP_RPAREN)
+        next_token_skip_space
+        call.name = "#{call.name}="
+        call.args = [exp] of ASTNode
+        result = parse_atomic_method_suffix(call, location)
+      else
+        skip_space
+        exp = parse_op_assign
+        call.name = "#{call.name}="
+        call.args = [exp] of ASTNode
+      end
+      result.at_end(exp)
+    else
+      result = parse_atomic_method_suffix(call, location)
+      if @token.type == TokenKind::OP_EQ && result.is_a?(Call) && can_be_assigned?(result)
+        next_token_skip_space
+        exp = parse_op_assign
+        result.name = "#{result.name}="
+        result.args << exp
+        result.at_end(exp)
+      end
+    end
+    @stop_on_do = old_stop_on_do
+    result
   end
 
   def parse_call_args_space_consumed(allow_curly : Bool = false, allow_beginless_range : Bool = false, control : Bool = false) : CallArgs?
@@ -1766,11 +1889,9 @@ pub class Parser < Lexer
         amp_location = @token.location
         next_token_skip_space
         if @token.type == TokenKind::OP_PERIOD
-          next_token_skip_space
-          temp_arg = Var.new(temp_arg_name)
-          call = parse_block_arg_call(temp_arg)
-          block = Block.new([temp_arg], call).at(amp_location)
-          end_location = call.end_location
+          block = parse_short_block(amp_location)
+          end_location = block.body.end_location
+          skip_space
           break
         else
           block_arg = parse_op_assign_no_control
@@ -3318,7 +3439,7 @@ pub class Parser < Lexer
       end
     end
 
-    path = Path.new(header_node.path.map { |segment| iyi_camelcase(segment) })
+    path = Path.new(Parser.iyi_package_segments(@iyi_package_name, header_node.path).map { |segment| iyi_camelcase(segment) })
     path.at(header_node)
 
     # `extend self` so a module-level `pub def` is callable on the module.
@@ -3637,7 +3758,7 @@ pub class Parser < Lexer
         elsif type.is_a?(Splat)
           syntax_error("invalid type splat", type.location)
         else
-          type = Union.new([type] of ASTNode).at(location).at_end(end_location)
+          type = Union.parens(type).at(location).at_end(end_location)
         end
       else
         input_types = [type] of ASTNode
@@ -3651,7 +3772,7 @@ pub class Parser < Lexer
           check(TokenKind::OP_RPAREN)
           next_token_skip_space
           unless @token.type == TokenKind::OP_MINUS_GT
-            type = Union.new([type] of ASTNode).at(type)
+            type = Union.parens(type).at(type)
           end
         else
           check(TokenKind::OP_RPAREN)
@@ -4963,7 +5084,7 @@ pub class Parser < Lexer
         macro_var_name = @token.value
         loc = @token.location
         macro_var_exps : Array(ASTNode)? = nil
-        if @token.type == TokenKind::OP_LCURLY
+        if advance_to_lcurly?
           macro_var_exps = parse_macro_var_exps
         end
         pieces << MacroVar.new(macro_var_name, macro_var_exps).at(loc)
@@ -5850,21 +5971,23 @@ pub class Parser < Lexer
     segments
   end
 
+  # A segment, and a package's dotted host or dashed name in it (`github.com/sdogruyol/iyi-web`): the `.` or `-` is
+  # read off the lexer's next character before the token moves on, as hosted reads it, and a lower-case letter follows it.
   def parse_import_path_segment : String
     check(TokenKind::IDENT)
     segment = @token.value
-    suppress_regex
-    next_token
-    while (current_char == '.' || current_char == '-') && peek_next_char.letter?
+    while current_char == '.' || current_char == '-'
+      following = peek_next_char
+      break unless following >= 'a' && following <= 'z'
       segment = segment + current_char.to_s
       next_char
       next_token
       check(TokenKind::IDENT)
       segment = segment + @token.value
-      suppress_regex
-      next_token
     end
     check_module_path_segment(segment) unless segment.includes?(".") || segment.includes?("-")
+    suppress_regex
+    next_token
     segment
   end
 
@@ -6848,12 +6971,7 @@ pub class Parser < Lexer
         pieces << Piece.new(@token.value, @token.line_number)
       when TokenKind::INTERPOLATION_START
         next_token_skip_space_or_newline
-        old_inside_interpolation = @inside_interpolation
-        @inside_interpolation = true
-        interp_exp = preserve_stop_on_do { parse_expression }
-        @inside_interpolation = old_inside_interpolation
-        skip_space_or_newline
-        check(TokenKind::OP_RCURLY)
+        interp_exp = consume_interpolation
         if interp_exp.is_a?(StringLiteral) && delimiter_state.kind != DelimiterKind::HEREDOC
           pieces << Piece.new(interp_exp.value, @token.line_number)
         else
@@ -6869,6 +6987,17 @@ pub class Parser < Lexer
     end
     next_token
     delimiter_state
+  end
+
+  # The expression of an interpolation, up to its `}`.
+  def consume_interpolation : ASTNode
+    old_inside_interpolation = @inside_interpolation
+    @inside_interpolation = true
+    expression = preserve_stop_on_do { parse_expression }
+    @inside_interpolation = old_inside_interpolation
+    skip_space_or_newline
+    check(TokenKind::OP_RCURLY)
+    expression
   end
 
   # Hosted consume_regex_options: the `i`, `m` and `x` right after a regex literal's closing `/`; any other
@@ -7039,50 +7168,65 @@ pub class Parser < Lexer
 
   def parse_string_array : ASTNode
     location = @token.location
-    delimiter_state = @token.delimiter_state
     check(TokenKind::STRING_ARRAY_START)
-    next_string_token(delimiter_state)
-    delimiter_state = @token.delimiter_state
-
-    elements = [] of ASTNode
-    while true
-      case @token.type
-      when TokenKind::STRING
-        elements << StringLiteral.new(@token.value)
-      when TokenKind::SPACE
-        # skip
-      when TokenKind::STRING_ARRAY_END, TokenKind::DELIMITER_END, TokenKind::EOF
-        break
-      end
-      next_string_token(delimiter_state)
-      delimiter_state = @token.delimiter_state
-    end
+    elements = percent_array_elements(false)
+    end_location = token_end_location
     next_token
-    ArrayLiteral.new(elements).at(location)
+    ArrayLiteral.new(elements, Path.global("String")).at(location).at_end(end_location)
   end
 
   def parse_symbol_array : ASTNode
     location = @token.location
-    delimiter_state = @token.delimiter_state
     check(TokenKind::SYMBOL_ARRAY_START)
-    next_string_token(delimiter_state)
-    delimiter_state = @token.delimiter_state
+    elements = percent_array_elements(true)
+    end_location = token_end_location
+    next_token
+    ArrayLiteral.new(elements, Path.global("Symbol")).at(location).at_end(end_location)
+  end
 
+  # The words of a `%w`, `%W` or `%i` literal (hosted parse_percent_array_element): a word is every piece up to a space, since the
+  # lexer ends a piece at an escape, a nested bracket and an interpolation.
+  def percent_array_elements(symbols : Bool) : Array(ASTNode)
     elements = [] of ASTNode
+    pieces = [] of ASTNode
+    delimiter_state = @token.delimiter_state
     while true
-      case @token.type
-      when TokenKind::STRING
-        elements << SymbolLiteral.new(@token.value)
-      when TokenKind::SPACE
-        # skip
-      when TokenKind::STRING_ARRAY_END, TokenKind::DELIMITER_END, TokenKind::EOF
-        break
-      end
       next_string_token(delimiter_state)
       delimiter_state = @token.delimiter_state
+      case @token.type
+      when TokenKind::STRING
+        pieces << StringLiteral.new(@token.value)
+      when TokenKind::INTERPOLATION_START
+        next_token_skip_space_or_newline
+        if @token.type == TokenKind::OP_STAR
+          syntax_error("splat interpolation must be the only piece in a string array element") unless pieces.empty?
+          splat_location = @token.location
+          next_token_skip_space_or_newline
+          spread = consume_interpolation
+          next_string_token(delimiter_state)
+          unless @token.type == TokenKind::SPACE || @token.type == TokenKind::STRING_ARRAY_END
+            syntax_error("splat interpolation must be the only piece in a string array element")
+          end
+          elements << Splat.new(spread).at(splat_location)
+          break if @token.type == TokenKind::STRING_ARRAY_END
+        else
+          pieces << consume_interpolation
+        end
+      else
+        unless pieces.empty?
+          elements << percent_array_word(pieces, symbols)
+          pieces = [] of ASTNode
+        end
+        break unless @token.type == TokenKind::SPACE
+      end
     end
-    next_token
-    ArrayLiteral.new(elements).at(location)
+    elements
+  end
+
+  def percent_array_word(pieces : Array(ASTNode), symbols : Bool) : ASTNode
+    return StringInterpolation.new(pieces) if pieces.any? { |piece| !piece.is_a?(StringLiteral) }
+    text = String.build { |io| pieces.each { |piece| io << piece.value if piece.is_a?(StringLiteral) } }
+    symbols ? SymbolLiteral.new(text) : StringLiteral.new(text)
   end
 
   def check(kind : TokenKind) : Nil

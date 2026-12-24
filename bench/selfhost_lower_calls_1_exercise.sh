@@ -754,15 +754,15 @@ fi
 prove_mutation "a def restricted by an alias of a union keeps its declaration-pass place" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
   '    nil' -- alias_union_check || status=1
-# The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
+# The old naming: a constant's macro value in a generic body named its type without the type
 # variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
 # no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).
 prove_mutation_all "a generic body's constant names its type without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    "#{full_name}(#{printed.join(", ")})"' \
   "    full_name" -- lower_calls_check || status=1
-prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "    @current_type.macro_scope_name" \
-  '    ""' -- lower_calls_check || status=1
+prove_mutation "a site among the top level's code names no type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "      node.expressions = splice_inline_sites(node.expressions, @current_type.macro_scope_name," \
+  '      node.expressions = splice_inline_sites(node.expressions, "",' -- lower_calls_check || status=1
 # A def's body is inlined at its call as hosted when cleanup turns it into a literal or nothing (it replaces a
 # macro site or macro call by its expansion and a lone expression by itself before try_inline_call). In
 # lowcall_macro_type_top_level each rule leaves a def with a function hosted does not make: a macro call's expansion is
@@ -1114,9 +1114,9 @@ prove_mutation "a while next carries no flow to its loop head" "$REPO/src/compil
 prove_mutation "a revisited literal is expanded again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    tree = @expansions[node]?' '    tree = nil' -- block_cache_check lowcall_while_next_flow || status=1
 prove_mutation "a block next carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        merge_block_exit(ctx, @vars, block)' '        ctx' -- block_cache_check lowcall_block_exit_flow || status=1
+  '        merge_block_exit(ctx, @vars, block, writer_untyped || Hash(String, String).new)' '        ctx' -- block_cache_check lowcall_block_exit_flow || status=1
 prove_mutation "a block break carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk) }' '          exit_owner.exits' -- block_cache_check lowcall_block_exit_flow || status=1
+  '          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk, old_untyped_locals) }' '          exit_owner.exits' -- block_cache_check lowcall_block_exit_flow || status=1
 
 uncovered_mutation_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/uncovered-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/uncovered-mut.build.log" 2>&1; then

@@ -1,0 +1,54 @@
+# An `if` one of whose branches calls a method of an abstract class that nothing instantiates (Stored(T) is never made) has the type
+# of its other branch.
+abstract class SO
+  abstract def fetch(type : V.class) : V? forall V
+end
+
+class Stored(T) < SO
+  def initialize(@value : T)
+  end
+
+  def fetch(type : V.class) : V? forall V
+    value = @value
+    value.is_a?(V) ? value : nil
+  end
+end
+
+alias SV = Nil | String | Int32 | Int64 | Float64 | Bool
+
+class Session
+end
+
+struct Point
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+end
+
+class Admin < Session
+end
+
+class Ctx
+  @store : Hash(String, SV | SO)
+
+  def initialize
+    @store = {} of String => SV | SO
+  end
+
+  def get?(name : String, type : T.class) : T? forall T
+    stored_as(@store[name]?, T)
+  end
+
+  def put(name : String, value : T) forall T
+    @store[name] = Stored(T).new(value)
+  end
+
+  private def stored_as(value : SV | SO, type : T.class) : T? forall T
+    value.is_a?(SO) ? value.fetch(T) : (value.is_a?(T) ? value : nil)
+  end
+end
+
+c = Ctx.new
+puts c.get?("a", Session).inspect

@@ -14,6 +14,11 @@ import sys
 
 TARGET = []  # set from --target: the triple the port's tool builds for (its default is aarch64-apple-darwin everywhere)
 SUFFIX = ""  # ".exe" on Windows
+# Seconds a build of the port's tool may take. One program of the corpus holds the compiler's own body checker: its --release
+# build is 90 s and 5.4 GB on an idle machine (the same before and after a change to the back end), and passed 600 s beside
+# five other builds.
+BUILD_LIMIT = 600
+BUILD_LIMITS = {"bodies_forward_block_key_probe.iyi": 2400}
 TIER_FLAGS = {"default": [], "O0": ["-O0"], "release": ["--release"]}
 
 
@@ -55,7 +60,8 @@ def process(task):
         exe = os.path.join(work, "exe", f"{name}.{tier}{SUFFIX}")
         try:
             built = subprocess.run([tool, program, "-o", exe] + TARGET + TIER_FLAGS[tier], stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, env=env, timeout=600, cwd=os.path.dirname(program))
+                                   stderr=subprocess.STDOUT, env=env,
+                                   timeout=BUILD_LIMITS.get(os.path.basename(program), BUILD_LIMIT), cwd=os.path.dirname(program))
         except subprocess.TimeoutExpired:
             rows.append(("differs", program, f"[{tier}] the port's build did not finish"))
             continue

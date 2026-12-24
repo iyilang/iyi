@@ -55,6 +55,10 @@ pub class Builder
     @loc = loc
   end
 
+  def debug_loc : DebugLoc?
+    @loc
+  end
+
   def append_block(fn : Function, name : String) : Block
     fn.append_basic_block(name)
   end

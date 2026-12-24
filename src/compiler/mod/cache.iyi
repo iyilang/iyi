@@ -1,0 +1,132 @@
+module compiler/mod/cache
+
+import std/file
+import std/dir::{Dir}
+import std/text
+import compiler/mod/modfile::{mod_fail}
+
+# The compiler's cache directory, where the module cache lives under `mod/` (hosted CacheDir#compute_dir, which
+# `Mod::Fetcher` and `Mod::Sum` read). One answer for the process: the variable the author set, else the user's cache
+# directory, created if it is not there.
+pub class ModCache
+  # The program's name in the sentences that tell a person what to run.
+  PROGRAM = "iyi"
+
+  @@dir : String? = nil
+
+  def self.reset : Nil
+    @@dir = nil
+  end
+
+  # The name of the variable the author set: IYI_CACHE_DIR, else CRYSTAL_CACHE_DIR; IYI_CACHE_DIR when neither is.
+  def self.variable : String
+    return "IYI_CACHE_DIR" if Program.env("IYI_CACHE_DIR")
+    return "CRYSTAL_CACHE_DIR" if Program.env("CRYSTAL_CACHE_DIR")
+    "IYI_CACHE_DIR"
+  end
+
+  def self.dir : String
+    if known = @@dir
+      return known
+    end
+    named = Program.env("IYI_CACHE_DIR") || Program.env("CRYSTAL_CACHE_DIR")
+    if named && named.blank?
+      mod_fail("#{ModCache.variable} is #{named.inspect} and that names no directory. " \
+               "Point it at one, or unset it for #{PROGRAM}'s own")
+    end
+    candidates = [] of String
+    if dir = named
+      candidates << File.expand_path(dir)
+    end
+    {% if flag?(:win32) %}
+      if local = Program.env("LOCALAPPDATA")
+        candidates << File.expand_path("#{local}/iyi/cache")
+      end
+      if home = Program.env("USERPROFILE")
+        candidates << File.expand_path("#{home}/.cache/iyi")
+        candidates << File.expand_path("#{home}/.iyi")
+      end
+    {% else %}
+      if xdg = Program.env("XDG_CACHE_HOME")
+        candidates << File.expand_path("#{xdg}/iyi")
+      end
+      if home = Program.env("HOME")
+        candidates << File.expand_path("#{home}/.cache/iyi")
+        candidates << File.expand_path("#{home}/.iyi")
+      end
+    {% end %}
+    candidates << File.expand_path(".iyi")
+    unique = [] of String
+    candidates.each { |candidate| unique << candidate unless unique.includes?(candidate) }
+
+    unique.each_with_index do |candidate, index|
+      if ModCache.usable?(candidate)
+        Dir.mkdir_p(candidate)
+        @@dir = candidate
+        return candidate
+      end
+      # The one the author named is an instruction, not a default to fall through.
+      if index == 0 && named
+        mod_fail("#{ModCache.variable} is #{candidate} and that cannot be a directory. " \
+                 "Point it somewhere writable, or unset it for #{PROGRAM}'s own")
+      end
+    end
+
+    STDOUT.puts "Error: can't create cache directory."
+    STDOUT.puts ""
+    STDOUT.puts "#{PROGRAM} needs a cache directory. These directories were candidates for it:"
+    STDOUT.puts ""
+    unique.each { |candidate| STDOUT.puts " - #{candidate}" }
+    STDOUT.puts ""
+    STDOUT.puts "but none of them are writable."
+    STDOUT.puts ""
+    STDOUT.puts "Please specify a writable cache directory by setting the IYI_CACHE_DIR environment variable."
+    exit(1)
+  end
+
+  # Whether *path* is, or can be made, a directory this process may write.
+  def self.usable?(path : String) : Bool
+    probe = path
+    until File.exists?(probe)
+      parent = File.dirname(probe)
+      return false if parent == probe
+      probe = parent
+    end
+    return false unless File.directory?(probe)
+    File.writable?(probe)
+  end
+
+  def self.join(name : String) : String
+    File.join(ModCache.dir, name)
+  end
+
+  # Go's module escape is byte preserving except for ASCII uppercase, which is written `!` and the letter in lower case:
+  # two paths that differ only in case never share a checkout on a case-folding disk.
+  def self.escape(value : String) : String
+    out = ""
+    value.each_char do |char|
+      if char.ascii_uppercase?
+        out = out + "!" + char.downcase.to_s
+      else
+        out = out + char.to_s
+      end
+    end
+    out
+  end
+
+  # The checkout directory for *path* at *version*: one entry under the compiler's cache root, which the build rotation
+  # (`CacheDir::NOT_BUILDS`) leaves alone.
+  def self.checkout_dir(path : String, version : String) : String
+    ModCache.join(File.join("mod", "#{ModCache.escape(path)}@v#{version}"))
+  end
+
+  # Where a proxy's download of *path* at *version* is kept, by *extension* (`zip`, `mod`, `info`).
+  def self.download_path(path : String, version : String, extension : String) : String
+    ModCache.join("mod/cache/download/#{ModCache.escape(path)}/@v/#{ModCache.escape("v#{version}")}.#{extension}")
+  end
+
+  # Where a clone made only to read its manifest waits, outside every checkout path: `@v` is no module path's segment.
+  def self.held_path(path : String, version : String) : String
+    ModCache.join("mod/cache/vcs/#{ModCache.escape(path)}/@v/#{ModCache.escape("v#{version}")}")
+  end
+end

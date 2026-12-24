@@ -1,0 +1,9 @@
+# A method no def answers, called on a value of a C typedef, is told about the typedef, as hosted tells it, not about the
+# type it names (bench/selfhost_compile_exercise.sh).
+@[Unsafe("fixture declares a C function and a typedef")]
+lib LibNet
+  type Handle = Int32
+  fun abs(x : Int32) : Handle
+end
+
+LibNet.abs(1).zork

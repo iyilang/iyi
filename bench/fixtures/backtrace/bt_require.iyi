@@ -1,0 +1,7 @@
+module bt
+
+import std/debug
+
+require "./bt_require_lib"
+
+BtLib.run(2)

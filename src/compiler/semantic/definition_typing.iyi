@@ -16,13 +16,12 @@ VAR_PREFIX = "__iyi_dt_"
 
 WITNESS_PREFIX = "IyiDefTypeWitness_"
 
-# *skip* are the numbers (in the order the probes are made) of probes a run before this one found do not type: they are left out.
-pub def append_definition_probes(prog : SemanticProgram, root : ASTNode, user_files : Set(String), skip : Array(Int32) = [] of Int32) : Nil
+pub def append_definition_probes(prog : SemanticProgram, root : ASTNode, user_files : Set(String)) : Nil
   return nil unless root.is_a?(Expressions)
   return nil if user_files.empty?
   runner = DefinitionProbeRunner.new(prog, user_files)
   runner.collect
-  runner.flush(root.as(Expressions), skip)
+  runner.flush(root.as(Expressions))
   nil
 end
 
@@ -88,7 +87,7 @@ class DefinitionProbeRunner
     nil
   end
 
-  def flush(root : Expressions, skip : Array(Int32)) : Nil
+  def flush(root : Expressions) : Nil
     unless @witness_nodes.empty?
       visitor = TopLevelVisitor.new(@program)
       visitor.witness_impls = true
@@ -96,10 +95,8 @@ class DefinitionProbeRunner
       visitor.finish
     end
     was_empty = root.expressions.empty?
-    kept = [] of ASTNode
-    @probes.each_with_index { |probe, number| kept << probe unless skip.includes?(number) }
-    root.expressions = kept + root.expressions
-    root.expressions << Nop.new if was_empty && !kept.empty?
+    root.expressions = @probes + root.expressions
+    root.expressions << Nop.new if was_empty && !@probes.empty?
     nil
   end
 

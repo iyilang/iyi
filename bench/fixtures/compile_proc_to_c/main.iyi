@@ -1,0 +1,30 @@
+@[Unsafe("the callback of qsort")]
+# A proc literal passed to a C function is its function pointer.
+lib LibC
+  fun qsort(base : Void*, count : UInt64, size : UInt64, compare : (Void*, Void*) -> Int32) : Void
+end
+
+class Sorter
+  def initialize
+  end
+
+  def sort(values : Array(Int32), descending : Bool) : Array(Int32)
+    copy = values.dup
+    if descending
+      LibC.qsort(copy.to_unsafe.as(Void*), copy.size.to_u64, 4_u64, ->(a : Void*, b : Void*) do
+        x = a.as(Int32*).value
+        y = b.as(Int32*).value
+        return 1 if x < y
+        return -1 if x > y
+        0
+      end)
+    else
+      LibC.qsort(copy.to_unsafe.as(Void*), copy.size.to_u64, 4_u64, ->(a : Void*, b : Void*) { a.as(Int32*).value - b.as(Int32*).value })
+    end
+    copy
+  end
+end
+
+s = Sorter.new
+puts s.sort([5, 3, 9, 1], false).inspect
+puts s.sort([5, 3, 9, 1], true).inspect

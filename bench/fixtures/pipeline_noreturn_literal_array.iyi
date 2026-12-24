@@ -1,0 +1,13 @@
+# An array literal element that is a call with an argument that never returns: hosted types the stores of the literal before
+# any cleanup, the element has no type there, and the statement that holds the literal panics with "can't execute `a = raise("x")`"
+# where it is reached, before `ahead` is printed. The port refuses it by name (bench/lib/selfhost_pipeline.sh).
+def foo(x)
+  true
+end
+
+def top : Nil
+  a = [puts("ahead"), foo(raise "x")]
+  puts a.size
+end
+
+top

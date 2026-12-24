@@ -1,0 +1,43 @@
+# A block handed to a lock that writes a class type, `Driver.class`, in a literal's `of` clause: hosted's cleanup walks the
+# written metaclass (transform(Metaclass) transforms its name), so the block is known and the lock's Share boundary is settled.
+import std/mutex::{Mutex}
+
+abstract class Driver
+  abstract def label : String
+end
+
+class Fast < Driver
+  def label : String
+    "fast"
+  end
+end
+
+class Slow < Driver
+  def label : String
+    "slow"
+  end
+end
+
+DRIVERS = Mutex.new { {} of String => Driver.class }
+
+def register(name : String, driver : Driver.class) : Nil
+  while DRIVERS.lock { |drivers| drivers[name] = driver }.is_a?(Cancelled)
+  end
+end
+
+def find(name : String) : Driver.class | Nil
+  found = DRIVERS.get { |drivers| drivers[name]? }
+  found.is_a?(Cancelled) ? nil : found
+end
+
+def show(name : String) : String
+  found = find(name)
+  return "none" if found.nil?
+  found.new.label
+end
+
+register("fast", Fast)
+register("slow", Slow)
+puts show("fast")
+puts show("slow")
+puts show("none")

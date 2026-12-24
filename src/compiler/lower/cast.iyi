@@ -26,12 +26,12 @@ module compiler/lower/cast
 # passed values or tuple elements, and conversions not covered below.
 
 import compiler/ir/function::{Function, Global, Linkage}
-import compiler/ir/inst::{Attribute, CallConv, Inst, IntPredicate, Op}
+import compiler/ir/inst::{Attribute, Block, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
-import compiler/lower/helpers::{at_terminator?, llvm_nil, load_aligned, store_aligned}
+import compiler/lower/helpers::{at_terminator?, llvm_nil, load_aligned, store_aligned, describe_internal_function}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/phi::{LowerPhi}
@@ -535,12 +535,18 @@ end
 # `store_union_in_union` (a memcpy of the value area), and a member the target lacks needs a
 # compatible-type cast (tuples); both are refused by name.
 pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnionType, value_type : MixedUnionType, value : Value) : Nil
+  # Hosted needs_value_cast_inside_union?: the tuples and named tuples of the value that the target lacks but holds a
+  # compatible member for are converted to it where the value's type id says so (cast.cr:124-166).
+  casts = value_type.union_types.select { |vt| needs_value_cast_inside_union?(vt, target) }
   value_type.union_types.each do |vt|
+    next if casts.any? { |c| c.full_name == vt.full_name }
     member = false
     target.union_types.each do |ut|
       member = true if ut.full_name == vt.full_name
-      # Non-tuple reference subtypes retain their concrete tag and payload.
-      if TypeQueries.reference_like?(vt) && vt.implements?(ut)
+      # Hosted assign_distinct_union_types copies the value as it is: a member that is not a tuple or a named tuple keeps its
+      # concrete tag and payload under a member it implements (a class under its base, a struct under a trait it
+      # implements).
+      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)
         member = true
       end
       member = true if metaclass_under?(vt, ut)
@@ -557,6 +563,25 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: different alignment (hosted store_union_in_union, memcpy)")
     return
   end
+  exit_block : Block? = nil
+  unless casts.empty?
+    source = aggregate_pointer(low, value_type, value)
+    type_id = load_aligned(low, low.module.types.int32, union_type_id_ptr(low, from_ir, source))
+    exit_block = low.new_block("exit")
+    casts.each do |cast_type|
+      compatible = target.union_types.find { |ut| cast_type.implements?(ut) }
+      raise "BUG: no compatible member of #{target.full_name} for #{cast_type.full_name}" if compatible.nil?
+      matches = low.new_block("matches")
+      doesnt_match = low.new_block("doesnt_match_label")
+      low.builder.cond_br(match_type_id(low, cast_type, cast_type, type_id), matches, doesnt_match)
+      low.builder.position_at_end(matches)
+      compatible_pointer = low.alloca(low.typer.llvm_type(compatible), "")
+      assign(low, compatible_pointer, compatible, cast_type, union_value_ptr(low, from_ir, source))
+      store_in_union(low, target, pointer, compatible, compatible_pointer)
+      low.builder.br(exit_block.as(Block))
+      low.builder.position_at_end(doesnt_match)
+    end
+  end
   # Hosted assign_distinct_union_types: `store_value from_pointer, from_type, ...`, a memory copy for a union passed
   # indirectly.
   if low.typer.passed_indirectly?(value_type)
@@ -570,18 +595,40 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     clear_value_holes(low, pointer, value_type)
   end
   clear_union_holes(low, to_ir, pointer, low.typer.size_of(mixed_union_value_area(from_ir)))
+  if exit = exit_block
+    low.builder.br(exit)
+    low.builder.position_at_end(exit)
+  end
+end
+
+# Hosted needs_value_cast_inside_union?: a tuple or named tuple that is not a member of the union but implements one,
+# or is implemented by one.
+def needs_value_cast_inside_union?(value_type : Type, union_type : MixedUnionType) : Bool
+  return false unless value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType)
+  return false if union_type.union_types.any? { |ut| ut.full_name == value_type.full_name }
+  union_type.union_types.any? { |ut| value_type.implements?(ut) || ut.implements?(value_type) }
 end
 
 # The hosted `assign_distinct(MixedUnionType, Type)` for a value that is one of the union's
 # member types. A value that is not a member is refused by name.
 pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionType, value_type : Type, value : Value) : Nil
+  # Hosted assign_distinct(MixedUnionType, Type) (cast.cr:197-206): a tuple or named tuple that is not a member but implements
+  # one is first converted to the first such member, and that is assigned.
+  if (value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType)) && !target.union_types.any? { |ut| ut.full_name == value_type.full_name }
+    compatible = target.union_types.find { |ut| value_type.implements?(ut) }
+    unless compatible.nil?
+      converted = upcast(low, value, value_type, compatible)
+      assign(low, pointer, target, compatible, converted)
+      return
+    end
+  end
   member = false
   target.union_types.each do |ut|
     member = true if ut.full_name == value_type.full_name
   end
   # Hosted cast.cr:197-209 stores ordinary values directly, retaining their
   # concrete runtime type id even when a union member is a virtual base.
-  if !member && TypeQueries.reference_like?(value_type)
+  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))
     target.union_types.each do |ut|
       member = true if value_type.implements?(ut)
     end
@@ -1067,6 +1114,7 @@ private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Va
     fn_type = low.module.types.func([low.module.types.int32] of IrType, low.module.types.int1)
     saved = low.enter_main
     created = low.begin_main_function(name, fn_type, false)
+    describe_internal_function(low, created, nil) # hosted match.cr:147
     created.call_convention = CallConv::Iyi
     created.linkage = Linkage::Internal
     param_tid = created.param(0)

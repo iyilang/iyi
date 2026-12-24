@@ -1,0 +1,39 @@
+# A macro that is given types written in its argument reads them: a path resolves to its type (`resolve`, and `resolve?`,
+# nil for a name that is none), a generic has its `name`, `type_vars`, `types`, a union its `types` (what the `mapping`
+# macro of a database library asks of each column's type to tell a nilable one), and an operator is a method after `&.`.
+macro describe(x)
+  {% t = x[:type] %}
+  {% if t.is_a?(Path) %}
+    puts [{{ t.resolve.stringify }}, {{ t.names.size }}, {{ t.global? }}, {{ t.types.size }}, {{ t.resolve?.nil? }}].join(" ")
+  {% elsif t.is_a?(Generic) %}
+    puts [{{ t.name.stringify }}, {{ t.type_vars.size }}, {{ t.type_vars.map(&.resolve).includes?(Nil) }}, {{ t.types.size }}, {{ t.named_args.nil? }}].join(" ")
+  {% else %}
+    puts {{ t.class_name.stringify }}
+  {% end %}
+end
+
+macro members(x)
+  {% u = x[:type].type_vars[0] %}
+  puts [{{ u.class_name.stringify }}, {{ u.types.size }}, {{ u.types.map(&.resolve).includes?(Nil) }}].join(" ")
+end
+
+macro shorthand(x)
+  puts [{{ x[:type].type_vars.map(&.resolve).any?(&.==(Nil)) }}, {{ x[:type].type_vars.map(&.resolve).any?(&.==(Bool)) }}].join(" ")
+end
+
+macro probe_missing(x)
+  puts {{ x.resolve?.nil? }}
+end
+
+describe({type: Int32})
+describe({type: ::Float64})
+describe({type: Int32?})
+describe({type: Array(Int32)})
+describe({type: Hash(String, Int32)})
+describe({type: Int32 | Nil})
+members({type: Array(Int32 | Nil)})
+members({type: Array(String | Int32 | Bool)})
+probe_missing(Int32)
+probe_missing(NoSuchThing)
+shorthand({type: Union(Int32, Nil)})
+puts [1, 2, 3].map(&.==(2)).inspect

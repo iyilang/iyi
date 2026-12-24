@@ -25,8 +25,9 @@ module compiler/native/regalloc_linear
 # and the reload (insert_call_saves). Values live across inline asm, pointer-carrying floating-point values and
 # functions with unwind edges are left to the rules above.
 #
-# Spills. A spilled interval has one 8-byte frame slot for the whole function. Each instruction reloads the
-# spilled operands it reads into scratch registers and stores the spilled value it writes from one.
+# Spills. A spilled interval has one 8-byte frame slot, which an interval that starts after it ends may take over
+# (share_spill_slots). Each instruction reloads the spilled operands it reads into scratch registers and stores the
+# spilled value it writes from one.
 #
 # The collector's constraint (SPEC 2.2). No pointer-carrying value lives in a floating-point register across a call.
 # A vreg is pointer-carrying when the selector flagged it (MFunction#vreg_pointer: a pointer-typed value, a copy of
@@ -40,7 +41,7 @@ module compiler/native/regalloc_linear
 # No hash table decides anything.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
-import compiler/native/target::{new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
+import compiler/native/target::{isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
 
 # Where a register's first reservation starts: far past any position, so an unused vreg has no interval.
 def big_position : Int32
@@ -180,6 +181,18 @@ def slot_access(isa : Int32, load : Bool, reg : Int32, slot : Int32, fp : Bool) 
   m
 end
 
+# Whether an instruction names a scratch register as a physical operand: it may have been staged across instructions.
+def names_scratch?(fn : MFunction) : Bool
+  scratch = regs_of(fn).scratch_gprs
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.uses.each { |op| return true if op.kind == OperandKind::Physical && member?(scratch, op.reg) }
+      inst.defs.each { |op| return true if op.kind == OperandKind::Physical && member?(scratch, op.reg) }
+    end
+  end
+  false
+end
+
 # Keep enough scratch registers for the largest instruction. A physical operand naming any target scratch register
 # keeps the whole set, since it may have been staged across instructions.
 pub def spill_scratch_count(fn : MFunction) : Int32
@@ -278,6 +291,160 @@ pub def rewrite_spills(fn : MFunction) : Nil
     rewrite_block(fn, block)
   end
   drop_dead_spill_stores(fn)
+  drop_overwritten_spill_stores(fn)
+  drop_redundant_spill_stores(fn)
+end
+
+# The physical register an operand is, once the homes are chosen: itself, or its value's home. -1 for a spilled value.
+def register_of(fn : MFunction, op : Operand) : Int32
+  return op.reg if op.kind == OperandKind::Physical
+  return fn.vreg_home[op.reg] if op.kind == OperandKind::Virtual && op.reg >= 0 && op.reg < fn.vreg_home.size
+  -1
+end
+
+# A store of a register to a spill slot is no store when the register was loaded from that slot, or stored to it, and
+# neither has changed since: a loop's back edge reloads the values the iteration left alone and stores them back. A
+# register is forgotten when anything writes it, a call or an asm statement clobbers it, and a slot when anything but
+# a spill store names it (a read-modify-write instruction on the slot). Only the allocator's own slots are tracked.
+pub def drop_redundant_spill_stores(fn : MFunction) : Nil
+  top = -1
+  fn.vreg_slot.each do |slot|
+    top = slot if slot > top
+  end
+  return nil if top < 0
+  spill = bool_row(top + 1)
+  fn.vreg_home.each_with_index do |home, v|
+    spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
+  end
+  fn.blocks.each do |block|
+    insts = block.insts
+    # The slots each register is known to equal.
+    equal = Array(Array(Int32)).new(64) { [] of Int32 }
+    gone = nil.as(Array(Bool)?)
+    k = 0
+    while k < insts.size
+      inst = insts[k]
+      if is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot && inst.uses[1].reg >= 0 && inst.uses[1].reg <= top && spill[inst.uses[1].reg]
+        r = register_of(fn, inst.uses[0])
+        slot = inst.uses[1].reg
+        if r >= 0 && r < 64 && member?(equal[r], slot) # redundant-spill-store
+          rows = gone
+          if rows.nil?
+            rows = Array(Bool).new(insts.size, false)
+            gone = rows
+          end
+          rows[k] = true
+        else
+          forget_slot(equal, slot)
+          equal[r] << slot if r >= 0 && r < 64
+        end
+      elsif is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot && inst.uses[0].reg >= 0 && inst.uses[0].reg <= top && spill[inst.uses[0].reg] && inst.defs.size == 1
+        r = register_of(fn, inst.defs[0])
+        if r >= 0 && r < 64
+          equal[r].clear
+          equal[r] << inst.uses[0].reg
+        end
+      else
+        inst.defs.each do |op|
+          r = register_of(fn, op)
+          equal[r].clear if r >= 0 && r < 64
+        end
+        inst.clobbers.each { |r| equal[r].clear if r >= 0 && r < 64 }
+        if inst.call || !inst.asm.nil?
+          equal.each { |slots| slots.clear }
+        end
+        inst.uses.each do |op|
+          forget_slot(equal, op.reg) if op.kind == OperandKind::FrameSlot
+        end
+      end
+      k = k + 1
+    end
+    rows = gone
+    unless rows.nil?
+      kept = Array(MInst).new(insts.size)
+      k = 0
+      while k < insts.size
+        kept << insts[k] unless rows[k]
+        k = k + 1
+      end
+      block.insts = kept
+    end
+  end
+  nil
+end
+
+# No register is known to equal the slot any more.
+def forget_slot(equal : Array(Array(Int32)), slot : Int32) : Nil
+  equal.each do |slots|
+    next unless member?(slots, slot)
+    kept = [] of Int32
+    slots.each { |s| kept << s if s != slot }
+    slots.clear
+    kept.each { |s| slots << s }
+  end
+  nil
+end
+
+# A store to a spill slot that the same block stores to again before anything reads it, and with no way out of the block
+# between the two, is never seen: a copy into a spilled value and the two-address instruction that updates it write the
+# slot twice in a row. A call does not read a spill slot (the slots are the allocator's own), unless it can unwind into
+# a handler of this function.
+pub def drop_overwritten_spill_stores(fn : MFunction) : Nil
+  top = -1
+  fn.vreg_slot.each do |slot|
+    top = slot if slot > top
+  end
+  return nil if top < 0
+  spill = bool_row(top + 1)
+  fn.vreg_home.each_with_index do |home, v|
+    spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
+  end
+  pending = int_row(top + 1, -1)
+  touched = [] of Int32
+  fn.blocks.each do |block|
+    insts = block.insts
+    gone = nil.as(Array(Bool)?)
+    k = 0
+    while k < insts.size
+      inst = insts[k]
+      if is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot
+        slot = inst.uses[0].reg
+        pending[slot] = -1 if slot >= 0 && slot <= top
+      elsif is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot
+        slot = inst.uses[1].reg
+        if slot >= 0 && slot <= top && spill[slot]
+          if pending[slot] >= 0
+            rows = gone
+            if rows.nil?
+              rows = Array(Bool).new(insts.size, false)
+              gone = rows
+            end
+            rows[pending[slot]] = true
+          else
+            touched << slot
+          end
+          pending[slot] = k
+        end
+      elsif block_branch?(fn.isa, inst) || table_branch?(fn.isa, inst) || leaves_block?(fn.isa, inst) || inst.terminator || !inst.asm.nil? || (inst.call && !block.eh_succs.empty?)
+        touched.each { |s| pending[s] = -1 }
+        touched.clear
+      end
+      k = k + 1
+    end
+    touched.each { |s| pending[s] = -1 }
+    touched.clear
+    rows = gone
+    unless rows.nil?
+      kept = Array(MInst).new(insts.size)
+      k = 0
+      while k < insts.size
+        kept << insts[k] unless rows[k]
+        k = k + 1
+      end
+      block.insts = kept
+    end
+  end
+  nil
 end
 
 # Spill slots are private to the allocator. A store to one is unnecessary when no reload reads the slot.
@@ -372,6 +539,23 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
         gprs.each { |r| cache[r] = -1 if cache[r] == d.reg } # fixed-store-invalidates-reload
         acc << slot_access(fn.isa, false, s.reg, fn.vreg_slot[d.reg], false)
         next
+      end
+    end
+    # A copy between a spilled value and one in a register moves it between the slot and the register itself, with no
+    # scratch register in between.
+    if is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.defs.size == 1 && inst.uses.size == 1
+      d = inst.defs[0]
+      s = inst.uses[0]
+      if d.kind == OperandKind::Virtual && s.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == RegClass::Gpr && fn.vreg_classes[s.reg] == RegClass::Gpr
+        if fn.vreg_home[d.reg] >= 0 && spilled_gpr?(fn, s.reg) # spill-copy-load
+          acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg])
+          next
+        end
+        if fn.vreg_home[s.reg] >= 0 && spilled_gpr?(fn, d.reg) && !fn.vreg_rematerializable[d.reg] # spill-copy-store
+          gprs.each { |r| cache[r] = -1 if cache[r] == d.reg }
+          acc << slot_access(fn.isa, false, fn.vreg_home[s.reg], fn.vreg_slot[d.reg], false)
+          next
+        end
       end
     end
     inst.uses.each_with_index do |op, k|
@@ -741,6 +925,72 @@ def spill_weight_limit : Int64
   1152921504606846976_i64
 end
 
+# How often the entry block runs, in the unit of the block frequencies: a loop level multiplies a block's by 8, and a
+# guarded block (block_coldness) divides it by 4 per level, down to 1.
+def entry_frequency : Int64
+  256_i64
+end
+
+# Whether the block holds a call.
+def block_calls?(block : MBlock) : Bool
+  block.insts.each { |inst| return true if inst.call }
+  false
+end
+
+# Whether the block ends in a trap: a checked operation's failure, which no later code returns from.
+def block_traps?(isa : Int32, block : MBlock) : Bool
+  return false if block.insts.empty?
+  is_role?(isa, block.insts[block.insts.size - 1], Role::Trap)
+end
+
+# How many times less often than the entry block (in quarters) each block is expected to run, from the branches
+# that guard it: of the two ways out of a conditional branch, the one that ends in a trap runs a sixteenth as often as
+# the other, and one that holds a call, when the other holds none, a quarter. Only edges to a later block count (a
+# loop's back edge leaves a block as often as the loop is entered, and the loop depth already weights it); a block
+# several branches reach is as often run as its most frequent way in. A block no earlier block reaches counts as hot.
+pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int32)
+  n = fn.blocks.size
+  far = 1_000_000
+  cold = int_row(n, far)
+  calls = bool_row(n)
+  traps = bool_row(n)
+  b = 0
+  while b < n
+    calls[b] = block_calls?(fn.blocks[b])
+    traps[b] = block_traps?(fn.isa, fn.blocks[b])
+    b = b + 1
+  end
+  cold[0] = 0 if n > 0
+  b = 0
+  while b < n
+    if cold[b] < far
+      targets = [] of Int32
+      succs[b].each { |s| targets << s unless member?(targets, s) }
+      two = targets.size == 2 && fn.blocks[b].eh_succs.empty?
+      targets.each do |s|
+        next if s <= b || s >= n
+        step = 0
+        if two
+          other = targets[0] == s ? targets[1] : targets[0]
+          if traps[s] && !traps[other]
+            step = 2
+          elsif calls[s] && !calls[other] && !traps[other]
+            step = 1
+          end
+        end
+        cold[s] = cold[b] + step if cold[b] + step < cold[s]
+      end
+    end
+    b = b + 1
+  end
+  b = 0
+  while b < n
+    cold[b] = 0 if cold[b] >= far
+    b = b + 1
+  end
+  cold
+end
+
 class LinearScan
   property fn : MFunction
   property vcount : Int32
@@ -775,7 +1025,9 @@ class LinearScan
   property callee_fpr_pool : Array(Int32)
   property spill_gprs : Array(Int32)
 
-  def initialize(@fn : MFunction)
+  # `optimistic`: no register is kept back for spill reloads, so the scratch registers are allocatable like any other. The
+  # caller keeps the result only if nothing was spilled (spilled?), where no reload needs one.
+  def initialize(@fn : MFunction, optimistic : Bool = false)
     @vcount = fn.vreg_count
     @npos = 0
     @block_first = [] of Int32
@@ -807,7 +1059,7 @@ class LinearScan
     @homes = [] of Int32
     @active = [] of Int32
     regs = regs_of(fn)
-    fn.spill_count = spill_scratch_count(fn)
+    fn.spill_count = optimistic ? 0 : spill_scratch_count(fn)
     scratch = regs.scratch_gprs.to_a
     @spill_gprs = first_of(scratch, fn.spill_count)
     @caller_pool = caller_gpr_pool(regs)
@@ -825,6 +1077,22 @@ class LinearScan
 
   # Runs every stage and leaves the homes and the frame slots on the function.
   def run : Nil
+    assign_homes
+    finish_frame
+  end
+
+  # Whether a value with an interval has no register: it is reloaded from its slot or rebuilt where it is read.
+  def spilled? : Bool
+    v = 0
+    while v < @vcount
+      return true if @has_interval[v] && @homes[v] < 0
+      v = v + 1
+    end
+    false
+  end
+
+  # Every stage but the frame's: the homes, on the scan only.
+  def assign_homes : Nil
     assert_pools(@fn.isa, regs_of(@fn), @gpr_pool, @fpr_pool, @spill_gprs)
     number_positions
     build_successors unless @liveness_ready
@@ -835,7 +1103,6 @@ class LinearScan
     record_reservations
     assign
     assert_assignment
-    finish_frame
   end
 
   # The coalescing scan already solved these rows on the rewritten function.
@@ -855,15 +1122,19 @@ class LinearScan
       v = v + 1
     end
     depths = block_loop_depths(@succs)
+    cold = block_coldness(@fn, @succs)
     limit = spill_weight_limit
     b = 0
     while b < @fn.blocks.size
-      factor = 1_i64
+      factor = entry_frequency
       d = depths[b]
       while d > 0 && factor < limit
         factor = factor * 8_i64
         d = d - 1
       end
+      # A block a call or a trap guards runs a quarter or a sixteenth as often as the block that guards it.
+      factor = factor >> (2 * cold[b])
+      factor = 1_i64 if factor < 1_i64
       @block_factor << factor
       @fn.blocks[b].insts.each do |inst|
         inst.uses.each do |op|
@@ -1581,6 +1852,15 @@ class LinearScan
     order = sort_by_start(order, @starts)
     order.each do |iv|
       @occupied = expire(@starts[iv])
+      if saves_cheaply?(iv)
+        reg = find_free(iv, @fn.vreg_classes[iv] == RegClass::Fpr ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool)
+        if reg >= 0
+          @homes[iv] = reg
+          @saver[iv] = true
+          @active << iv
+          next
+        end
+      end
       pool = pool_for(iv)
       reg = find_free(iv, pool)
       if reg >= 0
@@ -1600,6 +1880,15 @@ class LinearScan
         end
       end
     end
+  end
+
+  # Whether a value that crosses calls is better kept in a caller-saved register and saved around each call it
+  # crosses than in a callee-saved one, which the function saves and restores once whatever its calls: when the
+  # calls it crosses run, all together, less often than the function is entered.
+  def saves_cheaply?(iv : Int32) : Bool
+    return false unless @crossing[iv] && @fn.eh.nil? && !@asm_cross[iv] && !@fn.vreg_rematerializable[iv]
+    return false if @fn.vreg_classes[iv] == RegClass::Fpr && @pointer[iv]
+    @cross_cost[iv] > 0_i64 && @cross_cost[iv] < entry_frequency # cheap-caller-save
   end
 
   # A value that crosses calls and found no callee-saved register may take a caller-saved one, saved before each call
@@ -1691,18 +1980,35 @@ class LinearScan
     nil
   end
 
-  # Publishes the homes, one spill slot per spilled vreg with an interval, and the callee-saved registers used.
-  def finish_frame : Nil
-    slots = [] of Int32
+  # A frame slot for each value kept in the frame. Values whose intervals do not meet share one: walked by start, a
+  # value takes the slot last given back by one that ended before it starts. A function with unwind edges keeps a slot
+  # per value: the unwinder resumes it at a block the interval hulls do not order.
+  def share_spill_slots : Array(Int32)
+    slots = int_row(@vcount, -1)
+    kept = [] of Int32
     v = 0
     while v < @vcount
-      if (@homes[v] == -1 && @has_interval[v] && !@fn.vreg_rematerializable[v]) || (@saver[v] && @homes[v] >= 0)
-        slots << @fn.frame.add_slot(8_i64, 8)
-      else
-        slots << -1
-      end
+      kept << v if (@homes[v] == -1 && @has_interval[v] && !@fn.vreg_rematerializable[v]) || (@saver[v] && @homes[v] >= 0)
       v = v + 1
     end
+    return slots if kept.empty?
+    alone = !@fn.eh.nil? || @fn.blocks.any? { |block| !block.eh_succs.empty? } # spill-share-unwind
+    ending = sort_by_start(kept.dup, @ends)
+    free = [] of Int32
+    done = 0
+    sort_by_start(kept, @starts).each do |iv|
+      while !alone && @ends[ending[done]] < @starts[iv] # spill-share-disjoint
+        free << slots[ending[done]]
+        done = done + 1
+      end
+      slots[iv] = free.empty? ? @fn.frame.add_slot(8_i64, 8) : free.pop
+    end
+    slots
+  end
+
+  # Publishes the homes, the spill slots, and the callee-saved registers used.
+  def finish_frame : Nil
+    slots = share_spill_slots
     @callee_pool.each do |r|
       used = false
       @homes.each do |h|
@@ -1758,7 +2064,8 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
       s = inst.uses[0].reg
       next if d == s
       next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too
-      next unless fn.vreg_pointer[d] == fn.vreg_pointer[s]
+      # The pointer flag only matters to a floating-point register (the collector's constraint), not to a general one.
+      next unless fn.vreg_classes[d] == RegClass::Gpr || fn.vreg_pointer[d] == fn.vreg_pointer[s]
       next if fn.vreg_rematerializable[d] || fn.vreg_rematerializable[s]
       next unless first[d] < 0 || first[d] == s
       if first[d] < 0
@@ -1797,19 +2104,6 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
     live = scan.live_out[b].dup
-    # A pair live together at the block's end: each register in it meets the candidates it is in. This looks at the
-    # live registers, not at every candidate of the function for every block.
-    w = 0
-    while w < words
-      word = live[w]
-      bit = 0
-      while word != 0_u64
-        coalesce_set_conflicts(w * 64 + bit, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict) if (word & 1_u64) != 0_u64
-        word = word.unsafe_shr(1_u64)
-        bit = bit + 1
-      end
-      w = w + 1
-    end
     i = insts.size - 1
     unwind = scan.unwind_live(b)
     while i >= 0
@@ -1836,10 +2130,14 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
           coalesce_set_conflicts(op.reg, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
         end
       end
+      # Two registers interfere where one is written while the other is live: the same value in both is no
+      # interference, so the copy itself, which leaves its source live, is not one, nor are the two live together.
+      copy = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1 && inst.uses[0].kind == OperandKind::Virtual
       inst.defs.each do |op|
         next unless op.kind == OperandKind::Virtual
         d_k = dst_cand[op.reg]
-        conflict[d_k] = true if d_k >= 0 && bit?(live, cand_src[d_k])
+        own = copy && d_k >= 0 && inst.uses[0].reg == cand_src[d_k] # coalesce-own-copy
+        conflict[d_k] = true if d_k >= 0 && !own && bit?(live, cand_src[d_k])
         s_k = src_head[op.reg]
         while s_k >= 0
           conflict[s_k] = true if bit?(live, cand_dst[s_k])
@@ -1850,9 +2148,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
         bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
       end
       inst.uses.each do |op|
-        next unless op.kind == OperandKind::Virtual
-        bit_set(live, op.reg)
-        coalesce_set_conflicts(op.reg, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
+        bit_set(live, op.reg) if op.kind == OperandKind::Virtual
       end
       i = i - 1
     end
@@ -1869,6 +2165,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
       taken[d] = true
       taken[s] = true
       rename[s] = d
+      fn.vreg_pointer[d] = fn.vreg_pointer[d] || fn.vreg_pointer[s]
       merged = merged + 1
     end
     k = k + 1
@@ -1942,6 +2239,19 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
     round = coalesce_copies_solved(fn, carry_liveness, carry_liveness ? solved : nil)
     solved = round[1]
     rounds = rounds + 1
+  end
+  # x86_64's two scratch registers serve spill reloads and nothing else, so a function that spills nothing has them to
+  # allocate: it is allocated first as if it had, and again with them kept back if it spilled after all.
+  if fn.isa == isa_amd64 && !names_scratch?(fn)
+    trial = LinearScan.new(fn, true)
+    trial.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
+    trial.assign_homes
+    unless trial.spilled? # scratch-for-spills-only
+      trial.finish_frame
+      trial.insert_call_saves
+      rewrite_spills(fn)
+      return nil
+    end
   end
   scan = LinearScan.new(fn)
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?

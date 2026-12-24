@@ -50,7 +50,7 @@ pub def partitioned_heap?(mod : Module) : Bool
   false
 end
 
-class TypeSize
+pub class TypeSize
   getter store : Int64
   getter alloc : Int64
   getter align : Int64
@@ -63,7 +63,7 @@ end
 # DataLayout's rules, with overflow, opaque and recursive types refused before
 # asking for their size. Cache each type, including its field offsets, so a
 # wide struct or a repeated GEP is not repeatedly walked.
-class SizeTable
+pub class SizeTable
   def initialize(@mod : Module)
     @sizes = Hash(IrType, TypeSize).new
     @bad = Hash(IrType, Bool).new
@@ -212,7 +212,7 @@ class SlotShapes
 end
 
 # GEP indices are signed, including i1 true, which fold represents as 1.
-def gep_index(value : Value) : Int64?
+pub def gep_index(value : Value) : Int64?
   index = int_value(value)
   return nil unless index
   return -1_i64 if value.type.bits == 1 && index == 1_i64
@@ -234,7 +234,7 @@ def sizeof_type(value : Value) : IrType?
   gep.aux.as(GepAux).source_type
 end
 
-def size_value(sizes : SizeTable, value : Value) : Int64?
+pub def size_value(sizes : SizeTable, value : Value) : Int64?
   if n = int_value(value)
     return n
   end
@@ -354,12 +354,13 @@ class LongLivedFrames
   end
 end
 
-# One synthetic hub represents the edges from indirect calls and declarations
-# to address-taken and externally visible definitions, without their Cartesian product.
+# A synthetic hub represents possible callback edges without their Cartesian
+# product. The direct-only graph distinguishes definite recursion from cycles
+# that exist only through the conservative callback relation.
 class CallCycles
   getter edge_count : Int64
 
-  def initialize(mod : Module, addresses : Hash(Function, Bool), count_edges : Bool = false)
+  def initialize(mod : Module, addresses : Hash(Function, Bool), count_edges : Bool = false, callbacks : Bool = true)
     @edge_count = 0_i64
     @recursive = Hash(Function, Bool).new
     ids = Hash(Function, Int32).new
@@ -383,7 +384,7 @@ class CallCycles
     end
     k = 0
     mod.functions.each do |fn|
-      edges[k] << hub if fn.declaration? # mutation S9-declaration: a declaration may call back
+      edges[k] << hub if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back
       indirect = false
       fn.blocks.each do |block|
         block.insts.each do |inst|
@@ -399,8 +400,8 @@ class CallCycles
         end
       end
       # mutation S9-indirect: indirect calls may reach address-taken functions
-      edges[k] << hub if indirect
-      edges[hub] << k if addresses.has_key?(fn) || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private) # mutation S9-hub: externally visible symbols can be called back
+      edges[k] << hub if callbacks && indirect
+      edges[hub] << k if callbacks && (addresses.has_key?(fn) || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private)) # mutation S9-hub: externally visible symbols can be called back
       k = k + 1
     end
     if count_edges
@@ -950,17 +951,19 @@ end
 # budget by promoting the candidates left behind by the previous invocation.
 def reserved_frame(fn : Function, sizes : SizeTable) : Int64?
   total = 0_i64
-  fn.blocks[0].insts.each do |inst|
-    next unless inst.op == Op::Alloca
-    return nil unless inst.aux.is_a?(GepAux)
-    info = sizes.get(inst.aux.as(GepAux).source_type)
-    return nil unless info && info.alloc <= 2048_i64
-    align = inst.aux_int > 16_i64 ? inst.aux_int : 16_i64
-    align = info.align if info.align > align
-    return nil if align > 2048_i64
-    bytes = ((info.alloc + align - 1_i64) // align) * align
-    return nil if bytes > 2048_i64 - total
-    total = total + bytes
+  fn.blocks.each do |block| # mutation S9-callback-nonentry: count every block
+    block.insts.each do |inst|
+      next unless inst.op == Op::Alloca
+      return nil unless inst.aux.is_a?(GepAux)
+      info = sizes.get(inst.aux.as(GepAux).source_type)
+      return nil unless info && info.alloc <= 2048_i64
+      align = inst.aux_int > 16_i64 ? inst.aux_int : 16_i64
+      align = info.align if info.align > align
+      return nil if align > 2048_i64
+      bytes = ((info.alloc + align - 1_i64) // align) * align
+      return nil if bytes > 2048_i64 - total
+      total = total + bytes
+    end
   end
   total
 end
@@ -1059,11 +1062,12 @@ end
 pub class EscapeInfo
   def initialize(@mod : Module, @partitioned : Bool)
     @frames = LongLivedFrames.new(@mod)
-    @cycles = CallCycles.new(@mod, @frames.addresses)
+    @cycles = CallCycles.new(@mod, @frames.addresses, false, false)
+    @callback_cycles = CallCycles.new(@mod, @frames.addresses)
   end
 
   def run(fn : Function) : Bool
-    run_escape_with_facts(@mod, fn, @partitioned, @frames, @cycles)
+    run_escape_with_facts(@mod, fn, @partitioned, @frames, @cycles, @callback_cycles)
   end
 end
 
@@ -1081,7 +1085,7 @@ pub def run_escape_checked(mod : Module, fn : Function, partitioned : Bool) : Bo
   EscapeInfo.new(mod, partitioned).run(fn)
 end
 
-def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frames : LongLivedFrames, cycles : CallCycles) : Bool
+def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frames : LongLivedFrames, cycles : CallCycles, callback_cycles : CallCycles) : Bool
   return false if partitioned
   return false if fn.declaration? || frames.protects?(fn) # mutation S9-top-call: remove top-level exclusion
   # mutation S9-recursion: remove this guard
@@ -1219,6 +1223,9 @@ def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frame
     layout = sizes.get(type)
     next unless layout
     bytes = ((layout.alloc + 15_i64) // 16_i64) * 16_i64
+    # Each activation owns its slot. Limit added stack pressure in callback
+    # cycles, counting existing allocas across repeated optimization rounds.
+    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles
     if frame + bytes > 2048_i64
       mark_capped(insertions, replacements, candidate.call) # mutation S9-cap-mark: preserve a cap rejection
       next

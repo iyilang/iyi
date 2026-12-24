@@ -893,8 +893,8 @@ body_prove prove_mutation "an enum new of a literal whose enum has a base type o
   $'      base = enum_type.as(EnumType).base_type\n    end\n    if base && numeric_literal_autocast?' \
   $'      base = nil\n    end\n    if base && numeric_literal_autocast?' -- dead_untyped_literals_at_expected bodies_enum_new_base || status=1
 body_prove prove_mutation "a variable an initialize assigns takes the merge with every other assignment of the class, not the first initialize's type alone" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  $'            if guess = og.guesses[pi.name]?\n              arg_type = program.type_merge(arg_type, guess.type)\n            end' \
-  $'            nil' -- dead_untyped_literals_at_expected bodies_initialize_merge || status=1
+  $'      existing.type = @program.type_merge(existing.type, type)\n      existing.outside_def' \
+  '      existing.outside_def' -- dead_untyped_literals_at_expected bodies_initialize_merge || status=1
 body_prove prove_mutation "a class variable of type Nil is the empty Nil struct" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  return ir if cvar.type.is_a?(NilType)' \
   $'  nil' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
@@ -1788,8 +1788,8 @@ body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISI
   " || node.var.is_a?(InstanceVar) || node.var.is_a?(Path))" \
   " || node.var.is_a?(Path))" -- bare_ivar_at_expected || status=1
 body_prove prove_mutation "a parameter written with a bare generic types the variable it is assigned to" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "            if arg_type.is_a?(GenericClassType) || arg_type.is_a?(GenericModuleType)" \
-  "            if false" -- bare_ivar_at_expected || status=1
+  "    return nil if found.is_a?(GenericClassType) || found.is_a?(GenericModuleType)" \
+  "    nil" -- bare_ivar_at_expected || status=1
 body_prove prove_mutation "an instance variable no guess reads takes its first value's type" "$MAIN_VISITOR" \
   '          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))' \
   '          nil' -- bare_ivar_at_expected || status=1

@@ -70,6 +70,10 @@ check_arms_impl() {
   printf '%s\n' 'arms=1 cover=true' 'Maker#make:UInt64' > "$WORK/expected"
   cmp -s "$WORK/generic-extend" "$WORK/expected" || return 1
   oracle_result arg_arms_generic_extend "$WORK/generic-extend-oracle" accept 1 || return $?
+  # A type parameter inside an arrow is read through the instance alone.
+  arm_probe arg_arms_generic_proc new > "$WORK/generic-proc" || return $?
+  printf '%s\n' 'arms=1 cover=true' 'Sieve(T).class#new:Proc(Int32, Int32)' 'owner=Sieve(Int32).class' > "$WORK/expected"
+  cmp -s "$WORK/generic-proc" "$WORK/expected" || return 1
   arm_probe sem_arms_named_new new > "$WORK/named" || return $?
   printf '%s\n' 'arms=1 cover=true' 'Stream.class#new:Int64' 'owner=Stream.class' > "$WORK/expected"
   cmp -s "$WORK/named" "$WORK/expected" || return 1

@@ -1,5 +1,6 @@
 import inventory::{Item}
 import labels::{Label}
+import scales::{Reading}
 
 def aside : Int32
   1
@@ -16,4 +17,4 @@ class Tag
   end
 end
 
-puts Label.new(Item.new).show, aside, Tag.new(Item.new).show
+puts Label.new(Item.new).show, aside, Tag.new(Item.new).show, Reading.new("2.5 kg").show

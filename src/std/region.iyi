@@ -1,6 +1,7 @@
 # `Region`, a bump allocator whose chunks the collector owns.
 #
 # ```iyi compile
+# @[Unsafe("the node lives in the region until free")]
 # import std/region::{Region}
 #
 # region = Region.new
@@ -30,6 +31,7 @@ REGION_FIRST  =   256_u64
 REGION_CHUNK  = 65536_u64
 REGION_HEADER =    16_u64
 
+# A bump allocator: `alloc` carves objects from chunks, and `free` ends them all at once.
 pub class Region
   @head : Void*
   @spare : Void*

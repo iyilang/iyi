@@ -5622,6 +5622,7 @@ pub class MainVisitor < TypeNodeHost
   # GenericClassInstanceMetaclassType over the union, UnionMetaclassType here). A bound type with no metaclass is
   # refused when *strict*, else typed as itself.
   def type_var_read(node : Path, bound : Type, strict : Bool) : Bool
+    return number_read(node, bound) if bound.is_a?(NumberValueType)
     if @in_type_args > 0
       set_type(node, bound)
       return false
@@ -5637,21 +5638,19 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  def free_number(name : String) : Int64?
-    if cd = (@current_def || @literal_enclosing)
-      if free = @def_free_types[cd]?
-        if bound = free[name]?
-          return bound.as(NumberValueType).value if bound.is_a?(NumberValueType)
-        end
-      end
+  # A type variable bound to a number (hosted type_lookup.cr lookup_type_var, main_visitor.cr visit(Path)
+  # syntax_replacement): the literal stands for the path, and a type argument is the number itself.
+  private def number_read(node : Path, number : NumberValueType) : Bool
+    if @in_type_args > 0
+      set_type(node, number)
+      return false
     end
-    # Inside StaticArray(T, N)'s methods `N` is the instance's own size, also written beside a free variable
-    # (`StaticArray(U, N).new` in `map`): hosted type_lookup.cr lookup_type_var answers the instance's NumberLiteral.
-    if inherited_body_instance(@scope).nil? && (own = receiver_instance(@scope)) && own.is_a?(StaticArrayInstanceType)
-      vars = own.as(StaticArrayInstanceType).generic_type.as(GenericClassType).type_vars
-      return own.as(StaticArrayInstanceType).size_int if vars.size == 2 && name == vars[1]
-    end
-    nil
+    literal = number.literal.clone_without_location.at(node).as(NumberLiteral)
+    type = type_from_literal_kind(literal.kind)
+    set_type(literal, type)
+    @expansions[node] = literal
+    set_type(node, type)
+    false
   end
 
   def visit(node : Path) : Bool
@@ -5668,19 +5667,8 @@ pub class MainVisitor < TypeNodeHost
       if cd = (@current_def || @literal_enclosing)
         if free = @def_free_types[cd]?
           if bound = free[node.names.first]?
-            # A free variable bound to a StaticArray's size is the number, read as the instance's own N is below
-            # (hosted type_lookup.cr lookup_type_var, main_visitor.cr visit(Path) syntax_replacement).
-            if bound.is_a?(NumberValueType)
-              return refuse(node, "not ported: a member of the number #{node.names.first} binds") if node.names.size > 1
-              if @in_type_args == 0
-                size_literal = NumberLiteral.new(bound.as(NumberValueType).value.to_s).at(node)
-                set_type(size_literal, @program.int32_type)
-                @expansions[node] = size_literal
-                set_type(node, @program.int32_type)
-                return false
-              end
-              # Written as a type argument (`StaticArray(T, N)`): the generic's own typing reads the number (free_number).
-              return false
+            if bound.is_a?(NumberValueType) && node.names.size > 1
+              return refuse(node, "not ported: a member of the number #{node.names.first} binds")
             end
             # Hosted type_lookup.cr:158-164: the rest of a path that begins with a free
             # variable (`O::Elem`) is looked up in the type the variable is bound to.
@@ -5726,18 +5714,6 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     inst = inherited_instance.nil? ? receiver_instance(@scope) : nil
-    # Hosted type_lookup.cr lookup_type_var: inside StaticArray(T, N)'s methods `N` is the instance's size, a number
-    # literal the path is replaced by (main_visitor.cr visit(Path), syntax_replacement), typed Int32.
-    if (sa = inst).is_a?(StaticArrayInstanceType) && !node.global && node.names.size == 1 && @in_type_args == 0
-      generic_vars = sa.as(StaticArrayInstanceType).generic_type.as(GenericClassType).type_vars
-      if generic_vars.size == 2 && node.names[0] == generic_vars[1]
-        size_literal = NumberLiteral.new(sa.as(StaticArrayInstanceType).size_int.to_s).at(node)
-        set_type(size_literal, @program.int32_type)
-        @expansions[node] = size_literal
-        set_type(node, @program.int32_type)
-        return false
-      end
-    end
     if inst
       path = node
       if !path.global && path.names.size == 1

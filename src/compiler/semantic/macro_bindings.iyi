@@ -320,11 +320,6 @@ pub class MacroBindings
       end
     end
     free.each do |name, type|
-      # A variable bound to a StaticArray's size is the number (hosted binds the NumberLiteral).
-      if type.is_a?(NumberValueType)
-        out << MacroFreeBinding.new(name, type.as(NumberValueType).value.to_s, "number", [] of String, false)
-        next
-      end
       out << binding(name, type, name == splat_name, written.includes?(name))
     end
     out
@@ -335,6 +330,12 @@ pub class MacroBindings
   # (MacroTypeKeys), so `T <= U`, `T[i] <= U[i]` and `T.nilable?` ask the type (hosted
   # TypeNode#interpret, methods.cr:2407, 2536-2556) whichever node the other side came from.
   def self.binding(name : String, type : Type, splat : Bool, written : Bool = false, held_virtual : Bool = false) : MacroFreeBinding
+    # A variable bound to a number is the number (hosted binds the NumberLiteral).
+    if type.is_a?(NumberValueType)
+      number = MacroFreeBinding.new(name, type.literal.to_s, "number", [] of String, false)
+      number.facts = MacroTypeFacts.new
+      return number
+    end
     result = if type.is_a?(NamedTupleInstanceType)
                entries = [] of String
                type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.devirtualize.to_s}" }

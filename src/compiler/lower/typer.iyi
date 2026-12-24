@@ -19,7 +19,7 @@ import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/layout::{DataLayout}
 import compiler/semantic/top_level::{Type, ClassType, EnumType, LibType, MetaclassType, NilType, NonGenericClassType, NonGenericModuleType, GenericClassType, NoReturnType, VoidType, AliasType, TypeDefType, ModuleType, TraitType, UnionType}
-import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
+import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, NumberValueType, GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
 import compiler/types/merge::{TypeMerge}
 import compiler/lower/unions::{mixed_union_body, mixed_union_value_area}
 import compiler/types/indirection::{TypeIndirection}
@@ -433,6 +433,8 @@ pub class LowerTyper
       return final_type if type.struct?
       return @table.ptr
     end
+    # What a generic holds of its parameter (`Pointer(T)` in `Array(1)`) where a number is given: the literal's own type.
+    return @table.int(type.literal.kind.bit_width) if type.is_a?(NumberValueType) && !type.literal.kind.float?
     raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"
   end
 

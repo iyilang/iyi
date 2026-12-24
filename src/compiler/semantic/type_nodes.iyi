@@ -26,7 +26,7 @@ import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasTy
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, NumberValueType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
 import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 
@@ -212,17 +212,13 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       refuse_untyped_type_arg(visitor, lookup, node, elem_node)
       return nil
     end
-    counted : StaticSize | LookupError = StaticSize.new(0_i64, NumberLiteral.new("0"))
     size_node = node.type_vars[1]
-    free_size : Int64? = nil
-    if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
-      free_size = visitor.free_number(size_node.as(Path).names[0])
-    end
-    if free_size.nil?
-      counted = lookup.static_array_size(visitor.current_type, size_node)
+    named = visitor.child_type(size_node)
+    # A name bound to a number: the instance's own `N`, or a free variable a match bound.
+    counted : StaticSize | LookupError = if named.is_a?(NumberValueType)
+      StaticSize.new(named.static_size, named.literal)
     else
-      # A free variable the match bound to a number (hosted binds the NumberLiteral): N must not be negative.
-      counted = StaticSize.new(free_size.as(Int64), NumberLiteral.new(free_size.as(Int64).to_s))
+      lookup.static_array_size(visitor.current_type, size_node)
     end
     if counted.is_a?(LookupError)
       visitor.refuse(node, counted.as(LookupError).message)
@@ -248,11 +244,18 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   i = 0
   while i < node.type_vars.size
     arg = node.type_vars[i]
-    if arg.is_a?(NumberLiteral)
-      visitor.refuse(arg, "argument to #{node.name.to_s} must be a type, not #{arg.to_s}")
+    number = lookup.number_argument(visitor.current_type, arg) unless visitor.child_type(arg).is_a?(NumberValueType)
+    if number.is_a?(LookupError)
+      visitor.refuse(arg, number.message)
       return nil
     end
-    if arg.is_a?(Splat)
+    if number
+      if ["Proc", "Tuple", "Union"].includes?(base_type.full_name)
+        visitor.refuse(arg, "argument to #{node.name.to_s} must be a type, not #{number.to_s}")
+        return nil
+      end
+      args << NumberValueType.new(visitor.program, number)
+    elsif arg.is_a?(Splat)
       exp = arg.as(Splat).exp
       spliced = visitor.child_type(exp)
       if spliced.nil?

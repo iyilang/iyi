@@ -1,0 +1,168 @@
+# Exercises `std/region`: a bump allocator whose chunks the collector owns.
+#
+# Proves:
+#   * `alloc` answers zeroed, 16-byte aligned memory that no other
+#     allocation overlaps, for sizes from none to past a whole chunk;
+#   * what is written there stays through collections;
+#   * an object only the region points at is kept;
+#   * `free` hands the same chunks back, zeroed again;
+#   * `release` gives the spares to the collector and the region still works.
+#
+#     ./bin/iyi run bench/std_region_exercise.iyi
+
+@[Unsafe("it reads and writes a region's raw memory through pointers")]
+module bench/std_region_exercise
+
+import std/region::{Region}
+import std/gc::{GC}
+
+def check(condition : Bool, what : String) : Nil
+  raise "ASSERTION FAILED: #{what}" unless condition
+end
+
+class Thing
+  getter tag : UInt64
+
+  def initialize(id : Int32)
+    @tag = Thing.tag_for(id)
+  end
+
+  def self.tag_for(id : Int32) : UInt64
+    (id.to_u64 &* 0x9E3779B97F4A7C15_u64) ^ 0xA5A5A5A5A5A5A5A5_u64
+  end
+end
+
+# The sizes asked for, from nothing to past half a chunk and past a whole one.
+def size_for(i : Int32) : Int32
+  case i % 100
+  when 0 then 0
+  when 1 then 40000
+  when 2 then 100000
+  else
+    case i % 5
+    when 0 then 1
+    when 1 then 16
+    when 2 then 17
+    when 3 then 200
+    else        4000
+    end
+  end
+end
+
+def mark(i : Int32) : UInt8
+  (i % 251 + 1).to_u8
+end
+
+# Allocates *count* times, checks each answer is aligned and zeroed, and
+# fills it with its own mark.
+def fill(region : Region, count : Int32, places : Array(UInt64)) : Nil
+  unaligned = 0
+  dirty = 0
+  i = 0
+  while i < count
+    size = size_for(i)
+    address = region.alloc(size.to_u64).address
+    unaligned = unaligned + 1 if address == 0_u64 || address % 16_u64 != 0_u64
+    bytes = Pointer(UInt8).new(address)
+    k = 0
+    while k < size
+      dirty = dirty + 1 if bytes[k] != 0_u8
+      bytes[k] = mark(i)
+      k = k + 1
+    end
+    places << address
+    i = i + 1
+  end
+  check(unaligned == 0, "every allocation is 16-byte aligned (#{unaligned} were not)")
+  check(dirty == 0, "every allocation is zeroed (#{dirty} bytes were not)")
+end
+
+def intact(places : Array(UInt64)) : Int32
+  wrong = 0
+  i = 0
+  while i < places.size
+    bytes = Pointer(UInt8).new(places[i])
+    k = 0
+    while k < size_for(i)
+      wrong = wrong + 1 if bytes[k] != mark(i)
+      k = k + 1
+    end
+    i = i + 1
+  end
+  wrong
+end
+
+def churn(rounds : Int32) : Nil
+  i = 0
+  while i < rounds
+    thing = Thing.new(i + 1000000)
+    check(thing.tag != 0_u64, "churn")
+    i = i + 1
+  end
+end
+
+puts "== aligned, zeroed, apart"
+region = Region.new
+places = [] of UInt64
+fill(region, 2000, places)
+check(intact(places) == 0, "no allocation overwrote another")
+empty = region.alloc(0_u64).address
+check(empty != region.alloc(0_u64).address, "two empty allocations are apart")
+puts "  2000 allocations of 0 to 100000 bytes, each aligned, zeroed and apart"
+
+puts "== kept through collections"
+3.times { GC.collect }
+churn(100000)
+check(intact(places) == 0, "what was written stays through collections")
+puts "  every byte as written after collections and churn"
+
+# A table of objects only the region points at, made in a frame of its own.
+def table(region : Region, count : Int32) : UInt64
+  address = region.alloc(count.to_u64 &* 8_u64).address
+  slots = Pointer(Thing).new(address)
+  i = 0
+  while i < count
+    slots[i] = Thing.new(i)
+    i = i + 1
+  end
+  address
+end
+
+puts "== an object only the region points at"
+slots = Pointer(Thing).new(table(region, 10000))
+3.times { GC.collect }
+churn(200000)
+lost = 0
+i = 0
+while i < 10000
+  lost = lost + 1 unless slots[i].tag == Thing.tag_for(i)
+  i = i + 1
+end
+check(lost == 0, "every object the region points at is intact (#{lost} were not)")
+puts "  10000 objects kept by the region alone, intact"
+
+puts "== free reuses the chunks, zeroed"
+region = Region.new
+first = [] of UInt64
+fill(region, 2000, first)
+seen = {} of UInt64 => Bool
+first.each { |address| seen[address] = true }
+region.free
+second = [] of UInt64
+fill(region, 2000, second)
+reused = 0
+second.each { |address| reused = reused + 1 if seen.has_key?(address) }
+check(reused == 2000, "the same requests land in the same chunks (#{reused} of 2000 did)")
+check(intact(second) == 0, "the reused allocations are apart")
+puts "  2000 allocations after free land in the chunks before it, zeroed"
+
+puts "== release"
+region.free
+region.release
+3.times { GC.collect }
+after = [] of UInt64
+fill(region, 500, after)
+check(intact(after) == 0, "a released region allocates again")
+puts "  a released region allocates again"
+
+puts "\nALL CHECKS PASSED"

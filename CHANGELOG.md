@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **`std/region`, a bump allocator with bulk free.** `Region#alloc` carves
+  zeroed bytes from chunks the collector owns, `free` makes every object in
+  the region dead at once and keeps its chunks, `release` hands them back.
+  The module is `@[Unsafe]`: a reference that outlives `free` dangles.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

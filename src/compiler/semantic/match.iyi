@@ -1128,8 +1128,7 @@ pub class CallMatch
   # other failure is the def's own, and the lookup goes on to the next def.
   def self.restriction_failure(ts : TypeSystem, defining : ModuleType, owner : Type, message : String, written : ASTNode?, arg_type : Type) : MatchAttempt
     message = ArgRestriction.unbound_name(written, message) if written
-    # An argument's restriction naming a constant nothing defines is hosted's error for the call as well. (A default's
-    # restriction does not: its free variable is bound by the default, which takes another path.)
+    # An argument's restriction naming a constant nothing defines is hosted's error for the call as well.
     missing = message.starts_with?("undefined constant ")
     if missing || CallMatch.private_path_message?(message)
       return MatchAttempt.hard(message) if CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)

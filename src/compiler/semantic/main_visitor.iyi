@@ -4759,10 +4759,11 @@ pub class MainVisitor < TypeNodeHost
     end
     if failure = answer.error
       # A name nothing has fails the call its default is typed for, as an argument's restriction does.
-      return val_type unless failure.starts_with?("undefined constant ") && CallMatch.evaluates_restriction?(type_node_system(@program), defining.as(ModuleType), @scope || defining, restriction, val_type)
-      return val_type if lookup_default_restriction?(restriction)
-      refuse(node, ArgRestriction.unbound_name(restriction, failure))
-      return nil
+      return val_type if !failure.starts_with?("undefined constant ") || lookup_default_restriction?(restriction)
+      if CallMatch.evaluates_restriction?(type_node_system(@program), defining.as(ModuleType), @scope || defining, restriction, val_type)
+        refuse(node, ArgRestriction.unbound_name(restriction, failure))
+        return nil
+      end
     end
     unless answer.type.nil?
       # Hosted binds the def's free variables the default's restriction names (AssignWithRestriction#restrict, main_visitor.cr

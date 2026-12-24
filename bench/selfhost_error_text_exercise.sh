@@ -236,8 +236,8 @@ prove_mutation "a name nothing has is read where no argument asks for it" "$SEMA
   '' \
   -- told_the_same accept_unread_name || status=1
 prove_mutation "a default's restriction with a missing name is no error" "$SEMANTIC/main_visitor.iyi" \
-  '      refuse(node, ArgRestriction.unbound_name(restriction, failure))' \
-  '      return val_type' \
+  '        refuse(node, ArgRestriction.unbound_name(restriction, failure))' \
+  '        return val_type' \
   -- told_the_same missing_default || status=1
 prove_mutation "a class variable's value of the wrong type is told at its declaration" "$SEMANTIC/main_visitor.iyi" \
   '    ErrorSites.at(value, "class variable' \

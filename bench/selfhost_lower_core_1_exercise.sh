@@ -1767,7 +1767,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a union passed indirectly is loaded into a wider union" "$REPO/src/compiler/lower/cast.iyi" \
     $'  if low.typer.passed_indirectly?(value_type)\n    store_indirect_value(low, value, value_type, pointer, false)' $'  if false\n    store_indirect_value(low, value, value_type, pointer, false)' -- indirect_mutant_check || status=1
   prove_mutation "an inlined self body loads a receiver passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
-    '          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))' '          keep = self_by_pointer?(st) && address' -- indirect_mutant_check '^lower: visit\(an indirectly passed .* held as a value, not in memory ' || status=1
+    '          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))' '          keep = self_by_pointer?(st) && address' -- indirect_mutant_check '^lower: visit\(an indirectly passed .* held as a value, not in memory ' || status=1
   prove_mutation "a member stored into a union slot that is not fresh is a memcpy" "$REPO/src/compiler/lower/cast.iyi" \
     '      store_indirect_value(low, value, value_type, field, fresh)' '      store_indirect_value(low, value, value_type, field, true)' -- indirect_mutant_check || status=1
   # lower_indirect_defer: a value held across a `defer` is copied into its fresh slot through memory.

@@ -29,6 +29,20 @@ places the functions in the module's order and gives the jump tables their symbo
 any number of threads, and a refusal is the first in that order. `IYI_COMPILER_THREADS` names the number, 1 for none
 but its own. `bench/native_parallel_exercise.sh` holds this.
 
+The files are parsed on several threads too (`compiler/parse_ahead`), before the loader reads them: the files the program
+names are guessed from the lines that import and require, a long one is parsed in pieces of 16 KB and more, and the loader
+takes the tree of a file it reaches when text, name and package are the ones it was parsed with. It parses the file itself
+otherwise, and every refusal is the loader's own. `bench/selfhost_parse_ahead_exercise.sh` compares the trees with whole parses.
+
+A build that runs no optimizer pass and writes no IR, and whose heap is under 768 MiB when its program is typed
+(`CollectorGrowth::STREAM_HEAP`), does not wait for the lowering to end: the lowering, which stays on
+one thread and in its order, hands each function to the threads once nothing more is written in it (`hand_over` in
+`compiler/lower/preempt.iyi`), and they verify and compile it (`NativeStream` in `compiler/native/driver.iyi`). A
+thread reads no table that grows meanwhile: it numbers the symbols it meets itself and makes the types it needs in a
+table of its own. A function whose code depends on what the lowering may still do (it takes the address of a symbol the
+module has only declared, or gets a check when its call cycle is known) is compiled when the module is whole. The `verify`
+and `native` phases then only gather. `bench/native_stream_exercise.sh` holds the output to the one thread's.
+
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
 the refusal table below: the body refusals, then the lowering column, one `table:` line per row. Lowering of the
@@ -248,11 +262,7 @@ Hosted is wrong in these programs and the port is right, so the gates hold the p
 
 In these the port is wrong:
 
-- `base.m(1)` where the receiver's static type has subclasses, `def m(x : Int32)` is the base's and a subclass adds
-  `def m(x : Int64)`: the port runs the subclass's def for that subclass, hosted the base's. Hosted converts a number literal
-  only when some receiver has no def for the call. No message is given.
-- A struct marked `@[Packed]`, and a class nobody makes whose `initialize` names a type that does not exist, are refused by
-  name; hosted builds them.
+- A class nobody makes whose `initialize` names a type that does not exist is refused by name; hosted builds it.
 - The body of a loop whose condition can never hold (`while t.is_a?(C)`, where no value of t is a C) is not checked: an
   undefined method called there is refused by hosted and built by the port. The body never runs.
 

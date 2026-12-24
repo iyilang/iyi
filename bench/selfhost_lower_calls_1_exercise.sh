@@ -691,9 +691,9 @@ prove_mutation "a forwarded initialize loses its definition location" "$REPO/src
 # Hosted Type#restrict(Union): each alternative of a union restriction restricts the argument by itself. Looked up
 # as one type, `UnionSelMod | UnionSelUnres` is UnionSelTy+ again and takes UnionSelOther away from its own overload
 # (lowcall_union_restriction_overload exits 111 where hosted exits 112).
-prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/match.iyi" \
-  '    if written.is_a?(Union)' \
-  '    if false' -- lower_calls_check || status=1
+prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg,' \
+  $'    if false\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg,' -- lower_calls_check || status=1
 # Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
 # (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
 # the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits
@@ -1128,10 +1128,10 @@ uncovered_mutation_check() {
 }
 if uncovered_check "$WORK/port$EXE"; then
   prove_mutation "uncovered argument combinations are accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless found.cover_all?' \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless true' -- uncovered_mutation_check || status=1
 else
@@ -1158,8 +1158,8 @@ free_dispatch_check() {
 }
 if free_dispatch_check; then
   prove_mutation "dispatch arms share a cached definition" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    dkey = def_instance_key(target_def, union_instance_owner, node)' \
-    '    dkey = def_instance_key(target_def, union_instance_owner, node)
+    '    dkey = matched_instance_key(arm, union_instance_owner, node)' \
+    '    dkey = matched_instance_key(arm, union_instance_owner, node)
     dkey = "#{node.node_id}|dispatch(#{node.args.map { |arg| child_type(arg).as(Type).full_name }.join(",")})" if dkey' -- free_dispatch_check identity || status=1
   prove_mutation "dispatch arms share the first arm's argument bindings" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    bound_types = take_match(node, arm)' \
@@ -1401,7 +1401,7 @@ if symbol_check; then
   prove_mutation "an initializer that calls a def is left to the main pass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    return if @program.pretyped_initializers.has_key?(value.object_id)' '    return if @program.pretyped_initializers.has_key?(value.object_id) || value.is_a?(Call)' -- symbol_check || status=1
   prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    if node.target.is_a?(Path)\n      target = node.target.as(Path)' $'    if false\n      target = node.target.as(Path)' -- symbol_check || status=1
+    $'    if node.target.is_a?(Path)\n      bind_const_path' $'    if false\n      bind_const_path' -- symbol_check || status=1
   prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
     'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
   prove_mutation "a parenthesised literal class-variable initialiser keeps its function" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -1426,7 +1426,7 @@ else
   status=1
 fi
 prove_mutation "a lib fun is imported from no library" "$REPO/src/compiler/lower/call.iyi" \
-  "    made.import_library = import_from" "    made.import_library = nil" -- link_import_check || status=1
+  "  made.import_library = import_from" "  made.import_library = nil" -- link_import_check || status=1
 prove_mutation "a function's linkage is external" "$REPO/src/compiler/lower/fun.iyi" \
   "fn.linkage = Linkage::Internal" "fn.linkage = Linkage::External" -- lower_calls_check || status=1
 prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lower/fun.iyi" \

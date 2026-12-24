@@ -55,6 +55,45 @@ say "the file is the root module the name promises" $?
 (cd app && "$IYI" run hello.iyi) > run.txt 2>&1
 say "it runs: $(tail -1 run.txt)" "$([ "$(tail -1 run.txt)" = "hello from hello" ]; echo $?)"
 
+(cd app && "$IYI" run .) > project.txt 2>&1
+say "run . finds the module written by init" "$([ $? -eq 0 ] && cmp -s run.txt project.txt; echo $?)"
+(cd app && "$IYI" build . && ./hello) > built.txt 2>&1
+say "build . names the executable after the root module" "$([ $? -eq 0 ] && cmp -s run.txt built.txt; echo $?)"
+
+mkdir -p project/src
+(cd project && "$IYI" run .) > missing.txt 2>&1
+say "run . explains a missing entry" "$([ $? -ne 0 ] && grep -q 'no entry file' missing.txt; echo $?)"
+(cd project && "$IYI" build .) > missing.txt 2>&1
+say "build . explains a missing entry" "$([ $? -ne 0 ] && grep -q 'build: no entry file' missing.txt; echo $?)"
+printf 'puts "root"\n' > project/main.iyi
+(cd project && "$IYI" run .) > root.txt 2>&1
+say "run . finds main.iyi" "$([ $? -eq 0 ] && grep -qx root root.txt; echo $?)"
+(cd project && "$IYI" build . && ./main) > built.txt 2>&1
+say "build . finds main.iyi" "$([ $? -eq 0 ] && grep -qx root built.txt; echo $?)"
+printf 'puts Program.args[0]\n' > project/src/main.iyi
+(cd project && "$IYI" run . -- "from src") > src.txt 2>&1
+say "run . prefers src/main.iyi and forwards arguments" "$([ $? -eq 0 ] && grep -qx 'from src' src.txt; echo $?)"
+(cd project && "$IYI" build . -o custom && ./custom "from src") > built.txt 2>&1
+say "build . prefers src/main.iyi and respects -o" "$([ $? -eq 0 ] && grep -qx 'from src' built.txt; echo $?)"
+(
+  export IYI_CACHE_DIR="$WORK/cache"
+  cd app || exit 1
+  "$IYI" build hello.iyi -o demo && "$IYI" build hello.iyi -o changed || exit 1
+  suffix=""
+  if [ -f demo.exe ]; then suffix=".exe"; fi
+  printf 'replacement\n' > "changed$suffix"
+  "$IYI" clean --dry-run | grep -q demo && [ -f "demo$suffix" ] || exit 1
+  (cd .. && "$IYI" clean) && [ -f "demo$suffix" ] || exit 1
+  "$IYI" clean && [ ! -f "demo$suffix" ] && [ -f hello.iyi ] &&
+    grep -qx replacement "changed$suffix" && "$IYI" clean
+)
+say "clean only removes unchanged local executables and supports a dry run" $?
+
+"$IYI" doctor > doctor.txt 2>&1
+say "doctor verifies a native build" "$([ $? -eq 0 ] && grep -q 'Native build: OK' doctor.txt; echo $?)"
+IYI_PATH="$WORK/missing" "$IYI" doctor > doctor.txt 2>&1
+say "doctor names a missing prelude" "$([ $? -ne 0 ] && grep -q IYI_PATH doctor.txt; echo $?)"
+
 # A consumer's `import` of the package reads that file: the root module is
 # what `import example.com/me/hello` means.
 mkdir -p user && printf 'module example.com/me/user\nrequire example.com/me/hello v0.0.1\nreplace example.com/me/hello => ../app\n' > user/iyi.mod

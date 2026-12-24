@@ -37,11 +37,12 @@ import compiler/native/wasm/codegen::{compile_wasm}
 import compiler/native/emit::{to_bytes}
 import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
-import compiler/collector_growth::{set_collector_growth}
+import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/errors::{ErrorTelling}
+import compiler/foundation/working_dir::{settle_working_dir}
 import compiler/loader::{Loader}
-import compiler/semantic/top_level::{PortWarnings}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/backend/backend::{Backend}
 import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
@@ -245,6 +246,9 @@ module CompileNative
       refusal = compiler.refusal
       unless refusal.nil?
         if text = compiler.error_text
+          if warned = PortWarnings.report
+            STDERR.puts warned
+          end
           STDERR.print text
           STDERR.puts
           exit(1)
@@ -297,4 +301,8 @@ module CompileNative
   end
 end
 
+# What ran before leaves addresses under this frame, and the frames of a compile stand as long as it does: one of them in a
+# slot nothing writes names whatever the heap has there by then, once the whole typed program.
+clear_dead_stack
+settle_working_dir
 CompileNative.run

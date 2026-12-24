@@ -1,0 +1,53 @@
+# The driver of bench/selfhost_parse_ahead_exercise.sh: the files a program names, parsed in pieces on several threads
+# (compiler/parse_ahead), beside the same files parsed whole.
+#
+#   FILE...     parses the files ahead and takes each tree as the loader does. Prints "left FILE" for one that has none, for
+#               the loader to parse, and "differs FILE: ..." for a tree that is not the one a whole parse makes.
+module selfhost_parse_ahead_exercise
+
+import std/file
+import compiler/parse_ahead::{AheadFile, ParseAhead}
+import compiler/syntax/ast::{ASTNode, Var}
+import compiler/syntax/parser::{Parser}
+import compiler/syntax/visitor::{Visitor}
+
+# Every node with its place, a local with its name, then the text the tree writes: `&.name` writes no name of its own.
+class Placer < Visitor
+  getter rows : Array(String) = [] of String
+
+  def visit_any(node : ASTNode) : Bool
+    @rows << "#{node.class} #{node.is_a?(Var) ? node.name : ""} #{node.location} #{node.end_location}"
+    true
+  end
+end
+
+def rows_of(tree : ASTNode) : Array(String)
+  placer = Placer.new
+  tree.accept(placer)
+  placer.rows.concat(tree.to_s.split('\n'))
+end
+
+def difference(whole : Array(String), joined : Array(String)) : String?
+  whole.each_with_index do |row, index|
+    return "#{row} became #{joined[index]? || "nothing"}" unless joined[index]? == row
+  end
+  whole.size == joined.size ? nil : "#{joined.size - whole.size} rows more"
+end
+
+files = Program.args.map { |name| AheadFile.new(name, File.read(name), nil) }
+ahead = ParseAhead.new(files)
+pieces = 0
+files.each do |file|
+  pieces += file.pieces.size
+  tree = ahead.take(file.name, file.source, nil)
+  if tree.nil?
+    print "left #{file.name}\n"
+    next
+  end
+  parser = Parser.new(file.source, file.name)
+  parser.host_paths = true
+  if found = difference(rows_of(parser.parse), rows_of(tree))
+    print "differs #{file.name}: #{found}\n"
+  end
+end
+print "read #{files.size} files in #{pieces} pieces\n"

@@ -496,8 +496,8 @@ echo "== 2c0. Under the iyi prelude, __iyi_main is called with its own result ty
 if main_ret_check; then
   echo "  $MAIN_RET_WIDE $MAIN_RET_VOID: the call in main has hosted's result type; each runs to hosted's result where the host runs it"
   if prove_mutation "a lib call to a fun the module defines takes the lib's declared type" "$REPO/src/compiler/lower/call.iyi" \
-    '      fn_type = func.as(Function).fn_type' \
-    '      fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' -- main_ret_check; then
+    'CallAux.new(func.fn_type, func.call_convention)' \
+    'CallAux.new(low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?), func.call_convention)' -- main_ret_check; then
     for n in $MAIN_RET_WIDE; do
       grep -qx "$n" "$WORK/main-ret.caught" || { echo "  FAIL: the declared-type mutation was not caught on $n"; status=1; }
     done
@@ -835,8 +835,8 @@ elif preempt_check; then
     '  name = name + "$runtime" if runtime_copy' \
     '  name = name + "" if runtime_copy' -- preempt_check || status=1
   prove_mutation "a recursive def's entry is not marked" "$REPO/src/compiler/lower/preempt.iyi" \
-    '    next unless cyclic[pair[1]]' \
-    '    next' -- preempt_check || status=1
+    'found << pair[0] if cyclic[pair[1]] }' \
+    'found << pair[0] if false }' -- preempt_check || status=1
   prove_mutation "an instance variable initialiser drops the answer of the def it runs in" "$REPO/src/compiler/lower/primitives.iyi" \
     '      low.current_context.inherit_preempt(cur)' \
     '      low.current_context.inherit_preempt(nil)' -- preempt_check || status=1
@@ -1259,8 +1259,8 @@ prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/s
 # in `finish`'s expansion (it reads a call's arguments, as hosted); the typing expands those in `typed`'s body. The
 # top-level pass raises a failed expansion itself (a skipped one it drops), so its refusal comes from top_level.iyi.
 prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)' \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant (LIMIT|CONST)$' || status=1
 prove_mutation "a macro on a type's path reads constants from the calling scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
@@ -1594,7 +1594,7 @@ if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_spl
   prove_mutation "a splatted restriction argument matches nothing" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.type_vars.any? { |tv| tv.is_a?(Splat) }' '    if false && node.type_vars.any? { |tv| tv.is_a?(Splat) }' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'ts.tuple_of(types[i, count]), free, bound, ts, scope)' 'ts.tuple_of(types[i, 1]), free, bound, ts, scope)' -- name_owner_check lower_tuple_splat_restriction || status=1
+    'system.tuple_of(types[i, count]), free, bound, ts, scope)' 'system.tuple_of(types[i, 1]), free, bound, ts, scope)' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/top_level.iyi" \
     '{ mine.macro_implements?(@@described[other.to_i32 - 1]) }' '{ true }' -- name_owner_check lower_tuple_splat_restriction || status=1
 else
@@ -1719,7 +1719,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   # lower_indirect_widen: a union passed indirectly is copied into a wider union through memory, an inlined `self`
   # body keeps the receiver's address, and a member stored into a union slot that is not fresh is a memmove.
   prove_mutation "a union passed indirectly is loaded into a wider union" "$REPO/src/compiler/lower/cast.iyi" \
-    $'  if low.typer.passed_indirectly?(value_type)\n    store_indirect_value(low, value, value_type, pointer, false)' $'  if false\n    store_indirect_value(low, value, value_type, pointer, false)' -- indirect_mutant_check || status=1
+    $'  elsif low.typer.passed_indirectly?(value_type)\n    store_indirect_value(low, value, value_type, pointer, false)' $'  elsif false\n    store_indirect_value(low, value, value_type, pointer, false)' -- indirect_mutant_check || status=1
   prove_mutation "an inlined self body loads a receiver passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
     '          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))' '          keep = self_by_pointer?(st) && address' -- indirect_mutant_check '^lower: visit\(an indirectly passed .* held as a value, not in memory ' || status=1
   prove_mutation "a member stored into a union slot that is not fresh is a memcpy" "$REPO/src/compiler/lower/cast.iyi" \
@@ -1771,20 +1771,16 @@ else
   echo "    FAIL: values passed through memory do not lower to the hosted module (see above)"
   status=1
 fi
-# A proc stored into a C struct's proc field: hosted stores its function pointer after ~check_proc_is_not_closure,
-# which the port does not build; without the refusal the {fun, ctx} pair is stored over the 8-byte field. The same
-# holds for a proc assigned to an instance variable of an @[Extern] struct (hosted codegen_assign), and a proc read
-# from a C field loads the pair from the 8-byte field (hosted read_instance_var, check_c_fun builds {fun, null}).
-PROC_WAIT_FIXTURES="lowwait_proc_c_field lowwait_proc_c_ivar lowwait_proc_c_read"
+# A proc stored into a C struct's proc field, or assigned to an instance variable of an @[Extern] struct, is stored as its
+# function pointer after ~check_proc_is_not_closure. A program with no prelude has no fun that check ends in, and hosted's
+# own form of it is not ported: without the check the {fun, ctx} pair is stored over the 8-byte field.
+# bench/selfhost_compile_exercise.sh (compile_c_procs) runs the stores and reads under the prelude.
+PROC_WAIT_FIXTURES="lowwait_proc_c_field lowwait_proc_c_ivar"
 proc_indirect_check() {
   "$IYI" build -o "$WORK_NATIVE/port-pi$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/pi.build.log" 2>&1 || { cat "$WORK/pi.build.log"; return 2; }
   local name want result
   for name in $PROC_WAIT_FIXTURES; do
-    case "$name" in
-      lowwait_proc_c_field) want='a proc stored to the C field @cb of ' ;;
-      lowwait_proc_c_ivar) want='a proc stored to the C field @cb of Cb (hosted codegen_assign, check_proc_is_not_closure)' ;;
-      lowwait_proc_c_read) want='a proc read from the C field @cb of LibX::S (hosted read_instance_var, check_c_fun)' ;;
-    esac
+    want='a proc passed to a C fun with no '
     result=0
     "$WORK/port-pi$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/pi.out" 2> "$WORK/pi.err" || result=$?
     if [ "$result" -ne 0 ] && grep -Fq "$want" "$WORK/pi.err"; then continue; fi
@@ -1813,11 +1809,9 @@ if [ "$pi_oracles" -eq 0 ] && proc_indirect_check; then
   : > "$WORK/pi.baseline"
   echo "    every refusal reached"
   prove_mutation "a proc stored into a C field is stored as its {fun, ctx} pair" "$REPO/src/compiler/lower/primitives.iyi" \
-    $'    if field_type.is_a?(ProcInstanceType)\n      pending_visit_node' $'    if false\n      pending_visit_node' -- proc_indirect_check || status=1
+    $'    elsif field_type.is_a?(ProcInstanceType)\n      stored = proc_function_for_c' $'    elsif false\n      stored = proc_function_for_c' -- proc_indirect_check || status=1
   prove_mutation "a proc assigned to an @[Extern] instance variable is stored as its {fun, ctx} pair" "$REPO/src/compiler/lower/instance_var.iyi" \
     '  if TypeQueries.extern?(owner.as(Type)) && ivar_t.is_a?(ProcInstanceType)' '  if false' -- proc_indirect_check || status=1
-  prove_mutation "a proc read from a C field is loaded as its {fun, ctx} pair" "$REPO/src/compiler/lower/instance_var.iyi" \
-    '  if TypeQueries.extern?(owner) && ivar_t.is_a?(ProcInstanceType)' '  if false' -- proc_indirect_check || status=1
 else
   echo "    FAIL: a proc stored into a C field was not refused by name"
   status=1

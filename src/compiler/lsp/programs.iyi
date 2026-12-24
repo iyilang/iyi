@@ -1,0 +1,321 @@
+# The programs behind the language server's answers (hosted lsp/analysis.cr): a compile of a buffer, front end alone, as
+# `iyi check` runs it, and what is kept of it.
+#
+# What a compile said, its verdict, is kept for every file, with a stamp of each file the compile read or looked for: a
+# verdict whose stamps still hold is the verdict of a compile made now. A few of the typed programs are kept too.
+
+module compiler/lsp/programs
+
+import compiler/collector_growth::{clear_dead_stack, collect_garbage}
+import compiler/command/analysis::{Analysis}
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/command/diagnostic::{Diagnostic}
+import compiler/command/driver::{CompilerOptions}
+import compiler/compiler::{Compiler}
+import compiler/foundation/compile_stop::{CompileStop}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/location::{LocationTable}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/loader::{IyiPath}
+import compiler/lower/program::{TypedProgram}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/workspace::{Workspace}
+import compiler/macros/trace::{MacroTrace}
+import compiler/mod/modfile::{ModErrors}
+import compiler/semantic/spawn_notes::{SpawnNote, SpawnNotes}
+import compiler/foundation/port_warnings::{PortWarnings}
+import std/file::{File}
+
+# What a compile of *text* as *path* said.
+pub class Verdict
+  getter text : String
+  getter found : Array(Diagnostic)
+  # The files it read or looked for, with what each was then.
+  getter stamps : Hash(String, UInt64)
+  # Another number for every verdict: what the client is told it by (`resultId`).
+  getter id : String
+
+  def initialize(@text : String, @found : Array(Diagnostic), @stamps : Hash(String, UInt64), @id : String)
+  end
+
+  def clean? : Bool
+    @found.empty?
+  end
+end
+
+# A program that type-checked, and the compiler that made it.
+class HeldProgram
+  getter text : String
+  getter typed : TypedProgram
+  getter compiler : Compiler
+  getter stamps : Hash(String, UInt64)
+  # Where each of its own spawns runs.
+  getter spawns : Array(SpawnNote)
+
+  def initialize(@text : String, @typed : TypedProgram, @compiler : Compiler, @stamps : Hash(String, UInt64), @spawns : Array(SpawnNote))
+  end
+end
+
+pub class BufferPrograms
+  # The programs are held for a question over the workspace, which asks for one after the other, until this many bytes
+  # live; a small one keeps some 20 MB. They are given up together, with the tables their places are read through, and
+  # after so many compiles, since those tables only grow: but for the last program of a buffer that does not type-check,
+  # which cannot be made again.
+  LIVE     = 268435456_u64
+  COMPILES =            32
+
+  @held : Hash(String, HeldProgram) = Hash(String, HeldProgram).new
+  # The program the last answer was asked of.
+  @compiler : Compiler? = nil
+  getter spawns : Array(SpawnNote) = [] of SpawnNote
+  @compiles : Int32 = 0
+  @verdicts : Hash(String, Verdict) = Hash(String, Verdict).new
+  @made : Int32 = 0
+  # The stamps read for the request being answered: a file is asked for by every verdict that read it.
+  @fresh : Hash(String, UInt64) = Hash(String, UInt64).new
+
+  def initialize(@workspace : Workspace, @config_path : String?)
+  end
+
+  # The next request reads the files anew.
+  def forget_stamps : Nil
+    @fresh = Hash(String, UInt64).new unless @fresh.empty?
+  end
+
+  def close(path : String) : Nil
+    @verdicts.delete(path)
+    @held.delete(path)
+    @compiler = nil
+  end
+
+  # Makes room for the next program.
+  private def give_up : Nil
+    @compiler = nil
+    @compiles += 1
+    full = IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
+    if full || @compiles >= COMPILES
+      kept = Hash(String, HeldProgram).new
+      @held.each { |path, held| kept[path] = held if last_of_broken?(path) } unless full
+      @held = kept
+      @compiles = 0
+      if kept.empty?
+        LocationTable.reset
+        MacroTrace.reset
+      end
+    end
+    # What the last compile made is garbage now, or held.
+    Compiler.forget_typed_program
+    clear_dead_stack
+    collect_garbage
+  end
+
+  private def last_of_broken?(path : String) : Bool
+    verdict = @verdicts[path]?
+    !verdict.nil? && !verdict.clean? && !@workspace.document_at(path).nil?
+  end
+
+  # A file as it stands: its buffer, or its size and time on the disk; 0 where there is none.
+  private def stamp(path : String) : UInt64
+    if known = @fresh[path]?
+      return known
+    end
+    made = 0_u64
+    if text = EntrySource.given(path)
+      made = 14695981039346656037_u64
+      text.each_byte { |byte| made = (made ^ byte.to_u64) &* 1099511628211_u64 }
+    elsif info = File.info?(path)
+      made = info.size.to_u64 &* 1099511628211_u64 &+ info.modification_time.to_u64 &+ 1_u64
+    end
+    @fresh[path] = made
+    made
+  end
+
+  # Whether the files *stamps* are of stand as they did.
+  private def current?(stamps : Hash(String, UInt64)) : Bool
+    stamps.each { |path, was| return false unless stamp(path) == was }
+    true
+  end
+
+  # The verdict kept for *path*, when a compile of *text* made now would say the same.
+  def kept(path : String, text : String) : Verdict?
+    if known = @verdicts[path]?
+      return known if known.text == text && current?(known.stamps)
+    end
+    nil
+  end
+
+  # What a compile of *text* as the file *path* says; nothing to rely on once the compile was given up (CompileStop).
+  def verdict(path : String, text : String) : Verdict
+    if known = kept(path, text)
+      return known
+    end
+    made = compile(path, text)
+    return made if CompileStop.met?
+    @verdicts[path] = made
+    if made.clean? && (document = @workspace.document_at(path))
+      document.clean = text if document.text == text
+    end
+    made
+  end
+
+  # The typed program of *text* as *path*, or nil when it does not type-check.
+  def exactly(path : String, text : String) : TypedProgram?
+    held = @held[path]?
+    unless held && held.text == text && current?(held.stamps)
+      compile(path, text)
+      held = @held[path]?
+    end
+    answer(held)
+  end
+
+  private def answer(held : HeldProgram?) : TypedProgram?
+    @compiler = held ? held.compiler : nil
+    @spawns = held ? held.spawns : [] of SpawnNote
+    held ? held.typed : nil
+  end
+
+  # The program a question about a place of a buffer is answered from: the buffer's, or while it does not type-check the
+  # last text's that did, laid over the buffer's lines. A buffer another file broke has the program it had.
+  def answering(path : String, text : String) : TypedProgram?
+    return exactly(path, text) if verdict(path, text).clean?
+    document = @workspace.document_at(path)
+    good = document ? document.clean : nil
+    return nil if good.nil?
+    laid = WireText.rebase(good, text)
+    held = @held[path]?
+    return answer(held) if held && laid == good && held.text == good
+    exactly(path, laid)
+  end
+
+  # The program held for the last text of a buffer that type-checked, when its lines are the buffer's and what the buffer
+  # itself says is not known yet: what is asked while a person types is not to wait for that.
+  def ready(path : String, text : String) : TypedProgram?
+    document = @workspace.document_at(path)
+    good = document ? document.clean : nil
+    held = @held[path]?
+    return nil if good.nil? || held.nil? || kept(path, text)
+    WireText.rebase(good, text) == held.text ? answer(held) : nil
+  end
+
+  # The files the program of a buffer read its modules from, by the path each is imported by. A package's module is where
+  # the manifest says, which its path does not.
+  def module_files(path : String, text : String) : Hash(String, String)
+    found = Hash(String, String).new
+    return found if answering(path, text).nil?
+    if compiler = @compiler
+      compiler.loader.resolutions.each do |key, named|
+        file = HostNames.expanded(named.file)
+        found[named.canonical] = file
+        # As the program's own files write it, a package's short name among them.
+        found[key[1, key.bytesize - 1]] = file if key.starts_with?("|")
+      end
+    end
+    found
+  end
+
+  # The entries whose program may read one of *files*: those files' own modules, and what imports one of them, directly or
+  # through another. An entry with no header cannot be placed and is one of them, and all are when a file is no entry's;
+  # with *added* the files are entries whether the workspace has them or not.
+  def reaching(files : Array(String), added : Bool = false) : Array(Tuple(String, String))
+    entries = @workspace.entries
+    files.each do |file|
+      next if !added || entries.any? { |entry| entry[0] == file }
+      if text = @workspace.text_at(file)
+        entries << {file, text}
+      end
+    end
+    headers = entries.map { |entry| IyiPath.module_header_of(entry[1]) }
+    reached = Set(String).new
+    files.each do |file|
+      at = entries.index { |entry| entry[0] == file }
+      header = at ? headers[at] : nil
+      return entries if header.nil?
+      reached.add(header)
+    end
+    imports = entries.map { |entry| BufferPrograms.imports(entry[1]) }
+    grew = true
+    while grew
+      grew = false
+      headers.each_with_index do |header, index|
+        next if header.nil? || reached.includes?(header)
+        if imports[index].any? { |path| reached.includes?(path) }
+          reached.add(header)
+          grew = true
+        end
+      end
+    end
+    found = [] of Tuple(String, String)
+    entries.each_with_index do |entry, index|
+      header = headers[index]
+      found << entry if header.nil? || reached.includes?(header)
+    end
+    found
+  end
+
+  # The modules a text imports, read off its lines: a buffer being edited has them while it does not parse.
+  def self.imports(text : String) : Array(String)
+    found = [] of String
+    text.each_line do |raw|
+      line = raw.lstrip
+      line = line[4, line.bytesize - 4] if line.starts_with?("pub import ")
+      next unless line.starts_with?("import ")
+      size = 7
+      while size < line.bytesize && (line.byte_at(size) == 47_u8 || line.byte_at(size) == 95_u8 || line[size].ascii_alphanumeric?)
+        size += 1
+      end
+      found << line[7, size - 7] if size > 7
+    end
+    found
+  end
+
+  # The compiler that made the program answered from last, for what is not in the typed program.
+  def compiler : Compiler?
+    @compiler
+  end
+
+  private def compile(path : String, text : String) : Verdict
+    return Verdict.new(text, [] of Diagnostic, Hash(String, UInt64).new, "0") if CompileStop.met?
+    give_up
+    MacroTrace.on = true
+    given = EntrySource.given(path)
+    EntrySource.give(path, text)
+    met = Set(String).new
+    BuildInputs.met = met
+    found = [] of Diagnostic
+    ended = ModErrors.caught { found = analyse(path) }
+    # Whatever a phase of the compiler ends with is said of the file; the server goes on.
+    found = [Diagnostic.whole(ended)] if ended
+    BuildInputs.met = nil
+    given ? EntrySource.give(path, given) : EntrySource.withdraw(path)
+    stamps = Hash(String, UInt64).new
+    met.each { |file| stamps[File.expand_path(file)] = 0_u64 }
+    stamps.delete(path)
+    stamps.keys.each { |file| stamps[file] = stamp(file) }
+    compiler = @compiler
+    typed = compiler ? compiler.analysed : nil
+    @held[path] = HeldProgram.new(text, typed, compiler, stamps, SpawnNotes.all) if found.empty? && compiler && typed
+    @made += 1
+    Verdict.new(text, found, stamps, @made.to_s)
+  end
+
+  private def analyse(path : String) : Array(Diagnostic)
+    opts = CompilerOptions.new
+    opts.prelude = "iyi/prelude"
+    opts.no_codegen = true
+    opts.color = false
+    # Where each of the program's spawns runs is an inlay hint.
+    opts.explain_spawn = "program"
+    opts.filenames = [path]
+    compiler = Analysis.compiler(opts, "lsp", @config_path)
+    return [Diagnostic.whole(compiler)] if compiler.is_a?(String)
+    PortWarnings.reset
+    PortWarnings.watch(true, ["lib"])
+    compiler.compile(path)
+    if refusal = compiler.refusal
+      found = compiler.error_frames.map { |error| Diagnostic.of(error, path) }
+      return found.empty? ? [Diagnostic.whole(refusal)] : found
+    end
+    @compiler = compiler
+    [] of Diagnostic
+  end
+end

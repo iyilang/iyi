@@ -68,6 +68,7 @@ pub class Builder
   # An integer constant. An integer wider than 64 bits gets every word: the sign extension of `value`.
   def const_int(type : IrType, value : Int64) : Inst
     raise "a ConstInt needs an integer type, not #{type}" unless type.int?
+    return @module.small_constant(type, value) if value >= 0_i64 && value < 64_i64 && type.bits <= 64
     inst = Inst.new(Op::ConstInt, type, nil, value, nil, nil, nil)
     if type.bits > 64
       sign = value < 0_i64 ? -1_i64 : 0_i64
@@ -756,8 +757,12 @@ pub class Builder
   # ---- calls --------------------------------------------------------------------------
 
   def call(fn_type : IrType, callee : Value, args : Array(Value), name : String = "") : Inst
-    cc = callee.is_a?(Function) ? callee.as(Function).call_convention : CallConv::C
-    call_aux(CallAux.new(fn_type, cc), callee, args, name)
+    if callee.is_a?(Function)
+      fn = callee.as(Function)
+      aux = fn.fn_type == fn_type ? fn.call_aux : CallAux.new(fn_type, fn.call_convention)
+      return call_aux(aux, callee, args, name)
+    end
+    call_aux(CallAux.new(fn_type, CallConv::C), callee, args, name)
   end
 
   def call(fn_type : IrType, callee : Value, arg1 : Value, name : String = "") : Inst

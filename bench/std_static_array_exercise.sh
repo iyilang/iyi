@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every static_array section reported"
-for phrase in "== new" "== index" "== compare" "== fill"; do
+for phrase in "== new" "== index" "== compare" "== fill" "== literal"; do
   if ! grep -q "$phrase" "$WORK/static_array-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -246,6 +246,13 @@ prove_fails "to_s into an IO written as the array's" broken_to_s_io "ASSERTION F
   '  def to_s(io : IO) : Nil
     io.write(to_s)' '  def to_s(io : IO) : Nil
     io.write(to_a.to_s)'
+
+# The literal macro reading the first tuple member for every slot: the
+# exercise compiles in an unmarked module, and the first literal assertion
+# sees the wrong values.
+prove_fails "the [] macro taking the first element for every slot" broken_literal "ASSERTION FAILED: a literal builds the array" \
+  '    ::StaticArray(typeof({{args.splat}}), {{args.size}}).new { |%index| %values[%index] }' \
+  '    ::StaticArray(typeof({{args.splat}}), {{args.size}}).new { |%index| %values[0] }'
 
 echo
 if [ "$status" -eq 0 ]; then

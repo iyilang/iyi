@@ -1,0 +1,67 @@
+# A variable declared a union with a proc type that returns Nil holds a proc of another result as a member of its own, whichever
+# comes first: the def that reads it, typed alone or called, or the assignment.
+class Button
+  getter on : (Int32 -> Nil)? = nil
+
+  def put(x) : Nil
+    @on = x
+  end
+
+  def press(k : Int32) : String
+    if h = @on
+      r = h.call(k)
+      "#{r.inspect} #{typeof(r)} #{typeof(@on)}"
+    else
+      "none #{typeof(@on)}"
+    end
+  end
+end
+
+class Box(T)
+  @on : (T -> Nil)?
+  @@all : (Int32 -> Nil) | Int32 = 3
+
+  def put(x) : Nil
+    @on = x
+  end
+
+  def show : String
+    "#{typeof(@on)} #{typeof(@@all)}"
+  end
+
+  def self.all(x) : Nil
+    @@all = x
+  end
+end
+
+class Last
+  @@last : (Int32 -> Nil)? = ->(x : Int32) { x + 1 }
+
+  def self.last : String
+    typeof(@@last).to_s
+  end
+end
+
+class Kept
+  @maybe : (Int32 -> Nil)?
+
+  def initialize(@maybe = nil)
+  end
+
+  def types : String
+    "#{typeof(@maybe)}"
+  end
+end
+
+b = Button.new
+puts b.press(1)
+b.put(->(x : Int32) { x * 2 })
+puts b.press(2)
+b.put(->(x : Int32) { puts x })
+puts b.press(3), typeof(b.on)
+a = Box(Int32).new
+puts a.show, Box(String).new.show
+a.put(->(x : Int32) { x })
+Box.all(->(x : Int32) { "s" })
+puts a.show, Last.last
+puts Kept.new(->(x : Int32) { x }).types

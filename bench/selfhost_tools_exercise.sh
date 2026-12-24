@@ -7,6 +7,9 @@
 # fixture tree, and must print the same on both streams, end with the same status and leave the same files. What is not the
 # same yet is a line of bench/selfhost_tools.floor, which only shrinks.
 #
+# Module downloads run under both too (bench/lib/selfhost_mod_cases.py): a proxy that serves what no honest one does, sums
+# that do not match and the patterns that keep a private module from the proxy. All of them are the same.
+#
 # Each mutation proof breaks one answer in the port's source, builds that stage one and asks one case of the table.
 #
 #   bash bench/selfhost_tools_exercise.sh
@@ -58,7 +61,15 @@ echo "== 2. Every command line under both compilers"
 compare --port "$WORK/instP" --floor "$REPO/bench/selfhost_tools.floor" || status=1
 
 echo
-echo "== 3. Mutation proofs"
+echo "== 3. Module downloads under both compilers"
+downloads() {
+  mkdir -p "$WORK/downloads"
+  "$PY" "$REPO/bench/lib/selfhost_mod_cases.py" --hosted "$WORK/instH/bin/iyi" --work "$WORK/downloads" "$@"
+}
+downloads --port "$WORK/instP/bin/iyi" || status=1
+
+echo
+echo "== 4. Mutation proofs"
 # asks NAME...: the cases of those names under a stage one built from the source as it stands; 1 when one differs.
 asks() {
   local names=() one
@@ -69,8 +80,14 @@ asks() {
   fi
   install_iyi "$WORK/instM" "$WORK/mutant" || return 2
   for one in "$@"; do names+=(--only "$one"); done
-  compare --port "$WORK/instM" "${names[@]}"
+  if [ "${ASKED:-lines}" = downloads ]; then
+    downloads --port "$WORK/instM/bin/iyi" "${names[@]}"
+  else
+    compare --port "$WORK/instM" "${names[@]}"
+  fi
 }
+# asks_downloads NAME...: as asks, of the module downloads.
+asks_downloads() { ASKED=downloads asks "$@"; }
 COMMAND="$REPO/src/compiler/command"
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -142,6 +159,133 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
   '    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }' '    nil' \
   -- asks "check hello.iyi err.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a line of a macro's text is a line of the file" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
+  ' && place.macro_text.nil?' '' \
+  -- asks "check --explain-spawn spawn_macro.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the edit of a refused call is lost" "$REPO/src/compiler/semantic/error_report.iyi" \
+  '      frame.edit = site.edit
+      if (cause' '      if (cause' \
+  -- asks "fix spawn_old.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what unsafe code a spawn reaches is not noted" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
+  '    reaching.each { |note| @@notes << SpawnNote.new(note.location, SpawnNotes.reaches(note.unsafe), false, true, "") }' '    nil' \
+  -- asks "check --explain-spawn spawn_raw.iyi" || status=1
+
+MODULES="$REPO/src/compiler/mod"
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a private module's pattern is read as its name" "$MODULES/proxy.iyi" \
+  '        all = File.match?(parts[i], segment)' '        all = File.match?(segment, parts[i])' \
+  -- asks_downloads "private *.test" "private */*/l?b" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "only ASCII letters have a case" "$MODULES/zip.iyi" \
+  '      folded = Unicode.downcase(prefix)' '      folded = prefix.downcase' \
+  -- asks_downloads "names that differ in case, not in ASCII" "a letter's other sign" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused download stays in the cache" "$MODULES/modfile.iyi" \
+  '    paths.each { |path| FileUtils.rm_rf(path) }' '    nil' \
+  -- asks_downloads "a symlink" "another module" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an archive's sizes are read as if they fit" "$MODULES/zip.iyi" \
+  'start.to_i64 == central_start.to_i64' 'start.to_i == central_start.to_i' \
+  -- asks_downloads "a directory at 2 GiB" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "doc takes a type's name for a module's" "$COMMAND/doc.iyi" \
+  '    return false if first.nil? || !first.ascii_uppercase?' '    return false if first != nil' \
+  -- asks "doc String" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what a facade hands on is not in the pack" "$COMMAND/context.iyi" \
+  '        next if !edge.exported || seen.includes?(edge.module_name)' '        next if edge.exported' \
+  -- asks "the surface of a module" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a new requirement breaks nothing" "$COMMAND/release.iyi" \
+  'breaking = !@gone.empty? || !@asked.empty?' 'breaking = !@gone.empty?' \
+  -- asks "a release that asks more of an implementer" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "get counts nothing new" "$COMMAND/impact.iyi" \
+  '    @lines << "  and #{new_count} new" if new_count > 0' '    nil' \
+  -- asks "what a get changes in what the project uses" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an artifact with a changed source is used" "$REPO/src/compiler/artifact/shelf.iyi" \
+  'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
+  -- asks "an artifact that is not its module" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a program's object has no runtime" "$REPO/src/compiler/native/driver.iyi" \
+  '  object_bytes(merge_objects(objects[from, 2]))' '  object_bytes(merge_objects(objects[from, 1]))' \
+  -- asks "an object brings the runtime its program calls" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an arm of a macro's condition that did not run is not told" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      passed_over(ran ? mi.else : mi.then)' '      nil' \
+  -- asks "how often the lines of macros ran" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a tool that found something has failed" "$COMMAND/mcp.iyi" \
+  '    told(id, said, !answered?(name, said, ran.success?))' '    told(id, said, !ran.success?)' \
+  -- asks "the verbs as tools over a stream" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an error met by way of another def is told there" "$REPO/src/compiler/semantic/error_report.iyi" \
+  '      return refusals[i].origin if refusals[i].reason.object_id == message.object_id' '      return refusals[i] if refusals[i].reason.object_id == message.object_id' \
+  -- asks "an error several defs run into" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a dropped result inside a list is not told" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  '      discarded(expression) if index < last # discarded-statement' '      nil' \
+  -- asks "check must.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the last call of a def that answers nil is not told" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  '      discarded(target.body) if answered && answered.nil_type? # nil-def-discards' '      nil' \
+  -- asks "check must.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the last value of a list counts as dropped" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  'discarded(expression) if index < last # discarded-statement' 'discarded(expression)' \
+  -- asks "check must.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a requirement is said to be the root's" "$REPO/src/compiler/mod/resolver.iyi" \
+  'queue << Edge.new(manifest.path, requirement.version, asked)' 'queue << Edge.new(root.path, nil, asked)' \
+  -- asks "graph and why" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "clean removes a program that changed" "$COMMAND/build_inputs.iyi" \
+  '    file_stamp(output) == unhex(parts[2]) ? output : nil                                              # cleaned-unchanged' '    output' \
+  -- asks "clean removes what was built here" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "clean removes what another directory built" "$COMMAND/build_inputs.iyi" \
+  ' || lines[1] != "w #{hex(Dir.current)}" # cleaned-from-here' '' \
+  -- asks "clean removes what was built here" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "clean removes a program outside the directory" "$COMMAND/build_inputs.iyi" \
+  $'    return nil unless File.real_path(output).starts_with?(File.join(File.real_path(Dir.current), "")) # cleaned-under-here\n' '' \
+  -- asks "clean removes what was built here" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "main.iyi comes before src/main.iyi" "$COMMAND/driver.iyi" \
+  '["src/main.iyi", "main.iyi"]' '["main.iyi", "src/main.iyi"]' \
+  -- asks "run . [cwd proj]" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "two expansions of a macro count as one place" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  '"#{place}:#{place.text_index}"' '"#{place}"' \
+  -- asks "each expansion of a macro is told" || status=1
 
 echo "  $MUTATIONS_RUN mutations tried"
 echo

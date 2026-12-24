@@ -1,0 +1,16 @@
+# A `new` on a class held as a value takes every class it may be, one whose `initialize` a module gives it too.
+class Base
+  def initialize(x : Int32)
+  end
+end
+
+module Pair
+  def initialize(x : Int32, y : Int32)
+  end
+end
+
+class Kid < Base
+  include Pair
+end
+
+[Base, Kid].each { |kind| kind.new(3) }

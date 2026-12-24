@@ -1,11 +1,9 @@
 # `iyi get`, ported from src/compiler/iyi/command/get.cr: a requirement added, moved or brought up to date. Nothing is
 # written until the whole graph has resolved, every selection is checked out and iyi.sum has agreed with each.
-#
-# What the move changes in the lines this project writes (get_impact.cr) needs both versions' compiled surfaces, which
-# this compiler does not write yet, and is not said.
 
 module compiler/command/get
 
+import compiler/command/impact::{Impact}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/mod/fetcher::{Fetcher}
 import compiler/mod/installer::{Installer}
@@ -22,7 +20,7 @@ pub class GetCommand
   @check_only : Bool
   @short_name : String?
 
-  def initialize(options : Hash(String, String))
+  def initialize(options : Hash(String, String), @config_path : String?)
     paths = options["paths"]?
     @wanted = paths ? paths.split('\n') : [] of String
     @upgrade_all = options["upgrade"]? == "true"
@@ -52,11 +50,16 @@ pub class GetCommand
     previous = [] of Selection
     ModErrors.caught { Installer.selections(dir, root).each { |selection| previous << selection } }
     reaches = reach_lines(dir, root, previous, resolved)
+    changed = Impact.new(dir, updated, @config_path).lines(previous, resolved)
     File.write(manifest, text)
     report(chosen, root, updated, resolved.map { |row| row[0] })
     unless reaches.empty?
       STDOUT.puts "what the change reaches:"
       reaches.each { |line| STDOUT.puts "  #{line}" }
+    end
+    unless changed.empty?
+      STDOUT.puts "what the move changes in what this project uses:"
+      changed.each { |line| STDOUT.puts "  #{line}" }
     end
     0
   end

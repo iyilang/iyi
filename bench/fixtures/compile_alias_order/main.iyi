@@ -1,0 +1,67 @@
+# Overloads of which one is written with an alias of a generic, beside a named tuple, `self` and a splat: which is tried first.
+alias Row = {a: Int32}
+alias Pair = {Int32, String}
+alias Ints = Array(Int32)
+
+def f(x : {a: Int32 | String}) : String
+  "wide"
+end
+
+def f(x : Row) : String
+  "row"
+end
+
+def f(x : Row | Nil) : String
+  "nilable"
+end
+
+def g(x : Ints) : String
+  "ints"
+end
+
+def g(x : Tuple(*Pair)) : String
+  "pair"
+end
+
+def g(x : {Int32, String | Int32}) : String
+  "wide"
+end
+
+def g(x : NamedTuple(b: String, a: Int32)) : String
+  "named"
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+
+  def h(x : Ints) : String
+    "ints"
+  end
+
+  def h(x : self) : String
+    "self"
+  end
+
+  def h(x : Array(T)) : String
+    "array"
+  end
+end
+
+class Held(A, B)
+end
+
+# The arrows are written the same, and the narrower first argument goes first.
+def k(x : Held(_, (Int32 -> Int32))) : String
+  "any"
+end
+
+def k(x : Held(Ints, (Int32 -> Int32))) : String
+  "ints"
+end
+
+puts k(Held(Array(Int32), Proc(Int32, Int32)).new), k(Held(Char, Proc(Int32, Int32)).new)
+puts f({a: 1}), f({a: "s"}), f(nil)
+puts g({1, "s"}), g({1, 2}), g([1]), g({b: "s", a: 1}), g({a: 1, b: "s"})
+b = Box(Char).new('c')
+puts b.h(b), b.h([1]), b.h(['c'])

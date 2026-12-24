@@ -8,16 +8,16 @@ import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/semantic/arrival_hints::{ArrivalHints}
-import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
 import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?, underscore}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
-import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
 # What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
@@ -238,11 +238,15 @@ pub class ErrorReport
     outer
   end
 
+  HOOKS = ["inherited", "included", "extended", "finished", "method_added"]
+
   # *told* inside the macro calls whose expansions hold its place, for what hosted reads after it expanded them.
   def self.in_expansions(told : ErrorFrame) : ErrorFrame
     frame = told
     place = told.location
     while place && (text = place.macro_text || place.pasted_by) && (site = text.site)
+      # Hosted reads what a hook wrote where the hook is run, inside no expansion of a call.
+      return frame if HOOKS.includes?(text.name)
       outer = ErrorFrame.new("expanding macro", site, text.name.starts_with?("macro_") ? 0 : text.name.size)
       outer.inner = frame
       frame = outer
@@ -315,17 +319,18 @@ pub class ErrorReport
     ErrorFrame.new(message, nil)
   end
 
+  # The refusal that said *message*, where it was first met.
   private def refusal_of(message : String) : Refusal?
     refusals = @visitor.refusals
     i = refusals.size - 1
     while i >= 0
-      return refusals[i] if refusals[i].reason.object_id == message.object_id
+      return refusals[i].origin if refusals[i].reason.object_id == message.object_id
       i -= 1
     end
     return nil if ErrorSites.exactly(message)
     i = refusals.size - 1
     while i >= 0
-      return refusals[i] if refusals[i].reason == message
+      return refusals[i].origin if refusals[i].reason == message
       i -= 1
     end
     nil
@@ -335,6 +340,7 @@ pub class ErrorReport
     node = refusal.node
     if site = ErrorSites.exactly(refusal.reason)
       frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
+      frame.edit = site.edit
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
         nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
@@ -386,6 +392,10 @@ pub class ErrorReport
     if hint.is_a?(UndefinedMethodHint)
       if receiver = hint.as(UndefinedMethodHint).call.obj
         return OwnerTrace.new(@visitor, hint.as(UndefinedMethodHint).owner, @root).of(receiver, body)
+      end
+    elsif hint.is_a?(ReceiverHint)
+      if receiver = hint.call.obj
+        return OwnerTrace.new(@visitor, hint.owner, @root).of(receiver, body)
       end
     elsif hint.is_a?(AnswerHint)
       return OwnerTrace.new(@visitor, hint.as(AnswerHint).answered, @root).of_answer(hint.as(AnswerHint).definition)
@@ -522,7 +532,7 @@ pub class ErrorReport
         found << reach
       end
     end
-    if wanted = expected.find { |type| type.is_a?(TraitType) }
+    if wanted = expected.find { |type| type.is_a?(TraitType) || type.is_a?(GenericTraitInstanceType) }
       plain = actual.devirtualize
       if plain.is_a?(UnionType)
         found << union_lacks_trait(plain.as(UnionType), wanted, argument)
@@ -587,6 +597,8 @@ pub class ErrorReport
   # A type the compiler or iyi's prelude declares.
   private def prelude_type?(owner : Type) : Bool
     return false unless StdHints.prelude?
+    # The metaclass of a generic's instance (`Array(Int32).foo`) is no MetaclassType in hosted: nothing is said of it.
+    return false if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(GenericModuleInstanceMetaclassType)
     type = TypeQueries.instance_type(owner)
     type = type.as(GenericInstanceType).generic_type if type.is_a?(GenericInstanceType)
     return false unless type.is_a?(NamedType)
@@ -687,8 +699,9 @@ pub class ErrorReport
     exporting = [] of ModuleType
     hiding = [] of ModuleType
     @constants.units.each do |unit|
-      next unless unit.defs.has_key?(name)
-      if unit.exported_names.includes?(name)
+      defs = unit.defs[name]?
+      next if defs.nil?
+      if defs.any? { |item| !iyi_unexported?(unit, item.visibility) }
         exporting << unit
       else
         hiding << unit

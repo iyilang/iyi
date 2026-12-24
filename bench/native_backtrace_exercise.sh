@@ -85,9 +85,9 @@ pdb_lines_equal() {
   return 1
 }
 
-check_tables() { # one rebuild of both harnesses and every check; 1 when a table is not as reviewed
-  build_harness elf_tables elf_tables || return 1
-  build_harness pdb_tables pdb_tables || return 1
+check_tables() { # one rebuild of both harnesses and every check; 1 when a table is not as reviewed, 2 when one does not build
+  build_harness elf_tables elf_tables || return 2
+  build_harness pdb_tables pdb_tables || return 2
   elf_tables_equal x86_64 x86_64-unknown-linux-gnu && elf_tables_equal aarch64 aarch64-unknown-linux-gnu && pdb_lines_equal
 }
 
@@ -113,9 +113,9 @@ prove_mutation 'the place rbp is saved at is a word off' "$REPO/src/compiler/nat
 prove_mutation 'a call row has the wrong column' "$REPO/src/compiler/native/obj/dwarf.iyi" \
   'put_uleb(w, row.column.to_i64)' 'put_uleb(w, row.column.to_i64 + 1_i64)' -- check_tables_quiet || status=1
 prove_mutation 'the search index is not sorted' "$REPO/src/compiler/native/link/elf_exe.iyi" \
-  'order = order.sorted_by { |i| starts[i] } unless sorted' 'order = order' -- check_tables_quiet || status=1
+  'order = order.sorted_by { |i| starts[i] } unless sorted' 'order.sorted_by { |i| starts[i] } unless sorted' -- check_tables_quiet || status=1
 prove_mutation 'the program header of the index is left out' "$REPO/src/compiler/native/link/elf_exe.iyi" \
-  '@nph = @nph + 1_i64 if @fde_count > 0_i64' '@nph = @nph' -- check_tables_quiet || status=1
+  '@nph = @nph + 1_i64 if @fde_count > 0_i64' '@nph = @nph + 0_i64 if @fde_count > 0_i64' -- check_tables_quiet || status=1
 prove_mutation 'a line block names the wrong line' "$REPO/src/compiler/native/obj/pdb.iyi" \
   'body.put_le(row[2].to_i64 & 0xffffff_i64 | 0x80000000_i64, 4)' 'body.put_le((row[2].to_i64 + 1_i64) & 0xffffff_i64 | 0x80000000_i64, 4)' -- check_tables_quiet || status=1
 
@@ -249,6 +249,10 @@ prove_mutation 'an initializer sets the frame pointer' "$REPO/src/compiler/nativ
 fi
 prove_mutation 'a def call is given no place' "$REPO/src/compiler/lower/call.iyi" \
   '  set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
-  mark = fun_raises(low, target, func.name)' '  mark = fun_raises(low, target, func.name)' -- check_mutant || status=1
+  mark = 0
+  if low.marks
+    mark = fun_raises(low, target, func.name)' '  mark = 0
+  if low.marks
+    mark = fun_raises(low, target, func.name)' -- check_mutant || status=1
 
 exit "$status"

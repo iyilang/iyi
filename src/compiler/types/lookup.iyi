@@ -1,14 +1,16 @@
 module compiler/types/lookup
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
+import compiler/syntax/ast::{AlignOf, ASTNode, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NumberLiteral, OffsetOf, Path, ProcNotation, Self, SizeOf, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
 import compiler/semantic/error_sites::{ErrorSites}
-import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported, UndefinedConstantHint}
-import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
+import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported, ScopePaths, UndefinedConstantHint}
+import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathValue}
+import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, NumberValueType, PointerInstanceType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
+import compiler/foundation/errors::{raise}
 
 # A written type that does not resolve. Its message is the one the hosted
 # compiler raises for the same written type, so the two can be compared.
@@ -86,7 +88,71 @@ pub class TypeLookup
     if node.is_a?(Underscore)
       return LookupError.new("can't use underscore as generic type argument")
     end
+    if node.is_a?(NumberLiteral)
+      return NumberValueType.new(program, node)
+    end
+    if size_operator?(node)
+      number = number_argument(scope, node)
+      return number if number.is_a?(LookupError)
+      return NumberValueType.new(program, number) if number
+    end
     LookupError.new("expected type, got #{node.to_s}")
+  end
+
+  private def size_operator?(node : ASTNode) : Bool
+    node.is_a?(SizeOf) || node.is_a?(AlignOf) || node.is_a?(InstanceSizeOf) || node.is_a?(InstanceAlignOf) || node.is_a?(OffsetOf)
+  end
+
+  # The number the type argument *node* names: a literal, a constant whose value is one, or the size or alignment of a type
+  # (hosted Generic#update, bindings.cr 684-742); nil for an argument that names a type.
+  def number_argument(scope : ModuleType, node : ASTNode) : NumberLiteral | LookupError | Nil
+    return node if node.is_a?(NumberLiteral)
+    if node.is_a?(Path)
+      found = find_path(instance_scope(scope), node, true)
+      return found.is_a?(Const) ? constant_number(node, found) : nil
+    end
+    return nil unless size_operator?(node)
+    measured : ASTNode? = nil
+    measured = node.exp if node.is_a?(SizeOf) || node.is_a?(AlignOf)
+    if measured && !measured.is_a?(TypeOf)
+      type = lookup(scope, measured)
+      return type if type.is_a?(LookupError)
+      if bytes = scalar_size(type.remove_typedef)
+        return NumberLiteral.new(bytes.to_s).at(node).as(NumberLiteral)
+      end
+    end
+    LookupError.new(ErrorSites.looked_up(node, "#{node.to_s} as a type argument is not ported yet"))
+  end
+
+  # The number of a constant written as a type argument. Hosted evaluates a value that is no literal as an enum's member is
+  # (MathInterpreter).
+  private def constant_number(node : Path, found : Const) : NumberLiteral | LookupError
+    value = found.value
+    return value if value.is_a?(NumberLiteral)
+    folded = MathInterpreter.new(nil, ScopePaths.new(program, found.namespace || program)).interpret(value)
+    return NumberLiteral.new(folded.decimal, folded.kind) if folded.is_a?(MathValue)
+    return LookupError.new(ErrorSites.looked_up(value, "invalid constant value")) if folded.as(MathError).message == "invalid constant value"
+    LookupError.new(ErrorSites.looked_up(node, "the constant #{node.to_s} as a type argument is not ported yet"))
+  end
+
+  # The bytes a value of *type* takes, and aligns to, where that needs no layout; nil for a type that has one.
+  private def scalar_size(type : Type) : Int32?
+    case type.full_name
+    when "Bool", "Int8", "UInt8", "Void"                then return 1
+    when "Int16", "UInt16"                              then return 2
+    when "Int32", "UInt32", "Float32", "Char", "Symbol" then return 4
+    when "Int64", "UInt64", "Float64"                   then return 8
+    when "Int128", "UInt128"                            then return 16
+    end
+    return 8 if type.is_a?(PointerInstanceType)
+    TypeQueries.reference_like?(type) && !type.nil_type? && !type.module? ? 8 : nil
+  end
+
+  # What the type argument *node* stands for, *found* being what it names: a constant is its number.
+  def type_argument(node : ASTNode, found : Type) : Type | LookupError
+    return found unless found.is_a?(Const)
+    number = constant_number(node.as(Path), found)
+    number.is_a?(LookupError) ? number : NumberValueType.new(program, number)
   end
 
   # ---- paths ----
@@ -182,7 +248,7 @@ pub class TypeLookup
         found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
       elsif hosts && imports_open
         imports_open = false
-        found = program.imported_type?(name)
+        found = program.imported_in_scope?(scope, name)
       end
       if found
         return own ? found : unit_loses_to_program(found, name)
@@ -232,7 +298,7 @@ pub class TypeLookup
         end
       end
     end
-    nil
+    program.body_imported_type?(scope, name)
   end
 
   # A sibling unit module found by walking out through a namespace loses to the program's type of the same name
@@ -491,8 +557,12 @@ pub class TypeLookup
       return @instances.instantiate_generic_module(base_type.as(GenericModuleType), type_args)
     end
     generic = base_type.as(GenericClassType)
+    refuse_numbers(generic, type_args)
     if generic.full_name == "Tuple"
       return @instances.tuple_of(type_args)
+    end
+    if generic.full_name == "StaticArray"
+      return TypeQueries.static_array_sized(program, type_args[0], type_args[1])
     end
     if generic.full_name == "Union"
       return TypeMerge.instantiate_union(program, type_args)
@@ -511,6 +581,15 @@ pub class TypeLookup
       return @instances.pointer_of(type_args[0])
     end
     @instances.instantiate_generic(generic, type_args)
+  end
+
+  # Hosted ProcType, TupleType and GenericUnionType#instantiate: a number is no type of theirs.
+  private def refuse_numbers(generic : GenericClassType, type_args : Array(Type)) : Nil
+    return unless type_args.any? { |arg| arg.is_a?(NumberValueType) }
+    name = generic.full_name
+    return unless name == "Tuple" || name == "Proc" || name == "Union"
+    number = type_args.find { |arg| arg.is_a?(NumberValueType) }.as(NumberValueType)
+    raise(ErrorSites.looked_up(number.literal, "argument to #{name} must be a type, not #{number.full_name}"))
   end
 
   # `NamedTuple(a: T, ...)`: named arguments only.
@@ -556,21 +635,17 @@ pub class TypeLookup
   # The size a written `N` names, with the literal that wrote it: hosted names the instance with that literal
   # (`StaticArray(Int32, 2_u8)`, `+2`), and a literal of another kind is another type (NumberLiteral#==).
   def static_array_written_size(scope : ModuleType, size_node : ASTNode) : StaticSize | LookupError
-    if size_node.is_a?(NumberLiteral)
-      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?
-      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, size_node.as(NumberLiteral))
-    end
-    if size_node.is_a?(Path)
-      found = find_path(instance_scope(scope), size_node.as(Path), true)
-      if found.is_a?(Const)
-        value = found.as(Const).value
-        if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size
-          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?
-          return StaticSize.new(value.as(NumberLiteral).value.to_i64, value.as(NumberLiteral))
-        end
+    number = number_argument(scope, size_node)
+    return number if number.is_a?(LookupError)
+    if number.nil?
+      found = size_node.is_a?(Path) ? find_path(instance_scope(scope), size_node, true) : nil
+      if found && !found.is_a?(TypeParameterType)
+        return LookupError.new("can't instantiate StaticArray(T, N) with N = #{found.to_s} (N must be an integer)")
       end
+      return LookupError.new("a constant size of StaticArray is not ported yet")
     end
-    LookupError.new("a constant size of StaticArray is not ported yet")
+    return size_not_integer(number) unless number.value.to_i?
+    StaticSize.new(number.value.to_i64, number)
   end
 
   # Hosted StaticArrayType#new_generic_instance reads N with `n.value.to_i?`, an Int32: a size past it, or one that is
@@ -585,6 +660,11 @@ pub class TypeLookup
   def lookup_static_array(scope : ModuleType, node : Generic) : Type | LookupError
     elem = lookup(scope, node.type_vars[0])
     return elem if elem.is_a?(LookupError)
+    # A generic declares a variable with its own number (`@slots : StaticArray(T, N)`).
+    if (written = node.type_vars[1]).is_a?(Path)
+      size = find_path(instance_scope(scope), written, true)
+      return TypeQueries.static_array_sized(program, TypeQueries.virtual_type(elem.as(Type)), size) if size.is_a?(TypeParameterType)
+    end
     counted = static_array_size(scope, node.type_vars[1])
     return counted if counted.is_a?(LookupError)
     elem_type = elem.as(Type)
@@ -602,9 +682,6 @@ pub class TypeLookup
     i = 0
     while i < node.type_vars.size
       type_var = node.type_vars[i]
-      if type_var.is_a?(NumberLiteral)
-        return LookupError.new("argument to #{node.name.to_s} must be a type, not #{type_var.to_s}")
-      end
       if type_var.is_a?(Splat)
         spliced = lookup(scope, type_var.as(Splat).exp)
         return spliced if spliced.is_a?(LookupError)
@@ -624,7 +701,9 @@ pub class TypeLookup
       else
         found = lookup(scope, type_var)
         return found if found.is_a?(LookupError)
-        found_type = found.as(Type)
+        named = type_argument(type_var, found.as(Type))
+        return named if named.is_a?(LookupError)
+        found_type = named.as(Type)
         unless can_be_stored?(found_type)
           return LookupError.new(ErrorSites.looked_up(type_var, "can't use #{shown(found_type)} as a generic type argument yet, use a more specific type"))
         end

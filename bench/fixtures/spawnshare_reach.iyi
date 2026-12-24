@@ -1021,7 +1021,7 @@ class Ticker
 
   def self.spawn_reading
     group do |g|
-      g.spawn { @@n } # hosted: stays; gap: class body outside its initializer; site: class_body_write
+      g.spawn { @@n } # hosted: stays; site: class_body_write
       nil
     end
   end
@@ -1347,11 +1347,11 @@ group do |g|
   g.spawn { stale_size }          # hosted: stays; site: stale_claim
   g.spawn { claimed_text_size }   # hosted: parallel; site: claim_text
   g.spawn { claimed_table_read }  # hosted: parallel; site: claim_table
-  g.spawn { claimed_nested_size } # hosted: parallel; gap: ReachProof; site: claim_nested
-  g.spawn { claimed_local_size }  # hosted: parallel; gap: ReachProof; site: claim_local
-  g.spawn { claimed_set_size }    # hosted: parallel; gap: ReachProof; site: claim_set
-  g.spawn { claimed_each_size }   # hosted: parallel; gap: ReachProof; site: claim_each
-  g.spawn { Codes.size }          # hosted: parallel; gap: ReachProof; site: claim_class_var_read
+  g.spawn { claimed_nested_size } # hosted: parallel; site: claim_nested
+  g.spawn { claimed_local_size }  # hosted: parallel; site: claim_local
+  g.spawn { claimed_set_size }    # hosted: parallel; site: claim_set
+  g.spawn { claimed_each_size }   # hosted: parallel; site: claim_each
+  g.spawn { Codes.size }          # hosted: parallel; site: claim_class_var_read
   g.spawn { puts 1 }              # hosted: parallel; site: std_claim
   g.spawn { send_handle }         # hosted: stays; gap: to_unsafe method, which the port does not type; site: lib_to_unsafe
   g.spawn { cleanup.arm }         # hosted: stays; site: defer_literal
@@ -1365,7 +1365,7 @@ group do |g|
   g.spawn { argv_read }           # hosted: parallel; site: argv_claim
   g.spawn { pass_local }          # hosted: stays; site: lib_pass
   g.spawn { splat_proc }          # hosted: parallel; gap: hands on a proc; site: splat_proc
-  g.spawn { mark_x }              # hosted: parallel; gap: ReachProof; site: claim_uncertain
+  g.spawn { mark_x }              # hosted: parallel; site: claim_uncertain
   g.spawn { texts.n }             # hosted: stays; site: for_constant
   g.spawn { top_texts.n }         # hosted: stays
   g.spawn { type_texts.n }        # hosted: stays; site: type_texts

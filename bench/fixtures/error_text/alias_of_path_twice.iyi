@@ -1,0 +1,5 @@
+module Tools
+  alias Size = Int32
+end
+
+alias Tools::Size = Int64

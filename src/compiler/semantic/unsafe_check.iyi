@@ -16,18 +16,18 @@ module compiler/semantic/unsafe_check
 # `Pointer` its caller handed it - a generic instantiated with one, a parameter written without a
 # type or with a free variable - is the caller's raw memory and refused nothing itself.
 #
-# What the semantic verdict does not need is not ported: the warning for a mark nothing needs
-# (`warn_unneeded`), the spawn notes (`spawn_reach`, `iyi_note_unsafe_spawns`), the
-# `Crystal::IYI_UNSAFE_MODULES` list, and one refusal per module (the port
-# raises the first: the entry's, else the first file's, as hosted lists them).
+# Not ported: one refusal per module (the port raises the first: the entry's, else the first
+# file's, as hosted lists them).
 
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/error_text::{ErrorEdit}
 import compiler/foundation/location::{Location}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, ModuleType, PortWarnings, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
+import compiler/semantic/top_level::{AliasType, MetaclassType, ModuleType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
@@ -84,6 +84,11 @@ pub class UnsafeCheck < Visitor
   @places : Hash(String, Set(String))
   @visited : Set(UInt64)
   @pointer : Hash(UInt64, Bool)
+  # `pointer_in?`'s: the types whose answer is being worked out, outermost first; the lowest index into them the answer being
+  # worked out met; and the types answered false while they met one still being worked out, each with the lowest index it met.
+  @pointer_open : Array(UInt64) = [] of UInt64
+  @pointer_low : Int32 = 0x7fffffff
+  @pointer_pending : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   @contracts : Hash(UInt64, String)
   @no_contract : Set(UInt64)
   # The receiver each typed def instance was typed for (hosted Def#owner of a typed def).
@@ -157,12 +162,14 @@ pub class UnsafeCheck < Visitor
     root.accept(declared)
     typed = Set(String).new
     @visitor.typed_instances.each do |instance|
-      typed.add(instance.definition.location.to_s) if @visited.includes?(instance.definition.object_id)
+      place = instance.definition.location
+      next if place.nil? || !candidates.includes?(place.filename)
+      typed.add(place.to_s) if @visited.includes?(instance.definition.object_id)
     end
     candidates.each do |file|
       next if declared.places.any? { |place| place.filename == file && !typed.includes?(place.to_s) }
-      text = File.read?(file)
-      next if !text.is_a?(String) || text.includes?("{%")
+      text = EntrySource.read?(file)
+      next if text.nil? || text.includes?("{%")
       mark = marks[file]
       written = text.split('\n')[mark.line_number - 1]? || ""
       label = UnsafeCheck.module_header_of(file) || UnsafeCheck.relative_filename(canonical(file))
@@ -263,16 +270,38 @@ pub class UnsafeCheck < Visitor
     end
     pointer_typed(node)
     each_target(node) do |target|
-      if contract = contract_of(target)
+      if (contract = contract_of(target)) && told_place(node)
         note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise", contract_hint(target), "calls `#{target.name}`, whose caller keeps `#{contract}`")
       end
     end
+    if (named = node.named_args) && named.any? { |argument| argument.name == "pinned" }
+      each_target(node) do |target|
+        if call = pinnable_call(target)
+          note(node, "`pinned:` on `#{call}` runs the block's unit in the shared heap, which the compiler decides",
+            "leave `pinned:` out: the compiler pins a crossing that reaches an owning type without `lends:` (SPEC.md III.4.19), ",
+            "passes `pinned:` to `#{call}`")
+        end
+      end
+    end
     if lib_call = @visitor.lib_call_target?(node)
-      if c_fun = lib_call.lib_fun
+      if (c_fun = lib_call.lib_fun) && told_place(node)
         note(node, "`#{c_fun.name}` is a C function the compiler does not check", "", "calls the C function `#{c_fun.name}`")
       end
     end
     true
+  end
+
+  # `Unit.new` or `SharedProc.of` when *target* is std's, else nil: the calls besides a spawn that take the compiler's
+  # `pinned:`, which no other module may pass (hosted CleanupTransformer.pinnable_call).
+  private def pinnable_call(target : Def) : String?
+    owner : Type? = @instance_owner[target.object_id]? || @program.def_owner(target)
+    owner = owner.instance_type if owner.is_a?(MetaclassType)
+    owner = owner.generic_type if owner.is_a?(GenericClassInstanceType)
+    return nil if owner.nil?
+    name = target.name.split(':').first
+    return "Unit.new" if name == "new" && owner.full_name.split('(').first == "Std::Unit::Unit"
+    return "SharedProc.of" if name == "of" && owner.full_name.split('(').first == "Std::SharedProc::SharedProc"
+    nil
   end
 
   def end_visit(node : Call) : Nil
@@ -459,6 +488,7 @@ pub class UnsafeCheck < Visitor
     return if typed.nil?
     type = typed.as(Type)
     return unless pointer_in?(type)
+    return if told_place(node).nil?
     shown = type.full_name
     if node.is_a?(Call)
       call = node.as(Call)
@@ -490,14 +520,48 @@ pub class UnsafeCheck < Visitor
   # Whether a value of *type* is a `Pointer` or holds one where its type says so: a union, a
   # tuple, a proc's parameters or answer, a generic's arguments. A type that keeps one in a field
   # (`Slice`, `Array`) is not: holding one is safe, and only its own module touches the field.
+  #
+  # A type can hold itself (`alias R = Array(R) | Pointer(Int32)`). One whose answer is still being worked out counts as
+  # holding none, which leaves the outermost answer exact, and the types answered false meanwhile wait for the one their
+  # cycle comes back to and take its answer: each is then the same in whatever order the types are asked (hosted
+  # unsafe_check.cr, Tarjan's components).
   def pointer_in?(type : Type) : Bool
     id = type.object_id
     cached = @pointer[id]?
     return cached unless cached.nil?
-    @pointer[id] = false
-    found = holds_pointer?(type)
-    @pointer[id] = found
-    found
+    if open = @pointer_open.index(id) || @pointer_pending[id]?
+      @pointer_low = open if open < @pointer_low
+      return false
+    end
+    depth = @pointer_open.size
+    outer = @pointer_low
+    @pointer_low = 0x7fffffff
+    @pointer_open << id
+    held = holds_pointer?(type)
+    @pointer_open.pop
+    low = @pointer_low
+    if low >= depth
+      # The cycles through *type* are all settled here: every type waiting on it holds what it holds.
+      waiting = @pointer_pending
+      @pointer_pending = Hash(UInt64, Int32).new
+      waiting.each do |member, met|
+        if met < depth
+          @pointer_pending[member] = met
+        else
+          @pointer[member] = held
+        end
+      end
+      @pointer[id] = held
+    else
+      @pointer_pending.keys.each { |member| @pointer_pending[member] = low if @pointer_pending[member] >= depth }
+      if held
+        @pointer[id] = true
+      else
+        @pointer_pending[id] = low
+      end
+    end
+    @pointer_low = outer < low ? outer : low
+    held
   end
 
   def holds_pointer?(type : Type) : Bool
@@ -596,10 +660,10 @@ pub class UnsafeCheck < Visitor
   # How the message names the def's owner: the receiver it was typed for.
   def owner_name(target : Def) : String
     if owner = @instance_owner[target.object_id]?
-      return owner.full_name
+      return owner.is_a?(SemanticProgram) ? "<Program>" : owner.full_name
     end
     if declared = @program.def_owner(target)
-      return declared.full_name
+      return declared.is_a?(SemanticProgram) ? "<Program>" : declared.full_name
     end
     "<Program>"
   end
@@ -659,19 +723,26 @@ pub class UnsafeCheck < Visitor
     "#{vowel ? "an" : "a"} #{name}'s"
   end
 
+  # Where an operation *node* does is to be told, or nil: nothing is told of what the compiler wrote, of a file that is no
+  # iyi source, nor of a marked module, which is noted as having used its mark. Most operations are the runtime's own, so
+  # what is said of one is written only once this has given its place.
+  private def told_place(node : ASTNode) : Location?
+    return nil if @exempt > 0
+    found = written_at(node)
+    return nil if found.nil?
+    file = found.filename
+    return nil if file.empty? || !file.ends_with?(".iyi")
+    file = canonical(file)
+    return found unless @marked.includes?(file)
+    @used.add(file)
+    nil
+  end
+
   # *reason* is what `iyi fix` writes into the mark.
   def note(node : ASTNode, what : String, hint : String, reason : String) : Nil
-    return if @exempt > 0
-    found = written_at(node)
-    return if found.nil?
-    at = found.as(Location)
-    file = at.filename
-    return if file.empty? || !file.ends_with?(".iyi")
-    file = canonical(file)
-    if @marked.includes?(file)
-      @used.add(file)
-      return
-    end
+    at = told_place(node)
+    return if at.nil?
+    file = canonical(at.filename)
     places = @places[file]? || Set(String).new
     places.add("#{at.line_number}:#{at.column_number}")
     @places[file] = places
@@ -726,8 +797,7 @@ pub class UnsafeCheck < Visitor
     found = @findings[file]
     count = @places[file].size
     header = UnsafeCheck.module_header_of(file)
-    # A file with no header is named as hosted names it: by the module path the first import wrote, else its path.
-    label = header || @program.module_paths[TopLevelVisitor.expanded_source(file)]? || UnsafeCheck.relative_filename(file)
+    label = UnsafeCheck.module_label(@program, file)
     where = header ? "above its `module` header" : "above its first statement"
     more = ""
     if count > 1
@@ -740,8 +810,8 @@ pub class UnsafeCheck < Visitor
 
   # The mark written before the first statement of *file*: its first character becomes the mark, a line's end and itself.
   def self.mark_edit(file : String, reason : String) : ErrorEdit?
-    text = File.read?(file)
-    return nil unless text.is_a?(String)
+    text = EntrySource.read?(file)
+    return nil if text.nil?
     text.split('\n').each_with_index do |raw, index|
       line = index == 0 ? raw.lchop('\uFEFF') : raw
       stripped = line.lstrip
@@ -753,11 +823,17 @@ pub class UnsafeCheck < Visitor
     nil
   end
 
+  # How messages name the module of *file*: its header's path, else the module path the first import wrote, else its path.
+  def self.module_label(program : SemanticProgram, file : String) : String
+    UnsafeCheck.module_header_of(file) || program.module_paths[TopLevelVisitor.expanded_source(file)]? || UnsafeCheck.relative_filename(file)
+  end
+
   # The module path a file's `module` header names, or nil (hosted Compiler.module_header_of).
   def self.module_header_of(file : String) : String?
-    return nil unless File.exists?(file)
+    source = EntrySource.read?(file)
+    return nil if source.nil?
     first = true
-    File.read(file).lines.each do |raw|
+    source.lines.each do |raw|
       text = raw
       text = text.lchop('\uFEFF') if first
       first = false

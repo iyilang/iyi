@@ -105,6 +105,7 @@ native_release_exercise 11
 native_selfcompile_exercise 9000
 native_source_exercise 4215
 native_speed_exercise 11
+native_stream_exercise 4400
 native_wasm_exercise 4214
 native_whole_program_exercise 11776
 native_win64_codegen_exercise 879
@@ -152,9 +153,11 @@ selfhost_lower_group_output_exercise 4220
 selfhost_lower_primitives_exercise 4216
 selfhost_lower_types_exercise 6367
 selfhost_lowering_census_exercise 4215
+selfhost_lsp_exercise 4270
 selfhost_macros_exercise 7257
 selfhost_native_process_exercise 4271
 selfhost_normalizer_exercise 7274
+selfhost_parse_ahead_exercise 1000
 selfhost_parser_exercise 1376
 selfhost_pipeline_1_exercise 5502
 selfhost_pipeline_2_exercise 5185

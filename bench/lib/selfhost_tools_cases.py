@@ -5,6 +5,7 @@ TREE = {
  "typo.iyi": 'x = "abc"\nputs x.sise\n',
  "syn.iyi": 'def foo\n  1 +\n',
  "crash.iyi": 'def f(n : Int32) : Int32\n  raise "boom" if n == 0\n  f(n - 1)\nend\nputs f(3)\n',
+ "wide.iyi": 'import std/int\n\nn = 7_i128\n30.times { n *= 11_i128 }\nputs n // 3_i128\n',
  "warn.iyi": '@[Deprecated("use new_way")]\ndef old_way : Nil\nend\nold_way\nputs "w"\n',
  "flag.iyi": '{% if flag?(:mine) %}\n  puts "mine"\n{% else %}\n  puts "not mine"\n{% end %}\n{% if flag?(:release) %}\n  puts "release"\n{% end %}\n{% if flag?(:debug) %}\n  puts "debug"\n{% end %}\n',
  "ugly.iyi": 'x   =  1\nputs( x )\n',
@@ -25,6 +26,10 @@ TREE = {
  "keeps.iyi": '@[Unsafe("a pointer")]\nmodule keeps\n\npub struct Keeps(T)\n  @n : Int32 = 1\n\n  def take(x : T) : Int32\n    @n\n  end\nend\n',
  "kept.iyi": '@[Unsafe("a pointer")]\nmodule kept\nimport keeps::{Keeps}\n\nputs Keeps(Pointer(Int32)).new.take(Pointer(Int32).malloc(1))\n',
  "old_class.iyi": 'module old_class\n\n@[Deprecated("use New")]\nclass Older\n  def n : Int32\n    1\n  end\nend\n\nputs Older.new.n\n',
+ "spawn_macro.iyi": '{% if true %}\n  x = [1]\n  group do |g|\n    g.spawn do\n      x << 2\n    end\n    g.spawn { puts 1 }\n    g.spawn(unit: :new) { puts 2 }\n  end\n{% end %}\n',
+ "spawn_old.iyi": 'group do |g|\n  g.spawn_parallel { puts 1 }\n  g.spawn(serial: true) { puts 2 }\nend\n',
+ "raw_part.iyi": '@[Unsafe("an address")]\nmodule raw_part\n\npub def first : Int32\n  p = Pointer(Int32).malloc(1)\n  p.value\nend\n',
+ "spawn_raw.iyi": 'module spawn_raw\nimport raw_part::{first}\n\ngroup do |g|\n  g.spawn { puts first }\n  g.spawn(unit: :same) { puts first }\nend\n',
  "marked.iyi": '@[Unsafe("no need")]\nmodule marked\n\ndef one : Int32\n  1\nend\n\nputs one\n',
  "latin.iyi": "LATIN1",
  "empty.iyi": '',
@@ -44,6 +49,20 @@ TREE = {
  "reqapp/iyi.mod": 'module reqapp\nrequire example.invalid/a/b v1.0.0\n',
  "reqapp/reqapp.iyi": 'module reqapp\nimport example.invalid/a/b\n',
  "miss.iyi": 'import nope/there\n',
+ "must.iyi": 'import std/annotations::{MustUse}\n\n@[MustUse]\ndef answer : Int32\n  42\nend\n\ndef forward : Int32\n  answer\nend\n\ndef after_more : Int32\n  puts 0\n  answer\nend\nputs after_more\n\ndef dropped : Nil\n  answer\nend\n\ndef early(flag : Bool) : Nil\n  if flag\n    answer\n  else\n    puts 1\n  end\nend\n\nvalue = answer\nputs value + forward\nanswer\nputs answer\ndropped\nearly(true)\nif value > 1\n  answer\nend\ni = 0\nwhile i < 2\n  i += 1\n  answer\nend\n[1, 2].each do |x|\n  answer\n  puts x\nend\n[1].each { |x| answer }\nanswer\n',
+ "must_methods.iyi": 'class Box\n  def initialize(@n : Int32)\n  end\n\n  @[MustUse]\n  def taken : Int32\n    @n\n  end\n\n  @[MustUse]\n  def self.make(n : Int32) : Box\n    Box.new(n)\n  end\n\n  def use : Nil\n    taken\n    self.taken\n  end\nend\n\ntrait Shape\n  abstract def area : Int32\nend\n\nclass Sq\nend\n\nimpl Shape for Sq\n  @[MustUse]\n  def area : Int32\n    1\n  end\nend\n\nclass Ci\nend\n\nimpl Shape for Ci\n  def area : Int32\n    2\n  end\nend\n\n@[MustUse]\n@[Deprecated("old")]\ndef both : Int32\n  3\nend\n\n@[MustUse]\ndef kind(x : T) : T forall T\n  x\nend\n\nmacro twice(e)\n  {{ e }}\n  {{ e }}\nend\n\nbox = Box.make(3)\nBox.make(4)\nbox.taken\nbox.use\nshapes = [] of Shape\nshapes << Sq.new\nshapes << Ci.new\nshapes.each do |s|\n  s.area\n  puts 1\nend\nboth\nkind(1)\nkind("a")\ntwice(box.taken)\nx = begin\n  box.taken\n  5\nend\nputs x\ncase x\nwhen 5\n  box.taken\nelse\n  puts 0\nend\nbegin\n  box.taken\nend\nbox.taken if x == 5\nunless x == 4\n  box.taken\nend\n',
+ "must_macro.iyi": '@[MustUse]\ndef m : Int32\n  3\nend\nmacro twice(e)\n  {{ e }}\n  {{ e }}\nend\ntwice(m)\n',
+ "must_own.iyi": '@[MustUse]\ndef m : Int32\n  3\nend\nmacro own\n  m\n  puts 1\nend\nown\nown\n',
+ "must_bad.iyi": 'import std/annotations::{MustUse}\n@[MustUse(1)]\ndef answer : Int32\n  42\nend\n',
+ "proj/src/main.iyi": 'puts "src"\n',
+ "proj/main.iyi": 'puts "not this one"\n',
+ "proj2/main.iyi": 'puts Program.args.size\n',
+ "proj3/iyi.mod": 'module example.com/me/my-tool\n',
+ "proj3/my_tool.iyi": 'module my_tool\n\nputs "root module"\n',
+ "proj4/a.iyi": 'puts "a"\n',
+ "proj4/b.iyi": 'puts "b"\n',
+ "proj4/c.iyi": 'puts "c"\n',
+ "proj4/sub/keep.txt": 'kept\n',
  "mods/readme.txt.keep": '',
 }
 del TREE["mods/readme.txt.keep"]
@@ -147,5 +166,459 @@ m("damaged cache", "iyi get example.com/me/liba@v0.1.0", "echo x >> ../cache/mod
 g("check", "check spawns.iyi", "check --explain-spawn spawns.iyi", "check --explain-spawn-std spawns.iyi", "check spawn_new.iyi", "check old.iyi", "check -f json old.iyi", "check -f json --explain-spawn spawns.iyi", "check --exclude-warnings adir old.iyi")
 g("build flags", "build --explain-spawn spawns.iyi", "build spawn_new.iyi")
 g("check", "check raw.iyi", "check -f json raw.iyi", "check marked.iyi", "check -f json marked.iyi", "check using.iyi", "check -f json using.iyi", "check -f json chars.iyi", "check latin.iyi", "run latin.iyi")
-g("check", "check spawn_line.iyi", "check held.iyi", "check -f json held.iyi", "check kept.iyi", "check old_class.iyi", "check vector.iyi")
-g("fix", "fix using.iyi", "fix chars.iyi", "fix --json chars.iyi", "fix raw.iyi", "fix marked.iyi", "fix --json marked.iyi", "fix spawn_new.iyi", "fix latin.iyi", "fix app", "fix old.iyi", "fix --json app/app.iyi", ["fix", ""])
+g("check", "check spawn_line.iyi", "check held.iyi", "check -f json held.iyi", "check kept.iyi", "check old_class.iyi", "check vector.iyi", "check --explain-spawn spawn_raw.iyi", "check -f json spawn_old.iyi", "check --explain-spawn spawn_macro.iyi")
+g("fix", "fix using.iyi", "fix chars.iyi", "fix --json chars.iyi", "fix raw.iyi", "fix marked.iyi", "fix --json marked.iyi", "fix spawn_new.iyi", "fix spawn_old.iyi", "fix latin.iyi", "fix app", "fix old.iyi", "fix --json app/app.iyi", ["fix", ""])
+
+# What a caller can use of a module, and what a release changed of it.
+g("doc", "doc prelude", "doc IO", "doc Hash::Entry", "doc std/bit_array", "doc std/nope", "doc app/lib.iyi extra", "doc err.iyi", "doc latin.iyi", "doc --json app", "doc --json app app", "doc --json adir")
+g("mod", "mod context --budget 90 app/app.iyi", "mod context --budget 30 app/app.iyi", "mod context --budget x hello.iyi", "mod context --json --budget 9 hello.iyi", "mod context adir", "mod context miss.iyi", "mod context app/app.iyi hello.iyi", "mod context syn.iyi", "mod context old.iyi")
+SURFACE = r"""set -e
+mkdir -p shop/deep; cd shop
+cat > money.iyi <<'X'
+module shop/money
+
+# An amount.
+#
+# In cents.
+pub struct Money
+  # The cents.
+  getter cents : Int32
+
+  def initialize(@cents : Int32)
+  end
+
+  # Adds, `1 + 2`.
+  def +(other : Money) : Money
+    Money.new(@cents + other.cents)
+  end
+
+  protected def secret : Int32
+    @cents
+  end
+
+  private def hidden : Int32
+    secret
+  end
+
+  # Each cent.
+  def each_cent(& : Int32 -> Nil) : Nil
+    @cents.times { |cent| yield cent }
+  end
+end
+
+# What has a price.
+pub trait Priced
+  # The price.
+  abstract def price : Money
+
+  def dear? : Bool
+    price.cents > 100
+  end
+end
+
+impl Priced for Money
+  def price : Money
+    self
+  end
+end
+
+pub class Basket(T)
+  # A line.
+  struct Line
+    getter count : Int32 = 1
+  end
+
+  @items : Array(T) = [] of T
+
+  def self.of(item : T) : Basket(T)
+    basket = Basket(T).new
+    basket.add(item)
+    basket
+  end
+
+  def add(item : T) : Nil
+    @items << item
+  end
+
+  def size : Int32
+    @items.size
+  end
+end
+
+pub enum Coin
+  One = 1
+  Five = 5
+
+  def heavy? : Bool
+    value > 1
+  end
+end
+
+# The most a basket holds.
+pub MOST = 5 + 2
+pub Money::ZERO = Money.new(0)
+pub alias Price = Money | Int32
+
+pub def total(prices : Array(Money), *, tax : Int32 = 0) : Money
+  sum = Money::ZERO
+  prices.each { |price| sum = sum + price }
+  Money.new(sum.cents + tax)
+end
+
+def rounded(cents : Int32) : Int32
+  cents // 5 * 5
+end
+
+# Prints it.
+pub macro show(money)
+  puts(({{ money }}).cents)
+end
+
+{% if flag?(:windows) %}
+  pub PLACE = "there"
+{% else %}
+  pub PLACE = "here"
+{% end %}
+
+Shelf.fill(3)
+
+class Shelf
+  @@held : Int32 = 0
+
+  def self.fill(count : Int32) : Nil
+    @@held = count
+  end
+end
+X
+cat > deep/face.iyi <<'X'
+module shop/deep/face
+
+pub import shop/money
+import shop/money::{Money, total}
+import std/set
+
+pub def nothing : Money
+  Money.new(0)
+end
+
+class ::String
+  # In cents.
+  def cents : ::Shop::Money::Money
+    ::Shop::Money::Money.new(size)
+  end
+end
+X
+cat > main.iyi <<'X'
+module shop/main
+
+import shop/money::{Basket, Coin, MOST, PLACE, show}
+import shop/deep/face::{nothing}
+
+basket = Basket.of("ab".cents)
+basket.add(nothing)
+show("abc".cents + nothing)
+puts basket.size, MOST, PLACE, Coin::Five.heavy?, ("abcd".cents).price.cents
+X
+"""
+r("doc", ["$", SURFACE], "doc shop/money", "doc shop/deep/face.iyi", "mod context shop/main.iyi", "mod context --json shop/main.iyi", "mod context --budget 400 shop/main.iyi", name="the surface of a module")
+r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods shop/main.iyi", "mod dump mods/shop/money.iyimod", "mod dump --declarations mods/shop/money.iyimod", "mod dump --json mods/shop/deep/face.iyimod",
+  ["$", "rm -r shop/deep shop/money.iyi"], "build --no-codegen --target x86_64-unknown-linux-gnu shop/main.iyi", "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", "doc shop/money", "mod context shop/main.iyi", "build --target x86_64-unknown-linux-gnu shop/main.iyi", ["$", "rm -r mods"], name="a module that is an artifact alone")
+r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods shop/main.iyi", ["$", "sed -i 's/cents \\/\\/ 5/cents \\/\\/ 9/' shop/money.iyi"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi",
+  "build --target x86_64-unknown-linux-gnu --no-codegen --use-iyimod mods --emit-iyimod mods shop/main.iyi", "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", ["$", "cp mods/shop/money.iyimod mods/shop/deep/face.iyimod"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi",
+  ["$", "rm shop/money.iyi; head -c 300 mods/shop/deep/face.iyimod > mods/shop/money.iyimod"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", ["$", "rm -r mods"], name="an artifact that is not its module")
+RELEASES = r"""set -e
+export GIT_AUTHOR_DATE='2026-01-02T03:04:05Z' GIT_COMMITTER_DATE='2026-01-02T03:04:05Z' GIT_CONFIG_GLOBAL=/dev/null
+ci() { git add -A; git -c user.name=a -c user.email=a@b commit -q -m "$1"; [ -z "$2" ] || git tag "$2"; }
+R=$PWD; mkdir -p mirror/example.com/me/kit/kit; cd mirror/example.com/me/kit; git init -q -b main .
+printf 'module example.com/me/kit
+' > iyi.mod
+printf 'module kit
+
+pub LIMIT = 5
+
+pub def greeting : String
+  "a1"
+end
+
+pub def scale(x : Int32) : Int32
+  x
+end
+
+pub def old : Int32
+  1
+end
+
+pub enum Color
+  Red
+  Blue
+end
+
+pub trait Shape
+  abstract def area : Int32
+end
+' > kit.iyi; ci one v0.1.0
+printf 'module kit/extra
+
+pub def more : Int32
+  1
+end
+' > kit/extra.iyi; ci two v0.1.1
+printf 'module kit
+
+pub def greeting(name : String) : String
+  name
+end
+
+pub def scale(x : Int32, by : Int32 = 2) : Int32
+  x * by
+end
+
+pub enum Color
+  Red
+  Green
+end
+
+pub trait Shape
+  abstract def area : Int32
+  abstract def side : Int32
+end
+' > kit.iyi; ci three ''
+mkdir -p "$R/user"; cd "$R/user"; printf 'module user
+' > iyi.mod; printf 'module user
+
+import example.com/me/kit::{greeting, scale, LIMIT}
+
+# greeting
+puts greeting
+puts scale(LIMIT) # old
+' > user.iyi
+"""
+KIT = "cd mirror/example.com/me/kit && "
+r("packages", ["$", RELEASES], *[["$", KIT + c] for c in ("iyi mod release", "iyi mod release v0.1.0", "iyi mod release v0.1.2", "iyi mod release v0.2.0", "iyi mod release v1.0.0", "iyi mod release v2.0.0", "echo >> iyi.mod; iyi mod release v0.0.1", "iyi doc --json", "git worktree list | wc -l")], name="what the next release has to be", **M)
+# Nothing is gone from the module, and whoever implements its trait has one more method to write.
+r("packages", ["$", RELEASES], ["$", KIT + "git tag v0.2.0; sed -i 's/  abstract def side.*/&\\n  abstract def corners : Int32/' kit.iyi; git -c user.name=a -c user.email=a@b commit -qam four; iyi mod release"], name="a release that asks more of an implementer", **M)
+r("packages", ["$", RELEASES], ["$", KIT + "git tag v0.2.0"], *[["$", "cd user && " + c] for c in ("iyi get example.com/me/kit@v0.1.1", "iyi doc example.com/me/kit", "iyi mod context user.iyi", "iyi get example.com/me/kit", "iyi get example.com/me/kit@v0.1.0", "iyi doc example.com/me/kit/kit/extra")], name="what a get changes in what the project uses", **M)
+MOVES = r"""mkdir -p work
+cat > work/tally.iyi <<'X'
+module work/tally
+
+pub struct Tally
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+end
+X
+cat > work/job.iyi <<'X'
+module work/job
+
+import work/tally::{Tally}
+
+pub def go(tally : Tally) : Nil
+  group do |g|
+    g.spawn { puts tally.n }
+    g.spawn(unit: :same) { puts tally.n }
+    nil
+  end
+end
+X
+cat > work/main.iyi <<'X'
+module work/main
+
+import work/job::{go}
+import work/tally::{Tally}
+
+go(Tally.new(3))
+X
+"""
+EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods work/main.iyi"
+r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
+
+# A program as an object, for this host's linker and another one's.
+r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && { ./linked; echo ran $?; }"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
+r("build flags", "build --cross-compile wide.iyi", ["$", "cc wide.o -o linked -rdynamic && ./linked"], ["$", "rm linked"], name="an object brings the runtime its program calls")
+r("build flags", "build --emit obj -o adir/prog args.iyi", ["$", "cc adir/prog.o -o linked -rdynamic && echo in | ./linked a; echo $?; echo in | ./adir/prog a; echo $?"], ["$", "rm linked"], name="an object beside the program")
+r("build flags", *[f"build --cross-compile --target {t} hello.iyi" for t in ("x86_64-pc-windows-msvc", "x86_64-linux-gnu", "arm64-apple-macosx14.0", "zz")], "build --cross-compile --target x86_64-pc-windows-msvc --no-debug --link-flags /VERBOSE -o w hello.iyi",
+  "build --cross-compile --static -o b.o hello.iyi", "build --cross-compile --release hello.iyi", "build --cross-compile --no-codegen hello.iyi", "build --mattr +avx2,-bmi --emit obj --no-codegen hello.iyi", name="objects of other targets")
+g("build flags", "build --target aarch64-unknown-linux-gnu --no-codegen flag.iyi", "check --prelude nope hello.iyi")
+
+MACROS = r"""cat > macros.iyi <<'X'
+macro pick(kind, *rest)
+  {% if kind == "a" %}
+    puts "a"
+  {% elsif kind == "b" %}
+    puts "b"
+  {% else %}
+    puts {{ kind }}
+  {% end %}
+  {% for word, at in rest %}
+    puts {{ at }}, {{ word }}
+  {% end %}
+end
+
+macro one_line(flag)
+  {% if flag %}puts "yes"{% else %}puts "no"{% end %}
+  {{ flag ? 1 : 2 }}
+  {% shown = flag && 3 %}
+  {% other = flag || 4 %}
+  puts {{ shown }}, {{ other }}
+  {% puts "x" if false %}
+end
+
+macro lists
+  {% names = ["x", "y"].map { |name| name.upcase } %}
+  {% for name in names %}
+    puts {{ name }}
+  {% end %}
+  {% for name in [] of Nil %}
+    puts "never"
+  {% end %}
+  {% unless names.empty? %}
+    puts {{ names.size }}
+  {% end %}
+  {% pairs = {"a" => 1, "b" => 2} if false %}
+end
+
+macro never
+  puts "never"
+end
+
+{% if flag?(:nowhere) %}
+  puts "nowhere"
+{% else %}
+  puts "here"
+{% end %}
+
+class Holder
+  {% for name in %w(first second) %}
+    def {{ name.id }} : String
+      {{ name }}
+    end
+  {% end %}
+end
+
+pick("a")
+pick("b", 1, 2)
+pick("c")
+one_line(true)
+one_line(false)
+lists
+puts Holder.new.first
+X
+cat > stops.iyi <<'X'
+macro stops(x)
+  {% if x == 1 %}
+    {% raise "no" %}
+  {% end %}
+  puts {{ x }}
+end
+
+stops(2)
+X
+"""
+r("tool", ["$", MACROS], "tool macro_code_coverage macros.iyi", "tool macro_code_coverage -i macros.iyi stops.iyi", "tool macro_code_coverage -e macros.iyi macros.iyi", "tool macro_code_coverage hello.iyi", "run macros.iyi", name="how often the lines of macros ran")
+
+# What an agent asks, a line a message.
+ASKED = r"""{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+
+{"jsonrpc":"2.0","id":"p","method":"ping"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+[{"jsonrpc":"2.0","id":2,"method":"ping"}]
+42
+{"id":3}
+{"jsonrpc":"2.0","id":4,"method":"nope"}
+{"jsonrpc":"2.0","method":"nope"}
+{not json
+{"id":5,"method":"tools/call","params":[1]}
+{"id":6,"method":"tools/call","params":{"name":"check","arguments":7}}
+{"id":7,"method":"tools/call","params":{}}
+{"id":8,"method":"tools/call","params":{"name":"lint"}}
+{"id":9,"method":"tools/call","params":{"name":"check"}}
+{"id":10,"method":"tools/call","params":{"name":"check","arguments":{"file":"hello.iyi"}}}
+{"id":11,"method":"tools/call","params":{"name":"check","arguments":{"file":"err.iyi"}}}
+{"id":12,"method":"tools/call","params":{"name":"check","arguments":{"file":"gone.iyi"}}}
+{"id":13,"method":"tools/call","params":{"name":"fix","arguments":{"file":"typo.iyi"}}}
+{"id":14,"method":"tools/call","params":{"name":"context","arguments":{"file":"app/app.iyi"}}}
+{"id":15,"method":"tools/call","params":{"name":"test","arguments":{"path":"tests","run":"zz"}}}
+{"id":16,"method":"tools/call","params":{"name":"test","arguments":{"path":"app","affected":["app/lib.iyi"]}}}
+{"id":17,"method":"tools/call","params":{"name":"doc","arguments":{"target":"Int32"}}}
+{"id":18,"method":"tools/call","params":{"name":"doc","arguments":{"target":"Nonesuch"}}}
+{"id":19,"method":"tools/call","params":{"name":"doc"}}
+{"id":20,"method":"shutdown"}
+{"id":21,"method":"ping"}
+"""
+r("mcp", ["$", "cat > asked <<'X'\n" + ASKED + "X\n"], ["$", "iyi mcp < asked"], ["$", "head -2 asked | iyi mcp"], ["$", "iyi mcp </dev/null"], name="the verbs as tools over a stream")
+
+# An error in a def that several others call, in a loop and by way of others, is told once and where it is.
+AGAIN = r"""cat > again.iyi <<'X'
+class Source
+  @base : Int64 = 0_i64
+  @step : Int32 = 1
+
+  def move : Bool
+    @base += @step
+    true
+  end
+
+  def one : Int32
+    n = 0
+    while n < 3
+      n += 1 if move
+    end
+    n
+  end
+
+  def two : Int32
+    n = 0
+    while n < 3
+      n += 1 if move
+    end
+    n
+  end
+end
+
+class Reader
+  def initialize(@source : Source)
+  end
+
+  def opened(at : Int64, by : Int32) : Int32
+    late = at + by
+    n = 0
+    while n < 3
+      n += @source.one
+      n += @source.two
+    end
+    n
+  end
+
+  def first : Int32
+    n = 0
+    while n < 3
+      n += @source.one
+    end
+    n
+  end
+
+  def second : Int32
+    n = 0
+    while n < 3
+      n += @source.two
+    end
+    n
+  end
+end
+
+puts 1
+X
+"""
+r("check", ["$", AGAIN], "check again.iyi", "check --error-trace again.iyi", "check -f json again.iyi", name="an error several defs run into")
+# A project's entry file, clean, doctor, the module graph and results that must be used.
+g("project", "run .", "build .", "run . -- a b", "check .", "run --sandbox", cwd="proj"); g("project", "run . -- a b", "run --release .", cwd="proj2"); g("project", "run .", "build .", cwd="proj3")
+g("project", "run .", "build .", "run --sandbox .", cwd="adir"); g("project", "run .", "build .", cwd="brokenapp"); g("project", ".", "run hello.iyi .", "clean", "clean --dry-run", "clean -h", "clean --nonesuch", "clean x", "clean --dry-run --help", "doctor --help", "doctor x", "doctor")
+g("help", "help clean", "help doctor", "clean --help", "mod graph --help", "mod why --help")
+r("clean", ["$", "iyi build a.iyi && iyi build b.iyi -o sub/b && iyi build c.iyi && iyi build a.iyi -o ../outside && iyi build b.iyi -o moved && mv moved away && ln -s away moved"], ["$", "echo x >> c; iyi clean --dry-run | sort"], ["$", "cd sub && iyi clean"], ["$", "iyi clean | sort; ls | grep -v dwarf"], ["$", "iyi clean; ls sub; iyi build a.iyi"], cwd="proj4", name="clean removes what was built here")
+g("mod", "mod graph", "mod graph x", "mod why", "mod why a b", "mod why example.com/a", ["mod", "why", "x y"]); g("mod", "mod graph", "mod why example.com/a", cwd="app"); g("mod", "mod graph", "mod why example.com/a", cwd="brokenapp")
+m("graph and why", "iyi mod graph", "iyi get example.com/me/libb", "iyi mod graph", "iyi mod why example.com/me/liba", "iyi get example.com/me/liba", "iyi mod graph", "iyi mod why example.com/me/liba", "iyi mod why example.com/me/libb", "iyi mod why user", "iyi mod why example.com/me/nope", "cat iyi.mod iyi.sum")
+g("must use", "check must.iyi", "check --error-on-warnings must.iyi", "check -f json must.iyi", "check --warnings none must.iyi", "check must_methods.iyi", "check -f json must_methods.iyi", "check must_macro.iyi", "check must_bad.iyi", "build must.iyi")
+r("must use", ["$", "iyi check must_own.iyi 2>&1 | grep -c 'must be used'"], name="each expansion of a macro is told")

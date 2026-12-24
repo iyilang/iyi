@@ -1,0 +1,175 @@
+# What a `get` that moved a requirement changed in what this project uses, ported from src/compiler/iyi/command/get_impact.cr:
+# both versions' surfaces of each package the project's own files import, the lines gone or changed, and where the project
+# writes each name. The places are found by name and not by type.
+
+module compiler/command/impact
+
+import compiler/command/imports::{SourceImports}
+import compiler/command/surface::{SurfaceLine}
+import compiler/command/surface_build::{PackageSurface}
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/mod/fetcher::{Fetcher}
+import compiler/mod/installer::{Installer}
+import compiler/mod/modfile::{ModErrors, ModFile}
+import compiler/mod/resolver::{Selection}
+import compiler/mod/sum::{Sum}
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import std/text
+
+pub class Impact
+  @lines : Array(String) = [] of String
+
+  def initialize(@dir : String, @manifest : ModFile, @config_path : String?)
+  end
+
+  # The lines `iyi get` prints, for each package of *resolved* whose version is not the one *previous* had.
+  def lines(previous : Array(Selection), resolved : Array(Tuple(Selection, String))) : Array(String)
+    rows = Installer.short_name_rows(@manifest)
+    replaced = Installer.replaced_directories(@dir, @manifest)
+    imports = Hash(String, Array(String)).new
+    SourceImports.sources(@dir).each do |file|
+      if written = SourceImports.of(file)
+        imports[file] = written.map { |path| Installer.expand(path, rows) }
+      end
+    end
+    resolved.each do |row|
+      selection = row[0]
+      was = Installer.selection_of(previous, selection.path)
+      next if was.nil? || (was.version <=> selection.version) == 0
+      importers = importers(imports, selection.path)
+      next if importers.empty?
+      before = replaced[selection.path]?
+      if before.nil?
+        fetched = [] of String
+        ModErrors.caught { fetched << Installer.checkout(Sum.checker(@dir), was) }
+        before = fetched[0]?
+      end
+      next if before.nil? || before == row[1]
+      header = "#{selection.path} v#{was.version} -> v#{selection.version}"
+      surfaces = [] of Hash(String, Hash(String, SurfaceLine))
+      if refusal = compile(before, was, row[1], selection, surfaces)
+        @lines << "#{header}: not compared - #{refusal}"
+        next
+      end
+      compare(header, importers, surfaces[0], surfaces[1])
+    end
+    @lines
+  end
+
+  # The package's modules this project imports, by name in the package, and the files that import each.
+  private def importers(imports : Hash(String, Array(String)), package : String) : Hash(String, Array(String))
+    found = Hash(String, Array(String)).new
+    imports.each do |file, paths|
+      paths.each do |path|
+        if path == package
+          inner = ModFile.root_module(package)
+        elsif path.starts_with?("#{package}/")
+          inner = path[package.bytesize + 1, path.bytesize - package.bytesize - 1]
+        else
+          next
+        end
+        files = found[inner]? || [] of String
+        files << file
+        found[inner] = files
+      end
+    end
+    found
+  end
+
+  # Both versions' surfaces, each from a copy of its checkout: a `using` is rewritten in it. Answers why there are none.
+  private def compile(old_checkout : String, was : Selection, new_checkout : String, now : Selection, surfaces : Array(Hash(String, Hash(String, SurfaceLine)))) : String?
+    scratch = Fetcher.tempname("iyi-impact", Dir.tempdir)
+    Dir.mkdir_p(scratch)
+    refusal = ModErrors.caught do
+      [{old_checkout, "before", was}, {new_checkout, "after", now}].each do |side|
+        copy = File.join(scratch, side[1])
+        FileUtils.cp_r(side[0], copy)
+        surfaces << PackageSurface.of(copy, "#{side[2].path} v#{side[2].version}", true, @config_path)
+      end
+    end
+    FileUtils.rm_rf(scratch)
+    refusal
+  end
+
+  private def compare(header : String, importers : Hash(String, Array(String)), before : Hash(String, Hash(String, SurfaceLine)), after : Hash(String, Hash(String, SurfaceLine))) : Nil
+    body = [] of String
+    new_count = 0
+    none = Hash(String, SurfaceLine).new
+    importers.keys.sorted.each do |inner|
+      was = before[inner]? || none
+      now = after[inner]? || none
+      gone = was.keys.reject { |line| now.has_key?(line) }.sorted
+      added = now.keys.reject { |line| was.has_key?(line) }.sorted
+      gone_names = [] of String
+      gone.each do |line|
+        name = word(was[line])
+        counterpart : String? = nil
+        sites = [] of String
+        if name
+          gone_names << name
+          counterpart = added.find { |candidate| word(now[candidate]) == name }
+          sites = sites(importers[inner], name)
+        end
+        unused = sites.empty? ? " - used nowhere here" : ""
+        if counterpart
+          body << "  changed  #{inner}: #{line}#{unused}"
+          body << "       now #{counterpart}"
+        else
+          body << "  gone     #{inner}: #{line}#{unused}"
+        end
+        sites.each { |site| body << "    #{site}" }
+      end
+      added.each do |line|
+        name = word(now[line])
+        new_count += 1 if name.nil? || !gone_names.includes?(name)
+      end
+    end
+    return if body.empty?
+    @lines << header
+    @lines.concat(body)
+    @lines << "  and #{new_count} new" if new_count > 0
+  end
+
+  # The name a consumer writes, when a file can be searched for it: an impl has none, and an operator is in every line.
+  private def word(line : SurfaceLine) : String?
+    name = line.name
+    return nil if name.nil? || name.empty?
+    name[0].letter? || name[0] == '_' ? name : nil
+  end
+
+  # `file:line` for each line of *files* that writes *name* as a word, comments aside.
+  private def sites(files : Array(String), name : String) : Array(String)
+    found = [] of String
+    here = hosted_current_dir
+    files.uniq.sorted.each do |file|
+      number = 0
+      File.read(file).each_line do |text|
+        number += 1
+        next if text.lstrip.starts_with?('#')
+        comment = text.index(" #")
+        code = (comment ? text[0, comment] : text).chars
+        found << "#{relative_to(file, here, {{ flag?(:win32) }})}:#{number}" if writes?(code, name.chars)
+      end
+    end
+    found
+  end
+
+  private def writes?(code : Array(Char), name : Array(Char)) : Bool
+    at = 0
+    while at + name.size <= code.size
+      size = 0
+      while size < name.size && code[at + size] == name[size]
+        size += 1
+      end
+      return true if size == name.size && !word_char?(code[at - 1]?, at > 0) && !word_char?(code[at + size]?, true)
+      at += 1
+    end
+    false
+  end
+
+  private def word_char?(char : Char?, inside : Bool) : Bool
+    inside && !char.nil? && (char.alphanumeric? || char == '_')
+  end
+end

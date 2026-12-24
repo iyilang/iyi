@@ -7,8 +7,10 @@ import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/foundation/location::{Location, LocMark}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/semantic/error_sites::{ErrorSites, MacroTextHint}
 import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -18,6 +20,7 @@ import compiler/macros/collections::{MacroCollections}
 import compiler/macros/nodes::{MacroNodes}
 import compiler/macros/strings::{MacroStrings}
 import std/regex::{Regex}
+import std/semantic_version::{SemanticVersion}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunResult, MacroRunProblem}
 import compiler/command/build_inputs::{BuildInputs}
@@ -95,8 +98,24 @@ pub class MacroInterpreter
   # Whether this expands a derive, or a def a derive wrote: `run` is not available there (hosted
   # TypeNode.refuse_in_derive).
   property in_derive : Bool = false
+  # Whether what the macro prints is dropped: the loader reads a site for the files it names, and the site is expanded again
+  # once the program is declared.
+  property silent : Bool = false
   # The call of the macro being expanded, what `@caller` holds.
   @call : Call? = nil
+  # Whether what a macro's `puts` writes is dropped: a language server's standard output is its client's.
+  @@quiet : Bool = false
+
+  def self.quiet=(value : Bool) : Nil
+    @@quiet = value
+  end
+
+  # What a macro prints as it is expanded, *ended* as a line.
+  def self.say(text : String, ended : Bool) : Nil
+    return if @@quiet
+    ended ? puts(text) : print(text)
+  end
+
   # The program whose counter names the `%var`s an expansion makes. Nil: this interpreter counts its own.
   property temp_names : NormalizerProgram? = nil
   # The file the expanding macro was written in: its definition's file, or for
@@ -471,9 +490,26 @@ pub class MacroInterpreter
       HashLiteral.new(node.entries.dup, node.of, node.name).at(node)
     elsif node.is_a?(NamedTupleLiteral)
       NamedTupleLiteral.new(node.entries.dup).at(node)
+    elsif node.is_a?(MacroExpression) && node.output
+      expanded_argument(node)
     else
       node
     end
+  end
+
+  # `m({{ X }})` hands the macro what `{{ X }}` writes: a name that is a constant gives its value, and one that is a type
+  # the type (hosted semantic_visitor.cr expand_macro_argument).
+  private def expanded_argument(node : MacroExpression) : ASTNode
+    bound = @vars
+    @vars = Hash(String, ASTNode).new
+    value = evaluate(node.exp)
+    @vars = bound
+    return node if halted?
+    written = Parser.new(MacroMethods.node_stringify(value)).parse
+    if written.is_a?(Path) && (lookup = @path_lookup) && (named = lookup.call(written.as(Path)))
+      return named
+    end
+    written.at(node)
   end
 
   # Runs a block with its parameters bound to *first* and *second*, those it has. A parameter stays bound to the last value it
@@ -1008,6 +1044,24 @@ pub class MacroInterpreter
     fail_at(node, "#{method} at #{confinement_site(node)} is not allowed in an .iyi macro: compile-time shell commands are forbidden")
   end
 
+  # The type that is the whole of *text*, nil when it is none (hosted rescues the parser's error).
+  def self.type_written?(text : String) : ASTNode?
+    read = group do |g|
+      task = g.spawn { Parser.new(text).parse_written_type }
+      task.value
+    end
+    read.is_a?(Panicked) ? nil : read
+  end
+
+  # A warning about *node* that says the arguments of *call* (hosted macro_warning).
+  private def warn(node : ASTNode, call : Call) : Nil
+    said = raise_message(call.args)
+    return if @silent || halted?
+    if place = node.location
+      PortWarnings.add(place, 1, said)
+    end
+  end
+
   # The macro methods a call with no receiver names. Nil for any other name,
   # which the caller reports. `system` and the backtick are refused with hosted's
   # sentence, and `run` by name: this engine runs no other program, and a macro
@@ -1018,6 +1072,11 @@ pub class MacroInterpreter
     if name == "raise"
       fail_at(node, raise_message(node.args), noted: false)
       return Nop.new
+    end
+
+    if name == "warning"
+      warn(node, node)
+      return NilLiteral.new
     end
 
     if name == "flag?"
@@ -1043,11 +1102,16 @@ pub class MacroInterpreter
         fail_at(node.args[1], "expected second argument to 'compare_versions' to be a StringLiteral, SymbolLiteral or MacroId, not #{MacroMethods.node_class_name(second)}")
         return Nop.new
       end
-      if order = MacroMethods.compare_versions(MacroStrings.macro_id(first), MacroStrings.macro_id(second))
-        return NumberLiteral.new(order.to_s, NumberKind::I32)
+      versions = [first, second].map { |written| SemanticVersion.parse?(MacroStrings.macro_id(written)) }
+      versions.each_with_index do |version, index|
+        next if version
+        fail_at(node.args[index], "Not a semantic version: #{MacroStrings.macro_id(index == 0 ? first : second).inspect}")
+        return Nop.new
       end
-      fail_at(node, "compare_versions compares MAJOR.MINOR.PATCH versions: prerelease and build forms are not ported")
-      return Nop.new
+      older = versions[0]
+      newer = versions[1]
+      return Nop.new if older.nil? || newer.nil?
+      return NumberLiteral.new((older <=> newer).to_s, NumberKind::I32)
     end
 
     if name == "read_file" || name == "read_file?" || name == "file_exists?"
@@ -1131,25 +1195,32 @@ pub class MacroInterpreter
         fail_at(node, "debug with formatting is not ported: write debug(format: false)")
         return Nop.new
       end
-      puts @str.to_s
+      MacroInterpreter.say(@str.to_s, true) unless @silent
       return Nop.new
     end
     if name == "puts" || name == "print"
       BuildInputs.cannot
       node.args.each do |arg|
         v = evaluate(arg)
-        text = v.is_a?(StringLiteral) ? v.as(StringLiteral).value : MacroMethods.node_stringify(v)
-        if name == "puts"
-          puts text
+        return Nop.new if halted?
+        next if @silent
+        # A node's text ends its line whatever it ends with; a string's own line end does.
+        if v.is_a?(StringLiteral)
+          MacroInterpreter.say(v.as(StringLiteral).value, name == "puts")
         else
-          print text
+          MacroInterpreter.say(MacroMethods.node_stringify(v) + (name == "puts" ? "\n" : ""), false)
         end
       end
       return Nop.new
     end
 
-    if name == "p" || name == "pp" || name == "p!" || name == "pp!"
-      fail_at(node, "macro method '#{name}' is not ported")
+    if name == "p" || name == "pp"
+      BuildInputs.cannot
+      node.args.each do |arg|
+        value = evaluate(arg)
+        return Nop.new if halted?
+        MacroInterpreter.say("#{MacroMethods.node_stringify(value)}\n", false) unless @silent
+      end
       return Nop.new
     end
 
@@ -1165,7 +1236,12 @@ pub class MacroInterpreter
         fail_at(node.args[0], "argument to parse_type cannot be an empty value")
         return Nop.new
       end
-      return Parser.new(written.value).parse_written_type
+      type = MacroInterpreter.type_written?(written.value)
+      if type.nil?
+        fail_at(node.args[0], "Invalid type name: #{written.value.inspect}")
+        return Nop.new
+      end
+      return type
     end
 
     if name == "skip_file"
@@ -1238,8 +1314,19 @@ pub class MacroInterpreter
     Nop.new
   end
 
+  # Tells the coverage of *node*, one of the kinds hosted's interpreter reports as it comes to them.
+  private def cover(node : ASTNode) : Nil
+    case node
+    when Var, Assign, And, Or, If, Unless, Yield, Path, ArrayLiteral, TupleLiteral, HashLiteral, Nop, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral, SymbolLiteral, RangeLiteral, MacroId, TypeNode, Def
+      MacroCoverage.note(node)
+    when Call
+      MacroCoverage.note(node) if node.obj.nil?
+    end
+  end
+
   def evaluate(node : ASTNode) : ASTNode
     return @last if halted?
+    cover(node) if MacroCoverage.on?
 
     if node.is_a?(Var)
       v = node.as(Var)
@@ -1266,7 +1353,8 @@ pub class MacroInterpreter
     end
 
     if node.is_a?(StringLiteral) || node.is_a?(NumberLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral) || node.is_a?(SymbolLiteral)
-      return node
+      # A literal of the macro's own has no place, unlike one its call wrote (hosted interpreter.cr 787-792).
+      return node.location ? node.clone_without_location : node
     end
     if node.is_a?(Path)
       path = node.as(Path)
@@ -1417,8 +1505,10 @@ pub class MacroInterpreter
         return Nop.new
       end
       obj = cl.obj.as(ASTNode)
-      receiver = evaluate(obj)
+      held = obj.is_a?(Var) ? @vars[obj.name]? : nil
+      receiver = held || evaluate(obj)
       return Nop.new if halted?
+      MacroCoverage.note(obj, cl.name_location)
       class_name = MacroMethods.node_class_name(receiver)
       inherited_string_method = (receiver.is_a?(MacroId) || receiver.is_a?(SymbolLiteral)) && MacroAnswers.receiver?("StringLiteral", cl.name)
       unless MacroAnswers.receiver?(class_name, cl.name) || inherited_string_method
@@ -1432,6 +1522,10 @@ pub class MacroInterpreter
       value = block_method(receiver, cl)
       ErrorSites.macro_stopped_in(cl) if halted? && ErrorTelling.on?
       return value if value
+      if cl.name == "warning"
+        warn(receiver, cl)
+        return NilLiteral.new
+      end
       if cl.name == "raise"
         # Hosted macro_raise: the error is the receiver's, at its place.
         words = cl.args.map { |arg| macro_id_of(arg) }
@@ -1479,6 +1573,10 @@ pub class MacroInterpreter
         fail_at(cl, err, receiver: receiver)
         return Nop.new
       end
+      if class_name == "TypeNode" && @macro_def.nil? && (cl.name == "instance_vars" || cl.name == "has_inner_pointers?")
+        fail_at(cl, "`TypeNode##{cl.name}` cannot be called in the top-level scope: instance vars are not yet initialized")
+        return Nop.new
+      end
       fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported")
       return Nop.new
     end
@@ -1487,8 +1585,10 @@ pub class MacroInterpreter
       if_node = node.as(If)
       c = evaluate(if_node.cond)
       if MacroMethods.truthy?(c)
+        MacroCoverage.miss(if_node.else, true)
         return evaluate(if_node.then)
       else
+        MacroCoverage.miss(if_node.then, true)
         return evaluate(if_node.else)
       end
     end
@@ -1497,8 +1597,10 @@ pub class MacroInterpreter
       unl_node = node.as(Unless)
       c = evaluate(unl_node.cond)
       if MacroMethods.truthy?(c)
+        MacroCoverage.miss(unl_node.then, true)
         return evaluate(unl_node.else)
       else
+        MacroCoverage.miss(unl_node.else, true)
         return evaluate(unl_node.then)
       end
     end
@@ -1509,6 +1611,7 @@ pub class MacroInterpreter
       if MacroMethods.truthy?(l)
         return evaluate(and_node.right)
       else
+        MacroCoverage.miss(and_node.right)
         return l
       end
     end
@@ -1517,6 +1620,7 @@ pub class MacroInterpreter
       or_node = node.as(Or)
       l = evaluate(or_node.left)
       if MacroMethods.truthy?(l)
+        MacroCoverage.miss(or_node.right)
         return l
       else
         return evaluate(or_node.right)
@@ -1718,6 +1822,17 @@ pub class MacroInterpreter
     names.split(' ').includes?(name)
   end
 
+  # The type arguments of a written generic as its instance's `type_vars` answers them; nil when one is no type.
+  private def written_type_members(written : Array(ASTNode)) : Array(MacroMemberNode)?
+    members = [] of MacroMemberNode
+    written.each do |arg|
+      made = evaluate(arg)
+      return nil if halted? || !made.is_a?(TypeNode)
+      members << MacroMemberNode.new(made.name, made.type_args, made.sized, made.facts || MacroTypeFacts.new, made.member_facts)
+    end
+    members
+  end
+
   # The layout of a type written in macro code, nil when it has no stable one (hosted interpreter.cr visit(SizeOf),
   # stable_abi?). The macro has failed when the type names nothing or is no type.
   def written_layout(written : ASTNode) : MacroLayout?
@@ -1862,6 +1977,9 @@ pub class MacroInterpreter
     if known = written_type_node(g)
       node.facts = known.facts
     end
+    if (facts = node.facts) && g.named_args.nil? && facts.type_var_members.nil?
+      facts.type_var_members = written_type_members(g.type_vars)
+    end
     node
   end
 
@@ -1914,6 +2032,7 @@ pub class MacroInterpreter
   # Runs a `for` body once per element. `firsts`, `seconds` and `thirds` hold
   # the values of the first, second and third loop variables, in step.
   def run_for_body(mf : MacroFor, firsts : Array(ASTNode), seconds : Array(ASTNode), thirds : Array(ASTNode)) : Nil
+    MacroCoverage.miss(mf.body) if firsts.empty?
     i = 0
     while i < firsts.size && !halted?
       @vars[mf.vars[0].name] = firsts[i]
@@ -1931,7 +2050,17 @@ pub class MacroInterpreter
     end
   end
 
+  # An arm of an `{% if %}` that does not run, with the block a `{{yield}}` that is all of it would have run.
+  private def passed_over(arm : ASTNode) : Nil
+    return unless MacroCoverage.on?
+    MacroCoverage.miss(arm)
+    if arm.is_a?(Yield) && (block = @block)
+      MacroCoverage.miss(block.body, true)
+    end
+  end
+
   def interpret_for(mf : MacroFor) : ASTNode
+    MacroCoverage.note(mf.exp)
     exp_val = evaluate(mf.exp)
     if halted?
       return Nop.new
@@ -1948,6 +2077,7 @@ pub class MacroInterpreter
       # Hosted visit_macro_for_array_like (interpreter.cr:309-327) walks the literal's own elements with each_with_index,
       # which reads its size at every step: what the body appends is visited.
       elems = exp_val.is_a?(ArrayLiteral) ? exp_val.as(ArrayLiteral).elements : exp_val.as(TupleLiteral).elements
+      MacroCoverage.miss(mf.body) if elems.empty?
       i = 0
       while i < elems.size && !halted?
         @vars[mf.vars[0].name] = elems[i]
@@ -2085,10 +2215,14 @@ pub class MacroInterpreter
           if me.exp.is_a?(Yield)
             # The hosted compiler writes a yielded block as `begin ... end`.
             @str << "begin\n"
+            @str.emits_docs = true
             val.to_s(@str)
+            @str.emits_docs = false
             @str << " end"
           else
+            @str.emits_docs = true
             val.to_s(@str)
+            @str.emits_docs = false
           end
         end
         if pragmas
@@ -2102,11 +2236,14 @@ pub class MacroInterpreter
 
     if node.is_a?(MacroIf)
       mi = node.as(MacroIf)
+      MacroCoverage.note(mi)
       c = evaluate(mi.cond)
       if halted?
         return @last
       end
-      if MacroMethods.truthy?(c)
+      ran = MacroMethods.truthy?(c)
+      passed_over(ran ? mi.else : mi.then)
+      if ran
         interpret(mi.then)
       else
         interpret(mi.else)
@@ -2121,6 +2258,7 @@ pub class MacroInterpreter
 
     if node.is_a?(MacroVar)
       mv = node.as(MacroVar)
+      MacroCoverage.note(mv)
       key = mv.name
       # Hosted visit(MacroVar): a variable written with expressions is one per value they have (`%found{key.id}`).
       if exps = mv.exps

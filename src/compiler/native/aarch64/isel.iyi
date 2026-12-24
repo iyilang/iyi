@@ -29,7 +29,7 @@ import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
-import compiler/native/target::{TargetDesc, TlsForm}
+import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
 import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic}
@@ -119,7 +119,7 @@ class Isel
   getter failure : String?
   getter max_outgoing : Int64
   property cur : MBlock
-  property cur_ir_name : String
+  property cur_ir : Block
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
   property sret_vreg : Int32
 
@@ -142,7 +142,7 @@ class Isel
     @failure = nil
     @max_outgoing = 0_i64
     @cur = MBlock.new(0, "")
-    @cur_ir_name = ""
+    @cur_ir = @fn.blocks[0]
     @cur_loc = nil
     @sret_vreg = -1
     @iyi_result_vreg = -1
@@ -1008,12 +1008,12 @@ class Isel
       end
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     lower_params
     @fn.blocks.each_with_index do |b, at|
       next unless reachable[at]
       @cur = @mf.blocks[at]
-      @cur_ir_name = b.name
+      @cur_ir = b
       b.insts.each do |i|
         next if @deferred.has_key?(i)
         next if i.op == Op::Phi || is_const_op?(i.op)
@@ -2423,7 +2423,7 @@ class Isel
   # The MIR block a branch from `pred` to IR block `target` lands in. When the target has phi nodes the copies
   # go into the current block (an unconditional branch) or into a fresh edge block (a conditional branch, so a
   # copy never runs on the path that does not take the edge).
-  def edge_block(pred : String, target : Block, split : Bool) : Int32
+  def edge_block(pred : Block, target : Block, split : Bool) : Int32
     phis = phis_of(target)
     dest = @block_index[target]
     return dest if phis.empty?
@@ -2441,17 +2441,17 @@ class Isel
     edge.index
   end
 
-  def copy_phis(pred : String, phis : Array(Inst)) : Nil
+  def copy_phis(pred : Block, phis : Array(Inst)) : Nil
     incoming = [] of Array(Int32)
     phis.each do |p|
       found = -1
       k = 0
       while k < p.targets.size
-        found = k if p.targets[k].name == pred
+        found = k if p.targets[k] == pred
         k = k + 1
       end
       if found < 0
-        fail("phi #{p.name} has no incoming value from #{pred}")
+        fail("phi #{p.name} has no incoming value from #{pred.name}")
         return
       end
       incoming << copy_all(materialize(p.args[found]))
@@ -2478,7 +2478,7 @@ class Isel
   end
 
   def emit_edge_branch(target : Block) : Nil
-    dest = edge_block(@cur_ir_name, target, false)
+    dest = edge_block(@cur_ir, target, false)
     emit(branch(dest))
   end
 
@@ -2528,8 +2528,8 @@ class Isel
   end
 
   def lower_condbr(i : Inst) : Nil
-    t_dest = edge_block(@cur_ir_name, i.targets[0], true)
-    f_dest = edge_block(@cur_ir_name, i.targets[1], true)
+    t_dest = edge_block(@cur_ir, i.targets[0], true)
+    f_dest = edge_block(@cur_ir, i.targets[1], true)
     test = i.args[0]
     if test.is_a?(Inst) && @deferred[test]? == DeferredKind::Hint
       hint = test.as(Inst)
@@ -2624,7 +2624,7 @@ class Isel
     while k < i.cases.size
       key = const_gpr(keys[k])
       compare(v, key)
-      dest = edge_block(@cur_ir_name, i.targets[k + 1], true)
+      dest = edge_block(@cur_ir, i.targets[k + 1], true)
       bc = mop(MOp::Bcond)
       bc.cond = cond_eq
       bc.target = dest
@@ -2639,7 +2639,7 @@ class Isel
   # entry for the default. Each entry is an edge of the switch, so phi copies land on the path that takes it.
   def lower_jump_table(i : Inst, plan : SwitchTable, keys : Array(Int64)) : Nil
     v = first_leaf(i.args[0])
-    default_dest = edge_block(@cur_ir_name, i.targets[0], true)
+    default_dest = edge_block(@cur_ir, i.targets[0], true)
     entries = [] of Int32
     filled = [] of Bool
     k = 0
@@ -2653,7 +2653,7 @@ class Isel
       slot = (keys[k] - plan.low).to_i32
       unless filled[slot]
         filled[slot] = true
-        entries[slot] = edge_block(@cur_ir_name, i.targets[k + 1], true)
+        entries[slot] = edge_block(@cur_ir, i.targets[k + 1], true)
       end
       k = k + 1
     end
@@ -2752,7 +2752,7 @@ class Isel
       return @mf
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     @fn.blocks[0].insts.each do |i|
       next if i.op == Op::Unreachable
       if i.op == Op::Ret
@@ -3321,6 +3321,8 @@ class Isel
   # two assumptions about a module that defines these routines.
   def memory_target(name : String, fallback : String) : String
     return fallback if @fn.name == "memcpy" || @fn.name == "memmove" || @fn.name == "memset" # copy-fill-cycle-guard
+    undecided = undecided_routine(name)
+    return undecided if @syms.has_key?(undecided) # the-module-may-define-it-yet
     if target = @module_ref.function?(name)
       return name unless target.declaration?
     end

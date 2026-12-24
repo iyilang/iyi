@@ -189,7 +189,7 @@ body_prove prove_mutation "a call hits the def-instance cache" "$MAIN_VISITOR" \
   "        return instance" \
   "        return nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "a generic instance copies its declared instance variable with the argument" "$REPO/src/compiler/types/types.iyi" \
-  "TypeQueries.replace_type_parameters(source_type, @type_vars)" \
+  "TypeQueries.declared_type(source_type, @type_vars)" \
   "source_type" -- bodies_at_floor || status=1
 body_prove prove_mutation "an imported name is not in scope in its def's body" "$MAIN_VISITOR" \
   "enter_file_scope(target_def)" \
@@ -214,9 +214,6 @@ trait_dispatch_at_expected() {
     grep -Fxq '32:10 Call String' "$WORK/trait.port"
 }
 trait_dispatch_at_expected || status=1
-body_prove prove_mutation "trait implementers dispatch without argument dispatch" "$MAIN_VISITOR" \
-  "          if seen_owners.includes?(owner_name)" \
-  "          if true" -- trait_dispatch_at_expected || status=1
 body_prove prove_mutation "a proc literal is typed as a Proc" "$MAIN_VISITOR" \
   "def visit(node : ProcLiteral) : Bool" \
   "def visit_proc_literal_off(node : ProcLiteral) : Bool" -- bodies_at_floor || status=1

@@ -1,3 +1,4 @@
+@[Unsafe("the tables of places are read by parses that run side by side, while nothing is added to them")]
 module compiler/foundation/location
 
 # What a place says about its file, shared by every place in it: the name, the file of the macro that wrote it and
@@ -48,24 +49,51 @@ pub class MacroTexts
   def self.at(index : Int32) : MacroText
     @@texts[index]
   end
+
+  def self.reset : Nil
+    @@texts = [MacroText.new("", "", nil, nil)]
+  end
 end
 
 # The two tables. A place is made by the lexer and the macro engine, one task at a time (a phase runs as one task), so
-# the tables take no lock. The lexer makes a place for every token with the same file name object, so the last file asked
+# the tables take no lock; the files parsed side by side ahead of the loader (ParseAhead) add nothing to them. The lexer makes a place for every token with the same file name object, so the last file asked
 # for is kept, and a lookup of it is three identity tests.
 pub class LocationTable
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@files : Array(LocationFile) = [LocationFile.new("", "", false)]
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@named : Hash(String, Array(Int32)) = Hash(String, Array(Int32)).new
   # The strings themselves, not their addresses: a freed string's address can be a different string's later.
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@last_name : String = ""
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@last_origin : String = ""
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@last_pragma : Bool = false
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@last_index : Int32 = 0
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@extras : Array(LocationExtra) = [LocationExtra.new(false, 0, 0, 0, 0)]
   # The extras by the site and origin lines (a Hash keyed by a tuple hashed four fields a place; this hashes one word), and
   # the last one asked for: the tokens of one line of a macro's text share it.
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@extra_index : Hash(Int64, Array(Int32)) = Hash(Int64, Array(Int32)).new
+  @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@last_extra : Int32 = 0
+
+  # Forgets every place, for a process that compiles again and again (`iyi lsp`): no place made before may be read after.
+  def self.reset : Nil
+    @@files = [LocationFile.new("", "", false)]
+    @@named = Hash(String, Array(Int32)).new
+    @@last_name = ""
+    @@last_origin = ""
+    @@last_pragma = false
+    @@last_index = 0
+    @@extras = [LocationExtra.new(false, 0, 0, 0, 0)]
+    @@extra_index = Hash(Int64, Array(Int32)).new
+    @@last_extra = 0
+    MacroTexts.reset
+  end
 
   def self.file(index : Int32) : LocationFile
     @@files[index]
@@ -146,6 +174,11 @@ pub struct Location
 
   # A place whose file and extra are known by their index in the tables (Token#location).
   def initialize(@file : Int32, @line_number : Int32, @column_number : Int32, @extra : Int32)
+  end
+
+  # The place's file by its index in the table: two places of one index have one file, origin and pragma.
+  def file_number : Int32
+    @file
   end
 
   # The index of a place's extra: 0 for a place no macro wrote.
@@ -336,7 +369,8 @@ pub class LocMark
 
   # Hosted Macros#line_origins_of: the line of an expansion's *source* at each ORIGIN mark is the line its text was
   # written on, and each line after it the next, until the next mark. nil when no mark is one.
-  def self.line_origins(source : String, marks : Array(LocMark)) : Hash(Int32, Int32)?
+  # Each line's number is its place in the list: 0 for a line no mark names.
+  def self.line_origins(source : String, marks : Array(LocMark)) : Array(Int32)?
     positions = [] of Int32
     lines = [] of Int32
     marks.each do |mark|
@@ -352,7 +386,7 @@ pub class LocMark
       starts << at + 1 if source.byte_at(at) == 10_u8
       at = at + 1
     end
-    origins = {} of Int32 => Int32
+    origins = Array(Int32).new(starts.size + 1, 0)
     first = LocMark.lines_started_by(starts, positions[0], 0)
     positions.each_with_index do |position, index|
       last = starts.size

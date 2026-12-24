@@ -5,6 +5,7 @@ import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
+import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
 import compiler/semantic/top_level::{NonGenericModuleType, UnionMetaclassType}
 
@@ -523,7 +524,7 @@ pub class GenericClassInstanceType < GenericInstanceType
       generic_type.as(ModuleType).instance_vars.each do |name, source|
         unless (copied = @copied_from[name]?) && copied == source
           if source_type = source.var_type
-            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)
+            mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)
             mv.owner = self
             @instance_vars[name] = mv
             @copied_from[name] = source
@@ -666,7 +667,7 @@ pub class GenericModuleInstanceType < GenericInstanceType
     generic.instance_vars.each do |name, source|
       unless (copied = @copied_from[name]?) && copied == source
         if source_type = source.var_type
-          mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)
+          mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)
           mv.owner = self
           @instance_vars[name] = mv
           @copied_from[name] = source
@@ -851,7 +852,7 @@ pub class TupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool
@@ -949,7 +950,7 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool
@@ -1012,7 +1013,21 @@ pub class ProcInstanceType < GenericClassInstanceType
   end
 
   # Hosted ProcInstanceType#implements?(ProcInstanceType) (types.cr:2793-2801): the same argument types, and
-  # a NoReturn result, or the other's result is Void or Nil.
+  # a NoReturn result, or the other's result is Void or Nil. A proc that returns a Dog is none that returns an Animal.
+  def subtype_of?(other : Type) : Bool
+    return true if self == other
+    return super unless other.is_a?(ProcInstanceType)
+    their = other.as(ProcInstanceType)
+    return false unless their.arg_types.size == @arg_types.size
+    i = 0
+    while i < @arg_types.size
+      return false unless @arg_types[i] == their.arg_types[i]
+      i = i + 1
+    end
+    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)
+  end
+
+  # The same rule for a macro's comparison.
   def macro_implements?(other : Type) : Bool?
     return super unless other.is_a?(ProcInstanceType)
     return true if macro_same?(other)
@@ -1050,21 +1065,6 @@ pub class ProcInstanceType < GenericClassInstanceType
 
   def proc? : Bool
     true
-  end
-
-  def subtype_of?(other : Type) : Bool
-    return true if self == other
-    if other.is_a?(ProcInstanceType)
-      ot = other.as(ProcInstanceType)
-      return false unless @arg_types.size == ot.arg_types.size
-      i = 0
-      while i < @arg_types.size
-        return false unless ot.arg_types[i].subtype_of?(@arg_types[i])
-        i = i + 1
-      end
-      return @return_type.subtype_of?(ot.return_type)
-    end
-    super
   end
 end
 
@@ -1106,14 +1106,18 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
   # The size as the first spelling that made this instance wrote it: hosted names the instance with that literal
   # (`StaticArray(Int32, 2_u8)`, `+2`), and a literal of another kind is another type (NumberLiteral#==).
   getter size_literal : NumberLiteral
+  # The type parameter written as the size where a generic declares one (`@slots : StaticArray(T, N)`); nil once it is a number.
+  getter size_parameter : Type?
 
   # Its element type is the generic's first type variable (`T` inside `struct ::StaticArray(T, N)`'s methods, as hosted
-  # binds it); the size `N` is a number, which a path reads as a literal (MainVisitor visit(Path)).
-  def initialize(program : SemanticProgram, @element_type : Type, @size_int : Int64, @size_literal : NumberLiteral)
+  # binds it), and its size the second, a number a path reads as a literal (MainVisitor visit(Path)).
+  def initialize(program : SemanticProgram, @element_type : Type, @size_int : Int64, @size_literal : NumberLiteral, @size_parameter : Type? = nil)
     bound = Hash(String, Type).new
     generic = program.types["StaticArray"]
     if generic.is_a?(GenericClassType) && !generic.as(GenericClassType).type_vars.empty?
-      bound[generic.as(GenericClassType).type_vars[0]] = @element_type
+      names = generic.as(GenericClassType).type_vars
+      bound[names[0]] = @element_type
+      bound[names[1]] = @size_parameter || NumberValueType.new(program, @size_literal) if names.size == 2
     end
     super(program, generic, bound, [@element_type] of Type, program.struct_type)
     @struct = true
@@ -1124,6 +1128,11 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
     other.is_a?(StaticArrayInstanceType) && other.as(StaticArrayInstanceType).size_literal == @size_literal && super
   end
 
+  def size_text : String
+    parameter = @size_parameter
+    parameter ? parameter.full_name : @size_literal.to_s
+  end
+
   # A StaticArray of another size, or of the same size written another way, is no subtype: the call error names the
   # parameter's type and the argument's (hosted check_argument_type_mismatch), not "no overload matches".
   def subtype_of?(other : Type) : Bool
@@ -1132,7 +1141,7 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
   end
 
   def full_name : String
-    "StaticArray(#{@element_type.devirtualize.arg_full_name}, #{@size_literal.to_s})"
+    "StaticArray(#{@element_type.devirtualize.arg_full_name}, #{size_text})"
   end
 
   def to_s : String
@@ -1282,22 +1291,38 @@ pub class TypeSplat < Type
   end
 end
 
-# What a free variable written at a StaticArray's size is bound to (`other : StaticArray(U, M)`): hosted binds it to the
-# number, a NumberLiteral. It lives only in a def's free bindings, beside the types, and a path naming it is read as the
-# number (main_visitor visit(Path)). Never the type of an expression.
+# A number a generic takes as a type argument (`Ring(Int32, 4)`, `StaticArray(T, 4)`): hosted keeps the NumberLiteral in the
+# instance's type variables. It stands beside the types there and in a def's free bindings, and a path naming it is read as
+# the number (main_visitor type_var_read). Never the type of an expression. Two are one when their literals are.
 pub class NumberValueType < Type
-  getter value : Int64
+  getter literal : NumberLiteral
 
-  def initialize(program : SemanticProgram, @value : Int64)
-    super(program, nil, @value.to_s)
+  def initialize(program : SemanticProgram, @literal : NumberLiteral)
+    super(program, nil, @literal.to_s)
   end
 
   def macro_answerable? : Bool
     false
   end
 
+  def ==(other : Type) : Bool
+    other.is_a?(NumberValueType) && other.literal == @literal
+  end
+
+  def macro_same?(other : Type) : Bool
+    self == other
+  end
+
   def full_name : String
-    @value.to_s
+    @literal.to_s
+  end
+
+  # The size it is in `StaticArray(T, N)`; hosted StaticArrayType#new_generic_instance reads it with `to_i?`.
+  def static_size : Int64
+    size = @literal.value.to_i?
+    raise("can't instantiate StaticArray(T, N) with N = #{full_name} (N must be an integer)") if size.nil?
+    raise("can't instantiate StaticArray(T, N) with N = #{full_name} (N must be positive)") if size < 0
+    size.to_i64
   end
 end
 
@@ -1399,7 +1424,7 @@ pub class TypeQueries
       members = [] of Type
       changed = false
       type.as(UnionType).union_types.each do |member|
-        replaced = replace_type_parameters(member, tv_map)
+        replaced = declared_type(member, tv_map)
         changed = true unless replaced.object_id == member.object_id
         members << replaced
       end
@@ -1515,6 +1540,11 @@ pub class TypeQueries
     if inst.is_a?(StaticArrayInstanceType)
       array_type = inst.as(StaticArrayInstanceType)
       replaced = replace_type_parameters(array_type.element_type, tv_map)
+      if parameter = array_type.size_parameter
+        size = replace_type_parameters(parameter, tv_map)
+        return inst if replaced.object_id == array_type.element_type.object_id && size.object_id == parameter.object_id
+        return static_array_sized(inst.program, replaced, size)
+      end
       return inst if replaced.object_id == array_type.element_type.object_id
       return static_array_of(inst.program, replaced, array_type.size_int, array_type.size_literal)
     end
@@ -1533,7 +1563,18 @@ pub class TypeQueries
   # class of that name does (`class T`, `K`, `V` against Array(T), Hash(K, V) of the prelude), and the two are not one
   # instance: the parameter's name is quoted.
   def self.cache_name(type : Type) : String
+    return "#{type.literal.value_key}:#{type.literal.kind}" if type.is_a?(NumberValueType)
     type.is_a?(TypeParameterType) ? "'" + type.full_name : type.full_name
+  end
+
+  # The type of a variable a generic declares with its own type parameter: a parameter that is a number there is no type
+  # (hosted TypeParameter#replace_type_parameters).
+  def self.declared_type(type : Type, tv_map : Hash(String, Type)) : Type
+    replaced = replace_type_parameters(type, tv_map)
+    if replaced.is_a?(NumberValueType)
+      raise(ErrorSites.looked_up(replaced.literal, "can't declare variable with NumberLiteral"))
+    end
+    replaced
   end
 
   # The built-in instances, one object per spelling (hosted `program.tuple_of`, `named_tuple_of`,
@@ -1590,17 +1631,24 @@ pub class TypeQueries
     inst
   end
 
-  def self.static_array_of(program : SemanticProgram, element_type : Type, size : Int64, literal : NumberLiteral? = nil) : StaticArrayInstanceType
+  def self.static_array_of(program : SemanticProgram, element_type : Type, size : Int64, literal : NumberLiteral? = nil, parameter : Type? = nil) : StaticArrayInstanceType
     generic = program.types["StaticArray"].as(GenericClassType)
     written = literal || NumberLiteral.new(size.to_s)
-    key = "#{cache_name(element_type)}, #{written.value_key}:#{written.kind}"
+    key = parameter ? "#{cache_name(element_type)}, #{cache_name(parameter)}" : "#{cache_name(element_type)}, #{written.value_key}:#{written.kind}"
     if cached = generic.builtin_instances[key]?
       return cached.as(StaticArrayInstanceType)
     end
-    inst = StaticArrayInstanceType.new(program, element_type, size, written)
+    inst = StaticArrayInstanceType.new(program, element_type, size, written, parameter)
     refuse_too_nested(inst)
     record_builtin(generic, key, inst)
     inst
+  end
+
+  # `StaticArray(T, N)` of what its size argument is: a number, or the parameter of the generic that declares it.
+  def self.static_array_sized(program : SemanticProgram, element_type : Type, size : Type) : StaticArrayInstanceType
+    return static_array_of(program, element_type, size.static_size, size.literal) if size.is_a?(NumberValueType)
+    return static_array_of(program, element_type, 0_i64, nil, size) if size.is_a?(TypeParameterType)
+    raise("can't instantiate StaticArray(T, N) with N = #{size.to_s} (N must be an integer)")
   end
 
   # Hosted `GenericType#instantiate` (types.cr 1962): an instance of a generic class, module, trait, Pointer or

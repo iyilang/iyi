@@ -1,0 +1,20 @@
+class Point
+  @x: Int32 = 1
+  @@count: Int32 = 2
+
+  def x: Int32
+    @x + @@count
+  end
+
+  def add(value : Int32): Int32
+    value
+  end
+
+  def run(&block: Int32 -> Int32): Int32
+    block.call(1)
+  end
+end
+
+total: Int32 = 1
+puts total, Point.new.x, Point.new.add(2), Point.new.run { |value| value }
+puts 9223372036854775808

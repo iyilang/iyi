@@ -75,12 +75,6 @@ pub class TypeNodeHost < Visitor
     raise("TypeNodeHost#child_type is implemented by MainVisitor")
   end
 
-  # The number a free variable of the def being typed is bound to (`N` of `other : StaticArray(U, N) forall N`), or nil
-  # when it is bound to a type or not at all.
-  def free_number(name : String) : Int64?
-    raise("TypeNodeHost#free_number is implemented by MainVisitor")
-  end
-
   # Whether the branch being typed is one the type filters left unreachable.
   def dead? : Bool
     raise("TypeNodeHost#dead? is implemented by MainVisitor")

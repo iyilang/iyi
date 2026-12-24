@@ -1,0 +1,228 @@
+# The files a program is going to read, parsed on several threads before the loader comes to them.
+#
+# The loader reads a file where an `import` or a `require` reaches it, depth first and once, and it decides everything: what
+# a name resolves to, in which order files stand, what is refused. All of that is unchanged. But what a file parses to
+# depends on its text, its name and the package its header is read under, and on nothing the walk has done; so the files the
+# program names are guessed first, from their text alone, and parsed side by side. The loader takes a tree it finds here for
+# the same text under the same name and package, and parses the file itself otherwise. A guess that is wrong costs time only.
+#
+# A long file is parsed in pieces, cut where a line at the margin looks like the start of a statement. Where one piece ends
+# and the next begins is compared after the parse (Parser.join_pieces), so a cut inside a statement leaves no tree.
+@[Unsafe("the parses run side by side: each writes its own tree and what it noted, and nobody adds a place's file or a host name meanwhile")]
+module compiler/parse_ahead
+
+import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
+import compiler/foundation/location::{LocationTable}
+import compiler/syntax/ast::{ASTNode}
+import compiler/syntax/parser::{Parser}
+import compiler/mod/zip::{ModZip}
+
+# One file to parse: its name as the loader will call it, its text, and the package it is read under.
+pub class AheadFile
+  getter name : String
+  getter source : String
+  getter package : String?
+  getter place : Int32
+  # The paths its lines import and require: {path, whether it is an import}.
+  getter loads : Array({String, Bool}) = [] of {String, Bool}
+  getter pieces : Array(AheadPiece) = [] of AheadPiece
+
+  # A piece is cut no shorter than this: half a millisecond's parse.
+  PIECE = 16384
+
+  def initialize(@name : String, @source : String, @package : String?)
+    @place = LocationTable.file_index(@name, "", false)
+    read_lines
+  end
+
+  # Reads the lines once, for what they load and where the text can be cut. A line that begins with `import` or `require`
+  # names a file, but one deep in a macro's conditions, which most programs do not meet.
+  private def read_lines : Nil
+    text = @source
+    bytes = text.to_unsafe
+    size = text.bytesize
+    # A byte order mark, which the lexer drops: its places count from after it.
+    whole = size > 0 && bytes[0] == 0xEF_u8
+    depth = 0
+    start = 0
+    line = 1
+    piece = 0
+    piece_line = 1
+    ended = true
+    while start < size
+      stop = start
+      while stop < size && bytes[stop] != 10_u8
+        stop += 1
+      end
+      at = start
+      while at < stop && (bytes[at] == 32_u8 || bytes[at] == 9_u8)
+        at += 1
+      end
+      first = at < stop ? bytes[at] : 0_u8
+      # A statement may start at a `#`, an `@` or a word.
+      if at == start && ended && depth == 0 && start - piece >= PIECE && !whole && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
+        @pieces << AheadPiece.new(self, piece, start, piece_line)
+        piece = start
+        piece_line = line
+      end
+      # A blank line, or an `end` at the margin.
+      ended = at == stop || (at == start && stop - start == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8)
+      # `{%`, `req`, and an `i` or a `p` at the margin.
+      if first == 123_u8 && stop - at > 5 && bytes[at + 1] == 37_u8
+        written = text[at, stop - at]
+        depth += 1 if written.starts_with?("{% if ") || written.starts_with?("{% unless ") || written.starts_with?("{% for ")
+        depth -= 1 if depth > 0 && written.includes?("{% end %}")
+      elsif first == 114_u8 && stop - at > 10 && bytes[at + 1] == 101_u8 && bytes[at + 2] == 113_u8
+        note_require(text[at, stop - at]) if depth < 2
+      elsif at == start && (first == 105_u8 || first == 112_u8) && stop - at > 7
+        note_import(text[at, stop - at])
+      end
+      start = stop + 1
+      line += 1
+    end
+    @pieces << AheadPiece.new(self, piece, size + 1, piece_line)
+    nil
+  end
+
+  private def note_require(line : String) : Nil
+    return nil unless line.starts_with?("require \"")
+    if quote = line.byte_index("\"", 9)
+      @loads << {line[9, quote - 9], false}
+    end
+    nil
+  end
+
+  private def note_import(line : String) : Nil
+    from = line.starts_with?("import ") ? 7 : (line.starts_with?("pub import ") ? 11 : 0)
+    return nil if from == 0
+    to = from
+    # Up to a `:`, a blank, a `#` or the line's end.
+    while to < line.bytesize && (byte = line.byte_at(to)) != 58_u8 && byte != 32_u8 && byte != 35_u8 && byte != 13_u8
+      to += 1
+    end
+    @loads << {line[from, to - from], true} if to > from
+    nil
+  end
+end
+
+# The top-level statements that begin in bytes *start*...*stop* of a file.
+pub class AheadPiece
+  getter file : AheadFile
+  getter start : Int32
+  getter stop : Int32
+  getter line : Int32
+  getter parser : Parser? = nil
+
+  def initialize(@file : AheadFile, @start : Int32, @stop : Int32, @line : Int32)
+  end
+
+  def parse : Nil
+    return nil unless well_formed?
+    parser = Parser.new(@file.source, @file.name)
+    parser.iyi_package_name = @file.package
+    parser.parse_piece(@file.place, @start, @stop, @line)
+    @parser = parser
+    nil
+  end
+
+  def forget : Nil
+    @parser = nil
+  end
+
+  # Whether the piece is well-formed UTF-8: its runs of bytes past ASCII are, each alone. It begins and ends with a line.
+  def well_formed? : Bool
+    text = @file.source
+    bytes = text.to_unsafe
+    size = @stop < text.bytesize ? @stop : text.bytesize
+    at = @start
+    while at < size
+      if at + 8 <= size && ((bytes + at).as(Pointer(UInt64)).value & 0x8080808080808080_u64) == 0_u64
+        at += 8
+      elsif bytes[at] < 0x80_u8
+        at += 1
+      else
+        run = at
+        while at < size && bytes[at] >= 0x80_u8
+          at += 1
+        end
+        return false if ModZip.malformed_at(text[run, at - run])
+      end
+    end
+    true
+  end
+end
+
+# One thread for each this many bytes of text.
+AHEAD_SHARE = 65536_i64
+
+class ParseWork < ParallelWork
+  def initialize(@pieces : Array(AheadPiece))
+  end
+
+  # A parse that ends in a refusal, or meets what only the loader's own can read, leaves no parser: it is a task of its
+  # own, whose value is read, so that the worker goes on to the next piece.
+  def run(step : Int32, worker : Int32) : Nil
+    piece = @pieces[step]
+    group do |g|
+      task = g.spawn { piece.parse }
+      task.value
+    end
+    nil
+  end
+end
+
+pub class ParseAhead
+  @files : Hash(String, AheadFile) = Hash(String, AheadFile).new
+  @pieces : Array(AheadPiece) = [] of AheadPiece
+
+  # Whether a parse can be made beside another at all: not with one thread.
+  def self.possible? : Bool
+    parallel_threads(2, AHEAD_SHARE * 2, AHEAD_SHARE) > 1
+  end
+
+  # Parses *files* now, when there is work for more than one thread.
+  def initialize(files : Array(AheadFile))
+    pieces = [] of AheadPiece
+    files.each { |file| pieces.concat(file.pieces) }
+    weight = files.sum { |file| file.source.bytesize.to_i64 }
+    threads = parallel_threads(pieces.size, weight, AHEAD_SHARE)
+    if threads > 1
+      # The longest piece is the one everyone waits for.
+      pieces.sort_in_place_by { |piece| piece.start - piece.stop }
+      run_parallel(ParseWork.new(pieces), pieces.size, threads)
+      files.each { |file| @files[file.name] = file }
+      @pieces = pieces
+    end
+  end
+
+  # Lets go of every tree, when the loader has all it takes: the threads' stacks still name the pieces until the threads
+  # have work again, in the native phase.
+  def forget : Nil
+    @pieces.each { |piece| piece.forget }
+    @files = Hash(String, AheadFile).new
+    nil
+  end
+
+  # Whether *name*, whose text the loader read as *source*, was parsed here: the text is well-formed then.
+  def parsed?(name : String, source : String) : Bool
+    file = @files[name]?
+    return false if file.nil? || file.source != source
+    !file.pieces.any? { |piece| piece.parser.nil? }
+  end
+
+  # The tree of *name*, whose text the loader read as *source*, or nil. It is given once.
+  def take(name : String, source : String, package : String?) : ASTNode?
+    file = @files.delete(name)
+    return nil if file.nil? || file.package != package || file.source != source
+    parsers = [] of Parser
+    file.pieces.each do |piece|
+      parser = piece.parser
+      return nil if parser.nil?
+      parser.host_paths = true
+      parsers << parser
+    end
+    whole = Parser.join_pieces(parsers)
+    parsers.each { |parser| parser.tell_warnings } if whole
+    whole
+  end
+end

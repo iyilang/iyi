@@ -1,0 +1,65 @@
+# A call is looked up again with its numbers cast when the defs that take them as they are leave a type of an argument over,
+# and not only when none matched.
+class Part
+  def named(x : Int32, **o) : String
+    "part #{x}:#{typeof(x)} #{typeof(o)}"
+  end
+
+  def named(x : Number, *, w : Int64 = 2) : String
+    "whole #{x}:#{typeof(x)} #{w}:#{typeof(w)}"
+  end
+end
+
+def placed(x : Int32, *rest) : String
+  "part #{x}:#{typeof(x)} #{rest}"
+end
+
+def placed(x : Number, w : Int64) : String
+  "whole #{x}:#{typeof(x)} #{w}:#{typeof(w)}"
+end
+
+byte = Program.args.size > 5 ? 1 : 250_u8
+four = 4
+puts Part.new.named(byte, w: 4), Part.new.named(byte, w: four), Part.new.named(1, w: 4)
+puts placed(byte, 4), placed(byte, four), placed(1, 4)
+
+# A call that splats a value, an empty tuple too, takes the first def its numbers can be cast to: it is asked for no
+# ambiguity.
+def cast(x : Float64, y : Float64 = 8) : String
+  "Float64 #{x} #{y}"
+end
+
+def cast(x : Int64 | Float32) : String
+  "other #{x}"
+end
+
+def splatted(x, *rest) : String
+  cast(x, *rest)
+end
+
+puts splatted(-3), splatted(4, 2.5)
+
+# A def with a default value calls the one with every parameter in the type it is written in, whatever a subclass of the
+# receiver's type overrides.
+module Mixed
+  def show(x : _, y = 2.5) : String
+    "any #{typeof(x)} #{y}"
+  end
+
+  def show(x : Int32 | String, y = 2) : String
+    "named #{typeof(x)} #{y}"
+  end
+end
+
+class Whole
+  include Mixed
+end
+
+class Half < Whole
+  def show(x : Number, *rest) : String
+    "half, " + super(x)
+  end
+end
+
+long = Program.args.size > 5 ? 5 : 6_i64
+[Whole.new, Half.new].each { |each| puts each.show(long), each.show(Program.args.size > 5 ? 5 : "s") }

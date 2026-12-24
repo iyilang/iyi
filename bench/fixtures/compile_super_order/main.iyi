@@ -1,0 +1,86 @@
+# `super` picks the parent's overload as any call does, and takes what it makes of the arguments: a number written in the
+# call has the parameter's type, and the overloads are tried in the same order.
+class Base
+  def widen(x : Float32, *, w : Float32 = 8) : String
+    "#{x}:#{typeof(x)} #{w}:#{typeof(w)}"
+  end
+
+  def rest(x : Float32, *r) : String
+    "#{x}:#{typeof(x)} #{r}"
+  end
+
+  def order(x : T, y : Float64 = 5) : String forall T
+    "any #{x}:#{typeof(x)} #{y}:#{typeof(y)}"
+  end
+
+  def order(x : Int64) : String
+    "Int64 #{x}"
+  end
+
+  def order(x : Int32, y : UInt8 = 2) : String
+    "Int32 #{x} #{y}:#{typeof(y)}"
+  end
+
+  def member(x : Int32 | String, y = 3) : String
+    "one #{x.class} #{y}"
+  end
+
+  def member(x : Nil) : String
+    "nil"
+  end
+
+  # Each member of the argument's type has to meet an overload before one that takes some of them is taken.
+  def part(x : Int32, **o) : String
+    "part #{x}:#{typeof(x)} #{typeof(o)}"
+  end
+
+  def part(x : Number, *, w : Int64 = 2) : String
+    "whole #{x}:#{typeof(x)} #{w}:#{typeof(w)}"
+  end
+end
+
+class Child < Base
+  def widen(x : Int32) : String
+    super(4_i64) + " " + super(5) + " " + super(6, w: 7)
+  end
+
+  def rest(x : Int32) : String
+    super(8_i64) + " | " + super(9, x)
+  end
+
+  def order(x : Number) : String
+    "number, " + super
+  end
+
+  def member(x) : String
+    super
+  end
+
+  def part(x : _, *, w : Int32 = 3) : String
+    super + " " + super(x, w: 4)
+  end
+end
+
+child = Child.new
+puts child.widen(1), child.rest(1)
+puts Base.new.order(-3), child.order(-3)
+puts child.part(Program.args.size > 5 ? 1 : 250_u8), child.part(1)
+puts child.member(1), child.member("s"), child.member(Program.args.size > 5 ? 1 : nil)
+
+# A class method with a default value, inherited from an instance of a generic class.
+class Maker(T)
+  def self.make(x : UInt8 | Float32, y = "d") : String
+    "#{x}:#{typeof(x)} #{y} #{T}"
+  end
+end
+
+class Ints < Maker(Int32)
+end
+
+class Odd < Maker(String)
+  def self.make(x : Int32) : String
+    "odd " + super(7_u8) + " " + super(2_u8, x)
+  end
+end
+
+puts Ints.make(7_u8), Ints.make(7.5_f32, 1), Odd.make(3)

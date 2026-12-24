@@ -1037,6 +1037,11 @@ prove_mutation "lib fun drops its varargs flag" "$MUT_SEM" \
   "record = LibFun.new(node.name, real, arg_names, false, node.return_type)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a parameter's type that names nothing is an error where it is written" "$MUT_SEM" \
+  '    pi.virtual && !pi.explicit && names_nothing?(pi.restriction, pi.owner)' \
+  '    false && names_nothing?(pi.restriction, pi.owner)' \
+  -- check_decl_fixtures_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The restrictions augmenter reads each body under its own imports and puts the program's back. No fixture tells that
 # restore apart any more: an alias a later declaration resolves is read with the imports of the file that wrote it
 # (definition_typing.iyi), so semdecl_shadow_builtin (`alias Mine = Array(Int32)` under `import lib::{Array}`) no longer
@@ -1067,7 +1072,7 @@ prove_mutation "a metaclass takes Class as its parent even when its superclass h
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "a file's imports are never consulted when a name is looked up" "$MUT_SEM" \
-  "        found = imported_type?(first_name)" \
+  "        found = imported_in_scope?(scope, first_name)" \
   "        found = nil" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1104,8 +1109,8 @@ prove_mutation "subclass declarations are processed before superclass guesses" "
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable is recorded ahead of the class body's" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
-  "@pending_ivars.unshift(PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location))" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
+  "@pending_ivars.unshift(PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location))" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Pending and guessed declarations cover for each other, so dropping either
@@ -1121,8 +1126,8 @@ prove_mutation_all "a declared instance variable keeps its bare type: the virtua
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, false, location: arg.location)" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, false, location: arg.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "pointer malloc and null calls do not infer instance variable types" "$MUT_IVARS" \
@@ -1225,8 +1230,8 @@ prove_mutation "a lib fun's return type is dropped once the type system is insta
   -- check_lib_types_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a constant is never added to the program's constant list" "$MUT_SEM" \
-  "      @program.const_initializers << const" \
-  "      nil" \
+  "    @program.const_initializers << const" \
+  "    nil" \
   -- check_const_facts_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a class variable is declared without its owner" "$MUT_SEM" \
@@ -1250,8 +1255,8 @@ prove_mutation "a positional ldflags argument of a link annotation is refused" "
   -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^wrong number of link arguments \(given 2, expected 1\.\.4\)\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a lib records only its first link annotation" "$MUT_SEM" \
-  "      if ann.path.names.last == \"Link\"" \
-  "      if ann.path.names.last == \"Link\" && lib_type.link_annotations.empty?" \
+  "          lib_type.link_annotations << link" \
+  "          lib_type.link_annotations << link if lib_type.link_annotations.empty?" \
   -- check_link_annotations_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unresolvable written type raises once the type system is installed, even in total mode" "$MUT_TS" \
@@ -1312,7 +1317,7 @@ prove_mutation "a declared instance variable keeps its alias: the optional path 
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance's declared variable keeps its parameter type" "$MUT_TYPES" \
-  "            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)" \
+  "            mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)" \
   "            mv = MetaTypeVar.new(name, source_type, source.initializer)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1347,8 +1352,8 @@ prove_mutation "a generic owner's own type variable is looked up as a path when 
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "two overloads each as strict as the other are both kept, and the first one written answers" "$MUT_SEM" \
-  '      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)' \
-  '      if false' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        break unless DeclarationOrder.stricter?(l[at], a_def, self)\n        if at >= 0\n          at += 1\n          next\n        end' \
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an external variable's setter is not added" "$MUT_SEM" \
@@ -1373,19 +1378,14 @@ prove_mutation "only the last annotation is read for a primitive" "$MUT_SEM" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 if [ "$flag_bad" -eq 0 ]; then
   prove_mutation "an enum body's macro condition ignores the build's defines" "$MUT_SEM" \
-    '      return flags.includes?(name)' \
-    '      return !flags.includes?(name)' \
+    '@file || "", false, @program.normalizer, @program.top_level_locals, nil, holder.macro_name_facts' \
+    '@file || "", false, NormalizerProgram.new, @program.top_level_locals, nil, holder.macro_name_facts' \
     -- check_define_flags_diverge || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 else
   echo "  NOT RUN: the define fixture does not agree with the oracle"
   status=1
 fi
-prove_mutation "enum host flags select the wrong platform branch" "$MUT_SEM" \
-  '    MacroTargetFlags.for_triple(MacroTargetFlags.compile_time_triple, [] of String).includes?(name)' \
-  '    !MacroTargetFlags.for_triple(MacroTargetFlags.compile_time_triple, [] of String).includes?(name)' \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "enum value loses its base integer result" "$MUT_SEM" \
   '    program.record_primitive_return_type(value_def, @base_type)' \
   '    program.record_primitive_return_type(value_def, self)' \

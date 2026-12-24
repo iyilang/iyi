@@ -41,13 +41,15 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/collector_growth.iyi 45
 src/compiler/command/affected_check.iyi 52
 src/compiler/command/analysis.iyi 42
-src/compiler/command/build_inputs.iyi 53
+src/compiler/command/build_inputs.iyi 56
+src/compiler/command/clean.iyi 15
 src/compiler/command/cursor.iyi 139
 src/compiler/command/daemon.iyi 87
 src/compiler/command/dependencies.iyi 36
-src/compiler/command/driver.iyi 335
+src/compiler/command/doctor.iyi 22
+src/compiler/command/driver.iyi 351
 src/compiler/command/environment.iyi 34
-src/compiler/command/execute.iyi 75
+src/compiler/command/execute.iyi 79
 src/compiler/command/fix.iyi 69
 src/compiler/command/format.iyi 61
 src/compiler/command/front.iyi 31
@@ -56,7 +58,7 @@ src/compiler/command/hierarchy.iyi 68
 src/compiler/command/imports.iyi 28
 src/compiler/command/init.iyi 23
 src/compiler/command/json_report.iyi 20
-src/compiler/command/mod_commands.iyi 84
+src/compiler/command/mod_commands.iyi 90
 src/compiler/command/path_filter.iyi 22
 src/compiler/command/source_tools.iyi 53
 src/compiler/command/surface.iyi 19
@@ -193,12 +195,12 @@ src/compiler/macros/trace.iyi 22
 src/compiler/macros/type_facts.iyi 95
 src/compiler/mod/cache.iyi 22
 src/compiler/mod/fetcher.iyi 56
-src/compiler/mod/installer.iyi 34
-src/compiler/mod/modfile.iyi 50
+src/compiler/mod/installer.iyi 35
+src/compiler/mod/modfile.iyi 51
 src/compiler/mod/proxy.iyi 46
 src/compiler/mod/reach.iyi 54
 src/compiler/mod/resolution.iyi 11
-src/compiler/mod/resolver.iyi 15
+src/compiler/mod/resolver.iyi 30
 src/compiler/mod/sum.iyi 45
 src/compiler/mod/sumdb.iyi 148
 src/compiler/mod/zip.iyi 66
@@ -278,17 +280,17 @@ src/compiler/semantic/call_error.iyi 38
 src/compiler/semantic/call_nodes.iyi 7
 src/compiler/semantic/cleanup.iyi 12
 src/compiler/semantic/closured_hints.iyi 104
-# file shrank: the file holds 158 nodes and every one matches; this row was 165 while the file held more
-src/compiler/semantic/closures.iyi 158
+src/compiler/semantic/closures.iyi 165
 src/compiler/semantic/cover.iyi 43
 src/compiler/semantic/default_arguments.iyi 27
 src/compiler/semantic/definition_typing.iyi 56
-src/compiler/semantic/deprecations.iyi 53
+src/compiler/semantic/deprecations.iyi 67
+src/compiler/semantic/exhaustiveness.iyi 94
+src/compiler/semantic/inline_macros.iyi 110
+# file shrank: the file holds 158 nodes and every one matches; this row was 165 while the file held more
 src/compiler/semantic/error_hints.iyi 49
 src/compiler/semantic/error_report.iyi 147
 src/compiler/semantic/error_sites.iyi 80
-src/compiler/semantic/exhaustiveness.iyi 94
-src/compiler/semantic/inline_macros.iyi 110
 # merged tree: oracle 169, matched 157 (t16-nilable-ivar alone: oracle 169, matched 158). Record by record the oracle differs by ImportDecl -1,
 # UsingDecl -1 (the merge joined two import lines), Call +1 (matched) and TypeDeclaration +1: t15's `@args_plain : Set(String)`, a bare
 # `@x : T` the oracle types Nil and no head matches (the standing gap of this file, 11 -> 12). No typing the port had was lost.
@@ -374,7 +376,7 @@ src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 62
 src/compiler/types/types.iyi 337
 src/compiler/types/unification.iyi 20
-src/iyi/array.iyi 121
+src/iyi/array.iyi 123
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 0
 src/iyi/chaos_points.iyi 0
@@ -390,9 +392,9 @@ src/iyi/io.iyi 73
 # `handle`: the port then types IyiIO#handle as Int64 where the oracle records Nil.
 # CI's Windows host (x86-64) measures 63 of 75 (run 46961029221).
 src/iyi/io.iyi@windows 63
-src/iyi/macros.iyi 5
+src/iyi/macros.iyi 7
 src/iyi/number.iyi 40
-src/iyi/object.iyi 30
+src/iyi/object.iyi 33
 src/iyi/prelude.iyi 147
 src/iyi/primitives.iyi 45
 src/iyi/range.iyi 16
@@ -402,7 +404,7 @@ src/iyi/testing.iyi 25
 src/iyi/thread.iyi 0
 src/std/acme.iyi 180
 src/std/aead.iyi 144
-src/std/annotations.iyi 8
+src/std/annotations.iyi 9
 src/std/asn1.iyi 98
 src/std/atomic.iyi 26
 src/std/autocert.iyi 233
@@ -427,7 +429,7 @@ src/std/deque.iyi 59
 src/std/derives.iyi 13
 src/std/digest.iyi 296
 src/std/dir.iyi 73
-src/std/dns.iyi 155
+src/std/dns.iyi 156
 src/std/ecdsa.iyi 161
 src/std/eiy.iyi 83
 src/std/eiy/process.iyi 18
@@ -435,10 +437,10 @@ src/std/enum.iyi 23
 src/std/enumerable.iyi 90
 src/std/env.iyi 49
 src/std/errno.iyi 5
-src/std/file.iyi 181
+src/std/file.iyi 187
 # Linux takes the `{% else %}` arm of the platform block at the top of the file, which holds
 # more than the Darwin arm. CI's Linux host (x86-64) matches 181 of 191 (run 46435058220).
-src/std/file.iyi@linux 184
+src/std/file.iyi@linux 187
 src/std/file_utils.iyi 40
 src/std/fileserver.iyi 23
 src/std/float.iyi 22
@@ -447,8 +449,9 @@ src/std/gc.iyi 23
 src/std/heap.iyi 18
 src/std/hpack.iyi 107
 src/std/hpke.iyi 133
-src/std/html.iyi 18
-src/std/http.iyi 773
+src/std/html.iyi 19
+src/std/html5_entities.iyi 15
+src/std/http.iyi 776
 src/std/http3.iyi 124
 src/std/http_proxy.iyi 14
 src/std/idna.iyi 76
@@ -493,7 +496,7 @@ src/std/regex.iyi 300
 src/std/router.iyi 92
 src/std/rsa.iyi 95
 src/std/secure_dns.iyi 80
-src/std/semantic_version.iyi 50
+src/std/semantic_version.iyi 57
 src/std/set.iyi 24
 src/std/shared_proc.iyi 10
 src/std/shlex.iyi 26
@@ -506,6 +509,7 @@ src/std/static_array.iyi 71
 src/std/steppable.iyi 29
 src/std/string_pool.iyi 27
 src/std/string_scanner.iyi 56
+# file shrank: the file holds 17 nodes and every one matches; this row was 19 while the file held more
 src/std/symbol.iyi 19
 src/std/system.iyi 11
 src/std/system_roots.iyi 50
@@ -514,22 +518,22 @@ src/std/tar.iyi 156
 src/std/term.iyi 34
 src/std/text.iyi 121
 src/std/time.iyi 457
-src/std/tls.iyi 1000
+src/std/tls.iyi 1002
 src/std/toml.iyi 269
 src/std/traits.iyi 64
 src/std/tuple.iyi 38
-src/std/udp.iyi 68
+src/std/udp.iyi 70
 src/std/unicode.iyi 428
 src/std/unit.iyi 14
 src/std/uri.iyi 107
 src/std/user.iyi 43
-src/std/uuid.iyi 33
+src/std/uuid.iyi 46
 src/std/weak_ref.iyi 10
 src/std/websocket.iyi 146
 src/std/webtransport.iyi 82
 src/std/x509.iyi 304
-src/std/xml.iyi 487
+src/std/xml.iyi 502
 src/std/xz.iyi 246
 src/std/yaml.iyi 271
-src/std/zip.iyi 163
+src/std/zip.iyi 167
 src/std/zstd.iyi 281

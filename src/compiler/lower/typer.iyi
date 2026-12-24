@@ -19,7 +19,7 @@ import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/layout::{DataLayout}
 import compiler/semantic/top_level::{Type, ClassType, EnumType, LibType, MetaclassType, NilType, NonGenericClassType, NonGenericModuleType, GenericClassType, NoReturnType, VoidType, AliasType, TypeDefType, ModuleType, TraitType, UnionType}
-import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
+import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, NumberValueType, GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
 import compiler/types/merge::{TypeMerge}
 import compiler/lower/unions::{mixed_union_body, mixed_union_value_area}
 import compiler/types/indirection::{TypeIndirection}
@@ -37,7 +37,12 @@ import compiler/types/rendering::{TypeRenderer}
 # The kind is "int", "float", "char", "bool", "symbol", or "" for anything else.
 pub def primitive_kind(type : Type) : String
   return "" unless type.is_a?(NonGenericClassType)
-  name = type.full_name
+  known = type.primitive_kind
+  return known unless known.nil?
+  type.primitive_kind = named_kind(type.full_name)
+end
+
+private def named_kind(name : String) : String
   # The longest of the names below has seven bytes; most classes asked about are none of them.
   return "" if name.bytesize > 7
   if name == "Int8" || name == "UInt8" || name == "Int16" || name == "UInt16" || name == "Int32" || name == "UInt32" || name == "Int64" || name == "UInt64" || name == "Int128" || name == "UInt128"
@@ -433,6 +438,8 @@ pub class LowerTyper
       return final_type if type.struct?
       return @table.ptr
     end
+    # What a generic holds of its parameter (`Pointer(T)` in `Array(1)`) where a number is given: the literal's own type.
+    return @table.int(type.literal.kind.bit_width) if type.is_a?(NumberValueType) && !type.literal.kind.float?
     raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"
   end
 
@@ -512,7 +519,6 @@ pub class LowerTyper
       @table.set_body(named, c_union_fields(type), false)
       return named
     end
-    raise "not ported: the layout of #{type.full_name}, which is marked @[Packed]" if TypeQueries.packed?(type)
     id_in_front = !type.struct? && !@iyi_layout
     fields = [] of IrType
     if id_in_front
@@ -526,7 +532,7 @@ pub class LowerTyper
       raise "BUG: instance variable #{ivar_name} of #{type.full_name} has no type yet (declarations slice)" if var_type.nil?
       fields << (TypeQueries.extern?(type) ? llvm_embedded_c_type(var_type.as(Type), wants_size) : llvm_embedded_type(var_type.as(Type), wants_size))
     end
-    @table.set_body(named, fields, false)
+    @table.set_body(named, fields, TypeQueries.packed?(type))
     named
   end
 

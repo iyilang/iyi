@@ -1,0 +1,7 @@
+module compile_required_import_refused/inventory
+
+pub class Item
+  def code : Int32
+    1
+  end
+end

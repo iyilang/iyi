@@ -84,6 +84,16 @@ pub class SectionWriter
     base
   end
 
+  # The same with each relocation's symbol the one the block answers for it.
+  def append(code : Array(UInt8), relocs : Array(Reloc), & : Int32 -> Int32) : Int64
+    base = offset
+    @bytes.concat(code)
+    relocs.each do |r|
+      @relocs << Reloc.new(r.offset + base, r.kind, (yield r.symbol), r.addend)
+    end
+    base
+  end
+
   def pad_to(align : Int64) : Nil
     while (@bytes.size.to_i64 % align) != 0_i64
       @bytes << 0_u8

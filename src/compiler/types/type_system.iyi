@@ -7,6 +7,7 @@ import compiler/syntax/token
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeHook, UnionType, UnresolvedType, VoidType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/merge::{TypeMerge}
+import compiler/types/merge_memo::{MergeMemo}
 import compiler/types/unification::{TypeUnification}
 import compiler/types/filtering::{TypeFiltering}
 import compiler/types/intersect::{TypeIntersect}
@@ -34,6 +35,19 @@ pub class TypeSystem < TypeHook
 
   def merge_members(types : Array(Type)) : Type
     TypeMerge.merge_all(@program, types)
+  end
+
+  @merges : MergeMemo = MergeMemo.new
+
+  def merge_pair(first : Type, second : Type) : Type
+    place = MergeMemo.place(first, second)
+    if known = @merges.find(place, @program.cover_epoch, first, second)
+      return known
+    end
+    merged = TypeMerge.merge(@program, first, second)
+    # The merge itself may make a type: a tuple of merged members.
+    @merges.keep(place, @program.cover_epoch, first, second, merged)
+    merged
   end
 
   def virtual_of(type : Type) : Type

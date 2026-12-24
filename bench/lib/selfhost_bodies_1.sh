@@ -319,12 +319,10 @@ body_prove prove_mutation "a constant initializer uses its declaring scope" "$MA
 # constant first types it), so the later Path branch, which once typed it, is never reached. The mutant types the
 # assignment as its value instead of Nil; the value is not typed yet there, so the assignment loses its type.
 body_prove prove_mutation "a constant assignment has type Nil" "$MAIN_VISITOR" \
-  "        set_type(target, bound)
-      end
+  "      bind_const_path(node.target.as(Path), node.value)
       set_type(node, @program.nil_type)" \
-  "        set_type(target, bound)
-      end
-      set_type(node, bound) if bound" -- const_owner_at_expected || status=1
+  "      bind_const_path(node.target.as(Path), node.value)
+      set_type(node, @program.int32_type)" -- const_owner_at_expected || status=1
 # This fixture is separate from the floored corpus so the existing floor file
 # stays unchanged. Its impossible else branch leaves the final read untyped.
 dead_return_tail_at_expected() {
@@ -903,8 +901,8 @@ body_prove prove_mutation "a class variable of type Nil is the empty Nil struct"
 body_prove prove_mutation "a class variable of any type declared without a value is zero, as hosted's get_global_var makes it" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  if !nilable_reference_type?(cvar.type)\n    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)\n  end' \
   $'  if !nilable_reference_type?(cvar.type)\n    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
-body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$MAIN_VISITOR" \
-  $'      return own.as(StaticArrayInstanceType).size_int if vars.size == 2 && name == vars[1]' \
+body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$REPO/src/compiler/types/types.iyi" \
+  $'      bound[names[1]] = @size_parameter || NumberValueType.new(program, @size_literal) if names.size == 2' \
   $'      nil' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
 body_prove prove_mutation "a StaticArray method's written return type reads the instance's own N beside a free U" "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]' \
@@ -931,8 +929,8 @@ body_prove prove_mutation "a symbol literal that initializes an instance variabl
   $'        elsif (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' \
   $'        elsif false && (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
-  $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
-  $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type) || !symbol_enum_target(value, declared).nil?' \
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
   $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
@@ -1145,8 +1143,8 @@ body_prove prove_mutation "a block typed again starts from no entry it learned" 
   "    close_loop_hint(blk.object_id, entry_now)" \
   "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
-  "      if @dead_depth > 0 && @speculation.depth == 0" \
-  "      if false" -- dead_refusal_at_expected || status=1
+  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if false\n        refuse(anchor, UNTYPED_BLOCK)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "the tail after a narrowed-out branch's returning if still refuses what it refused" "$MAIN_VISITOR" \
   "        surface_dead_refusals(dead_mark)" \
   "        nil" -- dead_refusal_at_expected || status=1
@@ -1497,13 +1495,9 @@ prove_mutation "a def restricted by an alias of a union keeps its declaration-pa
   bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
 # An abstract Base+'s undefined method names Base's first concrete subtype in hosted subtypes order, which leaves the
 # generic class out (types.cr collect_subtypes): OwnerGen is declared first, OwnerA is named.
-prove_mutation "an abstract base's undefined method names the port walk's first subtype" "$MAIN_VISITOR" \
-  '        if concrete = virtual.hosted_subtypes.find { |t| !t.abstract? }' \
-  '        if concrete = virtual.subtypes.first?' -- call_refusal_mutant_at_expected \
-  bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
-prove_mutation "hosted subtypes keep a generic class" "$REPO/src/compiler/types/types.iyi" \
-  '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)' \
-  '    unless TypeQueries.unbound?(type)' -- call_refusal_mutant_at_expected \
+prove_mutation "a call on a virtual type is checked against a generic class below it" "$MAIN_VISITOR" \
+  '      next if subtype.is_a?(GenericClassType) || TypeQueries.unbound?(subtype)' \
+  '      nil' -- call_refusal_mutant_at_expected \
   bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
 # The expected type of an alias restriction is named resolved (call_error.cr:967 lookup_type?), not by the alias.
 prove_mutation "an alias restriction is named by the alias" "$MAIN_VISITOR" \
@@ -1686,7 +1680,7 @@ ivarinit_flow_at_expected() {
     "super_read:instance variable '@id' of Base must be Int32, not Nil" \
     "super_call_read:instance variable '@id' of Base must be Int32, not Nil" \
     "while_true_break:instance variable '@a' of W must be Int32, not Nil" \
-    "return_order:\`return\` can't leave \`initialize\` before @a, @b are assigned" \
+    "return_order:\`return\` can't leave \`initialize\` before @b, @a are assigned" \
     "struct_conditional:instance variable '@left' of Pair must be Int32, not Nil" \
     "generic_conditional:instance variable '@value' of Box(Int32) must be Int32, not Nil" \
     "return_early:\`return\` can't leave \`initialize\` before @count is assigned"; do

@@ -95,8 +95,8 @@ pub class OwnerGuesses
   # The variables the owner's written declarations name, the ones this pass could not declare included.
   getter declared_names : Array(String)
   # Hosted `@errors`: the variables (`@x`, `@@x`) whose guess named a type that cannot be stored (Object, Class, ...), with
-  # the type: refused unless the variable is declared some other way.
-  getter cant_use : Hash(String, String)
+  # the type and where it is written: refused unless the variable is declared some other way.
+  getter cant_use : Hash(String, {String, ASTNode?})
   # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
   property macro_def : Bool
 
@@ -115,7 +115,7 @@ pub class OwnerGuesses
     @nilable_infos = Hash(String, InitializeInfo).new
     @macro_declared = [] of String
     @declared_names = [] of String
-    @cant_use = Hash(String, String).new
+    @cant_use = Hash(String, {String, ASTNode?}).new
     @macro_def = false
   end
 end
@@ -146,8 +146,11 @@ class GuessVisitor < Visitor
   @class_method : Bool
   # Hosted `@error`: the type the guess of the value being read named that cannot be stored.
   @cant_use : String? = nil
+  @cant_use_place : ASTNode? = nil
   # The type whose class method's body the guess reads (hosted `@type_override`), nil in the owner's own body.
   @type_override : ModuleType?
+  # The written instance the class method is called on (`Box(Int32).build`), whose type variables its body's types name.
+  @type_override_instance : GenericClassInstanceType? = nil
   # The class methods whose bodies the guess is reading, and the constants whose values it is (hosted
   # `@methods_being_checked` and `@consts`): one met again has no guess.
   @methods_being_checked : Array(Def)
@@ -433,7 +436,8 @@ class GuessVisitor < Visitor
     @initialize_info = nil
     if node.name == "initialize" && !@class_method
       info = InitializeInfo.new
-      info.macro_def = node.macro_def
+      # The build that wrote an artifact checked the `initialize` it left the body of.
+      info.macro_def = node.macro_def || node.header_only
       info.definition = node
       @og.init_infos << info
       @initialize_info = info
@@ -670,7 +674,7 @@ class GuessVisitor < Visitor
 
     # An explicit declaration of the owner wins over any guess (hosted reads the value for the assignments in it, not for a guess).
     return nil if @og.owner.instance_vars[name]?
-    return nil if @program.pending_ivars.any? { |pi| pi.explicit && pi.name == name && pi.owner == @og.owner }
+    return nil if @program.explicit_ivar_pending?(@og.owner, name)
 
     @cant_use = nil
     type = guess_type(value)
@@ -901,14 +905,28 @@ class GuessVisitor < Visitor
     hook.virtual_of(hook.instantiate_type(generic, type_args))
   end
 
-  # The type *node* names where it was written (its file's imports), in *root*.
+  # The type *node* names where it was written (its file's imports), in *root*, or in the instance of the generic whose
+  # class method is being read.
   def written_type?(node : ASTNode, root : ModuleType = guess_scope) : Type?
     imports = @program.written_imports(node)
-    return @program.lookup_type_node?(node, root) if imports.nil?
+    return named_type?(node, root) if imports.nil?
     saved = @program.current_imports
     @program.current_imports = imports
-    found = @program.lookup_type_node?(node, root)
+    found = named_type?(node, root)
     @program.current_imports = saved
+    found
+  end
+
+  private def named_type?(node : ASTNode, root : ModuleType) : Type?
+    if instance = @type_override_instance
+      found = ArgRestriction.lookup_bound(type_node_system(@program), root, node, instance)
+      return found.is_a?(LookupError) ? nil : found.as(Type)
+    end
+    # A private type of another gives no guess (hosted lookup_type? does not raise), as one nothing has gives none.
+    saved_private = @program.private_paths_unresolved
+    @program.private_paths_unresolved = true
+    found = @program.lookup_type_node?(node, root)
+    @program.private_paths_unresolved = saved_private
     found
   end
 
@@ -1003,6 +1021,7 @@ class GuessVisitor < Visitor
   # be stored raises ("in unions yet", lookup_type_node?), and any other type that cannot be stored (Object, Class, ...)
   # gives no type and leaves the error the variable is refused with unless it is declared some other way (note_cant_use).
   def guess_lookup(to : ASTNode) : Type?
+    @cant_use_place = to
     storable(written_type?(to))
   end
 
@@ -1028,7 +1047,7 @@ class GuessVisitor < Visitor
 
   def note_cant_use(key : String) : Nil
     if type_name = @cant_use
-      @og.cant_use[key] = type_name unless @og.cant_use.has_key?(key)
+      @og.cant_use[key] = {type_name, @cant_use_place} unless @og.cant_use.has_key?(key)
     end
     @cant_use = nil
     nil
@@ -1048,7 +1067,7 @@ class GuessVisitor < Visitor
         made = guess_lookup(obj)
       elsif obj.nil?
         current = guess_scope
-        made = current if current.is_a?(NonGenericClassType) || current.is_a?(GenericClassInstanceType)
+        made = @type_override_instance || (current.is_a?(NonGenericClassType) ? current : nil)
       end
       return guess_from_class_method(made, node) || made if made
     end
@@ -1099,11 +1118,21 @@ class GuessVisitor < Visitor
   # body, read in the type it is called on.
   def guess_from_class_method(obj_type : Type, node : Call) : Type?
     holder = obj_type.is_a?(VirtualType) ? obj_type.as(VirtualType).base_type : obj_type
+    outer_instance = @type_override_instance
     if holder.is_a?(GenericClassInstanceType)
-      # `Bytes.of(text)`: the generic's class methods. An answer that names the generic's arguments is left without a guess.
-      guessed = guess_from_class_method(holder.generic_type, node)
+      # `Box(Int32).build`: the generic's class methods, read in the instance.
+      @type_override_instance = holder.as(GenericClassInstanceType)
+      guessed = guess_from_class_defs(holder.generic_type, node)
+      @type_override_instance = outer_instance
       return guessed && TypeQueries.unbound?(guessed) ? nil : guessed
     end
+    @type_override_instance = nil
+    guessed = guess_from_class_defs(holder, node)
+    @type_override_instance = outer_instance
+    guessed
+  end
+
+  private def guess_from_class_defs(holder : Type, node : Call) : Type?
     return nil unless holder.is_a?(ModuleType)
     root = holder.as(ModuleType)
     defs = [] of Def
@@ -1120,6 +1149,7 @@ class GuessVisitor < Visitor
     if defs.all? { |d| !d.return_type.nil? }
       found : Type? = nil
       defs.each do |d|
+        @cant_use_place = d.return_type
         resolved = storable(written_type?(d.return_type.as(ASTNode), root))
         return nil if resolved.nil?
         if previous = found
@@ -1205,7 +1235,12 @@ class GuessVisitor < Visitor
     matches.matches.each do |match|
       declared = match.definition.return_type
       next if declared.nil?
+      saved = @program.current_imports
+      if imports = @program.written_imports(declared)
+        @program.current_imports = imports
+      end
       resolved = ArgRestriction.lookup_free(ts, match.defining, declared.as(ASTNode), match.owner, match.bound)
+      @program.current_imports = saved
       next if resolved.is_a?(LookupError)
       if type = storable(resolved.as(Type))
         returned << type
@@ -1819,6 +1854,13 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   # hook would otherwise reject a bare file's unavailable generic arguments.
   previous = {} of String => MetaTypeVar
   saved_imports = program.current_imports
+  known = program.pending_ivars.reject do |pi|
+    program.current_imports = pi.imports || saved_imports
+    program.guesses_nothing?(pi)
+  end
+  program.current_imports = saved_imports
+  program.pending_ivars.clear
+  known.each { |pi| program.pending_ivars << pi }
   if program.merge_hook.nil?
     program.pending_ivars.each do |pi|
       if pi.restriction.is_a?(Generic) && !pi.owner.instance_vars[pi.name]?
@@ -2001,6 +2043,13 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       end
       if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType) || og.owner.is_a?(GenericModuleType)
         declare_guessed(program, owners, og)
+      elsif !og.order.empty? && og.owner.module?
+        guessed = {} of String => Type
+        og.order.each do |name|
+          type = og.guesses[name].type
+          guessed[name] = nilable_ivar?(og, name) ? program.nilable_type(type) : type
+        end
+        program.module_guesses[og.owner.object_id] = guessed
       end
       declare_module_copies(program, owners, pending_by_owner, og) if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
     end
@@ -2025,7 +2074,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   end
   check_class_var_conflicts(program, owners)
   augment_restrictions(program)
-  program.pending_ivars.clear
+  program.clear_pending_ivars
   nil
 end
 
@@ -2065,16 +2114,22 @@ def check_uninitialized_explicit(owners : OwnerTable, pending_by_owner : Hash(St
   nil
 end
 
+def raise_at_written(place : ASTNode?, message : String) : Nil
+  raise message if place.nil?
+  raise_at place, message
+end
+
 # Hosted check_cant_use_type_errors (type_declaration_processor.cr): a variable whose value's guess named a type that cannot be
 # stored is refused unless a declaration (written, or another guess) removed the error; a class variable's error stays.
 def check_cant_use_types(owners : OwnerTable) : Nil
   owners.each do |og|
-    og.cant_use.each do |key, type_name|
+    og.cant_use.each do |key, found|
+      type_name = found[0]
       if key.starts_with?("@@")
-        raise "can't use #{type_name} as the type of class variable '#{key}' of #{og.owner.to_s}, use a more specific type"
+        raise_at_written found[1], "can't use #{type_name} as the type of class variable '#{key}' of #{og.owner.to_s}, use a more specific type"
       end
       next if og.guesses.has_key?(key) || og.owner.instance_vars[key]?
-      raise "can't use #{type_name} as the type of instance variable '#{key}' of #{og.owner.to_s}, use a more specific type"
+      raise_at_written found[1], "can't use #{type_name} as the type of instance variable '#{key}' of #{og.owner.to_s}, use a more specific type"
     end
   end
   nil

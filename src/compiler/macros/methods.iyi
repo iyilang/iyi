@@ -79,6 +79,15 @@ pub class MacroMethods
     @@defaulted_public
   end
 
+  # What an earlier run left: its defs, and where it was when it ended.
+  def self.reset : Nil
+    @@defaulted_public = Set(UInt64).new
+    @@method_error = nil
+    @@site = nil
+    @@in_derive = false
+    @@all_declared = false
+  end
+
   # The order the program's files are read in (hosted loads a file where its require or import is written), set by the
   # program the macros read the types of.
   @@load_order : LoadOrder? = nil
@@ -293,27 +302,6 @@ pub class MacroMethods
     nums
   end
 
-  # The hosted compiler's `compare_versions`: -1, 0 or 1 by the order of two
-  # `MAJOR.MINOR.PATCH` versions, or nil when either is not one.
-  def self.compare_versions(first : String, second : String) : Int32?
-    if a = version_numbers(first)
-      if b = version_numbers(second)
-        i = 0
-        while i < 3
-          if a[i] < b[i]
-            return -1
-          end
-          if a[i] > b[i]
-            return 1
-          end
-          i = i + 1
-        end
-        return 0
-      end
-    end
-    nil
-  end
-
   # A node as hosted interpolates it into a message (`#{node}`, its to_s).
   def self.node_text(node : ASTNode) : String
     sb = StringBuilder.new
@@ -422,8 +410,11 @@ pub class MacroMethods
   end
 
   def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    return carried_annotations(carried || [] of Annotation, class_name, method, args, named_args, block) if method == "annotations"
     return nil unless plain_args?(class_name, method, args, named_args, block, 1, 1)
-    return nil unless args[0].is_a?(TypeNode)
+    unless args[0].is_a?(TypeNode)
+      return refuse("argument to '#{class_name}#annotation' must be a TypeNode, not #{node_class_name(args[0])}")
+    end
     wanted = args[0].as(TypeNode).facts
     return nil if wanted.nil?
     return nil unless wanted.as(MacroTypeFacts).is_annotation_type == true
@@ -466,6 +457,25 @@ pub class MacroMethods
     a.name == b.name
   end
 
+  # The annotations a node carries, all of them or those of the annotation type the argument names (hosted
+  # fetch_annotations, methods.cr:3923-3941).
+  def self.carried_annotations(carried : Array(Annotation), class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    return nil unless plain_args?(class_name, method, args, named_args, block, 0, 1)
+    found = [] of ASTNode
+    if args.empty?
+      carried.each { |written| found << written }
+      return ArrayLiteral.new(found)
+    end
+    unless args[0].is_a?(TypeNode)
+      return refuse("argument to '#{class_name}#annotation' must be a TypeNode, not #{node_class_name(args[0])}")
+    end
+    wanted = args[0].as(TypeNode).facts
+    return nil if wanted.nil? || wanted.as(MacroTypeFacts).is_annotation_type != true
+    key = wanted.as(MacroTypeFacts).type_key
+    carried.each { |written| found << written if written.type_key == key }
+    ArrayLiteral.new(found)
+  end
+
   # Hosted `[] of ::NoReturn`, the empty array its TypeNode and Def answers hand back (empty_no_return_array).
   def self.empty_no_return_array : ArrayLiteral
     ArrayLiteral.new([] of ASTNode, Path.global(["NoReturn"]))
@@ -503,6 +513,13 @@ pub class MacroMethods
       if answer_subclasses = facts.subclasses_of
         if found_subclasses = answer_subclasses.call(method == "all_subclasses")
           return node_list(found_subclasses)
+        end
+      end
+    when "ancestors"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_ancestors = facts.ancestors_of
+        if found_ancestors = answer_ancestors.call
+          return node_list(found_ancestors)
         end
       end
     when "includers"
@@ -618,8 +635,7 @@ pub class MacroMethods
       place = method.starts_with?("end_") ? rec.end_location : rec.location
       return NilLiteral.new if place.nil?
       # A node an expansion made is placed in it, and hosted answers the place of the call that made it.
-      return nil if place.macro_expansion
-      return NumberLiteral.new((method.ends_with?("line_number") ? place.line_number : place.column_number).to_s, NumberKind::I32)
+      return NumberLiteral.new((method.ends_with?("line_number") ? place.expanded_line : place.expanded_column).to_s, NumberKind::I32)
     when "!"
       return BoolLiteral.new(!truthy?(rec))
     when "==", "!="
@@ -654,11 +670,11 @@ pub class MacroMethods
 
     # Hosted MetaMacroVar#interpret `annotation` (methods.cr:1593-1596): the annotations written before the
     # variable's declaration.
-    if rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain && (method == "annotation" || method == "default_value" || method == "has_default_value?")
+    if rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain && (method == "annotation" || method == "annotations" || method == "default_value" || method == "has_default_value?")
       return refuse("MetaMacroVar##{method} on #{rec.as(MetaMacroVar).name}: a variable of a generic instance, or one a module or a generic ancestor also declares, is not ported")
     end
 
-    if rec.is_a?(MetaMacroVar) && method == "annotation"
+    if rec.is_a?(MetaMacroVar) && (method == "annotation" || method == "annotations")
       return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaMacroVar", method, args, named_args, block)
     end
 
@@ -738,20 +754,42 @@ pub class MacroMethods
       # `[] of ::NoReturn` for a type with none.
       if method == "type_vars"
         return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
-        if (known = tn.facts) && (members = known.type_var_members)
+        known = tn.facts
+        members = known ? known.type_var_members : nil
+        if members.nil? && known && (lookup = known.type_var_lookup)
+          members = lookup.call
+        end
+        if members
           nodes = [] of ASTNode
           members.each do |member|
             nodes << member_node(member)
           end
           return node_list(nodes)
         end
+        if (known = tn.facts) && (params = known.type_params)
+          names = [] of ASTNode
+          params.each { |param| names << MacroId.new(param) }
+          return node_list(names)
+        end
         return nil
       end
       # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
       # the argument's annotation type the type carries, nil when it carries none. An argument that is not
       # an annotation type the caller keyed is left unanswered, so the site is refused by name.
+      if method == "annotations" && (known = tn.facts) && (all = known.all_annotations_of)
+        # A type holds its annotations by their kind, so the type itself answers for one kind.
+        if (query = known.annotation_of) && args.size == 1 && args[0].is_a?(TypeNode) && (kind = args[0].as(TypeNode).facts) && kind.type_key != 0_u64
+          return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 1)
+          written = query.call(kind.type_key)
+          return written ? ArrayLiteral.new(written.map(&.as(ASTNode))) : nil
+        end
+        return carried_annotations(all.call, "TypeNode", method, args, named_args, block)
+      end
       if method == "annotation"
         return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+        unless args[0].is_a?(TypeNode)
+          return refuse("argument to 'TypeNode#annotation' must be a TypeNode, not #{node_class_name(args[0])}")
+        end
         if (known = tn.facts) && (query = known.annotation_of) && args[0].is_a?(TypeNode)
           if (wanted_type = args[0].as(TypeNode).facts) && wanted_type.type_key != 0_u64
             if carried = query.call(wanted_type.type_key)
@@ -1001,7 +1039,7 @@ pub class MacroMethods
     if rec.is_a?(Def)
       def_node = rec.as(Def)
       case method
-      when "annotation"
+      when "annotation", "annotations"
         return keyed_annotation(def_node.annotations, "Def", method, args, named_args, block)
       when "visibility"
         return nil unless plain_args?("Def", method, args, named_args, block, 0, 0)
@@ -1013,6 +1051,10 @@ pub class MacroMethods
         return nil unless plain_args?("Def", method, args, named_args, block, 0, 0)
         return BoolLiteral.new(MacroMethods.accepts_block?(def_node))
       end
+    end
+
+    if rec.is_a?(Arg) && (method == "annotation" || method == "annotations")
+      return keyed_annotation(rec.as(Arg).parsed_annotations, "Arg", method, args, named_args, block)
     end
 
     if rec.is_a?(Annotation) && method == "[]"

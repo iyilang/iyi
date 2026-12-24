@@ -1,0 +1,3 @@
+# The values a splat target takes are named from the end of an Indexable, which an Array is not here.
+x, *y = [1, 2, 3]
+puts y

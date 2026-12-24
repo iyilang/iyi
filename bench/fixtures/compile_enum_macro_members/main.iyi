@@ -1,0 +1,29 @@
+# What a macro in an enum's body writes is read as its members, counted on from the member before the macro.
+enum Color
+  Red
+  {% for name in %w(Green Blue) %}
+    {{ name.id }}
+  {% end %}
+  {% if Color.name == "Color" %}
+    Black = 10
+    White
+  {% end %}
+  Grey
+  {{ "Pink = 20".id }}
+
+  def next_value : Int32
+    value + 1
+  end
+end
+
+@[Flags]
+enum Mode
+  Read
+  {% for name, index in %w(Write Run) %}
+    {{ name.id }} = {{ 4 * (index + 1) }}
+  {% end %}
+end
+
+puts Color::Blue.value, Color::White.value, Color::Grey.value, Color::Pink.next_value
+puts Color::Green.green?, Color::Red.blue?, Color::White
+puts Mode::Run.value, Mode::All.value, Mode::Read | Mode::Write

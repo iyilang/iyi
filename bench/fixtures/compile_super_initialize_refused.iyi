@@ -1,0 +1,21 @@
+# A `super` in an `initialize` runs one of the nearest class that writes one: not its module's, nor its own superclass's.
+module Named
+  def initialize(@x : Int32)
+  end
+end
+
+class Shelf
+  include Named
+
+  def initialize(y : String)
+    @x = y.size
+  end
+end
+
+class Box < Shelf
+  def initialize
+    super(1)
+  end
+end
+
+Box.new

@@ -24,6 +24,7 @@ IYI="$REPO/bin/iyi"
 HOSTED_COMPILER="$REPO/bin/crystal"
 LOOKUP_FILE="$REPO/src/compiler/semantic/method_lookup.iyi"
 MATCH_FILE="$REPO/src/compiler/semantic/match.iyi"
+RESTRICTIONS_FILE="$REPO/src/compiler/semantic/restrictions.iyi"
 CALL_FILE="$REPO/src/compiler/semantic/call.iyi"
 ERROR_FILE="$REPO/src/compiler/semantic/call_error.iyi"
 DEFAULT_FILE="$REPO/src/compiler/semantic/default_arguments.iyi"
@@ -222,9 +223,9 @@ prove_mutation "a restricted splat matches zero splatted arguments" "$MATCH_FILE
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "restrictions are not applied to arguments" "$MATCH_FILE" \
-  "    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)" \
-  "    RestrictResult.matched(type)" \
+prove_mutation "restrictions are not applied to arguments" "$RESTRICTIONS_FILE" \
+  "    restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)" \
+  "    restricted = arg" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -337,8 +338,8 @@ prove_mutation "a def with a block argument does not yield" "$MATCH_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 if prove_mutation "the less specific of two overloads is chosen" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        unless DeclarationOrder.stricter?(l[at], a_def, self)\n          at += 1\n          next\n        end' \
   -- check_specificity_diverge; then
   printf '      hosted: '; cat "$WORK/specificity-expected"
   printf '      mutated: '; cat "$WORK/specificity-actual"
@@ -457,8 +458,8 @@ prove_mutation "a return type is resolved without the bound free variables" "$CA
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unbound free variable is not refused" "$MATCH_FILE" \
-  '          return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred' \
-  '          return MatchAttempt.failed("undefined constant #{free_names[j]}") if false' \
+  $'          unless deferred\n            message =' \
+  $'          unless true\n            message =' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The lookup keeps the first attempt's error (method_lookup.iyi) and reports it
@@ -548,9 +549,9 @@ prove_mutation "a Proc does not bind its argument tuple as T" "$REPO/src/compile
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a generic owner's superclass restriction rejects subclasses" "$MATCH_FILE" \
-  '    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)' \
-  '    type == allowed ? RestrictResult.matched(type) : RestrictResult.no_match' \
+prove_mutation "a generic owner's superclass restriction rejects subclasses" "$RESTRICTIONS_FILE" \
+  '    restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)' \
+  '    restricted = arg == allowed ? arg : nil' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -573,7 +574,7 @@ prove_mutation "a nilable restriction drops Nil" "$RESTRICT_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an imported type is not found during restriction lookup" "$REPO/src/compiler/types/lookup.iyi" \
-  '        found = program.imported_type?(name)' \
+  '        found = program.imported_in_scope?(scope, name)' \
   '        found = nil' \
   -- check_calls_diverge bench/fixtures/semcall_match_import.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

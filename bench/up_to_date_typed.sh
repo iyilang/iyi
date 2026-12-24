@@ -54,7 +54,8 @@ if len(records) != 1:
 record = records[0]
 cases = []
 for line in record.read_text().splitlines()[1:]:
-    if line == 'end':
+    # `w` is the directory the program was built from.
+    if line == 'end' or line.startswith('w '):
         continue
     kind, encoded, value = line.split(' ')
     path = pathlib.Path(bytes.fromhex(encoded).decode()).resolve()
@@ -145,11 +146,10 @@ echo 'PASS: literal --force define invalidated'
 rebuilt normal-after-define
 skipped normal-after-define-stable
 mkdir mods
-if build; then echo 'FAIL: workspace mods accepted'; exit 1; fi
-grep -q 'workspace mods are not in the self-hosted compiler yet' "$WORK/build.log" || { cat "$WORK/build.log"; exit 1; }
-echo 'PASS: workspace mods refused'
+rebuilt workspace-made
+skipped workspace-made-stable
 rmdir mods
-skipped workspace-restored
+rebuilt workspace-gone
 cat > race.iyi <<'EOF'
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
   {% if flag?(:race_a) %} 1 {% else %} 2 {% end %}

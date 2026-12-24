@@ -1,0 +1,90 @@
+# The address of a constant and of another object's instance variable, a class variable that starts uninitialized, a nil
+# constant, a value that never comes, and a number or symbol literal a primitive takes at its parameter's type.
+@[Unsafe("takes addresses")]
+module compile_storage_places
+
+LIMIT =   5
+RATIO = 2.5
+WORDS = ["a", "b"]
+NONE  = nil
+
+class Cell
+  @value = 5
+  @@total : Int32 = 1
+  @@names : Array(String) = WORDS.map { |word| word + "!" }
+  @@slot = uninitialized Int32
+
+  def value : Int32
+    @value
+  end
+
+  def self.slot=(@@slot : Int32)
+  end
+
+  def self.slot : Int32
+    @@slot
+  end
+
+  def stop : Nil
+    @value = raise "stopped"
+  end
+
+  def self.halt : Nil
+    @@total = raise "halted"
+  end
+
+  # The variable's place is found by a call, its initializer: nothing follows the value either.
+  def self.forget : Nil
+    @@names = raise "forgotten"
+  end
+end
+
+enum Side
+  Left
+  Right
+end
+
+struct Flat
+  @value = 3
+
+  def value : Int32
+    @value
+  end
+end
+
+puts pointerof(LIMIT).value, pointerof(RATIO).value, pointerof(WORDS).value.size, LIMIT
+puts NONE.nil?, typeof(NONE)
+cell = Cell.new
+pointerof(cell.@value).value = 9
+puts cell.value
+flat = Flat.new
+pointerof(flat.@value).value = 8
+puts flat.value
+Cell.slot = 6
+puts Cell.slot
+
+many = Pointer(Int32).malloc(3)
+many.value = 1
+(many + 2).value = 4
+many = many.realloc(8)
+(many + 7).value = 2
+puts many.value, (many + 2).value, (many + 7).value, Pointer(Int32).new(16).address
+
+mixed = Pointer(Int64 | String).malloc(2)
+mixed.value = 5
+puts mixed.value
+mixed.value = "five"
+puts mixed.value
+side = Pointer(Side).malloc(1)
+side.value = :right
+puts side.value
+
+wide = Pointer(Int64).malloc(1)
+wide.value = -1_i64
+IyiAtomic.store(wide, 5, :sequentially_consistent, false)
+puts wide.value, IyiAtomic.rmw(:add, wide, 3, :sequentially_consistent, false), wide.value
+puts IyiAtomic.cmpxchg(wide, 8, 9, :sequentially_consistent, :sequentially_consistent), wide.value
+
+Cell.halt if WORDS.size > 2
+cell.stop if WORDS.size > 3
+Cell.forget if WORDS.size > 4

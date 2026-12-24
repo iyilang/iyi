@@ -900,7 +900,10 @@ pub class LiteralExpander < Transformer
       call.args << value
       return call
     end
-    Assign.new(inner, value)
+    # Placed at its target, which is what a refusal of the assignment is about.
+    written = Assign.new(inner, value)
+    written.at(inner)
+    written
   end
 
   # The hosted expand(Select). A call arm's operation is the channel's action of

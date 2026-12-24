@@ -59,6 +59,7 @@ import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
 import compiler/semantic/call_error::{CallError}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/foundation/error_text::{ErrorEdit}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
 import compiler/semantic/lib_call::{LibCall, LibCallArgument, LibCallTarget}
@@ -2504,7 +2505,7 @@ pub class MainVisitor < TypeNodeHost
       end
       carry_late_macro_calls(node, tree)
       if node.is_a?(MultiAssign) && tree.is_a?(Expressions)
-        # Hosted places each assignment it writes at the multiple assignment.
+        # The assignments to the temporaries stand at the multiple assignment; each target's stands at the target.
         tree.as(Expressions).expressions.each { |written| written.at(node) if written.location.nil? }
       end
       @expansions[node] = tree
@@ -9542,6 +9543,10 @@ pub class MainVisitor < TypeNodeHost
     return nil if leaf_call_untyped?(call_node, rec_type)
     # What hosted says of a call on a virtual type is about the first subtype that cannot take it (virtual_report_type).
     rec_type = virtual_report_type(rec_type)
+    if retired = retired_placement(call_node, name, rec_type)
+      refuse_call(call_node, retired)
+      return nil
+    end
     candidates = [] of Def
     visited = Set(String).new
     diagnostic_type = rec_type
@@ -10082,11 +10087,51 @@ pub class MainVisitor < TypeNodeHost
     if misused = misused_macro(call_node, name, owner, count)
       return misused
     end
+    if retired = retired_spawn(call_node, name, owner)
+      return retired
+    end
     return message unless ErrorTelling.on?
     variables : Array(String)? = nil
     variables = @vars.keys if call_node.obj.nil? && count == 0 && !call_node.has_parentheses
     hint = UndefinedMethodHint.new(call_node, name, owner, count, @scope || @current_type, @program.current_imports, @program.current_import_defs, variables)
     ErrorSites.at(call_node, message, hint)
+  end
+
+  # `g.spawn_parallel { }`, a spelling one verb replaced (SPEC.md III.4.16): the sentence that names the new one, with the
+  # edit when the call is the shape the edit fits - a block written at the call and no parentheses (hosted
+  # iyi_raise_retired_spawn, call_error.cr).
+  def retired_spawn(call_node : Call, name : String, owner : Type) : String?
+    spelling = name == "spawn_parallel" ? "spawn(unit: :new)" : name == "spawn_serial" ? "spawn(unit: :same)" : nil
+    return nil if spelling.nil? || call_node.obj.nil? || owner.to_s != "IyiGroup"
+    what = name == "spawn_parallel" ? "runs the task in a unit of its own and refuses a capture that is not Share, as `spawn_parallel` did" : "keeps the task in its spawner's unit whatever it captures, as `spawn_serial` did"
+    message = "`#{name}` is gone: one verb starts a task now. Write `g.#{spelling} { }`, which #{what}; `g.spawn { }` lets the compiler place it (SPEC.md III.4.16)"
+    place = call_node.name_location
+    fits = call_node.block && call_node.block_arg.nil? && call_node.args.empty? && !call_node.has_parentheses && call_node.named_args.nil?
+    return ErrorSites.at(call_node, message) unless fits && place
+    ErrorSites.at_place(place, message, name.size, nil, ErrorEdit.new(place.line_number, place.column_number, name.size, spelling))
+  end
+
+  # `g.spawn(serial: true) { }`, a placement spelled before a spawn named its unit (SPEC.md III.4.16, III.4.18): told at the
+  # argument, with the edit when it is the literal `true` on one line (hosted iyi_raise_retired_placement, call_error.cr).
+  def retired_placement(call_node : Call, name : String, owner : Type) : String?
+    return nil unless name == "spawn" && owner.to_s == "IyiGroup"
+    named = call_node.named_args
+    return nil if named.nil?
+    named.each do |argument|
+      next unless argument.name == "serial" || argument.name == "parallel"
+      spelling = argument.name == "serial" ? "unit: :same" : "unit: :new"
+      what = argument.name == "serial" ? "keeps the task in its spawner's unit whatever it captures" : "runs the task in a unit of its own and refuses a capture that is not Share"
+      message = "`#{argument.name}:` is gone: a spawn names its unit now. Write `g.spawn(#{spelling}) { }`, which #{what}; `g.spawn { }` lets the compiler place it (SPEC.md III.4.16, III.4.18)"
+      value = argument.value
+      start = argument.location
+      finish = value.location
+      if value.is_a?(BoolLiteral) && value.value && start && finish && start.line_number == finish.line_number
+        size = finish.column_number + 4 - start.column_number
+        return ErrorSites.at_place(start, message, size, nil, ErrorEdit.new(start.line_number, start.column_number, size, spelling))
+      end
+      return ErrorSites.at(argument, message)
+    end
+    nil
   end
 
   # Refuses *call_node* with the sentence of a call no overload takes, told at the argument it is about when there is one.

@@ -40,6 +40,7 @@ MUTANTS = {
     "fixed-params-attributes": ("next if value.is_a?(Global) && k < fn.param_attrs.size && !fn.param_attrs[k].empty?", "nil"),
     "lshr-bound": (".unsafe_shr(k.as(Int64).to_i32)", ".unsafe_shr(k.as(Int64).to_i32 + 1)"),
     "idiom-aligned": ("IntPredicate::EQ", "IntPredicate::NE"),
+    "word-run-routine": ('fn.name == "memcpy"', "true"),
     "wrap-meets": ("next unless other == join || (empty_arm?(other, head) && other.terminator.targets[0] == join)", "nil"),
     "wrap-one-phi": ("next if join.insts.size > 1 && join.insts[1].op == Op::Phi", "nil"),
     "wrap-no-flags": ("plain = new_inst(Op::Add, sum.type, [sum.args[0], sum.args[1]] of Value)", "plain = new_inst(Op::Add, sum.type, [sum.args[0], sum.args[1]] of Value, sum.aux_int)"),

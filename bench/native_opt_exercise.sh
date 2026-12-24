@@ -449,7 +449,8 @@ fixture_check thread run changed
 fixture_check thread run_keep keep
 fixture_check thread run_twice changed
 fixture_check thread run_after_copy changed
-fixture_check thread run_behind_copy changed
+# A second run finds the middle test, whose sides are no copies to it, and copies that one too.
+unroll_fixture_check thread run_behind_copy thread
 fixture_check simplify words changed
 fixture_check simplify small_forms changed
 fixture_check sroa aggregate_phi changed
@@ -2450,8 +2451,8 @@ prove_mutation 'M18: expect false chooses its unlikely successor' src/compiler/i
   -- mutation_check M18 layout cold_last || fail 'M18 was not caught'
 mutation_result M18
 prove_mutation 'M20: preserve every block during layout' src/compiler/ir/opt/layout.iyi \
-  '    @fn.blocks[0, @fn.blocks.size] = ordered # mutation M20: preserve every block' \
-  '    @fn.blocks[0, @fn.blocks.size] = ordered[0, ordered.size - 1] # mutation M20: preserve every block' \
+  '    refill(@fn.blocks, ordered) # mutation M20: preserve every block' \
+  '    refill(@fn.blocks, ordered[0, ordered.size - 1]) # mutation M20: preserve every block' \
   -- mutation_check M20 layout unreachable_phi || fail 'M20 was not caught'
 mutation_result M20
 prove_mutation 'R7a: a loop test stays first in its region' src/compiler/ir/opt/layout.iyi \

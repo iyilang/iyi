@@ -115,7 +115,7 @@ ORDERS = ["ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"]
 
 
 class RuleFunction(code.Function):
-    own, copier, shuffle = (), False, True
+    own, copier, shuffle, widened = (), False, True, frozenset()
 
     def constant(self, kind):
         if kind != "i128":
@@ -227,6 +227,126 @@ class RuleFunction(code.Function):
         if kind not in ("double", "i1") and rng.random() < .5:  # a compare of what was picked
             self.keep("i1", self.make(f"icmp {rng.choice(ORDERS + ['eq', 'ne'])} {kind} {phis[0][1]}, {rng.choice([values[0], values[1]] if not order else ['0', '1'])}"))
 
+    def clamps(self):
+        """The lesser or greater of two, taken of what the one before it gave: each choice stands on the last."""
+        rng, kind = self.rng, self.rng.choice(KINDS)
+        v = self.small(kind)
+        for _ in range(rng.randint(2, 4)):
+            other = self.small(kind) if rng.random() < .7 else self.constant(kind)
+            cond = self.make(f"icmp {rng.choice(ORDERS)} {kind} {v}, {other}")
+            head = self.here()
+            yes, no, end = self.label(), self.label(), self.label()
+            arms = rng.choice([(yes, no), (yes, end), (end, no)])
+            self.emit(f"br i1 {cond}, label %{arms[0]}, label %{arms[1]}")
+            for arm in arms:
+                if arm != end:
+                    self.start(arm)
+                    self.jump(end)
+            self.start(end)
+            v = self.phi(kind, zip(rng.sample([v, other], 2), [arm if arm != end else head for arm in arms]))
+            if rng.random() < .2:
+                self.keep(kind, v)
+        self.keep(kind, v)
+
+    def bump(self):
+        """One more or one less when a bit is set, or when it is not, by a checked sum that raises."""
+        rng, n = self.rng, self.rng.choice([32, 64])
+        x = self.integer(n, 1) if rng.random() < .5 else self.small(f"i{n}")
+        cond = self.make(f"icmp {rng.choice(['eq', 'ne'])} i{n} {self.make(f'and i{n} {self.integer(n, 1)}, {rng.choice([1, 2, 8])}')}, 0")
+        arm, bypass, fine, bad, join = [self.label() for _ in range(5)]
+        self.emit(f"br i1 {cond}, label %{arm}, label %{bypass}" if rng.random() < .5 else f"br i1 {cond}, label %{bypass}, label %{arm}")
+        self.start(arm)
+        pair = self.make(f"intrinsic llvm.{rng.choice(['sadd', 'uadd', 'ssub', 'usub'])}.with.overflow.i{n}(i{n} {x}, i{n} {rng.choice([1, 1, 1, 1, 2])})")
+        v, over = self.make(f"extractvalue {{ i{n}, i1 }} {pair}, 0"), self.make(f"extractvalue {{ i{n}, i1 }} {pair}, 1")
+        self.emit(f"br i1 {self.make(f'intrinsic llvm.expect.i1(i1 {over}, i1 false)')}, label %{bad}, label %{fine}")
+        self.start(bad)
+        self.raising()
+        self.start(fine)
+        self.jump(join)
+        self.start(bypass)
+        self.jump(join)
+        self.start(join)
+        self.keep(f"i{n}", self.phi(f"i{n}", [(v, fine), (x, bypass)]))
+
+    def type_ends(self):
+        """An interval one of whose ends is an end of the type, or one past it, or the half of the unsigned order."""
+        rng, kind = self.rng, self.rng.choice(KINDS[:4])
+        n = code.bits(kind)
+        x, sign = self.small(kind), rng.choice("su")
+        half = 1 << (n - 1)
+        ends = [-half, -half + 1, half - 2, half - 1] if sign == "s" else [0, 1, half - 1, half - 1, -half, -2, -1]
+        low, high = rng.choice(ends), rng.choice(ends)
+        if rng.random() < .6:
+            low, high = rng.choice([(low, rng.choice([-1, -9])), (rng.randint(0, 40), high)])
+        pairs = [(f"{sign}{rng.choice(['gt', 'ge'])}", low), (f"{sign}{rng.choice(['lt', 'le'])}", high)]
+        rng.shuffle(pairs)
+        opposite = {"gt": "le", "ge": "lt", "lt": "ge", "le": "gt"}
+        out, end = self.label(), self.label()
+        for order, limit in pairs:
+            on = self.label()
+            if rng.random() < .5:
+                self.emit(f"br i1 {self.make(f'icmp {order} {kind} {x}, {limit}')}, label %{on}, label %{out}")
+            else:
+                self.emit(f"br i1 {self.make(f'icmp {sign}{opposite[order[1:]]} {kind} {x}, {limit}')}, label %{out}, label %{on}")
+            self.start(on)
+        self.keep("i32", "5")
+        self.jump(end)
+        self.start(out)
+        self.keep("i32", "9")
+        self.jump(end)
+        self.start(end)
+
+    def widened_pair(self):
+        """Two values compared as wider ones, each widened its own way, and behind that in an order of their own."""
+        rng, n = self.rng, self.rng.choice([8, 16, 32])
+        w = rng.choice([w for w in (16, 32, 64) if w > n])
+        a, b = self.integer(n, 1), self.integer(n, 1)
+        ways = rng.choice([("sext", "sext"), ("sext", "zext"), ("zext", "sext"), ("zext", "zext")])
+        wide = [self.make(f"{way} i{n} {v} to i{w}") for way, v in zip(ways, (a, b))]
+        on, end = self.label(), self.label()
+        self.emit(f"br i1 {self.make(f'icmp {rng.choice(ORDERS)} i{w} {wide[0]}, {wide[1]}')}, " + ", ".join(f"label %{name}" for name in rng.sample([on, end], 2)))
+        self.start(on)
+        for _ in range(2):
+            self.keep("i1", self.make(f"icmp {rng.choice(ORDERS + ['eq'])} i{n} {a}, {b}"))
+        self.jump(end)
+        self.start(end)
+
+    def element_loop(self):
+        """Elements copied or set one by one under a check of the index: against the end of its type, or against a nearer number."""
+        rng, kind = self.rng, self.rng.choice(["i32", "i64"])
+        n, element = code.bits(kind), rng.choice([8, 32, 64])
+        size = element // 8
+        most = {8: 60, 32: 24, 64: 16}[element]
+        bound = self.make(f"add {kind} {self.make(f'and {kind} {self.integer(n, 1)}, 7')}, {most - 8}")
+        limit = (1 << (n - 1)) - 1 if rng.random() < .5 else rng.randrange(0, most + 4)
+        before = self.here()
+        head, inner, copy, end, bad = [self.label() for _ in range(5)]
+        i = self.fresh()
+        i2 = f"%n{self.seed}.{self.names}"
+        a, b = rng.randrange(0, 12) * 8, rng.randrange(26, 38) * 8 + rng.choice([0, 0, 0, 3])
+        here, there = [self.make(f"getelementptr inbounds i8, ptr %m, i64 {k}") for k in rng.sample([a, b], 2)]
+        checked = rng.random() < .8
+        self.jump(head)
+        self.start(head)
+        self.emit(f"{i} = phi {kind} [ 0, label %{before} ], [ {i2}, label %{copy} ]")
+        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'ult', 'ult'])} {kind} {i}, {bound}')}, label %{inner if checked else copy}, label %{end}")
+        if checked:
+            self.start(inner)
+            self.emit(f"br i1 {self.make(f'icmp ugt {kind} {i}, {limit}')}, label %{bad}, label %{copy}")
+        self.start(copy)
+        wide = self.make(f"{rng.choice(['sext', 'zext'])} i32 {i} to i64") if n == 32 else i
+        to = self.make(f"getelementptr inbounds i{element}, ptr {there}, i64 {wide}")
+        if rng.random() < .7:
+            self.emit(f"store i{element} {self.make(f'load i{element}, ptr {self.make(f'getelementptr inbounds i{element}, ptr {here}, i64 {wide}')}, align 1')}, ptr {to}, align 1")
+        else:
+            self.emit(f"store i{element} {rng.choice(['0', '-1', '7'])}, ptr {to}, align 1")
+        self.emit(f"{i2} = add {kind} {i}, 1")
+        self.jump(head)
+        if checked:
+            self.start(bad)
+            self.raising()
+        self.start(end)
+
     def compare_choice(self):
         """A compare of a widened truth value, or of a select, with a number."""
         rng, kind = self.rng, self.rng.choice(KINDS)
@@ -244,11 +364,12 @@ class RuleFunction(code.Function):
         """`x < 0 ? x + n : x`, or nearly that."""
         rng, kind = self.rng, self.rng.choice(["i32", "i32", "i64", "i64", "i16", "i128"])
         x = self.small(kind)
-        asked = x
+        asked = x if rng.random() < .85 else self.small(kind)
         if kind == "i32" and rng.random() < .3:
-            asked = self.make(f"sext i32 {x} to i64")
+            asked = self.make(f"sext i32 {asked} to i64")
+            self.widened.add(asked)
         order = rng.choice(["slt"] * 4 + ["sge"] * 3 + ["sle"])
-        test = self.make(f"icmp {order} {'i64' if asked != x else kind} {asked}, {rng.choice(['0'] * 9 + ['1'])}")
+        test = self.make(f"icmp {order} {'i64' if kind == 'i32' and asked.startswith('%') and asked in self.widened else kind} {asked}, {rng.choice(['0'] * 9 + ['1'])}")
         head = self.here()
         below, on, other = self.label(), self.label(), self.label()
         sides = [below, rng.choice([on, other])]
@@ -514,7 +635,8 @@ class RuleFunction(code.Function):
         v = x
         if rng.random() < .4:
             name = rng.choice(["sadd", "ssub", "smul"])
-            pair = self.make(f"intrinsic llvm.{name}.with.overflow.{kind}({kind} {v}, {kind} {rng.choice([step, 3, 40])})")
+            far = rng.random() < .3  # over the end of the type within a few turns
+            pair = self.make(f"intrinsic llvm.{name}.with.overflow.{kind}({kind} {v}, {kind} {((1 << (n - 2)) + 5) // (1 if name != 'smul' else 1 << (n // 2)) if far else rng.choice([step, 3, 40])})")
             over = self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 1")
             v = self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 0")
             if rng.random() < .75:
@@ -526,8 +648,9 @@ class RuleFunction(code.Function):
             else:
                 self.keep("i1", over)
         else:
+            far = False
             v = self.make(f"{rng.choice(['add', 'mul', 'sub', 'xor'])} {kind} {v}, {step}")
-        if rng.random() < .75:
+        if rng.random() < (.3 if far else .75):
             v = self.make(f"{rng.choice(['srem', 'srem', 'urem'])} {kind} {v}, {by}")
         if rng.random() < .3:
             v = self.make(f"add {kind} {v}, {rng.choice([1, by])}")
@@ -621,6 +744,16 @@ class RuleFunction(code.Function):
             self.keep(f"i{n}", self.make(f"trunc i{wide} {v} to i{n}"))
             if rng.random() < .3:
                 self.keep(f"i{wide}", v)
+        elif roll < .4:  # widened further than it is read, and words put together of parts of which a shift drops some
+            small, wide = rng.choice([(8, 32), (8, 64), (16, 64), (8, 128), (32, 128), (16, 128)])
+            v = self.make(f"{rng.choice(['sext', 'zext'])} i{small} {self.integer(small, 1)} to i{wide}")
+            between = rng.choice([w for w in INTS if small < w < wide])
+            self.keep(f"i{between}", self.make(f"trunc i{wide} {v} to i{between}"))
+        elif roll < .47:
+            w = rng.choice([32, 64])
+            parts = [self.make(f"zext i{k} {self.integer(k, 1)} to i{w}") for k in (rng.choice([8, 16]), rng.choice([8, 16]))]
+            v = self.make(f"or i{w} " + ", ".join(rng.sample([parts[0], self.make(f"shl i{w} {parts[1]}, {rng.choice([4, 8, 16])}")], 2)))
+            self.keep(f"i{w}", self.make(f"lshr i{w} {v}, {rng.choice([2, 4, 8, 12, 16])}"))
         elif roll < .55:
             w = rng.choice([32, 64, 128])
             x = self.value(f"i{w}")
@@ -934,12 +1067,14 @@ class RuleFunction(code.Function):
         order = list(range(count))
         if rng.random() < .2:
             rng.shuffle(order)
+        self.here()
         loads = [(k, self.make(f"load i64, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 {a + 8 * k}')}, align {rng.choice([1, 8])}")) for k in order]
         if rng.random() < .15:
             self.emit(f"store i64 {self.integer(64, 0)}, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 {a}')}, align 1")
         for n, (k, v) in enumerate(loads):
             k = k if rng.random() < .95 else rng.randrange(count)
             self.emit(f"store i64 {v}, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 {b + 8 * k}')}, align 1")
+        self.here()
         if rng.random() < .3:
             self.keep("i64", rng.choice(loads)[1])
 
@@ -960,7 +1095,7 @@ class RuleFunction(code.Function):
         else:
             op = rng.choice(ops)
             if op == "and" and rng.random() < .6:  # a mask that a shorter operation makes too
-                by = rng.choice(["1", "255", "65535", "2147483647", "-256"] if n > 16 else ["1", "15", "-8"])
+                by = rng.choice(["1", "255", "65535", "2147483647", "-256", *(["4294967040", "2147483648", "4294901760"] if n == 64 else [])] if n > 16 else ["1", "15", "-8"])
             v = self.make(f"{op} i{n} " + ", ".join([old, by] if rng.random() < .7 else [by, old]))
             self.emit(f"store i{n} {v}, ptr {at}, align 1")
         roll = rng.random()
@@ -1131,6 +1266,7 @@ class RuleFunction(code.Function):
     def build(self):
         rng = self.rng
         self.budget += 9
+        self.widened = set()
         self.own, self.copier = [], rng.random() < .1
         for k in range(rng.choice([0, 1, 1, 2])):
             params = [(rng.choice(["i1", "i8", "i16", "i32", "i64", "i128", "i128", "double", "ptr"]), f"%p{j}") for j in range(rng.randint(1, 4))]
@@ -1150,7 +1286,8 @@ class RuleFunction(code.Function):
         rng.choice([self.choices, self.choices, self.compare_choice, self.wraps, self.ranges, self.tags, self.tags, self.again, self.again, self.words,
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
                     self.updates, self.updates, self.wide_updates, self.casts, self.address_kept, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
-                    self.own_halves, self.narrow_calls, self.addresses, self.widened_loads, self.moves, self.turns_back])()
+                    self.own_halves, self.narrow_calls, self.addresses, self.widened_loads, self.moves, self.turns_back,
+                    self.clamps, self.clamps, self.bump, self.type_ends, self.widened_pair, self.element_loop])()
 
     def finish(self):
         self.own_calls()

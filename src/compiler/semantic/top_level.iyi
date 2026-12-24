@@ -11034,6 +11034,9 @@ pub class TopLevelVisitor < Visitor
       if field.is_a?(Include)
         refuse_port("include in a C struct or union is not ported yet")
       end
+      if field.is_a?(MacroIf) || field.is_a?(MacroFor) || field.is_a?(MacroExpression)
+        refuse_port("a macro in the body of a C struct or union is not ported yet")
+      end
       next unless field.is_a?(TypeDeclaration)
       decl = field.as(TypeDeclaration)
       next unless decl.var.is_a?(Var)

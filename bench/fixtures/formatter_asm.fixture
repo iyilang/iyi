@@ -1,0 +1,26 @@
+# asm statements and what a literal, a call or a type may hold, mis-spaced (bench/selfhost_formatter_exercise.sh).
+def add(a : Int32,b : Int32) : Int32
+  value = uninitialized Int32
+  asm("add $1, $2" : "=r"(value) : "r"(a),"r"(b) : "memory" : "volatile","intel")
+  asm("nop" ::: "volatile")
+  asm(
+    "nop"  # one
+      : "=a"(value)
+        : "0"(a),   # first
+          "r"(b)
+    # between
+    : "cc"
+  )
+  value
+end
+
+list = %w( a   b
+  c )
+none = %w()
+signs = %i(one   two)
+names = %w[a\ b #c]
+pair : {x: Int32,y: String}? = nil
+pairs = Hash({a: Int32,b: Int32},Array({Int32,Int32})).new
+def named(options : {left: Int32,right: Int32},*rest,**named)
+end
+named({left: 1,right: 2},*list,**pair)

@@ -1537,7 +1537,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
     -- check_test_mutant dups "$WORK/tests" dups/d_test.iyi dups/../dups/d_test.iyi "$third"
   if [ "$HOST_OS" != linux ]; then
     prove_test_mutation "test stored filename ignored" "$DRIVER" \
-      '        files << stored_test_name(path)' '        files << path' \
+      '        files << CommandDriver.stored_name(path)' '        files << path' \
       -- check_test_mutant stored "$WORK/tests" stored/X_TEST.iyi
   else
     host_limited "stored filename mutation needs darwin or Windows"

@@ -1,0 +1,49 @@
+# `super` with named arguments where several overloads of the parent take them.
+class Base
+  getter x : Int32 = 0
+  getter y : String = "none"
+
+  def initialize(*, @x : Int32)
+    puts "by name"
+  end
+
+  def initialize(@x : Int32)
+    puts "by place"
+  end
+
+  def initialize(@x : Int32, @y : String)
+    puts "both"
+  end
+
+  def tell(a : Int32, b : String = "d") : String
+    "text #{a} #{b}"
+  end
+
+  def tell(a : Int32, b : Int32) : String
+    "number #{a} #{b}"
+  end
+
+  def tell(b : Int32 | String, *, c : Int32) : String
+    "named #{b} #{c}"
+  end
+end
+
+class Kid < Base
+  def initialize(@x : Int32 = 5)
+    super(x: 6)
+  end
+
+  def initialize(q : String)
+    super(y: q, x: 7)
+  end
+
+  def tell(a : Int32, b : String | Int32) : String
+    super(b: b, a: a) + ", " + super(c: 4, b: a) + ", " + super(a: a)
+  end
+end
+
+puts Kid.new.x
+puts Kid.new(1).x
+puts Kid.new("q").y
+puts Kid.new.tell(9, "t")
+puts Kid.new.tell(9, 8)

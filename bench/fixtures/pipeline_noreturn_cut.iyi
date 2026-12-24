@@ -1,0 +1,94 @@
+# Code after an expression that never returns is typed and then dropped (hosted flatten_collect, cleanup_transformer.cr), so what
+# only the port cannot build there is no reason to refuse the program: the `!` of a call and an element of an array or a hash
+# literal whose argument never returns, which hosted leaves without a type.
+abstract class Host
+  abstract def child(n : Int32) : Int32
+end
+
+def never : NoReturn
+  raise "never"
+end
+
+def stored?(n) : Bool
+  puts "stored"
+  true
+end
+
+def one(x)
+  x
+end
+
+def negated(run : Bool) : Int32
+  return 1 unless run
+  value = never
+  return 2 if run || !stored?(value)
+  3
+end
+
+def filled(run : Bool) : Int32
+  return 1 unless run
+  value = never
+  list = [run ? 1 : 2, one(value)]
+  table = {1 => one(value)}
+  list.size + table.size
+end
+
+def looped(n : Int32) : Int32
+  total = 0
+  while total < n
+    total += 1
+    next
+    value = never
+    total += 10 unless !stored?(value)
+    puts [one(value)].size
+  end
+  total
+end
+
+# No class descends from Host, so its call never returns.
+def hosted(host : Host?) : Int32
+  return 7 if host.nil?
+  found = host.child(1)
+  if found == 1 || !stored?(found)
+    return 8
+  end
+  [one(found), 2].size
+end
+
+# Every method of Base raises, so the value read from one is NoReturn and its test for nil leaves nothing: a branch that is dead
+# as well as dropped.
+class Base
+  def limit : Int32
+    raise "limit"
+  end
+
+  def value : Int32?
+    raise "value"
+  end
+end
+
+def under?(a, b) : Bool
+  puts "under"
+  true
+end
+
+def asked(base : Base?) : Int32
+  return 6 if base.nil?
+  value = base.value
+  return 5 if value.nil?
+  held = value.as(Int32)
+  found = value
+  return 4 if found.nil? && !under?(base.limit, held)
+  held
+end
+
+def decided : Int32
+  if false
+    value = never
+    return 9 unless !stored?(value)
+  end
+  4
+end
+
+puts negated(false), filled(false), looped(3), hosted(nil), asked(nil), decided
+negated(true)

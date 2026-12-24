@@ -459,8 +459,8 @@ prove_mutation "a class variable guessed only in a def is not nilable" "$REPO/sr
   "      var.var_type = program.type_merge(var.type, program.nil_type) if false" \
   -- lowglob_check lowglob_cvar_subclass_copy "^class variable '@@x' of Late is not nilable \(it's Int32\) so it must have an initializer$" src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a generic aggregate class variable is refused" "$REPO/src/compiler/lower/class_var.iyi" \
-  '  if passed_by_value?(cvar.type)'$'\n''    return' \
-  '  if cvar.type.is_a?(ClassType) && cvar.type.struct?'$'\n''    return' -- lowglob_check lowglob_cvar_generic_struct '^lower: class variable @@zero has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1
+  '  return low.typer.llvm_type(cvar.type) if passed_by_value?(cvar.type)' \
+  '  return low.typer.llvm_type(cvar.type) if cvar.type.is_a?(ClassType) && cvar.type.struct?' -- lowglob_check lowglob_cvar_generic_struct '^lower: class variable @@zero has an unsupported non-scalar type \(hosted class_var\.cr: initialize_class_var\)$' || status=1
 prove_mutation "an aggregate class variable starts undefined instead of zero" "$REPO/src/compiler/lower/class_var.iyi" \
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)' \
   '      global.initializer = low.builder.const_undef(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)' -- lowglob_check || status=1

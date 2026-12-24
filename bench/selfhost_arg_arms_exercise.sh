@@ -318,7 +318,7 @@ prove_mutation 'named restrictions order overloads by specificity' "$REPO/src/co
             nil
           end' -- check_arms || status=1
 prove_mutation 'named restrictions bind previously unbound type variables' "$REPO/src/compiler/semantic/match.iyi" \
-  '              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)' \
+  '              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)' \
   '              nil' -- check_arms_bound_names || status=1
 prove_mutation 'named numeric nodes participate in the autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    signature.named_autocast_nodes = named_nodes' \

@@ -16,7 +16,7 @@ import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/strings::{MacroStrings}
-import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
@@ -815,19 +815,29 @@ pub abstract class ModuleType < NamedType
     if self.is_a?(ClassType)
       superclass = self.as(ClassType).superclass
       if sc = superclass
-        if sc.is_a?(ModuleType)
-          if cv = sc.as(ModuleType).lookup_class_var?(var_name)
-            return cv
-          end
+        if cv = inherited_class_var?(sc, var_name)
+          return cv
         end
       end
     end
     @parents.each do |p|
       next if walked_superclass?(superclass, p)
-      if p.is_a?(ModuleType)
-        if cv = p.as(ModuleType).lookup_class_var?(var_name)
-          return cv
-        end
+      if cv = inherited_class_var?(p, var_name)
+        return cv
+      end
+    end
+    nil
+  end
+
+  # The class variable *parent* gives. An instance of a generic (`Kid < Box(Int32)`) holds none of its own, as in hosted
+  # (`@@v` of `Box(T)` is not found from `Kid`), and gives what the generic's own ancestors have.
+  private def inherited_class_var?(parent : Type, var_name : String) : MetaTypeVar?
+    return parent.as(ModuleType).lookup_class_var?(var_name) if parent.is_a?(ModuleType)
+    generic = parent.generic_base
+    return nil unless generic.is_a?(ModuleType)
+    generic.as(ModuleType).parents.each do |ancestor|
+      if cv = inherited_class_var?(ancestor, var_name)
+        return cv
       end
     end
     nil
@@ -4191,6 +4201,9 @@ pub class MacroTypeLinks
     end
     facts.instance_of = -> : ASTNode? { instance_node(type, scope) }
     facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) }
+    if fields = type.program.macro_fields
+      facts.instance_vars_lookup = fields.call(type)
+    end
     facts
   end
 
@@ -4544,6 +4557,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The entry's file, whose unsafe operation is refused first when several modules have one.
   property entry_file : String = ""
   property merge_hook : TypeHook?
+  # What answers `T.instance_vars` for a type a macro names (MacroBindings.fields_lookup), once bodies are typed: hosted
+  # refuses the question before the instance variables are known.
+  property macro_fields : Proc(Type, Proc(Array(MacroInstanceVarFact))?)? = nil
   # The annotations written before each instance variable, by the type that declares it and its name
   # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
   # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit
@@ -6638,6 +6654,9 @@ pub class SemanticProgram < NonGenericModuleType
         base.as(TypeParameterType).metaclass
       elsif base.is_a?(UnionType)
         base.as(UnionType).metaclass
+      elsif hook = @merge_hook
+        # A generic instance's (`Array(Int32).class`) is the type system's to make.
+        hook.resolve_node(node, current_type)
       else
         raise("#{base.full_name} doesn't have a metaclass")
       end
@@ -9246,6 +9265,24 @@ pub class TopLevelVisitor < Visitor
     written
   end
 
+  # Hosted IyiMod.check_types_written (iyimod.cr:2909-2981), asked of a def a module exports: it says what each parameter
+  # and its result are. A def a macro wrote has no line its author could annotate.
+  def types_unwritten(written : Def) : String?
+    if location = written.location
+      return nil if location.macro_expansion
+    end
+    untyped = [] of String
+    written.args.each_with_index do |arg, index|
+      next if arg.restriction || (arg.name.empty? && index == written.splat_index)
+      untyped << "`#{arg.name}`"
+    end
+    unless untyped.empty?
+      return "`#{written.name}` is exported and does not say what #{untyped.join(", ")} #{untyped.size == 1 ? "is" : "are"}\n\nR-2 asks an exported signature for full types, so that a module reading it from a `.iyimod` infers nothing. Nothing here can be recovered from the body, because the body is what stays behind.\n\nAnnotate the parameter, or leave the def unexported."
+    end
+    return nil if written.return_type || written.name == "initialize" || written.name.ends_with?('=')
+    "`#{written.name}` is exported and does not say what it returns\n\nR-2 asks an exported signature for full types. A consumer types a call to this from the return type alone, since the body stays in this module: without one it infers `Nil`, and the symbol it then asks the linker for is not the symbol this module emitted.\n\nAnnotate the return type, or leave the def unexported."
+  end
+
   # Hosted IyiMod.signature (iyimod.cr:2768-2776) asked of each method an impl writes
   # (top_level_visitor.cr:857-861), and check_block_annotated (2845-2858) there: a public
   # method that takes a block says what the block is.
@@ -11030,6 +11067,9 @@ pub class TopLevelVisitor < Visitor
       if field.is_a?(Include)
         refuse_port("include in a C struct or union is not ported yet")
       end
+      if field.is_a?(MacroIf) || field.is_a?(MacroFor) || field.is_a?(MacroExpression)
+        refuse_port("a macro in the body of a C struct or union is not ported yet")
+      end
       next unless field.is_a?(TypeDeclaration)
       decl = field.as(TypeDeclaration)
       next unless decl.var.is_a?(Var)
@@ -11273,6 +11313,12 @@ pub class TopLevelVisitor < Visitor
     if replaced = node.previous
       if message = override_refusal("method", "#{TopLevelVisitor.hosted_type_name(target_type)}##{node.name}", node.location, replaced.location)
         return refuse_impl(message)
+      end
+    end
+
+    if @current_type.iyi_unit && node.visibility == Visibility::Public
+      if message = types_unwritten(node)
+        raise(message)
       end
     end
 

@@ -7,7 +7,8 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
-import compiler/ir/opt/analysis::{DefUse, Use, local_value?}
+import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
+import compiler/ir/opt/analysis::{DefUse, local_value?}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast, fold_overflow}
@@ -104,6 +105,10 @@ def pointer_constant?(root : Value) : Bool
   return false unless root.is_a?(Inst)
   first = root.as(Inst)
   return false unless first.op == Op::ConstExpr || first.op == Op::ConstAggregate
+  return true if first.op == Op::ConstExpr && first.aux_int == Op::PtrToInt.value.to_i64
+  nested = false
+  first.each_arg { |arg| nested = true if arg.is_a?(Inst) && (arg.as(Inst).op == Op::ConstExpr || arg.as(Inst).op == Op::ConstAggregate) }
+  return false unless nested
   work = [first] of Inst
   seen = Hash(Inst, Bool).new
   while !work.empty?
@@ -111,7 +116,7 @@ def pointer_constant?(root : Value) : Bool
     next if seen[inst]?
     seen[inst] = true
     return true if inst.op == Op::ConstExpr && inst.aux_int == Op::PtrToInt.value.to_i64
-    inst.args.each do |arg|
+    inst.each_arg do |arg|
       if arg.is_a?(Inst)
         child = arg.as(Inst)
         work << child if child.op == Op::ConstExpr || child.op == Op::ConstAggregate
@@ -125,12 +130,12 @@ class Simplifier
   def initialize(@mod : Module, @fn : Function)
     @builder = Builder.new(@mod)
     @du = DefUse.new(@fn)
-    @work = [] of Inst
-    @queued = Hash(Inst, Bool).new
-    @removed = Hash(Inst, Bool).new
-    @before = Hash(Inst, Array(Inst)).new
-    @branches = Hash(Inst, Inst).new
-    @pointer_derived = Hash(Inst, Bool).new
+    @work = Array(Inst).new(Numbering.value_count)
+    @queued = ValueSet.new
+    @removed = ValueSet.new
+    @before = ValueMap(Array(Inst)).new
+    @branches = ValueMap(Inst).new
+    @pointer_derived = ValueSet.new
     @changed = false
     @edges_changed = false
     seed_pointer_derivations
@@ -138,19 +143,13 @@ class Simplifier
 
   # The graph is monotone: a conservative taint remains valid after rewrites.
   def mark_pointer_derived(seed : Inst) : Nil
-    return if @pointer_derived[seed]?
+    return unless @pointer_derived.add?(seed)
     work = [seed] of Inst
-    @pointer_derived[seed] = true
     cursor = 0
     while cursor < work.size
       value = work[cursor]
       cursor = cursor + 1
-      @du.users(value).each do |user|
-        unless @pointer_derived[user]?
-          @pointer_derived[user] = true
-          work << user
-        end
-      end
+      @du.each_user(value) { |user| work << user if @pointer_derived.add?(user) }
     end
   end
 
@@ -158,7 +157,7 @@ class Simplifier
     @fn.blocks.each do |block|
       block.insts.each do |inst|
         derived = inst.op == Op::PtrToInt
-        inst.args.each { |arg| derived = true if pointer_constant?(arg) }
+        inst.each_arg { |arg| derived = true if pointer_constant?(arg) }
         mark_pointer_derived(inst) if derived
       end
     end
@@ -166,18 +165,16 @@ class Simplifier
 
   def pointer_derived?(value : Value) : Bool
     return false unless value.is_a?(Inst)
-    @pointer_derived[value.as(Inst)]? || pointer_constant?(value)
+    @pointer_derived.includes?(value) || pointer_constant?(value)
   end
 
   def enqueue(inst : Inst) : Nil
-    return if @queued[inst]? || @removed[inst]?
-    @queued[inst] = true
-    @work << inst
+    @work << inst if !@removed.includes?(inst) && @queued.add?(inst)
   end
 
   def remove_inputs(inst : Inst) : Nil
     k = 0
-    while k < inst.args.size
+    while k < inst.arg_count
       value = inst.args[k]
       @du.remove(inst, k)
       enqueue(value.as(Inst)) if value.is_a?(Inst) && local_value?(value)
@@ -186,10 +183,8 @@ class Simplifier
   end
 
   def replace(old : Inst, value : Value) : Nil
-    return if old == value || @removed[old]?
-    uses = [] of Use
-    @du.uses(old).each { |use| uses << use }
-    uses.each do |use|
+    return if old == value || @removed.includes?(old)
+    @du.uses(old).each do |use|
       user = use.user
       @du.remove(user, use.index)
       user.args[use.index] = value
@@ -198,15 +193,15 @@ class Simplifier
       enqueue(user)
     end
     remove_inputs(old)
-    @removed[old] = true
+    @removed.add(old)
     @changed = true
   end
 
   def erase_unused(inst : Inst) : Nil
-    return if @removed[inst]?
+    return if @removed.includes?(inst)
     raise "BUG: erase of a used value" unless @du.use_count(inst) == 0
     remove_inputs(inst)
-    @removed[inst] = true
+    @removed.add(inst)
     @changed = true
   end
 
@@ -218,11 +213,11 @@ class Simplifier
     end
     list << inst
     k = 0
-    while k < inst.args.size
+    while k < inst.arg_count
       @du.add(inst, k)
       k = k + 1
     end
-    inst.args.each { |arg| mark_pointer_derived(inst) if pointer_derived?(arg) }
+    inst.each_arg { |arg| mark_pointer_derived(inst) if pointer_derived?(arg) }
     enqueue(inst)
   end
 
@@ -230,14 +225,14 @@ class Simplifier
     branch = new_inst(Op::Br, @mod.types.void, [] of Value, 0_i64, nil, [target] of Block)
     remove_inputs(inst)
     @branches[inst] = branch
-    @removed[inst] = true
+    @removed.add(inst)
     @changed = true
     @edges_changed = true
   end
 
   def trivial_phi(inst : Inst) : Value?
     candidate = nil.as(Value?)
-    inst.args.each do |arg|
+    inst.each_arg do |arg|
       next if arg == inst
       if first = candidate
         return nil unless same_value?(first, arg)
@@ -325,8 +320,7 @@ class Simplifier
     return false if a.nil? || b.nil?
     folded = fold_overflow(id, inst.args[0].type.bits, a.as(Int64), b.as(Int64))
     return false if folded.nil?
-    uses = [] of Use
-    @du.uses(inst).each { |use| uses << use }
+    uses = @du.uses(inst)
     uses.each do |use|
       return false unless use.user.op == Op::ExtractValue && use.index == 0 && (use.user.aux_int == 0_i64 || use.user.aux_int == 1_i64)
     end
@@ -344,8 +338,7 @@ class Simplifier
   end
 
   def lower_overflow(inst : Inst, op : Op) : Bool
-    uses = [] of Use
-    @du.uses(inst).each { |use| uses << use }
+    uses = @du.uses(inst)
     values = [] of Inst
     flags = [] of Inst
     uses.each do |use|
@@ -484,7 +477,7 @@ class Simplifier
   end
 
   def simplify(inst : Inst) : Nil
-    return if @removed[inst]? || opaque?(inst)
+    return if @removed.includes?(inst) || opaque?(inst)
     case inst.op
     when Op::Load
       if value = constant_global_load(inst)
@@ -564,7 +557,7 @@ class Simplifier
     end
     if branch = @branches[inst]?
       rebuilt << branch
-    elsif !@removed[inst]?
+    elsif !@removed.includes?(inst)
       rebuilt << inst
     end
   end
@@ -575,14 +568,17 @@ class Simplifier
     while cursor < @work.size
       inst = @work[cursor]
       cursor = cursor + 1
-      @queued[inst] = false
+      @queued.delete(inst)
       simplify(inst)
     end
     return false unless @changed
     @fn.blocks.each do |block|
-      rebuilt = [] of Inst
+      touched = false
+      block.insts.each { |inst| touched = true if @removed.includes?(inst) || @before.has_key?(inst) }
+      next unless touched
+      rebuilt = Array(Inst).new(block.insts.size)
       block.insts.each { |inst| emit_instruction(inst, rebuilt) }
-      block.insts[0, block.insts.size] = rebuilt
+      block.insts = rebuilt
     end
     if @edges_changed
       @fn.relink

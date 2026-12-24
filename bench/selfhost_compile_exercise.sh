@@ -1044,6 +1044,10 @@ block_closures_port() {
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
 }
+# `it` in an arm of a case is that case's subject, not the subject of the case around it.
+case_it_port() {
+  prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi && prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi --release
+}
 # An overload that takes some members of a union reads the free variable its match bound.
 union_members_free_port() {
   prelude_port union_members_free "$REPO/bench/fixtures/compile_union_members_free" main.iyi
@@ -1181,6 +1185,10 @@ lib_varargs_port() {
 # A Float32 literal is the single nearest its decimal, rounded once.
 float32_literal_port() {
   prelude_port float32_literal "$REPO/bench/fixtures/compile_float32_literal" main.iyi
+}
+# A splatted type parameter of a generic class or module is the tuple of the arguments it takes.
+class_splat_port() {
+  prelude_port class_splat "$REPO/bench/fixtures/compile_class_splat" main.iyi
 }
 # `T.class` and `T.type_vars` of the type a def's free variable names.
 macro_type_class_port() {
@@ -1928,6 +1936,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped case_it "$REPO/bench/fixtures/compile_case_it" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_case_it.txt")" = "$(printf 'inner 3\nouter 2\ninner 6\nouter 2\ninner nil\nouter 2\nouter 1 11\nouter 2 2\n100\n3\ntrue\n3\nnil\n7\n8\n21\n1\nfour\n4\n4\nmore 3\nthree 3\nless 1')" ] \
+   && case_it_port; then
+  echo "  compile_case_it: identical stdout ($(tr -d '\r' < "$WORK/out_cr_case_it.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_case_it diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_loop_captures.txt")" = "$(printf 'Array(Int32)\nblock String s2\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\ncondition (Int32 | String) s2\ncondition (Int32 | String) 1\nliteral String s2\nliteral String s3\nouter (Int32 | String | Nil) 1\nouter (Int32 | String | Nil) s2\nouter (Int32 | String | Nil) s3\n-1\n0\n2\n4\n0\n4\n4\nsunk String f\nsunk String f\n2\ncleanup s2\n2\ncleanup s3\n2\n1\n3\nfed (Int32 | String | Nil) s2\nfed (Int32 | String | Nil) s2\n0\n215')" ] \
    && loop_captures_port; then
@@ -2578,6 +2595,15 @@ elif prelude_shipped lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main
   echo "  compile_lib_varargs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a variadic argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_splat "$REPO/bench/fixtures/compile_class_splat" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_splat.txt" | head -5 | tr '\n' ' ')" = 'Tuple(Int32, Char) Tuple(Int32) Tuple(Int32, Char) Array(Tuple(Int32, Char)) 2 ' ] \
+   && class_splat_port; then
+  echo "  compile_class_splat: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_splat.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a splatted type parameter of a generic type diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5569,6 +5595,21 @@ mutate_compiler_source "a proc literal written in a loop is in that loop" \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))' \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while))' \
   -- check_port_fn loop_captures_port
+mutate_compiler_source "a case in an arm reads the outer case's subject as its own" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  '    return super if cond.nil? || cond.is_a?(TupleLiteral)' \
+  '    return super' \
+  -- check_port_fn case_it_port
+mutate_compiler_source "a block's own parameter named it is the subject" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  '    node.args.each { |arg| arg.transform(self) }' \
+  '    nil' \
+  -- check_port_fn case_it_port
+mutate_compiler_source "a proc's own parameter named it is the subject" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  $'    return node if node.args.any? { |arg| arg.name == "it" }\n    super' \
+  '    super' \
+  -- check_port_fn case_it_port
 # The match's own binding, in the call and in each arm of a dispatch.
 mutate_compiler_source "an overload that takes some members of a union binds its free variable again from those" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -6112,6 +6153,12 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   '            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))' \
   '            values << v.as(Value)' \
   -- check_port_fn lib_varargs_port
+# `T` of `class Pack(*T)` is the tuple of the arguments it takes, not the first of them.
+mutate_compiler_source "a splatted type parameter names its first argument" \
+  "$REPO/src/compiler/types/instances.iyi" \
+  '        bound[name] = own ? type_args[at] : tuple_of(type_args[at, taken])' \
+  '        bound[name] = type_args[at]' \
+  -- check_port_fn class_splat_port
 # A Float32 literal is read as a single, not as a double rounded once more.
 mutate_compiler_source "a Float32 literal is rounded to a double first" \
   "$REPO/src/compiler/lower/helpers.iyi" \

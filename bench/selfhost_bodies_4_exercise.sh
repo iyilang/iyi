@@ -273,11 +273,29 @@ union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
 body_prove prove_mutation "a branch writes a local's type in the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
   "      own_types # locals-copied-on-write" \
   "      nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+# Here a write to a local that is there copies both lists, so tables that share one share both: their sizes agree and the mutant types on.
 body_prove prove_mutation "a branch adds a local to the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
   "      own_names
       own_types
-      if places = @places" \
-  "      if places = @places" -- typed_fixture_at_floor "$union_fixture" || status=1
+      if places = @places
+        places[name] = @names.size
+      end
+      @names << name
+      @types << type
+      @bits = @bits | LocalTable.name_bit(name)
+      find_places if @names.size == SCANNED + 1
+    elsif @types[place].object_id != type.object_id
+      own_types # locals-copied-on-write" \
+  "      if places = @places
+        places[name] = @names.size
+      end
+      @names << name
+      @types << type
+      @bits = @bits | LocalTable.name_bit(name)
+      find_places if @names.size == SCANNED + 1
+    elsif @types[place].object_id != type.object_id
+      own_names
+      own_types" -- typed_fixture_at_floor "$union_fixture" || status=1
 # ucol_left: a local the then branch made before it left is gone after the `if`.
 body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
   "          dropped << i # dropped-by-the-merge" \

@@ -37,15 +37,28 @@ assert_true Float32::MAX > 1.0_f32, "max"
 assert_true Float32::MIN < 0.0_f32, "min"
 puts "  MAX, MIN"
 
+# `infinite?` and `finite?` are predicates like `nan?`, answering a Bool for
+# both signs rather than 1 or -1.
+puts "\n== infinities and finiteness"
+assert_true Float64::INFINITY.infinite? && (-Float64::INFINITY).infinite?, "both double infinities are infinite"
+assert_true Float32::INFINITY.infinite? && (-Float32::INFINITY).infinite?, "both single infinities are infinite"
+assert_true !(0.0 / 0.0).infinite? && !(0.0_f32 / 0.0_f32).infinite?, "NaN is not infinite"
+assert_true !1.0.infinite? && !Float64::MAX.infinite? && !Float64::MIN.infinite? && !0.0.infinite?, "a finite double is not infinite"
+assert_true !1.0_f32.infinite? && !Float32::MAX.infinite? && !Float32::MIN.infinite?, "a finite single is not infinite"
+assert_true !Float64::INFINITY.finite? && !Float32::NAN.finite? && 1.0.finite? && 0.0_f32.finite?, "finite? is false only for NaN and the infinities"
+assert_true (1.0 / 0.0).infinite? && (-1.0 / 0.0).infinite?, "a division by zero answers an infinity"
+puts "  infinite? is a Bool for both signs, finite? its opposite, NaN neither"
+
 # Past the single's range the arithmetic answers the infinity; so does the
 # narrowing from a double, and `**` through it. Both used to panic
 # "arithmetic overflow" where `Float32::MAX * 2.0_f32` did not.
 puts "\n== narrowing"
-assert_true (Float32::MAX * 2.0_f32).infinite? == 1, "the product overflows to Infinity"
-assert_true 1.0e39.to_f32.infinite? == 1, "a double past the single overflows to Infinity"
-assert_true (-1.0e39).to_f32.infinite? == -1, "and a negative one to -Infinity"
-assert_true 1.7976931348623157e308.to_f32.infinite? == 1, "Float64::MAX narrows to Infinity"
-assert_true (2.0_f32 ** 128).infinite? == 1, "2 ** 128 is Infinity in a single"
+assert_true (Float32::MAX * 2.0_f32).infinite?, "the product overflows to Infinity"
+assert_true 1.0e39.to_f32.infinite?, "a double past the single overflows to Infinity"
+negative_inf = (-1.0e39).to_f32
+assert_true negative_inf.infinite? && negative_inf < 0.0_f32, "and a negative one to -Infinity"
+assert_true 1.7976931348623157e308.to_f32.infinite?, "Float64::MAX narrows to Infinity"
+assert_true (2.0_f32 ** 128).infinite?, "2 ** 128 is Infinity in a single"
 assert_true 2.0_f32 ** 127 == 1.7014118e+38_f32, "2 ** 127 fits a single"
 assert_true 1.0e-50.to_f32 == 0.0_f32, "a double under the single's range narrows to zero"
 puts "  a double past the single narrows to the infinity, as the arithmetic does"
@@ -169,7 +182,7 @@ assert_str "-0.0", (-4.0).remainder(2.0).to_s, "(-4.0).remainder(2.0) is -0.0"
 # is the power rounded once (Python's `decimal` at 80 digits); squaring in
 # plain doubles answered 5.444710383108578e-94.
 assert_true 2.0 ** -2147483648 == 0.0, "2.0 ** Int32::MIN is 0.0"
-assert_true (0.5 ** -2147483648).infinite? == 1, "0.5 ** Int32::MIN is Infinity"
+assert_true (0.5 ** -2147483648).infinite?, "0.5 ** Int32::MIN is Infinity"
 assert_true (-1.0) ** -2147483648 == 1.0, "-1.0 ** Int32::MIN is 1.0"
 assert_str "5.444710317852295e-94", (1.0000001 ** -2147483648).to_s, "1.0000001 ** Int32::MIN"
 assert_true 2.0_f32 ** -2147483648 == 0.0_f32, "2.0_f32 ** Int32::MIN is 0.0"

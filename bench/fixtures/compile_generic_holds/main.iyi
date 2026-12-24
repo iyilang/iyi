@@ -1,0 +1,165 @@
+# What a generic class writes about its own parameter in the types of its variables, each instance reads at its argument.
+abstract class Gen(T)
+  abstract def value : T?
+
+  def where(&keep : T -> Bool)
+    Where(T).new(self, keep)
+  end
+end
+
+class Count < Gen(Int32)
+  @n = 0
+
+  def value : Int32?
+    @n += 1
+    @n > 9 ? nil : @n
+  end
+end
+
+# A variable whose type has classes below it.
+class Where(T) < Gen(T)
+  getter from : Gen(T)
+  getter seen : Array(Gen(T))
+
+  def initialize(@from : Gen(T), @keep : T -> Bool)
+    @seen = [@from] of Gen(T)
+  end
+
+  def value : T?
+    while true
+      v = @from.value
+      return nil if v.nil?
+      return v if @keep.call(v)
+    end
+  end
+end
+
+class Animal
+  def self.noise : String
+    "..."
+  end
+
+  def noise : String
+    self.class.noise + "!"
+  end
+end
+
+class Cow < Animal
+  def self.noise : String
+    "moo"
+  end
+end
+
+# The class of the parameter.
+class Pen(T)
+  getter kind : T.class
+  getter others : Array(T.class)
+
+  def initialize(@kind : T.class, other : T.class | Nil = nil)
+    @others = [] of T.class
+    @others << other if other
+  end
+
+  def first : T.class
+    others[0]
+  end
+
+  def fill : T
+    kind.new
+  end
+end
+
+struct Failed
+end
+
+impl Error for Failed
+  def message : String
+    "failed"
+  end
+end
+
+# A getter whose def is wider than its variable.
+class Reading
+  def initialize(@v : Int32, @s : String, @f : Failed)
+  end
+
+  def read : Int32 | Failed
+    @v
+  end
+
+  def text : String?
+    @s
+  end
+
+  def fail : Int32 | Failed
+    @f
+  end
+end
+
+evens = Count.new.where { |x| x % 2 == 0 }
+puts evens.value, evens.where { |x| x > 5 }.value, evens.value, evens.value.inspect
+puts evens.seen.size
+pen = Pen(Animal).new(Cow, Animal)
+puts pen.kind.noise, pen.first.noise, pen.fill.noise
+puts Pen(Cow).new(Cow).fill.noise
+r = Reading.new(4, "four", Failed.new)
+puts r.read.or(0) + 1, r.fail.or(-1), r.text.nil?
+v = r.read
+puts v.is_a?(Failed) ? v.message : v * 2
+
+# The same over a value held in place: small, large, and the receiver itself.
+struct Large
+  property a : Int64
+  property b : Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)
+  property c : String
+
+  def initialize(@a : Int64)
+    x = @a
+    @b = {x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x}
+    @c = "c"
+  end
+
+  def itself : Large | Failed
+    self
+  end
+
+  def sum : Int64
+    b[0] + b[17] + a
+  end
+end
+
+class Shelf
+  property large : Large
+  property small : Tuple(Int32, Bool)
+
+  def initialize
+    @large = Large.new(3_i64)
+    @small = {1, true}
+  end
+
+  def big : Large | Failed
+    @large
+  end
+
+  def tiny : Tuple(Int32, Bool) | Failed | Nil
+    @small
+  end
+
+  def me : Shelf | Failed
+    self
+  end
+end
+
+s = Shelf.new
+l = s.big
+if l.is_a?(Large)
+  l.a = 9_i64
+  puts l.sum, s.large.sum, l.c
+end
+i = s.large.itself
+puts i.is_a?(Large) ? i.sum : 0
+t = s.tiny
+puts t.is_a?(Tuple(Int32, Bool)) ? t[0] : "none"
+m = s.me
+puts m.is_a?(Shelf) ? m.small[1] : "failed"
+puts s.big.or(Large.new(0_i64)).sum

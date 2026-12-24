@@ -1504,21 +1504,21 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 METHODS="$REPO/src/compiler/macros/methods.iyi"
 TARGET_FLAGS="$REPO/src/compiler/macros/target_flags.iyi"
-prove_mutation "collection any ignores truthy results" "$INTERP" \
-  "return BoolLiteral.new(any) if method == \"any?\"" \
-  "return BoolLiteral.new(false) if method == \"any?\"" \
+prove_mutation "collection any ignores truthy results" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        return BoolLiteral.new(true) if MacroMethods.truthy?(value)' \
+  '        nil' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "tuple map drops its elements" "$INTERP" \
-  "return TupleLiteral.new(results) if tuple" \
-  "return TupleLiteral.new([] of ASTNode) if tuple" \
+prove_mutation "tuple map drops its elements" "$REPO/src/compiler/macros/collections.iyi" \
+  '    tuple ? TupleLiteral.new(elements) : ArrayLiteral.new(elements)' \
+  '    tuple ? TupleLiteral.new([] of ASTNode) : ArrayLiteral.new(elements)' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "array map drops its elements" "$INTERP" \
-  "    ArrayLiteral.new(results)" \
-  "    ArrayLiteral.new([] of ASTNode)" \
+prove_mutation "array map drops its elements" "$REPO/src/compiler/macros/collections.iyi" \
+  '    tuple ? TupleLiteral.new(elements) : ArrayLiteral.new(elements)' \
+  '    tuple ? TupleLiteral.new(elements) : ArrayLiteral.new([] of ASTNode)' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1528,9 +1528,15 @@ prove_mutation "range map drops its elements" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "collection splat loses its suffix" "$METHODS" \
-  "text << args[0].as(StringLiteral).value" \
-  "text << \"\"" \
+prove_mutation "collection splat loses its suffix" "$REPO/src/compiler/macros/collections.iyi" \
+  'join(", ") + trailing)
+  end
+
+  def self.store' \
+  'join(", "))
+  end
+
+  def self.store' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1845,46 +1851,46 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # ArrayLiteral#find returns the element whose block is truthy (macro_array_find.iyi).
 # Always-false makes the expansion nil instead of 2.
-prove_mutation "ArrayLiteral#find never matches" "$INTERP" \
-  "if MacroMethods.truthy?(val)" \
-  "if false && MacroMethods.truthy?(val)" \
+prove_mutation "ArrayLiteral#find never matches" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        return element if MacroMethods.truthy?(value)' \
+  '        nil' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # ArrayLiteral#select keeps the elements whose block is truthy and #reject those whose is not
 # (macro_array_select_reject.iyi, hosted filter methods.cr:3893-3905). Swapping the test makes each keep what
 # the other does, so the sizes and elements printed change.
-prove_mutation "ArrayLiteral#select and #reject keep the opposite elements" "$INTERP" \
-  '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
-  '        results << elements[i] if MacroMethods.truthy?(value) != (method == "select")' \
+prove_mutation "ArrayLiteral#select and #reject keep the opposite elements" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        results << element if MacroMethods.truthy?(value) == (method == "select")' \
+  '        results << element if MacroMethods.truthy?(value) != (method == "select")' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A block parameter stays bound to the last element the block saw (hosted define_var, macro_array_block_scope.iyi):
 # `{% x = 5 %}{% [1, 2].select { |x| x > 1 } %}{{ x }}` prints 2. Forgetting it after the walk prints 5 (select,
 # reject, any?, tuple) or leaves the name undefined (map), and after a find the same.
-prove_mutation "a block parameter is forgotten after the walk" "$INTERP" \
-  '    return BoolLiteral.new(any) if method == "any?"' \
-  '    @vars.delete(name) unless name == ""
-    return BoolLiteral.new(any) if method == "any?"' -- \
+prove_mutation "a block parameter is forgotten after the walk" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    case method
+    when "any?"' \
+  '    @vars.delete(block.args[0].name) unless block.args.empty?
+    case method
+    when "any?"' -- \
   check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a block parameter is forgotten after a find" "$INTERP" \
-  '      if MacroMethods.truthy?(val)
-        return elem
-      end' \
-  '      if MacroMethods.truthy?(val)
-        @vars.delete(arg_name) unless arg_name == ""
-        return elem
-      end' -- \
+prove_mutation "a block parameter is forgotten after a find" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        return element if MacroMethods.truthy?(value)' \
+  '        if MacroMethods.truthy?(value)
+          @vars.delete(block.args[0].name)
+          return element
+        end' -- \
   check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # HashLiteral#[] returns the value of the matching key (macro_hash_index.iyi).
 # Always nil makes the expansion nil instead of the limit string.
-prove_mutation "HashLiteral#[] ignores the key" "$METHODS" \
-  "return hash.entries[i].value" \
-  "return NilLiteral.new" \
+prove_mutation "HashLiteral#[] ignores the key" "$REPO/src/compiler/macros/collections.iyi" \
+  '      found ? found.value : NilLiteral.new' \
+  '      NilLiteral.new' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1908,15 +1914,15 @@ prove_mutation "ArrayLiteral#sort_by is not stable" "$INTERP" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # StringLiteral#split answers an array literal `of ::String` (macro_string_split.iyi), which its stringify prints.
-prove_mutation "StringLiteral#split drops the array's element type" "$METHODS" \
-  '        return ArrayLiteral.new(parts, Path.global("String"))' \
-  '        return ArrayLiteral.new(parts)' \
+prove_mutation "StringLiteral#split drops the array's element type" "$REPO/src/compiler/macros/strings.iyi" \
+  '    ArrayLiteral.new(parts, Path.global("String"))' \
+  '    ArrayLiteral.new(parts)' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # StringLiteral#split with no separator splits at Unicode whitespace too, as Crystal's Char#whitespace? does
 # (macro_string_split.iyi: U+00A0, U+2003, U+3000, U+2028).
-prove_mutation "StringLiteral#split splits at ASCII whitespace only" "$METHODS" \
+prove_mutation "StringLiteral#split splits at ASCII whitespace only" "$REPO/src/compiler/macros/strings.iyi" \
   '      space = char.ord < 128 ? char.ascii_whitespace? : Unicode.whitespace?(char)' \
   '      space = char.ord < 128 ? char.ascii_whitespace? : false' \
   -- check_macros_still_match || status=1
@@ -1932,10 +1938,12 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # The sort_by block parameter stays bound to the last element after the call (hosted define_var;
 # macro_array_sort_by.iyi prints 2, not the 5 bound before).
-prove_mutation "ArrayLiteral#sort_by restores its block parameter" "$INTERP" \
-  '    return BoolLiteral.new(any) if method == "any?"' \
-  '    @vars.delete(name) unless name == ""
-    return BoolLiteral.new(any) if method == "any?"' \
+prove_mutation "ArrayLiteral#sort_by restores its block parameter" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    case method
+    when "any?"' \
+  '    @vars.delete(block.args[0].name) unless block.args.empty?
+    case method
+    when "any?"' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1957,30 +1965,37 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Assign#target and #value (macro_assign_parts.iyi; hosted macros/methods.cr:2988-2999) answer the written
 # target and value. Answering the value for the target prints `1 + 2` where hosted prints `first`.
-prove_mutation "Assign#target answers the value" "$METHODS" \
-  "        return assign.target" \
-  "        return assign.value" \
+prove_mutation "Assign#target answers the value" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      return node.target if method == "target"' \
+  '      return node.value if method == "target"' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # ArrayLiteral#<< and #push add to the literal itself (macro_array_push.iyi; hosted methods.cr:3671-3676), so an alias
 # and a macro variable see the element. Adding to a copy leaves `a` empty and `seen` empty.
-prove_mutation "ArrayLiteral#<< adds to a copy" "$METHODS" \
-  "        arr.elements << args[0]" \
-  "        arr.elements.dup << args[0]" \
+prove_mutation "ArrayLiteral#<< adds to a copy" "$REPO/src/compiler/macros/collections.iyi" \
+  '      elements << args[0]
+      rec' \
+  '      elements.dup << args[0] unless tuple
+      elements << args[0] if tuple
+      rec' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "TupleLiteral#<< adds to a copy" "$METHODS" \
-  "        tup.elements << args[0]" \
-  "        tup.elements.dup << args[0]" \
+prove_mutation "TupleLiteral#<< adds to a copy" "$REPO/src/compiler/macros/collections.iyi" \
+  '      elements << args[0]
+      rec' \
+  '      elements.dup << args[0] if tuple
+      elements << args[0] unless tuple
+      rec' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A string range with an open end is a Nop, not a nil (macro_string_open_range.iyi; hosted interpret_to_nilable_range,
 # methods.cr:1727-1749): reading the Nop as a number ends `"@abc"[1..]` at the first character.
-prove_mutation "StringLiteral#[] reads an open end as a number" "$METHODS" \
-  "          open_end = range.to.is_a?(NilLiteral) || range.to.is_a?(Nop)" \
-  "          open_end = range.to.is_a?(NilLiteral)" \
+prove_mutation "StringLiteral#[] reads an open end as a number" "$REPO/src/compiler/macros/strings.iyi" \
+  '    return nil if node.is_a?(NilLiteral) || node.is_a?(Nop)' \
+  '    return 0 if node.is_a?(Nop)
+    return nil if node.is_a?(NilLiteral)' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2017,9 +2032,11 @@ prove_mutation "raise location moved to the brace" "$PARSER" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "hash size counts one entry too many" "$METHODS" \
-  "return NumberLiteral.new(hash.entries.size.to_s, NumberKind::I32)" \
-  "return NumberLiteral.new((hash.entries.size + 1).to_s, NumberKind::I32)" \
+prove_mutation "hash size counts one entry too many" "$REPO/src/compiler/macros/collections.iyi" \
+  '    when "empty?"   then BoolLiteral.new(entries.empty?)
+    when "size"     then MacroNodes.number(entries.size)' \
+  '    when "empty?"   then BoolLiteral.new(entries.empty?)
+    when "size"     then MacroNodes.number(entries.size + 1)' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2047,9 +2064,9 @@ check_unicode_size_matches() {
   fi
   cmp -s "$WORK/unicode-hosted.dump" "$WORK/unicode-mutant.dump"
 }
-if prove_mutation "StringLiteral#size counts bytes instead of characters" "$METHODS" \
-  'return NumberLiteral.new(str.value.size.to_s, NumberKind::I32)' \
-  'return NumberLiteral.new(str.value.bytesize.to_s, NumberKind::I32)' \
+if prove_mutation "StringLiteral#size counts bytes instead of characters" "$REPO/src/compiler/macros/strings.iyi" \
+  '    when "size"       then number(text.size)' \
+  '    when "size"       then number(text.bytesize)' \
   -- check_unicode_size_matches; then
   echo "    decisive: Unicode fixture differs from the hosted expansion when size counts bytes"
 else

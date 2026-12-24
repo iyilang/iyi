@@ -15,6 +15,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
+import compiler/macros/strings::{MacroStrings}
 import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -814,19 +815,29 @@ pub abstract class ModuleType < NamedType
     if self.is_a?(ClassType)
       superclass = self.as(ClassType).superclass
       if sc = superclass
-        if sc.is_a?(ModuleType)
-          if cv = sc.as(ModuleType).lookup_class_var?(var_name)
-            return cv
-          end
+        if cv = inherited_class_var?(sc, var_name)
+          return cv
         end
       end
     end
     @parents.each do |p|
       next if walked_superclass?(superclass, p)
-      if p.is_a?(ModuleType)
-        if cv = p.as(ModuleType).lookup_class_var?(var_name)
-          return cv
-        end
+      if cv = inherited_class_var?(p, var_name)
+        return cv
+      end
+    end
+    nil
+  end
+
+  # The class variable *parent* gives. An instance of a generic (`Kid < Box(Int32)`) holds none of its own, as in hosted
+  # (`@@v` of `Box(T)` is not found from `Kid`), and gives what the generic's own ancestors have.
+  private def inherited_class_var?(parent : Type, var_name : String) : MetaTypeVar?
+    return parent.as(ModuleType).lookup_class_var?(var_name) if parent.is_a?(ModuleType)
+    generic = parent.generic_base
+    return nil unless generic.is_a?(ModuleType)
+    generic.as(ModuleType).parents.each do |ancestor|
+      if cv = inherited_class_var?(ancestor, var_name)
+        return cv
       end
     end
     nil
@@ -1462,6 +1473,16 @@ class DeclarationYieldArity < Visitor
 
   def visit(node : Def) : Bool
     false
+  end
+end
+
+# Where a restriction put in place of a generic's parameter was written: the type its names are looked up in, and the
+# generic whose parameters it may name.
+pub class ImplScope
+  getter owner : ModuleType
+  getter root : ModuleType?
+
+  def initialize(@owner : ModuleType, @root : ModuleType?)
   end
 end
 
@@ -2971,8 +2992,21 @@ pub class AnnotationType < NamedType
 end
 
 pub class TypeParameterType < Type
+  @metaclass : MetaclassType? = nil
+
   def initialize(program : SemanticProgram, name : String)
     super(program, nil, name)
+  end
+
+  # `T.class` written in the generic's body: each instance puts its argument's metaclass there
+  # (TypeQueries.replace_type_parameters).
+  def metaclass : MetaclassType
+    if made = @metaclass
+      return made
+    end
+    made = MetaclassType.new(@program, nil, "#{name}:Class", self)
+    @metaclass = made
+    made
   end
 
   # One generic's parameter is one type in hosted; a lookup here may make another object for it.
@@ -4077,6 +4111,10 @@ pub class MacroTypeKeys
       facts.is_class = class_like.as(Bool) && !is_value
       facts.is_struct = is_value
     end
+    if made = mine.made_type
+      facts.is_module = made.is_a?(NonGenericModuleType) || made.is_a?(GenericModuleType) || made.generic_base.is_a?(GenericModuleType) || made.is_a?(TraitType) unless made.is_a?(LibType)
+      facts.is_private = made.private?
+    end
     facts.is_annotation_type = mine.made_type.is_a?(AnnotationType)
     facts.annotation_of = ->(other : UInt64) : Array(Annotation)? { mine.macro_annotations(@@described[other.to_i32 - 1]) }
     facts.implements = ->(other : UInt64) : Bool? { mine.macro_implements?(@@described[other.to_i32 - 1]) }
@@ -4096,6 +4134,26 @@ pub class MacroTypeLinks
     facts = found.macro_name_facts
     add(found, facts, scope) if scope
     node.facts = facts
+    node
+  end
+
+  # The node of a union the program wrote: hosted lists its members sorted by name with Nil last, and Nil first beside one
+  # reference type (a NilableType).
+  def self.written_union(union : UnionType, scope : ModuleType) : TypeNode
+    node = TypeNode.new(union.to_s)
+    facts = add(union, union.macro_name_facts, scope)
+    node.facts = facts
+    members = union.union_types
+    if members.size == 2 && members[1].nil_type?
+      other = members[0]
+      # Whether a generic instance is a reference is its generic's to say, which this module does not hold.
+      return node if other.generic_base
+      members = [members[1], other] if other.is_a?(NonGenericClassType) && !other.struct?
+    end
+    facts.union_members = members.map do |member|
+      shape = node(member, scope)
+      MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+    end
     node
   end
 
@@ -6577,6 +6635,10 @@ pub class SemanticProgram < NonGenericModuleType
       base = lookup_type_node(m.name, current_type)
       if base.is_a?(ModuleType)
         base.as(ModuleType).metaclass
+      elsif base.is_a?(TypeParameterType)
+        base.as(TypeParameterType).metaclass
+      elsif base.is_a?(UnionType)
+        base.as(UnionType).metaclass
       else
         raise("#{base.full_name} doesn't have a metaclass")
       end
@@ -6729,6 +6791,10 @@ pub class SemanticProgram < NonGenericModuleType
       if base = lookup_type_node?(m.name, current_type)
         if base.is_a?(ModuleType)
           base.as(ModuleType).metaclass
+        elsif base.is_a?(TypeParameterType)
+          base.as(TypeParameterType).metaclass
+        elsif base.is_a?(UnionType)
+          base.as(UnionType).metaclass
         else
           nil
         end
@@ -6843,7 +6909,7 @@ pub class SemanticProgram < NonGenericModuleType
     return nil unless @moved_package_heads.includes?(name)
     package = @root_package_name
     return nil if package.nil?
-    holder = @types[MacroMethods.camelcase(package.as(String))]?
+    holder = @types[MacroStrings.camelcase(package.as(String))]?
     return nil unless holder.is_a?(ModuleType)
     found = holder.as(ModuleType).types[name]?
     warn_moved_package_path(path.as(Path), package.as(String)) if found && path
@@ -6855,7 +6921,7 @@ pub class SemanticProgram < NonGenericModuleType
     location = path.location
     return if location.nil?
     place = location.as(Location)
-    prefix = MacroMethods.camelcase(package)
+    prefix = MacroStrings.camelcase(package)
     first = path.names[0]
     lead = path.global ? "::" : ""
     written = "#{lead}#{path.names.join("::")}"
@@ -6957,6 +7023,9 @@ pub class SemanticProgram < NonGenericModuleType
         node = TypeNode.new(found.full_name)
         node.facts = found.macro_name_facts
         node
+      elsif found.is_a?(UnionType)
+        # An alias of a union (`alias Id = Int32 | String`), whose members the alias wrote.
+        MacroTypeLinks.written_union(found.as(UnionType), scope)
       end
     end
   end
@@ -7545,6 +7614,8 @@ pub class TopLevelVisitor < Visitor
   # Set for the impls this front end writes itself (definition typing's witnesses), which
   # no hosted check has to pass: they stand for an implementer, they are not one.
   property witness_impls : Bool = false
+  # Filled by AbstractDefChecker#base_nodes.
+  getter impl_scopes : NodeMap(ImplScope) = NodeMap(ImplScope).new
   @enum_flags : Bool = false
   @pending_flags : Bool = false
   # The annotations written since the last declaration (hosted process_annotations).
@@ -8010,7 +8081,7 @@ pub class TopLevelVisitor < Visitor
   # of that type. The type is not there when the file declares another module, or none: the file the import loaded is read
   # for its own header and says which of the two it is. A trait or a type that is no module has no names to bring.
   def using_module(node : ImportDecl, written : String, file : String, namespace : Array(String)? = nil) : ModuleType
-    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }
+    segments = (namespace || written.split("/")).map { |segment| MacroStrings.camelcase(segment) }
     found = @program.lookup_type_path?(Path.new(segments, true), @current_type)
     if found
       if found.trait?
@@ -9594,9 +9665,14 @@ pub class TopLevelVisitor < Visitor
 
   # *restriction* as the hosted lookup in *owner* reads it (type_lookup.cr:90-235): a
   # *root*'s parameters as its type parameters, `self` as *self_term*, an alias as what it
-  # names, a union as its members. Nil where this pass cannot tell what that lookup answers.
+  # names, a union as its members. A node put in place of a parameter is read where it was written (impl_scopes). Nil where
+  # this pass cannot tell what that lookup answers.
   def impl_term(restriction : ASTNode, owner : ModuleType, root : ModuleType?, self_term : ImplTerm?, depth : Int32) : ImplTerm?
     return nil if depth > 16
+    if written = @impl_scopes[restriction]?
+      owner = written.owner
+      root = written.root
+    end
     return self_term if restriction.is_a?(Self)
     if restriction.is_a?(Path)
       path = restriction.as(Path)
@@ -9642,10 +9718,29 @@ pub class TopLevelVisitor < Visitor
       term.add("M(#{inner.key})", nil)
       return term
     end
+    if restriction.is_a?(ProcNotation)
+      # `A -> B` is the `Proc(A, B)` it stands for.
+      notation = restriction.as(ProcNotation)
+      written = [] of ASTNode
+      notation.inputs.as(Array(ASTNode)).each { |input| written << input } if notation.inputs
+      written << (notation.output || Path.global("Nil"))
+      return impl_term(Generic.new(Path.global("Proc"), written), owner, root, self_term, depth + 1)
+    end
     if restriction.is_a?(Generic)
       generic = restriction.as(Generic)
-      if named = generic.named_args
-        return nil unless named.empty?
+      if (named = generic.named_args) && !named.empty?
+        # A named tuple: its fields by name, in the order they are written.
+        base = @program.lookup_written_type?(generic.name, owner, generic)
+        return nil if base.nil? || base.object_id != @program.types["NamedTuple"].object_id
+        fields = [] of String
+        named.each do |field|
+          part = impl_term(field.value, owner, root, self_term, depth + 1)
+          return nil if part.nil?
+          fields << "#{field.name.inspect}:#{part.key}"
+        end
+        term = ImplTerm.new
+        term.add("S#{base.object_id}(#{fields.join(",")})", nil)
+        return term
       end
       return nil unless generic.name.is_a?(Path)
       base = @program.lookup_written_type?(generic.name, owner, generic)

@@ -286,6 +286,8 @@ pub class Lowerer
   property loop_next : Block?
   property loop_break : Block?
   property loop_target : ASTNode?
+  # The phi of the innermost while whose value is wanted and is not nil: a `break` in it gives the value.
+  property loop_phi : BranchPhi?
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)
@@ -387,6 +389,7 @@ pub class Lowerer
     @loop_next = nil
     @loop_break = nil
     @loop_target = nil
+    @loop_phi = nil
     @strings = Hash(String, Value).new
     @string_type_id = 0
     @type_ids = LowerTypeIds.new

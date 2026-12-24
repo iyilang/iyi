@@ -1,7 +1,6 @@
 # A generic def typed for two argument lists, whose `defer` cleanup proc reads a variable the scope assigns again. Hosted
 # types the proc's read with the union of the assignments of each instance, `(Array(Int32) | Nil)` for `f(false, nil)`
-# and `(Array(Int32) | Int32)` for `f(true, 1)`. The port's hinted unions are one per variable position, shared by the
-# instances, so the second one read the first's Nil; it refuses these by name.
+# and `(Array(Int32) | Int32)` for `f(true, 1)`: the port's unions are one per instance too, so neither reads the other's.
 def f(flag : Bool, g : T) forall T
   v0 = g
   defer v0 = 1
@@ -10,7 +9,8 @@ def f(flag : Bool, g : T) forall T
     v0 = [1]
     next
   end
-  raise "boom" if flag
+  return if flag
+  puts "end"
 end
 
 f(false, nil)

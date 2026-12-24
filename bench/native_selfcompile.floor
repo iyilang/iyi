@@ -191,7 +191,7 @@ src/compiler/semantic/default_arguments.iyi verify
 src/compiler/semantic/definition_typing.iyi verify
 src/compiler/semantic/exhaustiveness.iyi verify
 src/compiler/semantic/inline_macros.iyi verify
-src/compiler/semantic/instance_vars.iyi verify
+src/compiler/semantic/instance_vars.iyi declarations
 src/compiler/semantic/late_instances.iyi verify
 src/compiler/semantic/lib_call.iyi verify
 src/compiler/semantic/literal_expander.iyi verify

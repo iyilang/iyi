@@ -1017,6 +1017,7 @@ pub class Parser < Lexer
           break
         end
       when TokenKind::OP_PERIOD
+        @wants_regex = false
         next_token_skip_space_or_newline
         if @token.type == TokenKind::INSTANCE_VAR
           res = ReadInstanceVar.new(res, @token.value).at(location)
@@ -1051,10 +1052,13 @@ pub class Parser < Lexer
         name_location = @token.location
         name = @token.value.empty? ? @token.type.to_s : @token.value
         name_end = token_end_location
+        # `k.v/2` divides; after a space a `/` may open a regex argument.
+        @wants_regex = false
         next_token
 
         space_consumed = false
         if @token.type == TokenKind::SPACE
+          @wants_regex = true
           next_token
           space_consumed = true
         end
@@ -1094,6 +1098,7 @@ pub class Parser < Lexer
         # Hosted parser.cr 1284-1295: `a[]` is a call to `[]` with no arguments.
         name_location = @token.location
         end_location = token_end_location
+        @wants_regex = false
         next_token_skip_space
         res = Call.new(res, "[]").at(location)
         res.name_location = name_location
@@ -1105,6 +1110,7 @@ pub class Parser < Lexer
         skip_space_or_newline
         check(TokenKind::OP_RSQUARE)
         end_location = token_end_location
+        @wants_regex = false
         next_token
 
         args = call_args ? (call_args.args || [] of ASTNode) : [] of ASTNode
@@ -1348,10 +1354,13 @@ pub class Parser < Lexer
         end
         case kw
         when Keyword::NIL
+          suppress_regex
           node_and_next_token(NilLiteral.new.at(location))
         when Keyword::TRUE
+          suppress_regex
           node_and_next_token(BoolLiteral.new(true).at(location))
         when Keyword::FALSE
+          suppress_regex
           node_and_next_token(BoolLiteral.new(false).at(location))
         when Keyword::IF
           parse_if
@@ -1666,6 +1675,7 @@ pub class Parser < Lexer
     when TokenKind::OP_LCURLY
       nil
     when TokenKind::OP_LPAREN
+      set_slash_is_regex(true)
       args = [] of ASTNode
       @stop_on_do = false
       next_token_skip_space_or_newline
@@ -1712,6 +1722,7 @@ pub class Parser < Lexer
 
         skip_space
         if @token.type == TokenKind::OP_COMMA
+          set_slash_is_regex(true)
           next_token_skip_space_or_newline
         else
           skip_space_or_newline
@@ -1720,9 +1731,12 @@ pub class Parser < Lexer
         end
       end
       end_location = token_end_location
+      # A `/` after the `)` divides, except after named arguments: hosted parse_call_args_named_args leaves the flag on.
+      @wants_regex = false if named_args.nil? || block || block_arg
       next_token_skip_space
       CallArgs.new(args, block, block_arg, named_args, false, end_location, true)
     when TokenKind::SPACE
+      set_slash_is_regex(false)
       end_location = token_end_location
       next_token
       if @token.keyword == Keyword::DO
@@ -1923,6 +1937,7 @@ pub class Parser < Lexer
       skip_space
       if @token.type == TokenKind::OP_COMMA
         comma_location = @token.location
+        set_slash_is_regex(true)
         next_token_skip_space_or_newline
         if (@token.keyword == Keyword::END && !next_comes_colon_space?) || @token.type == TokenKind::EOF
           syntax_error("invalid trailing comma in call", comma_location)
@@ -2131,6 +2146,7 @@ pub class Parser < Lexer
       if curly
         end_location = token_end_location
         check(TokenKind::OP_RCURLY)
+        suppress_regex
         next_token_skip_space
         parsed
       else
@@ -2645,7 +2661,7 @@ pub class Parser < Lexer
     unless @token.keyword == Keyword::END
       syntax_error("expecting identifier 'end', not '#{token_text}'", @token.location)
     end
-    set_slash_is_regex(false)
+    suppress_regex
     next_token_skip_space
 
     handler : ASTNode = exp
@@ -2830,12 +2846,14 @@ pub class Parser < Lexer
     next_token_skip_space_or_newline
 
     if @token.type == TokenKind::OP_RPAREN
+      closed_at = token_end_location
       next_token_skip_space
-      node = Expressions.new([Nop.new] of ASTNode).at(location)
+      node = Expressions.new([Nop.new] of ASTNode).at(location).at_end(closed_at)
       node.keyword = Expressions::Keyword::Paren
       return node
     end
 
+    end_location : Location? = nil
     exps = [] of ASTNode
     @stop_on_do = false
     @unclosed_stack.push(Unclosed.new("parenthesized expression", location))
@@ -2844,11 +2862,15 @@ pub class Parser < Lexer
       exps << parse_expression
       case @token.type
       when TokenKind::OP_RPAREN
+        @wants_regex = false
+        end_location = token_end_location
         next_token_skip_space
         break
       when TokenKind::NEWLINE, TokenKind::OP_SEMICOLON
         next_token_skip_statement_end
         if @token.type == TokenKind::OP_RPAREN
+          @wants_regex = false
+          end_location = token_end_location
           next_token_skip_space
           break
         end
@@ -2858,7 +2880,7 @@ pub class Parser < Lexer
     end
     @unclosed_stack.pop
 
-    node = Expressions.new(exps).at(location)
+    node = Expressions.new(exps).at(location).at_end(end_location)
     node.keyword = Expressions::Keyword::Paren
     node
   end
@@ -2879,7 +2901,7 @@ pub class Parser < Lexer
     if @token.keyword == Keyword::OF
       next_token_skip_space_or_newline
       of_type = parse_type_in_expression
-      ArrayLiteral.new([] of ASTNode, of_type).at(location)
+      ArrayLiteral.new([] of ASTNode, of_type).at(location).at_end(of_type)
     else
       syntax_error("for empty arrays use '[] of ElementType'")
     end
@@ -2912,14 +2934,17 @@ pub class Parser < Lexer
       end
     end
     @unclosed_stack.pop
+    @wants_regex = false
+    end_location : Location? = token_end_location
     next_token_skip_space
     of : ASTNode? = nil
     if @token.keyword == Keyword::OF
       next_token_skip_space_or_newline
       of = parse_type_in_expression
+      end_location = of.end_location
     end
 
-    ArrayLiteral.new(exps, of).at(location)
+    ArrayLiteral.new(exps, of).at(location).at_end(end_location)
   end
 
   def parse_hash_or_tuple_literal : ASTNode
@@ -2928,6 +2953,7 @@ pub class Parser < Lexer
     next_token_skip_space_or_newline
 
     if @token.type == TokenKind::OP_RCURLY
+      end_location : Location? = token_end_location
       next_token_skip_space
       of : HashLiteral::Entry? = nil
       if @token.keyword == Keyword::OF
@@ -2938,8 +2964,9 @@ pub class Parser < Lexer
         next_token_skip_space_or_newline
         of_val = parse_type_in_expression
         of = HashLiteral::Entry.new(of_key, of_val)
+        end_location = of_val.end_location
       end
-      return HashLiteral.new([] of HashLiteral::Entry, of).at(location)
+      return HashLiteral.new([] of HashLiteral::Entry, of).at(location).at_end(end_location)
     end
 
     if named_tuple_start?
@@ -2964,8 +2991,9 @@ pub class Parser < Lexer
       next_token_skip_space_or_newline
       return parse_tuple(first_key, location)
     when TokenKind::OP_RCURLY
+      end_location = token_end_location
       next_token_skip_space
-      return TupleLiteral.new([first_key] of ASTNode).at(location)
+      return TupleLiteral.new([first_key] of ASTNode).at(location).at_end(end_location)
     when TokenKind::OP_COLON
       unexpected_token if first_is_splat
       # Hosted parser.cr 4084-4099: a colon glued to its key. A string key names a named tuple; any other key is refused.
@@ -3008,8 +3036,9 @@ pub class Parser < Lexer
         break
       end
     end
+    end_location = token_end_location
     next_token_skip_space
-    TupleLiteral.new(exps).at(location)
+    TupleLiteral.new(exps).at(location).at_end(end_location)
   end
 
   # Hosted parser.cr 4246-4302: the named tuple whose first name is `first_key`. The current token is the colon after the
@@ -3064,8 +3093,9 @@ pub class Parser < Lexer
 
     skip_space_or_newline
     check(TokenKind::OP_RCURLY)
+    end_location = token_end_location
     next_token_skip_space
-    NamedTupleLiteral.new(entries).at(location)
+    NamedTupleLiteral.new(entries).at(location).at_end(end_location)
   end
 
   def parse_hash_literal(first_key : ASTNode, location : Location) : ASTNode
@@ -3098,6 +3128,7 @@ pub class Parser < Lexer
     end
     check(TokenKind::OP_RCURLY)
     @unclosed_stack.pop
+    end_location : Location? = token_end_location
     next_token_skip_space
     of : HashLiteral::Entry? = nil
     if @token.keyword == Keyword::OF
@@ -3107,8 +3138,9 @@ pub class Parser < Lexer
       next_token_skip_space_or_newline
       of_val = parse_type_in_expression
       of = HashLiteral::Entry.new(of_key, of_val)
+      end_location = of_val.end_location
     end
-    HashLiteral.new(entries, of).at(location)
+    HashLiteral.new(entries, of).at(location).at_end(end_location)
   end
 
   def parse_const(global : Bool = false, location : Location = @token.location) : ASTNode
@@ -3557,6 +3589,14 @@ pub class Parser < Lexer
     else
       body
     end
+  end
+
+  # The type that is the whole text (hosted `parse_type` in macro code).
+  def parse_written_type : ASTNode
+    next_token
+    type = parse_bare_proc_type
+    check(TokenKind::EOF)
+    type
   end
 
   def parse_bare_proc_type(in_expression : Bool = false) : ASTNode

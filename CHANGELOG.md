@@ -2782,6 +2782,26 @@
   loop or a block after its branch narrowed it out has the type it was given
   there. A failed cast names the type as it is written.
 
+- **The self-hosted compiler builds more ordinary programs, and one it built
+  wrong.** An argument whose type is a recursive alias (`alias Json = Nil |
+  ... | Array(Json)`) kept the alias in the method: `typeof` named it, the
+  `else` of an `is_a?` did not narrow it and `case ... in` over its members
+  was not exhaustive. A method with no return type that calls itself in a
+  block another method captures (`Stream.new(n) { down(n - 1) }`) typed the
+  block as if the call answered nothing: the block gave nil, or the program
+  trapped. Refused before, and built now: a method with no return
+  type that reaches itself through a call several classes answer
+  (`@left.eval + @right.eval`, `kids.map(&.label)`); a class method called
+  through a class value and by name; a getter whose return type is wider
+  than its variable; `T.class`, and a generic with subclasses, in a generic's
+  instance variables; `|=`, `+=` and `until` in an enum's methods; a bare
+  `new` or class method in a constant of the class body; `initialize(@xs)`
+  over a variable of a trait's type; a `defer` in a spawned block; an
+  abstract method of a generic whose parameter is a class with subclasses, a
+  tuple, a proc or a type of the class's own parameters. A struct that holds
+  itself through a trait, an abstract struct or a recursive alias is refused
+  with hosted's message.
+
 - **The self-hosted compiler asks a class's subclasses for a trait.**
   `x.is_a?(Drawn)`, `when Drawn` and `x.as?(Drawn)` were false for every value
   of a class that does not implement `Drawn` itself, though a subclass of it
@@ -2794,13 +2814,28 @@
   parameter whose type the file imports was looked up with another file's
   imports, and the generic overload was called instead of the specific one.
 
+- **The self-hosted compiler runs the overload and the branch hosted runs in
+  more programs.** `x : Array(T) | T` took no array, and `x : B | C` on a
+  named, `*` or `**` parameter took any class under the one `B` and `C`
+  share, so another overload ran. A variable a loop writes kept a type that
+  only an earlier look at the loop gave it. `x.is_a?(Module)` is true for an
+  instance of a generic class that is made further down in the program, and a
+  call on `Module | Nil` reaches it; hosted misses the first.
+
+- **The self-hosted compiler builds programs it refused or crashed on.** A
+  `break` with a value in a `while`, `self` as the declared type of a class
+  method called on a class picked at run time, `super` with named arguments
+  beside several overloads, a tuple read out of a union that holds a wider
+  one. Code that no type can reach, and that runs all the same
+  (`if x.nil? && (x = f)`), ends in hosted's `can't execute ...` panic, not in
+  an illegal instruction.
+
 - **The self-hosted compiler keeps what a block returns out of a method
   called in a loop's block.** Under a local declared with a type
   (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
   was typed as `find`'s last value alone: a value stored elsewhere in the
   same block read as nil, and most such programs were refused with
   "downcast Nil to (Int32 | Nil)".
-
 - **The self-hosted compiler types more of the programs that use the `db`
   library and its drivers as hosted does.** An `Array(V)` of a recursive alias
   compared with an array of one of its members answered false when another
@@ -2814,12 +2849,56 @@
   `%name{exps}` and ask a path, a generic or a union to `resolve`, and an
   import of a moved package gives hosted's warning. A method a lib's typedef
   does not have is refused with the typedef's name.
-
+- **The self-hosted compiler types a variable a `defer` or a proc closes
+  over once per instance of its method.** A generic method called with
+  two argument lists was refused when a closure read a variable assigned
+  again, and so was a `defer` that narrows one
+  (`conn = nil; conn = open; defer conn.close if conn`). A `defer` that
+  wrote a variable in a branch, a loop or a block and read it after printed
+  the type of the last write only when a panic ran it.
+- **The self-hosted compiler divides where hosted divides.** `k.v/2`,
+  `list[0]/3`, `(a + b)/2` and `nil/x` read the `/` as the start of a
+  regex literal.
+- **The self-hosted compiler guesses an instance variable's type from the
+  values hosted reads.** A hash, named tuple, range or proc literal, a
+  constant, a `case` or `||`, a class method's body and `@a, @b = pair`
+  give a variable with no written type its type; each was refused.
+- **The self-hosted compiler takes code after a call that never returns.**
+  The `!` of a call and an element of an array or hash literal, given a value
+  such a call would have made, were refused though the code is dropped.
+- **The self-hosted compiler builds a class variable set to a call in a class
+  a nested macro site writes.** `{% for n in %w(V) %} class {{n.id}};
+  @@cv = make; end {% end %}` inside a class body stopped the compiler when
+  `make`'s type was known before the body was typed.
+- **The self-hosted compiler builds a constant whose value is an operator
+  on floats or calls.** `RATE = 1.0 / 3.0`, `AREA = 4.0 * Math::PI ** 2`
+  and `N = size + 1` were refused as possible compile-time values.
+- **The self-hosted compiler reads a class variable from a method several
+  subclasses share.** Each class has its own copy, picked by the class of
+  `self` at run time; the read was refused.
+- **The self-hosted compiler's `--release` build runs independent modules in
+  load order.** It ordered them by the hash a debug build uses, so their
+  initialisers ran in another order than the hosted compiler's.
 - **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
   hosted compiler does.** A word ended at every nested bracket, escape and
   interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and
   `%w()` with no word stopped the compiler.
-
+- **The self-hosted compiler builds a literal of a generic class, and a tuple
+  that splats another.** `Set{1, 2}` and `Hash{"a" => 1}` have the types of
+  their entries, and `{*pair, 3}` has the members of `pair`; the compiler
+  refused both.
+- **The self-hosted compiler keeps a proc or a large value in a class
+  variable.** `@@step = ->(n : Int32) : Int32 { n + 1 }` and a static array of
+  more than 128 bytes were refused, and so was the `typeof` of a class value
+  whose class has subclasses.
+- **The self-hosted compiler answers the macro methods hosted answers.** A
+  macro method of an array, a tuple, a hash, a range, a string, a type or
+  another node gives hosted's value, and hosted's sentence where hosted
+  refuses it. `[3, 1, 2][0..1]` gave one element, `call.receiver` gave `nil`
+  for a call without one, and `push` in an argument ran twice.
+- **The self-hosted compiler accepts a block that ends in a call on an
+  abstract class nothing implements.** A captured block, or a yield whose
+  method's value is the block's, was refused though nothing can reach it.
 - **A class variable after a struct is no longer cleared by a write of the
   struct.** The self-hosted compiler placed a global right after the last
   field of the struct before it, inside the struct's trailing padding, and a

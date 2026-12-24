@@ -1,6 +1,6 @@
 module compiler/semantic/spawn_placement
 
-import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type}
@@ -1106,7 +1106,7 @@ pub class SpawnProofs
     found.each do |item|
       named = item.named
       # A claim on state that is Share changes nothing; one hosted proved (ReachProof) is reached as Share state is.
-      next if named.claim && named.proven
+      next if named.claim && (named.proven || @reach.read_only_claim?(named))
       proof = @share.proof(named.type)
       if named.claim && (proof.reason || proof.uncertain)
         return uncertain("`#{named.label}`'s @[SafeReach] stands only once hosted ReachProof proves it, which is not ported")
@@ -1991,6 +1991,20 @@ class SpawnWitnessWalk
       walk(declaration.var)
       if value = declaration.value
         walk(value)
+      end
+    elsif node.is_a?(ExceptionHandler)
+      # A `defer` in the block: the scope it covers, then the cleanup every ordinary exit runs. The copy a panic runs is a
+      # proc literal pushed before it.
+      handler = node.as(ExceptionHandler)
+      walk(handler.body)
+      if rescues = handler.rescues
+        rescues.each { |clause| walk(clause.body) }
+      end
+      if (other = handler.else) && !no_return?(handler.body)
+        walk(other)
+      end
+      if cleanup = handler.ensure
+        walk(cleanup)
       end
     elsif node.is_a?(InstanceVar)
       # Hosted's closure variables list an instance variable and a receiverless call of a method that takes self; the

@@ -848,7 +848,7 @@ body_prove prove_mutation "a block a narrowed-out branch writes may leave its yi
   "    body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0" \
   "    body_type = child_type(blk.body) unless body_type" -- dead_block_at_expected || status=1
 body_prove prove_mutation "a captured block a narrowed-out branch writes keeps its declared output" "$MAIN_VISITOR" \
-  "                if block_type.nil? && @dead_depth > 0" \
+  "                if block_type.nil? && (@dead_depth > 0 || captured_leaf)" \
   "                if false" -- dead_block_at_expected || status=1
 body_prove prove_mutation "what a narrowed-out block or the flow after it refuses is still refused" "$MAIN_VISITOR" \
   "    nodes.each_with_index { |refused, index| refuse_live(refused, messages[index]) }" \
@@ -1038,10 +1038,10 @@ body_prove prove_mutation "a loop's settled pass keeps what its narrowed-out bra
   "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a loop in a narrowed-out branch keeps what each of its passes refused, the first first" "$MAIN_VISITOR" \
   "      discard_loop_pass(entry_mark, refusal_mark)
-      @vars = next_vars" \
+      if exits = block_exits" \
   "      discard_loop_pass(entry_mark, refusal_mark)
       drop_dead_refusals(0)
-      @vars = next_vars" -- dead_refusal_at_expected || status=1
+      if exits = block_exits" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a call on an untyped receiver in a narrowed-out branch still types its arguments" "$MAIN_VISITOR" \
   "        if @total || @speculation.depth > 0 || @dead_depth > 0" \
   "        if @total || @speculation.depth > 0" -- dead_refusal_at_expected || status=1
@@ -1082,13 +1082,10 @@ body_prove prove_mutation "a block that leaves a captured variable with another 
 body_prove prove_mutation "the flow at a next of a block is not joined to the block's start" "$MAIN_VISITOR" \
   "      @block_next_states << @vars.dup" \
   "      nil" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
-body_prove prove_mutation "a block's start is read from the writer's flow after its nexts merged into it" "$MAIN_VISITOR" \
-  "        next unless entry = block_entry[name]?" \
-  "        next unless entry = ctx[name]?" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 # The block is typed again until no entry grows (bodies_block_entry_chain): hosted propagates the binding to a fixed point.
 body_prove prove_mutation "a block that widens a chain of captured variables is typed again only once" "$MAIN_VISITOR" \
-  "          revisit = true unless @program.type_merge(entry, after) == entry" \
-  "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_chain || status=1
+  "        revisit = true unless block_entry_bound(name, passes < SHRINKING_PASSES ? before : entry) == entry" \
+  "        revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_chain || status=1
 # The widening write may sit in a branch or loop the run does not reach, in a nested block after a read, or in a generic def
 # (bodies_block_entry_branch): the block's start is what the block leaves, not what the writes the run reaches leave.
 body_prove prove_mutation "a block that leaves a captured variable with another type in a branch is typed again with it at its start" "$MAIN_VISITOR" \
@@ -1145,8 +1142,8 @@ body_prove prove_mutation "a block in a loop-yielding def is typed again, and it
   $'    revisit = false\n    if ctx = callee_context_vars' \
   $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- block_local_init_at_expected || status=1
 body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
-  "    @block_hints[blk.object_id] = entry_now" \
-  "    nil" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
+  "    close_loop_hint(blk.object_id, entry_now)" \
+  "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

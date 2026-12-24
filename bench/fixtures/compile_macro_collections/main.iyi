@@ -1,0 +1,38 @@
+# The array, tuple, hash, named tuple and range methods of macro code, with and without a block (hosted
+# macros/methods.cr). The port refused most of them, and `x += 1` and `a, b = pair` did nothing.
+macro show(*values)
+  {% for value in values %}
+    puts {{ value.stringify }}
+  {% end %}
+end
+
+macro lists(n)
+  {% list = [3, 1, 2, 3] %}
+  show({{ list.uniq }}, {{ list.sort }}, {{ list.sort_by { |x| -x } }}, {{ list.reduce { |a, b| a + b } }}, {{ list.reduce(10) { |a, b| a * b } }})
+  show({{ list.map_with_index { |x, i| x * i } }}, {{ list.any? { |x| x > 2 } }}, {{ list.all? { |x| x > 2 } }}, {{ list.find { |x| x < 2 } }}, {{ list.find { |x| x > 9 } }})
+  show({{ list[1..2] }}, {{ list[2..] }}, {{ list[...-1] }}, {{ list[1, 2] }}, {{ list[-1] }}, {{ list[9] }}, {{ list[9..] }})
+  show({{ list + {7} }}, {{ list - [3] }}, {{ [1, 2] * 2 }}, {{ list.reject { |x| x == 3 } }}, {{ [[1, 2], [3, 4]].map { |(a, b)| a + b } }})
+  {% total = 0; seen = [] of Nil %}
+  {% list.each { |x| total += x } %}
+  {% list.each_with_index { |x, i| seen << i if x == 3 } %}
+  {% seen.unshift(9); seen[1] = 8 %}
+  show({{ total }}, {{ seen }}, {{ [1, 2].clear.size }}, {{ (1..3).map { |x| x * 2 } }}, {{ list.join("-") }})
+  {% first, second = list %}
+  {% head, *rest = list %}
+  show({{ first }}, {{ second }}, {{ head }}, {{ rest }}, {{ {1, "a"}.map_with_index { |x, i| i } }}, {{ {1, 2}.sort_by { |x| -x } }})
+end
+
+macro tables
+  {% ages = {"a" => 1, "b" => 2} %}
+  {% point = {x: 1, "two words": 2} %}
+  {% ages["c"] = 3; ages["a"] += 10 %}
+  show({{ ages }}, {{ ages.keys }}, {{ ages.values }}, {{ ages.to_a }}, {{ ages.map { |k, v| "#{k.id}#{v}" } }}, {{ ages.has_key?("z") }})
+  show({{ ages.select { |k, v| v > 2 } }}, {{ ages.reject("a", "b") }}, {{ ages.double_splat.stringify }}, {{ ages["z"] }}, {{ ages["a".id] }})
+  show({{ point.to_a }}, {{ point.map { |k, v| v } }}, {{ point.select(:x) }}, {{ point.reject { |k, v| v == 1 } }}, {{ point.double_splat(", ").stringify }})
+  {% ages.each { |k, v| point[k] = v } %}
+  show({{ point }})
+end
+
+lists 1
+tables
+puts {{ [1, 2, 3].shuffle.sort }}

@@ -1,5 +1,6 @@
 module compiler/syntax/ast
 
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/enums
 import compiler/foundation/working_dir::{HostNames}
@@ -430,6 +431,10 @@ pub abstract class BinaryOp < ASTNode
   def initialize(@left : ASTNode, @right : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @right.end_location
+  end
+
   def accept_children(visitor) : Nil
     @left.accept(visitor)
     @right.accept(visitor)
@@ -456,6 +461,10 @@ pub abstract class UnaryExpression < ASTNode
   property exp : ASTNode
 
   def initialize(@exp : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @exp.end_location
   end
 
   def accept_children(visitor) : Nil
@@ -1201,7 +1210,7 @@ pub class NamedTupleLiteral < ASTNode
     i = 0
     while i < @entries.size
       sb << ", " if i > 0
-      sb << @entries[i].key << ": "
+      sb << quote_for_named_argument(@entries[i].key) << ": "
       @entries[i].value.to_s(sb)
       i = i + 1
     end
@@ -2770,6 +2779,10 @@ pub class Assign < ASTNode
   def initialize(@target : ASTNode, @value : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @value.end_location
+  end
+
   def clone_without_location : self
     copy = Assign.new(@target.clone, @value.clone)
     if written = @restriction
@@ -2818,6 +2831,10 @@ pub class OpAssign < ASTNode
   def initialize(@target : ASTNode, @op : String, @value : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @value.end_location
+  end
+
   def clone_without_location : self
     oa = OpAssign.new(@target.clone, @op, @value.clone)
     oa.name_location = @name_location
@@ -2861,6 +2878,10 @@ pub class MultiAssign < ASTNode
   property values : Array(ASTNode)
 
   def initialize(@targets : Array(ASTNode) = [] of ASTNode, @values : Array(ASTNode) = [] of ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @values.last.end_location
   end
 
   def clone_without_location : self
@@ -3137,6 +3158,10 @@ pub class Cast < ASTNode
   def initialize(@obj : ASTNode, @to : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @to.end_location
+  end
+
   def clone_without_location : self
     Cast.new(@obj.clone, @to.clone)
   end
@@ -3183,6 +3208,10 @@ pub class NilableCast < ASTNode
   property upcast : Bool = false
 
   def initialize(@obj : ASTNode, @to : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @to.end_location
   end
 
   def clone_without_location : self
@@ -3364,6 +3393,10 @@ pub class NamedArgument < ASTNode
   property value : ASTNode
 
   def initialize(@name : String, @value : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @value.end_location
   end
 
   def clone_without_location : self
@@ -4969,6 +5002,10 @@ pub class Include < ASTNode
   def initialize(@name : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @name.end_location
+  end
+
   def clone_without_location : self
     Include.new(@name.clone)
   end
@@ -5005,6 +5042,10 @@ pub class Extend < ASTNode
   property name : ASTNode
 
   def initialize(@name : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @name.end_location
   end
 
   def clone_without_location : self
@@ -5742,6 +5783,10 @@ pub class VisibilityModifier < ASTNode
   property exp : ASTNode
 
   def initialize(@modifier : Visibility, @exp : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @exp.end_location
   end
 
   def clone_without_location : self

@@ -176,6 +176,7 @@ pub def type_bodies(typed : TypedProgram) : Nil
   typed.visitor.recalculate_subclass_calls
   typed.visitor.type_unallocated_instance_initializers
   typed.visitor.check_leaf_calls
+  typed.visitor.check_late_narrowings
   if LateInstances.discovering? || LateInstances.deferred
     LateInstances.harvest(typed.prog, typed.visitor.refusals.map { |refusal| refusal.reason })
   end

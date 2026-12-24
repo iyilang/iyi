@@ -174,7 +174,7 @@ pub class LiteralExpander < Transformer
   def transform(node : StringInterpolation) : ASTNode
     pieces = combine_contiguous_string_literals(node.expressions)
     node.expressions = pieces
-    call = Call.new(Path.global(["String"] of String), "interpolation", pieces)
+    call = Call.new(Path.global(["String"] of String), "interpolation", pieces).at(node)
     call.transform(self)
   end
 
@@ -299,7 +299,7 @@ pub class LiteralExpander < Transformer
   # `{} of K => V` is `Hash(K, V).new`. `{a => b}` with no name is
   # `Hash(typeof(keys), typeof(values)).new`. `T{a => b}` builds with `T.new`.
   # Every key is bound to a temporary before any value, as the hosted pass does.
-  def expand_hash(node : HashLiteral, name : ASTNode?) : ASTNode
+  def expand_hash(node : HashLiteral, name : ASTNode?, instance : Bool = false) : ASTNode
     keys = [] of ASTNode
     values = [] of ASTNode
     i = 0
@@ -314,12 +314,12 @@ pub class LiteralExpander < Transformer
 
     if of = node.of
       generic = Generic.new(Path.global(["Hash"] of String), [of.key, of.value] of ASTNode)
-    elsif n = name
+    elsif (n = name) && !instance
       generic = n
     else
       typeof_key = TypeOf.new(temp_values(keys, key_temps))
       typeof_value = TypeOf.new(temp_values(values, value_temps))
-      generic = Generic.new(Path.global(["Hash"] of String), [typeof_key, typeof_value] of ASTNode)
+      generic = Generic.new(name || Path.global(["Hash"] of String), [typeof_key, typeof_value] of ASTNode)
     end
     constructor = Call.new(generic, "new")
     if node.entries.empty?

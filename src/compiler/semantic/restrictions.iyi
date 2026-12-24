@@ -121,6 +121,12 @@ pub class ArgRestriction
         return self_type.as(Type) if keep_self && self_type
         return instance
       end
+      if node.is_a?(Metaclass)
+        # `T.class` in a def of the generic: the metaclass of the instance's argument.
+        inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)
+        return inner if inner.is_a?(LookupError)
+        return ArgRestriction.metaclass_of_bound(inner.as(Type))
+      end
       if node.is_a?(Generic)
         generic_node = node.as(Generic)
         base = TypeLookup.new(ts.instances).lookup(scope, generic_node.name)
@@ -396,6 +402,23 @@ pub class ArgRestriction
     nil
   end
 
+  # What `X.class` names, X being the type a bound name stands for (hosted lookup_type of a Metaclass node).
+  def self.metaclass_of_bound(bound_type : Type) : Type | LookupError
+    meta : Type? = nil
+    if bound_type.is_a?(GenericClassInstanceType)
+      meta = bound_type.as(GenericClassInstanceType).metaclass
+    elsif bound_type.is_a?(GenericModuleInstanceType)
+      meta = bound_type.as(GenericModuleInstanceType).metaclass
+    elsif bound_type.is_a?(UnionType)
+      # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
+      meta = bound_type.as(UnionType).metaclass
+    else
+      meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
+    end
+    return LookupError.new("#{bound_type.full_name} doesn't have a metaclass") if meta.nil?
+    TypeQueries.virtual_type(meta.as(Type))
+  end
+
   # The type a written type names when the def's free variables are bound: a name in
   # *bound* is its bound type, a generic written with names is instantiated with its
   # bound arguments (Pointer(T) with T bound is the pointer of that type), and anything
@@ -422,23 +445,10 @@ pub class ArgRestriction
       end
     end
     if node.is_a?(Metaclass)
-      # `M.class` with M bound: the metaclass of the type M is bound to (hosted lookup_type of a Metaclass node).
+      # `M.class` with M bound: the metaclass of the type M is bound to.
       inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)
       return inner if inner.is_a?(LookupError)
-      bound_type = inner.as(Type)
-      meta : Type? = nil
-      if bound_type.is_a?(GenericClassInstanceType)
-        meta = bound_type.as(GenericClassInstanceType).metaclass
-      elsif bound_type.is_a?(GenericModuleInstanceType)
-        meta = bound_type.as(GenericModuleInstanceType).metaclass
-      elsif bound_type.is_a?(UnionType)
-        # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
-        meta = bound_type.as(UnionType).metaclass
-      else
-        meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
-      end
-      return LookupError.new("#{bound_type.full_name} doesn't have a metaclass") if meta.nil?
-      return TypeQueries.virtual_type(meta.as(Type))
+      return ArgRestriction.metaclass_of_bound(inner.as(Type))
     end
     if node.is_a?(Generic)
       generic_node = node.as(Generic)
@@ -1274,11 +1284,13 @@ pub class FreeBindings
     # binds T to Int32 from the Array, then restricts the Int32 by it). The bare names are the second pass for a union
     # argument; any other type meets the alternatives in written order (`f([1])` binds T to Array(Int32)).
     consumed = [] of Type
+    single = !arg_type.is_a?(UnionType)
     pass = 0
     a = 0
     while pass < 2
       alternative = node.types[a]
-      bare = arg_type.is_a?(UnionType) && alternative.is_a?(Path) && alternative.as(Path).names.size == 1 && FreeBindings.free?(alternative.as(Path).names[0], free)
+      bare_name = FreeBindings.bare_free_name(alternative, free)
+      bare = !single && !bare_name.nil?
       if bare != (pass == 1)
         a += 1
         if a >= node.types.size
@@ -1288,8 +1300,9 @@ pub class FreeBindings
         next
       end
       if FreeBindings.mentions?(alternative, free)
-        if bare && bound.has_key?(alternative.as(Path).names[0])
-          # An earlier alternative bound it: the members left are restricted by the type it is bound to.
+        if bare_name && bound.has_key?(bare_name)
+          # An earlier alternative bound it: the members left are restricted by the type it is bound to, and a single
+          # type an earlier alternative took needs no other (`Array(T) | T` given `[1]`).
         elsif alternative.is_a?(Generic)
           # The first member that meets the generic binds it, by the same walk as a single argument (`Named(T)?` takes
           # T from a Kid that includes Named(Int32)).
@@ -1313,7 +1326,8 @@ pub class FreeBindings
             end
             l += 1
           end
-          return false if conflict && !met
+          # A bare name written before it took the single type (`T | Array(T)` given `[1]` binds T to Array(Int32)).
+          return false if conflict && !met && !(single && node.types.first(a).any? { |earlier| !FreeBindings.bare_free_name(earlier, free).nil? })
         else
           remaining = [] of Type
           left.each { |member| remaining << member unless consumed.includes?(member) }

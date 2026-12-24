@@ -1,0 +1,101 @@
+# A def with no written return type that reaches itself through a call one of several classes answers: the call has the
+# types the others give, and the def is typed again with its own.
+abstract class E
+end
+
+class N < E
+  def initialize(@v : Int32)
+  end
+
+  def ev
+    @v
+  end
+
+  def show
+    @v.to_s
+  end
+
+  def each_leaf(&)
+    yield @v
+  end
+end
+
+class A < E
+  def initialize(@l : E, @r : E)
+  end
+
+  def ev
+    @l.ev + @r.ev
+  end
+
+  def show
+    "(#{@l.show} + #{@r.show})"
+  end
+
+  def each_leaf(&)
+    yield 0
+  end
+end
+
+class M < E
+  def initialize(@xs : Array(E))
+  end
+
+  def ev
+    m = @xs[0].ev
+    @xs.each { |x| m = x.ev if x.ev > m }
+    m
+  end
+
+  def show
+    "max(" + @xs.map(&.show).join(", ") + ")"
+  end
+
+  def each_leaf(&)
+    yield ev
+  end
+end
+
+e = A.new(N.new(1), M.new([N.new(5), A.new(N.new(3), N.new(4))] of E))
+puts e.ev, e.show
+e.each_leaf { |x| puts x }
+z = [e, N.new(4)] of E
+puts z.map(&.ev), z.map(&.show)
+
+class Shape
+  def label
+    "shape"
+  end
+
+  def area
+    1.5
+  end
+end
+
+class Group < Shape
+  def initialize(@shapes : Array(Shape), @tag : String? = nil)
+  end
+
+  def label
+    "[" + @shapes.map(&.label).join("|") + "]"
+  end
+
+  # Another type than its base's: a caller's sum takes both.
+  def area
+    return 2 if @shapes.empty?
+    @shapes.map { |s| s.area.to_f }.sum
+  end
+
+  # Another def of the cycle.
+  def tag
+    @tag || inner(@shapes[0])
+  end
+
+  def inner(s : Shape)
+    s.is_a?(Group) ? s.tag : s.label
+  end
+end
+
+g = Group.new([Shape.new, Shape.new])
+gg = Group.new([g, Shape.new, Group.new([] of Shape)])
+puts g.label, gg.label, gg.area, gg.tag

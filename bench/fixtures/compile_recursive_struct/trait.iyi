@@ -1,0 +1,26 @@
+# A value of a trait a struct implements is laid out over the struct.
+trait Show
+  abstract def show : String
+end
+
+struct Box
+  def initialize(@held : Show)
+  end
+end
+
+impl Show for Box
+  def show : String
+    "box"
+  end
+end
+
+class Label
+end
+
+impl Show for Label
+  def show : String
+    "label"
+  end
+end
+
+Box.new(Label.new)

@@ -2995,6 +2995,18 @@ pub class NoReturnType < NamedType
     super(program, namespace, name)
   end
 
+  # Hosted Type#metaclass: `typeof(raise "...")` is a class value named NoReturn.
+  def metaclass : MetaclassType
+    if meta = @metaclass
+      return meta
+    end
+    meta = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @metaclass = meta
+    meta
+  end
+
+  @metaclass : MetaclassType? = nil
+
   def no_return? : Bool
     true
   end

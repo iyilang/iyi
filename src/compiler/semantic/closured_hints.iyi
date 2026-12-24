@@ -347,6 +347,14 @@ pub class ClosuredHints
     merged
   end
 
+  # `type`, what the parameter `name` of the block or proc literal `owner` is given, joins the union of its variable.
+  def param_value(owner : ASTNode, name : String, type : Type, program : SemanticProgram, instance : Def?) : Nil
+    if group = ClosuredHints.group_of(owner, name)
+      meta(group, instance, nil, program).add(type, program)
+    end
+    nil
+  end
+
   # What the cleanup at `key` narrows its variable from: the union of its group, with the type the flow holds
   # joined to it; nil when the narrowing is not hinted.
   def narrowed_type(key : String, flow : Type, program : SemanticProgram, instance : Def?, param : Type?) : Type?

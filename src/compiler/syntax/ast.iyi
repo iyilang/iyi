@@ -3497,6 +3497,34 @@ pub class Block < ASTNode
     Block.new(cloned_args, @body.clone, @splat_index, cloned_unpacks)
   end
 
+  # The names written in the parentheses of its parameters (`|(a, (b, *c)), i|`: a, b and c).
+  def unpacked_names : Array(String)
+    names = [] of String
+    if unpacks = @unpacks
+      unpacks.each { |_, targets| collect_unpacked(targets, names) }
+    end
+    names
+  end
+
+  private def collect_unpacked(target : ASTNode, names : Array(String)) : Nil
+    case target
+    when Var
+      names << target.name
+    when Splat
+      collect_unpacked(target.exp, names)
+    when Expressions
+      target.expressions.each { |inner| collect_unpacked(inner, names) }
+    end
+  end
+
+  # Whether *name* is the block's own: a parameter of it, or a name its parameters take a tuple apart into. The body
+  # assigns the second (Normalizer#transform), and no variable around the block is written (hosted main_visitor.cr
+  # 1307-1312, handle_unpacked_block_argument).
+  def declares?(name : String) : Bool
+    return true if @args.any? { |arg| arg.name == name }
+    @unpacks.nil? ? false : unpacked_names.includes?(name)
+  end
+
   def accept_children(visitor) : Nil
     @args.each { |a| a.accept(visitor) }
     @body.accept(visitor)

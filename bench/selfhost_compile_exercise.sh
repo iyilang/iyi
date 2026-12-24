@@ -856,6 +856,30 @@ recursive_block_port() {
 abstract_generic_port() {
   prelude_port abstract_generic "$REPO/bench/fixtures/compile_abstract_generic" main.iyi
 }
+# The names a block's parameters take a tuple apart into are the block's own.
+unpacked_scope_port() {
+  prelude_port unpacked_scope "$REPO/bench/fixtures/compile_unpacked_scope" main.iyi
+}
+# A block kept as a proc takes a tuple apart for its parameters, and packs what a splat parameter takes.
+captured_unpack_port() {
+  prelude_port captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi
+}
+# typeof of a call that never returns is a class value.
+typeof_noreturn_port() {
+  prelude_port typeof_noreturn "$REPO/bench/fixtures/compile_typeof_noreturn" main.iyi
+}
+# The arguments a captured block names no parameter for have names no `&.` parameter has.
+block_missing_params_port() {
+  prelude_port block_missing_params "$REPO/bench/fixtures/compile_block_missing_params" main.iyi
+}
+# A variable a closure assigns another type to holds the parameter it is, too.
+closured_param_port() {
+  prelude_port closured_param "$REPO/bench/fixtures/compile_closured_param" main.iyi
+}
+# `next` in a block typed ahead of its def's body is that block's own.
+block_next_scope_port() {
+  prelude_port block_next_scope "$REPO/bench/fixtures/compile_block_next_scope" main.iyi
+}
 # A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
@@ -1982,6 +2006,60 @@ if prelude_shipped abstract_generic "$REPO/bench/fixtures/compile_abstract_gener
   echo "  compile_abstract_generic: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_generic.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_abstract_generic diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped unpacked_scope "$REPO/bench/fixtures/compile_unpacked_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_unpacked_scope.txt")" = "$(printf '7\n4\n[{3, 4}, {1, 2}]\n2\nx\n3\ny\nouter\nString\n["x1", "y2"]\nouter\n[2, 4]\nouter\n11x 12y 1\nx\n21x 22y 2\ny\nouter\n[2, 3]\nouter\nchanged\nx y 7\n3\n1x 2y 0\n2x 3y 1\n["a3", "b7"] 2\nv\n6\n5\n4\n5')" ] \
+   && unpacked_scope_port; then
+  echo "  compile_unpacked_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unpacked_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_unpacked_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt")" = "$(printf '3x\n3\n3\nx\nearly\n(Int32 | String)\n3\nx\n5\nx0\nx3\nx6\n["go2", "go", "gogo"]\n["b2", "a1"]\n[{2, "b"}]\n["p0", "q1"]\n["p", "qq"]\n{4, "p"}')" ] \
+   && captured_unpack_port; then
+  echo "  compile_captured_unpack: identical stdout ($(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_captured_unpack diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped typeof_noreturn "$REPO/bench/fixtures/compile_typeof_noreturn" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_typeof_noreturn.txt")" = "$(printf 'NoReturn\nNoReturn\nNoReturn\nInt32\n1\nNoReturn\nfalse\ntrue\nNoReturn\nNoReturn\nInt32\n7')" ] \
+   && typeof_noreturn_port; then
+  echo "  compile_typeof_noreturn: identical stdout ($(tr -d '\r' < "$WORK/out_cr_typeof_noreturn.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_typeof_noreturn diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_missing_params "$REPO/bench/fixtures/compile_block_missing_params" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_missing_params.txt")" = "$(printf '3\n4\n-5\n6\n8\n1\n[3, 1, 2]\n2')" ] \
+   && block_missing_params_port; then
+  echo "  compile_block_missing_params: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_missing_params.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_missing_params diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped closured_param "$REPO/bench/fixtures/compile_closured_param" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closured_param.txt")" = "$(printf '[1]\n(Array(Int32) | Array(String))\n1\ntext\ntext\n[1.5]\n[1]\n["qq3one7three2", "r3one7three1"]')" ] \
+   && closured_param_port; then
+  echo "  compile_closured_param: identical stdout ($(tr -d '\r' < "$WORK/out_cr_closured_param.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_closured_param diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_next_scope "$REPO/bench/fixtures/compile_block_next_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_next_scope.txt")" = "$(printf '[0]\nInt32\nInt32\n[7]\nInt32\nInt32\n9\n12')" ] \
+   && block_next_scope_port; then
+  echo "  compile_block_next_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_next_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_next_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3259,6 +3337,8 @@ check_refusal() {
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
   message=$(port_message "$WORK/mut_refusal.log")
+  # The boundary's sentence goes on with advice, and starts with where the block is: what it reaches is the check.
+  case "$(basename "$fixture"):$message" in compile_unit_reach_refused.iyi:*"$expected"*) message="$expected" ;; esac
   if [ "$rc" -ne 1 ] || [ -e "$WORK/mut_refusal$EXE" ] || { [ -n "$site" ] && ! grep -Eq "$site" "$WORK/mut_refusal.log"; }; then
     echo "INVALID MUTANT: unexpected refusal or crash" >&2
     cat "$WORK/mut_refusal.log" >&2
@@ -3418,7 +3498,7 @@ clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_rais
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
-clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi"
+clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
@@ -4856,6 +4936,55 @@ mutate_compiler_source "a captured block's output of a generic with subclasses i
   '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, rec_type, target_def))' \
   '                      resolved_output = lookup_def_return(output, rec_type, target_def)' \
   -- check_port_fn recursive_block_port
+# Hosted main_visitor.cr 1307-1312 (handle_unpacked_block_argument): the names are the block's own.
+mutate_compiler_source "a name in a block's destructured parameter is the variable around it" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if unpacks = @unpacks
+      unpacks.each { |_, targets| collect_unpacked(targets, names) }
+    end' \
+  '    names' \
+  -- check_port_fn unpacked_scope_port
+# Hosted call.cr 1758-1768 unpacks a lone tuple input of a captured block.
+mutate_compiler_source "a captured block's first parameter takes the whole tuple" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                if input_types.size == 1 && blk.args.size > 1 && blk.splat_index.nil? && (lone = input_types[0]).is_a?(TupleInstanceType)' \
+  '                if false && (lone = input_types[0]).is_a?(TupleInstanceType)' \
+  -- check_port_fn captured_unpack_port
+# Hosted call.cr 1724-1731 packs the inputs a splat parameter takes.
+mutate_compiler_source "a captured block's splat parameter takes one input" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  input_types = block_parameter_types(blk, input_types)' \
+  '                  input_types = input_types.dup' \
+  -- check_port_fn captured_unpack_port
+# Hosted Type#metaclass: every type has one, NoReturn too.
+mutate_compiler_source "NoReturn has no metaclass" \
+  "$REPO/src/compiler/types/unification.iyi" \
+  '    if type.is_a?(NoReturnType)
+      return type.as(NoReturnType).metaclass
+    end' \
+  '    return nil if type.is_a?(NoReturnType)' \
+  -- check_port_fn typeof_noreturn_port
+# Hosted call.cr 1776-1780 names it with new_temp_var_name.
+mutate_compiler_source "a captured block's missing parameter is named as an &. parameter is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'blk.args[index].name : @program.normalizer.new_temp_var_name)' \
+  'blk.args[index].name : "__arg#{index}")' \
+  -- check_port_fn block_missing_params_port
+# Hosted binds the MetaVar of a parameter to the parameter first.
+mutate_compiler_source "a closured block parameter's own type is not in its variable's union" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        hints.param_value(owner, arg.name, type, @program, typing_def)' \
+  '        type' \
+  -- check_port_fn closured_param_port
+# The variables of a block typed ahead are given to nobody.
+mutate_compiler_source "a next typed ahead of the call leaves the block around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @block_next_states = [] of LocalTable
+    @jump_whiles = [] of While
+    @type_filters = nil' \
+  '    @jump_whiles = [] of While
+    @type_filters = nil' \
+  -- check_port_fn block_next_scope_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.
 mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -4940,7 +5069,7 @@ mutate_compiler_source "a parallel unit reaches module state unasked" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    @share.reach_refusal(step.proc_def.as(Def), boundary, call)' \
   '    proof' \
-  -- check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi"
+  -- check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 # Hosted leaves state a claim covers to the claim's own proof.
 mutate_compiler_source "a claim on the state a parallel unit reaches is not read" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
@@ -5589,7 +5718,7 @@ mutate_compiler_source "a proc that is a leaf call leaves what takes it untyped"
   -- check_port_fn leaf_arguments_port
 mutate_compiler_source "a captured block that is a leaf call is noted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+  '                captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(block_body)
 ' \
   '                captured_leaf = false
 ' \

@@ -2830,6 +2830,25 @@
   String?` or `tags : Array(String)` was refused with "macro method
   'TypeNode#nilable?' is not ported".
 
+- **The self-hosted compiler keeps the names of a destructured block
+  parameter inside the block.** `rows.each_with_index { |(a, b), i| ... }`
+  beside a variable `a` wrote the row's value into that variable, or was
+  refused when the types differed; the block has an `a` of its own.
+
+- **The self-hosted compiler takes a tuple apart for a block kept as a
+  proc.** `Iterator.of(pairs).map { |k, v| ... }` and any block given to a
+  `&block : {A, B} -> C` parameter were refused with "read before assignment
+  to local variable", and a splat parameter of one was not ported.
+
+- **The self-hosted compiler gives `typeof` of what never returns.**
+  `typeof(raise "...")`, and of a method that ends every path in `raise` or
+  `exit`, was refused with "NoReturn doesn't have a metaclass".
+
+- **The self-hosted compiler keeps the arguments of `&.abs` apart where a
+  block takes several.** `xs.sort(&.abs)` in a file with another `&.` call
+  before it gave the proc two arguments of one name: refused by the
+  verifier where their types differ from what the body reads.
+
 - **The self-hosted compiler builds a lib that binds LLVM's bit
   intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
   `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
@@ -2906,6 +2925,16 @@
   that calls `step(n - 1) { ... }` in its body was refused with
   "instantiation depth exceeded", and a backtracking matcher written that
   way kept the compiler busy without an end.
+
+- **The self-hosted compiler lets a proc give a block's parameter another
+  type.** `list.each { |a| change = -> { a = [1]; a } ... }` was refused with
+  "hosted types every read of it as ...", as was a block that reads a
+  variable whose name a block in it uses for a parameter of another type.
+
+- **The self-hosted compiler no longer gives a variable the type of a block
+  parameter of its name after `next`.** `rows.each { |row| row.map { |k, a|
+  next 0 if k == "x"; ... } }` with an `a` around it was refused where that
+  `a` was read next ("downcast ... not ported"), or its `typeof` was wrong.
 
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of

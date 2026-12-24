@@ -1741,12 +1741,12 @@ class SpawnWitnessWalk
         walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, inlined, "missing proc frame")
       end
     elsif frame = @facts.frame?(block)
-      declared_as_written(block.args.map { |arg| arg.name }) unless @visitor.type_of?(block.body)
+      declared_as_written(block.args.map { |arg| arg.name } + block.unpacked_names) unless @visitor.type_of?(block.body)
       @frames << frame
       walk(block.body)
       @frames.pop
     else
-      walk_as_written(block.body, block.args.map { |arg| arg.name }, inlined, "missing block frame")
+      walk_as_written(block.body, block.args.map { |arg| arg.name } + block.unpacked_names, inlined, "missing block frame")
     end
   end
 

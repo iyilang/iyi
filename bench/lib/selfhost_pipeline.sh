@@ -2436,7 +2436,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
     closure_run_mutation_check pipeline_macro_union_derive_order || status=1
   for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass pipeline_macro_union_nil_order_pipe \
-    pipeline_macro_union_nil_order_array; do
+    pipeline_macro_union_nil_order_array pipeline_macro_union_nil_order_ivar; do
     if closure_run_check "$WORK/tool$EXE" "$order_fixture"; then
       echo "  $order_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$order_fixture.runcheck.typed.out" | cut -c1-160)"
     else
@@ -2444,12 +2444,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
-  if refused_with "$WORK/tool$EXE" pipeline_macro_union_nil_order_ivar "macro method 'TypeNode#union_types' is not ported"; then
-    echo "  pipeline_macro_union_nil_order_ivar is refused by name"
-  else
-    echo "  FAIL: the port did not refuse pipeline_macro_union_nil_order_ivar by name"
-    status=1
-  fi
   prove_mutation "a union written as a type argument list lists Nil first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    return [nil_member, other] of Type if written' '    return [other, nil_member] of Type if written' -- \
     closure_run_mutation_check pipeline_macro_union_nil_order_abstract || status=1

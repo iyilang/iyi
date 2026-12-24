@@ -2766,6 +2766,8 @@ class X64Isel
       bind_result(i, [signed_value(src, src_type)]) # sext-canonical
     elsif op == Op::PtrToInt
       bind_result(i, [canon(src, t)])
+    elsif op == Op::IntToPtr && src_type.bits < 64
+      bind_result(i, [zext(src, src_type)]) # address-of-narrow
     elsif op == Op::BitCast && src_type.float? && t.int?
       bind_result(i, [canon(move_bits_to_gp(src, src_type.bits), t)])
     elsif op == Op::BitCast && src_type.int? && t.float?

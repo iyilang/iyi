@@ -62,16 +62,28 @@ HEADED = "  store i64 %more, ptr %before, align 8\n"
 # The library's memcpy: the back end takes a function of that name for one.
 COPY = """define internal void @memcpy(ptr %to, ptr %from, i64 %n) {
 entry:
+  %whole = and i64 %n, -SIZE
   br label %head
 head:
   %i = phi i64 [ 0, label %entry ], [ %i1, label %turn ]
-  %more = icmp ult i64 %i, %n
-  br i1 %more, label %turn, label %end
+  %more = icmp ult i64 %i, %whole
+  br i1 %more, label %turn, label %rest
 turn:
   %s = getelementptr inbounds i8, ptr %from, i64 %i
   %d = getelementptr inbounds i8, ptr %to, i64 %i
 WORDS  %i1 = add i64 %i, SIZE
   br label %head
+rest:
+  %j = phi i64 [ %whole, label %head ], [ %j1, label %byte ]
+  %left = icmp ult i64 %j, %n
+  br i1 %left, label %byte, label %end
+byte:
+  %sb = getelementptr inbounds i8, ptr %from, i64 %j
+  %b = load i8, ptr %sb, align 1
+  %db = getelementptr inbounds i8, ptr %to, i64 %j
+  store i8 %b, ptr %db, align 1
+  %j1 = add i64 %j, 1
+  br label %rest
 end:
   ret void
 }
@@ -946,7 +958,10 @@ class RuleFunction(code.Function):
             self.emit(f"store i{n} {v}, ptr {at}, align 1")
             self.keep("i1", self.make(f"extractvalue {{ i{n}, i1 }} {pair}, 1"))
         else:
-            v = self.make(f"{rng.choice(ops)} i{n} " + ", ".join([old, by] if rng.random() < .7 else [by, old]))
+            op = rng.choice(ops)
+            if op == "and" and rng.random() < .6:  # a mask that a shorter operation makes too
+                by = rng.choice(["1", "255", "65535", "2147483647", "-256"] if n > 16 else ["1", "15", "-8"])
+            v = self.make(f"{op} i{n} " + ", ".join([old, by] if rng.random() < .7 else [by, old]))
             self.emit(f"store i{n} {v}, ptr {at}, align 1")
         roll = rng.random()
         if roll < .3:
@@ -961,6 +976,43 @@ class RuleFunction(code.Function):
             self.keep("i1", self.make(f"icmp {rng.choice(ORDERS + ['eq', 'ne'])} i{n} {pair[0]}, {pair[1]}"))
             if rng.random() < .2:
                 self.keep(f"i{n}", m)
+
+    def wide_updates(self):
+        """A narrow place read, changed as a wider number and written back, narrow again or wide over its neighbours."""
+        rng, n = self.rng, self.rng.choice([8, 16, 32])
+        w = rng.choice([w for w in (16, 32, 64) if w > n])
+        at = self.address(w)
+        v = self.make(f"{rng.choice(['zext', 'sext'])} i{n} {self.make(f'load i{n}, ptr {at}, align 1')} to i{w}")
+        v = self.make(f"{rng.choice(['add', 'sub', 'xor', 'or', 'and'])} i{w} {v}, {rng.choice(['1', '-1', self.integer(w, 0)])}")
+        if rng.random() < .5:
+            self.emit(f"store i{w} {v}, ptr {at}, align 1")
+        else:
+            self.emit(f"store i{n} {self.make(f'trunc i{w} {v} to i{n}')}, ptr {at}, align 1")
+
+    def casts(self):
+        """A number made an address and back, whole or by way of a narrower one that drops its upper half."""
+        rng, v = self.rng, self.integer(64, 1)
+        p = self.make(f"inttoptr i64 {v} to ptr")
+        n = rng.choice([64, 32, 32, 16])
+        w = self.make(f"ptrtoint ptr {p} to i{n}")
+        if rng.random() < .7:
+            w = self.make(f"ptrtoint ptr {self.make(f'inttoptr i{n} {w} to ptr')} to i64")
+            n = 64
+        self.keep(f"i{n}", w)
+
+    def address_kept(self):
+        """An address written into the place it names, compared with itself read back, and then something else there."""
+        rng, limit = self.rng, code.BLOCK // 16 - 1
+        index = self.make(f"and i64 {self.integer(64, 0)}, {limit}")
+        far = rng.randint(1, limit)
+        where = lambda: self.make(f"getelementptr inbounds i64, ptr {self.make(f'getelementptr inbounds i64, ptr %m, i64 {index}')}, i64 {far}")
+        after = self.integer(64, 0)  # read before the address lies there: where the block lies is the linker's
+        at = where()
+        self.emit(f"store ptr {at}, ptr {at}, align 1")
+        again = where()
+        same = self.make(f"icmp {rng.choice(['eq', 'ne'])} ptr {self.make(f'load ptr, ptr {again}, align 1')}, {again}")
+        self.emit(f"store i64 {after}, ptr {again}, align 1")
+        self.keep("i1", same)
 
     def carried(self):
         """Truth values added to a number, a compare's and a sum's, one or two of them."""
@@ -985,7 +1037,7 @@ class RuleFunction(code.Function):
         """An object of the runtime's, with fields of every width, that is given away or not, and asked for with flags known or not."""
         rng, size = self.rng, self.rng.choice([16, 24, 32, 64, 80])
         flags = rng.choice(["0", "0", "0", "1", self.make(f"zext i1 {self.truth()} to i64")])
-        asked = size if rng.random() < .8 else self.make(f"or i64 {self.make(f'and i64 {self.integer(64, 0)}, 16')}, {size}")
+        asked = size if rng.random() < .6 else self.make(f"or i64 {self.make(f'and i64 {self.integer(64, 0)}, 16')}, {size}")
         new = lambda: self.make(f"call ptr (i64, i64, i64) @__iyi_new(i64 {asked}, i64 {rng.randint(1, 90)}, i64 {flags})")
         if rng.random() < .3:  # one of two, made on two ways
             yes, no, end = self.label(), self.label(), self.label()
@@ -1097,7 +1149,7 @@ class RuleFunction(code.Function):
         self.budget -= 3
         rng.choice([self.choices, self.choices, self.compare_choice, self.wraps, self.ranges, self.tags, self.tags, self.again, self.again, self.words,
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
-                    self.updates, self.updates, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
+                    self.updates, self.updates, self.wide_updates, self.casts, self.address_kept, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
                     self.own_halves, self.narrow_calls, self.addresses, self.widened_loads, self.moves, self.turns_back])()
 
     def finish(self):

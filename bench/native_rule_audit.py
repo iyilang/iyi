@@ -34,6 +34,7 @@ BACK_END = [("rule", 40001, 40201, "release"), ("rule", 40001, 40201, DEFAULT_TI
 
 # In the rule's line, or in the whole file when it is there once: what is replaced and by what.
 MUTANTS = {
+    "address-of-narrow": ("[zext(src, src_type)]", "[src]"),
     "kept-range": ("return if @@fn == fn && @@base == Numbering.value_base", "return if @@fn == fn"),
     "tag-loop": (" || tag.targets.any? { |from| dominated?(from, block) }", ""),
     "fixed-params-attributes": ("next if value.is_a?(Global) && k < fn.param_attrs.size && !fn.param_attrs[k].empty?", "nil"),

@@ -1756,8 +1756,8 @@ prove_mutation_all "the body of a class or module that is one inline macro site 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
-  "if target.full_name == current.full_name" \
-  "if false && target.full_name == current.full_name" \
+  "    refuse(target) if target.object_id == current.object_id" \
+  "    refuse(target) if false" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

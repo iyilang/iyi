@@ -2728,6 +2728,26 @@
   loop or a block after its branch narrowed it out has the type it was given
   there. A failed cast names the type as it is written.
 
+- **The self-hosted compiler builds more ordinary programs, and one it built
+  wrong.** An argument whose type is a recursive alias (`alias Json = Nil |
+  ... | Array(Json)`) kept the alias in the method: `typeof` named it, the
+  `else` of an `is_a?` did not narrow it and `case ... in` over its members
+  was not exhaustive. A method with no return type that calls itself in a
+  block another method captures (`Stream.new(n) { down(n - 1) }`) typed the
+  block as if the call answered nothing: the block gave nil, or the program
+  trapped. Refused before, and built now: a method with no return
+  type that reaches itself through a call several classes answer
+  (`@left.eval + @right.eval`, `kids.map(&.label)`); a class method called
+  through a class value and by name; a getter whose return type is wider
+  than its variable; `T.class`, and a generic with subclasses, in a generic's
+  instance variables; `|=`, `+=` and `until` in an enum's methods; a bare
+  `new` or class method in a constant of the class body; `initialize(@xs)`
+  over a variable of a trait's type; a `defer` in a spawned block; an
+  abstract method of a generic whose parameter is a class with subclasses, a
+  tuple, a proc or a type of the class's own parameters. A struct that holds
+  itself through a trait, an abstract struct or a recursive alias is refused
+  with hosted's message.
+
 - **The self-hosted compiler asks a class's subclasses for a trait.**
   `x.is_a?(Drawn)`, `when Drawn` and `x.as?(Drawn)` were false for every value
   of a class that does not implement `Drawn` itself, though a subclass of it

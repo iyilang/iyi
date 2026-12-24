@@ -1,0 +1,101 @@
+# An argument of a recursive alias's type is, in the def, what the alias stands for.
+alias Tree = Int32 | Array(Tree)
+
+def plain(x)
+  puts typeof(x)
+end
+
+def tree(x : Tree, *, other : Tree = 0)
+  puts typeof(x), typeof(other)
+end
+
+def free(x : T) forall T
+  puts T
+end
+
+# What a splat or a double splat of a free variable collects keeps the alias.
+def collected(*x : *T, **y : **U) forall T, U
+  puts typeof(x), typeof(y)
+end
+
+def spread(*x)
+  puts typeof(x)
+end
+
+def total(tree : Tree) : Int32
+  if tree.is_a?(Int32)
+    tree
+  else
+    n = 0
+    tree.each { |kid| n += total(kid) }
+    n
+  end
+end
+
+def show(tree : Tree) : String
+  case tree
+  in Int32 then tree.to_s
+  in Array then "[" + tree.map { |kid| show(kid) }.join(" ") + "]"
+  end
+end
+
+def same?(a : Tree, b : Tree) : Bool
+  if a.is_a?(Int32)
+    b.is_a?(Int32) && a == b
+  elsif b.is_a?(Int32)
+    false
+  else
+    a.size == b.size && (0...a.size).to_a.all? { |i| same?(a[i], b[i]) }
+  end
+end
+
+def over(x : Int32) : String
+  "int #{x}"
+end
+
+def over(x : Array) : String
+  "array #{x.size}"
+end
+
+class Holder(T)
+  getter all = [] of T
+
+  def push(x : T)
+    puts typeof(x)
+    all << x
+    self
+  end
+end
+
+class Json
+  alias Value = Nil | Bool | Int32 | String | Array(Value) | Hash(String, Value)
+  getter raw : Value
+
+  def initialize(@raw : Value)
+  end
+
+  def self.depth(v : Value) : Int32
+    return 0 unless v.is_a?(Array) || v.is_a?(Hash)
+    kids = v.is_a?(Array) ? v : v.values
+    top = 0
+    kids.each do |kid|
+      d = depth(kid)
+      top = d if d > top
+    end
+    top + 1
+  end
+end
+
+xs = [1, [2, [3, 4] of Tree] of Tree] of Tree
+x = xs[0]
+plain(x)
+tree(x, other: xs[1])
+free(x)
+collected(x, 1, a: x)
+spread(x, 2)
+xs.each { |kid| puts over(kid) }
+puts total(xs), show(xs), same?(xs, xs), same?(xs[1], [2, [3, 5] of Tree] of Tree)
+h = Holder(Tree).new.push(x).push(xs[1]).push([] of Tree)
+puts h.all.size, show(h.all)
+v = {"a" => [1, "b", {"c" => nil} of String => Json::Value] of Json::Value, "d" => true} of String => Json::Value
+puts Json.depth(v), Json.depth(4), Json.depth(Json.new(v["a"]).raw)

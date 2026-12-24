@@ -783,6 +783,45 @@ is_a_union_port() {
 trait_below_port() {
   prelude_port trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi
 }
+# A class method called through a value's class, a class value, by name and with super is one function.
+class_methods_port() {
+  prelude_port class_methods "$REPO/bench/fixtures/compile_class_methods" main.iyi
+}
+# What a generic class writes about its parameter in its variables' types; a getter wider than its variable.
+generic_holds_port() {
+  prelude_port generic_holds "$REPO/bench/fixtures/compile_generic_holds" main.iyi
+}
+# A `defer` in a spawned block runs at its end.
+defer_in_spawn_port() {
+  prelude_port defer_in_spawn "$REPO/bench/fixtures/compile_defer_in_spawn" main.iyi
+}
+# A def that reaches itself through a call one of several classes answers has the types the others give.
+recursive_dispatch_port() {
+  prelude_port recursive_dispatch "$REPO/bench/fixtures/compile_recursive_dispatch" main.iyi
+}
+# What an enum's method, a constant of a class body and an `initialize` over a trait's variable write bare.
+class_bodies_port() {
+  prelude_port class_bodies "$REPO/bench/fixtures/compile_class_bodies" main.iyi
+}
+# An argument of a recursive alias's type is, in the def, what the alias stands for.
+recursive_alias_port() {
+  prelude_port recursive_alias "$REPO/bench/fixtures/compile_recursive_alias" main.iyi
+}
+# A struct that holds itself through a trait, an abstract struct, a tuple or an alias has no size; through an array it has.
+RS_DIR="$REPO/bench/fixtures/compile_recursive_struct"
+recursive_struct_port() {
+  prelude_port recursive_struct_ok "$RS_DIR" ok.iyi && refusal_port recursive_struct_trait "$RS_DIR" trait.iyi prelude \
+    && refusal_port recursive_struct_base "$RS_DIR" base.iyi prelude && refusal_port recursive_struct_tuple "$RS_DIR" tuple.iyi prelude \
+    && refusal_port recursive_struct_alias "$RS_DIR" alias.iyi prelude
+}
+# A def that calls itself in a block another def captures types the block with its own type.
+recursive_block_port() {
+  prelude_port recursive_block "$REPO/bench/fixtures/compile_recursive_block" main.iyi
+}
+# An abstract def of a generic, answered where the parameter is a class with subclasses, a tuple, a proc or a type of the class's own parameters.
+abstract_generic_port() {
+  prelude_port abstract_generic "$REPO/bench/fixtures/compile_abstract_generic" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1455,6 +1494,88 @@ if prelude_shipped trait_below "$REPO/bench/fixtures/compile_trait_below" main.i
   echo "  compile_trait_below: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_below.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_trait_below diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_methods "$REPO/bench/fixtures/compile_class_methods" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_methods.txt")" = "$(printf 'models_1\nusers_1\nusers_1_admin\nusers_1_admin\nusers_1\nmodels_1\nmodels_1.id users_1.id users_1_admin.id! level \nusers_1_admin.id!\nlevel\nmodels_1,users_1,users_1_admin')" ] \
+   && class_methods_port; then
+  echo "  compile_class_methods: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_methods.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_methods diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_holds "$REPO/bench/fixtures/compile_generic_holds" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_holds.txt")" = "$(printf '2\n6\n8\nnil\n1\nmoo\n...\nmoo!\nmoo!\n5\n-1\nfalse\n8\n15\n9\nc\n9\n1\ntrue\n9')" ] \
+   && generic_holds_port; then
+  echo "  compile_generic_holds: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_holds.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_holds diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped defer_in_spawn "$REPO/bench/fixtures/compile_defer_in_spawn" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_defer_in_spawn.txt")" = "$(printf 'true\n["work", "cleanup"]\n3\nbye 6\n6\n11')" ] \
+   && defer_in_spawn_port; then
+  echo "  compile_defer_in_spawn: identical stdout ($(tr -d '\r' < "$WORK/out_cr_defer_in_spawn.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_defer_in_spawn diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped recursive_dispatch "$REPO/bench/fixtures/compile_recursive_dispatch" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_dispatch.txt")" = "$(printf '8\n(1 + max(5, (3 + 4)))\n0\n[8, 4]\n["(1 + max(5, (3 + 4)))", "4"]\n[shape|shape]\n[[shape|shape]|shape|[]]\n6.5\nshape')" ] \
+   && recursive_dispatch_port; then
+  echo "  compile_recursive_dispatch: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_dispatch.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_recursive_dispatch diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_bodies "$REPO/bench/fixtures/compile_class_bodies" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_bodies.txt")" = "$(printf 'All\n1\n0\nred\nblueish\n2\nredblueish!\n0\n2\nxX\nxX')" ] \
+   && class_bodies_port; then
+  echo "  compile_class_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_bodies.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_bodies diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped recursive_alias "$REPO/bench/fixtures/compile_recursive_alias" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_alias.txt")" = "$(printf '(Array(Tree) | Int32)\n(Array(Tree) | Int32)\n(Array(Tree) | Int32)\n(Array(Tree) | Int32)\nTuple(Tree, Int32)\nNamedTuple(a: Tree)\nTuple(Array(Tree) | Int32, Int32)\nint 1\narray 2\n10\n[1 [2 [3 4]]]\ntrue\nfalse\n(Array(Tree) | Int32)\n(Array(Tree) | Int32)\nArray(Tree)\n3\n[1 [2 [3 4]] []]\n3\n0\n2')" ] \
+   && recursive_alias_port; then
+  echo "  compile_recursive_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_alias.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_recursive_alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped recursive_struct_ok "$RS_DIR" ok.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_struct_ok.txt")" = "$(printf '7\n10')" ] \
+   && refusal_shipped recursive_struct_trait "$RS_DIR" trait.iyi prelude && refusal_shipped recursive_struct_base "$RS_DIR" base.iyi prelude \
+   && refusal_shipped recursive_struct_tuple "$RS_DIR" tuple.iyi prelude && refusal_shipped recursive_struct_alias "$RS_DIR" alias.iyi prelude \
+   && recursive_struct_port; then
+  echo "  compile_recursive_struct: the struct behind an array is built, the four that hold themselves are refused in hosted's words"
+else
+  echo "  FAIL: compile_recursive_struct diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped recursive_block "$REPO/bench/fixtures/compile_recursive_block" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_block.txt")" = "$(printf '[3, 2, 1, 0]\n[2, 3, 5, 7, 11, 13, 17, 19]\n0\n0\n10\n30\nStream(Int32)\n0\ntrue\n7\nfalse')" ] \
+   && recursive_block_port; then
+  echo "  compile_recursive_block: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_block.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_recursive_block diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped abstract_generic "$REPO/bench/fixtures/compile_abstract_generic" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_generic.txt")" = "$(printf '2\n{11, {22, 33}}\n["a", "b", "c"]\n50\nNamedTuple(name: String, at: Int32)\n{"1" => [1, 1], "2" => [2]}\n["p", "q"]')" ] \
+   && abstract_generic_port; then
+  echo "  compile_abstract_generic: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_generic.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_abstract_generic diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4035,6 +4156,115 @@ mutate_compiler_source "a class that answers a trait's associated type is not th
   '    @generic_type.as(TraitType).subtype_of?(target)' \
   '    false' \
   -- check_port_fn trait_below_port
+# Hosted passed_as_self?: a plain metaclass is no argument.
+mutate_compiler_source "a class method a virtual class value's self calls takes a self" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    if !passed_self.nil? && arm.receiver.is_a?(MetaclassType) && !TypeQueries.passed_metaclass?(arm.receiver)' \
+  '    if false && arm.receiver.is_a?(MetaclassType) && !TypeQueries.passed_metaclass?(arm.receiver)' \
+  -- check_port_fn class_methods_port
+# Hosted replaces a parameter in the type a virtual type and a metaclass stand over.
+mutate_compiler_source "a variable of type Gen(T) of a generic with subclasses keeps T" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return virtual_type(replaced)
+    end
+    if type.is_a?(VirtualMetaclassType)' \
+  '      return type
+    end
+    if type.is_a?(VirtualMetaclassType)' \
+  -- check_port_fn generic_holds_port
+mutate_compiler_source "a variable of type T.class keeps T" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return virtual_type(metaclass_of(replaced))' \
+  '      return type' \
+  -- check_port_fn generic_holds_port
+# Hosted inline_call_return_value.
+mutate_compiler_source "a getter wider than its variable answers the variable as it is" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '        low.last = ret.is_a?(NilType) ? llvm_nil(low) : upcast(low, low.last.as(Value), node_t.as(Type), ret)' \
+  '        low.last = ret.is_a?(NilType) ? llvm_nil(low) : low.last' \
+  -- check_port_fn generic_holds_port
+mutate_compiler_source "a defer in a spawned block is not walked" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(ExceptionHandler)
+      # A `defer`' \
+  '    elsif false && node.is_a?(ExceptionHandler)
+      # A `defer`' \
+  -- check_port_fn defer_in_spawn_port
+# Hosted binds the call to the types its other arms have.
+mutate_compiler_source "a def being typed leaves the call that reaches it untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @speculation.recursive_frames.any? { |frame| frame.cyclic && frame.estimate.nil? && frame.definition.object_id == definition.object_id }' \
+  '    false' \
+  -- check_port_fn recursive_dispatch_port
+mutate_compiler_source "an enum's methods are not normalized" \
+  "$REPO/src/compiler/syntax/transformer.iyi" \
+  '    transform_many(node.members)
+    node
+  end
+
+  def transform(node : ExceptionHandler)' \
+  '    node
+  end
+
+  def transform(node : ExceptionHandler)' \
+  -- check_port_fn class_bodies_port
+# Hosted const.cr: a constant's self is its namespace.
+mutate_compiler_source "a constant of a class body has no self" \
+  "$REPO/src/compiler/lower/const.iyi" \
+  '  if namespace.is_a?(ModuleType) && !namespace.is_a?(SemanticProgram)
+    context = LowerContext' \
+  '  if false && namespace.is_a?(ModuleType)
+    context = LowerContext' \
+  -- check_port_fn class_bodies_port
+mutate_compiler_source "a trait's variable gives initialize no type" \
+  "$REPO/src/compiler/types/to_restriction.iyi" \
+  '    if type.is_a?(TraitType) && !bare_generic_trait?(type)' \
+  '    if false && type.is_a?(TraitType)' \
+  -- check_port_fn class_bodies_port
+# Hosted AliasType#restrict.
+mutate_compiler_source "an argument of a recursive alias's type keeps the alias" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    signature = unaliased if unaliased' \
+  '    signature = unaliased if unaliased && false' \
+  -- check_port_fn recursive_alias_port
+mutate_compiler_source "what a splat collects loses its alias" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  'splat && splat_restriction.is_a?(Splat) ? splat : nil)' \
+  'nil)' \
+  -- check_port_fn recursive_alias_port
+# Hosted recursive_struct_checker.cr walks a module's includers and a virtual type's subtypes.
+mutate_compiler_source "a struct that holds itself through a trait has a size" \
+  "$REPO/src/compiler/semantic/recursive_struct_checker.iyi" \
+  ' || current.is_a?(TraitType) || current.is_a?(GenericTraitInstanceType)' \
+  '' \
+  -- check_port_fn recursive_struct_port
+mutate_compiler_source "a struct that holds its abstract base has a size" \
+  "$REPO/src/compiler/semantic/recursive_struct_checker.iyi" \
+  '      check_members(target, current, current.as(VirtualType).hosted_subtypes) if current.struct?' \
+  '      check_members(target, current, current.as(VirtualType).hosted_subtypes) if false' \
+  -- check_port_fn recursive_struct_port
+# Hosted abstract_def_checker.cr reads a parameter as the argument the class gave it.
+mutate_compiler_source "a class answers a generic's abstract def only with its parameter's plain type" \
+  "$REPO/src/compiler/semantic/abstract_def_checker.iyi" \
+  '    return type_node(type.as(VirtualType).base_type) if type.is_a?(VirtualType)' \
+  '    return nil if type.is_a?(VirtualType)' \
+  -- check_port_fn abstract_generic_port
+mutate_compiler_source "an argument put in place of a parameter is read where the abstract def is written" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if written = @impl_scopes[restriction]?' \
+  '    if false && (written = @impl_scopes[restriction]?)' \
+  -- check_port_fn abstract_generic_port
+# Hosted binds the block to the def's type (bindings.cr).
+mutate_compiler_source "a captured block keeps the type of the pass that found its def untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.is_a?(Block) && (literal = node.fun_literal) && literal.is_a?(ProcLiteral) && literal.def.captured_block' \
+  '    if false && node.is_a?(Block) && (literal = node.fun_literal) && literal.is_a?(ProcLiteral)' \
+  -- check_port_fn recursive_block_port
+mutate_compiler_source "a captured block's output of a generic with subclasses is the bare generic" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, rec_type, target_def))' \
+  '                      resolved_output = lookup_def_return(output, rec_type, target_def)' \
+  -- check_port_fn recursive_block_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
@@ -4304,9 +4534,9 @@ mutate_compiler_source "a macro reads the metaclass of a union" \
   -- check_port_fn union_class_macro_port
 mutate_compiler_source "T.class of a T bound to a union" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      elsif bound_type.is_a?(UnionType)
+  '    elsif bound_type.is_a?(UnionType)
 ' \
-  '      elsif false && bound_type.is_a?(UnionType)
+  '    elsif false && bound_type.is_a?(UnionType)
 ' \
   -- check_port_fn union_metaclass_port
 mutate_compiler_source "an array literal class variable guess drops its alias" \

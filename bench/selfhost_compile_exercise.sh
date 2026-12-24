@@ -7420,6 +7420,11 @@ mutate_compiler_source "a super that dispatches on no argument takes the overloa
   '      if name != "initialize" || candidates.any?' \
   '      if false && candidates.any?' \
   -- check_port_fn typing_port super_order
+mutate_compiler_source "a class method a generic's instance hands down takes no default value" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if owner.is_a?(MetaclassType) && lookup_owner.is_a?(GenericClassInstanceType)' \
+  '      if false && lookup_owner.is_a?(GenericClassInstanceType)' \
+  -- check_port_fn typing_port super_order
 mutate_compiler_source "a declared class variable forgets the members its reads were given" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      widen_field(mv) if mv.read' \

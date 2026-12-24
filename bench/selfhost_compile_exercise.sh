@@ -967,6 +967,10 @@ late_narrowing_port() {
 dead_ends_port() {
   prelude_port dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi
 }
+# A closure made in a yielded block is typed with what the block leaves its variables.
+block_closures_port() {
+  prelude_port block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi
+}
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
@@ -1809,6 +1813,15 @@ if prelude_shipped dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi \
   echo "  compile_dead_ends: identical stdout ($(tr -d '\r' < "$WORK/out_cr_dead_ends.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_dead_ends diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_closures.txt")" = "$(printf '(Int32 | String) 2\n(Int32 | String) w\n(Int32 | String) 2\n(Int32 | String) w\n(Float64 | Nil) \ntrue 1\ntrue 2\n(Float64 | Nil) 1.5\nfalse 1\nfalse 2\n1\n4\n4\n(Char | Int32) c\n(Char | Int32) 1\n(Char | Int32) 1\n(Char | Int32) 2')" ] \
+   && block_closures_port; then
+  echo "  compile_block_closures: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_closures.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_closures diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5044,6 +5057,24 @@ mutate_compiler_source "a block's write to a variable its branch narrowed out is
   $'        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }\n' \
   '' \
   -- check_port_fn block_narrowed_out_port
+# A proc literal's type stands while the locals it names have the types it was typed with.
+mutate_compiler_source "a proc literal in a yielded block keeps the types of the block's first typing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false if made.nil? || closure_typing_holds?(made)' \
+  '      return false' \
+  -- check_port_fn block_closures_port
+# A block is typed again as a settling list is.
+mutate_compiler_source "a closure in a yielded block is typed again only where a statement list settles" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @settle_depth > 0 || @loop_hint_depth > 0' \
+  '    @settle_depth > 0' \
+  -- check_port_fn block_closures_port
+# A closure in a closure.
+mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    inner.loop_hint_depth = @loop_hint_depth\n' \
+  '' \
+  -- check_port_fn block_closures_port
 # An operand that is a raise of its own is written as one.
 mutate_compiler_source "a raise names an operand as written though the cleanup made it a raise" \
   "$REPO/src/compiler/lower/call.iyi" \

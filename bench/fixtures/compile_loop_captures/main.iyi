@@ -135,6 +135,7 @@ def fed(n : Int32) : Int32
     total += 1
   end
   one do |r|
+    total += "#{kept}".size if kept
     if kept = source
       total += 10
     end
@@ -153,7 +154,7 @@ def fed(n : Int32) : Int32
         total += 100
       end
       if kept = source
-        total += 1
+        total += kept.is_a?(String) ? 1 : 5
       end
     end
   end

@@ -2287,14 +2287,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_yield_handler_scope || status=1
   prove_mutation "a captured block checks its entry types when reused" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          if before != now' '          if before != now && false' -- \
+    '    return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }' '    nil' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # Two more broken copies of #415 (T20Batch): a captured block that is never typed again when what it captured widened, and one
   # typed again that keeps the function literal of its first typing. Both print `Array(Nil)` where hosted prints
   # `Array(String | Nil)` on the same fixture.
   prove_mutation "a captured block is never refreshed when a variable it captured widened" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    return if @settle_depth == 0\n    if b = block' \
+    $'    return unless typed_in_passes?\n    if b = block' \
     $'    return\n    if b = block' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   prove_mutation "a captured block typed again keeps its first function literal" \

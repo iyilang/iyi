@@ -2968,6 +2968,10 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler types a closure in a yielded block with every
+  type its variables have there.** After `last = 2`, a proc or a
+  `g.spawn { }` made in `2.times { seen = last; ...; last = "w" }` read
+  `seen` as an Int32 in the second round and printed a garbage number.
 - **The self-hosted compiler builds a closure over a variable that a block
   in a loop declares.** `while true; read do |line|; found = ...; defer
   found.close; end; end` was refused, as if the loop assigned `found`

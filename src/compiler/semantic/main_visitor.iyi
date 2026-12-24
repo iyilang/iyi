@@ -10054,27 +10054,49 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def refresh_captured_block(block : Block?) : Nil
-    return if @settle_depth == 0
+    return unless typed_in_passes?
     if b = block
       if made = @speculation.captured[b]?
         return if b.fun_literal.nil?
-        holds = made.epoch == ClosuredHints.active.epoch
-        made.names.each do |name|
-          before = made.entry[name]?
-          now = @vars[name]?
-          if before != now
-            holds = false
-            break
-          end
-        end
-        if holds && ClosuredHints.active.reads_current?(made.reads)
-          ClosuredHints.active.log_reads(made.reads)
-        else
+        unless closure_typing_holds?(made)
           made.generation = made.generation + 1
           b.fun_literal = nil
         end
       end
     end
+    nil
+  end
+
+  # Whether what is typed now can be typed again with wider locals: in a loop, a yielded block (its entry is what it
+  # leaves, visit(Yield)) or a statement list that settles.
+  def typed_in_passes? : Bool
+    @settle_depth > 0 || @loop_hint_depth > 0
+  end
+
+  # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
+  # it names. Its reads count for this pass then.
+  def closure_typing_holds?(made : CapturedTyping) : Bool
+    return false unless made.epoch == ClosuredHints.active.epoch
+    return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }
+    return false unless ClosuredHints.active.reads_current?(made.reads)
+    ClosuredHints.active.log_reads(made.reads)
+    true
+  end
+
+  # Records the locals the closure body *body* names, as they are in *scope*, and the reads typed since *read_mark*.
+  def record_closure_typing(node : ASTNode, body : ASTNode, scope : LocalTable, read_mark : Int32) : Nil
+    return unless typed_in_passes?
+    walk = BlockNames.new(self)
+    body.accept(walk)
+    entry = LocalTable.new
+    walk.names.each do |name|
+      if type = scope[name]?
+        entry[name] = type
+      end
+    end
+    previous = @speculation.captured[node]?
+    generation = previous ? previous.generation : 0
+    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, ClosuredHints.active.reads_since(read_mark), generation)
     nil
   end
 
@@ -11296,19 +11318,7 @@ pub class MainVisitor < TypeNodeHost
                 @handler_inside_ensure = saved_proc_handler_inside_ensure
                 @handler_inside_defer = saved_proc_handler_inside_defer
                 @vars = saved_vars
-                if @settle_depth > 0
-                  walk = BlockNames.new(self)
-                  blk.body.accept(walk)
-                  entry = LocalTable.new
-                  walk.names.each do |name|
-                    if type = saved_vars[name]?
-                      entry[name] = type
-                    end
-                  end
-                  previous = @speculation.captured[blk]?
-                  generation = previous ? previous.generation : 0
-                  @speculation.captured[blk] = CapturedTyping.new(walk.names, entry, ClosuredHints.active.reads_since(captured_read_mark), generation)
-                end
+                record_closure_typing(blk, blk.body, saved_vars, captured_read_mark)
                 @current_type = saved_type
                 @program.current_imports = saved_imports
                 @program.current_import_defs = saved_import_defs
@@ -15800,7 +15810,11 @@ pub class MainVisitor < TypeNodeHost
   # declared return type, or else the body's type. Not ported: the closure analysis, the Proc argument
   # check, and force_nil.
   def visit(node : ProcLiteral) : Bool
-    return false if type_of?(node)
+    if type_of?(node)
+      made = @speculation.captured[node]?
+      return false if made.nil? || closure_typing_holds?(made)
+    end
+    read_mark = ClosuredHints.active.read_log.size
     def_node = node.def
     ClosuredHints.note_closure(@current_def)
     fun_vars = @vars.dup
@@ -15885,6 +15899,7 @@ pub class MainVisitor < TypeNodeHost
       # A pass of visit(Expressions) thrown away types the literal again, with the captured locals' wider types.
       note_settle_type(node)
       set_type(node, TypeQueries.proc_of(@program, arg_types, final))
+      record_closure_typing(node, body, @vars, read_mark)
     else
       return refuse(node, "the body of the Proc literal was not typed")
     end
@@ -16186,6 +16201,8 @@ pub class MainVisitor < TypeNodeHost
     inner.settle_undo = @settle_undo
     inner.settle_depth = @settle_depth
     inner.own_settle_depth = @own_settle_depth
+    # A closure in the closure is typed again with it (typed_in_passes?).
+    inner.loop_hint_depth = @loop_hint_depth
     inner.typing_stack = @typing_stack
     inner.call_frame = @call_frame
     inner.typing_keys = @typing_keys

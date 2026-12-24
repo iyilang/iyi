@@ -675,7 +675,8 @@ pub class Compiler
     @typed_thread_call = typed.prog.iyi_libc_thread_call
     typed.prog.global_funs.each do |global|
       if node = global.node
-        @typed_iyi_funs << global.real_name unless node.body.nil?
+        # One a lib declared after it took the place of has no body in the program: the name is C's.
+        @typed_iyi_funs << global.real_name unless node.body.nil? || global.dead
       end
     end
     mod

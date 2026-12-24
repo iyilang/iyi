@@ -5899,7 +5899,8 @@ pub class SemanticProgram < NonGenericModuleType
         i += 1
       end
       if declared = f.resolved_return
-        f.resolved_return = remove_alias_if_simple(declared)
+        declared = remove_alias_if_simple(declared)
+        f.resolved_return = declared.is_a?(VoidType) ? nil_type : declared
       end
     end
     # Hosted checks a fun redefined under its real name as it declares the funs' types (TypeDeclarationVisitor).

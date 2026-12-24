@@ -12523,13 +12523,28 @@ pub class MainVisitor < TypeNodeHost
     signature = CallSignature.new(lib_fun.name, types, named_types, false)
     signature.autocast_nodes = node.args
     signature.named_autocast_nodes = named_nodes
-    return true unless CallMatch.attempt(ts, signature, definition, @program, @program).match.nil?
+    taking = Def.new(lib_fun.name, header.args.map { |arg| fun_parameter(arg) }, Nop.new).at(header)
+    return true unless CallMatch.attempt(ts, signature, taking, @program, @program).match.nil?
     message = CallFailure.first_line(@program, ts, lib_fun.name, types, [definition], true)
     hint = OverloadsHint.new(node, lib_fun.name, @program, [definition], node.args)
     named_place = "expected argument "
     hint.argument = keyed_argument(node, node.args, message[named_place.size, message.size - named_place.size].split(' ')[0]) if message.starts_with?(named_place)
     told_overloads(node, message, hint)
     false
+  end
+
+  # A fun's parameter as its type takes an argument (hosted TypeDeclarationVisitor#visit(FunDef) gives it a type, no
+  # restriction): a proc type written with an arrow that returns nothing takes a proc of any result, as `Proc(T, Nil)` does.
+  private def fun_parameter(arg : Arg) : Arg
+    arrow = arg.restriction
+    return arg unless arrow.is_a?(ProcNotation)
+    output = arrow.output
+    nothing = output.nil? || lookup_under(output, nil).is_a?(VoidType)
+    parts = (arrow.inputs || [] of ASTNode).dup
+    parts << (nothing ? Path.global("Nil") : output.as(ASTNode))
+    copy = arg.clone.as(Arg)
+    copy.restriction = Generic.new(Path.global("Proc"), parts).at(arrow)
+    copy
   end
 
   # The fun the program declares at its top level under *name*, or nil.

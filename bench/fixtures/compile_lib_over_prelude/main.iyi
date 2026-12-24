@@ -1,0 +1,25 @@
+# A lib that declares a C function the prelude defines itself (`memcpy`) takes its place: the program links C's. A program's own
+# `fun` that returns Void answers nil whatever its body does, and its parameter `Int32 -> Void` takes a proc of any result.
+@[Unsafe("calls C")]
+lib LibOver
+  fun memcpy(to : Void*, from : Void*, count : UInt64) : Void*
+end
+
+fun over_set(p : Int32*, x : Int32) : Void
+  p.value = x
+end
+
+fun over_each(f : Int32 -> Void, n : Int32) : Void
+  i = 0
+  while i < n
+    f.call(i)
+    i += 1
+  end
+end
+
+a = 1
+b = 2
+LibOver.memcpy(pointerof(a).as(Void*), pointerof(b).as(Void*), 4_u64)
+puts a, over_set(pointerof(a), 7).inspect, a
+over_each(->(x : Int32) { puts x }, 2)
+over_each(->(x : Int32) { puts x + 5; x }, 1)

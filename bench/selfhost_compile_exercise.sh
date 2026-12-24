@@ -878,6 +878,10 @@ block_splat_port() {
 abstract_arguments_port() {
   prelude_port abstract_arguments "$REPO/bench/fixtures/compile_abstract_arguments" main.iyi
 }
+# A block inside a proc literal that a constant or a class variable is first given.
+initializer_blocks_port() {
+  prelude_port initializer_blocks "$REPO/bench/fixtures/compile_initializer_blocks" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1934,6 +1938,15 @@ if prelude_shipped abstract_arguments "$REPO/bench/fixtures/compile_abstract_arg
   echo "  compile_abstract_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_arguments.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_abstract_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped initializer_blocks "$REPO/bench/fixtures/compile_initializer_blocks" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_initializer_blocks.txt")" = "$(printf '3\n6\nsum 40\neven 2\nover 3\n11\n16\n5\n4\ntrue\nfalse')" ] \
+   && initializer_blocks_port; then
+  echo "  compile_initializer_blocks: identical stdout ($(tr -d '\r' < "$WORK/out_cr_initializer_blocks.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_initializer_blocks diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4699,6 +4712,13 @@ mutate_compiler_source "a tuple that holds Number takes no tuple" \
   '      if restriction.error && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
   '      if false && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
   -- check_port_fn abstract_arguments_port
+# Hosted lowers the value as a def of its own, with its vars analysed.
+mutate_compiler_source "an initializer's proc literals have no closure facts" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '  low.current_context.closure_facts = facts
+  captured = frame.closured.map' \
+  '  captured = frame.closured.map' \
+  -- check_port_fn initializer_blocks_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

@@ -2739,6 +2739,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler builds a table of procs that use blocks.**
+  `OPS = {"sum" => ->(list : Array(Int32)) : Int32 { ... list.each { |x|
+  ... } ... }}`, a constant or class variable whose first value holds a
+  proc with a block that a def keeps, was refused with "a local of the
+  enclosing code without closure facts".
+
 - **The self-hosted compiler refuses an exported def without its types.**
   `pub def total(numbers : Array(Int32))` in a module file compiled; hosted
   asks for the return type, and for each parameter's, where the def is

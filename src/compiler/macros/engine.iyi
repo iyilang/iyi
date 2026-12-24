@@ -79,9 +79,6 @@ pub class MacroEngine
   # Whether this expands a derive, or a def one wrote (`run` is refused in one).
   property in_derive : Bool = false
   property silent : Bool = false
-  # Whether the site being expanded is in a def's body: such a site is expanded once for each instance of the def, and runs
-  # its programs each time. A site anywhere else is one run, however many passes expand it.
-  property site_in_def : Bool = false
   # The program whose counter names the expansions' `%var`s, once the engine has been given one (`adopt`).
   @temp_names : NormalizerProgram? = nil
   property confinement : MacroConfinement? = nil
@@ -211,14 +208,6 @@ pub class MacroEngine
 
   # The file a node was written in: the file a macro's confinement is judged
   # by. "" when the node has no location.
-  def site_run_key(site : ASTNode) : String
-    if loc = site.location
-      # The site itself too: a pragma can give two sites the same place.
-      return "#{loc.macro_origin}|#{loc.filename}:#{loc.line_number}:#{loc.column_number}|#{site.object_id}"
-    end
-    ""
-  end
-
   def self.shown_file_of(location : Location?) : String
     if loc = location
       loc.filename
@@ -246,7 +235,6 @@ pub class MacroEngine
   def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, top_site : Bool = false, macro_def : Def? = nil, site_at : Location? = nil, all_declared : Bool = false) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.inline_site = true
-    interp.run_site = site_run_key(site) unless @site_in_def
     interp.confinement = @confinement
     interp.runner = @runner
     interp.in_derive = @in_derive

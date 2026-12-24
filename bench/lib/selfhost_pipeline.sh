@@ -7505,10 +7505,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
         '#{resolved.join(":")}' '#{search_path.join(":")}' \
         -- macro_run_cache_mutation || status=1
     fi
-    # A site in a type body is one run, however many passes expand it.
-    prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
-      '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \
-      -- prelude_mutation pipeline_macro_run_class || status=1
     # A location pragma in the text a program writes is read where the lexer reads a comment's start, not inside a comment.
     prove_mutation "a location pragma inside a comment of a macro's code is read" "$REPO/src/compiler/syntax/lexer.iyi" \
       $'    size = @source.bytesize\n    ptr = @source.to_unsafe\n    pos = @pos\n    while pos < size\n      b = ptr[pos].to_i\n      break if b >= 0x80 || b == 10 || b == 0\n      pos = pos + 1\n    end\n    @pos = pos\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \

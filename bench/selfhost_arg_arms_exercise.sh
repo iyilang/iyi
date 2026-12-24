@@ -104,8 +104,8 @@ check_arms_impl() {
   printf '%s\n' 'arms=0 cover=false' 'error=undefined constant MissingType' > "$WORK/expected"
   cmp -s "$WORK/unresolved-partial" "$WORK/expected" || return 1
   oracle_result sem_arms_unresolved_partial "$WORK/unresolved-partial-oracle" refuse 'undefined constant MissingType' || return $?
-  # Named outside the sem_arms_ family, which the typed-bodies gate floors file by file. A generic's argument that names nothing is the def's own failure, not hosted's error for the call: the arm is passed over,
-  # and the error is reported only when no arm matches.
+  # Named outside the sem_arms_ family, which the typed-bodies gate floors file by file. A missing name in a generic's argument is
+  # never read for a value that is no instance of the generic: the arm does not match, and the call names the arm that is left.
   arm_probe arg_arms_unresolved_soft consume > "$WORK/unresolved-soft" || return $?
   printf '%s\n' 'arms=1 cover=false' 'main#consume:Int32' > "$WORK/expected"
   cmp -s "$WORK/unresolved-soft" "$WORK/expected" || return 1
@@ -277,9 +277,9 @@ prove_mutation 'module-only walk does not search the superclass' "$REPO/src/comp
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
   '    unless autocast && false' -- check_arms || status=1
-prove_mutation 'unresolved restrictions are reported only when no arm matches' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
-  '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1
+prove_mutation 'a missing name the argument never makes hosted read refuses the call' "$REPO/src/compiler/semantic/match.iyi" \
+  '      return MatchAttempt.none if missing' \
+  '      return MatchAttempt.hard(message) if missing' -- check_arms || status=1
 prove_mutation 'autocast compares every viable overload' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?' \
   '          return Matches.new(matches, true) if arm.exact' -- check_arms || status=1

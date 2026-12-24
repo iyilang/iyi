@@ -10472,7 +10472,8 @@ pub class MainVisitor < TypeNodeHost
                       # The result is the literal's Proc return type, not the Block type.
                       set_type(blk, @program.no_return_type)
                     else
-                      resolved_output = lookup_def_return(output, rec_type, target_def)
+                      # A generic with subclasses is any of them here as in the inputs (`-> Step(T)`).
+                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, rec_type, target_def))
                       set_type(blk, resolved_output.as(Type))
                     end
                     if free_names = target_def.free_vars

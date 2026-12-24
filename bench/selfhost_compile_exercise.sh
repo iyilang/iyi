@@ -818,6 +818,10 @@ cast_failure_port() {
   printf '%s\n' "the port's failed cast says: $(head -1 "$WORK/iyi_cast_failure.err")" > "$WORK/why"
   return 1
 }
+# A union of a generic and its free variable binds the variable by the alternative that takes the argument.
+union_free_var_port() {
+  prelude_port union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi
+}
 # A union written as the restriction of a named, splatted or double splatted parameter takes its alternatives alone.
 restriction_kinds_port() {
   prelude_port restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi
@@ -1512,6 +1516,15 @@ if [ "$(grep -o 'Cast from .* failed' "$WORK/cr_cast_failure.err")" = "Cast from
   echo "  compile_cast_failure: identical message (Cast from Line to Round failed)"
 else
   echo "  FAIL: compile_cast_failure: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_free_var.txt")" = "$(printf 'either Float64\neither Int32\neither Array(Int32)\neither Array(Float64)\neither String\neither Int32\nboth Int32 Array(Int32) Int32\nboth Int32 Int32 Int32\nany Array(Int32) String\nany Array(Int32) Array(Int32)\neither Bool\neither Char\neither (Int32 | String)')" ] \
+   && union_free_var_port; then
+  echo "  compile_union_free_var: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_free_var.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_union_free_var diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4118,6 +4131,18 @@ mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   $'    @needs_type_filters = 0\n    result = visit_nilable_cast(self, node)' \
   $'    result = visit_nilable_cast(self, node)' \
   -- check_port_fn cast_no_narrow_port
+# The free variable an earlier alternative of the union bound stays bound to it.
+mutate_compiler_source "Array(T) | T given an array takes nothing" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        if bare_name && bound.has_key?(bare_name)' \
+  '        if bare && bare_name && bound.has_key?(bare_name)' \
+  -- check_port_fn union_free_var_port
+# A bare variable takes the argument though a later alternative binds otherwise.
+mutate_compiler_source "T | Array(T) given an array takes nothing" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '          return false if conflict && !met && !(single' \
+  '          return false if conflict && !met && !(false' \
+  -- check_port_fn union_free_var_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
   "$REPO/src/compiler/semantic/match.iyi" \

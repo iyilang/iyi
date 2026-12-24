@@ -11888,7 +11888,8 @@ pub class TopLevelVisitor < Visitor
 
     if rec = node.receiver
       if rec.is_a?(Var) && rec.as(Var).name == "self"
-        target_type = @current_type.metaclass
+        # Hosted Program#metaclass is the program: `def self.go` at the top level is `def go`.
+        target_type = @current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass
       else
         raise_at(rec, "def receiver can only be a Type or self") if rec.is_a?(Var)
         rec_type = @program.lookup_type_node(rec, @current_type)

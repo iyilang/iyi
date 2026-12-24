@@ -283,7 +283,7 @@ prove_mutation 'a claim is dropped by a call a macro expanded' "$REPO/src/compil
 prove_mutation 'a claim is dropped by macro code' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)' '    nil' -- check_site_mutation claim_macro_if as-written m-claim-macro || exit 1
 prove_mutation 'a class variable written in a class body reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if root_written(node.name)' '      if false && root_written(node.name)' -- check_site_mutation class_body_write pooled m-root || exit 1
+  '        found[write.var.object_id] = "at line #{write.line}" unless found.has_key?(write.var.object_id)' '        nil' -- check_site_mutation class_body_write pooled m-root || exit 1
 prove_mutation 'a splat handing on a proc is read as no hand' "$REPO/src/compiler/semantic/share_reach.iyi" \
   "          unsure(\"a splat at #{arg.location} hands on a proc, which hosted's cleaned call matches to a parameter\") if type.to_s.includes?(\"Proc(\")" \
   '          nil' -- check_site_mutation splat_proc pooled m-splat || exit 1

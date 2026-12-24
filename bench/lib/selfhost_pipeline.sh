@@ -4863,7 +4863,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_private_restriction_unprobed "private constant Shelf::Inn referenced" || status=1
   prove_mutation "a proc argument is not restricted by a written proc type that names a free variable" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)' '    if false' -- \
+    $'    if node.is_a?(ProcNotation)\n      return ArgRestriction.restrict_proc(' $'    if false\n      return ArgRestriction.restrict_proc(' -- \
     builds_mutation_check pipeline_block_free_nilable "expected argument #1 to 'Guard(Array(Int32))#held' to be (T -> R | ::Nil)" || status=1
   prove_mutation "a proc argument binds no free variable of a written proc type" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \

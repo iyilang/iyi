@@ -616,7 +616,8 @@ pub class ArgRestriction
     if node.is_a?(Generic) && FreeBindings.mentions?(node, free)
       return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)
     end
-    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)
+    # By its parts, free names in it or not: `Int32 -> Base` takes a proc whose result is a Sub, `Proc(Int32, Base)` does not.
+    if node.is_a?(ProcNotation)
       return ArgRestriction.restrict_proc(ts, scope, node.as(ProcNotation), arg_type, owner, free, bound, self_type)
     end
     if FreeBindings.mentions?(node, free)
@@ -890,7 +891,9 @@ pub class ArgRestriction
   # proc of another result, which implements the type it names all the same.
   def self.reads_written_arguments?(written : ASTNode?) : Bool
     return false unless written.is_a?(Generic)
-    written.type_vars.any? { |argument| argument.is_a?(Union) || argument.is_a?(ProcNotation) || ArgRestriction.reads_written_arguments?(argument) }
+    return true if written.type_vars.any? { |argument| argument.is_a?(Union) || argument.is_a?(ProcNotation) || ArgRestriction.reads_written_arguments?(argument) }
+    named = written.named_args
+    !named.nil? && named.any? { |argument| argument.value.is_a?(Union) || argument.value.is_a?(ProcNotation) || ArgRestriction.reads_written_arguments?(argument.value) }
   end
 
   # A union restriction with no free names (`Mod | Unres`, `Ty?`), as hosted Type#restrict(other : Union) and

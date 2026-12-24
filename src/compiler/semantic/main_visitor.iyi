@@ -2152,6 +2152,7 @@ pub class MainVisitor < TypeNodeHost
   def replace_class_var(mod_type : ModuleType, name : String, mv : MetaTypeVar) : Nil
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local
+      mv.location = old.location if mv.location.nil?
     end
     mod_type.class_vars[name] = mv
     nil
@@ -11402,6 +11403,12 @@ pub class MainVisitor < TypeNodeHost
       else
         return @program.nil_type
       end
+    end
+
+    # An artifact's declaration without its body answers what it declares.
+    if target_def.header_only
+      rt = target_def.return_type
+      return rt ? return_contract(rt, rec_type, target_def) : @program.nil_type
     end
 
     # A requirement supplies a return contract. Keep its absent implementation out

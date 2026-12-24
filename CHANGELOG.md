@@ -2828,6 +2828,14 @@
 
 ### Fixed
 
+- **A mark helper no longer takes the next mark's finish.** The first
+  helper to join a mark read whether that mark asks a finish after it had
+  counted itself done. Held off its core there until the next mark had
+  begun, it stopped the program while that mark's helpers were at work,
+  and the program ended with "a round of the mark began with a worker
+  counted in". It needs two helpers and an overloaded machine; no run
+  outside a forced one is known to have met it. 0.22.0 has it too.
+
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
   needs `@[Unsafe]` was refused at the parameter, a generic made over a

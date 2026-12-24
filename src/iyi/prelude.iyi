@@ -7203,6 +7203,14 @@ require "./file"
             IyiHeap.write64(w + W_BYTES, 0_u64)
             IyiHeap.write64(w + W_BLACK, drain(w))
             fold_helper(w)
+            # Whether this round asks a finish, read before this helper
+            # counts itself done: the round waits for that count, and past
+            # it the flag may be the next mark's. Read after it, the first
+            # taker of a round that asks none - a stopped mark, a second
+            # stop's remainder - held off its core until the next mark had
+            # raised the flag took that mark's finish, before its permits
+            # were open, and the second stop ran beside its helpers.
+            finishes = slot == 0_u64 && pool_word(POOL_FINISH).value.get != 0_u64
             pool_word(POOL_HELPERS_DONE).value.add(1_u64)
             # Beside the program, the drain's end is not the mark's: the
             # first taker closes the round, so that a helper still waking
@@ -7210,7 +7218,7 @@ require "./file"
             # for the helpers that took one - never for a count asked, a
             # promise a missing helper would have to keep - and takes the
             # second stop.
-            if slot == 0_u64 && pool_word(POOL_FINISH).value.get != 0_u64
+            if finishes
               pool_word(POOL_FINISH).value.set(0_u64)
               takers = close_mark_permits
               while pool_word(POOL_HELPERS_DONE).value.get < takers

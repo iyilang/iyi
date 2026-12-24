@@ -1,9 +1,9 @@
-# The driver of bench/parse_ahead_exercise.sh: the files a program names, parsed in pieces on several threads
+# The driver of bench/selfhost_parse_ahead_exercise.sh: the files a program names, parsed in pieces on several threads
 # (compiler/parse_ahead), beside the same files parsed whole.
 #
 #   FILE...     parses the files ahead and takes each tree as the loader does. Prints "left FILE" for one that has none, for
 #               the loader to parse, and "differs FILE: ..." for a tree that is not the one a whole parse makes.
-module parse_ahead_exercise
+module selfhost_parse_ahead_exercise
 
 import std/file
 import compiler/parse_ahead::{AheadFile, ParseAhead}

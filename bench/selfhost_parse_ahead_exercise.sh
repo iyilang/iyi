@@ -2,14 +2,14 @@
 # The files a program names are parsed on several threads before the loader reads them, a long one in pieces
 # (compiler/parse_ahead). The tree a file gets so must be the one a whole parse makes, or there must be none.
 #
-# 1. The driver (bench/parse_ahead_exercise.iyi) builds.
+# 1. The driver (bench/selfhost_parse_ahead_exercise.iyi) builds.
 # 2. The prelude and the standard library: every tree is a whole parse's, node by node with its place, at 2 and 8 threads,
 #    and all but the few files that ask for what only the loader's own parse knows have one.
 # 3. Long files written for the cuts: one that a cut would open inside a text, one with blocks named in every piece, one
 #    whose later pieces read a local of the first, one refused in the middle, one with a byte that is no character.
 # 4. Mutation proofs.
 #
-#   bench/parse_ahead_exercise.sh
+#   bench/selfhost_parse_ahead_exercise.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 REPO=$(pwd)
@@ -36,7 +36,7 @@ fail() { echo "FAIL: $*"; failed=1; }
 
 DRV="$WORK/ahead$EXE"
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path bench/parse_ahead_exercise.iyi)" >"$1.log" 2>&1
+  ./bin/iyi build -o "$(native_path "$1")" "$(native_path bench/selfhost_parse_ahead_exercise.iyi)" >"$1.log" 2>&1
 }
 
 # read_ahead DRV THREADS FILE...: the driver's output in $WORK/run.out; the status is 0 when it exited 0.

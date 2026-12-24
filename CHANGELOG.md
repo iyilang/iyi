@@ -1566,7 +1566,7 @@
   argument types, until a definition is added; a node holds its type and a
   call its target; a def is compared once with each overload of its name. The
   files a program names are parsed side by side before the loader reads them,
-  a long one in pieces. `bench/parse_ahead_exercise.sh` compares every tree of
+  a long one in pieces. `bench/selfhost_parse_ahead_exercise.sh` compares every tree of
   the prelude and the standard library with a whole parse's, and catches
   seven broken copies.
 

@@ -110,7 +110,6 @@ native_whole_program_exercise 11776
 native_win64_codegen_exercise 879
 native_win64_eh_exercise 861
 native_x86_64_exercise 372
-parse_ahead_exercise 1000
 selfhost_arg_arms_exercise 4209
 selfhost_ast_exercise 1013
 selfhost_bodies_1a_exercise 6359
@@ -157,6 +156,7 @@ selfhost_lsp_exercise 4270
 selfhost_macros_exercise 7257
 selfhost_native_process_exercise 4271
 selfhost_normalizer_exercise 7274
+selfhost_parse_ahead_exercise 1000
 selfhost_parser_exercise 1376
 selfhost_pipeline_1_exercise 5502
 selfhost_pipeline_2_exercise 5185

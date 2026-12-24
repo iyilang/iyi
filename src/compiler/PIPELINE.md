@@ -32,7 +32,7 @@ but its own. `bench/native_parallel_exercise.sh` holds this.
 The files are parsed on several threads too (`compiler/parse_ahead`), before the loader reads them: the files the program
 names are guessed from the lines that import and require, a long one is parsed in pieces of 16 KB and more, and the loader
 takes the tree of a file it reaches when text, name and package are the ones it was parsed with. It parses the file itself
-otherwise, and every refusal is the loader's own. `bench/parse_ahead_exercise.sh` compares the trees with whole parses.
+otherwise, and every refusal is the loader's own. `bench/selfhost_parse_ahead_exercise.sh` compares the trees with whole parses.
 
 A build that runs no optimizer pass and writes no IR, and whose heap is under 1 GiB when its program is typed
 (`CollectorGrowth::STREAM_HEAP`), does not wait for the lowering to end: the lowering, which stays on

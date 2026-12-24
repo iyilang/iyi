@@ -95,7 +95,7 @@ struct Marked
   def initialize(@x : Int32); end
 
   def bump
-    {% if @type.superclass.stringify == "Struct" %}
+    {% if @type.instance_vars[0].type.methods.size > 0 %}
       @x += 1
     {% end %}
   end
@@ -170,7 +170,7 @@ class Inner
   end
 
   def bump
-    {% if @type.superclass.stringify == "Reference" %}
+    {% if @type.instance_vars[0].type.methods.size > 0 %}
       inc
     {% end %}
   end
@@ -181,7 +181,7 @@ class Outer
 
   def go
     group do |g|
-      g.spawn { @inner.n } # hosted: stays; gap: macro method 'TypeNode#superclass' is not ported; site: self_field_macro
+      g.spawn { @inner.n } # hosted: stays; gap: macro method 'TypeNode#methods' is not ported; site: self_field_macro
       nil
     end
   end
@@ -1310,7 +1310,7 @@ group do |g|
   g.spawn { mark_x }              # hosted: parallel; gap: ReachProof; site: claim_uncertain
   g.spawn { texts.n }             # hosted: stays; site: for_constant
   g.spawn { top_texts.n }         # hosted: stays
-  g.spawn { type_texts.n }        # hosted: stays; gap: macro method 'TypeNode#constant' is not ported; site: type_texts
+  g.spawn { type_texts.n }        # hosted: stays; site: type_texts
   g.spawn { after_call_size }     # hosted: parallel; gap: ReachProof; site: claim_macro_call
   g.spawn { after_if_size }       # hosted: parallel; gap: ReachProof; site: claim_macro_if
   g.spawn { default_value.n }     # hosted: stays; site: default_value
@@ -1321,11 +1321,11 @@ group do |g|
   g.spawn { noted.n }             # hosted: stays; site: annotation_read
   g.spawn { noted_for.n }         # hosted: stays
   g.spawn { cut.n }               # hosted: stays; gap: macro method 'TypeNode#constant' is not ported; site: cut_splice
-  g.spawn { rebound.n }           # hosted: stays; gap: macro method 'TypeNode#constants' is not ported; site: rebound
+  g.spawn { rebound.n }           # hosted: stays; site: rebound
   g.spawn { names.n }             # hosted: parallel; site: names_args
   g.spawn { other_arg_name.n }    # hosted: stays; site: other_arg_name
-  g.spawn { const_downcase.n }    # hosted: stays; gap: macro method 'TypeNode#constants' is not ported; site: const_downcase
-  g.spawn { downcase_for.n }      # hosted: stays; gap: macro method 'TypeNode#constants' is not ported; site: const_downcase_for
+  g.spawn { const_downcase.n }    # hosted: stays; site: const_downcase
+  g.spawn { downcase_for.n }      # hosted: stays; site: const_downcase_for
   g.spawn { pasted_name.n }       # hosted: stays; site: pasted_name
   g.spawn { repeat_paste.n }      # hosted: stays; site: repeat_paste
   g.spawn { ext_arg_name.n }      # hosted: stays; site: ext_arg_name

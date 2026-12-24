@@ -1,0 +1,6 @@
+module where/plain
+
+pub def plain_names : Nil
+  puts __FILE__
+  puts __DIR__
+end

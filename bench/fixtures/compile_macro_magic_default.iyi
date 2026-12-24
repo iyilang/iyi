@@ -1,0 +1,49 @@
+# A macro parameter whose default is `__LINE__` or `__END_LINE__` takes the lines of the macro call, not of the macro
+# (hosted interpreter.cr expands the default at the call: `call.location`, `call.end_location`). Each putchar writes one
+# such line as a character code. The call written over several lines ends on its last.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+macro first_line(a = __LINE__)
+  {{a}}
+end
+
+macro last_line(a = __END_LINE__)
+  {{a}}
+end
+
+macro both(x, a = __LINE__, b = __END_LINE__)
+  LibC.putchar({{x}})
+  LibC.putchar({{a}})
+  LibC.putchar({{b}})
+end
+
+class Holder
+  macro here(a = __LINE__)
+    {{a}}
+  end
+
+  def line
+    here
+  end
+end
+
+macro nested
+  first_line
+end
+
+LibC.putchar(first_line)
+LibC.putchar(last_line)
+LibC.putchar(last_line(
+))
+LibC.putchar(first_line(
+))
+both(65)
+both(
+  66
+)
+both(67, b: 68)
+LibC.putchar(Holder.new.line)
+LibC.putchar(nested)

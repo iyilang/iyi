@@ -1,0 +1,7 @@
+# The same for a size written with a sign, in a written type (hosted `StaticArray(Int32, +2)`): a type of its own.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+pair : StaticArray(Int32, +2) = StaticArray(Int32, +2).new
+LibC.putchar(65)

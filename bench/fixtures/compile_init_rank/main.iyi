@@ -1,0 +1,15 @@
+# Built from this directory with the entry written `main.iyi` (bench/selfhost_compile_exercise.sh): an imported module's
+# initialiser is ranked by the module path its first import wrote (`mods/ie`), whatever directory the entry is in.
+# load.iyi, which main requires, imports two of the four modules (hosted records an import on the file that imports,
+# not on the file that requires it). The hash of the module paths runs them e, a, b, c, then Z: eabcZ. Ranked by the
+# file's name relative to the entry's directory, which is the file's own name when the entry has no directory (`ie`),
+# they run a, e, c, b.
+require "./load"
+import mods/ib
+import mods/ie
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(90)

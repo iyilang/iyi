@@ -1,0 +1,63 @@
+# A variable several initializers assign takes the merge of what each gives it (hosted guesses every assignment and merges
+# them): the one with a written type and the one with a default make `Int32 | String`, so a call of either runs.
+class K
+  getter a
+
+  def initialize(a = 1)
+    @a = a
+  end
+
+  def initialize(a : String, b)
+    @a = a
+  end
+end
+
+class F
+  getter a
+
+  def initialize(a : UInt8)
+    @a = a
+  end
+
+  def initialize(a = 1)
+    @a = a
+  end
+end
+
+class P
+  getter v
+
+  def initialize(@v : Int32)
+  end
+
+  def initialize(@v : String, other)
+  end
+end
+
+class R
+  getter v
+
+  def initialize(@v : Int32)
+  end
+
+  def reset
+    @v = "reset"
+  end
+end
+
+k = K.new(2)
+puts k.a
+puts typeof(k.a)
+s = K.new("s", 1)
+puts s.a
+puts K.new.a
+f = F.new(7_u8)
+puts f.a
+puts F.new(2).a
+puts typeof(f.a)
+puts P.new(1).v
+puts P.new("x", 2).v
+puts typeof(P.new(1).v)
+r = R.new(5)
+r.reset
+puts r.v

@@ -2,6 +2,7 @@ module compiler/syntax/ast
 
 import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/enums
+import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/token::{Keyword, TokenKind, NumberKind}
 import std/text
 
@@ -865,8 +866,35 @@ pub class SymbolLiteral < ASTNode
     h
   end
 
+  # Hosted Symbol.needs_quotes? (symbol.cr:65-100): an operator or `_` is written bare, and so is a name of letters,
+  # digits and `_` that does not start with a digit; anything else (a `?`, `!` or `=` suffix, an empty or non-ASCII
+  # text) is quoted.
+  def self.needs_quotes?(value : String) : Bool
+    case value
+    when "+", "-", "*", "&+", "&-", "&*", "/", "//", "==", "<", "<=", ">", ">=", "!", "!=", "=~", "!~"
+      return false
+    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "[]", "<=>", "===", "[]?", "[]=", "_"
+      return false
+    end
+    return true if value.bytesize == 0
+    i = 0
+    while i < value.bytesize
+      c = value.byte_at(i).unsafe_chr
+      digit = c >= '0' && c <= '9'
+      return true if i == 0 && digit
+      return true unless digit || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+      i = i + 1
+    end
+    false
+  end
+
+  # The symbol as the hosted printer writes it: `:` and the value, quoted when it needs quotes.
+  def self.text_of(value : String) : String
+    needs_quotes?(value) ? ":" + value.inspect : ":" + value
+  end
+
   def to_s_text(sb : StringBuilder) : Nil
-    sb << ":" << @value
+    sb << SymbolLiteral.text_of(@value)
   end
 end
 
@@ -1276,14 +1304,24 @@ pub class TupleLiteral < ASTNode
     h
   end
 
+  # Hosted ToSVisitor visit(TupleLiteral) (to_s.cr:1442-1456): `::Tuple.new` for an empty one, and a space inside the
+  # braces when the first element is itself written with braces, so that `{ {1, 2} }` does not read as `{{`.
   def to_s_text(sb : StringBuilder) : Nil
+    if @elements.empty?
+      sb << "::Tuple.new"
+      return
+    end
+    first = @elements[0]
+    space = first.is_a?(TupleLiteral) || first.is_a?(NamedTupleLiteral) || first.is_a?(HashLiteral)
     sb << "{"
+    sb << " " if space
     i = 0
     while i < @elements.size
       sb << ", " if i > 0
       @elements[i].to_s(sb)
       i = i + 1
     end
+    sb << " " if space
     sb << "}"
   end
 end
@@ -1298,7 +1336,9 @@ pub class MagicConstant < ASTNode
     MagicConstant.new(@name)
   end
 
-  # Defaults use the call's coordinates, never the declaration's location.
+  # A regular def's omitted defaults take the call's coordinates; those of an
+  # `initialize` called through the generated `new` take the `initialize`
+  # def's own (the caller passes the generated `new` as the anchor).
   # Location currently represents source or generated-text lines, without the
   # hosted VirtualFile's macro-expansion provenance.
   def expand_node(location : Location?, end_location : Location?) : ASTNode
@@ -1310,20 +1350,28 @@ pub class MagicConstant < ASTNode
     when TokenKind::MAGIC_FILE
       StringLiteral.new(MagicConstant.expand_file(location))
     when TokenKind::MAGIC_DIR
-      StringLiteral.new(MagicConstant.expand_dir(location))
+      StringLiteral.new(MagicConstant.expand_host_dir(location))
     else
       raise "BUG: unknown magic constant: #{@name}"
     end
   end
 
-  # `__FILE__`: the file the node is written in, spelled as hosted spells it (File.expand_path writes `\` on a Windows
-  # host, however the command line spelled the path).
+  # `__FILE__`: the file the node is written in, named as hosted names it (HostNames: the File.expand_path name, `\`
+  # throughout on a Windows host, however the command line spelled the path), or as a `#<loc:...>` pragma wrote it.
   def self.expand_file(location : Location?) : String
     return "?" unless location
-    {% if flag?(:win32) %}
-      return location.filename.split("/").join("\\")
-    {% end %}
-    location.filename
+    return location.filename if location.pragma_file
+    HostNames.of(location.filename)
+  end
+
+  # `__DIR__`: the directory of the file the node is written in, of the name hosted gives that file (HostNames).
+  def self.expand_host_dir(location : Location?) : String
+    return "?" unless location
+    return MagicConstant.expand_dir(location) if location.pragma_file
+    if dir = HostNames.dir_of(location.filename)
+      return dir
+    end
+    MagicConstant.expand_dir(location)
   end
 
   # Match the hosted File.dirname behavior, including repeated/trailing slashes.
@@ -3972,7 +4020,15 @@ pub class Def < ASTNode
   property macro_yields : Bool = false
   property no_inline : Bool = false
   property always_inline : Bool = false
+  # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.
   property share_annotated : Bool = false
+  # `@[Share(serial: workers)]`: the parameter whose literal 1 at a call keeps the def on the caller's thread.
+  property share_serial : String? = nil
+  # `@[Share(crossing: {tls: "..."})]`: the parameters the def hands to other threads, each with what to pass instead
+  # of a value that is not Share.
+  property share_crossing : Hash(String, String)? = nil
+  # `@[Share(elements: "...")]`: the values the def hands its block are read on several threads at once; the way out.
+  property share_elements : String? = nil
   # `@[Raises]` (hosted semantic/ast.cr 169, set by top_level_visitor.cr 3159): a call to the def is invoked inside
   # an MSVC handler's body (lower/helpers.iyi def_raises?).
   property raises : Bool = false
@@ -4075,6 +4131,9 @@ pub class Def < ASTNode
     d.no_inline = @no_inline
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated
+    d.share_serial = @share_serial
+    d.share_crossing = @share_crossing
+    d.share_elements = @share_elements
     d.raises = @raises
     d.no_preempt = @no_preempt
     d.from_derive = @from_derive
@@ -5282,7 +5341,13 @@ pub class Metaclass < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @name.to_s(sb)
+    name = @name
+    # Hosted visit(Metaclass): `Int32?.class` is a union without parentheses, and written bare it reads back as
+    # `Int32 | Nil.class`.
+    needs_parens = name.is_a?(Union) && !name.as(Union).parens?
+    sb << "(" if needs_parens
+    name.to_s(sb)
+    sb << ")" if needs_parens
     sb << ".class"
   end
 end
@@ -5501,8 +5566,25 @@ end
 
 pub class Union < ASTNode
   property types : Array(ASTNode)
+  # Written in parentheses: `(A | B)`, `(T, U -> V)`. Hosted keeps the parentheses a type was written in on the
+  # union (Union.parens), and prints them back.
+  property parens : Bool
 
-  def initialize(@types : Array(ASTNode) = [] of ASTNode)
+  def initialize(@types : Array(ASTNode) = [] of ASTNode, @parens : Bool = false)
+  end
+
+  def parens? : Bool
+    @parens
+  end
+
+  # Hosted Union.parens: a union written without parentheses takes them, any other node is wrapped in a union that has them.
+  def self.parens(type : ASTNode) : Union
+    if type.is_a?(Union) && !type.as(Union).parens?
+      union = type.as(Union)
+      union.parens = true
+      return union
+    end
+    Union.new([type] of ASTNode, true)
   end
 
   def singleton? : Bool
@@ -5510,7 +5592,7 @@ pub class Union < ASTNode
   end
 
   def clone_without_location : self
-    Union.new(clone_nodes(@types))
+    Union.new(clone_nodes(@types), @parens)
   end
 
   def accept_children(visitor) : Nil
@@ -5518,7 +5600,7 @@ pub class Union < ASTNode
   end
 
   def ==(other : self) : Bool
-    (@types == other.types)
+    (@types == other.types) && (@parens == other.parens?)
   end
 
   def ==(other : ASTNode) : Bool
@@ -5532,20 +5614,23 @@ pub class Union < ASTNode
   def hash : Int32
     h = 17
     h = 31 &* h &+ hash_val(@types)
+    h = 31 &* h &+ hash_val(@parens)
     h
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    sb << "(" if @parens
     if @types.size == 1
       print_dropping_proc_parens(@types[0], sb)
-      return
+    else
+      i = 0
+      while i < @types.size
+        sb << " | " if i > 0
+        @types[i].to_s(sb)
+        i = i + 1
+      end
     end
-    i = 0
-    while i < @types.size
-      sb << " | " if i > 0
-      @types[i].to_s(sb)
-      i = i + 1
-    end
+    sb << ")" if @parens
   end
 end
 

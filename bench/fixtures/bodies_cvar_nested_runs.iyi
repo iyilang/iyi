@@ -1,0 +1,21 @@
+# The statements of a class body run in order when the program starts: a class variable assigned in a branch or a block
+# of the body has the value the last of them gave it, beside the one assignment the initializer pass reaches.
+class K
+  @@a = 0
+  if true
+    @@a = 1
+  end
+  @@b = 0
+  [1].each { |e| @@b = 5 }
+
+  def self.a
+    @@a
+  end
+
+  def self.b
+    @@b
+  end
+end
+
+puts K.a
+puts K.b

@@ -135,7 +135,7 @@ forward_components_at_expected() {
     return $?
   fi
   local rc=0
-  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|69|71)' \
+  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(46|47|48|49|50|54|56|70|72)' \
     'argument type was omitted from a key|return type was omitted from a key|virtual argument type was erased|virtual return type was erased|same forwarded proc type did not share both keys|written blocks were merged|yielding blocks were merged|same-entry proc-only cache missed|proc-only cache accepted changed entry flow' \
     "$WORK/forward_components$EXE" || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
@@ -169,7 +169,7 @@ body_prove prove_mutation "class variable initializer uses its owner's metaclass
   "    inner.scope = owner.metaclass" \
   "    inner.scope = owner" -- bodies_at_floor || status=1
 body_prove prove_mutation "class variable literal is guessed before body typing" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      assign_class_var(target.as(ClassVar), node.value)" \
+  "      assign_class_var(target.as(ClassVar), value)" \
   "      nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "lib call result type" "$MAIN_VISITOR" \
   "set_type(node, target.result_type.as(Type))" \
@@ -227,13 +227,22 @@ body_prove prove_mutation "a block whose declared output is _ is checked against
   "$REPO/bench/fixtures/sem_bodies_block_output.iyi" || status=1
 # `T` of Mapper(T) in a def that Other(V) runs through `include Mapper(V)`: the scope finds the includer's V, and
 # only the module instance's own T (Int32) answers it; the mutant leaves the block parameter `Int32 | V`.
-body_prove prove_mutation "a type parameter is not read as the binding instance's own parameter" \
+# The instance's own parameter is read in three places that overlap, and either left alone still answers `T`: by
+# `instance.type_vars[name]` when the scope is the generic type's own (a generic module's instance defining the scope
+# reaches it), by `vars[name]` of the binding once the scope's answer is a type parameter, and by the name that answer
+# carries (`vars[found.name]`; the scope's `T` is Mapper's own). The proof takes `vars[node.as(Path).names[0]]?` away at
+# both its sites (prove_mutation_all) and the last read in the check, just before it builds.
+module_free_var_reads_off() {
+  mutation_with_line "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      if solved = vars[found.as(TypeParameterType).name]?' '      if solved = vars[""]?' \
+    typed_fixture_at_floor "$REPO/bench/fixtures/sem_bodies_module_free_var.iyi"
+}
+body_prove prove_mutation_all "a type parameter is not read as the binding instance's own parameter" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "        if bound = vars[node.as(Path).names[0]]?" \
-  '        if bound = vars[""]?' -- typed_fixture_at_floor \
-  "$REPO/bench/fixtures/sem_bodies_module_free_var.iyi" || status=1
+  'vars[node.as(Path).names[0]]?' \
+  'vars[""]?' -- module_free_var_reads_off || status=1
 body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISITOR" \
-  'literal = magic.expand_node(node.location, node.end_location).at(node)' \
+  'literal = magic.expand_node(anchor.location, anchor.end_location).at(node)' \
   'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1
 body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$MAIN_VISITOR" \
   "    filter_vars(cond_type_filters)
@@ -249,18 +258,18 @@ body_prove prove_mutation "while cond narrows its variable in the loop body" "$M
   "      filter_vars(cond_type_filters)" \
   "      nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "early exit in then branch narrows the rest of the body" "$MAIN_VISITOR" \
-  "        elsif then_unreachable
-          merged_vars[name] = else_var" \
-  "        elsif false
-          merged_vars[name] = else_var" -- bodies_at_floor || status=1
+  "      elsif then_unreachable
+        merged_vars[name] = else_var" \
+  "      elsif false
+        merged_vars[name] = else_var" -- bodies_at_floor || status=1
 # A variable no branch of an `if` rebinds keeps its type from before the `if` (hosted merge_if_var): the union
 # `(GMeta | Ty+ | Nil)` a negated `&&` makes reaches ucol_sink_keep and ucol_sink_and whole, where merging the
 # branches' types folds it into `(Ty+ | Nil)`. An assignment, a loop, a call with a block and an inner `if` that
 # cannot reach one branch each rebind it, so ucol_sink_assign/loop/block/early get the merged `(Ty+ | Nil)`.
 union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
-  "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
-  "        elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
+  "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "an assignment in a branch rebinds its variable" "$MAIN_VISITOR" \
   "      note_rebind(v.name)
       handler_assign(v.name, val_type)" \
@@ -275,15 +284,15 @@ body_prove prove_mutation "a call with a block in a branch rebinds every variabl
   "    note_rebind_all if node.block || node.block_arg" \
   "    nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "an inner if that does not keep a variable rebinds it for the outer branch" "$MAIN_VISITOR" \
-  "      unless restored || (then_var && else_var && then_frame.untouched?(name) && else_frame.untouched?(name))" \
-  "      if false" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "    unless restored || (then_var && else_var && then_frame.untouched?(name) && else_frame.untouched?(name))" \
+  "    if false" -- typed_fixture_at_floor "$union_fixture" || status=1
 # ucol_dead: the then branch's filter leaves `t` no type and neither branch rebinds it, so hosted keeps the union.
 body_prove prove_mutation "a variable one branch's filter left no type keeps its type from before the if" "$MAIN_VISITOR" \
-  "          if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)" \
-  "          if cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "        if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)" \
+  "        if cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
 # ucol_untyped: an assignment whose value has no type still rebinds `t`, so the outer `if` folds the union as hosted.
 body_prove prove_mutation "an assignment of a value with no type rebinds its variable" "$MAIN_VISITOR" \
-  "        # Still a new binding (hosted: a MetaVar of its own), so no enclosing branch keeps the variable it had.
-        note_rebind(name)" \
-  "        nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"
+    note_rebind(name)" \
+  "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"" -- typed_fixture_at_floor "$union_fixture" || status=1
 bodies_verdict

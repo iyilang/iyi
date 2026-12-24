@@ -1,0 +1,12 @@
+# A struct is checked as a class is.
+struct Pair
+  def initialize(flag : Bool)
+    @left = 1 if flag
+  end
+
+  def left : Int32
+    @left
+  end
+end
+
+puts Pair.new(true).left

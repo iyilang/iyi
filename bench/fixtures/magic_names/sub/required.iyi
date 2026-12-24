@@ -1,0 +1,9 @@
+macro caller_file
+  puts {{ @caller.first.filename }}
+end
+
+def required_names : Nil
+  puts __FILE__
+  puts __DIR__
+  caller_file
+end

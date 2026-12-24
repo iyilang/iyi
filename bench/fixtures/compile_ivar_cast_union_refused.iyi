@@ -1,0 +1,9 @@
+class K
+  def initialize(a : Int32)
+    @v = a.as(Object | Reference)
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  0
+end

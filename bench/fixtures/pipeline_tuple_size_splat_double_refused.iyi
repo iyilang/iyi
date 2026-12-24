@@ -1,0 +1,6 @@
+# The splat doubles with each call: hosted refuses it when the tuple reaches 512 elements, at the first call that passes 300.
+def f(*a)
+  f(*a, *a)
+end
+
+f(1)

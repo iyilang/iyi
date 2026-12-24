@@ -1,0 +1,75 @@
+import wrapper::{wrap, pad, each_twice, line}
+
+# A class that has a method of the imported function's name (a getter, a one-argument method) and calls the function with
+# another count of arguments: its own defs match nothing, so the imported one is asked next.
+class Label
+  getter wrap : Bool
+  property pad : Int32
+
+  def initialize(@wrap : Bool = false, @pad = 0)
+  end
+
+  def total : Int32
+    wrap(1, 2, 3)
+  end
+
+  def padded : String
+    pad("ab", 5)
+  end
+
+  def twice : Int32
+    sum = 0
+    each_twice(4) { |x| sum += x }
+    sum
+  end
+
+  def own : Bool
+    wrap
+  end
+
+  def shifted : Int32
+    pad
+  end
+end
+
+struct Cell
+  def wrap(flag : Bool) : String
+    flag ? "own" : "no"
+  end
+
+  def both : String
+    wrap(true) + wrap(1, 1, 1).to_s
+  end
+end
+
+label = Label.new(true, 3)
+puts label.total
+puts label.padded
+puts label.twice
+puts label.own
+puts label.shifted
+puts Cell.new.both
+
+# A method of an abstract class, run on its subclasses, calls an imported function: no dispatch over the receiver's subtypes.
+abstract class Logger
+  def request(n : Int32) : String
+    write(line(n))
+  end
+
+  abstract def write(message : String) : String
+end
+
+class Quiet < Logger
+  def write(message : String) : String
+    "quiet " + message
+  end
+end
+
+class Loud < Logger
+  def write(message : String) : String
+    "LOUD " + message.upcase
+  end
+end
+
+loggers = [Quiet.new, Loud.new] of Logger
+loggers.each { |l| puts l.request(2) }

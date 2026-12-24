@@ -1,0 +1,4 @@
+# Blocks nested 16 deep, each the block of a `map` (`def map(& : T -> U) : Array(U) forall U`): the call types its block
+# before the body to bind `U` and again at the yield, so a block written inside it was reached twice at every level and the
+# typing of the levels inside it doubled with each (2^16 here; hosted types a block once).
+puts([1].map { |x15| [1].map { |x14| [1].map { |x13| [1].map { |x12| [1].map { |x11| [1].map { |x10| [1].map { |x9| [1].map { |x8| [1].map { |x7| [1].map { |x6| [1].map { |x5| [1].map { |x4| [1].map { |x3| [1].map { |x2| [1].map { |x1| [1].map { |x0| 1 } } } } } } } } } } } } } } } })

@@ -4,7 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, UnionMetaclassType, UnionType, VoidType}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 import compiler/types/intersect::{TypeIntersect}
 
@@ -111,6 +111,21 @@ pub class TypeRestrictions
     if type.is_a?(UnionMetaclassType)
       return union_metaclass_restricted(type.as(UnionMetaclassType), restriction)
     end
+    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(type)
+      # Hosted Type#restrict(Type): `self == other` is the only way to a type variable's holding the metaclass, and the
+      # variable holds its virtual one.
+      return nil if names_metaclass?(type, restriction)
+    end
+    if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(member) }
+      # A generic instance's metaclass that hosted holds as its virtual one, among other members: each restricted on its own.
+      pieces = [] of Type
+      type.as(UnionType).union_types.each do |member|
+        if restricted = restrict(program, member, restriction)
+          pieces << restricted
+        end
+      end
+      return TypeIntersect.union_or_nil(program, pieces)
+    end
     if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }
       # Hosted UnionType#restrict: each member restricted on its own.
       pieces = [] of Type
@@ -135,10 +150,29 @@ pub class TypeRestrictions
     nil
   end
 
+  # Whether a restriction that names *type*, or a union member of it that hosted holds as its virtual metaclass,
+  # takes nothing of it (TypeQueries.virtualizing_metaclass?).
+  def self.virtual_gap?(type : Type, restriction : Type) : Bool
+    return false unless TypeQueries.virtualizing_any?(type)
+    return true if names_metaclass?(type, restriction)
+    type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| TypeQueries.virtualizing_metaclass?(member) && names_metaclass?(member, restriction) }
+  end
+
+  # Whether *restriction* is *type*, or a union with *type* among its members.
+  def self.names_metaclass?(type : Type, restriction : Type) : Bool
+    return true if restriction == type
+    if restriction.is_a?(VirtualMetaclassType) && type.is_a?(GenericClassInstanceMetaclassType)
+      # The variable holds the metaclass as its virtual one, which GenericClassInstanceMetaclassType#restrict does not take.
+      return restriction.as(VirtualMetaclassType).instance_type.base_type.object_id == type.as(GenericClassInstanceMetaclassType).generic_instance_type.object_id
+    end
+    restriction.is_a?(UnionType) && restriction.as(UnionType).union_types.any? { |member| names_metaclass?(type, member) }
+  end
+
   # Hosted Type#restrict(Type) (restrictions.cr:841-856) of a union's metaclass, a GenericClassInstanceMetaclassType
   # over the union: itself, or a restriction one of its parents (Union.class, Class, Value, Object) is a restriction
   # of. This is no filter: `is_a?(Class)` meets common_descendent, which gives nil.
   def self.union_metaclass_restricted(type : UnionMetaclassType, restriction : Type) : Type?
+    return nil if TypeQueries.virtualizing_metaclass?(type) && names_metaclass?(type, restriction) && !restriction.is_a?(UnionType)
     return type if restriction == type
     if restriction.is_a?(UnionType)
       return restriction.as(UnionType).union_types.any? { |member| !union_metaclass_restricted(type, member).nil? } ? type : nil

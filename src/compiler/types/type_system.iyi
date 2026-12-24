@@ -39,6 +39,12 @@ pub class TypeSystem < TypeHook
     TypeQueries.virtual_type(type)
   end
 
+  def union_member_refusal(type : Type) : String?
+    lookup = TypeLookup.new(@instances)
+    return nil if lookup.can_be_stored?(type)
+    "can't use #{lookup.shown(type)} in unions yet, use a more specific type"
+  end
+
   # iyi: an unresolvable written type is refused in strict mode, as before. Total mode answers
   # an UnresolvedType, as `refuse_constant` does, so the caller records the node untyped and the
   # pass goes on: one name the program cannot resolve no longer loses the whole file.
@@ -160,8 +166,8 @@ pub class TypeSystem < TypeHook
     @instances.pointer_of(element_type)
   end
 
-  def static_array_of(element_type : Type, size : Int64) : StaticArrayInstanceType
-    @instances.static_array_of(element_type, size)
+  def static_array_of(element_type : Type, size : Int64, literal : NumberLiteral? = nil) : StaticArrayInstanceType
+    @instances.static_array_of(element_type, size, literal)
   end
 
   def metaclass_of(type : Type) : Type

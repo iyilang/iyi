@@ -1,0 +1,63 @@
+# `ReferenceStorage(T)` written against a type parameter is instantiated before T is bound (a restriction, a variable or a
+# field of a generic class or struct): hosted accepts the parameter there and the binding checks it.
+@[Unsafe("the objects live in stack storage this program owns")]
+module pipeline_reference_storage_param
+
+import std/reference_storage::{ReferenceStorage}
+
+class Item
+  getter v : Int32
+
+  def initialize(@v : Int32)
+  end
+end
+
+class Holder(T)
+  @kept : ReferenceStorage(T)?
+
+  def initialize
+    @kept = nil
+  end
+
+  def read(storage : ReferenceStorage(T)) : T
+    storage.to_reference
+  end
+
+  def keep(storage : ReferenceStorage(T)) : Nil
+    @kept = storage
+  end
+
+  def kept : T?
+    if storage = @kept
+      storage.to_reference
+    end
+  end
+
+  def build : T
+    storage = uninitialized ReferenceStorage(T)
+    T.unsafe_construct(pointerof(storage), 3)
+    read(storage)
+  end
+end
+
+struct Slot(T)
+  getter store : ReferenceStorage(T)
+
+  def initialize(@store : ReferenceStorage(T))
+  end
+
+  def size : Int32
+    sizeof(ReferenceStorage(T))
+  end
+end
+
+holder = Holder(Item).new
+puts holder.build.v
+puts holder.kept.nil?
+storage = uninitialized ReferenceStorage(Item)
+Item.unsafe_construct(pointerof(storage), 8)
+holder.keep(storage)
+if item = holder.kept
+  puts item.v
+end
+puts Slot(Item).new(storage).size == instance_sizeof(Item)

@@ -1,7 +1,8 @@
 module compiler/macros/methods
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, Visibility, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, Primitive, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Union, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
@@ -9,25 +10,12 @@ import compiler/platform/flags::{PlatformFlags}
 import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
-import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/macros/numbers::{MacroNumbers}
+import compiler/macros/type_facts::{LoadOrder, MacroInstanceVarFact, MacroTypeFacts}
 import std/file::{File}
 import std/text
 import std/file::{File}
 import std/unicode::{Unicode}
-
-# Whether a node holds a string interpolation with a part that is not a literal (a heredoc, or `"a#{"b"}"`, is a
-# StringInterpolation of literals only, which hosted holds as a string). The interpreter evaluates the elements of a
-# tuple, array, hash, named tuple or range it is handed, and evaluating an interpolation folds it (x1 where hosted keeps
-# `x#{1}`), so a collection taken from an annotation, a variable's default or a def's argument default that holds one is
-# refused by name. An interpolation alone is printed as written, never evaluated.
-class InterpolationProbe < Visitor
-  getter found : Bool = false
-
-  def visit(node : StringInterpolation) : Bool
-    node.expressions.each { |part| @found = true unless part.is_a?(StringLiteral) }
-    false
-  end
-end
 
 # Whether a def's body holds a `yield` of its own (a nested def's is its own).
 class DefYieldFinder < Visitor
@@ -49,30 +37,101 @@ pub class MacroMethods
   @@method_error : String? = nil
   # Where the macro site being expanded is written, set only for a site in top-level code (not a def body), whose
   # `{{ }}` hosted expands in source order: a type's defs or annotations written after it are not yet there for
-  # hosted (see declared_after_site?). Nil for every other expansion.
+  # hosted (see site_order). Nil for every other expansion.
   @@site : Location? = nil
 
   def self.site=(value : Location?) : Location?
     @@site = value
   end
 
-  # Whether a declaration at *at* comes after the site in the same file (or has no place), so hosted, which reads the
-  # type where the site stands, would not have seen it.
-  def self.declared_after_site?(at : Location?) : Bool
+  # Whether the site stands in top-level code or a type body, not in a def's body.
+  def self.top_site? : Bool
+    !@@site.nil?
+  end
+
+  # Whether the expansion in progress is a derive's (or a def a derive wrote): `subclasses`, `all_subclasses` and
+  # `includers` are not available there (hosted TypeNode.refuse_in_derive).
+  @@in_derive : Bool = false
+
+  def self.in_derive=(value : Bool) : Bool
+    @@in_derive = value
+  end
+
+  # Whether every declaration is read when the site expands (a `finished` hook), so none is after it.
+  @@all_declared : Bool = false
+
+  def self.all_declared=(value : Bool) : Bool
+    @@all_declared = value
+  end
+
+  def self.all_declared? : Bool
+    @@all_declared
+  end
+
+  # The defs whose own visibility the port made protected (an `initialize` hosted keeps public, and gives its `new`):
+  # `Def#visibility` answers public for them.
+  @@defaulted_public : Set(UInt64) = Set(UInt64).new
+
+  def self.defaulted_public : Set(UInt64)
+    @@defaulted_public
+  end
+
+  # The order the program's files are read in (hosted loads a file where its require or import is written), set by the
+  # program the macros read the types of.
+  @@load_order : LoadOrder? = nil
+
+  def self.load_order=(value : LoadOrder?) : LoadOrder?
+    @@load_order = value
+  end
+
+  # Where a declaration at *at* stands against the site: 0 when hosted, which reads a top-level site where it stands,
+  # has read it; 1 when it is written after the site, which hosted has not read; 2 when that cannot be told (no place; a
+  # file no require or import placed; a node an expansion wrote, which has only its site's line). Another file is
+  # placed by the require or import that loaded it (LoadOrder); the prelude is loaded before every site.
+  def self.site_order(at : Location?) : Int32
     site = @@site
-    return false if site.nil?
-    return true if at.nil?
+    return 0 if site.nil? || @@all_declared
+    return 2 if at.nil?
     if at.filename == site.filename
-      return true if at.expanded_line > site.expanded_line
-      return false if at.expanded_line < site.expanded_line
-      # The same line: a node an expansion wrote has only its site's line, so its place on it is not known; any other
-      # is after the site when it starts to the right of it.
-      return true if at.macro_expansion
-      return at.column_number > site.column_number
+      return 1 if at.expanded_line > site.expanded_line
+      return 0 if at.expanded_line < site.expanded_line
+      return 2 if at.macro_expansion
+      return at.column_number > site.column_number ? 1 : 0
     end
-    # Another file: hosted reads it at the require that loads it, and where that is, against the site, is the loader's
-    # order, which the port does not have here. A prelude file is loaded before every site.
-    !library_file?(at.filename)
+    if order = @@load_order
+      placed = order.compare(at, site)
+      return placed unless placed == 2
+    end
+    library_file?(at.filename) ? 0 : 2
+  end
+
+  # Where a def stands against the site (site_order). A def the compiler made with the type (a class's `allocate`, a
+  # primitive with no place) is as old as the type, so it is never after a site.
+  def self.def_order(item : Def) : Int32
+    return 0 if item.location.nil? && item.body.is_a?(Primitive)
+    site_order(item.location)
+  end
+
+  # The defs of *items* hosted has read at the site, in their places: one written after the site is not there, and where
+  # it took the place of a def of the same signature (Def#previous) that def is, as hosted's table held it. Nil, with the
+  # refusal set, when a def's order against the site is not known.
+  def self.visible_defs(items : Array(Def), what : String) : Array(Def)?
+    seen = [] of Def
+    items.each do |item|
+      held : Def? = item
+      while held
+        case def_order(held.as(Def))
+        when 0
+          break
+        when 2
+          refuse("#{what}: a def's place against this top-level site is not known (it is in a file no require or import placed, or an expansion wrote it), and hosted expands the site before the defs written after it")
+          return nil
+        end
+        held = held.as(Def).previous
+      end
+      seen << held.as(Def) if held
+    end
+    seen
   end
 
   def self.library_file?(filename : String) : Bool
@@ -122,6 +181,9 @@ pub class MacroMethods
       node.as(CharLiteral).value.to_s
     elsif node.is_a?(Var)
       node.as(Var).name
+    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"
+      # Hosted TypeNode#to_macro_id is `type.devirtualize.to_s`, which spells the program `main` (`to_s(io)`, what `stringify` prints, spells it `<Program>`).
+      "main"
     else
       sb = StringBuilder.new
       node.to_s(sb)
@@ -141,25 +203,9 @@ pub class MacroMethods
     end
   end
 
-  # A symbol as the hosted compiler writes it: bare when it is a plain name,
-  # quoted with its quotes and backslashes escaped otherwise.
+  # A symbol as the hosted compiler writes it (SymbolLiteral.needs_quotes?).
   def self.symbol_text(value : String) : String
-    plain = value.bytesize > 0
-    i = 0
-    while i < value.bytesize
-      c = value.byte_at(i).unsafe_chr
-      ok_start = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-      ok_rest = ok_start || (c >= '0' && c <= '9') || ((c == '?' || c == '!' || c == '=') && i == value.bytesize - 1)
-      if (i == 0 && !ok_start) || (i > 0 && !ok_rest)
-        plain = false
-      end
-      i = i + 1
-    end
-    if plain
-      ":" + value
-    else
-      ":" + value.inspect
-    end
+    SymbolLiteral.text_of(value)
   end
 
   # The hosted compiler's name for a node's class, as `class_desc` gives it.
@@ -250,6 +296,24 @@ pub class MacroMethods
     result.to_s
   end
 
+  # Hosted `arg.to_number.to_i` (Annotation#[], methods.cr:3203-3205): the literal as the number its kind names, then an
+  # Int32, a float truncated toward zero. Nil where hosted raises its overflow: a float outside Int32 (before it is
+  # truncated, as Crystal checks it) or an integer Int32 cannot hold.
+  def self.macro_index(number : NumberLiteral) : Int32?
+    text = number.value
+    if float_kind?(number.kind)
+      value = text.to_f?
+      return nil if value.nil?
+      found = value.as(Float64)
+      found = found.to_f32.to_f64 if number.kind == NumberKind::F32
+      return nil unless found >= -2147483648.0 && found <= 2147483647.0
+      return found.to_i32
+    end
+    whole = text.to_i64?
+    return nil if whole.nil? || whole.as(Int64) < -2147483648_i64 || whole.as(Int64) > 2147483647_i64
+    whole.as(Int64).to_i32
+  end
+
   def self.eval_int(node : ASTNode) : Int64
     if node.is_a?(NumberLiteral)
       val_str = node.as(NumberLiteral).value
@@ -265,7 +329,7 @@ pub class MacroMethods
     elsif a.is_a?(StringLiteral) && b.is_a?(StringLiteral)
       a.as(StringLiteral).value == b.as(StringLiteral).value
     elsif a.is_a?(NumberLiteral) && b.is_a?(NumberLiteral)
-      a.as(NumberLiteral).value == b.as(NumberLiteral).value
+      a.as(NumberLiteral) == b.as(NumberLiteral)
     elsif a.is_a?(BoolLiteral) && b.is_a?(BoolLiteral)
       a.as(BoolLiteral).value == b.as(BoolLiteral).value
     elsif a.is_a?(NilLiteral) && b.is_a?(NilLiteral)
@@ -498,27 +562,18 @@ pub class MacroMethods
     true
   end
 
-  def self.interpolated?(node : ASTNode) : Bool
-    probe = InterpolationProbe.new
-    node.accept(probe)
-    probe.found
-  end
-
-  # Whether a node handed back to the macro is a collection the interpreter evaluates again, with an interpolation in
-  # it (see InterpolationProbe).
-  def self.folds_interpolation?(node : ASTNode) : Bool
-    return false unless node.is_a?(TupleLiteral) || node.is_a?(NamedTupleLiteral) || node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral)
-    interpolated?(node)
-  end
-
-  def self.refuse_interpolation(what : String) : ASTNode?
-    refuse("#{what} holds a string interpolation, which the port would fold into its text: not ported")
-  end
-
   # Hosted fetch_annotation (methods.cr:3907-3921) over the annotations a def or an instance variable was
   # written with (each resolved to its type's key, Annotation#type_key): the last one of the argument's
   # annotation type, nil when there is none. An argument that is not an annotation type the caller keyed is
   # left unanswered (nil), so the site is refused by name.
+  # The macro value of one instance variable a caller supplied (hosted MetaMacroVar, methods.cr:1771): its type is a node
+  # that carries the caller's facts of that type.
+  def self.meta_macro_var(variable : MacroInstanceVarFact) : MetaMacroVar
+    meta = MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
+    meta.type_facts = variable.type_facts
+    meta
+  end
+
   def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
     return nil unless plain_args?(class_name, method, args, named_args, block, 1, 1)
     return nil unless args[0].is_a?(TypeNode)
@@ -564,6 +619,110 @@ pub class MacroMethods
     a.name == b.name
   end
 
+  # Hosted `[] of ::NoReturn`, the empty array its TypeNode and Def answers hand back (empty_no_return_array).
+  def self.empty_no_return_array : ArrayLiteral
+    ArrayLiteral.new([] of ASTNode, Path.global(["NoReturn"]))
+  end
+
+  # The type nodes of a list, `[] of ::NoReturn` when it is empty.
+  def self.node_list(nodes : Array(ASTNode)) : ASTNode
+    return empty_no_return_array if nodes.empty?
+    ArrayLiteral.new(nodes)
+  end
+
+  # Hosted TypeNode.refuse_in_derive (methods.cr:2710-2717).
+  def self.refuse_in_derive(method : String) : ASTNode?
+    refuse("`#{method}` is not available to a derive: it answers with the whole program, and a derive may only read the declaration it is attached to and what that declaration's types implement \u{2014} see SPEC.md II.4")
+  end
+
+  # Hosted TypeNode `abstract?`, `superclass`, `subclasses`, `all_subclasses`, `includers`, `constants`, `constant`,
+  # `has_constant?`, `all_methods`, `has_method?` and `class` (methods.cr:2397-2806), read from the facts the caller
+  # keyed the node with. Nil when the method is not one of them or the caller cannot answer as hosted does: the site
+  # is then refused by name.
+  def self.type_relation(tn : TypeNode, facts : MacroTypeFacts, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    case method
+    when "abstract?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      known = facts.abstract
+      return BoolLiteral.new(known.as(Bool)) unless known.nil?
+    when "superclass"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_superclass = facts.superclass_of
+        return answer_superclass.call
+      end
+    when "subclasses", "all_subclasses"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      return refuse_in_derive(method) if @@in_derive
+      if answer_subclasses = facts.subclasses_of
+        if found_subclasses = answer_subclasses.call(method == "all_subclasses")
+          return node_list(found_subclasses)
+        end
+      end
+    when "includers"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      return refuse_in_derive(method) if @@in_derive
+      if answer_includers = facts.includers_of
+        if found_includers = answer_includers.call
+          return node_list(found_includers)
+        end
+      end
+    when "constants"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_constants = facts.constant_names
+        if names_constants = answer_constants.call
+          items_constants = [] of ASTNode
+          names_constants.each { |name| items_constants << MacroId.new(name) }
+          return node_list(items_constants)
+        end
+      end
+    when "constant"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+      return nil unless args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId)
+      if answer_constant = facts.constant_of
+        return answer_constant.call(to_macro_id(args[0]))
+      end
+    when "has_constant?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+      return nil unless args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId)
+      if answer_has_constant = facts.constant_names
+        if names_has_constant = answer_has_constant.call
+          return BoolLiteral.new(names_has_constant.includes?(to_macro_id(args[0])))
+        end
+      end
+    when "all_methods"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_allmethods = facts.all_methods_of
+        if found_allmethods = answer_allmethods.call(!@@site.nil?)
+          items_allmethods = [] of ASTNode
+          seen_allmethods = visible_defs(found_allmethods, "TypeNode#all_methods on #{tn.name}")
+          return nil if seen_allmethods.nil?
+          seen_allmethods.each { |item| items_allmethods << item }
+          return ArrayLiteral.new(items_allmethods)
+        end
+      end
+    when "has_method?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+      return nil unless args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId)
+      if answer_has_method = facts.has_method_of
+        found_has_method = answer_has_method.call(to_macro_id(args[0]), !@@site.nil?)
+        seen_has_method = visible_defs(found_has_method, "TypeNode#has_method? on #{tn.name}")
+        return nil if seen_has_method.nil?
+        return BoolLiteral.new(!seen_has_method.empty?)
+      end
+    when "class"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_class = facts.metaclass_of
+        return answer_class.call
+      end
+    when "instance"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_instance = facts.instance_of
+        return answer_instance.call
+      end
+    end
+    nil
+  end
+
   # The value a macro method called on `receiver` answers, or nil when this port
   # has no branch for it. Whether the hosted compiler answers `method` on that
   # receiver at all is `MacroAnswers.receiver?`, which the interpreter asks
@@ -600,7 +759,7 @@ pub class MacroMethods
       return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
       if loc = rec.location
         # Hosted's locations hold absolute paths: the entry is expanded by the compiler and a required file by the search.
-        return StringLiteral.new(File.expand_path(loc.filename)) unless loc.filename.empty?
+        return StringLiteral.new(loc.pragma_file ? loc.filename : HostNames.expanded(loc.filename)) unless loc.filename.empty?
       end
       return NilLiteral.new
     when "!"
@@ -635,7 +794,9 @@ pub class MacroMethods
       return MacroId.new(variable.name) if method == "name"
       if method == "type"
         if name = variable.type_name
-          return TypeNode.new(name)
+          typed = TypeNode.new(name)
+          typed.facts = variable.type_facts
+          return typed
         end
         return NilLiteral.new
       end
@@ -656,9 +817,6 @@ pub class MacroMethods
       return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
       initial = rec.as(MetaMacroVar).default_value
       return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
-      if (held = initial) && folds_interpolation?(held)
-        return refuse_interpolation("MetaMacroVar#default_value of #{rec.as(MetaMacroVar).name}")
-      end
       return initial.as(ASTNode) unless initial.nil?
       return NilLiteral.new
     end
@@ -694,6 +852,44 @@ pub class MacroMethods
         end
         return nil
       end
+      # Hosted TypeNode#union_types (methods.cr:2409-2410, 2739-2747): the members of a union as type nodes, or
+      # the type itself in an array when it is not a union.
+      if method == "union_types"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if known = tn.facts
+          union = known.is_union
+          if union == false
+            return ArrayLiteral.new([tn] of ASTNode)
+          end
+          if union == true && (members = known.union_members)
+            nodes = [] of ASTNode
+            members.each do |member|
+              node = TypeNode.new(member.name, member.type_args, member.sized)
+              node.facts = member.facts
+              node.member_facts = member.member_facts
+              nodes << node
+            end
+            return ArrayLiteral.new(nodes)
+          end
+        end
+        return nil
+      end
+      # Hosted TypeNode#type_vars (methods.cr:2416, 2602-2632): the type arguments of a generic instance as type nodes,
+      # `[] of ::NoReturn` for a type with none.
+      if method == "type_vars"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if (known = tn.facts) && (members = known.type_var_members)
+          nodes = [] of ASTNode
+          members.each do |member|
+            node = TypeNode.new(member.name, member.type_args, member.sized)
+            node.facts = member.facts
+            node.member_facts = member.member_facts
+            nodes << node
+          end
+          return node_list(nodes)
+        end
+        return nil
+      end
       # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
       # the argument's annotation type the type carries, nil when it carries none. An argument that is not
       # an annotation type the caller keyed is left unanswered, so the site is refused by name.
@@ -702,14 +898,28 @@ pub class MacroMethods
         if (known = tn.facts) && (query = known.annotation_of) && args[0].is_a?(TypeNode)
           if (wanted_type = args[0].as(TypeNode).facts) && wanted_type.type_key != 0_u64
             if carried = query.call(wanted_type.type_key)
+              seen_annotation : Annotation? = nil
               carried.each do |written|
-                if declared_after_site?(written.location)
-                  return refuse("TypeNode#annotation on #{tn.name}: an annotation is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
+                case site_order(written.location)
+                when 0
+                  seen_annotation = written
+                when 2
+                  return refuse("TypeNode#annotation on #{tn.name}: an annotation's place against this top-level site is not known (it is in a file no require or import placed, or an expansion wrote it), and hosted expands the site before the annotations written after it")
                 end
               end
-              return carried.last? || NilLiteral.new
+              return seen_annotation || NilLiteral.new
             end
           end
+        end
+        return nil
+      end
+      # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406): a class type that is not a struct, and one that is,
+      # as the caller that keyed the node worked them out.
+      if method == "class?" || method == "struct?"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if known = tn.facts
+          answer = method == "class?" ? known.is_class : known.is_struct
+          return BoolLiteral.new(answer.as(Bool)) unless answer.nil?
         end
         return nil
       end
@@ -745,12 +955,9 @@ pub class MacroMethods
         end
         if (lookup = facts.methods_lookup) && method == "methods" && args.empty?
           methods = [] of ASTNode
-          lookup.call(!@@site.nil?).each do |item|
-            if declared_after_site?(item.location)
-              return refuse("TypeNode#methods on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
-            end
-            methods << item
-          end
+          seen_methods = visible_defs(lookup.call(!@@site.nil?), "TypeNode#methods on #{tn.name}")
+          return nil if seen_methods.nil?
+          seen_methods.each { |item| methods << item }
           return ArrayLiteral.new(methods)
         end
         if facts.constants_known && method == "constants" && args.empty?
@@ -776,9 +983,20 @@ pub class MacroMethods
         if facts.instance_vars_known && method == "instance_vars" && args.empty?
           variables = [] of ASTNode
           facts.instance_vars.each do |variable|
-            variables << MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
+            variables << meta_macro_var(variable)
           end
           return ArrayLiteral.new(variables)
+        end
+        # Hosted TypeNode.instance_vars (methods.cr:2639-2658) of a type a binding named, read when the macro asks.
+        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?
+          variables = [] of ASTNode
+          ivars_lookup.call.each do |variable|
+            variables << meta_macro_var(variable)
+          end
+          return ArrayLiteral.new(variables)
+        end
+        if (answer = type_relation(tn, facts, method, args, named_args, block))
+          return answer
         end
       end
       # Hosted `name(generic_args: true)` (methods.cr:2412-2414) is `type.devirtualize.to_s(generic_args:)`.
@@ -794,6 +1012,8 @@ pub class MacroMethods
           end
         end
         name = rec.as(TypeNode).name
+        # The program is `<Program>` printed to an IO and `main` as a name (Program#to_s, and the name its type carries).
+        name = "main" if name == "<Program>"
         unless generic_args
           if known = tn.facts
             if bare = known.bare_name
@@ -842,6 +1062,25 @@ pub class MacroMethods
           tn.to_s(shown)
           refuse("undefined method '[]' for TypeNode of type #{shown.to_s} (must be a tuple or named tuple type)")
           return nil
+        end
+        # Hosted TypeNode#[] on a named tuple (methods.cr:2486-2501): the entry named by a symbol or an identifier is its type;
+        # any other key, and a name that is no entry, is nil.
+        if tn.name.starts_with?("NamedTuple(")
+          return NilLiteral.new unless args.size == 1
+          written = args[0]
+          key : String? = nil
+          key = written.as(SymbolLiteral).value if written.is_a?(SymbolLiteral)
+          key = written.as(MacroId).value if written.is_a?(MacroId)
+          return NilLiteral.new if key.nil?
+          tn.type_args.each_with_index do |entry, i|
+            separator = entry.index(":")
+            return refuse("TypeNode#[] on #{tn.name}: the port reads no key printed as #{entry}") if separator.nil? || entry.starts_with?("\"")
+            next unless entry[0, separator.as(Int32)] == key.as(String)
+            member = TypeNode.new(entry[separator.as(Int32) + 1, entry.bytesize - separator.as(Int32) - 1].lstrip)
+            member.facts = tn.member_facts[i]?
+            return member
+          end
+          return NilLiteral.new
         end
         if args.size == 1 && args[0].is_a?(NumberLiteral)
           idx = eval_int(args[0]).to_i32
@@ -988,32 +1227,12 @@ pub class MacroMethods
     end
 
     if rec.is_a?(NumberLiteral)
-      num = rec.as(NumberLiteral)
-      val = eval_int(num)
-      other_val = args.size > 0 ? eval_int(args[0]) : 0_i64
-      case method
-      when "+"
-        return NumberLiteral.new((val + other_val).to_s, num.kind)
-      when "-"
-        return NumberLiteral.new((val - other_val).to_s, num.kind)
-      when "*"
-        return NumberLiteral.new((val * other_val).to_s, num.kind)
-      when "/"
-        res = other_val != 0_i64 ? (val // other_val) : 0_i64
-        return NumberLiteral.new(res.to_s, num.kind)
-      when "%"
-        res = other_val != 0_i64 ? (val % other_val) : 0_i64
-        return NumberLiteral.new(res.to_s, num.kind)
-      when "<"
-        return BoolLiteral.new(val < other_val)
-      when "<="
-        return BoolLiteral.new(val <= other_val)
-      when ">"
-        return BoolLiteral.new(val > other_val)
-      when ">="
-        return BoolLiteral.new(val >= other_val)
-      end
-      return nil
+      number = rec.as(NumberLiteral)
+      arity = MacroNumbers.arity(method)
+      return nil if arity.nil? || !plain_args?("NumberLiteral", method, args, named_args, block, arity[0], arity[1])
+      other = args.empty? ? nil : args[0]
+      answer = MacroNumbers.interpret(number, method, other, node_text(number), other ? node_text(other) : "")
+      return answer.is_a?(String) ? refuse(answer) : answer
     end
 
     if rec.is_a?(HashLiteral)
@@ -1040,6 +1259,21 @@ pub class MacroMethods
           end
           return NilLiteral.new
         end
+      when "[]="
+        # Hosted HashLiteral#[]= (methods.cr:1360-1370): the entry of an equal key is replaced, else one is added to the
+        # literal itself, which is what a macro variable holding it sees; the value is answered.
+        return nil unless plain_args?("HashLiteral", method, args, named_args, block, 2, 2)
+        entry = HashLiteral::Entry.new(args[0], args[1])
+        i = 0
+        while i < hash.entries.size
+          if ast_equal?(hash.entries[i].key, args[0])
+            hash.entries[i] = entry
+            return args[1]
+          end
+          i = i + 1
+        end
+        hash.entries << entry
+        return args[1]
       end
       return nil
     end
@@ -1054,12 +1288,14 @@ pub class MacroMethods
       when "empty?"
         return BoolLiteral.new(arr.elements.empty?)
       when "first"
+        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 0, 0)
         if arr.elements.size > 0
           return arr.elements[0]
         else
           return NilLiteral.new
         end
       when "last"
+        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 0, 0)
         if arr.elements.size > 0
           return arr.elements[arr.elements.size - 1]
         else
@@ -1122,12 +1358,14 @@ pub class MacroMethods
       when "empty?"
         return BoolLiteral.new(tup.elements.empty?)
       when "first"
+        return nil unless plain_args?("TupleLiteral", method, args, named_args, block, 0, 0)
         if tup.elements.size > 0
           return tup.elements[0]
         else
           return NilLiteral.new
         end
       when "last"
+        return nil unless plain_args?("TupleLiteral", method, args, named_args, block, 0, 0)
         if tup.elements.size > 0
           return tup.elements[tup.elements.size - 1]
         else
@@ -1190,7 +1428,12 @@ pub class MacroMethods
         return ArrayLiteral.new(vals_arr)
       when "[]"
         if args.size == 1
-          k = to_macro_id(args[0])
+          # Hosted NamedTupleLiteral#[] (methods.cr:1511-1520): the key is a symbol, an identifier or a string.
+          key_node = args[0]
+          unless key_node.is_a?(SymbolLiteral) || key_node.is_a?(MacroId) || key_node.is_a?(StringLiteral)
+            return refuse("argument to [] must be a symbol or string, not #{node_class_name(key_node)}:\n\n#{node_stringify(key_node)}")
+          end
+          k = to_macro_id(key_node)
           i = 0
           while i < nt.entries.size
             if nt.entries[i].key == k
@@ -1200,6 +1443,26 @@ pub class MacroMethods
           end
           return NilLiteral.new
         end
+      when "[]="
+        # Hosted NamedTupleLiteral#[]= (methods.cr:1521-1538): the key is a symbol, an identifier or a string; the
+        # entry of that key is replaced, else one is added to the literal itself; the value is answered.
+        return nil unless plain_args?("NamedTupleLiteral", method, args, named_args, block, 2, 2)
+        key_node = args[0]
+        unless key_node.is_a?(SymbolLiteral) || key_node.is_a?(MacroId) || key_node.is_a?(StringLiteral)
+          return refuse("expected 'NamedTupleLiteral#[]=' first argument to be a SymbolLiteral or MacroId, not #{node_class_name(key_node)}")
+        end
+        k = to_macro_id(key_node)
+        entry = NamedTupleLiteral::Entry.new(k, args[1])
+        i = 0
+        while i < nt.entries.size
+          if nt.entries[i].key == k
+            nt.entries[i] = entry
+            return args[1]
+          end
+          i = i + 1
+        end
+        nt.entries << entry
+        return args[1]
       when "has_key?"
         if args.size == 1
           k = to_macro_id(args[0])
@@ -1215,6 +1478,63 @@ pub class MacroMethods
         else
           return BoolLiteral.new(false)
         end
+      end
+      return nil
+    end
+
+    # Hosted methods.cr Path#interpret, Generic#interpret and Union#interpret: what a type written in a macro's argument says
+    # about itself (`resolve` is the interpreter's, which holds the program's lookup).
+    if rec.is_a?(Path)
+      path_node = rec.as(Path)
+      case method
+      when "names"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        names = [] of ASTNode
+        path_node.names.each { |name| names << MacroId.new(name) }
+        return ArrayLiteral.new(names)
+      when "global?"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        return BoolLiteral.new(path_node.global)
+      when "types"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        return ArrayLiteral.new([rec] of ASTNode)
+      end
+      return nil
+    end
+
+    if rec.is_a?(Generic)
+      generic_node = rec.as(Generic)
+      case method
+      when "name"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        return generic_node.name
+      when "type_vars"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        vars = [] of ASTNode
+        generic_node.type_vars.each { |var| vars << var }
+        return ArrayLiteral.new(vars)
+      when "named_args"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        if written = generic_node.named_args
+          entries = [] of NamedTupleLiteral::Entry
+          written.each { |arg| entries << NamedTupleLiteral::Entry.new(arg.name, arg.value) }
+          return NamedTupleLiteral.new(entries)
+        end
+        return NilLiteral.new
+      when "types"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        return ArrayLiteral.new([rec] of ASTNode)
+      end
+      return nil
+    end
+
+    if rec.is_a?(Union)
+      case method
+      when "types"
+        return nil unless plain_args?("Union", method, args, named_args, block, 0, 0)
+        members = [] of ASTNode
+        rec.as(Union).types.each { |member| members << member }
+        return ArrayLiteral.new(members)
       end
       return nil
     end
@@ -1291,6 +1611,16 @@ pub class MacroMethods
           return receiver
         end
         return Nop.new
+      when "visibility"
+        # Hosted visibility_to_symbol (methods.cr:3798-3809).
+        return nil unless plain_args?("Def", method, args, named_args, block, 0, 0)
+        shown = def_node.visibility
+        # Hosted keeps `initialize` public until it types the program, where `new` makes it protected: a top-level site reads
+        # it public, a def's site protected.
+        shown = Visibility::Public if top_site? && @@defaulted_public.includes?(def_node.node_id)
+        return SymbolLiteral.new("private") if shown == Visibility::Private
+        return SymbolLiteral.new("protected") if shown == Visibility::Protected
+        return SymbolLiteral.new("public")
       when "abstract?"
         return BoolLiteral.new(def_node.abstract)
       when "accepts_block?"
@@ -1308,7 +1638,6 @@ pub class MacroMethods
         return MacroId.new(arg_node.name)
       when "default_value"
         if dv = arg_node.default_value
-          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)
           return dv
         else
           return Nop.new
@@ -1353,13 +1682,6 @@ pub class MacroMethods
     # `[]` reading one of them.
     if rec.is_a?(Annotation)
       written = rec.as(Annotation)
-      if method == "args" || method == "named_args"
-        held = written.args.any? { |item| interpolated?(item) }
-        if named_written = written.named_args
-          named_written.each { |item| held = true if interpolated?(item.value) }
-        end
-        return refuse_interpolation("Annotation##{method} on #{written.path}") if held
-      end
       case method
       when "name"
         return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
@@ -1381,14 +1703,14 @@ pub class MacroMethods
         written_arg = args[0]
         if written_arg.is_a?(NumberLiteral)
           number = written_arg.as(NumberLiteral)
-          if float_kind?(number.kind) || number.value.size > 9
-            return refuse("Annotation#[] with the index #{number.value}: only a small integer index is ported (hosted truncates a float and fails on a huge one differently)")
+          taken = macro_index(number)
+          if taken.nil?
+            return refuse("Annotation#[] with the index #{number.value}: Arithmetic overflow")
           end
-          written_index = eval_int(written_arg).to_i32
+          written_index = taken.as(Int32)
           written_index = written.args.size + written_index if written_index < 0
           if written_index >= 0 && written_index < written.args.size
             item = written.args[written_index]
-            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)
             return item
           end
           return NilLiteral.new
@@ -1400,7 +1722,6 @@ pub class MacroMethods
         if written_named = written.named_args
           written_named.each do |arg|
             next unless arg.name == wanted_key
-            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(arg.value)
             return arg.value
           end
         end

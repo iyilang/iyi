@@ -1,0 +1,20 @@
+# An argument that is no literal matches several overloads by an implicit cast: hosted names its type
+# (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+def f(a : Int64) : Int32
+  1
+end
+
+def f(a : UInt64) : Int32
+  2
+end
+
+def f(a : Float64) : Int32
+  3
+end
+
+x = 7_u32
+LibC.putchar(f(x) + 64)

@@ -1,0 +1,12 @@
+# An inline macro site and a macro call after a `#<loc:...>` pragma are written in the file the pragma names, as the pragma wrote
+# it, a spelling of this file's own among them (bench/selfhost_default_values_exercise.sh, "file names").
+macro show_file
+  puts __FILE__
+end
+
+#<loc:"./magic_names/pragma_site.iyi",30,4>
+{% begin %}
+puts __FILE__
+{% end %}
+#<loc:"magic_names//pragma_site.iyi",40,4>
+show_file

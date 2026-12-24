@@ -1,0 +1,121 @@
+# What a macro reads of a type besides its name (hosted macros/methods.cr TypeNode#superclass, #abstract?, #subclasses,
+# #all_subclasses, #includers, #constants, #constant, #has_constant?, #has_method?, #all_methods, #class, #instance,
+# Def#visibility), at a top-level site, in a def and in a type body, with the declarations in the order they are written.
+abstract class Animal
+  LEGS = 4
+  NAME = "animal"
+
+  def speak
+    "..."
+  end
+
+  private def secret
+    1
+  end
+
+  protected def kin
+    1
+  end
+end
+
+class Dog < Animal
+  SOUND = "woof"
+
+  class Puppy < Dog; end
+
+  puts({{ [@type.superclass, @type.abstract?, @type.subclasses, @type.constants, @type.has_method?(:speak)].stringify }})
+  puts({{ [@type.superclass.subclasses, @type.superclass.all_subclasses].stringify }})
+  {% for sub in @type.superclass.subclasses %}
+    puts({{ sub.stringify }})
+  {% end %}
+end
+
+class Cat < Animal; end
+
+class Lion < Cat; end
+
+class Cub < Lion; end
+
+module Walks
+  SPEED = 1 + 2
+
+  def walk
+    1
+  end
+end
+
+module Swims; end
+
+class Duck < Animal
+  include Walks
+  include Swims
+end
+
+class Fish < Animal
+  include Swims
+end
+
+enum Color
+  Red
+  Green = 5
+end
+
+struct Pt; end
+
+abstract struct Shape; end
+
+struct Circle < Shape; end
+
+module Outer
+  VALUE = "v"
+
+  class In1; end
+
+  module In2; end
+
+  X = In1
+end
+
+class Base2
+  macro inherited
+    puts({{ @type.superclass.subclasses.stringify }})
+  end
+end
+
+class A2 < Base2; end
+
+class B2 < Base2; end
+
+class Late
+  A = 1
+end
+
+puts({{ [Late.constants, Late.constant(:B), Late.has_constant?(:B), Late.constant(:A)].stringify }})
+
+class Late
+  B = 2
+end
+
+class Probe < Animal
+  def show
+    puts({{ [@type.superclass, @type.abstract?, @type.subclasses, @type.all_subclasses, @type.constants, @type.constant(:LEGS), @type.has_constant?(:LEGS), @type.has_method?(:speak), @type.all_methods.map(&.name)].stringify }})
+    puts({{ [Animal.all_subclasses, Walks.includers, Dog.class.methods.map(&.name), Dog.has_method?(:new)].stringify }})
+  end
+end
+
+class Grand < Probe; end
+
+puts({{ [Animal.superclass, Dog.superclass, Dog::Puppy.superclass, Lion.superclass.superclass, Circle.superclass, Pt.superclass, Color.superclass, Walks.superclass, Animal.superclass.superclass].stringify }})
+puts({{ [Animal.abstract?, Dog.abstract?, Shape.abstract?, Circle.abstract?, Walks.abstract?, Color.abstract?, Animal.class.abstract?].stringify }})
+puts({{ [Animal.subclasses, Animal.all_subclasses, Cat.subclasses, Cat.all_subclasses, Lion.subclasses, Shape.all_subclasses].stringify }})
+puts({{ [Walks.includers, Swims.includers, Animal.includers, Color.includers].stringify }})
+puts({{ [Animal.constants, Dog.constants, Walks.constants, Color.constants, Outer.constants, Lion.constants].stringify }})
+puts({{ [Animal.constant(:LEGS), Animal.constant("NAME"), Walks.constant(:SPEED), Outer.constant(:In1), Outer.constant(:In2), Outer.constant(:X), Outer.constant(:VALUE), Animal.constant(:Nope), Dog.constant(:LEGS)].stringify }})
+puts({{ [Animal.has_constant?(:LEGS), Dog.has_constant?(:LEGS), Dog.has_constant?(:Puppy), Outer.has_constant?("VALUE"), Outer.has_constant?(:Nope)].stringify }})
+puts({{ [Dog.has_method?(:speak), Duck.has_method?(:walk), Fish.has_method?(:swim), Dog.has_method?(:walk), Dog.has_method?("speak"), Dog.has_method?(:object_id)].stringify }})
+puts({{ [Animal.methods.map(&.name), Animal.methods.map(&.visibility), Duck.all_methods.map(&.name).first, Walks.all_methods.map(&.name)].stringify }})
+puts({{ [Dog.class, Dog.class.name, Dog.class.instance, Dog.instance, Dog.class.superclass, Animal.class.methods.map(&.name)].stringify }})
+puts({{ [Dog.class.methods.map(&.name), Duck.methods.map(&.name), Pt.methods.map(&.name), Circle.methods.map(&.name), Dog.class.superclass.methods.map(&.name)].stringify }})
+puts({{ [Dog.has_method?(:new), Dog.class.has_method?(:new), Color.methods.map(&.visibility), Int32.class.methods.map(&.name), Nil.class.methods.map(&.name), Animal.class.methods.map(&.name)].stringify }})
+
+Probe.new.show

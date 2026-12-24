@@ -1,0 +1,10 @@
+module bt
+
+import std/debug
+
+def apply(f : Int32 -> Int32, x : Int32) : Int32
+  f.call(x)
+end
+
+n = 0
+puts apply(->(x : Int32) { n += x; x // (n - 1) }, 1)

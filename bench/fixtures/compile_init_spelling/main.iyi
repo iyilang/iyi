@@ -1,0 +1,14 @@
+# Built from this directory with IYI_PATH=lib (bench/selfhost_compile_exercise.sh) and IYI_INIT_SEED=1. lib/pkg/z.iyi is
+# imported as `pkg/z` by lib/pkg/y (through IYI_PATH, the first spelling, so the file is loaded under it) and as
+# `lib/pkg/z` by mods/u (through the entry's directory). Hosted keys an ordering edge by the name an import resolved
+# the file to, so u's edge to z, a name no initialiser has, orders nothing: u runs before z, U Z Y V and then E. An
+# edge kept for u runs z first.
+import pkg/y
+import mods/v
+import mods/u
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(69)

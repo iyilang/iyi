@@ -1,0 +1,87 @@
+# Narrow integers that wrap: the result of a wrapping add, subtract or multiply of 8, 16 and 32 bits is used wide
+# (to_i64), compared, shifted right, divided and used as a count after it wrapped, so a result left unextended in its
+# 64-bit register gives a different number than hosted.
+
+import std/int
+
+@[NoInline]
+def id32(x : Int32) : Int32
+  x
+end
+
+@[NoInline]
+def id16(x : Int16) : Int16
+  x
+end
+
+@[NoInline]
+def id8(x : Int8) : Int8
+  x
+end
+
+def show32(a : Int32, b : Int32) : Nil
+  s = a &+ b
+  d = a &- b
+  m = a &* b
+  puts s.to_i64
+  puts d.to_i64
+  puts m.to_i64
+  puts s < 0 ? 1 : 0
+  puts d > b ? 1 : 0
+  puts m <= a ? 1 : 0
+  puts((s >> 3).to_i64)
+  puts((d >> 31).to_i64)
+  puts s // 7
+  puts d % 11
+  puts((s &+ 1_i32 &- 1_i32).to_i64)
+  puts((m &* 3_i32).to_i64)
+  puts(s.to_i64 &* 2_i64)
+  puts s == id32((-2147483647_i32 &- 1_i32)) ? 1 : 0
+end
+
+def show16(a : Int16, b : Int16) : Nil
+  s = a &+ b
+  d = a &- b
+  m = a &* b
+  puts s.to_i64
+  puts d.to_i64
+  puts m.to_i64
+  puts s < 0_i16 ? 1 : 0
+  puts d > b ? 1 : 0
+  puts((s >> 2).to_i64)
+  puts((m &+ 1_i16).to_i64)
+  puts s.to_i32 &+ d.to_i32
+end
+
+def show8(a : Int8, b : Int8) : Nil
+  s = a &+ b
+  d = a &- b
+  m = a &* b
+  puts s.to_i64
+  puts d.to_i64
+  puts m.to_i64
+  puts s < 0_i8 ? 1 : 0
+  puts d > b ? 1 : 0
+  puts((s >> 1).to_i64)
+  puts((m &+ 1_i8).to_i64)
+  puts s.to_i32 &+ d.to_i32
+end
+
+edges32 = [2147483647_i32, (-2147483647_i32 &- 1_i32), 1_i32, -1_i32, 0x7FFFFFF0_i32, -0x7FFFFFF0_i32, 65536_i32, 46341_i32]
+edges32.each do |a|
+  edges32.each do |b|
+    show32(id32(a), id32(b))
+  end
+end
+edges16 = [32767_i16, (-32767_i16 &- 1_i16), 1_i16, -1_i16, 0x7FF0_i16, -0x7FF0_i16, 256_i16, 182_i16]
+edges16.each do |a|
+  edges16.each do |b|
+    show16(id16(a), id16(b))
+  end
+end
+edges8 = [127_i8, (-127_i8 &- 1_i8), 1_i8, -1_i8, 0x70_i8, -0x70_i8, 16_i8, 12_i8]
+edges8.each do |a|
+  edges8.each do |b|
+    show8(id8(a), id8(b))
+  end
+end

@@ -1,0 +1,7 @@
+# An effect kind hosted does not know (validated before it asks where the def is).
+@[Effect(:clocks)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

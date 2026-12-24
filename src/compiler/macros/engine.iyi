@@ -49,7 +49,7 @@ pub class MacroOrigin < Visitor
   def visit_any(node : ASTNode) : Bool
     if loc = node.location
       if loc.macro_origin.empty?
-        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin)
+        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file, loc.site_column)
       end
     end
     true
@@ -194,7 +194,8 @@ pub class MacroEngine
   # by. "" when the node has no location.
   def site_run_key(site : ASTNode) : String
     if loc = site.location
-      return "#{loc.macro_origin}|#{loc.filename}:#{loc.line_number}:#{loc.column_number}"
+      # The site itself too: a pragma can give two sites the same place.
+      return "#{loc.macro_origin}|#{loc.filename}:#{loc.line_number}:#{loc.column_number}|#{site.object_id}"
     end
     ""
   end
@@ -223,7 +224,7 @@ pub class MacroEngine
   # variables of the def the site is written in (hosted macros.cr 143-147:
   # expand_macro(node, scope, path_lookup, free_vars, a_def)). None at the top
   # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
-  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, top_site : Bool = false, macro_def : Def? = nil) : MacroReport
+  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, top_site : Bool = false, macro_def : Def? = nil, site_at : Location? = nil, all_declared : Bool = false) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.inline_site = true
     interp.run_site = site_run_key(site) unless @site_in_def
@@ -233,6 +234,8 @@ pub class MacroEngine
     interp.temp_names = @temp_names
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.top_site = top_site
+    interp.site_at = site_at
+    interp.all_declared = all_declared
     interp.location_file = MacroEngine.shown_file_of(site.location)
     interp.type_facts = facts
     interp.top_level_names = top_level_names
@@ -267,8 +270,8 @@ pub class MacroEngine
   # are in scope for what the macro writes there (a `getter table : TypeTable` in a file that imports
   # TypeTable). Parsed with no file name, they were in no file, and a def among them was typed with no
   # imports at all.
-  def expand(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_derive : Bool = false) : ASTNode
-    expanded = expand_or_failure(a_macro, call, normalizer, path_lookup, scope_name, facts, locals, in_derive: in_derive)
+  def expand(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_derive : Bool = false, inside_type : Bool = false) : ASTNode
+    expanded = expand_or_failure(a_macro, call, normalizer, path_lookup, scope_name, facts, locals, in_derive: in_derive, inside_type: inside_type)
     if expanded.is_a?(MacroFailure)
       raise expanded.message
     end
@@ -281,7 +284,7 @@ pub class MacroEngine
   # with `@vars`' names as its var scope); a name no local has stays a call. *in_def* is the def whose body holds the
   # call: the expansion is parsed as a def body (hosted parse_macro_source `def_nest = 1`) and normalized in that def
   # (macros.cr:197 `current_def:`), so a bare `super` or `previous_def` it writes passes the def's parameters on.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false, inside_type : Bool = false) : ASTNode | MacroFailure
     adopt(normalizer)
     @in_derive = in_derive
     use_host_flags(normalizer.host_flags)
@@ -293,10 +296,14 @@ pub class MacroEngine
     file = ""
     site_line = 0
     site_column = 0
+    site_expanded_column = 0
+    written = false
     if loc = call.location
       file = loc.filename
+      written = loc.pragma_file
       site_line = loc.expanded_line
       site_column = loc.column_number
+      site_expanded_column = loc.expanded_column
     end
     # Hosted ends the body that holds the call at a `skip_file` in its expansion (top_level_visitor.cr
     # visit(Expressions)). The declarations pass does that for a call written as a statement (the failure's `skipped`);
@@ -309,9 +316,17 @@ pub class MacroEngine
     scopes = [Set(String).new] of Set(String)
     locals.each { |name| scopes[0].add(name) }
     parser = Parser.new(rep.output, file, nil, scopes)
+    parser.host_paths = true
+    parser.pragma_named = written
     parser.macro_expansion = true
     parser.def_nest = 1 if in_def
+    # Hosted parse_macro_source reads an expansion with `type_nest = 1` when the call is written inside a type, any but the
+    # program (`inside_type: !current_type.is_a?(Program)`, semantic_visitor.cr: the call's scope, not the type the macro is
+    # written in, which `scope_name` names for `@type`), so a `require` a macro call writes in a type body is refused,
+    # "can't require inside type declarations".
+    parser.type_nest = 1 if inside_type
     parser.macro_site_line = site_line
+    parser.macro_site_column = site_expanded_column
     parser.location_marks = rep.marks
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
     parser.visibility = call.visibility

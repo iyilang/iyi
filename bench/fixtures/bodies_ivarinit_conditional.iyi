@@ -1,0 +1,12 @@
+# Assigned on one path only (a modifier `if`): the other path leaves it Nil.
+class Counter
+  def initialize(flag : Bool)
+    @count = 1 if flag
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new(true).count

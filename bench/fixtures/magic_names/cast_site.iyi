@@ -1,0 +1,6 @@
+# The place a failed cast names when a macro wrote the cast: where the outermost site is, its line and column, then the
+# node's own line (bench/selfhost_default_values_exercise.sh, "file names").
+{% for n in [1] %}
+  value = {{ n }}.as(Int32 | String)
+  puts value.as(String)
+{% end %}

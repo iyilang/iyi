@@ -1,6 +1,5 @@
 # A macro that writes an annotation where a value is read (hosted builds it, and the program panics when it runs:
-# "can't execute `puts(@[Tag("x")])`: `@[Tag("x")]` has no type"): the port refuses it by name, as it cannot match
-# the panic.
+# "can't execute `puts(@[Tag("x")])`: `@[Tag("x")]` has no type"): the call is replaced by a raise of that message.
 annotation Tag
 end
 

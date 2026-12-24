@@ -1,0 +1,10 @@
+# One `initialize` assigns @x and another leaves it out: hosted says it is not clear whether the variable is meant to be
+# nilable, and refuses ("doesn't explicitly initialize").
+class Point
+  def initialize(x : Int32)
+    @x = x
+  end
+
+  def initialize
+  end
+end

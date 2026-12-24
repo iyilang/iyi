@@ -1,0 +1,55 @@
+# A parameter with no written type that an initialize or a method assigns, unconditionally, to a variable of its own type
+# takes that variable's type as its restriction: a number the call passes is the variable's number (hosted
+# RestrictionsAugmenter), an Int32 given to a Float64 variable is 2.0.
+class K
+  @a : Float64
+  @b : Int64 = 0
+
+  def initialize(a, b)
+    @a = a
+    @b = b
+  end
+
+  def a
+    @a
+  end
+
+  def b
+    @b
+  end
+end
+
+class D
+  def initialize(a = 1.5, @n = 3_u8)
+    @a = a
+  end
+
+  def a
+    @a
+  end
+
+  def n
+    @n
+  end
+end
+
+class C
+  @@v : Float64 = 0.0
+
+  def self.set(v)
+    @@v = v
+  end
+
+  def self.v
+    @@v
+  end
+end
+
+x = 4
+puts K.new(2, 3).a.inspect
+puts K.new(x, x).b.inspect
+puts D.new(2).a.inspect
+puts D.new.a.inspect
+puts D.new.n.inspect
+C.set(x)
+puts C.v.inspect

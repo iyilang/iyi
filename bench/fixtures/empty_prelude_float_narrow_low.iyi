@@ -1,0 +1,28 @@
+# The negative side of empty_prelude_float_narrow: a finite Float64 below -Float32::MAX raises at to_f32, the infinity before it
+# does not (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.putchar(79)
+  LibC.putchar(10)
+  LibC.exit(99)
+end
+
+def times(a : Float64, b : Float64) : Float64
+  a * b
+end
+
+def narrow(value : Float64, mark : Int32) : Nil
+  narrowed = value.to_f32
+  LibC.putchar(mark)
+  LibC.putchar(narrowed.to_f64 == value ? 61 : 126)
+end
+
+narrow(-2.5, 97)
+narrow(times(-1.0e308, 10.0), 98)
+narrow(-3.4028236e38, 99)
+LibC.putchar(88)
+LibC.putchar(10)

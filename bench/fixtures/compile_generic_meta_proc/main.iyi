@@ -1,0 +1,19 @@
+# A proc literal in a class method of a generic class called on the generic itself (iyi-web's `Dep.combine`) calls a sibling class method.
+class Dep(V, R)
+  def initialize(@f : Int32 -> R)
+  end
+
+  def self.combine(type : X.class, n : Int32) : Dep(X, X | String) forall X
+    Dep(X, X | String).new(->(c : Int32) : (X | String) { gather(c, n, X) })
+  end
+
+  private def self.gather(c : Int32, n : Int32, type : X.class) : X | String forall X
+    c > n ? "big" : "small"
+  end
+
+  def run(c : Int32) : R
+    @f.call(c)
+  end
+end
+
+puts Dep.combine(Int32, 3).run(5)

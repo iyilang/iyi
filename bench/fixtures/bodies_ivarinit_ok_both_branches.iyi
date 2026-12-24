@@ -1,0 +1,35 @@
+# Every path assigns the variable: an `if` with an `else`, a `case` with an `else`, `unless`/`else`, and a branch that
+# does not return.
+class Counter
+  def initialize(n : Int32, flag : Bool)
+    if flag
+      @a = 1
+    else
+      @a = 2
+    end
+    case n
+    when 1
+      @b = 1
+    else
+      @b = 2
+    end
+    unless flag
+      @c = 1
+    else
+      @c = 2
+    end
+    if flag
+      @d = 1
+    else
+      raise "never" if n > 100
+      @d = 2
+    end
+  end
+
+  def sum : Int32
+    @a + @b + @c + @d
+  end
+end
+
+puts Counter.new(1, true).sum
+puts Counter.new(2, false).sum

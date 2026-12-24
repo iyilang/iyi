@@ -1,0 +1,19 @@
+# The members of an enum already declared cannot be added to by a macro either: hosted refuses the `{% for %}` that
+# writes P and Q ("can't reopen enum and add more constants to it"), and the pure compiler must refuse it, not build a
+# program that leaves them out (bench/selfhost_compile_exercise.sh).
+enum Color
+  Red
+  Green
+end
+
+enum Color
+  {% for name in %w(Blue Black) %}
+    {{ name.id }}
+  {% end %}
+end
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(Color::Green.value + 65)

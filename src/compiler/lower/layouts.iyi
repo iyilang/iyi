@@ -79,6 +79,13 @@ pub def has_inner_pointers?(type : Type) : Bool
     return true unless type.struct?
     return instance_vars_have_inner_pointers?(type.as(ClassType).all_instance_vars)
   end
+  if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage?
+    # Hosted `Type#has_inner_pointers?` (types.cr, ReferenceStorageType): the storage holds what an instance of T holds.
+    reference = type.as(GenericClassInstanceType).reference_type
+    return instance_vars_have_inner_pointers?(reference.as(ClassType).all_instance_vars) if reference.is_a?(ClassType)
+    return instance_vars_have_inner_pointers?(reference.as(GenericClassInstanceType).all_instance_vars) if reference.is_a?(GenericClassInstanceType)
+    return true
+  end
   if type.is_a?(GenericClassInstanceType)
     # Hosted InstanceVarContainer: a generic struct instance (`SG(Int32)`) is searched by its instance variables.
     return !type.struct? || instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)
@@ -200,6 +207,14 @@ pub class GcLayouts
       field_type.as(UnionType).union_types.each do |arm|
         gc_field_offsets(arm, base + value, into, extern)
       end
+      return
+    end
+    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage?
+      # A `ReferenceStorage(T)` field holds the whole instance of T (typer.iyi): the pointer words of T's fields are the
+      # holder's, shifted by where the field sits. Hosted walks the storage's own `@type_id` only and loses them (a
+      # collection frees what the stored object points at); the port keeps them.
+      stored = field_type.as(GenericClassInstanceType).reference_type
+      gc_scan_offsets(stored, @typer.llvm_struct_type(stored), base, into)
       return
     end
     if (field_type.is_a?(NonGenericClassType) || field_type.is_a?(GenericClassInstanceType)) && field_type.struct?

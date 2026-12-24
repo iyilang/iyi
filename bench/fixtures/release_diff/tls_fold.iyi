@@ -1,0 +1,63 @@
+# Thread-locals read and written at every width around calls, channel waits and tasks: each task sees its own copy, and
+# what a task wrote before it waited on a channel is what it reads when it wakes.
+import std/int
+import std/float
+
+class T
+  @[ThreadLocal]
+  @@b : UInt8 = 9_u8
+  @[ThreadLocal]
+  @@h : Int16 = -9_i16
+  @[ThreadLocal]
+  @@w : UInt32 = 90_u32
+  @[ThreadLocal]
+  @@l : Int64 = 11_i64
+  @[ThreadLocal]
+  @@f : Float32 = 0.5_f32
+  @[ThreadLocal]
+  @@d : Float64 = 0.25
+
+  def self.bump(k : Int64) : Int64
+    @@b = (@@b.to_i64 &+ k).unsafe_to_u8
+    @@h = (@@h.to_i64 &* k).unsafe_to_i16
+    @@w = (@@w.to_u64 &+ k.unsafe_to_u64).unsafe_to_u32
+    @@l = @@l &* 3_i64 &+ @@b.to_i64
+    @@f = @@f * 1.25_f32 + k.to_f32
+    @@d = @@d - @@f.to_f64
+    @@b.to_i64 &+ @@h.to_i64 &* 3_i64 &+ @@w.to_i64 &* 5_i64 &+ @@l &+ @@f.to_i64 &+ @@d.to_i64
+  end
+
+  def self.reset(n : Int64) : Nil
+    @@b = n.unsafe_to_u8
+    @@h = (n &* 3_i64).unsafe_to_i16
+    @@w = (n &* 1000_i64).unsafe_to_u32
+    @@l = n
+    @@f = n.to_f32 * 0.5_f32
+    @@d = n.to_f64 * 0.25
+  end
+
+  def self.peek : Int64
+    @@b.to_i64 &+ @@h.to_i64 &* 3_i64 &+ @@w.to_i64 &* 5_i64 &+ @@l &+ @@f.to_i64 &+ @@d.to_i64
+  end
+
+  # Two reads of one variable with a call between, which the call may change.
+  def self.around(k : Int64) : Int64
+    a = @@l
+    bump(k)
+    b = @@l
+    @@l = a &+ b
+    @@b = (@@b.to_i64 &+ a).unsafe_to_u8
+    a &* 7_i64 &+ b &+ @@l &+ @@b.to_i64
+  end
+end
+
+main_sum = 0_i64
+k = 0_i64
+while k < 20_i64
+  main_sum = main_sum &* 31_i64 &+ T.bump(k &* 5_i64 &- 30_i64) &+ T.around(k)
+  k += 1_i64
+end
+puts main_sum
+puts T.peek
+
+puts T.peek

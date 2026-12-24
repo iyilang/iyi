@@ -1,0 +1,33 @@
+# After `self` is used, hosted leaves the variables assigned later out of the initialize's assignments and makes them
+# nilable; `@b = s` with a parameter is one of them, and builds.
+class Sink
+  def self.take(o)
+  end
+end
+
+class W
+  def initialize(x : Int32, s : String)
+    @a = x
+    Sink.take(self)
+    @b = s
+  end
+
+  def show
+    puts @a
+    puts @b
+  end
+end
+
+class V
+  def initialize(name : String)
+    Sink.take(self)
+    @name = name
+  end
+
+  def show
+    puts @name
+  end
+end
+
+W.new(3, "s").show
+V.new("v").show

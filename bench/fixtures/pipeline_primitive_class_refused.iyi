@@ -1,0 +1,8 @@
+# `@[Primitive(:ReferenceStorageType)]` marks the one struct the compiler lays out as the instance of its type argument; hosted refuses it on a class.
+module pipeline_primitive_class_refused
+
+@[Primitive(:ReferenceStorageType)]
+class Storage(T)
+end
+
+puts 1

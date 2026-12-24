@@ -1611,7 +1611,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_closed_over.txt")" = "$(printf '42\n1 five\n3!!\n"2" "1"\n30\nnil\n9\n10\n9')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closed_over.txt")" = "$(printf '42\n1 five\na\n7\n3!!\n"2" "1"\n30\nnil\n9\n10\n9')" ] \
    && closed_over_port; then
   echo "  compile_closed_over: identical stdout, typed once ($(tr -d '\r' < "$WORK/out_cr_closed_over.txt" | tr '\n' ' '))"
 else

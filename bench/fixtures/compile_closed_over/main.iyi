@@ -33,6 +33,14 @@ def swap_text : String
   "#{before.size} #{text}"
 end
 
+# A def typed for two argument lists.
+def twice(first, hooks : Hooks) : String
+  held = nil
+  hooks.on { |value| held = first if value > 0 }
+  hooks.fire(1)
+  held.to_s
+end
+
 # The parameter itself is assigned again in the closure.
 def grow(start : Int32 | String) : String
   bump = -> { start = "#{start}!" }
@@ -71,6 +79,8 @@ end
 hooks = Hooks.new
 puts last_seen(Hooks.new)
 puts swap_text
+puts twice("a", Hooks.new)
+puts twice(7, Hooks.new)
 puts grow(3)
 puts chained(Hooks.new)
 puts nested(Hooks.new)

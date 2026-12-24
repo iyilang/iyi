@@ -13,8 +13,8 @@ pub class MacroInstanceVarFact
   # False when the port cannot tell what hosted answers for the variable's annotations and default value (a variable of
   # a generic instance, or one a module or a generic ancestor also declares): those methods are then refused by name.
   getter certain : Bool
-  # What the caller knows of the variable's type (`ivar.type` carries it), nil when it is not keyed.
-  property type_facts : MacroTypeFacts? = nil
+  # The node of the variable's type (`ivar.type`), made when the macro asks; nil when the caller supplies its name alone.
+  property type_shape : Proc(MacroMemberNode)? = nil
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
@@ -59,6 +59,10 @@ pub class MacroTypeFacts
   # Nil when the caller did not key the node or the type is a described one it did not make.
   property is_class : Bool? = nil
   property is_struct : Bool? = nil
+  # Hosted TypeNode#module? (methods.cr:2401-2402), and #private?, #public? and #visibility (methods.cr:2566-2578). Nil when
+  # the caller did not key the node or the type is a described one it did not make.
+  property is_module : Bool? = nil
+  property is_private : Bool? = nil
   # Whether the type is an annotation type, which `annotation` takes as its argument. Nil when the caller did
   # not key the node.
   property is_annotation_type : Bool? = nil

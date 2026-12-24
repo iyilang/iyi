@@ -1,0 +1,64 @@
+module compiler/command/surface
+
+import compiler/artifact/iyimod::{Artifact, IyiMod, TypeDecl}
+import compiler/mod/modfile::{ModErrors}
+import compiler/syntax/ast::{ASTNode, Assign, Expressions, ModuleDef, Path, Visibility}
+import compiler/syntax/parser::{Parser}
+
+# Everything a consumer of a module can name, one line each, sorted (hosted mod.cr iyi_surface_lines): what `iyi mod diff`
+# lists as gone and new.
+pub class ModuleSurface
+  def self.lines(artifact : Artifact) : Array(String)
+    found = [] of String
+    exports = artifact.exports
+    # A private def travels with the generic bodies that call it, and is nobody's to call.
+    exports.functions.each { |signature| found << IyiMod.render_signature(signature) unless signature.visibility == "private" }
+    exports.types.each { |declaration| add_type(declaration, "", found) }
+    exports.impls.each do |entry|
+      arguments = entry.trait_arguments
+      named = arguments.empty? ? entry.trait_name : "#{entry.trait_name}(#{arguments.join(", ")})"
+      found << "impl #{named} for #{entry.type_name}"
+    end
+    IyiMod.exported_macros(artifact).each { |source| found << IyiMod.macro_line(source) }
+    constants(artifact).each { |name| found << "const #{name}" }
+    found.uniq.sorted
+  end
+
+  # The constants the module exports: they travel in the initialiser, which is the module's source. A shard's is the
+  # other language's, which has no `pub`.
+  def self.constants(artifact : Artifact) : Array(String)
+    found = [] of String
+    return found if artifact.initialiser.empty? || artifact.crystal_library
+    text = "module #{artifact.module_name}\n#{artifact.initialiser}"
+    refused = ModErrors.caught { collect_constants(Parser.new(text, "#{artifact.module_name}.iyi").parse, found) }
+    refused ? [] of String : found
+  end
+
+  private def self.collect_constants(node : ASTNode, found : Array(String)) : Nil
+    if node.is_a?(Expressions)
+      node.expressions.each { |child| collect_constants(child, found) }
+    elsif node.is_a?(ModuleDef)
+      collect_constants(node.body, found)
+    elsif node.is_a?(Assign) && node.visibility == Visibility::Public
+      target = node.target
+      found << target.names.join("::") if target.is_a?(Path)
+    end
+  end
+
+  # A module's own type is surface when it says `pub`; one nested in it is, unless it is private.
+  private def self.add_type(declaration : TypeDecl, outer : String, found : Array(String)) : Nil
+    return if outer.empty? ? declaration.visibility != "pub" : declaration.visibility == "private"
+    name = outer + declaration.name
+    if declaration.kind == "alias"
+      found << "alias #{name} = #{declaration.value}"
+    else
+      parameters = declaration.type_parameters
+      found << "#{declaration.kind} #{name}#{parameters.empty? ? "" : "(#{parameters.join(", ")})"}"
+    end
+    declaration.assoc_types.each { |assoc| found << "#{name}.type #{assoc}" }
+    declaration.members.each { |member| found << "member #{name}::#{member[0]}" }
+    declaration.macros.each { |source| found << "#{name}.#{IyiMod.macro_line(source)}" }
+    declaration.methods.each { |signature| found << "#{name}.#{IyiMod.render_signature(signature)}" unless signature.visibility == "private" }
+    declaration.types.each { |inner| add_type(inner, name + "::", found) }
+  end
+end

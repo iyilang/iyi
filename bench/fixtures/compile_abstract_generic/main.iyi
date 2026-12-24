@@ -1,0 +1,153 @@
+# An abstract def of a generic, answered by a class that gives the parameter a class with subclasses, a tuple, a proc or a
+# type of its own parameter.
+trait Applies(E)
+  abstract def apply(e : E) : Nil
+end
+
+abstract struct Event
+end
+
+struct Moved < Event
+  getter by : Int32
+
+  def initialize(@by)
+  end
+end
+
+struct Stopped < Event
+end
+
+class Balance
+  getter total = 0
+end
+
+impl Applies(Event) for Balance
+  def apply(e : Event) : Nil
+    @total += e.by if e.is_a?(Moved)
+    nil
+  end
+end
+
+abstract class Monoid(T)
+  abstract def zero : T
+  abstract def plus(a : T, b : T) : T
+
+  def all(xs : Array(T)) : T
+    xs.reduce(zero) { |a, b| plus(a, b) }
+  end
+end
+
+class Sum < Monoid(Int32)
+  def zero : Int32
+    0
+  end
+
+  def plus(a : Int32, b : Int32) : Int32
+    a + b
+  end
+end
+
+class Both(A, B) < Monoid(Tuple(A, B))
+  def initialize(@a : Monoid(A), @b : Monoid(B))
+  end
+
+  def zero : Tuple(A, B)
+    {@a.zero, @b.zero}
+  end
+
+  def plus(a : Tuple(A, B), b : Tuple(A, B)) : Tuple(A, B)
+    {@a.plus(a[0], b[0]), @b.plus(a[1], b[1])}
+  end
+end
+
+class Join(A) < Monoid(Array(A))
+  def zero : Array(A)
+    [] of A
+  end
+
+  def plus(a : Array(A), b : Array(A)) : Array(A)
+    a + b
+  end
+end
+
+class Chain < Monoid(Proc(Int32, Int32))
+  def zero : Proc(Int32, Int32)
+    ->(x : Int32) { x }
+  end
+
+  def plus(a : Int32 -> Int32, b : Int32 -> Int32) : Proc(Int32, Int32)
+    ->(x : Int32) { b.call(a.call(x)) }
+  end
+end
+
+class Named < Monoid({name: String, at: Int32})
+  def zero : {name: String, at: Int32}
+    {name: "", at: 0}
+  end
+
+  def plus(a : {name: String, at: Int32}, b : {name: String, at: Int32}) : {name: String, at: Int32}
+    {name: a[:name] + b[:name], at: a[:at] + b[:at]}
+  end
+end
+
+# Two steps from the abstract class, with other names for the parameters, and a def a generic ancestor answers.
+abstract class Keyed(K, V) < Monoid(Hash(K, Array(V)))
+  abstract def key(v : V) : K
+
+  def zero : Hash(K, Array(V))
+    {} of K => Array(V)
+  end
+end
+
+class Grouped(X) < Keyed(String, X)
+  def key(v : X) : String
+    v.to_s
+  end
+
+  def plus(a : Hash(String, Array(X)), b : Hash(String, Array(X))) : Hash(String, Array(X))
+    r = {} of String => Array(X)
+    a.each { |k, v| r[k] = v }
+    b.each { |k, v| r[k] = (r[k]? || [] of X) + v }
+    r
+  end
+
+  def of(v : X) : Hash(String, Array(X))
+    {key(v) => [v]}
+  end
+end
+
+class Loud < Grouped(Int32)
+end
+
+# A trait's parameter that is the implementer's own, read by a proc.
+trait Maps(E)
+  abstract def each_with(f : E -> Nil, from : Array(E)) : Nil
+end
+
+class Bag(T)
+  getter items : Array(T)
+
+  def initialize(@items : Array(T))
+  end
+end
+
+impl Maps(T) for Bag(T) forall T
+  def each_with(f : T -> Nil, from : Array(T)) : Nil
+    (items + from).each { |x| f.call(x) }
+    nil
+  end
+end
+
+b = Balance.new
+[Moved.new(3), Stopped.new, Moved.new(-1)].each { |e| b.apply(e) }
+puts b.total
+both = Both(Int32, Tuple(Int32, Int32)).new(Sum.new, Both(Int32, Int32).new(Sum.new, Sum.new))
+puts both.all([{1, {2, 3}}, {10, {20, 30}}])
+puts Join(String).new.all([["a"], ["b", "c"]])
+puts Chain.new.all([->(x : Int32) { x + 1 }, ->(x : Int32) { x * 10 }]).call(4)
+puts Named.new.all([{name: "a", at: 1}, {name: "b", at: 2}])
+l = Loud.new
+puts l.all([l.of(1), l.of(2), l.of(1)])
+seen = [] of String
+Bag.new(["p"]).each_with(->(s : String) { seen << s; nil }, ["q"])
+puts seen

@@ -5,6 +5,7 @@ module compiler/lower/proc
 # proc literal reaches the outer literal's context as its parent (hosted
 # codegen_fun's closure_parent_context, fun.cr:508-517).
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/ir/types::{IrType}
 import compiler/ir/inst::{Attribute}
@@ -14,7 +15,7 @@ import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, def_function_type, def_param_type, safe_mangling}
 import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, windows_host?}
 import compiler/lower/pending::{refuse_port}
-import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
+import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, OffsetOf, ProcLiteral, Self, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, GenericClassType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
@@ -108,6 +109,8 @@ pub class ProcScan < Visitor
     # normalizer also leaves the deferred expression inline in the handler's ensure, so this scan still sees any
     # unsupported written form.
     return false if node.is_a?(ProcLiteral)
+    # `offsetof(T, @x)` names a field and `typeof(@x)` is never run: neither reads self.
+    return false if node.is_a?(OffsetOf) || node.is_a?(TypeOf)
     if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
       @refused = "a nested def or class inside a proc literal (hosted closure)" if @refused.nil?
       return false

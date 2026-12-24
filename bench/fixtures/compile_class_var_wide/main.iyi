@@ -1,0 +1,80 @@
+# A class variable whose value is wider than 128 bytes: the value lives in memory and is copied there, and out of it.
+struct Row
+  property a : Int64
+  property b : Int64
+  property c : Int64
+  property s : String
+
+  def initialize(@a : Int64, @s : String)
+    @b = @a * 2
+    @c = @a * 3
+  end
+end
+
+struct Table
+  property one : Row
+  property two : Row
+  property three : Row
+  property four : Row
+  property five : Row
+  property last : Int32 = 7
+
+  def initialize(n : Int64)
+    puts "made #{n}"
+    @one = Row.new(n, "one")
+    @two = Row.new(n + 1, "two")
+    @three = Row.new(n + 2, "three")
+    @four = Row.new(n + 3, "four")
+    @five = Row.new(n + 4, "five")
+  end
+
+  def text : String
+    "#{@one.a} #{@two.b} #{@three.c} #{@four.s} #{@five.s} #{@last}"
+  end
+end
+
+class Holder
+  @@table : Table = Table.new(1_i64)
+  @@maybe : Table | Int32 | Nil = nil
+  @@plain = Table.new(50_i64)
+
+  def self.table : Table
+    @@table
+  end
+
+  def self.poke : Nil
+    @@table.two.b += 100
+    @@table.last = 9
+    @@table.five = @@table.one
+  end
+
+  def self.swap : Nil
+    kept = @@table
+    @@table = @@plain
+    @@plain = kept
+    @@plain.last = 1
+  end
+
+  def self.keep : Nil
+    @@maybe = @@table
+    @@table.last = 77
+  end
+
+  def self.show : Nil
+    puts @@table.text, @@plain.text
+    held = @@maybe
+    puts held.is_a?(Table) ? held.text : held.inspect
+  end
+end
+
+puts sizeof(Table) > 128
+copy = Holder.table
+Holder.show
+Holder.poke
+Holder.show
+Holder.swap
+Holder.keep
+Holder.show
+puts copy.text
+copy.last = 3
+puts Holder.table.last, copy.last

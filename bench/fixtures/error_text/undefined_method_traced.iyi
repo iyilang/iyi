@@ -1,0 +1,13 @@
+def twice(x : Int32) : Int32
+  x * 2
+end
+
+def go(n : Int32) : Int32
+  held = twice(n)
+  if n > 2
+    held = 3
+  end
+  held.nope
+end
+
+puts go(4)

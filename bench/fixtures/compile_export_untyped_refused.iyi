@@ -1,0 +1,8 @@
+# A def a module exports says what it returns.
+module shop
+
+pub def total(numbers : Array(Int32))
+  numbers.sum
+end
+
+puts total([1, 2, 3])

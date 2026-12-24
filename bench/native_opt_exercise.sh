@@ -413,12 +413,16 @@ unroll_fixture_check inline guards inline
 unroll_fixture_check inline budget_settled_across_callers inline
 # A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
 unroll_fixture_check inline loop_site_midsize inline
+# The same with the call two blocks away from the back-edge.
+unroll_fixture_check inline loop_site_deep inline
 # Larger callees have a sixth of the budget: two of three calls in a loop are copied.
 unroll_fixture_check inline loop_site_large inline
 # A function that only makes one call takes the callee in place of it.
 unroll_fixture_check inline wrapper inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
+# A function named only by an expression or an array inside another constant is still named.
+fixture_check deadfn nested_constant_keep keep
 # A function called only from a raise path is still called.
 fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
@@ -1389,6 +1393,21 @@ prove_mutation 'M2: stores have side effects' src/compiler/ir/opt/effects.iyi \
   '  return false if i.op == Op::Store # mutation M2: stores have side effects' \
   -- mutation_check M2 dce keep_store || fail 'M2 was not caught'
 mutation_result M2
+prove_mutation 'ILD: a loop holds only the blocks that end in its back-edge' src/compiler/ir/opt/inline.iyi \
+  '      cfg.preds(block).each { |from| work << from if cfg.reachable?(from) } # mutation ILD: every block that reaches the back-edge is in the loop' \
+  '      nil # mutation ILD: every block that reaches the back-edge is in the loop' \
+  -- mutation_check ILD inline loop_site_deep || fail 'ILD was not caught'
+mutation_result ILD
+prove_mutation 'SP1: a change leaves the passes before it settled' src/compiler/ir/opt/pipeline.iyi \
+  '  fn.settled = 0_u64 if changed # mutation SP1: a change unsettles every pass' \
+  '  fn.settled = 0_u64 if false # mutation SP1: a change unsettles every pass' \
+  -- mutation_check SP1 release full release || fail 'SP1 was not caught'
+mutation_result SP1
+prove_mutation 'KT1: two keys with the same first slot are one key' src/compiler/ir/opt/cse.iyi \
+  '      return slot if @hashes[id] == hash && same_words?(id, from) # mutation KT1: a slot is taken by its key alone' \
+  '      return slot # mutation KT1: a slot is taken by its key alone' \
+  -- mutation_check KT1 release nested_objects release || fail 'KT1 was not caught'
+mutation_result KT1
 prove_mutation 'M3: replace phi uses' src/compiler/ir/opt/edit.iyi \
   '      set_operand(use.user, use.index, value) # mutation M3: phi uses too' \
   '      set_operand(use.user, use.index, value) unless use.user.op == Op::Phi # mutation M3: phi uses too' \
@@ -1832,6 +1851,16 @@ prove_mutation 'M9: address-taken roots' src/compiler/ir/opt/deadfn.iyi \
   '            nil # mutation S6-address: keep address-taken functions' \
   -- mutation_check M9 deadfn roots || fail 'M9 was not caught'
 mutation_result M9
+prove_mutation 'M9E: a constant expression names its operand' src/compiler/ir/opt/effects.iyi \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  -- mutation_check M9E deadfn nested_constant_keep || fail 'M9E was not caught'
+mutation_result M9E
+prove_mutation 'M9A: a constant aggregate names its elements' src/compiler/ir/opt/effects.iyi \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr # mutation S6-names: the constants that hold names' \
+  -- mutation_check M9A deadfn nested_constant_keep || fail 'M9A was not caught'
+mutation_result M9A
 prove_mutation 'M10: callees before callers' src/compiler/ir/opt/callgraph.iyi \
   '          pending[own] = pending[own] + 1 # mutation S6-order: caller waits for callee' \
   '          pending[own] = pending[own] + 0 # mutation S6-order: caller waits for callee' \
@@ -2148,13 +2177,13 @@ prove_mutation 'SS10: what an earlier block wrote is not known past the next blo
   -- mutation_check SS10 stack-share loop_carried_keep || fail 'SS10 was not caught'
 mutation_result SS10
 prove_mutation 'IL1: a call in a loop takes the loop limit anywhere' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 120 && (loops.include?(home) || only_calls?(fn)))' \
+  '(cost <= 120 && (loops.include?(block, home) || only_calls?(fn)))' \
   '(cost <= 120)' \
   -- mutation_check IL1 inline straight_site_midsize_keep || fail 'IL1 was not caught'
 mutation_result IL1
 prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/ir/opt/inline.iyi \
-  '(cost <= 120 && (loops.include?(home) || only_calls?(fn)))' \
-  '(loops.include?(home))' \
+  '(cost <= 120 && (loops.include?(block, home) || only_calls?(fn)))' \
+  '(loops.include?(block, home))' \
   -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
 mutation_result IL2
 prove_mutation 'IL3: the copies of larger callees have the whole budget' src/compiler/ir/opt/inline.iyi \
@@ -2247,11 +2276,6 @@ prove_mutation 'LP1: the proof runs once' src/compiler/ir/opt/pipeline.iyi \
   'PassId::Licm, PassId::Cse,' \
   -- mutation_check LP1 release late_prove || fail 'LP1 was not caught'
 mutation_result LP1
-prove_mutation 'SP1: a pass that has settled on a body stays settled when another changes it' src/compiler/ir/opt/pipeline.iyi \
-  '          fn.settled_passes = changed ? 0_u32 : fn.settled_passes | bit' \
-  '          fn.settled_passes = fn.settled_passes | (changed ? 0_u32 : bit)' \
-  -- mutation_check SP1 release late_prove || fail 'SP1 was not caught'
-mutation_result SP1
 prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on the right' src/compiler/ir/opt/fold.iyi \
   '  if swapped
     predicate = if' \
@@ -2534,8 +2558,8 @@ prove_mutation 'S9E6: headed objects receive a header store' src/compiler/ir/opt
   -- mutation_check S9E6 escape headed || fail 'S9E6 was not caught'
 mutation_result S9E6
 prove_mutation 'S9E7: partition entry uses disable promotion' src/compiler/ir/opt/escape.iyi \
-  '      return true if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
-  '      return false if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
+  '    value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
+  '    false # mutation S9-partition: return false here' \
   -- mutation_check S9E7 escape partition_shared_call || fail 'S9E7 was not caught'
 mutation_result S9E7
 prove_mutation 'S9E8: heap pointer slots remain aligned on stack' src/compiler/ir/opt/escape.iyi \
@@ -2721,8 +2745,8 @@ mutation_result S9E29
 for pass in escape barrier barrier-stack; do
   label="S9ASM-$pass"
   prove_mutation "$label: assembly partition use disables $pass" src/compiler/ir/opt/escape.iyi \
-    '        return true if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
-    '        nil if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
+    '    template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
+    '    false' \
     -- mutation_check "$label" "$pass" partition_asm_keep release || fail "$label was not caught"
   mutation_result "$label"
 done

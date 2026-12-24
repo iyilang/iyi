@@ -1100,22 +1100,7 @@ prove_clean_mutation "thread: a branch goes past a block that does more than jum
 prove_clean_mutation "skip: the jump block keeps its jump" \
   src/compiler/native/mir_clean.iyi \
   '          over.insts.pop
-          removed = removed + 1
-        end
-      end
-    end
-    b = b + 1
-  end
-  removed
-end' \
-  '          removed = removed + 1
-        end
-      end
-    end
-    b = b + 1
-  end
-  removed
-end' contract
+' '' contract
 prove_clean_mutation "branch: drop an unconditional branch regardless of its target" \
   src/compiler/native/mir_clean.iyi \
   '        if tail.target == block.index + 1 # fallthrough-branch' \

@@ -5,7 +5,10 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/ir/values::{Value}
 import compiler/lower/cast::{assign}
 import compiler/lower/helpers::{llvm_nil}
+import compiler/lower/closure::{allocate_closure}
 import compiler/lower/context::{Lowerer, LowerVar}
+import compiler/lower/pending::{refuse_port}
+import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{NoReturnType, Type, VoidType}
 
@@ -127,4 +130,18 @@ pub def preallocate_locals(low : Lowerer, body : ASTNode, skip : Array(String)) 
       reset_nil_slot(low, pointer, type) if r.includes?(name) && type.nilable?
     end
   end
+end
+
+# The locals of a constant's or class variable's initializer and what its proc literals and captured blocks close over, as
+# hosted analyses the vars of the def it wraps the value in (const.cr create_initialize_const_function, class_var.cr).
+pub def prepare_initializer(low : Lowerer, value : ASTNode) : Nil
+  facts = ClosureFacts.new(low.analysed)
+  frame = facts.analyse_program(value)
+  if reason = facts.refusal
+    refuse_port(reason)
+  end
+  low.current_context.closure_facts = facts
+  captured = frame.closured.map { |var| var.name }
+  preallocate_locals(low, value, captured)
+  allocate_closure(low, frame)
 end

@@ -1,0 +1,507 @@
+module compiler/macros/strings
+
+# The string methods of macro code (hosted StringLiteral#interpret, src/compiler/iyi/macros/methods.cr:905-1240), which an
+# identifier and a symbol forward to. The methods that yield to a block (`gsub` with one) are the interpreter's, and the
+# regular expressions are `std/regex`'s, which matches in linear time as the compiler's own engine in hosted does.
+
+import std/indexable
+import std/regex::{Regex}
+import std/text
+import std/unicode::{Unicode}
+import compiler/syntax/ast::{ASTNode, ArrayLiteral, BoolLiteral, Call, CharLiteral, Generic, HashLiteral, NilLiteral, Nop, NumberLiteral, Path, RangeLiteral, RegexLiteral, RegexOptions, StringBuilder, StringLiteral, SymbolLiteral, Union, Var}
+import compiler/syntax/token::{NumberKind}
+import compiler/macros/answers::{MacroAnswers}
+import compiler/macros/ast::{MacroId, TypeNode}
+
+pub class MacroStrings
+  # How many arguments *method* takes, or nil when a string has no such method here.
+  def self.arity(method : String) : Tuple(Int32, Int32)?
+    case method
+    when "bytesize", "capitalize", "chars", "chomp", "downcase", "empty?", "identify", "size", "lines", "strip", "titleize", "to_f", "to_utf16", "underscore", "upcase", "camelcase"
+      {0, 0}
+    when "split", "to_i"
+      {0, 1}
+    when "[]", "=~", ">", "<", "+", "*", "ends_with?", "includes?", "match", "scan", "count", "starts_with?"
+      {1, 1}
+    when "gsub", "tr"
+      {2, 2}
+    else
+      nil
+    end
+  end
+
+  # The value of a method of *arity*, or the refusal hosted raises.
+  def self.interpret(text : String, method : String, args : Array(ASTNode)) : ASTNode | String
+    first = args.empty? ? nil : args[0]
+    case method
+    when "bytesize"   then number(text.bytesize)
+    when "size"       then number(text.size)
+    when "empty?"     then BoolLiteral.new(text.empty?)
+    when "capitalize" then StringLiteral.new(capitalize(text))
+    when "titleize"   then StringLiteral.new(titleize(text))
+    when "underscore" then StringLiteral.new(underscore(text))
+    when "camelcase"  then StringLiteral.new(camelcase(text))
+    when "strip"      then StringLiteral.new(text.strip)
+    when "chomp"      then StringLiteral.new(text.chomp('\n'))
+    when "identify"   then StringLiteral.new(text.tr(":", "_"))
+    when "lines"      then strings(lines(text))
+    when "to_utf16"   then utf16(text)
+    when "downcase"
+      result = ::String::Builder.new(text.bytesize)
+      text.each_char { |char| Unicode.downcase(char) { |part| result << part } }
+      StringLiteral.new(result.to_s)
+    when "upcase"
+      result = ::String::Builder.new(text.bytesize)
+      text.each_char { |char| Unicode.upcase(char) { |part| result << part } }
+      StringLiteral.new(result.to_s)
+    when "chars"
+      chars = [] of ASTNode
+      text.each_char { |char| chars << CharLiteral.new(char) }
+      ArrayLiteral.new(chars, Path.global("Char"))
+    when "to_f"
+      value = text.to_f?
+      value ? NumberLiteral.new(value.to_s, NumberKind::F64) : "StringLiteral#to_f: #{text} is not a number"
+    when "to_i"  then to_i(text, first)
+    when "split" then split(text, first)
+    when "tr", "gsub"
+      two_strings(text, method, args[0], args[1])
+    else
+      with_argument(text, method, first.as(ASTNode))
+    end
+  end
+
+  def self.with_argument(text : String, method : String, arg : ASTNode) : ASTNode | String
+    case method
+    when "+", "starts_with?", "ends_with?", "includes?"
+      piece = if arg.is_a?(CharLiteral)
+                arg.value.to_s
+              elsif arg.is_a?(StringLiteral)
+                arg.value
+              else
+                return "StringLiteral##{method} expects char or string, not #{class_name(arg)}"
+              end
+      return StringLiteral.new(text + piece) if method == "+"
+      return BoolLiteral.new(text.starts_with?(piece)) if method == "starts_with?"
+      return BoolLiteral.new(text.ends_with?(piece)) if method == "ends_with?"
+      BoolLiteral.new(text.includes?(piece))
+    when ">", "<"
+      other = if arg.is_a?(StringLiteral)
+                arg.value
+              elsif arg.is_a?(MacroId)
+                arg.value
+              else
+                return "Can't compare StringLiteral with #{class_name(arg)}"
+              end
+      order = text <=> other
+      BoolLiteral.new(method == ">" ? order > 0 : order < 0)
+    when "*"
+      return "argument to StringLiteral#* must be a number, not #{class_name(arg)}" unless arg.is_a?(NumberLiteral)
+      return "argument to StringLiteral#* must be an integer" if arg.kind == NumberKind::F32 || arg.kind == NumberKind::F64
+      times = arg.value.to_i?
+      return "Arithmetic overflow" if times.nil?
+      return "Negative argument" if times < 0
+      StringLiteral.new(text * times)
+    when "count"
+      return "StringLiteral#count expects char, not #{class_name(arg)}" unless arg.is_a?(CharLiteral)
+      number(text.count(arg.value))
+    when "=~"
+      return BoolLiteral.new(false) unless arg.is_a?(RegexLiteral)
+      regex = regex_of(arg)
+      return regex if regex.is_a?(String)
+      BoolLiteral.new(!regex.match(text).nil?)
+    when "match", "scan"
+      return "StringLiteral##{method} expects a regex, not #{class_name(arg)}" unless arg.is_a?(RegexLiteral)
+      regex = regex_of(arg)
+      return regex if regex.is_a?(String)
+      if method == "match"
+        found = regex.match(text)
+        return found ? captures(found) : NilLiteral.new
+      end
+      matches = [] of ASTNode
+      text.scan(regex).each { |match| matches << captures(match) }
+      ArrayLiteral.new(matches, Generic.new(Path.global("Hash"), [key_type, value_type] of ASTNode))
+    else
+      slice(text, arg)
+    end
+  end
+
+  # The compiler's `String#tr`: a letter for a letter, with no ranges, the last one of a doubled letter and the last letter of a
+  # shorter replacement; no replacement deletes the set, which has ranges (`Char#in_set?`). `std/text` reads ranges in both.
+  def self.translate(text : String, from : String, to : String) : ASTNode | String
+    result = ::String::Builder.new(text.bytesize)
+    if to.empty?
+      text.each_char do |char|
+        inside = in_set?(char, from)
+        return inside if inside.is_a?(String)
+        result << char unless inside
+      end
+      return StringLiteral.new(result.to_s)
+    end
+    sources = from.chars
+    targets = to.chars
+    text.each_char do |char|
+      at = sources.rindex(char)
+      result << (at.nil? ? char : targets[at < targets.size ? at : targets.size - 1])
+    end
+    StringLiteral.new(result.to_s)
+  end
+
+  def self.in_set?(char : Char, set : String) : Bool | String
+    inside = true
+    range = false
+    previous : Char? = nil
+    set.each_char do |member|
+      if member == '^' && previous.nil?
+        inside = false
+        previous = member
+        next
+      elsif member == '-'
+        if previous && previous != '\\'
+          range = true
+          inside = true if previous == '^'
+          next
+        end
+        return inside if char == member
+      end
+      if range && (first = previous)
+        return "Invalid range #{first}-#{member}" if first > member
+        return inside if first <= char && char <= member
+        range = false
+      elsif member != '\\'
+        return inside if char == member
+      end
+      previous = member
+    end
+    return inside if range && char == '-'
+    return inside if previous == '\\' && char == '\\'
+    !inside
+  end
+
+  def self.two_strings(text : String, method : String, first : ASTNode, second : ASTNode) : ASTNode | String
+    if method == "tr"
+      return "first argument to StringLiteral#tr must be a string, not #{class_name(first)}" unless first.is_a?(StringLiteral)
+      return "second argument to StringLiteral#tr must be a string, not #{class_name(second)}" unless second.is_a?(StringLiteral)
+      return translate(text, first.value, second.value)
+    end
+    return "first argument to StringLiteral#gsub must be a regex, not #{class_name(first)}" unless first.is_a?(RegexLiteral)
+    return "second argument to StringLiteral#gsub must be a string, not #{class_name(second)}" unless second.is_a?(StringLiteral)
+    regex = regex_of(first)
+    return regex if regex.is_a?(String)
+    StringLiteral.new(text.gsub(regex, second.value))
+  end
+
+  # Hosted interpret_to_nilable_range and String#[](Range): an open end is a Nop (`"abc"[1..]`) or a nil.
+  def self.slice(text : String, arg : ASTNode) : ASTNode | String
+    return "wrong argument for StringLiteral#[] (#{class_name(arg)}): #{written(arg)}" unless arg.is_a?(RangeLiteral)
+    size = text.size
+    from = range_bound(arg.from, "begin")
+    return from if from.is_a?(String)
+    to = range_bound(arg.to, "end")
+    return to if to.is_a?(String)
+    first = from || 0
+    last = to || size - 1
+    first += size if first < 0
+    last += size if last < 0
+    return "Index out of bounds" if first < 0 || first > size
+    last -= 1 if arg.exclusive && !to.nil?
+    result = ::String::Builder.new(text.bytesize)
+    index = 0
+    text.each_char do |char|
+      result << char if index >= first && index <= last
+      index += 1
+    end
+    StringLiteral.new(result.to_s)
+  end
+
+  # One end of a range that indexes: its number, nil when it is open, or the refusal hosted raises.
+  def self.range_bound(node : ASTNode, side : String) : Int32 | String | Nil
+    return nil if node.is_a?(NilLiteral) || node.is_a?(Nop)
+    return "range #{side} must be a NumberLiteral | NilLiteral | Nop, not #{class_name(node)}" unless node.is_a?(NumberLiteral)
+    value = node.value.to_i?
+    return value if value
+    real = node.value.to_f?
+    return "Arithmetic overflow" if real.nil? || real >= 2147483648.0 || real <= -2147483649.0
+    real.to_i32
+  end
+
+  def self.split(text : String, separator : ASTNode?) : ASTNode | String
+    if separator.nil?
+      strings(whitespace_split(text))
+    elsif separator.is_a?(CharLiteral)
+      strings(text.split(separator.value))
+    elsif separator.is_a?(StringLiteral)
+      strings(text.split(separator.value))
+    elsif separator.is_a?(RegexLiteral)
+      regex = regex_of(separator)
+      return regex if regex.is_a?(String)
+      strings(regex_split(text, regex))
+    else
+      # Hosted splits by the node's text too, with a deprecation warning.
+      strings(text.split(written(separator)))
+    end
+  end
+
+  # Hosted Rx.split: the fields between the matches, each followed by the groups its match captured. An empty match where a
+  # field starts makes none, and one anywhere moves on by a character.
+  def self.regex_split(text : String, regex : Regex) : Array(String)
+    parts = [] of String
+    size = text.bytesize
+    field = 0
+    text.scan(regex).each do |match|
+      from = match.byte_begin(0)
+      to = match.byte_end(0)
+      next if to == field || from >= size
+      parts << text[field, from - field]
+      field = to
+      i = 1
+      while i < match.size
+        if group = match[i]?
+          parts << group
+        end
+        i += 1
+      end
+    end
+    parts << text[field, size - field]
+    parts
+  end
+
+  def self.to_i(text : String, base : ASTNode?) : ASTNode | String
+    radix = 10
+    if base
+      return "argument to StringLiteral#to_i must be a number, not #{class_name(base)}" unless base.is_a?(NumberLiteral)
+      radix = base.value.to_i? || 0
+      return "Invalid base #{base.value}" unless radix >= 2 && radix <= 36 || radix == 62
+    end
+    value = text.strip.to_i64?(radix)
+    value ? NumberLiteral.new(value.to_s, NumberKind::I32) : "StringLiteral#to_i: #{text} is not an integer"
+  end
+
+  # Hosted StringLiteral#regex_value: `/i` is the only flag a macro's pattern may have.
+  def self.regex_of(literal : RegexLiteral) : Regex | String
+    source = literal.value
+    return "regex interpolations not yet allowed in macros" unless source.is_a?(StringLiteral)
+    refused = [] of String
+    refused << "/m" if literal.options.includes?(RegexOptions::MULTILINE)
+    refused << "/x" if literal.options.includes?(RegexOptions::EXTENDED)
+    unless refused.empty?
+      return "unsupported regex flag #{refused.join(" and ")} on #{source.value.inspect} in macro: Iyi::Rx, the compiler's engine, honours /i only, and a flag it cannot honour is refused rather than ignored"
+    end
+    folded = literal.options.includes?(RegexOptions::IGNORE_CASE)
+    Regex.new(source.value, folded ? Regex::Options::IGNORE_CASE : Regex::Options::None)
+  end
+
+  # Hosted regex_captures_hash: every group by its number, then the named ones by name, in group order.
+  def self.captures(match : Regex::MatchData) : ASTNode
+    entries = [] of HashLiteral::Entry
+    match.size.times { |group| entries << HashLiteral::Entry.new(number(group), group_text(match[group]?)) }
+    names = match.regex.name_table
+    match.size.times do |group|
+      if name = names[group]?
+        entries << HashLiteral::Entry.new(StringLiteral.new(name), group_text(match[group]?))
+      end
+    end
+    HashLiteral.new(entries, HashLiteral::Entry.new(key_type, value_type))
+  end
+
+  def self.group_text(text : String?) : ASTNode
+    text ? StringLiteral.new(text) : NilLiteral.new
+  end
+
+  def self.key_type : ASTNode
+    Union.new([Path.global("Int32"), Path.global("String")] of ASTNode)
+  end
+
+  def self.value_type : ASTNode
+    Union.new([Path.global("String"), Path.global("Nil")] of ASTNode)
+  end
+
+  def self.number(value : Int32) : ASTNode
+    NumberLiteral.new(value.to_s, NumberKind::I32)
+  end
+
+  def self.strings(pieces : Array(String)) : ASTNode
+    parts = [] of ASTNode
+    pieces.each { |piece| parts << StringLiteral.new(piece) }
+    ArrayLiteral.new(parts, Path.global("String"))
+  end
+
+  def self.class_name(node : ASTNode) : String
+    MacroAnswers.class_name_of(node)
+  end
+
+  # Hosted ASTNode#to_macro_id: the text a node leaves in the expansion.
+  def self.macro_id(node : ASTNode) : String
+    if node.is_a?(MacroId)
+      node.as(MacroId).value
+    elsif node.is_a?(StringLiteral)
+      node.as(StringLiteral).value
+    elsif node.is_a?(SymbolLiteral)
+      node.as(SymbolLiteral).value
+    elsif node.is_a?(CharLiteral)
+      node.as(CharLiteral).value.to_s
+    elsif node.is_a?(Var)
+      node.as(Var).name
+    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"
+      # Hosted TypeNode#to_macro_id is `type.devirtualize.to_s`, which spells the program `main` (`to_s(io)`, what `stringify` prints, spells it `<Program>`).
+      "main"
+    else
+      sb = StringBuilder.new
+      node.to_s(sb)
+      sb.to_s
+    end
+  end
+
+  def self.written(node : ASTNode) : String
+    sb = StringBuilder.new
+    node.to_s(sb)
+    sb.to_s
+  end
+
+  def self.lines(text : String) : Array(String)
+    found = text.split('\n')
+    found.pop if found[found.size - 1].empty?
+    found.map { |line| line.ends_with?("\r") ? line.chomp('\r') : line }
+  end
+
+  # Hosted StringLiteral#to_utf16: `::Slice(::UInt16).literal(...)[0, size]`, whose last unit is the zero the slice hides.
+  def self.utf16(text : String) : ASTNode
+    units = [] of ASTNode
+    text.each_char do |char|
+      code = char.ord
+      if code < 0x10000
+        units << unit(code)
+      else
+        code -= 0x10000
+        units << unit(0xd800 + (code >> 10)) << unit(0xdc00 + (code & 0x3ff))
+      end
+    end
+    size = units.size
+    units << unit(0)
+    literal = Call.new(Generic.new(Path.global("Slice"), [Path.global("UInt16")] of ASTNode), "literal", units)
+    Call.new(literal, "[]", [number(0), number(size)] of ASTNode)
+  end
+
+  def self.unit(code : Int32) : ASTNode
+    NumberLiteral.new(code.to_s, NumberKind::U16)
+  end
+
+  # Crystal's String#split without an argument (string.cr:4125): the runs of non-whitespace, no empty piece, where
+  # whitespace is a space and `\t` to `\r`.
+  def self.whitespace_split(text : String) : Array(String)
+    pieces = [] of String
+    piece = ::String::Builder.new(16)
+    open = false
+    text.each_char do |char|
+      space = char.ord < 128 ? char.ascii_whitespace? : Unicode.whitespace?(char)
+      if space
+        if open
+          pieces << piece.to_s
+          piece = ::String::Builder.new(16)
+          open = false
+        end
+      else
+        piece << char
+        open = true
+      end
+    end
+    pieces << piece.to_s if open
+    pieces
+  end
+
+  def self.capitalize(s : String) : String
+    result = ::String::Builder.new(s.bytesize)
+    first = true
+    s.each_char do |char|
+      if first
+        Unicode.titlecase(char) { |part| result << part }
+        first = false
+      else
+        Unicode.downcase(char) { |part| result << part }
+      end
+    end
+    result.to_s
+  end
+
+  # Hosted String#titleize: a letter after whitespace, and the first, in title case and every other in lower case.
+  def self.titleize(text : String) : String
+    result = ::String::Builder.new(text.bytesize)
+    starts = true
+    text.each_char do |char|
+      if starts
+        Unicode.titlecase(char) { |part| result << part }
+      else
+        Unicode.downcase(char) { |part| result << part }
+      end
+      starts = char.whitespace?
+    end
+    result.to_s
+  end
+
+  def self.camelcase(s : String, lower : Bool = false) : String
+    result = ::String::Builder.new(s.bytesize)
+    first = true
+    after_underscore = false
+    s.each_char do |char|
+      if first
+        if lower
+          Unicode.downcase(char) { |part| result << part }
+        else
+          Unicode.titlecase(char) { |part| result << part }
+        end
+        first = false
+      elsif char == '_'
+        after_underscore = true
+      elsif after_underscore
+        Unicode.titlecase(char) { |part| result << part }
+        after_underscore = false
+      else
+        result << char
+      end
+    end
+    result.to_s
+  end
+
+  def self.underscore(s : String) : String
+    result = ::String::Builder.new(s.bytesize)
+    first = true
+    last_down = false
+    last_up = false
+    last_digit = false
+    pending : Char? = nil
+    s.each_char do |char|
+      digit = Unicode.number?(char)
+      down = digit || Unicode.lowercase?(char)
+      up = Unicode.uppercase?(char)
+      if first
+        Unicode.downcase(char) { |part| result << part }
+      elsif last_down && up
+        if previous = pending
+          result << previous
+          pending = nil
+        end
+        result << '_'
+        Unicode.downcase(char) { |part| result << part }
+      elsif (last_up || last_digit) && (up || digit)
+        if previous = pending
+          Unicode.downcase(previous) { |part| result << part }
+        end
+        pending = char
+      else
+        if previous = pending
+          result << '_' if char != '_' && last_up && down
+          Unicode.downcase(previous) { |part| result << part }
+          pending = nil
+        end
+        Unicode.downcase(char) { |part| result << part }
+      end
+      first = false
+      last_down = down
+      last_up = up
+      last_digit = digit
+    end
+    if previous = pending
+      Unicode.downcase(previous) { |part| result << part }
+    end
+    result.to_s
+  end
+end

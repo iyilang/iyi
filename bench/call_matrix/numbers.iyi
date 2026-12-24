@@ -1,0 +1,305 @@
+# Calls of the standard library: numbers. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/int
+import std/float
+import std/math::{Math}
+import std/number
+import std/enumerable
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  n = 7
+  r = (1..)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  n = 7
+  r = -7 % 3
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  n = 7
+  r = -7 // 2
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  n = 7
+  r = 7.0 / 2
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  n = 7
+  r = 0x1f + 0b11 + 0o7
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  n = 7
+  r = 1_000_000 * 3
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  n = 7
+  r = 7.2.ceil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  n = 7
+  r = 2 ** 10
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+def use_8
+  n = 7
+  r = 1.23456.round(2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_8
+
+def use_9
+  n = 7
+  r = 7.5.floor
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_9
+
+def use_10
+  n = 7
+  r = 7 / 2
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_10
+
+def use_11
+  n = 7
+  r = 7.9.to_i
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_11
+
+def use_12
+  n = 7
+  r = -n.abs
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_12
+
+def use_13
+  n = 7
+  r = n.between?(1, 9)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_13
+
+def use_14
+  n = 7
+  r = n.bit(1)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_14
+
+def use_15
+  n = 7
+  r = n.clamp(1, 5)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_15
+
+def use_16
+  n = 7
+  r = n.clamp(1..5)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_16
+
+def use_17
+  n = 7
+  r = n.digits
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_17
+
+def use_18
+  n = 7
+  r = n.divmod(2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_18
+
+def use_19
+  n = 7
+  r = n.gcd(21)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_19
+
+def use_20
+  n = 7
+  r = Math.hypot(3.0, 4.0)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_20
+
+def use_21
+  n = 7
+  r = Math.max(3, 4)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_21
+
+def use_22
+  n = 7
+  r = Math.min(3, 4.5)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_22
+
+def use_23
+  n = 7
+  r = (1..n).sum
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_23
+
+def use_24
+  n = 7
+  r = (1..n).select(&.even?).map { |x| x * x }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_24
+
+def use_25
+  n = 7
+  r = (1..n).each { |i| next if i.odd?; break if i > 5; print i }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_25
+
+def use_26
+  n = 7
+  r = n.popcount
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_26
+
+def use_27
+  n = 7
+  r = n.positive?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_27
+
+def use_28
+  n = 7
+  r = Math::PI.round(2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_28
+
+def use_29
+  n = 7
+  r = Math.sin(0.5).round(5)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_29
+
+def use_30
+  n = 7
+  r = Math.sqrt(2.0).round(3)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_30
+
+def use_31
+  n = 7
+  r = 3.times { |i| print i }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_31
+
+def use_32
+  n = 7
+  r = ('a'..'e').to_a.join
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_32
+
+def use_33
+  n = 7
+  r = n.to_s.rjust(3, '0')
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_33
+
+def use_34
+  n = 7
+  r = n.to_s(2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_34
+
+def use_35
+  n = 7
+  r = n.zero?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_35

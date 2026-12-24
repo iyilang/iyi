@@ -1,0 +1,239 @@
+# Calls of the standard library: concurrency. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/atomic
+import std/enumerable
+import std/mutex::{Mutex}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  a = Atomic(Int32).new(5)
+  r = a.add(2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  a = Atomic(Int32).new(5)
+  r = a.compare_and_set(1, 6)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  a = Atomic(Int32).new(5)
+  r = a.compare_and_set(5, 6)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  a = Atomic(Int32).new(5)
+  a.set(9)
+  r = a.get
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  a = Atomic(Int32).new(5)
+  r = a.get
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  a = Atomic(Int32).new(5)
+  group { |g| 5.times { g.spawn { a.add(1) } } }
+  r = a.get
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  a = Atomic(Int32).new(5)
+  r = a.max(9)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  a = Atomic(Int32).new(5)
+  r = a.sub(1)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+def use_8
+  a = Atomic(Int32).new(5)
+  r = a.swap(3)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_8
+
+def use_9
+  c = Channel(Int32).new(3)
+  c.close
+  r = c.closed?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_9
+
+def use_10
+  c = Channel(Int32).new(3)
+  r = group { |g| d = Channel({String, Int32}).new; g.spawn { d.send({"a", 1}) }; d.receive }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_10
+
+def use_11
+  c = Channel(Int32).new(3)
+  r = group { |g| d = Channel(String).new; g.spawn { d.send("m") }; select
+  when x = d.receive; x
+  when y = c.receive; y
+  end }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_11
+
+def use_12
+  c = Channel(Int32).new(3)
+  r = select
+  when x = c.receive; x
+  else
+    "none"
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_12
+
+def use_13
+  c = Channel(Int32).new(3)
+  c.send(5)
+  r = select
+  when x = c.receive; x
+  else
+    "none"
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_13
+
+def use_14
+  c = Channel(Int32).new(3)
+  c.send(1)
+  c.send(2)
+  r = c.receive
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_14
+
+def use_15
+  c = Channel(Int32).new(3)
+  c.send(1)
+  c.close
+  c.receive
+  r = c.receive.is_a?(ChannelClosed)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_15
+
+def use_16
+  c = Channel(Int32).new(3)
+  r = group { |g| g.spawn { c.send(7) }; c.receive }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_16
+
+def use_17
+  c = Channel(Int32).new(3)
+  r = group { |g| g.spawn { 5.times { |i| c.send(i) }; c.close }; s = 0; while (x = c.receive).is_a?(Int32)
+    s += x
+  end; s }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_17
+
+def use_18
+  c = Channel(Int32).new(3)
+  r = group { |g| 3.times { |i| g.spawn { c.send(i) } }; [c.receive, c.receive, c.receive].map { |x| x.is_a?(Int32) ? x : -1 }.sum }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_18
+
+def use_19
+  m = Mutex.new { [1, 2] }
+  m.update { |a| a + [9] }
+  r = m.get(&.size)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_19
+
+def use_20
+  m = Mutex.new { [1, 2] }
+  group { |g| 4.times { |i| g.spawn { m.lock { |a| a << i } } } }
+  r = m.get(&.size)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_20
+
+def use_21
+  m = Mutex.new { [1, 2] }
+  r = m.get { |a| a.size }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_21
+
+def use_22
+  m = Mutex.new { [1, 2] }
+  r = m.lock { |a| a << 3 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_22
+
+def use_23
+  m = Mutex.new { [1, 2] }
+  r = m.locked?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_23
+
+def use_24
+  m = Mutex.new { [1, 2] }
+  r = m.update { |a| a + [9] }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_24

@@ -1,0 +1,15 @@
+macro hook_it(kind)
+  {% raise "no such kind: #{kind}" %}
+end
+
+module Hooked
+  macro included
+    {% raise "not here" %}
+  end
+end
+
+class A
+  class B
+    include Hooked
+  end
+end

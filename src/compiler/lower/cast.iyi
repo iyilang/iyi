@@ -21,10 +21,11 @@ module compiler/lower/cast
 #   - tuple and named-tuple narrowing: each field is downcast into fresh target storage.
 #   - `type_id_value`: the type id of a type, read from its global `@"<Name>:type_id"` as the
 #     hosted `type_id` does (an internal constant global, loaded).
-# Refused by name: union copies requiring compatible-member casts or different alignment,
-# non-member compatible-tuple reads from mixed unions, nil into a virtual slot, indirectly
-# passed values or tuple elements, and conversions not covered below.
+# Refused by name: union copies requiring compatible-member casts other than a tuple's or different
+# alignment, nil into a virtual slot, indirectly passed values or tuple elements, and conversions
+# not covered below.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -425,7 +426,7 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
     assign_union_in_union(low, pointer, target, value_type, value)
     return
   end
-  if target.is_a?(MixedUnionType) && (value_type.is_a?(NilableType) || value_type.is_a?(ReferenceUnionType) || value_type.is_a?(NilableReferenceUnionType))
+  if target.is_a?(MixedUnionType) && (value_type.is_a?(NilableType) || value_type.is_a?(NilableProcType) || value_type.is_a?(ReferenceUnionType) || value_type.is_a?(NilableReferenceUnionType))
     store_in_union(low, target, pointer, value_type, value)
     return
   end
@@ -710,8 +711,8 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
     return
   end
   # A proc is its {function, context} pair, stored as one aggregate (hosted store_value: `store to_rhs(value, type)`,
-  # a proc is not passed indirectly); its two pointers leave no hole.
-  if value_type.is_a?(ProcInstanceType)
+  # a proc is not passed indirectly); its two pointers leave no hole. A nilable proc is that pair too, null for nil.
+  if value_type.is_a?(ProcInstanceType) || value_type.is_a?(NilableProcType)
     store_aligned(low, value, field)
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
     return
@@ -839,7 +840,9 @@ pub def downcast_distinct(low : Lowerer, value : Value, to_type : Type, from_typ
   if to_type.is_a?(NilType)
     return llvm_nil(low)
   end
-  if from_type.is_a?(NilableProcType) && to_type.is_a?(ProcInstanceType)
+  # Hosted downcast_distinct(_, ProcInstanceType, NilableProcType | ProcInstanceType) (cast.cr:354, 469): the same pair
+  # (`Proc(Int32, Nil)` takes a proc of any result).
+  if to_type.is_a?(ProcInstanceType) && (from_type.is_a?(NilableProcType) || from_type.is_a?(ProcInstanceType))
     return value
   end
   # Hosted downcast_distinct(_, _, MetaclassType | GenericClassInstanceMetaclassType | GenericModuleInstanceMetaclassType |
@@ -934,20 +937,33 @@ end
 # Hosted downcast_distinct_union_types: equal alignment permits reusing the
 # source address; otherwise copy the tag and the shared bytes into a new slot.
 def downcast_mixed_union(low : Lowerer, value : Value, target : MixedUnionType, source : MixedUnionType) : Value
-  source.union_types.each do |from_member|
-    if from_member.is_a?(TupleInstanceType) || from_member.is_a?(NamedTupleInstanceType)
-      exact = false
-      compatible = false
-      target.union_types.each do |to_member|
-        exact = true if from_member.full_name == to_member.full_name
-        compatible = true if from_member.implements?(to_member) || to_member.implements?(from_member)
-      end
-      if !exact && compatible
-        pending_visit_node("downcast #{source.full_name} to #{target.full_name} (hosted compatible tuple union member)")
-        return value
-      end
-    end
+  # A tuple the target lacks but holds a narrower or wider one for is converted to it where the value's type id says so
+  # (hosted cast.cr:395-437).
+  casts = source.union_types.select { |member| needs_value_cast_inside_union?(member, target) }
+  return copy_mixed_union(low, value, target, source) if casts.empty?
+  from_ir = low.typer.llvm_type(source)
+  type_id = load_aligned(low, low.module.types.int32, union_type_id_ptr(low, from_ir, value))
+  phi = LowerPhi.new(true, low.module.types.ptr(0))
+  casts.each do |member|
+    narrower = target.union_types.find { |candidate| candidate.implements?(member) }
+    compatible = narrower || target.union_types.find { |candidate| member.implements?(candidate) }
+    raise "BUG: no compatible member of #{target.full_name} for #{member.full_name}" if compatible.nil?
+    matches = low.new_block("matches")
+    doesnt_match = low.new_block("doesnt_match_label")
+    low.builder.cond_br(match_type_id(low, member, member, type_id), matches, doesnt_match)
+    low.builder.position_at_end(matches)
+    held = union_value_ptr(low, from_ir, value)
+    converted = narrower ? downcast(low, held, compatible, member, true) : upcast(low, held, member, compatible)
+    phi.add(low, union_temp(low, target, compatible, converted), false)
+    low.builder.position_at_end(doesnt_match)
   end
+  phi.add(low, copy_mixed_union(low, value, target, source), true)
+  phi.close(low)
+  low.last.as(Value)
+end
+
+# The part of a mixed union's downcast that keeps the value as it is.
+def copy_mixed_union(low : Lowerer, value : Value, target : MixedUnionType, source : MixedUnionType) : Value
   from_ir = low.typer.llvm_type(source)
   to_ir = low.typer.llvm_type(target)
   if low.typer.align_of(from_ir) == low.typer.align_of(to_ir)
@@ -978,15 +994,12 @@ end
 # A Bool is a byte truncated to one bit; any other type is read as its embedded type (hosted
 # `to_lhs` of the area pointer, with the same passed-by-value rule).
 pub def downcast_from_mixed(low : Lowerer, value : Value, to_type : Type, from_type : MixedUnionType) : Value
-  if to_type.is_a?(TupleInstanceType) || to_type.is_a?(NamedTupleInstanceType)
-    member = false
-    from_type.union_types.each do |candidate|
-      member = true if candidate.full_name == to_type.full_name
-    end
-    unless member
-      pending_visit_node("downcast #{from_type.full_name} to #{to_type.full_name} (hosted downcast_distinct, compatible tuple member)")
-      return value
-    end
+  # A tuple the union holds only as a wider one is read as that one first (hosted downcast_distinct, cast.cr:451-462).
+  if (to_type.is_a?(TupleInstanceType) || to_type.is_a?(NamedTupleInstanceType)) && from_type.union_types.none? { |candidate| candidate.full_name == to_type.full_name }
+    compatible = from_type.union_types.find { |candidate| to_type.implements?(candidate) }
+    raise "BUG: no compatible member of #{from_type.full_name} for #{to_type.full_name}" if compatible.nil?
+    held = downcast_from_mixed(low, value, compatible, from_type)
+    return downcast(low, held, to_type, compatible, true)
   end
   struct_ir = low.typer.llvm_type(from_type)
   value_ptr = union_value_ptr(low, struct_ir, value)

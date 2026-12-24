@@ -1,0 +1,5 @@
+def each_pair(& : Int32, Int32 -> Nil)
+  yield 1
+end
+
+each_pair { |x| nil }

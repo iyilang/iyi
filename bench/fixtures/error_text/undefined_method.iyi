@@ -1,0 +1,5 @@
+def show(count : Int32) : String
+  count.to_sting
+end
+
+puts show(3)

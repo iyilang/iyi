@@ -1,0 +1,463 @@
+# The text of an error as the hosted compiler writes it (exception.cr, semantic/exception.cr): the place, the source line
+# with a caret under the offending text, then the message, for each frame from the program's own code to the innermost
+# one. Without --error-trace only the innermost frame is written.
+
+module compiler/foundation/error_text
+
+import compiler/foundation/location::{Location, MacroText}
+import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
+import std/colorize::{Colorize}
+import std/file
+
+# Where a type came from, below an undefined method's message in a full trace (hosted MethodTraceException): the type, as
+# hosted prints it, and the places it passed. *reason* says why an instance variable can be nil, which is written
+# without --error-trace too, and *reason_sites* where.
+pub class ErrorTrace
+  getter owner : String
+  getter sites : Array(ErrorFrame)
+  getter reason : String?
+  getter reason_sites : Array(ErrorFrame)
+
+  def initialize(@owner : String, @sites : Array(ErrorFrame), @reason : String? = nil, @reason_sites : Array(ErrorFrame) = [] of ErrorFrame)
+  end
+end
+
+# An edit an error offers somewhere else than under its own caret: at *line* and *column* of the error's file, *size*
+# characters become *replacement* (hosted TypeException#edit_at).
+pub class ErrorEdit
+  getter line : Int32
+  getter column : Int32
+  getter size : Int32
+  getter replacement : String
+
+  def initialize(@line : Int32, @column : Int32, @size : Int32, @replacement : String)
+  end
+end
+
+# One frame: a message and the place it is about. A frame with no place (line 0) is written without one.
+pub class ErrorFrame
+  getter message : String
+  getter location : Location?
+  # How many characters of the line the caret underlines (hosted ASTNode#name_size); 0 marks the first alone.
+  getter size : Int32
+  property inner : ErrorFrame? = nil
+  property trace : ErrorTrace? = nil
+  property edit : ErrorEdit? = nil
+  # A syntax error or one with no place in the program, which hosted writes with no word of a trace above it.
+  property plain : Bool = false
+
+  def initialize(@message : String, @location : Location?, @size : Int32 = 0)
+  end
+
+  def located? : Bool
+    # A frame with a trace stands on its own, placed or not (hosted MethodTraceException#has_location?).
+    return true unless @location.nil? && @trace.nil?
+    if frame = @inner
+      return frame.located?
+    end
+    false
+  end
+
+  def deepest_message : String
+    if frame = @inner
+      return frame.deepest_message
+    end
+    @message
+  end
+end
+
+pub class ErrorText
+  MACRO_LINES_TO_SHOW               = 3
+  OFFSET_FROM_LINE_NUMBER_DECORATOR = 6
+
+  # The first and last code points of East Asian Wide and Fullwidth characters and emoji (hosted CodeError.display_width),
+  # each range's two ends in turn.
+  WIDE = [
+    0x1100, 0x115F, 0x231A, 0x231B, 0x2329, 0x232A, 0x23E9, 0x23EC, 0x23F0, 0x23F0,
+    0x23F3, 0x23F3, 0x25FD, 0x25FE, 0x2614, 0x2615, 0x2648, 0x2653, 0x267F, 0x267F,
+    0x2693, 0x2693, 0x26A1, 0x26A1, 0x26AA, 0x26AB, 0x26BD, 0x26BE, 0x26C4, 0x26C5,
+    0x26CE, 0x26CE, 0x26D4, 0x26D4, 0x26EA, 0x26EA, 0x26F2, 0x26F3, 0x26F5, 0x26F5,
+    0x26FA, 0x26FA, 0x26FD, 0x26FD, 0x2705, 0x2705, 0x270A, 0x270B, 0x2728, 0x2728,
+    0x274C, 0x274C, 0x274E, 0x274E, 0x2753, 0x2755, 0x2757, 0x2757, 0x2795, 0x2797,
+    0x27B0, 0x27B0, 0x27BF, 0x27BF, 0x2B1B, 0x2B1C, 0x2B50, 0x2B50, 0x2B55, 0x2B55,
+    0x2E80, 0x303E, 0x3041, 0x33FF, 0x3400, 0x4DBF, 0x4E00, 0x9FFF, 0xA000, 0xA4CF,
+    0xA960, 0xA97F, 0xAC00, 0xD7A3, 0xF900, 0xFAFF, 0xFE10, 0xFE19, 0xFE30, 0xFE6F,
+    0xFF00, 0xFF60, 0xFFE0, 0xFFE6, 0x16FE0, 0x16FE4, 0x17000, 0x18CFF, 0x1B000, 0x1B2FF,
+    0x1F004, 0x1F004, 0x1F0CF, 0x1F0CF, 0x1F18E, 0x1F18E, 0x1F191, 0x1F19A, 0x1F200, 0x1F251,
+    0x1F300, 0x1F64F, 0x1F680, 0x1F6FF, 0x1F7E0, 0x1F7EB, 0x1F90C, 0x1F9FF, 0x1FA70, 0x1FAFF,
+    0x20000, 0x3FFFD,
+  ]
+
+  @color : Bool
+  @error_trace : Bool
+  @base : String?
+  # The lines of the files shown, each read once.
+  @lines : Hash(String, Array(String)) = Hash(String, Array(String)).new
+
+  # Whether errors are written in color where nothing asks otherwise (hosted Colorize.default_enabled?).
+  def self.colored? : Bool
+    Colorize.environment_allows?
+  end
+
+  def initialize(@color : Bool, @error_trace : Bool)
+    @base = hosted_working_dir
+  end
+
+  # The errors of a program, one per definition that does not type (hosted CodeErrors), or its one error.
+  def errors(frames : Array(ErrorFrame)) : String
+    return error(frames[0]) if frames.size == 1
+    parts = frames.map { |frame| error(frame) }
+    "#{parts.join("\n\n")}\n\n#{frames.size} errors, one per definition that does not type"
+  end
+
+  def error(frame : ErrorFrame) : String
+    # The frame of a macro's expansion is followed by the text it wrote (hosted wrap_macro_expression).
+    write(ErrorText.unfold(frame))
+  end
+
+  # The warning *frame* says, as hosted writes one: no word of a trace, and no color on its sentence.
+  def warning(frame : ErrorFrame) : String
+    text = ""
+    if place = frame.location
+      text = "#{body(place, frame.size)}\n"
+    end
+    lines = frame.message.split('\n')
+    text = "#{text}Warning: #{lines[0]}"
+    lines.size > 1 ? "#{text}\n\n#{lines[1, lines.size - 1].join("\n")}" : text
+  end
+
+  # *frame* and those below it with a frame before each one that a macro's expansion holds: the place of the call that
+  # expanded it.
+  def self.unfold(frame : ErrorFrame) : ErrorFrame
+    made = ErrorFrame.new(frame.message, frame.location, frame.size)
+    made.trace = frame.trace
+    made.plain = frame.plain
+    made.edit = frame.edit
+    if inner = frame.inner
+      made.inner = unfold(inner)
+    end
+    if !frame.plain && (place = frame.location) && (text = place.macro_text)
+      if site = text.site
+        outer = ErrorFrame.new("expanding macro", site)
+        outer.inner = made
+        return outer
+      end
+    end
+    made
+  end
+
+  private def write(frame : ErrorFrame) : String
+    inner = frame.inner
+    if inner && !@error_trace && inner.located?
+      return write(inner)
+    end
+    message = inner && !inner.located? ? inner.deepest_message : frame.message
+    lines = message.split('\n')
+    text = ""
+    text = "#{paint("Showing last frame. Use --error-trace for full trace.", "2")}\n\n" unless @error_trace || frame.plain
+    if place = frame.location
+      text = "#{text}#{body(place, frame.size)}\n"
+    end
+    chained = inner && inner.located?
+    text = "#{text}#{paint(headline("Error: #{lines[0]}"), chained ? "33" : "33;1")}"
+    rest = lines[1, lines.size - 1]
+    unless rest.empty?
+      while !rest.empty? && rest[0].strip.empty?
+        rest = rest[1, rest.size - 1]
+      end
+      text = "#{text}\n\n#{rest.join("\n")}"
+    end
+    if inner && inner.located?
+      return "#{text}\n\n\n#{write(inner)}"
+    end
+    if trace = frame.trace
+      shown = trace_text(trace)
+      return "#{text}\n\n#{shown}" unless shown.empty?
+    end
+    text
+  end
+
+  # Hosted colors what it adds to a sentence, the type a receiver has at compile time, by itself.
+  private def headline(line : String) : String
+    return line unless @color
+    if at = line.byte_index(" (compile-time type is ")
+      return "#{line[0, at]}#{paint(line[at, line.bytesize - at], "33;1")}"
+    end
+    line
+  end
+
+  # The first *count* characters of *line*, whose `[]` counts bytes.
+  def self.first_chars(line : String, count : Int32) : String
+    at = 0
+    while at < line.bytesize
+      if (line.byte_at(at) & 0xC0_u8) != 0x80_u8
+        break if count == 0
+        count -= 1
+      end
+      at += 1
+    end
+    line[0, at]
+  end
+
+  private def paint(text : String, codes : String) : String
+    @color ? "\e[#{codes}m#{text}\e[0m" : text
+  end
+
+  private def underline(text : String) : String
+    paint(text, "4")
+  end
+
+  def shown_name(filename : String) : String
+    host = HostNames.of(filename)
+    base = @base
+    return host if base.nil?
+    windows = false
+    {% if flag?(:win32) %}
+      windows = true
+    {% end %}
+    relative_to(host, base, windows)
+  end
+
+  private def source_lines(filename : String) : Array(String)?
+    if known = @lines[filename]?
+      return known
+    end
+    text = File.read?(filename)
+    return nil unless text.is_a?(String)
+    made = ErrorText.split_lines(text.as(String))
+    if !made.empty? && made[0].starts_with?("\u{feff}")
+      made[0] = made[0][3, made[0].bytesize - 3]
+    end
+    @lines[filename] = made
+    made
+  end
+
+  # The lines of *text* without their ends (`\n`, `\r\n`); an end at the very end opens no line.
+  def self.split_lines(text : String) : Array(String)
+    lines = text.split('\n')
+    lines.pop if !lines.empty? && lines[lines.size - 1].empty?
+    lines.map { |line| line.ends_with?("\r") ? line[0, line.bytesize - 1] : line }
+  end
+
+  private def body(place : Location, size : Int32) : String
+    if text = place.macro_text
+      return macro_body(place, size, text)
+    end
+    lines = source_lines(place.filename)
+    # A file that cannot be read again, one named by --stdin-filename, has no line to show and is not named (hosted
+    # CodeError#error_body).
+    return "error in line #{place.line_number}" if lines.nil?
+    "In #{at_line(place, lines, size)}"
+  end
+
+  # The place, the line with its indentation taken off, and the caret under the column.
+  private def at_line(place : Location, lines : Array(String), size : Int32) : String
+    if text = place.macro_text
+      named = "macro '#{underline(text.name)}'"
+    else
+      named = underline("#{shown_name(place.filename)}:#{place.line_number}:#{place.column_number}")
+    end
+    return named if place.line_number < 1 || place.line_number > lines.size
+    line = lines[place.line_number - 1]
+    indent = 0
+    while indent < line.bytesize && line[indent].whitespace?
+      indent += 1
+    end
+    kept = line[indent, line.bytesize - indent]
+    column = place.column_number - indent
+    column = 0 if column < 0
+    before = column - 1
+    before = 0 if before < 0
+    gutter = " #{place.line_number} | "
+    "#{named}\n\n#{paint(gutter, "2")}#{paint(kept, "1")}\n#{" " * gutter.size}#{caret_padding(ErrorText.first_chars(kept, before))}#{caret(size, "-")}"
+  end
+
+  private def caret(size : Int32, rest : String) : String
+    paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")
+  end
+
+  # The blanks that put a caret under the character after *before* where a terminal draws it: a tab as a tab, a wide
+  # character as two cells and a combining mark as none.
+  private def caret_padding(before : String) : String
+    String.build do |io|
+      before.each_char do |char|
+        if char == '\t'
+          io << '\t'
+        else
+          cells = ErrorText.display_width(char)
+          while cells > 0
+            io << ' '
+            cells -= 1
+          end
+        end
+      end
+    end
+  end
+
+  def self.display_width(char : Char) : Int32
+    ord = char.ord
+    return 1 if ord < 0x300
+    return 0 if mark?(ord) || (ord >= 0x200B && ord <= 0x200F) || (ord >= 0xFE00 && ord <= 0xFE0F) || ord == 0xFEFF
+    i = 0
+    while i < WIDE.size
+      return 2 if ord >= WIDE[i] && ord <= WIDE[i + 1]
+      i += 2
+    end
+    1
+  end
+
+  # The combining marks a source line may hold: the blocks of Unicode that hold nothing else.
+  def self.mark?(ord : Int32) : Bool
+    (ord >= 0x300 && ord <= 0x36F) || (ord >= 0x483 && ord <= 0x489) || (ord >= 0x591 && ord <= 0x5BD) ||
+      (ord >= 0x610 && ord <= 0x61A) || (ord >= 0x64B && ord <= 0x65F) || (ord >= 0x1AB0 && ord <= 0x1ACE) ||
+      (ord >= 0x1DC0 && ord <= 0x1DFF) || (ord >= 0x20D0 && ord <= 0x20F0) || (ord >= 0xFE20 && ord <= 0xFE2F)
+  end
+
+  private def macro_body(place : Location, size : Int32, text : MacroText) : String
+    shown = "There was a problem expanding macro '#{text.name}'\n\n"
+    if !@error_trace && (site = text.site)
+      if lines = site_lines(site)
+        shown = "#{shown}Code in #{at_line(site, lines, 0)}"
+      end
+      shown = "#{shown}\n"
+    end
+    shown = "#{shown}Called macro defined in "
+    if defined = text.defined
+      if holder = defined.macro_text
+        shown = "#{shown}macro '#{underline(holder.name)}'"
+      else
+        shown = "#{shown}#{underline("#{shown_name(defined.filename)}:#{defined.line_number}:#{defined.column_number}")}"
+      end
+      if (lines = site_lines(defined)) && defined.line_number <= lines.size
+        shown = "#{shown}\n\n#{paint(" #{defined.line_number} | ", "2")}#{ErrorText.lstrip(lines[defined.line_number - 1])}"
+      end
+    end
+    "#{shown}\n\nWhich expanded to:\n\n#{expanded_macro(place, size, text.source)}"
+  end
+
+  private def site_lines(site : Location) : Array(String)?
+    if text = site.macro_text
+      return ErrorText.split_lines(text.source)
+    end
+    source_lines(site.filename)
+  end
+
+  def self.lstrip(line : String) : String
+    indent = 0
+    while indent < line.bytesize && line[indent].whitespace?
+      indent += 1
+    end
+    line[indent, line.bytesize - indent]
+  end
+
+  private def expanded_macro(place : Location, size : Int32, source : String) : String
+    lines = ErrorText.split_lines(source)
+    number = place.line_number
+    if @error_trace
+      return numbered(ErrorText.minimize_indentation(lines)[0], number, 1)
+    end
+    last = number > lines.size ? lines.size : number
+    last = 0 if last < 0
+    first = last - MACRO_LINES_TO_SHOW
+    first = 0 if first < 0
+    slice, removed = ErrorText.minimize_indentation(lines[first, last - first])
+    offset = OFFSET_FROM_LINE_NUMBER_DECORATOR + number.to_s.size - removed + place.column_number - 1
+    offset = 0 if offset < 0
+    "#{numbered(slice, number, first + 1)}\n#{" " * offset}#{caret(size, "-")}"
+  end
+
+  # The lines numbered from *first*, *highlighted* marked (hosted Iyi.with_line_numbers).
+  private def numbered(lines : Array(String), highlighted : Int32, first : Int32) : String
+    width = (lines.size + first).to_s.size
+    shown = [] of String
+    lines.each_with_index do |line, index|
+      number = (index + first).to_s.rjust(width)
+      if index + first == highlighted
+        shown << "#{paint(" > #{number} | ", "32")}#{paint(line, "1")}"
+      elsif @color
+        shown << "#{paint(" > #{number} | ", "2")}#{line}"
+      else
+        shown << "   #{number} | #{line}"
+      end
+    end
+    shown.join("\n")
+  end
+
+  # The lines without the blanks every one of them starts with, and how many those are.
+  def self.minimize_indentation(lines : Array(String)) : Tuple(Array(String), Int32)
+    least = -1
+    lines.each do |line|
+      count = 0
+      while count < line.bytesize && line[count].whitespace?
+        count += 1
+      end
+      count = 0 if count == line.bytesize
+      least = count if least < 0 || count < least
+    end
+    return {lines, 0} if least <= 0
+    kept = lines.map do |line|
+      spaced = leading_tabs_as_spaces(line)
+      spaced.starts_with?(" " * least) ? spaced[least, spaced.bytesize - least] : spaced
+    end
+    {kept, least}
+  end
+
+  def self.leading_tabs_as_spaces(line : String) : String
+    return line unless line.includes?("\t")
+    String.build(line.bytesize) do |io|
+      leading = true
+      line.each_char do |char|
+        if leading && char == '\t'
+          io << ' '
+        else
+          leading = false unless char == ' ' || char == '\t' || char == '\n' || char == '\r' || char == '\v' || char == '\f'
+          io << char
+        end
+      end
+    end
+  end
+
+  private def trace_text(trace : ErrorTrace) : String
+    text = ""
+    if @error_trace && !trace.sites.empty?
+      text = "#{trace.owner} trace:"
+      trace.sites.each { |site| text = "#{text}#{trace_site(site)}" }
+    end
+    reason = trace.reason
+    return text if reason.nil?
+    text = "#{text}\n\n" unless text.empty?
+    text = "#{text}#{reason}"
+    if @error_trace
+      trace.reason_sites.each { |site| text = "#{text}#{trace_site(site)}" }
+    elsif !trace.sites.empty? || !trace.reason_sites.empty?
+      text = "#{text}\n\n"
+    end
+    text
+  end
+
+  # One place of a trace: the file and line, the line itself and, when the node's name has a place, a caret under it.
+  private def trace_site(site : ErrorFrame) : String
+    place = site.location
+    return "" if place.nil?
+    lines : Array(String)? = nil
+    if text = place.macro_text
+      lines = ErrorText.split_lines(text.source)
+      name = "macro #{text.name}"
+      if defined = text.defined
+        name = "#{name} (in #{HostNames.of(defined.filename)}:#{defined.line_number})"
+      end
+    else
+      lines = source_lines(place.filename)
+      name = shown_name(place.filename)
+    end
+    shown = "\n\n  #{name}:#{place.line_number}\n\n"
+    return shown if lines.nil? || place.line_number < 1 || place.line_number > lines.size
+    line = ErrorText.leading_tabs_as_spaces(lines[place.line_number - 1])
+    shown = "#{shown}    #{line}\n"
+    # A site with no named place carries its size as -1.
+    return shown if site.size < 0
+    before = place.column_number - 1
+    before = 0 if before < 0
+    "#{shown}    #{caret_padding(ErrorText.first_chars(line, before))}#{caret(site.size, "~")}"
+  end
+end

@@ -53,10 +53,10 @@ pub class Function < Value
   property section : String?
   property alignment : Int32
   property subprogram : DebugSubprogram?
-  # The optimiser passes that find nothing more to change in this body, a bit each (compiler/ir/opt/pipeline).
-  property settled_passes : UInt32
   getter params : Array(Param)
   getter blocks : Array(Block)
+  # The optimizer passes known to change nothing in the function as it stands, a bit each (ir/opt/pipeline.iyi).
+  property settled : UInt64
 
   def initialize(name : String, @fn_type : IrType, ptr_type : IrType, @cc : CallConv = CallConv::Iyi)
     super(ptr_type, name)
@@ -71,10 +71,19 @@ pub class Function < Value
     @section = nil
     @alignment = 0
     @subprogram = nil
-    @settled_passes = 0_u32
     @params = [] of Param
     @blocks = [] of Block
+    @released = false
+    @settled = 0_u64
     @symbols = SymbolTable.new
+  end
+
+  # Gives up the body when its code is written, so that a collection in a long native phase finds only what is still to
+  # be compiled. The function stays a defined one.
+  def release_body : Nil
+    @blocks = [] of Block
+    @symbols = SymbolTable.new
+    @released = true
   end
 
   def function_type : IrType
@@ -86,7 +95,7 @@ pub class Function < Value
   end
 
   def declaration? : Bool
-    @blocks.empty?
+    @blocks.empty? && !@released
   end
 
   def param_count : Int32
@@ -143,7 +152,7 @@ pub class Function < Value
     @blocks.each { |b| b.clear_preds }
     @blocks.each do |b|
       next unless b.terminated?
-      b.terminator.targets.each { |t| t.add_pred(b) }
+      b.terminator.add_target_predecessors(b)
     end
   end
 

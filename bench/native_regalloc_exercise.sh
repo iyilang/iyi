@@ -1936,7 +1936,7 @@ prove_mutation "liveness: retain merged source columns" \
   '      bit_set(stale, v) if false # liveness-clear-merged-source'
 prove_mutation "liveness: propagate through a definition" \
   src/compiler/native/regalloc_linear.iyi check_liveness_mutant \
-  '          if !bit?(kills[p], s) && !bit?(@live_in[p], v) # liveness-kill-edge' \
+  '          if !bit?(kills, p * row + s) && !bit?(@live_in[p], v) # liveness-kill-edge' \
   '          if !bit?(@live_in[p], v) # liveness-kill-edge'
 prove_mutation "liveness: carry rows after a fall-through edge changes" \
   src/compiler/native/regalloc_linear.iyi check_liveness_graph_change \
@@ -2219,24 +2219,24 @@ prove_mutation "caller-saved crossing: the values a call crosses in caller-saved
 '
 prove_mutation "redundant spill stores: a register written after its load still holds the slot" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
-  $'          r = register_of(fn, op)\n          equal[r].clear if r >= 0 && r < 64\n' \
+  $'          r = register_of(fn, op)\n          written = written | (1_u64 << r) if r >= 0 && r < 64\n' \
   $'          r = register_of(fn, op)\n          nil\n'
 prove_mutation "redundant spill stores: a call leaves the registers holding their slots" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
   '        if inst.call || !inst.asm.nil?
-          equal.each { |slots| slots.clear }' \
+          held.each { |s| holders[s] = 0_u64 }' \
   '        if false
-          equal.each { |slots| slots.clear }'
+          held.each { |s| holders[s] = 0_u64 }'
 prove_mutation "redundant spill stores: a store to the slot leaves the other registers holding it" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
-  '          forget_slot(equal, slot)
-          equal[r] << slot if r >= 0 && r < 64' \
-  '          equal[r] << slot if r >= 0 && r < 64'
+  '            holders[slot] = 1_u64 << r
+' \
+  '            holders[slot] = holders[slot] | (1_u64 << r)
+'
 prove_mutation "redundant spill stores: a load of another slot keeps the register's first slot" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
-  '          equal[r].clear
-          equal[r] << inst.uses[0].reg' \
-  '          equal[r] << inst.uses[0].reg'
+  '          forget_registers(holders, held, bit) if (known & bit) != 0_u64
+' ''
 prove_mutation "16-byte values: a spill slot of 8 bytes" \
   src/compiler/native/regalloc_linear.iyi check_wide_spill \
   '  fn.vreg_wide[v] ? 16_i64 : 8_i64 # wide-spill-slot' \
@@ -2251,12 +2251,12 @@ prove_mutation "16-byte values: placed among the others by their weight" \
   '    nil'
 prove_mutation "redundant spill stores: a copy of a register does not hold its slots" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
-  '        equal[d] = equal[register_of(fn, inst.uses[0])].dup # copy-holds-slot' \
-  '        equal[d].clear # copy-holds-slot'
+  '          held.each { |s| holders[s] = holders[s] | bit if (holders[s] & from) != 0_u64 } # copy-holds-slot' \
+  '          nil # copy-holds-slot'
 prove_mutation "redundant spill stores: a register that takes a copy holds its old slots too" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
-  '        equal[d] = equal[register_of(fn, inst.uses[0])].dup # copy-holds-slot' \
-  '        equal[d] = equal[d] + equal[register_of(fn, inst.uses[0])] # copy-holds-slot'
+  '          forget_registers(holders, held, bit) if (known & bit) != 0_u64 # copy-forgets-slots' \
+  '          nil # copy-forgets-slots'
 prove_mutation "scratch registers: a function that spills nothing never gets them" \
   src/compiler/native/regalloc_linear.iyi check_scratch_free \
   '  if fn.isa == isa_amd64 && !names_scratch?(fn)' \

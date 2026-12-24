@@ -119,7 +119,7 @@ READ_BY = [
     ("a .cr or .iyi file, which the formatter checks", lambda p: p.endswith((".cr", ".iyi")), ["format"]),
     ("the compiler written in iyi", PORT_ONLY["the compiler written in iyi"], SELFHOST),
     ("a self-host path, read by the self-host gates", lambda p: is_selfhost(p), SELFHOST),
-    ("this script, which bench/selfhost_formatter_exercise.sh imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
+    ("this script, which bench/selfhost_formatter_compare.py imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
     ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),
     ("compiler sources imported by an iyi test",
      lambda p: PORT_ONLY["the compiler written in iyi"](p) and tests_import_compiler(), ["iyi-tests"]),

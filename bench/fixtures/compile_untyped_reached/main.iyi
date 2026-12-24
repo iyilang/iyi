@@ -1,0 +1,46 @@
+# `x.nil? && (x = value)` holds for a nil x, but the typing filters the new x by the test of the old one: the branch has no x. The
+# shipped compiler raises where it is reached and says what it could not run.
+def double(n : Int32) : Int32
+  puts "double"
+  n * 2
+end
+
+def add(a : Int32, b : Int32?, c : Int32 = 0) : Int32
+  a
+end
+
+def fill(x : Int32?, step : Int32) : Nil
+  if x.nil? && (x = double(4))
+    case step
+    when 0 then puts x
+    when 1 then puts "filled #{x}"
+    when 2 then add(add(double(1), 2), x)
+    when 3 then add(double(1), add(2, c: x), 1)
+    when 4
+      y = x
+      puts y
+    when 5 then puts "filled #{typeof(x)} #{x.class}"
+    else
+      t = {double(1), x}
+      puts t
+    end
+  else
+    puts "had #{x}"
+  end
+end
+
+fill(3, 0)
+
+group do |g|
+  7.times do |step|
+    task = g.spawn(unit: :same) do
+      fill(nil, step)
+      0
+    end
+    case answer = task.value
+    in Int32     then puts answer
+    in Panicked  then puts "panicked"
+    in Cancelled then puts "cancelled"
+    end
+  end
+end

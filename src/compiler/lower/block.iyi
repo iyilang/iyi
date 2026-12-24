@@ -16,8 +16,8 @@ module compiler/lower/block
 # `LowerPhi`, which makes no exit block for one value); a `break`, `next` or `return` with a value, into
 # a phi that merges (`branch_to_phi`); and a block or yield whose type is NoReturn, whose phi is a
 # `NoReturnPhi` (hosted `Phi#add` with a NoReturn node type: every value is `unreachable`).
-# Refused by name, at the yield that reaches them: a splat, a block with a splat argument, and a yield with no
-# block in scope.
+# A splatted expression gives its tuple's members, and a block's splat parameter takes the values the others leave.
+# Refused by name, at the yield that reaches it: a yield with no block in scope.
 #
 # A yield with a scope (`with <scope> yield`, hosted codegen.cr visit(Yield) node_scope) evaluates the scope before
 # its expressions into the block context's `%scope`, the receiver of the block's calls the scope answers (typing
@@ -25,6 +25,7 @@ module compiler/lower/block
 #
 # The AST `Block` is written in full: inside this module the name `Block` means the module.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
@@ -115,6 +116,33 @@ pub def join_pointer(low : Lowerer, value : Value, value_type : Type, join_type 
   union_temp(low, join_type, value_type, value)
 end
 
+# The members of the tuple *value*, each as a value of its own (hosted codegen_tuple_indexer), added to *values*.
+def spread_tuple(low : Lowerer, tuple : TupleInstanceType, value : Value, values : Array(Value), types : Array(Type)) : Nil
+  from = aggregate_pointer(low, tuple, value)
+  tuple.tuple_types.each_with_index do |member, i|
+    values << to_lhs(low, aggregate_field(low, tuple, from, i), member)
+    types << member
+  end
+  nil
+end
+
+# The values a block's splat parameter takes, those the parameters around it leave, put in one tuple in their place
+# (hosted codegen.cr visit(Yield), splat_index, allocate_tuple). A splat parameter named `_` drops them.
+def pack_splat_argument(low : Lowerer, block : Compiler::Syntax::Ast::Block, splat_index : Int32, values : Array(Value), types : Array(Type)) : Nil
+  arg = block.args[splat_index]
+  tuple_type = low.analysed.type_of?(arg)
+  raise "BUG: a block's splat parameter has no tuple type (hosted codegen.cr: visit(Yield), splat_index)" unless tuple_type.is_a?(TupleInstanceType)
+  type = tuple_type.as(TupleInstanceType)
+  ir_type = low.typer.llvm_type(type)
+  tuple = low.alloca(ir_type)
+  type.tuple_types.each_with_index do |member, i|
+    assign(low, aggregate_field(low, type, tuple, i), member, types[splat_index + i], values[splat_index + i])
+  end
+  values[splat_index, type.tuple_types.size] = [tuple.as(Value)]
+  types[splat_index, type.tuple_types.size] = [type.as(Type)]
+  nil
+end
+
 # The hosted `visit(Yield)`. The block's arguments take the values of the yield's expressions; the
 # block body runs in a copy of the block context, and the yield's value is the body's value. A block
 # whose type is NoReturn never yields a value: its body is followed by `unreachable`, and so is the
@@ -133,10 +161,6 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   if caller.nil?
     raise "BUG: a yield's frame has no block context (hosted codegen.cr: visit(Yield))"
   end
-  unless block.splat_index.nil?
-    pending_visit_node("a block with a splat argument (hosted codegen.cr: visit(Yield), splat_index)")
-  end
-
   # Hosted cleanup_transformer.cr:2458-2475 transform(Yield): a yield with a NoReturn (or untyped) expression never
   # happens; it is replaced by the expressions up to that one, so no closure, scope or block argument is made for it
   # (its block parameters have no variable: alloca_non_closured_vars, no alloca for NoReturn).
@@ -189,33 +213,29 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   exp_types = [] of Type
   low.needs_value = true
   node.exps.each do |exp|
-    if exp.is_a?(Splat)
-      pending_visit_node("a splat in a yield (hosted codegen.cr: visit(Yield), tuple expansion)")
-    end
-    visit_node(low, exp)
+    visit_node(low, exp.is_a?(Splat) ? exp.exp : exp)
     v = low.last
     raise "BUG: a yield's expression left no value (hosted codegen.cr: visit(Yield))" if v.nil?
     t = low.analysed.type_of?(exp)
     raise "BUG: the analysed program has no type for a yield's expression (hosted codegen.cr: visit(Yield))" if t.nil?
-    exp_values << v.as(Value)
-    exp_types << t.as(Type)
+    if exp.is_a?(Splat)
+      spread_tuple(low, t.as(TupleInstanceType), v.as(Value), exp_values, exp_types)
+    else
+      exp_values << v.as(Value)
+      exp_types << t.as(Type)
+    end
   end
   low.needs_value = wants
 
   # Hosted codegen.cr visit(Yield): one tuple yielded to several block parameters is unpacked, each parameter taking
   # its element (codegen_tuple_indexer); parameters past the tuple's size are left as they are.
-  if exp_types.size == 1 && (unpacked = exp_types[0]).is_a?(TupleInstanceType) && block.args.size > 1
-    tuple = unpacked.as(TupleInstanceType)
-    from = aggregate_pointer(low, tuple, exp_values[0])
+  if splat_index = block.splat_index
+    pack_splat_argument(low, block, splat_index, exp_values, exp_types)
+  elsif exp_types.size == 1 && (unpacked = exp_types[0]).is_a?(TupleInstanceType) && block.args.size > 1
+    from = exp_values[0]
     exp_values = [] of Value
     exp_types = [] of Type
-    k = 0
-    while k < tuple.tuple_types.size
-      element = tuple.tuple_types[k]
-      exp_values << to_lhs(low, aggregate_field(low, tuple, from, k), element)
-      exp_types << element
-      k += 1
-    end
+    spread_tuple(low, unpacked.as(TupleInstanceType), from, exp_values, exp_types)
   end
 
   i = 0
@@ -273,9 +293,11 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   saved_next = low.loop_next
   saved_break = low.loop_break
   saved_target = low.loop_target
+  saved_phi = low.loop_phi
   low.loop_next = nil
   low.loop_break = nil
   low.loop_target = nil
+  low.loop_phi = nil
 
   low.context = body
   low.needs_value = wants
@@ -295,10 +317,16 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     end
   else
     value = low.last
-    if phi.needs_value && !block_ended?(low) && !value.nil? && passed_by_value?(bt.as(Type))
+    if phi.needs_value && !block_ended?(low) && !value.nil?
+      join_t = bt.as(Type)
       body_type = low.analysed.type_of?(block.body)
-      raise "BUG: the yielded block body has no type" if body_type.nil?
-      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))
+      if passed_by_value?(join_t)
+        raise "BUG: the yielded block body has no type" if body_type.nil?
+        low.last = join_pointer(low, value.as(Value), body_type.as(Type), join_t)
+      elsif body_type && !join_t.is_a?(NilType) && !join_t.is_a?(VoidType)
+        # A body that ends in nil joins a `next` with an object: the value is the null reference (hosted Phi#add upcasts).
+        low.last = upcast(low, value.as(Value), body_type.as(Type), join_t)
+      end
     end
     phi.add(low, low.last, true)
   end
@@ -306,6 +334,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target
+  low.loop_phi = saved_phi
   low.needs_value = wants
   if noreturn
     low.last = llvm_nil(low)

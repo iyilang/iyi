@@ -39,7 +39,7 @@ src/compiler/backend/llvm/translate.iyi 0
 # file shrank: the file holds 4 declarations and every one agrees; this row was 6 while the file held more
 src/compiler/backend/native.iyi 4
 src/compiler/codegen/codegen.iyi 258
-src/compiler/collector_growth.iyi 28
+src/compiler/collector_growth.iyi 31
 src/compiler/command/build_inputs.iyi 42
 src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 218
@@ -54,30 +54,33 @@ src/compiler/foundation/location.iyi 69
 src/compiler/foundation/string_pool.iyi 10
 src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 133
-src/compiler/ir/function.iyi 80
-src/compiler/ir/inst.iyi 240
+src/compiler/ir/function.iyi 83
+src/compiler/ir/inst.iyi 250
 src/compiler/ir/intrinsics.iyi 76
 src/compiler/ir/layout.iyi 24
-src/compiler/ir/module.iyi 35
-src/compiler/ir/opt/analysis.iyi 111
+src/compiler/ir/module.iyi 37
+src/compiler/ir/numbering.iyi 68
+# file shrank: the file holds 103 declarations and every one agrees; this row was 111 while the file held more
+src/compiler/ir/opt/analysis.iyi 103
 src/compiler/ir/opt/barrier.iyi 96
 src/compiler/ir/opt/callgraph.iyi 20
 src/compiler/ir/opt/cfg_simplify.iyi 66
-src/compiler/ir/opt/cse.iyi 117
+src/compiler/ir/opt/cse.iyi 138
 src/compiler/ir/opt/dce.iyi 2
-src/compiler/ir/opt/deadfn.iyi 3
-src/compiler/ir/opt/edit.iyi 36
-src/compiler/ir/opt/effects.iyi 16
-src/compiler/ir/opt/escape.iyi 142
+src/compiler/ir/opt/deadfn.iyi 4
+# file shrank: the file holds 35 declarations and every one agrees; this row was 36 while the file held more
+src/compiler/ir/opt/edit.iyi 35
+src/compiler/ir/opt/effects.iyi 17
+src/compiler/ir/opt/escape.iyi 151
 src/compiler/ir/opt/fold.iyi 13
 src/compiler/ir/opt/idiom.iyi 21
 src/compiler/ir/opt/ifconv.iyi 5
 # file shrank: the file holds 25 declarations and every one agrees; this row was 26 while the file held more
-src/compiler/ir/opt/inline.iyi 28
+src/compiler/ir/opt/inline.iyi 30
 src/compiler/ir/opt/layout.iyi 31
 src/compiler/ir/opt/licm.iyi 33
 src/compiler/ir/opt/mem2reg.iyi 30
-src/compiler/ir/opt/pipeline.iyi 45
+src/compiler/ir/opt/pipeline.iyi 48
 src/compiler/ir/opt/prove.iyi 97
 src/compiler/ir/opt/simplify.iyi 47
 src/compiler/ir/opt/sroa.iyi 50
@@ -85,8 +88,8 @@ src/compiler/ir/opt/stack_share.iyi 57
 src/compiler/ir/opt/switch.iyi 30
 src/compiler/ir/parser.iyi 149
 src/compiler/ir/printer.iyi 55
-src/compiler/ir/types.iyi 89
-src/compiler/ir/values.iyi 39
+src/compiler/ir/types.iyi 94
+src/compiler/ir/values.iyi 40
 src/compiler/ir/verifier.iyi 67
 src/compiler/llvm.iyi 0
 src/compiler/llvm/builder.iyi 0
@@ -190,6 +193,7 @@ src/compiler/native/const_expr.iyi 12
 src/compiler/native/driver.iyi 33
 src/compiler/native/emit.iyi 35
 src/compiler/native/frame.iyi 19
+src/compiler/native/function_values.iyi 32
 src/compiler/native/jump_table.iyi 13
 src/compiler/native/link/codesign.iyi 22
 src/compiler/native/link/elf_exe.iyi 148

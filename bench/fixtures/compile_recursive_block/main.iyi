@@ -1,0 +1,107 @@
+# A def with no written return type that calls itself in a block another def captures: the block is typed again with the
+# def's type.
+class Stream(T)
+  getter head : T
+  @tail : Stream(T)? = nil
+  @forced = false
+
+  def initialize(@head : T, &@more : -> Stream(T)?)
+  end
+
+  def tail
+    unless @forced
+      @tail = @more.call
+      @forced = true
+    end
+    @tail
+  end
+
+  def take(n : Int32)
+    all = [] of T
+    s : Stream(T)? = self
+    while s && all.size < n
+      all << s.head
+      s = all.size < n ? s.tail : nil
+    end
+    all
+  end
+
+  def select(&keep : T -> Bool)
+    s : Stream(T)? = self
+    while s && !keep.call(s.head)
+      s = s.tail
+    end
+    return nil if s.nil?
+    found = s
+    Stream(T).new(found.head) { (t = found.tail) ? t.select(&keep) : nil }
+  end
+end
+
+def down(n : Int32)
+  Stream(Int32).new(n) do
+    n > 0 ? down(n - 1) : nil
+  end
+end
+
+def sieve(s : Stream(Int32))
+  h = s.head
+  Stream(Int32).new(h) do
+    rest = (t = s.tail) ? t.select { |x| x % h != 0 } : nil
+    rest ? sieve(rest) : nil
+  end
+end
+
+def from(n : Int32) : Stream(Int32)
+  Stream(Int32).new(n) { from(n + 1) }
+end
+
+def run(&f : -> Int32?)
+  f.call
+end
+
+def show(n : Int32)
+  got = run { x = n > 0 ? show(n - 1) : n; puts x.inspect; x }
+  got ? n * 10 + got : n
+end
+
+puts down(3).take(9), sieve(from(2)).take(8)
+puts show(2)
+if t = down(1).tail
+  puts typeof(t), t.head, t.tail.nil?
+end
+
+# The block's written output is a generic with subclasses.
+abstract class Step(T)
+end
+
+class Done(T) < Step(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+end
+
+class More(T) < Step(T)
+  getter rest : -> Step(T)
+
+  def initialize(&@rest : -> Step(T))
+  end
+end
+
+def even(n : Int32)
+  return Done(Bool).new(true) if n == 0
+  More(Bool).new { odd(n - 1) }
+end
+
+def odd(n : Int32) : Step(Bool)
+  return Done(Bool).new(false) if n == 0
+  More(Bool).new { even(n - 1) }
+end
+
+s : Step(Bool) = even(7)
+hops = 0
+while s.is_a?(More)
+  s = s.rest.call
+  hops += 1
+end
+puts hops, s.is_a?(Done) ? s.value : "?"

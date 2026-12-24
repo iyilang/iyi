@@ -1769,8 +1769,8 @@ prove_mutation "C subset: labs gives a negative argument back" "$LIBC_TEXT" \
 # The selector's folds: each rewrite of a compare, an overflow flag, a division or an address is run against the
 # hosted twin's results, so a wrong flag, a wrong shift or a wrong scale changes what the program prints.
 prove_mutation "division: a signed quotient by a power of two is biased by the wrong count" "$ISEL" \
-  '      bias = tied_imm(XOp::ShrImm, tied_imm(XOp::SarImm, dividend, 63_i64), (64 - shift).to_i64)' \
-  '      bias = tied_imm(XOp::ShrImm, tied_imm(XOp::SarImm, dividend, 63_i64), (63 - shift).to_i64)' \
+  '      bias = tied_imm(XOp::ShrImm, signs, (64 - shift).to_i64)' \
+  '      bias = tied_imm(XOp::ShrImm, signs, (63 - shift).to_i64)' \
   check_fold_all
 prove_mutation "division: a negative divisor keeps the sign of its magnitude's quotient" "$ISEL" \
   '      sign = tied_imm(XOp::XorImm, sign, -1_i64) if raw < 0_i64' \

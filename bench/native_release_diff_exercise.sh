@@ -189,7 +189,7 @@ mutation 'peephole: a register a copy was made of is not forgotten when it is wr
   '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \
   '  return involved if (involved & (1_u64 << reg)) != 0_u64 # forget-uninvolved' release caller_save isel_edges
 mutation 'peephole: a result move is folded into its producer while the producer'"'"'s register is read later' "$PEEP" \
-  ' && (live_after[j] & bit_of(a)) == 0_u64' '' release caller_save isel_edges
+  '          if (live_after[j] & bit_of(a)) == 0_u64' '          if true' release caller_save isel_edges
 X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
   '  scan.insert_call_saves
 ' '  nil
@@ -270,7 +270,7 @@ mutation 'peephole: an address is read through parts that have changed' "$PEEP" 
   '      return -1 if changed || through_address(lea, lop, inst).nil? # address-parts-kept' \
   '      return -1 if through_address(lea, lop, inst).nil? # address-parts-kept' release address_forms
 mutation 'peephole: an index scaled for one width reads another' "$PEEP" \
-  '  return nil if indexed && user.size != lea.size # address-scale' \
+  '  m.scale = lea.size // 8 if indexed && user.size != lea.size # address-scale' \
   '  nil # address-scale' release address_forms
 mutation 'peephole: an address that is itself stored is not made' "$PEEP" \
   '    return nil unless use.kind == OperandKind::Physical && (use.reg == r) == (n == at) # address-stored' \
@@ -306,7 +306,7 @@ mutation 'encoder: a thread-local is compared at its offset from nothing' "$ENCO
   'mem_abs_sym(0, RelocKind::X86TpOff32, inst.sym, inst.imm)
         else' release gc_loop
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
-  '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst)))) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst))) || object_load?(inst, at, loop_id)) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias
 
 FRAME=src/compiler/native/frame.iyi

@@ -248,7 +248,7 @@ pub class TypeLookup
         found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
       elsif hosts && imports_open
         imports_open = false
-        found = program.imported_type?(name)
+        found = program.imported_in_scope?(scope, name)
       end
       if found
         return own ? found : unit_loses_to_program(found, name)

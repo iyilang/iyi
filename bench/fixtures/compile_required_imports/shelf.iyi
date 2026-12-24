@@ -1,0 +1,6 @@
+import inventory::{Item, make}
+require "./label"
+
+def on_shelf : String
+  "#{make(6).code} #{answer} #{label}"
+end

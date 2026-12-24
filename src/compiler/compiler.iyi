@@ -174,6 +174,30 @@ pub class Compiler
     @stub_lines = nil
   end
 
+  # What a required file imports is an import of the unit that requires it, a file required there too (hosted
+  # semantic_visitor.cr visit(ImportDecl) records it under the unit being read): the requirer reaches it (SPEC.md R-1).
+  def self.share_required_edges(prog : SemanticProgram, resolved : Array(ModuleInfo)) : Nil
+    required = Hash(String, Array(String)).new
+    resolved.each do |info|
+      files = [] of String
+      info.requires.each_value { |found| found.each { |file| files << normalize_path(file) } }
+      required[normalize_path(info.filename)] = files unless files.empty?
+    end
+    required.each_key do |requirer|
+      seen = Set(String).new
+      seen.add(requirer)
+      queue = required[requirer].dup
+      while file = queue.pop?
+        next if seen.includes?(file)
+        seen.add(file)
+        (prog.module_edges[file]? || [] of String).each { |edge| prog.module_edges[requirer] << edge }
+        (prog.exported_edges[file]? || [] of String).each { |edge| prog.exported_edges[requirer] << edge }
+        (required[file]? || [] of String).each { |more| queue << more }
+      end
+    end
+    nil
+  end
+
   # One program from source to a native executable. Hosted types every read of a variable a proc literal or captured
   # block closes over and assigns again with the union of all its assignments, and which reads those are is known only
   # after the closure analysis: when it refused reads typed narrower and recorded the ones hosted binds
@@ -979,6 +1003,7 @@ pub class Compiler
       info.exported_imports.each { |file| handed << normalize_path(file) }
       prog.exported_edges[normalize_path(info.filename)] = handed
     end
+    Compiler.share_required_edges(prog, resolved)
     # The units are declared as hosted reads the program (semantic_visitor.cr visit(Require), visit(ImportDecl)): the
     # prelude first, as the program's first require, then the entry, and every other file where the require or import
     # that first reaches it is written, as the declarations visitor loads it there (top_level.iyi `load_file`). So a

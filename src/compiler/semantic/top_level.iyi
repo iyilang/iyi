@@ -5222,6 +5222,8 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted keeps the imports of every file with no `module` header in the program's own scope (`using_modules?` of the
   # program), whichever of them wrote them: the names those files imported so far, same shape as current_imports.
   getter headerless_imports : Hash(String, Type) = Hash(String, Type).new
+  # The defs those files import by name.
+  getter headerless_import_defs : Hash(String, Array(Def)) = Hash(String, Array(Def)).new
   # While a lookup for the not-reopening check stands in the program, the table imported_type? reads in place of the
   # current file's (nil otherwise).
   property reopen_imports : Hash(String, Type)? = nil
@@ -7223,6 +7225,16 @@ pub class SemanticProgram < NonGenericModuleType
     imported_type_in(@reopen_imports || @current_imports, name)
   end
 
+  # The type *name* is by the imports of *scope*, the program or a unit module. The files without a `module` header share
+  # the program's scope, and the names each imports with it.
+  def imported_in_scope?(scope : ModuleType, name : String) : Type?
+    found = imported_type?(name)
+    if scope.is_a?(SemanticProgram) && (found.nil? || @ambiguous_type_imports > 0)
+      found = imported_type_in(headerless_imports, name) || found
+    end
+    found
+  end
+
   # The first name of a global path, `::Base`, as hosted looks it up from the program (Type#lookup_path with the
   # location dropped for a global path): the program's own types, shell or not, then the names the files without a
   # `module` header import, which hosted keeps in the program's scope (`using_modules?`). The imports of a file with a
@@ -7359,7 +7371,11 @@ pub class SemanticProgram < NonGenericModuleType
     return nil unless iyi_prelude
     location = path.location
     return nil if location.nil? || path.iyi_synthetic
-    return nil if path.names.size == 1 && !(found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit)
+    if path.names.size == 1 && !(found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit)
+      # A name alone is the file's own, unless another file without a `module` header imported it.
+      shared = headerless_imports[path.names[0]]?
+      return nil if shared.nil? || shared.object_id != found.object_id
+    end
     unit = unit_around(found)
     return nil if unit.nil?
     if (vars = scope.generic_type_vars) && vars.includes?(path.names[0])
@@ -7549,7 +7565,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
       if found.nil? && hosts && imports_open
         imports_open = false
-        found = imported_type?(first_name)
+        found = imported_in_scope?(scope, first_name)
       end
       if found
         # iyi: a sibling unit module found by walking out loses to the program's type of the same name
@@ -8786,12 +8802,19 @@ pub class TopLevelVisitor < Visitor
   end
 
   def add_imported_defs(name : String, defs : Array(Def)) : Nil
-    if first = @program.current_import_defs[name]?
-      if first.first.object_id != defs.first.object_id && !@program.current_import_defs.has_key?("#{name}:ambiguous")
-        @program.current_import_defs["#{name}:ambiguous"] = defs
+    if @file_headerless && @current_type.is_a?(SemanticProgram)
+      add_import_defs_to(@program.headerless_import_defs, name, defs)
+    end
+    add_import_defs_to(@program.current_import_defs, name, defs)
+  end
+
+  def add_import_defs_to(table : Hash(String, Array(Def)), name : String, defs : Array(Def)) : Nil
+    if first = table[name]?
+      if first.first.object_id != defs.first.object_id && !table.has_key?("#{name}:ambiguous")
+        table["#{name}:ambiguous"] = defs
       end
     else
-      @program.current_import_defs[name] = defs
+      table[name] = defs
     end
     nil
   end

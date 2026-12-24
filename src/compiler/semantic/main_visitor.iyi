@@ -8507,11 +8507,13 @@ pub class MainVisitor < TypeNodeHost
   def collect_scope_defs(rec_type : Type, name : String, result : Array(Def), visited : Set(String)) : Nil
     # The hosted call lookup walks lexical unit owners before imported and top-level defs.
     lexical : Type? = @current_type
+    in_unit = false
     while lexical
       current = lexical.as(Type)
       break unless current.is_a?(ModuleType)
       mod = current.as(ModuleType)
       if mod.iyi_unit
+        in_unit = true
         collect_candidate_defs(mod, name, result, Set(String).new)
         break unless result.empty?
       end
@@ -8519,9 +8521,11 @@ pub class MainVisitor < TypeNodeHost
       lexical = mod.namespace
     end
     return nil unless result.empty?
-    if imported = @program.current_import_defs[name]?
+    # The files without a `module` header share the program's scope, and the names each imports with it.
+    imports = in_unit || !@program.headerless_import_defs.has_key?(name) ? @program.current_import_defs : @program.headerless_import_defs
+    if imported = imports[name]?
       chosen = imported
-      if other = @program.current_import_defs["#{name}:ambiguous"]?
+      if other = imports["#{name}:ambiguous"]?
         if call = @clash_call
           chosen = resolve_import_clash(name, call.args, call, imported, other) if call.name == name
         end

@@ -805,14 +805,14 @@ pool_copy() { # pool_copy <dir> <awk program>: stack_pool.iyi on that copy of th
     echo "the $1 copy did not build:"; tail -5 "build-$1.log"; exit 1
   fi
 }
-pool_proof() { # pool_proof <label> <dir> <awk program> <phrase> [argument]
+pool_proof() { # pool_proof <label> <dir> <awk program> <phrase, "" when it may die before it prints one> [argument]
   step "failure proof: $1 is caught"
   pool_copy "$2" "$3"
   IYI_WORKERS=8 pool_run "$2-run" "$2.txt" "${5:-}"; code=$?
-  if [ "$code" -eq 0 ] || ! grep -Eq "$4" "$2.txt"; then
+  if [ "$code" -eq 0 ] || grep -q 'every check held' "$2.txt" || { [ -n "$4" ] && ! grep -Eq "$4" "$2.txt"; }; then
     echo "$1 passed the stack checks, so they check nothing (exit $code):"; tail -5 "$2.txt"; exit 1
   fi
-  echo "  caught, exit $code: $(grep -Em1 "$4" "$2.txt")"
+  echo "  caught, exit $code${4:+: $(grep -Em1 "$4" "$2.txt")}"
 }
 pool_proof "a worker that keeps every stack given back on it" hoard \
   '/^  STACKS_KEPT = 16$/ { print "  STACKS_KEPT = 1000000"; found = 1; next } { print } END { if (!found) exit 3 }' \
@@ -834,22 +834,17 @@ pool_copy lasting "$HOLD_WORD /^    state.dying = fiber\$/ { $HOLD_DEAD; found =
 if ! IYI_WORKERS=8 pool_run lasting-run lasting.txt; then
   echo "a task held at its end failed the stack checks:"; tail -5 lasting.txt; exit 1
 fi
-step "failure proof: a stack given back by the task that stands on it is caught"
-pool_copy early "$HOLD_WORD /^    state.dying = fiber\$/ { print \"    fiber.release_stack\"; $HOLD_DEAD; found = 1 } { print } END { if (!found || !word) exit 3 }"
-IYI_WORKERS=8 pool_run early-run early.txt; code=$?
-if [ "$code" -eq 0 ] || grep -q 'every check held' early.txt; then
-  echo "a stack given back too early passed the stack checks, so they check nothing:"; tail -5 early.txt; exit 1
-fi
-echo "  caught, exit $code"
+pool_proof "a stack given back by the task that stands on it" early \
+  "$HOLD_WORD /^    state.dying = fiber\$/ { print \"    fiber.release_stack\"; $HOLD_DEAD; found = 1 } { print } END { if (!found || !word) exit 3 }" ""
 
 # Without its guard page a stack ends where the next one's top is: a task
 # goes on into it and comes back. On Windows the guard page is what the
-# kernel grows the stack by, so there a task's first deep call dies.
+# kernel grows the stack by, so there a task's first deep call dies, and
+# with no stack to run the handler on, without a word.
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     pool_proof "a stack mapped with no guard page" unguarded \
-      '/VirtualProtect\(.*, PAGE, 0x104_i32, / { sub(/0x104_i32/, "4_i32"); found = 1 } { print } END { if (!found) exit 3 }' \
-      '^iyi: panic: stack overflow: '
+      '/VirtualProtect\(.*, PAGE, 0x104_i32, / { sub(/0x104_i32/, "4_i32"); found = 1 } { print } END { if (!found) exit 3 }' ""
     ;;
   *)
     pool_proof "a stack mapped with no guard page" unguarded \

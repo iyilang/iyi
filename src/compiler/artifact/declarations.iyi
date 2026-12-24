@@ -96,7 +96,7 @@ pub class Declarations
   private def add_def(signature : Signature, key : String, exported : Bool, indent : String) : Nil
     add_doc(signature.doc, indent)
     signature.annotations.each { |source| line("#{indent}#{source}") }
-    line("#{indent}#{exported ? "pub " : ""}#{IyiMod.render_signature(signature)}")
+    line("#{indent}#{exported && signature.visibility.empty? ? "pub " : ""}#{IyiMod.render_signature(signature)}")
     return if signature.required
     body = @artifact.mono_bodies[key]?
     places = @artifact.body_positions[key]?

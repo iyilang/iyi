@@ -46,7 +46,7 @@ missing	migrate --check adir
 # daemon
 missing	daemon
 missing	daemon build hello.iyi
-# lsp
-missing	lsp
+# lsp: hosted ends at the end of its input with the request before it unanswered
+differs	lsp
 # env vars
 differs	run hello.iyi [PATH=/nonexistent]

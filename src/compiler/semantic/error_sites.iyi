@@ -133,6 +133,8 @@ pub class ErrorSites
     @@calling = nil
     @@noted = [] of ErrorSite
     @@reading = nil
+    @@recent = [] of ErrorSite
+    @@recent_at = 0
     nil
   end
 

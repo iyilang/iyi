@@ -356,6 +356,7 @@ pub class MacroEngine
     node.accept(MacroOrigin.new(origin.empty? ? file : origin))
     normalizing = Normalizer.new(normalizer)
     normalizing.current_def = in_def
+    normalizing.macro_expansion = node
     normalizing.normalize(node)
   end
 

@@ -1,5 +1,4 @@
-# Universally unique identifiers as RFC 9562 defines them: random version 4
-# UUIDs, time-ordered version 7 ones, and the 36-character text form.
+# RFC 9562 identifiers with random (v4), named (v5) and time ordered (v7) generation.
 #
 # ```iyi
 # import std/uuid::{UUID}
@@ -13,8 +12,11 @@
 # ```
 #
 # * `UUID.v4`: 122 random bits, for a name nobody can guess.
+# * `UUID.v5(name, namespace)`: the same identifier for the same inputs.
 # * `UUID.v7`: the Unix time in milliseconds, then random bits, so that
 #   UUIDs made later sort later; the kind a database index wants as a key.
+# * `UUID.parse?` returns nil for invalid text. `UUID.valid?` checks the same syntax.
+# * `timestamp` returns the UTC time for v7. UUIDs sort by their bytes.
 # * `UUID.parse` and `to_s`: the text form, in and out.
 # * `UUID.new` and `bytes`: the sixteen bytes, in and out.
 #
@@ -23,16 +25,14 @@
 # can be a `Hash` key, and nothing outside it can change its bytes.
 #
 # `parse` panics on text that is not a UUID, and `UUID.new` on an array that
-# is not sixteen bytes; there is no form that answers nil, so check text
-# that comes from outside the program before parsing it. The module makes
-# no version 1, 3, 5, 6 or 8 UUIDs, does not read the `{...}` or
-# `urn:uuid:` forms, and has no ordering operator: compare `to_s` or
-# `bytes` to sort.
+# is not sixteen bytes. Neither parser accepts braces or a `urn:uuid:` prefix.
 
 module std/uuid
 
 import std/random::{Random}
 import std/time::{Time}
+import std/digest::{SHA1}
+import std/traits::{Comparable}
 
 # UUIDs, RFC 9562 (which replaced RFC 4122), written in iyi.
 #
@@ -50,7 +50,7 @@ import std/time::{Time}
 
 # A 128-bit universally unique identifier, held as its sixteen bytes.
 #
-# Make one with `v4`, `v7`, `parse` or `new`; write it with `to_s`. Two
+# Make one with `v4`, `v5`, `v7`, `parse` or `new`; write it with `to_s`. Two
 # UUIDs are `==` when their bytes are, and hash alike then.
 #
 # ```iyi
@@ -116,6 +116,17 @@ pub struct UUID
   def self.v4 : UUID
     bytes = Random::Secure.random_bytes(16)
     bytes[6] = (bytes[6] & 0x0f_u8) | 0x40_u8
+    bytes[8] = (bytes[8] & 0x3f_u8) | 0x80_u8
+    new(owned: bytes)
+  end
+
+  # Hashes the namespace bytes followed by the exact bytes of the name.
+  def self.v5(name : String, namespace : UUID) : UUID
+    digest = SHA1.new
+    digest.update(namespace.bytes)
+    digest.update(name)
+    bytes = digest.final.first(16)
+    bytes[6] = (bytes[6] & 0x0f_u8) | 0x50_u8
     bytes[8] = (bytes[8] & 0x3f_u8) | 0x80_u8
     new(owned: bytes)
   end
@@ -188,12 +199,35 @@ pub struct UUID
   # UUID.parse("6ba7b8109dad11d180b400c04fd430c8").version  # => 1
   # ```
   def self.parse(text : String) : UUID
+    result = decode(text)
+    return result if result.is_a?(UUID)
+    raise "UUID: not a hex digit: #{result}" if result.is_a?(Char)
+    raise "UUID: not 32 hex digits: #{text}"
+  end
+
+  # Accepts the same text as `parse` and returns nil on malformed input.
+  def self.parse?(text : String) : UUID?
+    return nil unless text.bytesize == 32 || text.bytesize == 36
+    result = decode(text)
+    result.is_a?(UUID) ? result : nil
+  end
+
+  # Checks the text format without restricting version or variant.
+  def self.valid?(text : String) : Bool
+    !parse?(text).nil?
+  end
+
+  private def self.decode(text : String) : UUID | Char | Nil
     hex = compact(text)
-    raise "UUID: not 32 hex digits: #{text}" if hex.size != 32
+    return nil if hex.size != 32
     bytes = Array(UInt8).new(16) { 0_u8 }
     i = 0
     while i < 16
-      bytes[i] = ((nibble(hex[i * 2]) << 4) | nibble(hex[i * 2 + 1])).to_u8
+      high = nibble(hex[i * 2])
+      return hex[i * 2] unless high
+      low = nibble(hex[i * 2 + 1])
+      return hex[i * 2 + 1] unless low
+      bytes[i] = ((high << 4) | low).to_u8
       i = i + 1
     end
     new(owned: bytes)
@@ -229,15 +263,20 @@ pub struct UUID
     @bytes.dup
   end
 
-  # True when *other* has the same sixteen bytes.
-  def ==(other : UUID) : Bool
+  # Compares bytes in network order.
+  def <=>(other : UUID) : Int32
     theirs = other.stored
     i = 0
     while i < 16
-      return false if @bytes[i] != theirs[i]
+      return @bytes[i] < theirs[i] ? -1 : 1 if @bytes[i] != theirs[i]
       i = i + 1
     end
-    true
+    0
+  end
+
+  # True when both UUIDs hold the same sixteen bytes.
+  def ==(other : UUID) : Bool
+    (self <=> other) == 0
   end
 
   # The UUID's own bytes, not a copy, for `==` to read another UUID's.
@@ -268,6 +307,18 @@ pub struct UUID
     (@bytes[6].to_i32 >> 4) & 15
   end
 
+  # The UTC instant stored in a version 7 UUID, or nil for other versions.
+  def timestamp : Time?
+    return nil unless version == 7
+    ms = 0_i64
+    i = 0
+    while i < 6
+      ms = (ms << 8) | @bytes[i].to_i64
+      i += 1
+    end
+    Time.from_unix_ms(ms)
+  end
+
   private def write_hex(dst : Array(UInt8), at : Int32, from : Int32, count : Int32) : Nil
     i = 0
     while i < count
@@ -293,15 +344,23 @@ pub struct UUID
     out
   end
 
-  private def self.nibble(ch : Char) : Int32
+  private def self.nibble(ch : Char) : Int32?
     o = ch.ord
     return o - 48 if o >= 48 && o <= 57
     return o - 97 + 10 if o >= 97 && o <= 102
     return o - 65 + 10 if o >= 65 && o <= 70
-    raise "UUID: not a hex digit: #{ch}"
+    nil
   end
 
   private def hex_nibble(n : Int32) : UInt8
     n < 10 ? (48 + n).to_u8 : (87 + n).to_u8
+  end
+end
+
+impl Comparable for UUID
+  # The order of `UUID#<=>`, which gives UUIDs `<`, `>`, `clamp` and the
+  # rest.
+  def <=>(other : self) : Int32
+    self <=> other
   end
 end

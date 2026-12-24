@@ -1,0 +1,4 @@
+module pieces
+
+pub class Part
+end

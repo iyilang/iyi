@@ -937,6 +937,10 @@ class IyiHeap
     first_offset = (pubs + granules * 2_u64 + PAGE - 1_u64) & (0_u64 &- PAGE)
     first = base + first_offset
     commit(base, first)
+    # The tables whole, committed above, and the mark's bound says so.
+    {% if flag?(:win32) %}
+      write64(base + OFF_TABLE_END, MAP - first_offset)
+    {% end %}
     write64(base + OFF_MAP, MAP)
     write64(base + OFF_CHUNK, chunk)
     write64(base + OFF_GRID, first_offset.unsafe_shl(GRID_SHIFT) | magic)

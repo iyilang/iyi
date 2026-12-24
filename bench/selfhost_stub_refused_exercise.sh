@@ -8,7 +8,7 @@ REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 IYI="$REPO/bin/iyi"
 FIXTURE="$REPO_NATIVE/bench/fixtures/stub_refused.iyi"
-REFUSAL='lower: visit(a proc stored to the C field @cb of LibC::Hook (hosted codegen_primitive_struct_or_union_set, check_proc_is_not_closure)) (hosted codegen.cr) is not ported yet'
+REFUSAL='lower: visit(a proc passed to a C fun with no __crystal_raise_closure_to_c in the program (hosted check_proc_is_not_closure)) (hosted codegen.cr) is not ported yet'
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT

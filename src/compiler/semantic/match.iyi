@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Union, Yield}
+import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Underscore, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
@@ -11,6 +11,7 @@ import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/types::{GenericInstanceType, NamedArgumentType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType}
+import compiler/types/merge::{TypeMerge}
 
 # The name, argument types, named arguments and block of a call: the hosted
 # CallSignature (record in method_lookup.cr). It lives here, not in
@@ -207,14 +208,9 @@ pub class CallMatch
     return nil unless owner.is_a?(MetaclassType)
     instance = owner.as(MetaclassType).instance_type
     return nil unless instance.is_a?(GenericClassType)
-    generic = instance.as(GenericClassType)
-    # The variadic Tuple is inferred by its `new(*args : *T)`, T standing for the whole tuple (as NamedTuple's `**options : **T`).
-    tuple = generic.full_name == "Tuple"
-    return nil unless generic.splat_index.nil? || tuple
-    # A bare `*` only marks the parameters after it as named-only; every positional argument binds as before.
-    named_only = definition.splat_index
-    return nil unless named_only.nil? || tuple || definition.args[named_only.as(Int32)].name.empty?
-    generic
+    # A splatted parameter binds as it does for a def's own free variables (FreeBindings.of_def): `*args : *T` binds T to the
+    # tuple of what it takes, `*args : T` to each of them in turn, a bare `*args` nothing.
+    instance.as(GenericClassType)
   end
 
   # A union's metaclass (`typeof(x)` of a union), alone or held by a union, passed where a restriction is written.
@@ -469,13 +465,11 @@ pub class CallMatch
 
   # *type* restricted by what a parameter of any kind writes: each alternative of a union by itself (`x : B | C` takes no A,
   # the class both come from), any other type by *allowed*, the type it names.
-  def self.restrict_written(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, allowed : Type, owner : Type?, bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_written(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, allowed : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult
     if written.is_a?(Union)
-      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound)
+      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound, free, self_type)
     end
-    restricted = ArgRestriction.restrict_by_written(ts, written, type, allowed)
-    return RestrictResult.no_match if restricted.nil?
-    RestrictResult.matched(restricted.as(Type))
+    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)
   end
 
   # The names of the types *partial* in the order the union *written* lists them, which is the order hosted records a
@@ -557,6 +551,7 @@ pub class CallMatch
     splat_restriction = CallMatch.splat_restriction_of(definition, splat)
     dsplat = definition.double_splat
     dsplat_restriction = dsplat.nil? ? nil : dsplat.as(Arg).restriction
+    dsplat_restriction = nil if dsplat_restriction.is_a?(Underscore)
     dsplat_collects = dsplat_restriction.is_a?(DoubleSplat)
     if !block_checked && CallMatch.yields?(definition) != signature.block
       return MatchAttempt.none
@@ -726,22 +721,10 @@ pub class CallMatch
       if allowed.nil?
         matched << arg_type
       else
-        by_written = CallMatch.restrict_written(ts, defining, written, arg_type, allowed.as(Type), owner, bound)
+        by_written = CallMatch.restrict_written(ts, defining, written, arg_type, allowed.as(Type), owner, match_free, bound, self_type)
         return MatchAttempt.failed(by_written.error.to_s) if by_written.error
         restricted = by_written.type
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
-        # Hosted GenericInstanceType#restrict compares each type argument against
-        # its written restriction (iyi/semantic/restrictions.cr:1185-1277).
-        # The literal itself retains its inferred element type.
-        # A type that is no instance of the written generic meets it through its parents (restrictions.cr 1006-1013):
-        # `x : Named(V)` in Hold(V) takes a Kid that includes Named(Int32) for Hold(Int32).
-        if restricted.nil? && written.is_a?(Generic)
-          generic_match = ArgRestriction.restrict_generic_or_parents(ts, defining, written.as(Generic), arg_type, owner, match_free, bound, self_type)
-          return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-          restricted = generic_match.type
-        end
-        # A restriction naming an instance as a type (an alias) restricts it by its arguments as well.
-        restricted = ArgRestriction.restrict_instance(ts, arg_type, allowed.as(Type)) if restricted.nil? && !written.is_a?(Generic)
         if restricted.nil?
           nodes = signature.autocast_nodes
           if nodes && i < nodes.size
@@ -784,6 +767,13 @@ pub class CallMatch
             return MatchAttempt.hard("can't specify more than one free var in union restriction")
           end
           allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound, self_type)
+          if allowed_found.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, splat_restriction, element, owner, match_free, bound, self_type))
+            return MatchAttempt.none if by_parts.type.nil?
+            exact = false unless CallMatch.covers?(element, by_parts.type.as(Type))
+            matched << by_parts.type.as(Type)
+            i += 1
+            next
+          end
           if allowed_found.error
             return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)
           end
@@ -792,15 +782,9 @@ pub class CallMatch
             return MatchAttempt.refused(refusal)
           end
           if allowed
-            by_written = CallMatch.restrict_written(ts, defining, splat_restriction, element, allowed.as(Type), owner, bound)
+            by_written = CallMatch.restrict_written(ts, defining, splat_restriction, element, allowed.as(Type), owner, match_free, bound, self_type)
             return MatchAttempt.failed(by_written.error.to_s) if by_written.error
             restricted = by_written.type
-            if restricted.nil? && splat_restriction.is_a?(Generic) && element.is_a?(GenericInstanceType)
-              generic_match = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound, self_type)
-              return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-              restricted = generic_match.type
-            end
-            restricted = ArgRestriction.restrict_instance(ts, element, allowed.as(Type)) if restricted.nil? && !splat_restriction.is_a?(Generic)
             if restricted.nil?
               nodes = signature.autocast_nodes
               if nodes && i < nodes.size
@@ -845,15 +829,10 @@ pub class CallMatch
                 return MatchAttempt.failed(restriction.error.to_s)
               end
               allowed = restriction.type.as(Type)
-              by_written = CallMatch.restrict_written(ts, defining, dsplat_restriction, value, allowed, owner, bound)
+              by_written = CallMatch.restrict_written(ts, defining, dsplat_restriction, value, allowed, owner, match_free, bound, self_type)
               return MatchAttempt.failed(by_written.error.to_s) if by_written.error
               restricted = by_written.type
               restricted = allowed if named_arg.type.is_a?(NoReturnType)
-              if restricted.nil? && dsplat_restriction.is_a?(Generic) && value.is_a?(GenericInstanceType)
-                generic_match = ArgRestriction.restrict_argument(ts, defining, dsplat_restriction.as(Generic), value, owner, match_free, bound, self_type)
-                return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-                restricted = generic_match.type
-              end
               if restricted.nil?
                 nodes = signature.named_autocast_nodes
                 if nodes && named_i < nodes.size
@@ -924,16 +903,10 @@ pub class CallMatch
         end
         if !allowed.nil?
           written_named = definition.args[index].restriction
-          by_written = CallMatch.restrict_written(ts, defining, written_named, value, allowed.as(Type), owner, bound)
+          by_written = CallMatch.restrict_written(ts, defining, written_named, value, allowed.as(Type), owner, match_free, bound, self_type)
           return MatchAttempt.failed(by_written.error.to_s) if by_written.error
           restricted = by_written.type
           restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)
-          if restricted.nil? && written_named.is_a?(Generic) && value.is_a?(GenericInstanceType)
-            generic_match = ArgRestriction.restrict_argument(ts, defining, written_named.as(Generic), value, owner, match_free, bound, self_type)
-            return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-            restricted = generic_match.type
-          end
-          restricted = ArgRestriction.restrict_instance(ts, value, allowed.as(Type)) if restricted.nil? && !written_named.is_a?(Generic)
           if restricted.nil?
             nodes = signature.named_autocast_nodes
             if nodes && named_i < nodes.size
@@ -1070,11 +1043,40 @@ pub class CallMatch
   # one that has another reason not to resolve.
   def self.restrict_by_parts(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
     made = if written.is_a?(Union)
-             ArgRestriction.restrict_union(ts, scope, written, type, owner, free, bound, self_type)
+             CallMatch.restrict_by_alternatives(ts, scope, written, type, owner, free, bound, self_type)
            elsif written.is_a?(Generic) || written.is_a?(ProcNotation)
              ArgRestriction.restrict_argument(ts, scope, written, type, owner, free, bound, self_type)
            end
     made.nil? || made.error ? nil : made
+  end
+
+  # *type* restricted by the alternatives of a union that names no type as a whole (hosted Type#restrict(Union) and
+  # UnionType#restrict(Union)). A single type is restricted by every alternative, one after another that took it too, so a
+  # missing name fails the call wherever it stands; a union offers an alternative the members none before it took. An
+  # alternative this type never reads the names of (`Array(Missing)` for an Int32) takes nothing.
+  def self.restrict_by_alternatives(ts : TypeSystem, scope : ModuleType, written : Union, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult
+    whole = type.is_a?(UnionType)
+    members = type.is_a?(UnionType) ? type.union_types : [type]
+    taken = members.map { |_| false }
+    pieces = [] of Type
+    written.types.each do |alternative|
+      members.each_with_index do |member, index|
+        next if taken[index]
+        trial = bound.dup
+        met = ArgRestriction.restrict_argument(ts, scope, alternative, member, owner, free, trial, self_type)
+        if met.error
+          next unless CallMatch.evaluates_restriction?(ts, scope, owner || scope, alternative, member)
+          return met
+        end
+        if piece = met.type
+          trial.each { |name, bound_type| bound[name] = bound_type }
+          pieces << piece
+          taken[index] = whole
+        end
+      end
+    end
+    return RestrictResult.no_match if pieces.empty?
+    RestrictResult.matched(TypeMerge.merge_all(ts.program, pieces))
   end
 
   # Whether a parameter that restricted an argument to *taken* takes all of it (hosted matches_exactly? asks
@@ -1091,10 +1093,12 @@ pub class CallMatch
   # other failure is the def's own, and the lookup goes on to the next def.
   def self.restriction_failure(ts : TypeSystem, defining : ModuleType, owner : Type, message : String, written : ASTNode?, arg_type : Type) : MatchAttempt
     message = ArgRestriction.unbound_name(written, message) if written
-    # An argument's restriction naming a constant nothing defines is hosted's error for the call as well. (A default's
-    # restriction does not: its free variable is bound by the default, which takes another path.)
-    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant ")) && CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)
-      return MatchAttempt.hard(message)
+    # An argument's restriction naming a constant nothing defines is hosted's error for the call as well.
+    missing = message.starts_with?("undefined constant ")
+    if missing || CallMatch.private_path_message?(message)
+      return MatchAttempt.hard(message) if CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)
+      # A name the argument never made hosted read is no reason: the argument just does not match.
+      return MatchAttempt.none if missing
     end
     MatchAttempt.failed(message)
   end
@@ -1121,6 +1125,7 @@ pub class CallMatch
     if node.is_a?(Metaclass)
       return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
     end
+    return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)
     true
   end
 

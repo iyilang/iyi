@@ -564,9 +564,10 @@ pub abstract class ControlExpression < ASTNode
   end
 
   def end_location : Location?
-    return @end_location if @end_location
-    e = @exp
-    e ? e.end_location : nil
+    if place = @end_location
+      return place
+    end
+    (exp = @exp) ? exp.end_location : nil
   end
 
   def accept_children(visitor) : Nil
@@ -2102,8 +2103,10 @@ pub class Yield < ASTNode
   end
 
   def end_location : Location?
-    return @end_location if @end_location
-    @exps.empty? ? nil : @exps.last.end_location
+    if place = @end_location
+      return place
+    end
+    (last = @exps.last?) ? last.end_location : nil
   end
 
   def clone_without_location : self

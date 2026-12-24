@@ -128,23 +128,8 @@ pub class TypeRenderer
       base_name = gi.generic_type.full_name
       if generic_args
         parts = [] of String
-        splat : Int32? = nil
-        if gi.generic_type.is_a?(GenericClassType)
-          splat = gi.generic_type.as(GenericClassType).splat_index
-        elsif gi.generic_type.is_a?(GenericModuleType)
-          splat = gi.generic_type.as(GenericModuleType).splat_index
-        end
-        i = 0
-        while i < gi.type_args.size
-          arg = gi.type_args[i]
-          if splat && splat == i && arg.is_a?(TupleInstanceType)
-            arg.as(TupleInstanceType).tuple_types.each do |tuple_type|
-              parts << render(shown(tuple_type, codegen), skip_union_parens: false, generic_args: true, codegen: codegen)
-            end
-          else
-            parts << render(shown(arg, codegen), skip_union_parens: true, generic_args: true, codegen: codegen)
-          end
-          i = i + 1
+        gi.type_args.each do |arg|
+          parts << render(shown(arg, codegen), skip_union_parens: true, generic_args: true, codegen: codegen)
         end
         return "#{base_name}(#{parts.join(", ")})"
       else

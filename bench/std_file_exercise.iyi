@@ -28,6 +28,7 @@ end
 
 import std/file::{File, FileIO, IOError}
 import std/dir::{Dir}
+import std/path::{Path}
 import std/gc::{GC}
 # Temporary directory precedence and missing-variable handling.
 import std/env::{ENV}
@@ -146,6 +147,17 @@ File.touch(f1)
 assert_str "overwritten content", File.read(f1), "touch does not truncate"
 File.touch(f1, 1_i64)
 assert_true File.info(f1).modification_time == 1_i64, "touch sets the given unix time"
+assert_true File.touch?(f1, 1_i64), "touch? settles an existing file"
+assert_str "overwritten content", File.read(f1), "touch? does not truncate"
+touched_q = sandbox + "/std_file_ex_touch_q.txt"
+assert_true File.touch?(touched_q, 1_i64), "touch? makes a missing file"
+assert_true File.exists?(touched_q) && File.size(touched_q) == 0_i64, "touch? leaves an empty file"
+assert_true File.info(touched_q).modification_time == 1_i64, "touch? sets the time on a new file"
+File.delete(touched_q)
+assert_true !File.touch?(sandbox + "/std_file_ex_no_such_dir/child.txt"), "touch? answers false when the path cannot be created"
+assert_true !File.exists?(sandbox + "/std_file_ex_no_such_dir/child.txt"), "a refused touch? makes nothing"
+nul_touch = sandbox + "/std_file_ex_nul" + String.new([0_u8]) + ".txt"
+assert_true !File.touch?(nul_touch), "touch? answers false for a path with a NUL byte"
 {% if flag?(:win32) %}
   # The first and last seconds a Windows file time holds are set and read
   # back; one past either is refused (bench/std_file_exercise.sh).
@@ -153,6 +165,9 @@ assert_true File.info(f1).modification_time == 1_i64, "touch sets the given unix
   assert_true File.info(f1).modification_time == 910692730085_i64, "touch sets the last second a FILETIME holds"
   File.touch(f1, -11644473599_i64)
   assert_true File.info(f1).modification_time == -11644473599_i64, "touch sets the first second a FILETIME holds"
+  assert_true !File.touch?(f1, 910692730086_i64), "touch? answers false past a FILETIME second"
+  assert_true !File.touch?(f1, -11644473600_i64), "touch? answers false before a FILETIME second"
+  assert_true File.info(f1).modification_time == -11644473599_i64, "a refused touch? leaves the time"
 {% end %}
 File.touch(f1)
 {% if !flag?(:win32) && !flag?(:wasm32) %}
@@ -391,14 +406,23 @@ tb = File.tempfile("std_file_ex")
 assert_true ta != tb, "tempfile names differ"
 # The block form deletes the file after the block only if it is still
 # there: a block that renamed it into place - the reason to write to a
-# temporary name - panicked in the delete after it.
+# temporary name - panicked in the delete after it. The file also exists
+# while the block runs, rather than being deleted before it starts.
 kept_at = "#{ta}.kept"
 File.tempfile("std_file_ex") do |scratch|
+  assert_true File.exists?(scratch), "a tempfile exists while its block runs"
   File.write(scratch, "whole")
   File.rename(scratch, kept_at)
 end
 assert_true File.read(kept_at) == "whole", "a tempfile renamed in its block is kept"
 File.delete(kept_at)
+dropped_at = ""
+File.tempfile("std_file_ex") do |scratch|
+  dropped_at = scratch
+  File.write(scratch, "gone")
+  assert_str "gone", File.read(scratch), "a tempfile block reads what it wrote"
+end
+assert_true !File.exists?(dropped_at), "a tempfile block's file is deleted afterwards"
 
 # The two APIs agree when each variable wins, including a distinct TEMP
 # and TMP. Empty values are skipped.
@@ -787,6 +811,23 @@ end
 File.delete(fren)
 assert_true !File.exists?(fren), "fren deleted"
 puts "  file deletion verified"
+
+# `delete?` answers what `delete` panics on, and why.
+unmade = refused(File.delete?(f1), "delete? of a missing file answers its refusal")
+assert_true unmade.not_found? && unmade.operation == "delete" && unmade.path == f1, "delete?'s refusal is a delete's, naming the path"
+assert_str "cannot delete #{f1}: #{unmade.reason}", unmade.message, "delete?'s refusal names the path and why"
+kept_dir = sandbox + "/std_file_ex_delete_dir"
+Dir.mkdir(kept_dir)
+undeleted = refused(File.delete?(kept_dir), "delete? of a directory answers its refusal")
+# EISDIR on Linux, EPERM on darwin, ERROR_ACCESS_DENIED on Windows.
+assert_true undeleted.code == {% if flag?(:win32) %} 5 {% elsif flag?(:darwin) %} 1 {% else %} 21 {% end %}, "delete? of a directory answers why, not #{undeleted.code}"
+assert_true Dir.exists?(kept_dir), "a refused delete? leaves the directory"
+Dir.delete(kept_dir)
+File.write(f1, "x")
+File.chmod(f1, 0o444)
+assert_true File.delete?(Path.new(f1)).nil?, "delete? of a read-only file answers nil"
+assert_true !File.exists?(f1), "delete? removed the read-only file"
+puts "  delete? answers what the system refuses"
 Dir.delete(sandbox) if scratch && Dir.exists?(sandbox)
 
 puts "\nALL CHECKS PASSED"

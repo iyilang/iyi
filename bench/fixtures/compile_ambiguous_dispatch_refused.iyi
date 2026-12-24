@@ -1,0 +1,14 @@
+# Each class takes the number once it is converted, and to another type: the call names the number and both types.
+class Meter
+  def read(x : Int32) : Int32
+    x
+  end
+end
+
+class Dial
+  def read(x : Int64) : Int32
+    2
+  end
+end
+
+[Meter.new, Dial.new].each { |meter| puts meter.read(2_u8) }

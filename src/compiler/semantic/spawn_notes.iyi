@@ -6,12 +6,15 @@
 
 module compiler/semantic/spawn_notes
 
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{Location}
+import compiler/loader::{IyiPath}
+import compiler/lower/proc::{relative_filename}
 import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{MetaclassType, SemanticProgram, Type}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, SpawnVerdict}
-import compiler/syntax/ast::{AnnotationDef, ASTNode, Call, Def, If, Macro, ProcLiteral, TypeOf}
+import compiler/syntax/ast::{AnnotationDef, ASTNode, Block, Call, Def, If, Macro, ProcLiteral, TypeOf}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericModuleInstanceMetaclassType, TypeQueries}
@@ -20,8 +23,14 @@ import std/file::{File}
 pub class SpawnNote
   getter location : Location
   getter message : String
+  # Whether the spawn leaves its placement to the compiler, whether it runs in a unit of its own, and why not.
+  getter plain : Bool
+  getter parallel : Bool
+  getter reason : String
+  # The program's own unsafe modules its block reaches.
+  property unsafe : String = ""
 
-  def initialize(@location : Location, @message : String)
+  def initialize(@location : Location, @message : String, @plain : Bool, @parallel : Bool, @reason : String)
   end
 end
 
@@ -209,6 +218,8 @@ pub class SpawnNotes < Visitor
   # One note for each place and verdict: a def typed for two `T`s has its spawn placed twice, usually alike.
   def report(level : String, own : String, std : Array(String), excluded : Array(String)) : Nil
     seen = Set(String).new
+    reach = level == "fallback" ? nil : UnsafeReach.of(@visitor)
+    reaching = [] of SpawnNote
     @met.each_with_index do |call, at|
       place = @places[at]
       verdict = @analysis.verdicts[call]
@@ -221,8 +232,18 @@ pub class SpawnNotes < Visitor
       key = "#{place} #{verdict.target} #{verdict.reason}"
       next if seen.includes?(key)
       seen.add(key)
-      @@notes << SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict))
+      note = SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict), !asked, verdict.target == SpawnTarget::Pooled, reason(call, verdict))
+      @@notes << note
+      next unless reach && note.plain && note.parallel && (block = call.block)
+      note.unsafe = reach.modules_of(block).join(", ")
+      reaching << note unless note.unsafe.empty?
     end
+    reaching.each { |note| @@notes << SpawnNote.new(note.location, SpawnNotes.reaches(note.unsafe), false, true, "") }
+  end
+
+  # What is said of a spawn whose block reaches unsafe code (hosted UnsafeCheck.spawn_reaches).
+  def self.reaches(modules : String) : String
+    "spawn reaches unsafe code in #{modules}, which the compiler takes at its word (SPEC.md III.13)"
   end
 
   private def under?(file : String, dir : String) : Bool
@@ -250,5 +271,86 @@ pub class SpawnNotes < Visitor
       line = "line #{at.line_number}: " if at.line_number != place.line_number && place.macro_text.nil?
     end
     "#{line}#{verdict.reason}"
+  end
+end
+
+# The unsafe modules of the program's own a block reaches (hosted UnsafeCheck::SpawnReach): the files of the block, and of
+# every def its calls reach. What a def touches itself is read once.
+class UnsafeReach
+  @touched : Hash(UInt64, UnsafeTouch) = Hash(UInt64, UnsafeTouch).new
+
+  # *own* is each module's name by its file.
+  def initialize(@visitor : MainVisitor, @own : Hash(String, String))
+  end
+
+  # nil for a program with no unsafe module of its own.
+  def self.of(visitor : MainVisitor) : UnsafeReach?
+    program = visitor.program
+    library = program.iyi_prelude_dir
+    library = library ? library[0, (library.rindex('/') || 0) + 1] : ""
+    own = Hash(String, String).new
+    program.unsafe_files.each_key do |file|
+      next if !library.empty? && file.starts_with?(library)
+      text = EntrySource.read?(file)
+      own[file] = (text ? IyiPath.module_header_of(text) : nil) || relative_filename(file)
+    end
+    own.empty? ? nil : UnsafeReach.new(visitor, own)
+  end
+
+  def modules_of(block : Block) : Array(String)
+    found = Set(String).new
+    seen = Set(UInt64).new
+    first = UnsafeTouch.new(@visitor, @own)
+    block.accept(first)
+    pending = [first]
+    while touch = pending.pop?
+      touch.modules.each { |name| found.add(name) }
+      touch.callees.each { |callee| pending << touch_of(callee) if seen.add(callee.object_id) }
+    end
+    found.to_a.sorted
+  end
+
+  private def touch_of(target : Def) : UnsafeTouch
+    if known = @touched[target.object_id]?
+      return known
+    end
+    touch = UnsafeTouch.new(@visitor, @own)
+    target.accept_children(touch)
+    @touched[target.object_id] = touch
+    touch
+  end
+end
+
+# The unsafe modules a def or a block has code of, and the defs it calls.
+class UnsafeTouch < Visitor
+  getter modules : Array(String) = [] of String
+  getter callees : Array(Def) = [] of Def
+
+  def initialize(@visitor : MainVisitor, @own : Hash(String, String))
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    place = node.location
+    while place && (text = place.macro_text)
+      place = text.site
+    end
+    if place && (name = @own[place.filename]?)
+      @modules << name unless @modules.includes?(name)
+    end
+    expanded = node.is_a?(Call) ? node.expanded : @visitor.expansions[node]?
+    return true if expanded.nil?
+    expanded.accept(self)
+    false
+  end
+
+  def end_visit(node : Call) : Nil
+    return if node.expanded
+    if target = @visitor.target_def?(node)
+      @callees << target
+    end
+    if arms = @visitor.dispatch_targets?(node)
+      arms.each { |arm| @callees << arm.definition }
+    end
+    nil
   end
 end

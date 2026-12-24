@@ -1979,6 +1979,12 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           # each initialize passes among them (type_guess_visitor add_instance_var_type_info, Type.merge!), which the guess
           # pass collected.
           if arg_type && pi.virtual && !pi.explicit
+            # A parameter written with a bare generic (`b : Box`) is no guess (check_can_be_stored): what else assigns the
+            # variable is all there is to guess from (declare_guessed).
+            if arg_type.is_a?(GenericClassType) || arg_type.is_a?(GenericModuleType)
+              og.declared_names.delete(pi.name)
+              next
+            end
             if guess = og.guesses[pi.name]?
               arg_type = program.type_merge(arg_type, guess.type)
             end

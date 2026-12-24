@@ -1986,19 +1986,21 @@ pub class Parser < Lexer
       force_call = call_only || has_parens || !args.empty? || (named_args ? !named_args.empty? : false) || !block.nil? || !block_arg.nil?
       check_foreign_call(name, args, name_location) unless is_var || has_parens || args.empty?
 
-      if is_var && !force_call
+      # Hosted parser.cr parse_var_or_call: `foo bar 1 do` gives the block to `bar`; only a bare `bar do` or `bar(1) do`
+      # leaves it to `foo`. A local's name with a block is a call (`count do`).
+      block = parse_block(block, call_args.stopped_on_do_after_space || (@stop_on_do && has_parens))
+      if is_var && !force_call && block.nil?
         note_block_arg_read(name)
         var = Var.new(name).at(location).at_end(name_end)
         return var
       end
 
-      block = parse_block(block, @stop_on_do)
       syntax_error("can't use captured and non-captured blocks together", location) if block && block_arg
       c = Call.new(nil, name, args, block, block_arg, named_args).at(location)
       c.end_location = (block ? block.end_location : nil) || call_args.end_location || name_end
       c.global = global
       c.has_parentheses = has_parens
-      c.name_location = location
+      c.name_location = name_location
       c.iyi_group = true if name == "group" && block && args.empty?
       c
     else
@@ -2009,7 +2011,7 @@ pub class Parser < Lexer
           block = parse_curly_block(nil)
           c = Call.new(nil, name, [] of ASTNode, block).at(location)
           c.end_location = (block ? block.end_location : nil) || name_end
-          c.name_location = location
+          c.name_location = name_location
           c
         else
           note_block_arg_read(name)
@@ -2021,6 +2023,7 @@ pub class Parser < Lexer
         end
         c = Call.new(nil, name).at(location)
         c.end_location = name_end
+        c.name_location = name_location
         c.global = global
         c
       end
@@ -2768,6 +2771,7 @@ pub class Parser < Lexer
       a_else = parse_expressions
     end
 
+    end_location = token_end_location
     check_keyword(Keyword::END)
     closed
     end_location = token_end_location
@@ -2928,18 +2932,16 @@ pub class Parser < Lexer
         a_else = parse_expressions
         skip_statement_end
         check_keyword(Keyword::END)
-        end_location = token_end_location
-        next_token
         break
       when Keyword::END
-        end_location = token_end_location
-        next_token
         break
       else
         unexpected_token("expecting when, else or end")
       end
     end
 
+    end_location = token_end_location
+    next_token
     Case.new(cond, whens, a_else, exhaustive == true).at(location).at_end(end_location)
   end
 
@@ -3078,21 +3080,19 @@ pub class Parser < Lexer
         a_else = parse_expressions
         skip_statement_end
         check_keyword(Keyword::END)
-        end_location = token_end_location
-        next_token
         break
       when Keyword::END
         if whens.empty?
           unexpected_token("expecting when, else or end")
         end
-        end_location = token_end_location
-        next_token
         break
       else
         unexpected_token("expecting when, else or end")
       end
     end
 
+    end_location = token_end_location
+    next_token
     Select.new(whens, a_else).at(location).at_end(end_location)
   end
 
@@ -3337,7 +3337,7 @@ pub class Parser < Lexer
   # is a syntax error there (a tuple needs parentheses), unlike `return {1, 2}`.
   def parse_yield(scope : ASTNode? = nil, location : Location = @token.location) : ASTNode
     @definition_yields = true
-    end_location : Location? = token_end_location
+    end_location = token_end_location
     next_token
     call_args = preserve_stop_on_do { parse_call_args(control: true) }
     exps = [] of ASTNode
@@ -3347,7 +3347,7 @@ pub class Parser < Lexer
         exps = a
       end
     end
-    Yield.new(exps, scope).at(location).at_end(end_location)
+    Yield.new(exps, scope).at(location).at_end(call_args ? nil : end_location)
   end
 
   # Hosted parse_yield_with_scope (parser.cr:7686-7696): `with <scope> yield`, the scope ended by `yield`.
@@ -5505,6 +5505,7 @@ pub class Parser < Lexer
 
     node = Macro.new(name, params, body, double_splat: double_splat, block_arg: block_arg, splat_index: splat_index).at(location)
     node.name_location = name_location
+    node.end_location = end_location
     set_visibility(node)
     node
   end
@@ -5590,7 +5591,7 @@ pub class Parser < Lexer
                    else
                      unexpected_token("expecting ident or underscore")
                    end
-        vars << Var.new(var_name).at(@token.location)
+        vars << Var.new(var_name).at(@token.location).at_end(token_end_location)
 
         next_token_skip_space
         if @token.type == TokenKind::OP_COMMA
@@ -6775,6 +6776,7 @@ pub class Parser < Lexer
       next_token
       if @token.type == TokenKind::OP_STAR
         glob = true
+        @import_end = token_end_location
         next_token_skip_space
       elsif @token.type == TokenKind::OP_LCURLY
         list = [] of String
@@ -6791,6 +6793,7 @@ pub class Parser < Lexer
           next_token_skip_space_or_newline
         end
         check(TokenKind::OP_RCURLY)
+        @import_end = token_end_location
         next_token_skip_space
         names = list
         name_locations = locs
@@ -6803,7 +6806,7 @@ pub class Parser < Lexer
       syntax_error("an import is not renamed: after `import #{path.join("/")}` its names are reached as `#{reached}::name`, and `import #{path.join("/")}::{name}` brings one in unqualified (SPEC.md R-2b)")
     end
     node = ImportDecl.new(path, false, names, name_locations, glob).at(location)
-    node.end_location = token_end_location
+    node.end_location = @import_end
     node
   end
 
@@ -6927,7 +6930,7 @@ pub class Parser < Lexer
     end
 
     node = UsingDecl.new(path, names).at(location)
-    node.end_location = token_end_location
+    node.end_location = @import_end
     node
   end
 

@@ -491,10 +491,7 @@ pub class MethodLookup
     value = "0"
     i = 0
     while i < nodes.size
-      if nodes[i].is_a?(NumberLiteral)
-        value = nodes[i].as(NumberLiteral).value
-        break
-      elsif nodes[i].is_a?(SymbolLiteral)
+      if nodes[i].is_a?(NumberLiteral) || nodes[i].is_a?(SymbolLiteral)
         value = nodes[i].to_s
         break
       end

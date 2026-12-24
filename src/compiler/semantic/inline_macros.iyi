@@ -86,6 +86,8 @@ pub class InlineMacroLedger
     @@sites = [] of InlineMacroSite
     @@declaration_failures = NodeMap(InlineMacroSite).new
     @@def_hidden_assigns = NodeMap(Bool).new
+    @@loader_guesses = NodeMap(String).new
+    @@loaded_past = NodeMap(Bool).new
     nil
   end
 
@@ -298,6 +300,7 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
   parsed.accept(MacroOrigin.new(site_origin.empty? ? parse_file : site_origin))
   normalizing = Normalizer.new(normalizer)
   normalizing.current_def = in_def
+  normalizing.macro_expansion = parsed
   normalizing.normalize(parsed)
 end
 

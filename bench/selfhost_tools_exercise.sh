@@ -188,6 +188,51 @@ prove_mutation "an error met by way of another def is told there" "$REPO/src/com
   '      return refusals[i].origin if refusals[i].reason.object_id == message.object_id' '      return refusals[i] if refusals[i].reason.object_id == message.object_id' \
   -- asks "an error several defs run into" || status=1
 
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a dropped result inside a list is not told" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  '      discarded(expression) if index < last # discarded-statement' '      nil' \
+  -- asks "check must.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the last call of a def that answers nil is not told" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  '      discarded(target.body) if answered && answered.nil_type? # nil-def-discards' '      nil' \
+  -- asks "check must.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the last value of a list counts as dropped" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  'discarded(expression) if index < last # discarded-statement' 'discarded(expression)' \
+  -- asks "check must.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a requirement is said to be the root's" "$REPO/src/compiler/mod/resolver.iyi" \
+  'queue << Edge.new(manifest.path, requirement.version, asked)' 'queue << Edge.new(root.path, nil, asked)' \
+  -- asks "graph and why" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "clean removes a program that changed" "$COMMAND/build_inputs.iyi" \
+  '    file_stamp(output) == unhex(parts[2]) ? output : nil                                              # cleaned-unchanged' '    output' \
+  -- asks "clean removes what was built here" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "clean removes what another directory built" "$COMMAND/build_inputs.iyi" \
+  ' || lines[1] != "w #{hex(Dir.current)}" # cleaned-from-here' '' \
+  -- asks "clean removes what was built here" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "clean removes a program outside the directory" "$COMMAND/build_inputs.iyi" \
+  $'    return nil unless File.real_path(output).starts_with?(File.join(File.real_path(Dir.current), "")) # cleaned-under-here\n' '' \
+  -- asks "clean removes what was built here" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "main.iyi comes before src/main.iyi" "$COMMAND/driver.iyi" \
+  '["src/main.iyi", "main.iyi"]' '["main.iyi", "src/main.iyi"]' \
+  -- asks "run . [cwd proj]" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "two expansions of a macro count as one place" "$REPO/src/compiler/semantic/deprecations.iyi" \
+  '"#{place}:#{place.text_index}"' '"#{place}"' \
+  -- asks "each expansion of a macro is told" || status=1
+
 echo "  $MUTATIONS_RUN mutations tried"
 echo
 if [ "$status" -eq 0 ]; then

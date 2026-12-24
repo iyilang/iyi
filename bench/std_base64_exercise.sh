@@ -220,9 +220,9 @@ refuses "data after the padding" after_pad "base64: data after padding" '"QQ==QQ
 refuses "data inside the padding" inside_pad "base64: discontinuous padding" '"QU=JD"'
 refuses "more padding than the group needs" excess_pad "base64: excess padding" '"QQ==="'
 refuses "padding after a full group" full_pad "base64: padding with no group to close" '"QUJD="'
-refuses "a lone character" lone_char "base64: 1 data characters, 1 more than a multiple of 4" '"Q"'
+refuses "a lone character" lone_char "base64: 1 data character, 1 more than a multiple of 4" '"Q"'
 refuses "a final group of one character" dangling "base64: 5 data characters, 1 more than a multiple of 4" '"QUJDR"'
-refuses "a padded lone character" padded_lone "base64: 1 data characters, 1 more than a multiple of 4" '"Q="'
+refuses "a padded lone character" padded_lone "base64: 1 data character, 1 more than a multiple of 4" '"Q="'
 
 echo
 if [ "$status" -eq 0 ]; then

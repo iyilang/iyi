@@ -1,6 +1,7 @@
 # Heredoc bodies are read after the line their openers are on, in the openers' order: code after an opener on its
 # line belongs to the statement, a body's text may hold its terminator's letters, a blank first line is kept, and
-# an empty body is an empty string.
+# an empty body is an empty string. An escape is an escape whatever letter the terminator starts with: `\t` in a
+# `<<-text` is a tab.
 puts(<<-B)
   hello
   B
@@ -27,3 +28,9 @@ w = <<-W
 v = <<-V
   #{x} starts
   V
+t = <<-text
+  a\tb\nc text\e
+  text
+u = <<-E
+  #{x}E\tone E
+  E

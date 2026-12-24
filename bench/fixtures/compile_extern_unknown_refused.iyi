@@ -1,0 +1,10 @@
+# `@[Extern]` takes no named argument but `union`.
+@[Unsafe("declares a C struct")]
+module compile_extern_unknown_refused
+
+@[Extern(packed: true)]
+struct Row
+  @count = 1
+end
+
+puts 1

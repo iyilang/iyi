@@ -45,6 +45,20 @@ TREE = {
  "reqapp/iyi.mod": 'module reqapp\nrequire example.invalid/a/b v1.0.0\n',
  "reqapp/reqapp.iyi": 'module reqapp\nimport example.invalid/a/b\n',
  "miss.iyi": 'import nope/there\n',
+ "must.iyi": 'import std/annotations::{MustUse}\n\n@[MustUse]\ndef answer : Int32\n  42\nend\n\ndef forward : Int32\n  answer\nend\n\ndef after_more : Int32\n  puts 0\n  answer\nend\nputs after_more\n\ndef dropped : Nil\n  answer\nend\n\ndef early(flag : Bool) : Nil\n  if flag\n    answer\n  else\n    puts 1\n  end\nend\n\nvalue = answer\nputs value + forward\nanswer\nputs answer\ndropped\nearly(true)\nif value > 1\n  answer\nend\ni = 0\nwhile i < 2\n  i += 1\n  answer\nend\n[1, 2].each do |x|\n  answer\n  puts x\nend\n[1].each { |x| answer }\nanswer\n',
+ "must_methods.iyi": 'class Box\n  def initialize(@n : Int32)\n  end\n\n  @[MustUse]\n  def taken : Int32\n    @n\n  end\n\n  @[MustUse]\n  def self.make(n : Int32) : Box\n    Box.new(n)\n  end\n\n  def use : Nil\n    taken\n    self.taken\n  end\nend\n\ntrait Shape\n  abstract def area : Int32\nend\n\nclass Sq\nend\n\nimpl Shape for Sq\n  @[MustUse]\n  def area : Int32\n    1\n  end\nend\n\nclass Ci\nend\n\nimpl Shape for Ci\n  def area : Int32\n    2\n  end\nend\n\n@[MustUse]\n@[Deprecated("old")]\ndef both : Int32\n  3\nend\n\n@[MustUse]\ndef kind(x : T) : T forall T\n  x\nend\n\nmacro twice(e)\n  {{ e }}\n  {{ e }}\nend\n\nbox = Box.make(3)\nBox.make(4)\nbox.taken\nbox.use\nshapes = [] of Shape\nshapes << Sq.new\nshapes << Ci.new\nshapes.each do |s|\n  s.area\n  puts 1\nend\nboth\nkind(1)\nkind("a")\ntwice(box.taken)\nx = begin\n  box.taken\n  5\nend\nputs x\ncase x\nwhen 5\n  box.taken\nelse\n  puts 0\nend\nbegin\n  box.taken\nend\nbox.taken if x == 5\nunless x == 4\n  box.taken\nend\n',
+ "must_macro.iyi": '@[MustUse]\ndef m : Int32\n  3\nend\nmacro twice(e)\n  {{ e }}\n  {{ e }}\nend\ntwice(m)\n',
+ "must_own.iyi": '@[MustUse]\ndef m : Int32\n  3\nend\nmacro own\n  m\n  puts 1\nend\nown\nown\n',
+ "must_bad.iyi": 'import std/annotations::{MustUse}\n@[MustUse(1)]\ndef answer : Int32\n  42\nend\n',
+ "proj/src/main.iyi": 'puts "src"\n',
+ "proj/main.iyi": 'puts "not this one"\n',
+ "proj2/main.iyi": 'puts Program.args.size\n',
+ "proj3/iyi.mod": 'module example.com/me/my-tool\n',
+ "proj3/my_tool.iyi": 'module my_tool\n\nputs "root module"\n',
+ "proj4/a.iyi": 'puts "a"\n',
+ "proj4/b.iyi": 'puts "b"\n',
+ "proj4/c.iyi": 'puts "c"\n',
+ "proj4/sub/keep.txt": 'kept\n',
  "mods/readme.txt.keep": '',
 }
 del TREE["mods/readme.txt.keep"]
@@ -595,3 +609,12 @@ puts 1
 X
 """
 r("check", ["$", AGAIN], "check again.iyi", "check --error-trace again.iyi", "check -f json again.iyi", name="an error several defs run into")
+# A project's entry file, clean, doctor, the module graph and results that must be used.
+g("project", "run .", "build .", "run . -- a b", "check .", "run --sandbox", cwd="proj"); g("project", "run . -- a b", "run --release .", cwd="proj2"); g("project", "run .", "build .", cwd="proj3")
+g("project", "run .", "build .", "run --sandbox .", cwd="adir"); g("project", "run .", "build .", cwd="brokenapp"); g("project", ".", "run hello.iyi .", "clean", "clean --dry-run", "clean -h", "clean --nonesuch", "clean x", "clean --dry-run --help", "doctor --help", "doctor x", "doctor")
+g("help", "help clean", "help doctor", "clean --help", "mod graph --help", "mod why --help")
+r("clean", ["$", "iyi build a.iyi && iyi build b.iyi -o sub/b && iyi build c.iyi && iyi build a.iyi -o ../outside && iyi build b.iyi -o moved && mv moved away && ln -s away moved"], ["$", "echo x >> c; iyi clean --dry-run | sort"], ["$", "cd sub && iyi clean"], ["$", "iyi clean | sort; ls | grep -v dwarf"], ["$", "iyi clean; ls sub; iyi build a.iyi"], cwd="proj4", name="clean removes what was built here")
+g("mod", "mod graph", "mod graph x", "mod why", "mod why a b", "mod why example.com/a", ["mod", "why", "x y"]); g("mod", "mod graph", "mod why example.com/a", cwd="app"); g("mod", "mod graph", "mod why example.com/a", cwd="brokenapp")
+m("graph and why", "iyi mod graph", "iyi get example.com/me/libb", "iyi mod graph", "iyi mod why example.com/me/liba", "iyi get example.com/me/liba", "iyi mod graph", "iyi mod why example.com/me/liba", "iyi mod why example.com/me/libb", "iyi mod why user", "iyi mod why example.com/me/nope", "cat iyi.mod iyi.sum")
+g("must use", "check must.iyi", "check --error-on-warnings must.iyi", "check -f json must.iyi", "check --warnings none must.iyi", "check must_methods.iyi", "check -f json must_methods.iyi", "check must_macro.iyi", "check must_bad.iyi", "build must.iyi")
+r("must use", ["$", "iyi check must_own.iyi 2>&1 | grep -c 'must be used'"], name="each expansion of a macro is told")

@@ -98,7 +98,7 @@ pub class ArtifactWriter
         where = now.owner.empty? ? "at #{artifact.module_name}'s top level" : "in `#{now.owner}`"
         message = "spawn #{where} stayed in its spawner's unit when #{artifact.module_name} was last built, and runs in parallel now, in a unit of its own: it may start beside its spawner, and `unit: :same` keeps it where it was (SPEC.md III.4.16)"
         message = "spawn #{where} ran in parallel when #{artifact.module_name} was last built, and stays in its spawner's unit now (SPEC.md III.4.18): #{now.reason}" if was.parallel
-        SpawnNotes.all << SpawnNote.new(Location.new(artifact.source_path, now.line, now.column), message)
+        SpawnNotes.all << SpawnNote.new(Location.new(artifact.source_path, now.line, now.column), message, true, now.parallel, now.reason)
       end
     end
   end

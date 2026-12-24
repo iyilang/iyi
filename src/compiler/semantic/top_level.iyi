@@ -1,5 +1,7 @@
 module compiler/semantic/top_level
 
+import compiler/foundation/compile_stop::{CompileStop}
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
 import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
@@ -19,7 +21,7 @@ import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/strings::{MacroStrings}
 import compiler/macros/trace::{MacroTrace}
-import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroInstanceVarFact, MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
@@ -681,6 +683,9 @@ pub class MetaTypeVar
   property owner : Type? = nil
   # iyi: a class variable declared `@[ThreadLocal]` (hosted MetaTypeVar#thread_local?).
   property thread_local : Bool = false
+  # iyi: a class variable declared `@@slot = uninitialized T`, which needs no initializer (hosted
+  # MetaTypeVar#uninitialized?).
+  property uninitialized : Bool = false
 
   def initialize(@name : String, @var_type : Type? = nil, @initializer : ASTNode? = nil, @location : Location? = nil)
   end
@@ -1067,6 +1072,8 @@ pub abstract class ModuleType < NamedType
       return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)
     end
     return false unless a.args.size == b.args.size
+    # Named parameters a call must write decide the overload by their names (restrictions.cr:460-474).
+    return false unless required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)
     i = 0
     while i < a.args.size
       return false unless restrictions_match?(a.args[i].restriction, b.args[i].restriction, a.free_vars, b.free_vars)
@@ -1167,22 +1174,18 @@ pub abstract class ModuleType < NamedType
   # and the same required named parameters after a splat that is not last (none when there is no such splat).
   def macro_overrides?(a : Macro, b : Macro) : Bool
     return false if a.args.size != b.args.size || a.splat_index != b.splat_index || a.double_splat.nil? != b.double_splat.nil?
-    a_named = macro_required_named(a)
-    b_named = macro_required_named(b)
-    return true if a_named.nil? && b_named.nil?
-    return false if a_named.nil? || b_named.nil?
-    a_named == b_named
+    required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)
   end
 
-  # Hosted Macro#required_named_arguments (restrictions.cr:549-555): the external names of the parameters after a splat
-  # that is not the last one and that have no default value, sorted; nil with no such splat.
-  def macro_required_named(a_macro : Macro) : Array(String)?
-    return nil unless splat = a_macro.splat_index
-    return nil if splat == a_macro.args.size - 1
+  # Hosted required_named_arguments of a def and a macro (restrictions.cr:510-516, 549-555): the external names of the
+  # parameters after a splat that is not the last one and that have no default value, sorted; nil with no such splat.
+  def required_named(args : Array(Arg), splat : Int32?) : Array(String)?
+    return nil if splat.nil?
+    return nil if splat == args.size - 1
     names = [] of String
     i = splat + 1
-    while i < a_macro.args.size
-      names << a_macro.args[i].external_name if a_macro.args[i].default_value.nil?
+    while i < args.size
+      names << args[i].external_name if args[i].default_value.nil?
       i += 1
     end
     names.sorted
@@ -1956,7 +1959,8 @@ pub class DeclarationOrder
       return first.as(NumberLiteral) == second.as(NumberLiteral)
     end
     return false if first.is_a?(NumberLiteral) || second.is_a?(NumberLiteral)
-    raise "a restriction compared through an alias in a shape this dispatch does not port yet is refused"
+    # A written proc type or a splat equals only what is written the same.
+    first.to_s == second.to_s
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
@@ -2012,7 +2016,8 @@ pub class DeclarationOrder
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)
         base = path_type(generic_name.as(Path), owner)
-        return false if base.nil? || first_type.as(Type) == base.as(Type)
+        # A generic written alone (`Sub` against `Base(Int32)`) is no restriction of an instance (GenericClassType#restriction_of?).
+        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
         return first_type.as(Type).subtype_of?(base.as(Type))
       end
       return false
@@ -2075,6 +2080,11 @@ pub class DeclarationOrder
           if base_node.is_a?(Path)
             base = path_type(base_node.as(Path), owner)
             other_type = path_type(other, owner)
+            # An instance of a class is a restriction of its own generic alone (GenericClassInstanceType#restriction_of?):
+            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` names no instance and goes first.
+            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !writes_free?(generic, first_vars)
+              return base == other_type
+            end
             if base && other_type && (base.is_a?(GenericClassType) || base.is_a?(GenericModuleType) || base.is_a?(GenericTraitType))
               return base.as(Type).subtype_of?(other_type.as(Type))
             end
@@ -2966,6 +2976,12 @@ pub class NonGenericClassType < ClassType
   # `extern_union?` for a union.
   property extern : Bool = false
   property extern_union : Bool = false
+  # Marked `@[Packed]`: its fields follow one another with nothing between them (hosted `packed?`).
+  property packed : Bool = false
+
+  def type_desc : String
+    @extern_union ? "union" : super
+  end
 
   # The hosted program makes `Nil`, `Bool`, `Char`, the integers, the floats and `Symbol` PrimitiveTypes, for which
   # `class?` is false; the port declares them as plain classes of the program's own table.
@@ -3541,7 +3557,7 @@ pub class EnumType < ModuleType
   # Where each member is written, and where each generated predicate's name was first added (the member's place; nil for
   # `none?` of a @[Flags] enum): hosted adds a predicate where its member is visited, so the name is listed there even when
   # a def of the body replaces the predicate.
-  getter member_locations : Hash(String, Location) = Hash(String, Location).new
+  getter member_nodes : Hash(String, ASTNode) = Hash(String, ASTNode).new
   getter predicate_name_places : Hash(String, Location?) = Hash(String, Location?).new
 
   # Hosted lists `value`, then each member's predicate and each def of the body in the order they are written, then
@@ -3805,6 +3821,10 @@ pub class UnionType < Type
     theirs = other.as(UnionType).union_types
     return false unless theirs.size == @union_types.size
     @union_types.all? { |member| theirs.any? { |their| member.macro_same?(their) } }
+  end
+
+  def type_desc : String
+    "union"
   end
 
   def initialize(program : SemanticProgram, @union_types : Array(Type))
@@ -4160,6 +4180,26 @@ pub class MacroTypeKeys
     @@described = [] of DeriveType
     @@made = Hash(UInt64, UInt64).new
     nil
+  end
+
+  # The layout `sizeof` and `alignof` answer in macro code for a type that is no union and no instance of a tuple, a
+  # static array, a pointer or a proc: those are read from their text. Nil for a type hosted calls unstable (stable_abi?,
+  # macros/interpreter.cr): a struct takes fields and a module takes types from any later file.
+  def self.layout(key : UInt64) : MacroLayout?
+    type = @@described[key.to_i32 - 1].made_type
+    return nil if type.nil?
+    value_layout(type.as(Type))
+  end
+
+  private def self.value_layout(type : Type) : MacroLayout?
+    return value_layout(type.as(EnumType).base_type) if type.is_a?(EnumType)
+    return value_layout(type.as(TypeDefType).typedef) if type.is_a?(TypeDefType)
+    if type.namespace.nil? || type.namespace.is_a?(SemanticProgram)
+      scalar = MacroLayout.scalar(type.full_name)
+      return scalar if scalar
+    end
+    return nil if type.is_a?(AnnotationType) || !type.is_a?(NonGenericClassType) || type.struct?
+    MacroLayout.reference
   end
 
   # *facts* keyed for a made type, devirtualized as hosted devirtualizes both sides of the comparison.
@@ -4562,15 +4602,18 @@ pub class PortWarnings
     nil
   end
 
-  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil) : Nil
+  # A place is told of one thing once, unless its caller counts them itself (*once* false).
+  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil, once : Bool = true) : Nil
     return if @@silent
     unless @@excluded.empty?
       written = File.expand_path(location.filename)
       return if @@excluded.any? { |path| written.starts_with?(path) }
     end
-    key = "#{location}:#{message}"
-    return if @@seen.includes?(key)
-    @@seen.add(key)
+    if once
+      key = "#{location}:#{message}"
+      return if @@seen.includes?(key)
+      @@seen.add(key)
+    end
     frame = ErrorFrame.new(message, location, size)
     frame.edit = edit
     @@frames << frame
@@ -4589,10 +4632,35 @@ pub class PortWarnings
   end
 end
 
+# The defs declared `@[MustUse]`, by where they are declared: a call of one whose value nothing takes is warned about
+# (DeprecationCheck).
+pub class MustUse
+  @@marks = Set(String).new
+
+  def self.any? : Bool
+    !@@marks.empty?
+  end
+
+  def self.declare(node : ASTNode) : Nil
+    if place = node.location
+      @@marks.add(place.to_s)
+    end
+  end
+
+  def self.of?(node : ASTNode) : Bool
+    place = node.location
+    place ? @@marks.includes?(place.to_s) : false
+  end
+end
+
 # iyi: the declarations written after `@[Deprecated("...")]`, by the place each is written: an instance of a def or a generic
 # class is made from a declaration and keeps its place.
 pub class Deprecated
   @@marks = Hash(String, Annotation).new
+
+  def self.reset : Nil
+    @@marks = Hash(String, Annotation).new
+  end
 
   def self.any? : Bool
     !@@marks.empty?
@@ -5295,7 +5363,7 @@ pub class SemanticProgram < NonGenericModuleType
     if tree = @unit_trees[file]?
       return tree
     end
-    reparsed = Parser.new(File.read(file), file)
+    reparsed = Parser.new(EntrySource.read(file), file)
     reparsed.host_paths = true
     reparsed.parse
   end
@@ -5619,6 +5687,13 @@ pub class SemanticProgram < NonGenericModuleType
     @typing_news.includes?(definition.node_id)
   end
 
+  # Whether *definition* is a `new` the compiler made of an `initialize`, whose place it has, or an instance of one.
+  def made_new?(definition : Def) : Bool
+    return false unless definition.name == "new"
+    written = definition.origin || definition
+    typing_new?(written) || generated_new?(written) || typing_new?(definition) || generated_new?(definition)
+  end
+
   def record_generated_initialize(definition : Def) : Nil
     keep_recorded(definition)
     @generated_initializes.add(definition.node_id)
@@ -5696,6 +5771,7 @@ pub class SemanticProgram < NonGenericModuleType
       mv = MetaTypeVar.new(dc.name, resolved, dc.initializer, dc.location)
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local
+      mv.uninitialized = dc.uninitialized
       dc.owner.class_vars[dc.name] = mv
       declared = DeclaredIvar.new(dc.owner, dc.name, dc.restriction, dc.initializer, true, dc.imports)
       @declared_cvars << declared
@@ -6123,6 +6199,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def initialize
+    MacroLayout.lookup = ->(key : UInt64) : MacroLayout? { MacroTypeKeys.layout(key) }
     @type_bodies = [] of TypeBody
     @initial_type_names = Set(String).new
     @merge_hook = nil
@@ -6294,7 +6371,7 @@ pub class SemanticProgram < NonGenericModuleType
     union_t = GenericClassType.new(self, self, "Union", ["T"], 0, val)
     union_t.struct = true
     @types["Union"] = union_t
-    ["AlwaysInline", "Effect", "CallConvention", "Extern", "Flags", "Link", "Naked", "NoInline", "Packed", "Primitive", "Raises", "ReturnsTwice", "ThreadLocal", "Deprecated", "Experimental", "TargetFeature", "Share", "NoPreempt", "SafeReach", "UnsafeReach", "Unsafe"].each do |aname|
+    ["AlwaysInline", "Effect", "CallConvention", "Extern", "Flags", "Link", "Naked", "NoInline", "Packed", "Primitive", "Raises", "ReturnsTwice", "ThreadLocal", "Deprecated", "MustUse", "Experimental", "TargetFeature", "Share", "NoPreempt", "SafeReach", "UnsafeReach", "Unsafe"].each do |aname|
       @types[aname] = AnnotationType.new(self, self, aname)
     end
     error_trait = TraitType.new(self, self, "Error")
@@ -6871,18 +6948,15 @@ pub class SemanticProgram < NonGenericModuleType
       # Hosted type_lookup.cr:217-229 virtualizes each member before merging, and the merge removes a member's alias
       # (type_merge.cr:141 `type.remove_alias`), recursive or not: `alias AN = AU | Nil` is `(Int32 | String | Nil)`,
       # `Rec | Nil` is `(Array(Rec) | Int32 | Nil)`. Only an alias being resolved now stays itself.
-      missing : Type? = nil
       types = u.types.map do |t|
         member = lookup_type_node(t, current_type)
-        missing = member if missing.nil? && member.is_a?(UnresolvedType)
         if hook = @merge_hook
           hook.virtual_of(recursive_alias_now?(member) ? member : remove_alias(member))
         else
           member
         end
       end
-      # A union with a name nothing has is no more a type than the name.
-      missing || type_merge(types)
+      type_merge(types)
     elsif node.is_a?(Metaclass)
       m = node.as(Metaclass)
       base = lookup_type_node(m.name, current_type)
@@ -7741,6 +7815,7 @@ pub class DeferredClassVar
   getter initializer : ASTNode?
   getter imports : Hash(String, Type)
   getter thread_local : Bool
+  property uninitialized : Bool = false
   getter location : Location?
 
   def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @imports : Hash(String, Type), @thread_local : Bool, @location : Location? = nil)
@@ -8116,9 +8191,11 @@ pub class TopLevelVisitor < Visitor
   def note_deprecation(node : ASTNode) : Nil
     return if node.is_a?(Annotation) || node.is_a?(Expressions) || node.is_a?(VisibilityModifier) || node.is_a?(Call)
     @pending_annotations.each do |written|
-      next unless written.path.names.last == "Deprecated"
+      name = written.path.names.last
+      next unless name == "Deprecated" || name == "MustUse"
       kind = annotation_type_of?(written)
-      Deprecated.declare(node, written) if kind && kind.object_id == @program.types["Deprecated"].object_id
+      next unless kind && kind.object_id == @program.types[name].object_id
+      name == "MustUse" ? MustUse.declare(node) : Deprecated.declare(node, written)
     end
     nil
   end
@@ -8529,9 +8606,8 @@ pub class TopLevelVisitor < Visitor
     end
     shown = TopLevelVisitor.imported_file_name(file)
     header = nil
-    text = File.read?(file)
-    if text.is_a?(String)
-      text.as(String).each_line do |line|
+    if text = EntrySource.read?(file)
+      text.each_line do |line|
         stripped = line.strip
         next unless stripped.starts_with?("module ")
         header = stripped.split[1]?
@@ -8770,7 +8846,7 @@ pub class TopLevelVisitor < Visitor
     i = 0
     while i < roots.size
       candidate = "#{roots[i]}/#{written}.iyi"
-      if File.exists?(candidate)
+      if EntrySource.exists?(candidate)
         return normalize_path(candidate)
       end
       crate = "#{roots[i]}/#{written}.cr"
@@ -8790,6 +8866,7 @@ pub class TopLevelVisitor < Visitor
     if @program.loaded_files.includes?(file)
       return @program.loaded_units[file]?
     end
+    CompileStop.check
     @program.loaded_files.add(file)
     if here = @file
       @program.load_order.loaded(file, here.as(String), at, nth)
@@ -9256,6 +9333,10 @@ pub class TopLevelVisitor < Visitor
     found
   end
 
+  def packed_annotation?(ann : Annotation) : Bool
+    lookup_annotation_type(ann.path).object_id == @program.types["Packed"].object_id
+  end
+
   # Hosted lookup_annotation (semantic_visitor.cr 2297-2311), asked of every annotation written before a declaration that
   # takes them (process_annotations): one that names no type, or a type that is no annotation, is an error, and the
   # declaration is not read past it.
@@ -9269,6 +9350,23 @@ pub class TopLevelVisitor < Visitor
         raise_at(ann, "#{ann.path} is not an annotation, it's a #{kind.type_desc}")
       end
       refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id
+    end
+    nil
+  end
+
+  # The annotations written before a type declaration, checked and taken from the declarations in its body.
+  private def take_annotations : Array(Annotation)
+    check_pending_annotations(false)
+    taken = @pending_annotations
+    @pending_annotations = [] of Annotation
+    taken
+  end
+
+  private def add_annotations(type : ModuleType, annotations : Array(Annotation)) : Nil
+    annotations.each do |written|
+      if kind = annotation_type_of?(written)
+        type.add_annotation(kind, written)
+      end
     end
     nil
   end
@@ -9288,6 +9386,8 @@ pub class TopLevelVisitor < Visitor
       end
       refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id
       type.add_annotation(annotation_type.as(AnnotationType), ann)
+      # Hosted top_level_visitor.cr 310: on a struct that is not generic.
+      type.as(NonGenericClassType).packed = true if type.is_a?(NonGenericClassType) && type.struct? && packed_annotation?(ann)
       if annotation_type.object_id == @program.types["Share"].object_id
         # A claim, kept for a module that says it handles what the compiler does not check
         # (hosted top_level_visitor.cr 239-250, SPEC.md III.13).
@@ -9328,15 +9428,20 @@ pub class TopLevelVisitor < Visitor
       end
       if annotation_type.object_id == @program.types["Extern"].object_id && type.is_a?(NonGenericClassType) && type.struct?
         # Hosted top_level_visitor.cr 282-308: the struct is extern, a union when `union: true` says so.
-        type.as(NonGenericClassType).extern = true
-        if named = ann.named_args
-          named.each do |arg|
-            value = arg.value
-            type.as(NonGenericClassType).extern_union = value.as(BoolLiteral).value if arg.name == "union" && value.is_a?(BoolLiteral)
-          end
-        end
         @program.unsafe_site(ann, "@[Extern] makes `#{type.full_name}` a C struct the compiler does not check", "",
           "declares the C struct `#{type.full_name}`")
+        raise_at(ann, "Extern annotation can't have positional arguments, only named arguments: 'union'") unless ann.args.empty?
+        if named = ann.named_args
+          named.each do |arg|
+            raise_at(arg, "unknown Extern named argument, valid arguments are: 'union'") unless arg.name == "union"
+            value = arg.value
+            unless value.is_a?(BoolLiteral)
+              raise_at(value, "Extern 'union' annotation must be a boolean, not #{MacroMethods.node_class_name(value)}")
+            end
+            type.as(NonGenericClassType).extern_union = value.as(BoolLiteral).value
+          end
+        end
+        type.as(NonGenericClassType).extern = true
       end
     end
     nil
@@ -9405,7 +9510,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : ModuleDef) : Bool
-    check_pending_annotations(false)
+    annotations = take_annotations
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : ModuleType
@@ -9446,14 +9551,8 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       type.visibility = vis
     end
-    attach_doc(type, node, @pending_annotations)
-    # Hosted visit(ModuleDef) takes the annotations written before the module (process_annotations), as a class does.
-    @pending_annotations.each do |written|
-      if kind = annotation_type_of?(written)
-        type.add_annotation(kind, written)
-      end
-    end
-    @pending_annotations = [] of Annotation
+    attach_doc(type, node, annotations)
+    add_annotations(type, annotations)
 
     @program.declared_scopes[node.name] = type
     old_type = @current_type
@@ -9477,7 +9576,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : TraitDef) : Bool
-    check_pending_annotations(false)
+    annotations = take_annotations
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : TraitType
@@ -9549,6 +9648,7 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
+    add_annotations(type, annotations)
     @program.declared_scopes[node.name] = type
     old_type = @current_type
     @current_type = type
@@ -9565,7 +9665,7 @@ pub class TopLevelVisitor < Visitor
   # without it, a generic target is refused. A second impl is refused before the body is
   # declared, and the answers to the trait's associated types are checked after it.
   def visit(node : ImplDef) : Bool
-    check_pending_annotations(false)
+    annotations = take_annotations
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
@@ -9626,6 +9726,8 @@ pub class TopLevelVisitor < Visitor
         return refuse_impl_at(node, message)
       end
     end
+
+    add_annotations(target_mod, annotations)
 
     if message = check_single_impl(trait_type, target_mod)
       return refuse_impl_at(node, message)
@@ -11014,6 +11116,9 @@ pub class TopLevelVisitor < Visitor
       @pending_flags = true
     end
     check_message_annotation(node)
+    if node.path.names.last == "MustUse" && annotation_type_of?(node) == @program.types["MustUse"]?
+      raise_at(node, "MustUse takes no arguments") unless node.args.empty? && (node.named_args || [] of NamedArgument).empty?
+    end
     @pending_annotations << node
     false
   end
@@ -11177,8 +11282,7 @@ pub class TopLevelVisitor < Visitor
           none_member.add_location(node_location)
         end
         body = Call.new(Call.new(nil, "value"), "==", NumberLiteral.new("0")).at(node)
-        none_def = Def.new("none?", body: body, return_type: Path.global("Bool"))
-        none_def.location = node.location
+        none_def = Def.new("none?", body: body, return_type: Path.global("Bool")).at(node)
         enum_type.add_def(none_def)
         @program.enum_questions.add(none_def.object_id)
         enum_type.predicate_name_places["none?"] = nil
@@ -11187,8 +11291,7 @@ pub class TopLevelVisitor < Visitor
         # add_def keeps the generated def as previous. The body was visited
         # first here, so link that generated def onto the one already recorded.
         body = Call.new(Call.new(nil, "value"), "==", NumberLiteral.new("0")).at(node)
-        generated_none = Def.new("none?", body: body, return_type: Path.global("Bool"))
-        generated_none.location = node.location
+        generated_none = Def.new("none?", body: body, return_type: Path.global("Bool")).at(node)
         i = 0
         while i < user_none.size
           user = user_none[i]
@@ -11217,19 +11320,19 @@ pub class TopLevelVisitor < Visitor
     direct_names.each do |mname|
       pname = "#{underscore(mname)}?"
       method_name = @enum_flags ? "includes?" : "=="
-      body = Call.new(Var.new("self"), method_name, Path.new(mname)).at(node)
+      member = enum_type.member_nodes[mname]? || node
+      place = member.location
+      body = Call.new(Var.new("self"), method_name, Path.new(mname)).at(member)
       if enum_type.defs[pname]?.nil?
-        predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))
-        predicate.location = node.location
+        predicate = Def.new(pname, body: body, return_type: Path.global("Bool")).at(member)
         predicate.doc = question_doc(mname)
         enum_type.add_def(predicate)
         @program.enum_questions.add(predicate.object_id)
-        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
+        enum_type.predicate_name_places[pname] = place
       else
-        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
+        enum_type.predicate_name_places[pname] = place
         if user_preds = enum_type.defs[pname]?
-          generated = Def.new(pname, body: body, return_type: Path.global("Bool"))
-          generated.location = node.location
+          generated = Def.new(pname, body: body, return_type: Path.global("Bool")).at(member)
           i = 0
           while i < user_preds.size
             user = user_preds[i]
@@ -11290,11 +11393,11 @@ pub class TopLevelVisitor < Visitor
         # Hosted top_level_visitor.cr 2477-2480: a member is declared where it is written.
         if member_location = arg.location
           member.add_location(member_location)
-          enum_type.member_locations[mname] = member_location
         end
         if (written = arg.doc) && written.starts_with?(":nodoc:")
           @undocumented_members.add(mname)
         end
+        enum_type.member_nodes[mname] = arg
         direct_names << mname unless in_macro
         previous = value
       elsif node.is_a?(MacroIf)
@@ -11630,6 +11733,7 @@ pub class TopLevelVisitor < Visitor
     type.struct = true
     type.extern = true
     type.extern_union = node.union
+    type.packed = !node.union && @pending_annotations.any? { |ann| packed_annotation?(ann) }
     if loc = node.location
       type.add_location(loc)
     end
@@ -11646,13 +11750,13 @@ pub class TopLevelVisitor < Visitor
   # Each field of a C struct or union is an instance variable of the declared type,
   # with a getter `name` and a setter `name=`, as the hosted pass declares them. The
   # field's type is resolved in `finish`, so a field may name a struct declared
-  # later in the lib. Not ported yet: the void check, `check_allowed_in_lib`, and a
-  # field that includes another C struct (refused).
+  # later in the lib. Not ported yet: the void check and `check_allowed_in_lib`.
   def declare_c_struct_fields(type : NonGenericClassType, body : ASTNode) : Nil
     nodes = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body]
     nodes.each do |field|
       if field.is_a?(Include)
-        refuse_port("include in a C struct or union is not ported yet")
+        include_c_struct(type, field.as(Include))
+        next
       end
       if field.is_a?(MacroIf) || field.is_a?(MacroFor) || field.is_a?(MacroExpression)
         refuse_port("a macro in the body of a C struct or union is not ported yet")
@@ -11661,23 +11765,59 @@ pub class TopLevelVisitor < Visitor
       decl = field.as(TypeDeclaration)
       next unless decl.var.is_a?(Var)
       field_name = decl.var.as(Var).name
-      var_name = "@" + field_name
-      if type.lookup_instance_var?(var_name)
+      if c_field_declared?(type, "@" + field_name)
         raise_at(field, "#{type.type_desc} #{type.to_s} already defines a field named '#{field_name}'")
       end
-      @pending_ivars << PendingIvar.new(type, var_name, decl.declared_type, location: decl.location)
-      @program.record_type_declaration(type, [decl.declared_type] of ASTNode)
+      declare_c_field(type, field_name, decl.declared_type, decl.location)
+    end
+    nil
+  end
 
-      # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
-      setter = Def.new("#{field_name}=", [Arg.new("value")], Primitive.new("struct_or_union_set"))
-      setter.visibility = Visibility::Public
-      setter.location = decl.location
-      type.add_def(setter)
+  def declare_c_field(type : NonGenericClassType, field_name : String, declared_type : ASTNode, location : Location?) : Nil
+    var_name = "@" + field_name
+    @pending_ivars << PendingIvar.new(type, var_name, declared_type, location: location)
+    @program.record_type_declaration(type, [declared_type] of ASTNode)
 
-      getter = Def.new(field_name, [] of Arg, InstanceVar.new(var_name))
-      getter.visibility = Visibility::Public
-      getter.location = decl.location
-      type.add_def(getter)
+    # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
+    setter = Def.new("#{field_name}=", [Arg.new("value")], Primitive.new("struct_or_union_set"))
+    setter.visibility = Visibility::Public
+    setter.location = location
+    type.add_def(setter)
+
+    getter = Def.new(field_name, [] of Arg, InstanceVar.new(var_name))
+    getter.visibility = Visibility::Public
+    getter.location = location
+    type.add_def(getter)
+    nil
+  end
+
+  # The fields a C struct declares so far, resolved in `finish`: those of this file, and those of a file read before.
+  def c_fields_of(type : NonGenericClassType) : Array(PendingIvar)
+    fields = @program.pending_ivars.select { |field| field.owner.object_id == type.object_id }
+    @pending_ivars.each { |field| fields << field if field.owner.object_id == type.object_id }
+    fields
+  end
+
+  def c_field_declared?(type : NonGenericClassType, var_name : String) : Bool
+    c_fields_of(type).any? { |field| field.name == var_name }
+  end
+
+  # `include Base` in a C struct (hosted type_declaration_visitor.cr 57-72): Base's fields are the struct's own, at this place.
+  def include_c_struct(type : NonGenericClassType, node : Include) : Nil
+    found = @program.remove_alias(@program.lookup_type_node(node.name, type))
+    unless found.is_a?(NonGenericClassType) && found.as(NonGenericClassType).extern && !found.as(NonGenericClassType).extern_union
+      raise_at(node.name, "can only include C struct, not #{found.type_desc}")
+    end
+    base = found.as(NonGenericClassType)
+    if base.namespace.as(ModuleType).object_id != type.namespace.as(ModuleType).object_id
+      refuse_port("include in a C struct of a struct of another lib is not ported yet")
+    end
+    c_fields_of(base).each do |field|
+      field_name = field.name[1, field.name.size - 1]
+      if c_field_declared?(type, field.name)
+        raise_at(node, "struct #{base.to_s} has a field named '#{field_name}', which #{type.to_s} already defines")
+      end
+      declare_c_field(type, field_name, field.restriction, field.location || node.location)
     end
     nil
   end
@@ -12506,6 +12646,7 @@ pub class TopLevelVisitor < Visitor
       if a_macro.nil?
         raise_at(argument, "`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
       end
+      MacroTrace.note(node, a_macro) if MacroTrace.of(node).nil?
       engine = MacroEngine.new(@program.normalizer.macro_flags)
       InlineMacroLedger.expanding_derive = true
       expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true, inside_type: @current_type.macro_scope_name != "<Program>")
@@ -13204,8 +13345,19 @@ pub class TopLevelVisitor < Visitor
   # body is a declaration hosted's TypeDeclarationVisitor reads in its source-order walk (visit(UninitializedVar)).
   def visit(node : UninitializedVar) : Bool
     declare_local(node.var)
-    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)
-      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
+    unless @current_type.is_a?(SemanticProgram)
+      if node.var.is_a?(ClassVar)
+        # Hosted declare_class_var (type_declaration_visitor.cr 275-292): a declaration of the variable's type.
+        visit(TypeDeclaration.new(node.var, node.declared_type).at(node))
+        if declared = @current_type.class_vars[node.var.as(ClassVar).name]?
+          declared.uninitialized = true
+        end
+        @program.deferred_cvars.each do |deferred|
+          deferred.uninitialized = true if deferred.name == node.var.as(ClassVar).name && deferred.owner.object_id == @current_type.object_id
+        end
+        return false
+      end
+      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode) if node.var.is_a?(InstanceVar)
     end
     true
   end

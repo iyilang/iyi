@@ -52,6 +52,26 @@ puts "  hyphenated form and version 4"
 # the hyphens `parse` refuses.
 assert_str "550e8400-e29b-41d4-a716-446655440000", UUID.parse("550E8400E29B41D4A716446655440000").to_s, "32 digits, no hyphens"
 puts "  32 digits with no hyphens"
+assert_true UUID.parse?(q.to_s) == q, "optional parse"
+assert_true UUID.valid?("550E8400E29B41D4A716446655440000"), "compact uppercase"
+["", "550e8400-e29b-41d4-a716-44665544000", "550e8400e29b-41d4-a716-446655440000-", "g50e8400e29b41d4a716446655440000", "550e8400e29b41d4a71644665544000z"].each do |bad|
+  assert_true UUID.parse?(bad).nil? && !UUID.valid?(bad), "invalid UUID #{bad}"
+end
+
+puts "== v5"
+dns = UUID.parse("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+named = UUID.v5("www.example.com", dns)
+assert_str "2ed6657d-e927-568b-95e1-2665a8aea6a2", named.to_s, "RFC 9562 A.4"
+assert_true UUID.v5("www.example.com", q) != named, "namespace participates"
+assert_true UUID.v5("example.com", dns) != named, "name participates"
+assert_true named.timestamp.nil? && q.timestamp.nil?, "only v7 has a timestamp"
+
+sample = UUID.parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+instant = sample.timestamp
+assert_true !instant.nil? && instant.to_unix_ms == 1645557742000_i64, "RFC 9562 A.6"
+later = UUID.parse("017f22e2-79b0-7cc3-98c4-dc0c0c073990")
+assert_true sample < later && later > sample && (sample <=> sample) == 0, "byte order"
+assert_true sample <= sample && sample >= sample, "inclusive comparison"
 
 puts "\n== hash"
 # UUIDs hash as they compare. Without a `hash` of its own a UUID hashed to

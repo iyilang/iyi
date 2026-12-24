@@ -984,13 +984,13 @@ body_prove prove_mutation "a proc literal a narrowed-out block writes still refu
   "    nil" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "an untyped typeof leaves its generic untyped, not refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  return if arg.is_a?(TypeOf)" \
-  "  nil" -- dead_untyped_literals_at_expected || status=1
+  "  nil" -- dead_untyped_literals_at_expected bodies_dead_while_cond || status=1
 body_prove prove_mutation "a proc literal a narrowed-out branch writes reads its untyped locals as no type" "$MAIN_VISITOR" \
   "      inner.untyped_locals = @untyped_locals.dup" \
-  "      nil" -- dead_untyped_literals_at_expected || status=1
+  "      nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped body is a NoReturn proc, not refused" "$MAIN_VISITOR" \
   "    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0" \
-  "    nil" -- dead_untyped_literals_at_expected || status=1
+  "    nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
         merged_untyped[name] = reason" \
@@ -1644,6 +1644,13 @@ bare_ivar_at_expected() {
     fi
   done
 }
+# Two rules refuse an instance variable no guess types: the call reads what the `initialize` assigns, and the assignment
+# itself asks for the variable. A proof about the first switches the second off.
+bare_ivar_from_the_call() {
+  mutation_with_line "$MAIN_VISITOR" \
+    '          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))' '          nil' \
+    bare_ivar_at_expected
+}
 # An `initialize` that leaves a variable that is not nilable unassigned on some path is refused as hosted refuses it
 # (the variable would be Nil there): a read before the assignment, an assignment on some paths only, in a block or a
 # proc, after a call that read it or after `self` went out, a `return` before it is set. Every path that assigns it
@@ -1800,7 +1807,7 @@ body_prove prove_mutation "a bare generic assigned to an already declared ivar i
   "nil" -- bare_ivar_at_expected || status=1
 body_prove prove_mutation "a bare generic assigned only inside a conditional is not refused" "$MAIN_VISITOR" \
   "      then_found = param_ivar_assign_scan?(node.then, name)" \
-  "      then_found = [] of String" -- bare_ivar_at_expected || status=1
+  "      then_found = [] of String" -- bare_ivar_from_the_call || status=1
 body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$MAIN_VISITOR" \
   "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
   "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1

@@ -173,7 +173,7 @@ prove_mutation "the edit of a refused call is lost" "$REPO/src/compiler/semantic
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "what unsafe code a spawn reaches is not noted" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
-  '    note_unsafe(std, level == "all") if level != "fallback"' '    nil' \
+  '    reaching.each { |note| @@notes << SpawnNote.new(note.location, SpawnNotes.reaches(note.unsafe), false, true, "") }' '    nil' \
   -- asks "check --explain-spawn spawn_raw.iyi" || status=1
 
 MODULES="$REPO/src/compiler/mod"

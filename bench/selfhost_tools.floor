@@ -1,4 +1,4 @@
-# selfhost_tools floor: the command lines of bench/selfhost_tools_cases.py the port does not answer as the hosted compiler
+# selfhost_tools floor: the command lines of bench/lib/selfhost_tools_cases.py the port does not answer as the hosted compiler
 # does yet, one a line: `missing` (it refuses by name) or `differs`, a tab, the case. Every case that is not here is the
 # same. A line may only be taken out, or go from `missing` to `differs`.
 # help

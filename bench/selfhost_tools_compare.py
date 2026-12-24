@@ -17,7 +17,8 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from selfhost_tools_cases import CASES, TREE
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from selfhost_tools_cases import CASES, TREE  # noqa: E402
 
 # What `iyi foo` runs when there is an `iyi-foo` on PATH.
 EXTENSION = '#!/bin/sh\necho "ext $@"\necho "$IYI_EXEC_PATH" | sed "s/.*inst.//"\nexit 4\n'

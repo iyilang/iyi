@@ -4574,8 +4574,9 @@ pub class MainVisitor < TypeNodeHost
     return false unless node.is_a?(Call)
     receiver = node.as(Call).obj
     return false unless receiver.is_a?(Path)
-    return false unless (answered = child_type(node)) && answered.nil_type?
-    child_type(receiver).is_a?(LibType)
+    # An argument a macro did not write in its expansion has no type.
+    return false unless (answered = type_of?(node)) && answered.nil_type?
+    type_of?(receiver).is_a?(LibType)
   end
 
   # Hosted PointerOf#map_type (bindings.cr 388-430): a pointer to a local types what the local holds, so a local given a value
@@ -9728,7 +9729,7 @@ pub class MainVisitor < TypeNodeHost
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
           # (TypeQueries.virtualizing_metaclass?).
           virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)
-          unless ((!ArgRestriction.writes_arrow?(r) && arg_t.subtype_of?(exp_t)) || restriction_takes_whole?(r, arg_t, exp_t, rec_type, d)) && whole && !virtual_gap
+          unless ((!r.is_a?(ProcNotation) && !ArgRestriction.reads_written_arguments?(r) && arg_t.subtype_of?(exp_t)) || restriction_takes_whole?(r, arg_t, exp_t, rec_type, d)) && whole && !virtual_gap
             e_def << di
             e_key << keys[i]
             e_actual << arg_t
@@ -9896,7 +9897,7 @@ pub class MainVisitor < TypeNodeHost
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
     scope = @program.def_owner(definition) || @current_type
-    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, CallMatch::NO_NAMES, Hash(String, Type).new)
+    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     taken.error.nil? && taken.type.nil?
@@ -9911,7 +9912,7 @@ pub class MainVisitor < TypeNodeHost
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
     scope = @program.def_owner(definition) || @current_type
-    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, CallMatch::NO_NAMES, Hash(String, Type).new)
+    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     return true if taken.error
@@ -9920,13 +9921,13 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Whether *definition*'s restriction *node*, which names *allowed*, takes an argument that is no subtype of it: an
-  # Array(Sub) for `Array(Base)`, a type that includes `Named(Int32)` for `Named(V)` (ArgRestriction.restrict_by_node).
+  # Array(Sub) for `Array(Base)`, a type that includes `Named(Int32)` for `Named(V)` (CallMatch.restrict_written).
   def restriction_takes_whole?(node : ASTNode, arg_t : Type, allowed : Type, receiver : Type, definition : Def) : Bool
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
     scope = @program.def_owner(definition) || @current_type
-    taken = ArgRestriction.restrict_by_node(type_node_system(@program), scope, node, arg_t, allowed, receiver, CallMatch::NO_NAMES, Hash(String, Type).new, nil)
+    taken = CallMatch.restrict_written(type_node_system(@program), scope, node, arg_t, allowed, receiver, CallMatch::NO_NAMES, Hash(String, Type).new, nil)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     found = taken.type

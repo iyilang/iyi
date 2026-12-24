@@ -1013,6 +1013,14 @@ super_named_port() {
 union_tuple_cast_port() {
   prelude_port union_tuple_cast "$REPO/bench/fixtures/compile_union_tuple_cast" main.iyi
 }
+# A generic written with a wider argument takes a narrower instance, alone, in a union and through an alias.
+generic_members_port() {
+  prelude_port generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi
+}
+# Which of two overloads that both take the argument runs.
+overload_order_port() {
+  prelude_port overload_order "$REPO/bench/fixtures/compile_overload_order" main.iyi
+}
 # A union written as the restriction of a named, splatted or double splatted parameter takes its alternatives alone.
 restriction_kinds_port() {
   prelude_port restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi
@@ -1047,6 +1055,10 @@ loop_captures_port() {
 # A `defer` a macro writes covers the rest of the scope the macro stands in, at both tiers.
 macro_defer_port() {
   prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi && prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi --release
+}
+# A call a macro is given and does not write.
+macro_argument_dropped_port() {
+  prelude_port macro_argument_dropped "$REPO/bench/fixtures/compile_macro_argument_dropped" main.iyi
 }
 # `sizeof`, `alignof` and `is_a?` of a kind of node in macro code.
 macro_type_layout_port() {
@@ -1253,6 +1265,10 @@ alias_overload_trait_parent_port() {
 free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
     && refusal_port free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude
+}
+# A variable guessed from what a parameter's method answers: the answer's type is looked up with the imports of the class's file.
+guess_imports_port() {
+  prelude_port guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi
 }
 # A block handed to a lock that writes a class type (`Driver.class`) is walked as hosted's cleanup walks it: its Share boundary is settled.
 share_metaclass_port() {
@@ -1912,8 +1928,26 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_members.txt")" = "$(printf 'wide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nof Char\nwide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nwide Nil\nany Array(Char)\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nitems Char\nany Int32\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nany Array(Char)\nwide Tuple(Array(Int32))\nwide Tuple(Array(Int32), Array(Int32 | String) | Array(Int32))\nwide Tuple(Array(Int32 | String) | Array(Int32))\nany Tuple(Array(Int32), Char)\nwide Array(Int32)\nwide Array(Int32)\nany Array(Char)\nnested Array(Array(Int32))\nnested Array(Array(Int32 | String))\nany Array(Array(Char))\nnested Nil\ntable Hash(Int32, Int32)\ntable Hash(Int32 | String, Int32)\nany Hash(Int32, Char)\ntable Int32\npets Array(Dog)\nany Array(Animal)\nany Array(Animal)\nbarks Array(Barks)\nbarks Nil\nanimals DogCrate\nanimals Crate(Animal)\nwide Array(Int32)\nitems Array(Int32)\nitems Array(Int32)\nwide Array(Int32 | String)\nitems Array(Int32 | String)\nitems Array(Int32 | String)\nany Char\nitems Char\nany Char\nwide Nil\nany Nil\nany Nil')" ] \
+   && generic_members_port; then
+  echo "  compile_generic_members: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_members.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_members diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped overload_order "$REPO/bench/fixtures/compile_overload_order" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_overload_order.txt")" = "$(printf 'any 1 2\nany a b\nunderscore\nunderscore\n{1, 3} NamedTuple(b: String)\nbase\nbase\nbase\nsub\nsub of Int32\nby 2\nat 1')" ] \
+   && overload_order_port; then
+  echo "  compile_overload_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_overload_order.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_overload_order diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_restriction_kinds.txt")" = "$(printf 'any Square\nclosed Circle\nclosed (Circle | Line)\nclosed Line\nany Tuple(Square)\nclosed Tuple(Circle, Line)\nany Tuple(Circle, Square)\nclosed Tuple(Line)\nany NamedTuple(a: Square)\nclosed NamedTuple(a: Circle, b: Line)\nany NamedTuple(a: Circle, b: Square)\n1 UInt8\n1 UInt8\nHigh Tone\nHigh Tone\n{1, "a"} Tuple(UInt8, String)\nNamedTuple(a: UInt8, b: String) NamedTuple(a: UInt8, b: String)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_restriction_kinds.txt")" = "$(printf 'any Square\nclosed Circle\nclosed (Circle | Line)\nclosed Line\nany Tuple(Square)\nclosed Tuple(Circle, Line)\nany Tuple(Circle, Square)\nclosed Tuple(Line)\nany NamedTuple(a: Square)\nclosed NamedTuple(a: Circle, b: Line)\nany NamedTuple(a: Circle, b: Square)\n1 UInt8\n1 UInt8\nHigh Tone\nHigh Tone\n{1, "a"} Tuple(UInt8, String)\nNamedTuple(a: UInt8, b: String) NamedTuple(a: UInt8, b: String)\nvalue\nvalue\nvalue\nstruct\nstruct\nvalue\nfalse\nother\ntrue\nstruct\nfalse\nother')" ] \
    && restriction_kinds_port; then
   echo "  compile_restriction_kinds: identical stdout ($(tr -d '\r' < "$WORK/out_cr_restriction_kinds.txt" | tr '\n' ' '))"
 else
@@ -1971,6 +2005,15 @@ if prelude_shipped macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.i
   echo "  compile_macro_defer: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_defer.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_defer diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_argument_dropped "$REPO/bench/fixtures/compile_macro_argument_dropped" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_argument_dropped.txt")" = "$(printf 'Item.count\nItem.new(4)\nnone\nItem.count\n3')" ] \
+   && macro_argument_dropped_port; then
+  echo "  compile_macro_argument_dropped: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_argument_dropped.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_argument_dropped diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2470,6 +2513,15 @@ if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_defau
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1')" ] \
+   && guess_imports_port; then
+  echo "  compile_guess_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_guess_imports.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a variable guessed from a parameter's method diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5559,10 +5611,54 @@ mutate_compiler_source "a nilable proc is not put in a union" \
   'value_type.is_a?(NilableType) || value_type.is_a?(NilableProcType) ||' \
   'value_type.is_a?(NilableType) ||' \
   -- check_port_fn union_tuple_cast_port
+# A tuple and a proc are values, as hosted declares them.
+mutate_compiler_source "a tuple and a proc are a Struct" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    return @program.value_type if generic.is_a?(ClassType) && sc == @program.struct_type && generic.superclass == @program.value_type' \
+  '    return sc if generic.is_a?(ClassType)' \
+  -- check_port_fn restriction_kinds_port
+mutate_compiler_source "a union given to a generic is restricted as a whole" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)' \
+  '    if arg.is_a?(UnionType) && arg == allowed && written.is_a?(Generic)' \
+  -- check_port_fn generic_members_port
+mutate_compiler_source "a union written inside a generic is the class its members come from" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return false unless written.is_a?(Generic)
+    written.type_vars.any?' \
+  '    return false unless written.is_a?(ProcNotation)
+    written.inputs.as(Array(ASTNode)).any?' \
+  -- check_port_fn generic_members_port
+mutate_compiler_source "an alias of a generic takes only its own instance" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    restricted = ts.restrict(arg, allowed)
+    return restricted unless restricted.nil?' \
+  '    return ts.restrict(arg, allowed)' \
+  -- check_port_fn generic_members_port
+mutate_compiler_source "a parameter written _ takes nothing" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return ArgRestriction.none if node.nil? || node.is_a?(Underscore)' \
+  '    return ArgRestriction.none if node.nil?' \
+  -- check_port_fn overload_order_port
+mutate_compiler_source "a generic written alone goes before an instance of its superclass" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)' \
+  '        return false if base.nil? || first_type == base' \
+  -- check_port_fn overload_order_port
+mutate_compiler_source "an instance goes before its generic's superclass" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '              return base == other_type' \
+  '              return base.subtype_of?(other_type)' \
+  -- check_port_fn overload_order_port
+mutate_compiler_source "a def replaces one whose named parameters have other names" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return false unless required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)\n    i = 0' \
+  '    i = 0' \
+  -- check_port_fn overload_order_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg, owner, free, bound, self_type)\n    end\n' \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), type, owner, bound, free, self_type)\n    end\n' \
   '' \
   -- check_port_fn restriction_kinds_port
 # A literal is cast to the alternative of a union it fits.
@@ -5630,12 +5726,6 @@ mutate_compiler_source "a closure in a yielded block is typed again only where a
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @settle_depth > 0 || @loop_hint_depth > 0' \
   '    @settle_depth > 0' \
-  -- check_port_fn block_closures_port
-# A pass thrown away takes back the types of the literal's own locals, so the literal goes with them.
-mutate_compiler_source "a proc literal typed in a pass thrown away stands" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      note_settle_type(node)\n      set_type(node, TypeQueries.proc_of' \
-  '      set_type(node, TypeQueries.proc_of' \
   -- check_port_fn block_closures_port
 # A pass thrown away takes a closure's refusals along.
 mutate_compiler_source "a closure refused in a pass thrown away is taken as it was" \
@@ -5729,6 +5819,11 @@ mutate_compiler_source "a defer of an inline site in an expansion covers that ex
   $'      pull_rest(node)\n      node.expressions =' \
   '      node.expressions =' \
   -- check_port_fn macro_defer_port
+mutate_compiler_source "an argument a macro does not write is taken for a typed one" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless (answered = type_of?(node)) && answered.nil_type?' \
+  '    return false unless (answered = child_type(node)) && answered.nil_type?' \
+  -- check_port_fn macro_argument_dropped_port
 mutate_compiler_source "a kind of node above a node's own class has no nodes" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '    when "BinaryOp"        then class_of?("BinaryOp And Or", class_name)' \
@@ -6244,6 +6339,13 @@ mutate_compiler_source "a union restriction's free variable the argument did not
   '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
   '          deferred = true if false' \
   -- check_port_fn free_nil_default_port
+mutate_compiler_source "a guess is looked up with the entry's imports" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    program.current_imports = body.imports
+    owner = owner_guesses_for(owners, body.type)' \
+  '    program.current_imports = saved_imports
+    owner = owner_guesses_for(owners, body.type)' \
+  -- check_port_fn guess_imports_port
 mutate_compiler_source "a named argument's free variable restriction is looked up bound" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
@@ -6699,11 +6801,6 @@ mutate_compiler_source "a proc implements only a proc type of its own result" \
     end
     false && @return_type.is_a?(NoReturnType) &&' \
   -- check_port_fn typing_port proc_results
-mutate_compiler_source "the required names of two overloads make no difference" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        return false if required && a.args[i].external_name != b.args[i].external_name' \
-  '        nil' \
-  -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "the elements of a restricted splat bind no free variable" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \

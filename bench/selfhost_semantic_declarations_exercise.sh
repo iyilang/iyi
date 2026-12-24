@@ -1037,13 +1037,6 @@ prove_mutation "lib fun drops its varargs flag" "$MUT_SEM" \
   "record = LibFun.new(node.name, real, arg_names, false, node.return_type)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "guessed instance variables lose their defining file's imports" "$MUT_IVARS" \
-  '    program.current_imports = body.imports
-    owner = owner_guesses_for(owners, body.type)' \
-  '    program.current_imports = saved_imports
-    owner = owner_guesses_for(owners, body.type)' \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The restrictions augmenter reads each body under its own imports and puts the program's back. No fixture tells that
 # restore apart any more: an alias a later declaration resolves is read with the imports of the file that wrote it
 # (definition_typing.iyi), so semdecl_shadow_builtin (`alias Mine = Array(Int32)` under `import lib::{Array}`) no longer

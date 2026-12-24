@@ -5342,8 +5342,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "an instance of a generic is restricted by the bound instance only as the same type" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    restricted = ArgRestriction.restrict_instance(ts, arg_type, bound_type) if restricted.nil?' \
-    '    restricted = ArgRestriction.restrict_instance(ts, arg_type, bound_type) if false' -- \
+    '    ArgRestriction.restrict_type(ts, arg_type, bound_type)' \
+    '    ts.restrict(arg_type, bound_type)' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a free name in a union restriction does not take the union of the members the others leave" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -6663,9 +6663,8 @@ if [ "$decl_baseline" -eq 1 ]; then
       # Hosted VirtualType#restrict(Generic)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a non-instance argument does not meet a generic restriction without free names through its parents" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    if written.is_a?(Generic)
-      return ArgRestriction.restrict_generic_or_parents' '    if written.is_a?(Generic) && arg.is_a?(GenericInstanceType)
-      return ArgRestriction.restrict_generic_or_parents' \
+    '      return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)' \
+    '      return arg.is_a?(GenericInstanceType) ? ArgRestriction.restrict_generic(ts, scope, written, arg, owner, free, bound, self_type) : RestrictResult.no_match' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a path is a restriction of a generic written with the other def's free variables" "$TOP_LEVEL_SRC" \
     '        return false if writes_free?(second, second_vars)' '        nil' \
@@ -6761,8 +6760,8 @@ if [ "$decl_baseline" -eq 1 ]; then
   # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
   # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.
   prove_mutation "an instance named through an alias matches only itself" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    if restricted = ArgRestriction.restrict_instance(ts, arg, allowed)' \
-    '    if false && (restricted = ArgRestriction.restrict_instance(ts, arg, allowed))' \
+    $'    ArgRestriction.restrict_instance(ts, arg, allowed)\n  end' \
+    $'    nil\n  end' \
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2

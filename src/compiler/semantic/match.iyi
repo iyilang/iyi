@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Union, Yield}
+import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Underscore, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
@@ -473,6 +473,16 @@ pub class CallMatch
     type && NumericAutocast.accepts?(nodes[index], signature.arg_types[index], type) ? type : nil
   end
 
+  # *type* restricted by what a parameter of any kind writes: each alternative of a union by itself (`x : B | C` takes no A,
+  # the class both come from), any other type by *allowed*, the type it names.
+  def self.restrict_written(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, allowed : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult
+    union = written.is_a?(Generic) ? ArgRestriction.written_union?(written) : written
+    if union.is_a?(Union)
+      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), type, owner, bound, free, self_type)
+    end
+    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)
+  end
+
   # The names of the types *partial* in the order the union *written* lists them, which is the order hosted records a
   # literal's casts in (the union type itself is kept sorted).
   def self.in_written_order(written : ASTNode?, partial : Array(Type)) : Array(String)
@@ -552,6 +562,7 @@ pub class CallMatch
     splat_restriction = CallMatch.splat_restriction_of(definition, splat)
     dsplat = definition.double_splat
     dsplat_restriction = dsplat.nil? ? nil : dsplat.as(Arg).restriction
+    dsplat_restriction = nil if dsplat_restriction.is_a?(Underscore)
     dsplat_collects = dsplat_restriction.is_a?(DoubleSplat)
     if !block_checked && CallMatch.yields?(definition) != signature.block
       return MatchAttempt.none
@@ -713,7 +724,7 @@ pub class CallMatch
       if allowed.nil?
         matched << arg_type
       else
-        by_written = ArgRestriction.restrict_by_node(ts, defining, written, arg_type, allowed.as(Type), owner, match_free, bound, self_type)
+        by_written = CallMatch.restrict_written(ts, defining, written, arg_type, allowed.as(Type), owner, match_free, bound, self_type)
         return MatchAttempt.failed(by_written.error.to_s) if by_written.error
         restricted = by_written.type
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
@@ -787,7 +798,7 @@ pub class CallMatch
             return MatchAttempt.refused(refusal)
           end
           if allowed
-            by_written = ArgRestriction.restrict_by_node(ts, defining, splat_restriction, element, allowed.as(Type), owner, match_free, bound, self_type)
+            by_written = CallMatch.restrict_written(ts, defining, splat_restriction, element, allowed.as(Type), owner, match_free, bound, self_type)
             return MatchAttempt.failed(by_written.error.to_s) if by_written.error
             restricted = by_written.type
             cast_taken = restricted.nil?
@@ -835,7 +846,7 @@ pub class CallMatch
                 return MatchAttempt.failed(restriction.error.to_s)
               end
               allowed = restriction.type.as(Type)
-              by_written = ArgRestriction.restrict_by_node(ts, defining, dsplat_restriction, value, allowed, owner, match_free, bound, self_type)
+              by_written = CallMatch.restrict_written(ts, defining, dsplat_restriction, value, allowed, owner, match_free, bound, self_type)
               return MatchAttempt.failed(by_written.error.to_s) if by_written.error
               restricted = by_written.type
               restricted = allowed if named_arg.type.is_a?(NoReturnType)
@@ -910,7 +921,7 @@ pub class CallMatch
         end
         if !allowed.nil?
           written_named = definition.args[index].restriction
-          by_written = ArgRestriction.restrict_by_node(ts, defining, written_named, value, allowed.as(Type), owner, match_free, bound, self_type)
+          by_written = CallMatch.restrict_written(ts, defining, written_named, value, allowed.as(Type), owner, match_free, bound, self_type)
           return MatchAttempt.failed(by_written.error.to_s) if by_written.error
           restricted = by_written.type
           restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)

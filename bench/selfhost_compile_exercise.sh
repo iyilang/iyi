@@ -1339,8 +1339,9 @@ free_union_virtual_port() {
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
 # the parent's overload a `super` runs, the names a required file imports, casts where some of an argument's types are met, blocks and hashes of a variable a test
 # leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, what `@def`
-# names in a proc, and the type parameters a local variable and a proc write.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters"
+# names in a proc, the type parameters a local variable and a proc write, what a task's block names without reading it, and a
+# captured local in a branch whose test leaves it no type.
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -7555,6 +7556,46 @@ mutate_compiler_source "a class method reads no parameter of its class in a writ
   '      binding = binding.as(MetaclassType).instance_type' \
   '      nil' \
   -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a proc type in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(ProcNotation)' \
+  '    elsif node.is_a?(ProcNotation) && false' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a size in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(SizeOf) || node.is_a?(AlignOf) ||' \
+  '    elsif node.is_a?(AlignOf) ||' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "an offset in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(OffsetOf)' \
+  '    elsif node.is_a?(OffsetOf) && false' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a responds_to? in a task's block folds no branch" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  $'    return visitor.cleanup_truth(node)\n' \
+  $'    return 2\n' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a splat in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(Splat)' \
+  '    elsif node.is_a?(Splat) && false' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a captured local a test leaves no type is read as nothing" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }' \
+  '          if false' \
+  -- check_port_fn typing_port closured_dead
+mutate_compiler_source "a captured block's reads are the scope's after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'                @untyped_locals = saved_untyped\n                record_closure_typing(' \
+  '                record_closure_typing(' \
+  -- check_port_fn typing_port closured_dead
+mutate_compiler_source "a typeof's reads are the scope's after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @untyped_locals = saved_untyped\n    result' \
+  '    result' \
+  -- check_port_fn typing_port closured_dead
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

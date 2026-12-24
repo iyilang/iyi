@@ -38,8 +38,8 @@ end
 
 blocks(false)
 v = yes ? 4 : 'c'
-d = yes && v.is_a?(String) ? {1 => v}[2]? : 2_i64
+d = (yes && v.is_a?(String)) ? {1 => v}[2]? : 2_i64
 puts typeof(d), d
-e = yes && v.is_a?(String) ? {v => 1} : 3_i64
+e = (yes && v.is_a?(String)) ? {v => 1} : 3_i64
 puts typeof(e), e
 puts({1 => v}.size) if yes && v.is_a?(String)

@@ -398,7 +398,7 @@ src/std/heap.iyi 17
 src/std/hpack.iyi 107
 src/std/hpke.iyi 125
 src/std/html.iyi 18
-src/std/http.iyi 671
+src/std/http.iyi 674
 src/std/http3.iyi 124
 src/std/http_proxy.iyi 14
 src/std/idna.iyi 76
@@ -464,7 +464,7 @@ src/std/tar.iyi 134
 src/std/term.iyi 34
 src/std/text.iyi 121
 src/std/time.iyi 434
-src/std/tls.iyi 904
+src/std/tls.iyi 906
 src/std/toml.iyi 262
 src/std/traits.iyi 64
 src/std/tuple.iyi 38

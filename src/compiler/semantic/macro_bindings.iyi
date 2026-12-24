@@ -36,6 +36,7 @@ pub class MacroBindings
     # `nilable?` ask.
     facts = MacroTypeKeys.keyed(owner, MacroTypeFacts.new)
     MacroTypeLinks.add(owner, facts)
+    facts.type_var_lookup = -> { MacroBindings.type_var_nodes(owner) }
     if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
       facts.bare_name = owner.full_name
     elsif owner.is_a?(GenericClassInstanceType)

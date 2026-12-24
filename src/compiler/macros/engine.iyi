@@ -64,6 +64,7 @@ pub class MacroEngine
   @target_from_host : Bool
   # Whether this expands a derive, or a def one wrote (`run` is refused in one).
   property in_derive : Bool = false
+  property silent : Bool = false
   # Whether the site being expanded is in a def's body: such a site is expanded once for each instance of the def, and runs
   # its programs each time. A site anywhere else is one run, however many passes expand it.
   property site_in_def : Bool = false
@@ -151,6 +152,7 @@ pub class MacroEngine
     interp.confinement = @confinement
     interp.runner = @runner
     interp.in_derive = @in_derive
+    interp.silent = @silent
     interp.temp_names = @temp_names
     interp.top_level_names = @top_level_names
     interp.macro_def = macro_def
@@ -232,6 +234,7 @@ pub class MacroEngine
     interp.confinement = @confinement
     interp.runner = @runner
     interp.in_derive = @in_derive
+    interp.silent = @silent
     interp.temp_names = @temp_names
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.top_site = top_site

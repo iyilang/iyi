@@ -4292,6 +4292,11 @@ pub class MacroTypeLinks
     facts.superclass_of = -> : ASTNode? { superclass_node(type, scope) }
     facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { subclass_nodes(type, all, scope) }
     facts.includers_of = -> : Array(ASTNode)? { includer_nodes(type, scope) }
+    facts.ancestors_of = -> : Array(ASTNode)? { ancestor_nodes(type, scope) }
+    facts.all_annotations_of = -> : Array(Annotation) { all_annotations(type) }
+    facts.type_params = type.as(ModuleType).generic_type_vars if type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
+    # A type with no parameters has none to answer.
+    facts.type_var_members = [] of MacroMemberNode if type.is_a?(NonGenericClassType) || type.is_a?(NonGenericModuleType) || type.is_a?(EnumType)
     facts.constant_names = -> : Array(String)? { constant_names(type) }
     facts.constant_of = ->(name : String) : ASTNode? { constant_node(type, name, scope) }
     facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(type, top_site) }
@@ -4522,6 +4527,22 @@ pub class MacroTypeLinks
       collect_ancestors(parent, found)
     end
     nil
+  end
+
+  def self.ancestor_nodes(type : Type, scope : ModuleType?) : Array(ASTNode)?
+    found = [] of Type
+    collect_ancestors(type, found)
+    return nil if found.any? { |ancestor| ancestor.is_a?(ModuleType) && !ancestor.is_a?(MetaclassType) && !ancestor.as(ModuleType).generic_type_vars.nil? }
+    type_nodes(found, scope)
+  end
+
+  def self.all_annotations(type : Type) : Array(Annotation)
+    holder = type.generic_base || type
+    found = [] of Annotation
+    if carried = holder.annotations
+      carried.each_value { |list| found.concat(list) }
+    end
+    found
   end
 
   # Hosted TypeNode#instance: the instance type of a metaclass, a type itself otherwise.

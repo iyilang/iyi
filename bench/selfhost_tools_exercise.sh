@@ -101,7 +101,7 @@ prove_mutation "a class is measured without its variables" "$COMMAND/hierarchy.i
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "check --affected checks every module" "$COMMAND/affected_check.iyi" \
   '    everyone = !@manifests.empty? || !@unimported.empty?' '    everyone = true' \
-  -- asks "check --affected lib.iyi [cwd app]" || status=1
+  -- asks "check --affected app.iyi [cwd app]" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unknown command ends as a success" "$COMMAND/front.iyi" \

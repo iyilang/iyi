@@ -8,8 +8,6 @@ rare or never of an odd width.
 
 Every function has functions of its own that only it calls (fixed-params, inline), with one constant at every call or with two.
 """
-import re
-
 import native_code_flow as code
 
 HEADER = code.HEADER + """%P = type { i32, [2 x i64] }
@@ -101,7 +99,7 @@ ORDERS = ["ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"]
 
 
 class RuleFunction(code.Function):
-    own, copier = (), False
+    own, copier, shuffle = (), False, True
 
     def constant(self, kind):
         if kind != "i128":
@@ -1076,13 +1074,7 @@ class RuleFunction(code.Function):
         self.own_calls()
 
     def text(self):
-        head, body = super().text().split("entry:\n", 1)
-        blocks = re.split(r"(?m)^(?=l\d+:$)", body.removesuffix("}\n"))
-        if self.rng.random() < .5:  # the blocks behind the first need not stand in the order the program goes
-            rest = blocks[1:]
-            self.rng.shuffle(rest)
-            blocks[1:] = rest
-        text = head + "entry:\n" + "".join(blocks) + "}\n"
+        text = super().text()
         if self.copier:
             text += COPIER.replace("NAME", f"c{self.seed}")
         return text + "".join(self.helper_text(name, params) for name, params, _ in self.own)

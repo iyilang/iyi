@@ -135,8 +135,15 @@ int main(int argc, char **argv) {
 """
 
 
+SHUFFLED = 100000
+
+
 class Function:
     """One function: its text, and whether it calls another generated one."""
+
+    # Whether the blocks behind the first may stand in any order, as a front end may lay them. The seeds before SHUFFLED are held to
+    # files of known answers, whose texts have the blocks in the order the program goes.
+    shuffle = False
 
     def __init__(self, seed, callees):
         self.rng, self.seed, self.callees = random.Random(seed), seed, callees
@@ -710,7 +717,16 @@ class Function:
         frame = [f"  {name} = alloca {kind}, align {bits(kind) // 8}" for name, kind in self.slots + self.allocas]
         frame += [f"  {name} = alloca i1, align 1" for name in self.flags]
         head = f"define external i64 @f{self.seed}(i64 %a, i64 %b, i32 %c, i32 %d, double %g, ptr %m) {{\nentry:\n"
-        return head + "\n".join(frame + self.lines) + "\n}\n"
+        lines = self.lines
+        if self.seed >= SHUFFLED or self.shuffle:
+            starts = [0] + [k for k, line in enumerate(lines) if line.endswith(":")] + [len(lines)]
+            blocks = [lines[a:b] for a, b in zip(starts, starts[1:])]
+            if self.rng.random() < .5:
+                rest = blocks[1:]
+                self.rng.shuffle(rest)
+                blocks[1:] = rest
+            lines = [line for block in blocks for line in block]
+        return head + "\n".join(frame + lines) + "\n}\n"
 
 
 def bits(kind):

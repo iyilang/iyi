@@ -4702,7 +4702,7 @@ pub class MainVisitor < TypeNodeHost
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
           unless val_type.subtype_of?(cvar.type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
-            return refuse(node, "type mismatch for class variable '#{cvar_node.name}': expected #{cvar.type.to_s}, got #{val_type.to_s}")
+            return refuse(node, class_var_mismatch(node.value, cvar_node.name, mod_type, cvar.type, val_type))
           end
           set_type(cvar_node, cvar.type)
           # A nested type a macro site writes is expanded again here (nested_site_expansions holds top-level sites only): the
@@ -5322,6 +5322,9 @@ pub class MainVisitor < TypeNodeHost
         return refuse(node.var, "type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}") if node.var.is_a?(Var)
         if node.var.is_a?(Path)
           return refuse(node.declared_type, "constant #{node.var} type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}")
+        end
+        if node.var.is_a?(ClassVar)
+          return refuse(node, class_var_mismatch(val, node.var.as(ClassVar).name, class_var_home(@scope || @current_type), decl_type, val_type, node.var))
         end
         return refuse(node, "expected type #{shown_name(decl_type)}, got #{shown_name(val_type)}")
       end
@@ -7459,6 +7462,15 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted check_class_var_initializers tells it at the variable's declaration.
+  # A value of the wrong type for a class variable is told at the value. *declared*: the variable of a declaration, for
+  # which a `nil` is no initializer.
+  private def class_var_mismatch(value : ASTNode, name : String, owner : Type?, expected : Type, got : Type, declared : ASTNode? = nil) : String
+    if declared && value.is_a?(NilLiteral)
+      return ErrorSites.at_place(declared.location, "class variable '#{name}' of #{owner} is not nilable (it's #{expected}) so it must have an initializer", name.size)
+    end
+    ErrorSites.at(value, "class variable '#{name}' of #{owner} must be #{shown_name(expected)}, not #{shown_name(got)}")
+  end
+
   private def unset_class_var(node : ASTNode, variable : MetaTypeVar, owner : ModuleType) : String
     message = "class variable '#{variable.name}' of #{owner.to_s} is not nilable (it's #{variable.type.to_s}) so it must have an initializer"
     variable.location.nil? ? ErrorSites.at(node, message) : ErrorSites.at_place(variable.location, message, variable.name.size)
@@ -7525,7 +7537,7 @@ pub class MainVisitor < TypeNodeHost
         bound_type = bound_types[name]?
         next if bound_type.nil?
         named = check_bound_trait(name, bound, owner, definition)
-        next if named.nil? || meets_bound?(bound_type, named)
+        next if named.nil? || bound_type.implements?(named)
         refuse(place, "#{bound_type.to_s} does not implement #{named.to_s}, required by `#{name}` in `#{definition.name}`")
       end
     end
@@ -7533,17 +7545,11 @@ pub class MainVisitor < TypeNodeHost
       bounds.each do |name, bound|
         bound_type = lookup_def_return(Path.new([name]).at(bound), owner, definition)
         named = check_bound_trait(name, bound, owner, definition)
-        next if named.nil? || meets_bound?(bound_type, named)
+        next if named.nil? || bound_type.implements?(named)
         refuse(place, "#{bound_type.to_s} does not implement #{named.to_s}, required by `where #{name} : #{named.to_s}` in `#{definition.name}`")
       end
     end
     nil
-  end
-
-  # Hosted's Type#implements? is macro_implements? here: a trait with an associated type is implemented as an instance of it and
-  # a bound names it bare, and a tuple implements what its generic does. A type it cannot answer for meets the bound.
-  private def meets_bound?(type : Type, trait_type : Type) : Bool
-    type.implements?(trait_type) || type.macro_implements?(trait_type) != false
   end
 
   # The trait a bound names, or nil after refusing one that names something else.

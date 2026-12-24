@@ -21,9 +21,9 @@ module compiler/lower/cast
 #   - tuple and named-tuple narrowing: each field is downcast into fresh target storage.
 #   - `type_id_value`: the type id of a type, read from its global `@"<Name>:type_id"` as the
 #     hosted `type_id` does (an internal constant global, loaded).
-# Refused by name: union copies requiring compatible-member casts or different alignment,
-# non-member compatible-tuple reads from mixed unions, nil into a virtual slot, indirectly
-# passed values or tuple elements, and conversions not covered below.
+# Refused by name: union copies requiring compatible-member casts other than a tuple's or different
+# alignment, nil into a virtual slot, indirectly passed values or tuple elements, and conversions
+# not covered below.
 
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv, Inst, IntPredicate, Op}

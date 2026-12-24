@@ -88,22 +88,6 @@ else
   cat "$WORK/tuple-inputs.err"
   status=1
 fi
-for mode in tuple_compatible_member named_tuple_compatible_member; do
-  case "$mode" in
-    tuple_compatible_member) expected='to Tuple(Int32, Int32) (hosted downcast_distinct, compatible tuple member)' ;;
-    named_tuple_compatible_member) expected='to NamedTuple(b: Int32, a: Int32) (hosted downcast_distinct, compatible tuple member)' ;;
-  esac
-  if "$WORK/port$EXE" "$mode" > "$WORK/$mode.out" 2> "$WORK/$mode.err"; then
-    echo "  FAIL: $mode accepted a non-member"
-    status=1
-  elif grep -Fq "$expected" "$WORK/$mode.err"; then
-    echo "  $mode refused"
-  else
-    echo "  FAIL: $mode did not reach its compatible-member refusal"
-    cat "$WORK/$mode.err"
-    status=1
-  fi
-done
 for mode in tuple_indirect_element named_tuple_indirect_element; do
   if "$WORK/port$EXE" "$mode" > "$WORK/$mode.out" 2> "$WORK/$mode.err"; then
     echo "  FAIL: $mode accepted an indirectly passed element"

@@ -1393,6 +1393,12 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     pending_visit_node("a block call of type void (hosted codegen_call_with_block, the void result)")
   end
   body_t = low.analysed.type_of?(def_node.body)
+  if body_t.nil? && low.analysed.leaf_call_below?(block.body)
+    # The block ends in a call on an abstract type no concrete class descends from, and the def's value is made of what it
+    # yields: no such object exists, so the call is never reached.
+    lower_untyped_expression(low)
+    return
+  end
   raise "BUG: the analysed program has no type for the body of #{node.name} (hosted call.cr: codegen_call_with_block)" if body_t.nil?
 
   wants = low.needs_value

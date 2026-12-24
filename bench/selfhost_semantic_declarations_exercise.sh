@@ -1133,9 +1133,11 @@ prove_mutation "pointer malloc and null calls do not infer instance variable typ
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "constructor guesses omit classes with subclasses" "$MUT_IVARS" \
-  '      if found && found.is_a?(NonGenericClassType)' \
-  '      if found && found.is_a?(NonGenericClassType) && found.as(NonGenericClassType).subclasses.empty?' \
-  -- check_decl_fixtures_diverge || status=1
+  '        made = guess_lookup(obj)
+' \
+  '        made = guess_lookup(obj)
+        made = nil if made.is_a?(VirtualType)
+' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "typed array literals do not infer instance variable types" "$MUT_IVARS" \
   '    if node.is_a?(ArrayLiteral)' \
@@ -1143,14 +1145,17 @@ prove_mutation "typed array literals do not infer instance variable types" "$MUT
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "array literal elements do not infer instance variable types" "$MUT_IVARS" \
-  '      if literal.name.nil? && literal.of.nil?' \
-  '      if false' \
-  -- check_decl_fixtures_diverge || status=1
+  '    element = guess_elements(literal.elements)
+    element ? instance_of(@program.types["Array"], [element] of Type) : nil
+' \
+  '    nil
+' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "generic new calls do not infer instance variable types" "$MUT_IVARS" \
-  '    if node.name == "new" && obj.is_a?(Generic)' \
-  '    if node.name == "never" && obj.is_a?(Generic)' \
-  -- check_decl_fixtures_diverge || status=1
+  '      if obj && (obj.is_a?(Path) || obj.is_a?(Generic))
+        made' \
+  '      if obj && obj.is_a?(Path)
+        made' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic class's guessed instance variables are not declared on the generic" "$MUT_IVARS" \
   "if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)" \
@@ -1158,9 +1163,10 @@ prove_mutation "a generic class's guessed instance variables are not declared on
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a call on an instance variable does not infer the variable's type" "$MUT_IVARS" \
-  '    if obj && !obj.is_a?(Path) && !obj.is_a?(Generic) && !node.global' \
-  '    if obj && !obj.is_a?(Path) && !obj.is_a?(Generic) && node.global' \
-  -- check_decl_fixtures_diverge || status=1
+  '    receiver = guess_type(obj.as(ASTNode))
+' \
+  '    receiver = nil.as(Type?)
+' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a call that takes a block is guessed anyway" "$MUT_IVARS" \
   '    return nil if node.block || node.block_arg' \

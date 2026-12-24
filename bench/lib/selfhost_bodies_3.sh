@@ -1102,12 +1102,12 @@ pub class StringLiteral < ASTNode' \
 end
 
 pub class StringLiteral < ASTNode' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
-body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return rx.value' \
-  '        return NilLiteral.new' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
-body_prove prove_mutation "a regex literal's options are its flags" "$REPO/src/compiler/macros/methods.iyi" \
-  '        flags << SymbolLiteral.new("x") if rx.options.includes?(RegexOptions::EXTENDED)' \
-  '        flags << SymbolLiteral.new("x") if false' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      return node.value if method == "source"' \
+  '      return NilLiteral.new if method == "source"' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's options are its flags" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      flags << SymbolLiteral.new("x") if node.options.includes?(RegexOptions::EXTENDED)' \
+  '      flags << SymbolLiteral.new("x") if false' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
 body_prove prove_mutation "a block that ends on the line it starts on is written on one line" "$REPO/src/compiler/syntax/ast.iyi" \
   '      single_line = body_end.line_number == start.line_number' \
   '      single_line = false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
@@ -1143,9 +1143,11 @@ body_prove prove_mutation "an unary operator is written before its receiver" "$R
 body_prove prove_mutation "a block of the shape &.name is written as an argument" "$REPO/src/compiler/syntax/ast.iyi" \
   '      if b.args.size == 1 && b.args[0].name.starts_with?("__arg")' \
   '      if false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
-body_prove prove_mutation "an interpolation's expressions are its pieces" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return ArrayLiteral.new(pieces)' \
-  '        return ArrayLiteral.new([] of ASTNode)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolation's expressions are its pieces" "$REPO/src/compiler/macros/nodes.iyi" \
+  '    elsif node.is_a?(StringInterpolation)
+      method == "expressions" ? list(node.expressions) : nil' \
+  '    elsif node.is_a?(StringInterpolation)
+      method == "expressions" ? ArrayLiteral.new([] of ASTNode) : nil' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "an else holding only an if is written as elsif" "$REPO/src/compiler/syntax/ast.iyi" \
   '        if else_node.is_a?(If) && !else_node.as(If).ternary' \
   '        if false && else_node.is_a?(If) && !else_node.as(If).ternary' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1

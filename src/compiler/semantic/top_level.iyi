@@ -15,6 +15,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
+import compiler/macros/strings::{MacroStrings}
 import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -4077,6 +4078,10 @@ pub class MacroTypeKeys
       facts.is_class = class_like.as(Bool) && !is_value
       facts.is_struct = is_value
     end
+    if made = mine.made_type
+      facts.is_module = made.is_a?(NonGenericModuleType) || made.is_a?(GenericModuleType) || made.generic_base.is_a?(GenericModuleType) || made.is_a?(TraitType) unless made.is_a?(LibType)
+      facts.is_private = made.private?
+    end
     facts.is_annotation_type = mine.made_type.is_a?(AnnotationType)
     facts.annotation_of = ->(other : UInt64) : Array(Annotation)? { mine.macro_annotations(@@described[other.to_i32 - 1]) }
     facts.implements = ->(other : UInt64) : Bool? { mine.macro_implements?(@@described[other.to_i32 - 1]) }
@@ -4096,6 +4101,26 @@ pub class MacroTypeLinks
     facts = found.macro_name_facts
     add(found, facts, scope) if scope
     node.facts = facts
+    node
+  end
+
+  # The node of a union the program wrote: hosted lists its members sorted by name with Nil last, and Nil first beside one
+  # reference type (a NilableType).
+  def self.written_union(union : UnionType, scope : ModuleType) : TypeNode
+    node = TypeNode.new(union.to_s)
+    facts = add(union, union.macro_name_facts, scope)
+    node.facts = facts
+    members = union.union_types
+    if members.size == 2 && members[1].nil_type?
+      other = members[0]
+      # Whether a generic instance is a reference is its generic's to say, which this module does not hold.
+      return node if other.generic_base
+      members = [members[1], other] if other.is_a?(NonGenericClassType) && !other.struct?
+    end
+    facts.union_members = members.map do |member|
+      shape = node(member, scope)
+      MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+    end
     node
   end
 
@@ -6840,7 +6865,7 @@ pub class SemanticProgram < NonGenericModuleType
     return nil unless @moved_package_heads.includes?(name)
     package = @root_package_name
     return nil if package.nil?
-    holder = @types[MacroMethods.camelcase(package.as(String))]?
+    holder = @types[MacroStrings.camelcase(package.as(String))]?
     return nil unless holder.is_a?(ModuleType)
     found = holder.as(ModuleType).types[name]?
     warn_moved_package_path(path.as(Path), package.as(String)) if found && path
@@ -6852,7 +6877,7 @@ pub class SemanticProgram < NonGenericModuleType
     location = path.location
     return if location.nil?
     place = location.as(Location)
-    prefix = MacroMethods.camelcase(package)
+    prefix = MacroStrings.camelcase(package)
     first = path.names[0]
     lead = path.global ? "::" : ""
     written = "#{lead}#{path.names.join("::")}"
@@ -6954,6 +6979,9 @@ pub class SemanticProgram < NonGenericModuleType
         node = TypeNode.new(found.full_name)
         node.facts = found.macro_name_facts
         node
+      elsif found.is_a?(UnionType)
+        # An alias of a union (`alias Id = Int32 | String`), whose members the alias wrote.
+        MacroTypeLinks.written_union(found.as(UnionType), scope)
       end
     end
   end
@@ -8005,7 +8033,7 @@ pub class TopLevelVisitor < Visitor
   # of that type. The type is not there when the file declares another module, or none: the file the import loaded is read
   # for its own header and says which of the two it is. A trait or a type that is no module has no names to bring.
   def using_module(node : ImportDecl, written : String, file : String, namespace : Array(String)? = nil) : ModuleType
-    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }
+    segments = (namespace || written.split("/")).map { |segment| MacroStrings.camelcase(segment) }
     found = @program.lookup_type_path?(Path.new(segments, true), @current_type)
     if found
       if found.trait?

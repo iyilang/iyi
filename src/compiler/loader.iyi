@@ -1506,8 +1506,9 @@ pub class Loader
   # written below it after them. The entry file, which resolve returns last,
   # is the program's own code and stays last. IYI_INIT_SEED salts the hash, as
   # it does in the oracle. The units are declared in this order; run_order
-  # places a required file's code inside the file requiring it.
-  def self.initialiser_order(modules : Array(ModuleInfo)) : Array(ModuleInfo)
+  # places a required file's code inside the file requiring it. A `--release` build keeps the load order (*release*; SPEC.md
+  # III.5 rule 2, semantic.cr splice_iyi_module_initialisers).
+  def self.initialiser_order(modules : Array(ModuleInfo), release : Bool) : Array(ModuleInfo)
     ordered = [] of ModuleInfo
     return ordered if modules.empty?
     entry = modules[modules.size - 1]
@@ -1564,7 +1565,7 @@ pub class Loader
       while j < pending.size
         candidate = by_file[pending[j]]
         if Loader.imports_placed?(edges[candidate.filename], by_file, placed)
-          if chosen < 0 || Loader.rank_before?(rank[candidate.filename], candidate.rank_path, rank[pending[chosen]], by_file[pending[chosen]].rank_path)
+          if chosen < 0 || !release && Loader.rank_before?(rank[candidate.filename], candidate.rank_path, rank[pending[chosen]], by_file[pending[chosen]].rank_path)
             chosen = j
           end
         end
@@ -1627,7 +1628,7 @@ pub class Loader
   # written. A file first required in a module body is placed by Compiler.splice_header_requires, one a `macro finished`
   # hook loads first by splice_hooked; a require in a class body, a def or a macro's expansion in a type is hosted's own
   # refusal, made by the parser and the declarations.
-  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode), placed : Hash(String, Bool)) : Nil
+  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode), placed : Hash(String, Bool), release : Bool) : Nil
     return if modules.empty?
     entry = modules[modules.size - 1]
     imported = Loader.imported_files(modules)
@@ -1646,7 +1647,7 @@ pub class Loader
       cut = cut + 1
     end
     Loader.splice(entry, 0, cut, all, imported, runtime, placed, into)
-    Loader.initialiser_order(modules).each do |info|
+    Loader.initialiser_order(modules, release).each do |info|
       Loader.splice(info, 0, -1, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
     end
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)

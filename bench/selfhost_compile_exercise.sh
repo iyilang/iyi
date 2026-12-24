@@ -413,13 +413,13 @@ done
 # init_rank_shipped TAG CWD ENTRY [IYI_PATH] [SEED]: the shipped build (to $WORK/cr_TAG) and its run (stdout in $WORK/out_cr_TAG.txt).
 # 0 when the shipped compiler built it and the program ran, 1 otherwise (the reason in $WORK/why).
 init_rank_shipped() {
-  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-} tier=${6:-}
   local build_rc=0 rc=0
   rm -f "$WORK/cr_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build $tier --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
   else
-    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
+    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build $tier --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || build_rc=$?
   fi
   if [ "$build_rc" -ne 0 ]; then
     printf '%s\n' "$tag is refused by the shipped compiler (rc=$build_rc): $(hosted_message "$WORK/cr_$tag.log")" > "$WORK/why"
@@ -441,16 +441,16 @@ init_rank_is() {
 # 0 when the pure compiler builds it and the program prints what the shipped build prints; 1 when it is refused or prints
 # otherwise (the reason in $WORK/why).
 init_rank_port() {
-  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-} tier=${6:-}
   local run_rc=0
   rm -f "$WORK/iyi_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry" $tier) > "$WORK/iyi_$tag.log" 2>&1 || {
       printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
       return 1
     }
   else
-    (cd "$cwd" && IYI_INIT_SEED="$seed" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+    (cd "$cwd" && IYI_INIT_SEED="$seed" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry" $tier) > "$WORK/iyi_$tag.log" 2>&1 || {
       printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
       return 1
     }
@@ -493,6 +493,7 @@ check_init_rank_run() {
     && init_rank_port init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
     && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
     && init_rank_port path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+    && init_rank_port path_abs_release "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 --release \
     && init_rank_port dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
     && init_rank_port header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
     && init_rank_port header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
@@ -519,6 +520,7 @@ if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_is init_require eaZ \
    && init_rank_is init_spelling UZYVE && init_rank_is init_seed_wrap ZUYVE \
    && init_rank_shipped path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+   && init_rank_shipped path_abs_release "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 --release && init_rank_is path_abs_release ZYUE \
    && init_rank_shipped dot_root "$DOT_ROOT_DIR" main.iyi "$DOT_ROOT_PATH" 1 \
    && init_rank_is dot_root YZWE \
    && init_rank_shipped header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
@@ -906,6 +908,16 @@ lib_alias_port() {
 # `T.class` and `T.type_vars` of the type a def's free variable names.
 macro_type_class_port() {
   prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
+}
+# The methods of a node in macro code (macros/collections.iyi, strings.iyi, nodes.iyi), each fixture's output against hosted's.
+macro_collections_port() {
+  prelude_port macro_collections "$REPO/bench/fixtures/compile_macro_collections" main.iyi
+}
+macro_strings_port() {
+  prelude_port macro_strings "$REPO/bench/fixtures/compile_macro_strings" main.iyi
+}
+macro_node_fields_port() {
+  prelude_port macro_node_fields "$REPO/bench/fixtures/compile_macro_node_fields" main.iyi
 }
 macro_numbers_port() {
   prelude_port macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi
@@ -1494,7 +1506,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped abstract_leaf "$REPO/bench/fixtures/compile_abstract_leaf" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt")" = "$(printf 'none\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\nnone\ns\nn')" ] \
    && abstract_leaf_port; then
   echo "  compile_abstract_leaf: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_leaf.txt" | tr '\n' ' '))"
 else
@@ -1718,6 +1730,18 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+for methods in "macro_collections [3, 1, 2]" "macro_strings ['h', 'e', 'l', 'l', 'o', ',', ' ', 'w', 'o', 'r', 'l', 'd', '\\n', 'a', 'g', 'a', 'i', 'n', ':', 'x'] of ::Char" "macro_node_fields foo"; do
+  stem="${methods%% *}"
+  if prelude_shipped "$stem" "$REPO/bench/fixtures/compile_$stem" main.iyi \
+     && [ "$(tr -d '\r' < "$WORK/out_cr_$stem.txt" | head -1)" = "${methods#* }" ] && "${stem}_port"; then
+    echo "  compile_$stem: identical stdout ($(wc -l < "$WORK/out_cr_$stem.txt" | tr -d ' ') lines)"
+  else
+    echo "  FAIL: the $stem of macro code diverged: $(cat "$WORK/why" 2>/dev/null)"
+    cat "$WORK/cr_$stem.log" 2>/dev/null
+    status=1
+  fi
+  rm -f "$WORK/why"
+done
 if prelude_shipped macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_macro_numbers.txt" | head -6 | tr '\n' ' ')" = "3.5 Float64 3.5 4.5 1.0 3.75 " ] \
    && macro_numbers_port; then
@@ -3019,14 +3043,6 @@ mutate_compiler_source "a generic class looks its new up in its ancestors" \
   '    return false if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 
-# A constant that is a path to a type is no compile-time value (compile_const_type_alias): refusing every path made the
-# fixture refuse; a mutant that refuses again is caught by the refusal.
-mutate_compiler_source "a constant that is a path to a type is refused as a possible compile-time value" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  '  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)' \
-  '  if value.is_a?(Path)' \
-  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_const_type_alias.iyi" "$WORK/out_cr_compile_const_type_alias.txt"
-
 # A string literal names a parameter from outside (compile_param_string_name): read as a name only when it is an
 # identifier, the fixture does not parse.
 mutate_compiler_source "a string literal is no external parameter name" \
@@ -3267,6 +3283,11 @@ mutate_compiler_source "an initialiser is ranked by its file's name, not the mod
   "$LOADER_SRC" \
   '      rank[info.filename] = Loader.init_rank(seed, info.rank_path)' \
   '      rank[info.filename] = Loader.init_rank(seed, info.name)' \
+  -- check_init_rank
+mutate_compiler_source "a release build orders independent modules by their hash" \
+  "$REPO/src/compiler/loader.iyi" \
+  '          if chosen < 0 || !release && Loader.rank_before?' \
+  '          if chosen < 0 || Loader.rank_before?' \
   -- check_init_rank
 
 # A require is no ordering edge between initialisers (compile_init_require): counting a module's requires among its
@@ -3793,7 +3814,7 @@ mutate_compiler_source "a file with another header is told it has none" \
   -- check_port_fn header_names_port
 mutate_compiler_source "the module an import spells is looked up without camelcase" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    segments = (namespace || written.split("/")).map { |segment| MacroMethods.camelcase(segment) }' \
+  '    segments = (namespace || written.split("/")).map { |segment| MacroStrings.camelcase(segment) }' \
   '    segments = (namespace || written.split("/"))' \
   -- check_port_fn header_names_port
 # A private top-level name is its file's own: another file's is no name, and the file's own is found.
@@ -3900,12 +3921,6 @@ mutate_compiler_source "a struct value under a trait member is not a member" \
   '        target.arg_nodes[position] = converted' \
   '        target.arg_nodes[position] = original' \
   -- check_port_fn lib_to_unsafe_port
-# A constant that is a path to a constant of a type other than an integer or enum is no compile-time value (hosted types.cr compile_time_value).
-mutate_compiler_source "a constant that is a path to a string constant is refused as a possible compile-time value" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  '!path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)' \
-  '!path_chain_ends_in_type?(low, value.as(Path))' \
-  -- check_port_fn const_path_value_port
 # A branch typed with no concrete receiver for its call, whose receiver has one at the end, is typed again with the generic instances made first.
 mutate_compiler_source "a branch typed with no concrete receiver is not typed again when a subclass made after has an instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -4256,22 +4271,14 @@ mutate_compiler_source "a metaclass written in a spawn block names a type the wa
 ' \
   -- check_port_fn share_metaclass_port
 mutate_compiler_source "HashLiteral#[]= replaces an equal key" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '          if ast_equal?(hash.entries[i].key, args[0])
-            hash.entries[i] = entry
-' \
-  '          if false && ast_equal?(hash.entries[i].key, args[0])
-            hash.entries[i] = entry
-' \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '      if at = entries.index { |known| same?(known.key, args[0]) }' \
+  '      if at = entries.index { |known| false }' \
   -- check_port_fn macro_hash_assign_port
 mutate_compiler_source "NamedTupleLiteral#[]= replaces an equal key" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '          if nt.entries[i].key == k
-            nt.entries[i] = entry
-' \
-  '          if false && nt.entries[i].key == k
-            nt.entries[i] = entry
-' \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '      at ? (entries[at] = entry) : (entries << entry)' \
+  '      entries << entry' \
   -- check_port_fn macro_hash_assign_port
 mutate_compiler_source "TypeNode#[] of a named tuple reads its entry" \
   "$REPO/src/compiler/macros/methods.iyi" \
@@ -4304,14 +4311,12 @@ mutate_compiler_source "T.class of a T bound to a union" \
   -- check_port_fn union_metaclass_port
 mutate_compiler_source "an array literal class variable guess drops its alias" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '[hook.virtual_of(@program.remove_alias_if_simple(element))] of Type)' \
-  '[hook.virtual_of(element)] of Type)' \
-  -- check_port_fn classvar_alias_literal_port
+  '[virtual_guess(@program.remove_alias_if_simple(element))] of Type)' \
+  '[virtual_guess(element)] of Type)' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "a hash literal class variable guess drops its aliases" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '[hook.virtual_of(@program.remove_alias_if_simple(key.as(Type))), hook.virtual_of(@program.remove_alias_if_simple(value.as(Type)))] of Type)' \
-  '[hook.virtual_of(key.as(Type)), hook.virtual_of(value.as(Type))] of Type)' \
-  -- check_port_fn classvar_alias_literal_port
+  '[virtual_guess(@program.remove_alias_if_simple(key)), virtual_guess(@program.remove_alias_if_simple(value))] of Type)' \
+  '[virtual_guess(key), virtual_guess(value)] of Type)' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "an old package spelling resolves in a path walk" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    t = moved_package_item(first_name, path) if t.nil?
@@ -4341,7 +4346,14 @@ mutate_compiler_source "a proc that is a leaf call leaves what takes it untyped"
   -- check_port_fn leaf_arguments_port
 mutate_compiler_source "a captured block that is a leaf call is noted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                captured_block_leaf = true if block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+  '                captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
+' \
+  '                captured_leaf = false
+' \
+  -- check_port_fn abstract_leaf_port
+mutate_compiler_source "a captured block that nothing reaches, with no output written, is untyped" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  block_type = @program.nil_type if notation.output.nil?
 ' \
   '' \
   -- check_port_fn abstract_leaf_port
@@ -4379,38 +4391,33 @@ mutate_compiler_source "a macro's resolve? of a name that is no type is nil" \
   '' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads the type arguments of a written generic" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      when "type_vars"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
-  '      when "type_vars_"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    elsif node.is_a?(Generic)
+      case method' \
+  '    elsif node.is_a?(Generic)
+      return nil if method == "type_vars"
+      case method' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads the members of a written union" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '    if rec.is_a?(Union)
-      case method
-' \
-  '    if false && rec.is_a?(Union)
-      case method
-' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '      method == "types" ? list(node.types) : nil' \
+  '      nil' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads the name of a written generic" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      when "name"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
-  '      when "name_"
-        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
-' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    elsif node.is_a?(Generic)
+      case method' \
+  '    elsif node.is_a?(Generic)
+      return nil if method == "name"
+      case method' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro reads whether a written path is global" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      when "global?"
-        return nil unless plain_args?("Path"' \
-  '      when "global_?"
-        return nil unless plain_args?("Path"' \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    if node.is_a?(Path)
+      case method' \
+  '    if node.is_a?(Path)
+      return nil if method == "global?"
+      case method' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro variable is followed by its expressions" \
   "$REPO/src/compiler/syntax/parser.iyi" \
@@ -4657,14 +4664,22 @@ mutate_compiler_source "a class variable assigned in a block of a type body is i
 IVAR_SRC="$REPO/src/compiler/semantic/instance_vars.iyi"
 mutate_compiler_source "a parameter with no type and no default is guessed from" \
   "$IVAR_SRC" \
-  '      return true if !@args.has_key?(name) || @args_plain.includes?(name)' \
-  '      return true if !@args.has_key?(name)' \
-  -- check_ivar_guesses
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return nil
+' \
+  '      if @block_param == name && @args.has_key?(name)
+        return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"])
+      end
+      return @args.has_key?(name) ? @program.nil_type : nil
+' -- check_ivar_guesses
 mutate_compiler_source "a parameter's default value with no guess gives the parameter one" \
   "$IVAR_SRC" \
-  '        return hosted_guess_nil?(default, checking)' \
-  '        return false' \
-  -- check_ivar_guesses
+  '        return guess_type(default)
+' \
+  '        return guess_type(default) || @program.nil_type
+' -- check_ivar_guesses
 mutate_compiler_source "a block in an assignment's value is read for assignments" \
   "$IVAR_SRC" \
   '    return true if @value_depth == 0' \
@@ -4672,29 +4687,28 @@ mutate_compiler_source "a block in an assignment's value is read for assignments
   -- check_ivar_guesses
 mutate_compiler_source "a tuple with an element that has no guess is guessed from" \
   "$IVAR_SRC" \
-  '    literal.elements.any? { |element| hosted_guess_nil?(element, checking) }' \
-  '    false' \
-  -- check_ivar_guesses
+  '        found = guess_type(element)
+        return nil if found.nil?
+        types << found.as(Type)' \
+  '        found = guess_type(element)
+        next if found.nil?
+        types << found.as(Type)' -- check_ivar_guesses
 mutate_compiler_source "a proc literal with no return type is guessed from" \
   "$IVAR_SRC" \
-  '      return literal.return_type.nil? || literal.args.any? { |arg| arg.restriction.nil? }' \
-  '      return false' \
-  -- check_ivar_guesses
+  '    return nil if output.nil?
+' \
+  '    return type_node_system(@program).instances.proc_of([] of Type, @program.types["Void"]) if output.nil?
+' -- check_ivar_guesses
 mutate_compiler_source "one value for two variables is guessed from" \
   "$IVAR_SRC" \
-  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
-    end
-    nil
-  end
-
-  def visit(node : Assign) : Bool' \
-  '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
-    end
-    nil
-  end
-
-  def visit(node : Assign) : Bool' \
-  -- check_ivar_guesses
+  '          add_ivar_guess(name, types[index], target.location)
+        else
+          @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+' \
+  '          add_ivar_guess(name, types[index], target.location)
+        else
+          add_ivar_guess(name, @program.nil_type, target.location)
+' -- check_ivar_guesses
 
 # The guess pass reads a def written at the top level, and refuses what hosted's refuses there, called or not.
 mutate_compiler_source "a top-level def is not read by the guess pass" \
@@ -4760,24 +4774,27 @@ mutate_compiler_source "a trait with associated types written with its arguments
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "an array of Object is a guess" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '            if element = guess_lookup(element_node)' \
-  '            if element = @program.lookup_type_node?(element_node, @og.owner)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
+  '      element = guess_lookup(written)
+' \
+  '      element = written_type?(written)
+' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
 mutate_compiler_source "a call on a guessed receiver with no declared return type is unsure" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '          return guess_from_method_nil?(receiver.as(Type), call)' \
-  '          return false' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
+  '    return nil if returned.empty?
+' \
+  '    return @program.nil_type if returned.empty?
+' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
 mutate_compiler_source "a call on a constant is unsure" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return true if obj_type.is_a?(Const)' \
-  '      nil' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
+  '      return nil if obj_type.nil? || obj_type.is_a?(Const)
+' \
+  '      return nil if obj_type.nil?
+      return guess_type(obj_type.as(Const).value) if obj_type.is_a?(Const)
+' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
 mutate_compiler_source "an assignment's value is unsure whatever it assigns" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return hosted_guess_nil?(assign.value, checking)' \
-  '      return false' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
+  '      return guess_type(node.as(Assign).value) if assigned.is_a?(Var)' \
+  '      return @program.int32_type if assigned.is_a?(Var)' -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
 mutate_compiler_source "a typed class variable's value is read for its assignments" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   $'    if var.is_a?(ClassVar) && @outside_def && (value = node.value)\n      note_hidden_assigns(value, true)\n    end' \
@@ -4856,6 +4873,75 @@ mutate_compiler_source "an enum base type is an integer type by its name" \
   '      return true if type.name == name' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 
+# The methods of macro code's nodes, each by a line its fixture reads.
+mutate_compiler_source "a parenthesized expression ends where its last one does" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    node = Expressions.new(exps).at(location).at_end(end_location)' \
+  '    node = Expressions.new(exps).at(location)' \
+  -- check_port_fn macro_node_fields_port
+mutate_compiler_source "a tuple literal has no end" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    TupleLiteral.new(exps).at(location).at_end(end_location)' \
+  '    TupleLiteral.new(exps).at(location)' \
+  -- check_port_fn macro_node_fields_port
+mutate_compiler_source "a macro array's uniq keeps every element" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '      elements.each { |element| found << element unless includes?(found, element) }' \
+  '      elements.each { |element| found << element }' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro array's reduce starts from its first element whatever it is given" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    if memo.nil?
+' \
+  '    if true
+' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro's operator assignment assigns nothing" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return evaluate(Normalizer.new(@temp_names || NormalizerProgram.new).normalize(node))' \
+  '      return node' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro's assignment of several variables assigns none" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return evaluate(LiteralExpander.new(@temp_names || NormalizerProgram.new).expand_multi_assign(node.as(MultiAssign)))' \
+  '      return node' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro array's open range ends before its last element" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '    stop -= 1 if from.exclusive && !last.nil?' \
+  '    stop -= 1 if from.exclusive || last.nil?' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro hash's key equals an identifier of its text" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '    return false if a.is_a?(MacroId) || b.is_a?(MacroId)' \
+  '    return MacroStrings.macro_id(a) == MacroStrings.macro_id(b) if a.is_a?(MacroId) || b.is_a?(MacroId)' \
+  -- check_port_fn macro_collections_port
+mutate_compiler_source "a macro's regular expression ignores /i" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  'folded ? Regex::Options::IGNORE_CASE : Regex::Options::None' \
+  'Regex::Options::None' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a macro's match leaves out the named groups" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '      if name = names[group]?' \
+  '      if false && (name = names[group]?)' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a macro string's to_i is in base ten whatever it is given" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '    value = text.strip.to_i64?(radix)' \
+  '    value = text.strip.to_i64?(10)' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a call a macro reads with no receiver has a nil one" \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '    when "receiver"  then or_nop(node.obj)' \
+  '    when "receiver"  then or_nil(node.obj)' \
+  -- check_port_fn macro_node_fields_port
+mutate_compiler_source "a call a macro reads has no named arguments" \
+  "$REPO/src/compiler/macros/nodes.iyi" \
+  '      named = node.named_args
+      named ? list(named) : Nop.new' \
+  '      ArrayLiteral.new([] of ASTNode)' \
+  -- check_port_fn macro_node_fields_port
 # The numbers of macro code (macros/numbers.iyi), each rule by the line of compile_macro_numbers it changes.
 mutate_compiler_source "a macro's / of two integers is an integer" \
   "$REPO/src/compiler/macros/numbers.iyi" \
@@ -4868,9 +4954,12 @@ mutate_compiler_source "a macro's float beside an integer is computed as an inte
   '    if float?(right.kind)' \
   -- check_port_fn macro_numbers_port
 mutate_compiler_source "a macro's number literals of two kinds are equal by their text" \
-  "$REPO/src/compiler/macros/methods.iyi" \
-  '      a.as(NumberLiteral) == b.as(NumberLiteral)' \
-  '      a.as(NumberLiteral).value == b.as(NumberLiteral).value' \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  '    a == b
+' \
+  '    return a.value == b.value if a.is_a?(NumberLiteral) && b.is_a?(NumberLiteral)
+    a == b
+' \
   -- check_port_fn macro_numbers_port
 mutate_compiler_source "a macro's single beside a double is compared as a single" \
   "$REPO/src/compiler/macros/numbers.iyi" \

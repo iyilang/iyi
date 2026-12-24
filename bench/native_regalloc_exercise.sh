@@ -1018,7 +1018,7 @@ check_allocation_walk() {
   fi
   printf '%s\n' "$line" | head -n 4
   case "$line" in
-    "reads 3761787 wrong 0"*) echo "allocation walk: 1003 random functions keep every value, on aarch64 and amd64" ;;
+    "reads 6303338 wrong 0"*) echo "allocation walk: 2003 random functions keep every value, on aarch64 and amd64" ;;
     *" wrong 0"*) echo "the walk is not the one this gate knows"; return 2 ;;
     *) return 1 ;;
   esac

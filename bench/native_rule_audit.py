@@ -112,6 +112,7 @@ ALIKE = {
     "rbp-saved-at-entry": "the code is right and the unwind table alone tells of it: native_backtrace",
     "wide-spill-access": "a 16-byte value lives from its load to its store, and 16 registers are free for it: the wide_spill fixture alone",
     "guard-way-value": "a way out entered from the head alone has no phi: simplify has put its one value in its place",
+    "shared-slot-forgets": "a copy into a slot of its source's is the first place its target lives at: only a block entered from one laid out behind it holds the old value, and the reload_carried fixture alone has one",
     "stack-share-twin": "a slot of which a copy fills a part has the rest written before or behind the copy, and the two slots meet there",
     "thread-loop": "the end of a turn knows the answer from a test around the loop or in it, and prove has settled the others by that one",
     "thread-run-loop": "the end of a turn knows the answer from a test around the loop or in it, and prove has settled the others by that one",

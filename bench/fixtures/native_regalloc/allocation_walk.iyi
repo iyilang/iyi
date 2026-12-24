@@ -26,8 +26,10 @@ end
 class Script
   property uses : Array(Int32)
   property def_of : Int32
+  # The value whose last write `def_of` holds from here on, -1 when the instruction makes a write of its own.
+  property copied : Int32
 
-  def initialize(@uses : Array(Int32), @def_of : Int32)
+  def initialize(@uses : Array(Int32), @def_of : Int32, @copied : Int32 = -1)
   end
 end
 
@@ -35,7 +37,8 @@ class Maker
   property fn : MFunction
   property scripts : Array(Script)
 
-  def initialize(@random : Random, @amd64 : Bool, width : Int32)
+  # `copies`: values are copied to one another as well, as the ends of blocks do for phis.
+  def initialize(@random : Random, @amd64 : Bool, width : Int32, @copies : Bool)
     @fn = MFunction.new("walk")
     if @amd64
       @fn.isa = isa_amd64
@@ -87,6 +90,19 @@ class Maker
     operate(block, [a], -2 - reg)
     operate(block, [b], -1)
     operate(block, [-2 - reg], -1)
+  end
+
+  # A copy may go: two values can come to share a register or a slot. What says that the one now holds what the other does is an
+  # instruction behind it that reads and writes nothing.
+  def copy(block : MBlock, from : Int32, to : Int32) : Nil
+    m = MInst.new(@amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32)
+    m.uses << operand(from)
+    m.defs << operand(to)
+    block.insts << m
+    note = MInst.new(@amd64 ? XOp::Lea.value.to_i32 : MOp::AddImm.value.to_i32)
+    note.imm = @scripts.size.to_i64 + 1_i64
+    @scripts << Script.new([] of Int32, to, from)
+    block.insts << note
   end
 
   # A float made of a general value, and the sum of two floats.
@@ -146,6 +162,12 @@ class Maker
       a = short.size > 0 && @random.below(3) > 0 ? short[@random.below(short.size)] : any
       b = short.size > 0 && @random.below(2) > 0 ? short[@random.below(short.size)] : any
       kind = @random.below(14)
+      if @copies && @random.below(3) == 0
+        to = any
+        copy(block, a, to) unless a == to
+        n = n - 1
+        next
+      end
       if @floats.size > 0 && @random.below(4) == 0
         f = @floats[@random.below(@floats.size)]
         g = @floats[@random.below(@floats.size)]
@@ -271,6 +293,8 @@ class Walk
           break
         elsif is_role?(@fn.isa, inst, Role::Return)
           return
+        elsif is_role?(@fn.isa, inst, Role::Copy)
+          registers[inst.defs[0].reg] = registers[inst.uses[0].reg]
         else
           follow(inst, values, registers)
         end
@@ -288,6 +312,10 @@ class Walk
 
   def follow(inst : MInst, values : Array(Int32), registers : Array(Int32)) : Nil
     script = @scripts[(inst.imm - 1_i64).to_i32]
+    if script.copied >= 0
+      values[script.def_of] = values[script.copied]
+      return
+    end
     script.uses.each_with_index do |v, k|
       @checked = @checked + 1
       r = inst.uses[k].reg
@@ -307,14 +335,17 @@ class Walk
   end
 end
 
+# The functions from this one on copy values.
+COPIES = 100000
+
 checked = 0
 wrong = [] of String
-# The first thousand functions, and three found among the next sixty thousand.
-seeds = (1..1000).to_a + [2236, 12746, 28387]
+# The first thousand functions, three found among the next sixty thousand, and a thousand that copy values.
+seeds = (1..1000).to_a + [2236, 12746, 28387] + (COPIES + 1..COPIES + 1000).to_a
 seeds.each do |seed|
   amd64 = seed % 4 != 0
   random = Random.new(seed.to_u64 &* 7919_u64)
-  made = Maker.new(random, amd64, 4 + random.below(22))
+  made = Maker.new(random, amd64, 4 + random.below(22), seed > COPIES)
   allocate_linear(made.fn)
   walk = Walk.new(made.fn, made.scripts, random, amd64)
   k = 0

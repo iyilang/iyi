@@ -629,10 +629,6 @@ pub class ArgRestriction
       if by_parts = ArgRestriction.restrict_parts(ts, scope, node, arg_type, owner, free, bound, self_type)
         return by_parts
       end
-      # An arrow with a `_` in it is no type: a proc is restricted by its parts, and nothing else is met by it.
-      if node.is_a?(ProcNotation) && found.message.starts_with?("can't use underscore")
-        return ArgRestriction.restrict_proc(ts, scope, node, arg_type, owner, free, bound, self_type)
-      end
       # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
       if node.is_a?(Generic) && found.message.starts_with?("can't use ")
         return ArgRestriction.restrict_generic_parents(ts, scope, node, arg_type, owner, free, bound, self_type)
@@ -662,7 +658,7 @@ pub class ArgRestriction
     number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match
   end
 
-  # A proc or a tuple whose written type names no type of its own, a generic with no type arguments in it (`f : Box -> Int32`,
+  # A proc or a tuple whose written type names no type of its own, a generic with no type arguments in it (`f : Proc(Box, Int32)`,
   # `{Box, Int32}`): hosted restricts each part by what is written for it. nil when the parts do not all match.
   def self.restrict_parts(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
     parts : Array(ASTNode)? = nil
@@ -675,9 +671,7 @@ pub class ArgRestriction
       holder = "Tuple"
     end
     return nil if types.nil?
-    if holder == "Proc" && node.is_a?(ProcNotation) && (output = node.as(ProcNotation).output)
-      parts = (node.as(ProcNotation).inputs || [] of ASTNode) + [output]
-    elsif node.is_a?(Generic) && node.as(Generic).named_args.nil? && node.as(Generic).name.to_s == holder
+    if node.is_a?(Generic) && node.as(Generic).named_args.nil? && node.as(Generic).name.to_s == holder
       parts = node.as(Generic).type_vars
     end
     return nil if parts.nil? || parts.size != types.size || parts.any? { |part| part.is_a?(Splat) }

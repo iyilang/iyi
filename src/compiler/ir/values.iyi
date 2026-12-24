@@ -63,6 +63,11 @@ pub def double_bits(value : Float64) : Int64
   pointerof(value).as(Int64*).value
 end
 
+# The double of a bit pattern.
+pub def double_of_bits(bits : Int64) : Float64
+  pointerof(bits).as(Float64*).value
+end
+
 # The bit pattern of a float (32-bit), held in the low 32 bits of a non-negative Int64.
 pub def single_bits(value : Float64) : Int64
   narrowed = value.to_f32

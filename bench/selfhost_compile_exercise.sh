@@ -1178,6 +1178,10 @@ lib_varargs_port() {
   prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
     && prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi --release
 }
+# A Float32 literal is the single nearest its decimal, rounded once.
+float32_literal_port() {
+  prelude_port float32_literal "$REPO/bench/fixtures/compile_float32_literal" main.iyi
+}
 # `T.class` and `T.type_vars` of the type a def's free variable names.
 macro_type_class_port() {
   prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
@@ -2574,6 +2578,15 @@ elif prelude_shipped lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main
   echo "  compile_lib_varargs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a variadic argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped float32_literal "$REPO/bench/fixtures/compile_float32_literal" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_float32_literal.txt" | head -8 | tr '\n' ' ')" = '1.0000001 1.0000001 -1.0000001 1.0000001 16777218.0 halfway, a little above it, a little below it 1.0 1.0000001 ' ] \
+   && float32_literal_port; then
+  echo "  compile_float32_literal: identical stdout ($(tr -d '\r' < "$WORK/out_cr_float32_literal.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a Float32 literal diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6089,6 +6102,12 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   '            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))' \
   '            values << v.as(Value)' \
   -- check_port_fn lib_varargs_port
+# A Float32 literal is read as a single, not as a double rounded once more.
+mutate_compiler_source "a Float32 literal is rounded to a double first" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  if ir.float32? && value != 0.0' \
+  '  if false && ir.float32? && value != 0.0' \
+  -- check_port_fn float32_literal_port
 # The traits an impl gave a type are its parents at the impl's arguments.
 mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

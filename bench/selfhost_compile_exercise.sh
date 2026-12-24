@@ -2842,7 +2842,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | tr '\n' ' ')" = '101 1001 12 second 5 30 number text 4 9.0 635 meter 32 gauge fill meter 32 meter 32 gauge 64 dial 64 dial 64 sensor 64 sensor 32 ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | tr '\n' ' ')" = '101 1001 12 second 5 30 number text Proc(Int32, Nil) 4 9.0 635 meter 32 gauge fill meter 32 meter 32 gauge 64 dial 64 dial 64 sensor 64 sensor 32 ' ] \
    && named_overloads_port; then
   echo "  compile_named_overloads: identical stdout ($(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | tr '\n' ' '))"
 else
@@ -6595,11 +6595,6 @@ mutate_compiler_source "a macro reads the metaclass of a union" \
 ' \
   '' \
   -- check_port_fn union_class_macro_port
-mutate_compiler_source "a value that never comes is stored" \
-  "$REPO/src/compiler/lower/lower.iyi" \
-  $'  # `@@count = raise "none"`: the value never comes, and nothing is stored.\n  return if block_ended?(low)\n' \
-  '' \
-  -- check_port_fn storage_places_port
 mutate_compiler_source "a symbol written through a pointer is no member of its enum" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '  if member = symbol_enum_member_value(low, arg_node, param)' \

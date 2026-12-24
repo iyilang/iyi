@@ -200,6 +200,14 @@ prove_mutation "a restriction's associated type is looked up outside its def" "$
   '    result = lookup_def_return(node, receiver, definition) if result.nil?' \
   '    result = lookup_under(node, receiver) if result.nil?' \
   -- told_the_same assoc_argument || status=1
+prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi" \
+  '    return nil if macros.nil? || macros.empty?' \
+  '    return nil' \
+  -- told_the_same macro_count || status=1
+prove_mutation "a proc or a tuple is not restricted by its parts" "$SEMANTIC/restrictions.iyi" \
+  '    return nil if parts.nil? || parts.size != types.size' \
+  '    return nil if parts.nil? || parts.size == types.size' \
+  -- told_the_same accept_bare_parts || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

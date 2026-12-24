@@ -831,6 +831,10 @@ pub def visit_uninitialized_var(visitor : TypeNodeHost, node : UninitializedVar)
   end
   t = visitor.child_type(node.declared_type)
   return false if t.nil?
+  # Hosted check_declare_var_type.
+  if node.declared_type.is_a?(Path) && t.is_a?(GenericClassType)
+    return visitor.refuse(node, "can't declare variable of generic non-instantiated type #{t.to_s}")
+  end
   declared = TypeQueries.virtual_type(t.as(Type))
   visitor.vars[name] = declared
   visitor.set_type(var, declared)

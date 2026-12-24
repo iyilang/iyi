@@ -5075,6 +5075,14 @@ pub class MainVisitor < TypeNodeHost
     uses
   end
 
+  # *written*, a local's declared type, gives a type parameter a generic with none of its own (`x : Array(Box)`), which only
+  # typing it as an expression says (hosted visit(TypeDeclaration)).
+  private def bare_generic_argument?(written : ASTNode) : Bool
+    return false unless written.is_a?(Generic)
+    answer = TypeLookup.new(type_node_system(@program).instances).lookup(@current_type, written)
+    answer.is_a?(LookupError) && answer.as(LookupError).message.ends_with?(" as a generic type argument yet, use a more specific type")
+  end
+
   def visit(node : TypeDeclaration) : Bool
     statements = @statements
     statement_index = @statement_index
@@ -5096,7 +5104,7 @@ pub class MainVisitor < TypeNodeHost
       return refuse(unbound, "undefined constant #{unbound}")
     end
     decl_found : Type? = nil
-    if node.var.is_a?(Var) && TypeOfFinder.within?(node.declared_type)
+    if node.var.is_a?(Var) && (TypeOfFinder.within?(node.declared_type) || bare_generic_argument?(node.declared_type))
       # Hosted main_visitor.cr 442-452 types a local's declared type as a type argument, so a `typeof` in it
       # names the type of its expressions where the declaration stands (`y : typeof(x) = 2`).
       bracket_type_args(1)
@@ -9620,9 +9628,8 @@ pub class MainVisitor < TypeNodeHost
   private def misused_macro(call_node : Call, name : String, owner : Type, count : Int32) : String?
     receiver = call_node.obj
     return nil if receiver && !receiver.is_a?(Path)
-    macros = macros_of(TypeQueries.instance_type(owner), name)
-    macros = macros_of(@program, name) if macros.nil? && receiver.nil?
-    return nil if macros.nil?
+    macros = macros_of_call(call_node, name, owner)
+    return nil if macros.nil? || macros.empty?
     named = [] of String
     if written = call_node.named_args
       written.each { |argument| named << argument.name }
@@ -9656,13 +9663,28 @@ pub class MainVisitor < TypeNodeHost
     "wrong number of arguments for macro '#{name}' (given #{count}, expected #{sizes.uniq.join(", ")})"
   end
 
-  private def macros_of(type : Type, name : String) : Array(Macro)?
-    found = type.lookup_macro?(name)
-    return nil if found.nil?
-    if type.is_a?(ModuleType) && (own = type.as(ModuleType).macros[name]?) && own.includes?(found)
-      return own
+  # The macros *call_node*, a call of no def, finds under its name (hosted Call#in_macro_target): its receiver's, or those of
+  # its scope, Object for a module's, the program and its file.
+  private def macros_of_call(call_node : Call, name : String, owner : Type) : Array(Macro)?
+    return macros_of(owner, name) if call_node.obj
+    if with_scope = @with_scope
+      found = macros_of(with_scope, name)
+      return found unless found.nil?
     end
-    [found] of Macro
+    found = macros_of(owner, name)
+    if found.nil? && !TypeQueries.instance_type(owner).is_a?(ClassType) && (object = @program.types["Object"]?)
+      found = macros_of(object, name)
+    end
+    found = macros_of(@program, name) if found.nil?
+    if found.nil? && (file = @program.file_module?(call_node.location))
+      found = file.macros_named(name)
+    end
+    found
+  end
+
+  private def macros_of(type : Type, name : String) : Array(Macro)?
+    holder = @program.macro_parent?(TypeQueries.instance_type(type))
+    holder.nil? ? nil : holder.macros_named(name)
   end
 
   # Hosted extract_missing_named_args: the parameters without a default that neither *count* arguments nor *named* give.
@@ -15911,7 +15933,7 @@ pub class MainVisitor < TypeNodeHost
     declared_instance = TypeQueries.instance_type(declared.as(Type))
     if declared_instance.is_a?(GenericClassType)
       generic = declared_instance.as(GenericClassType)
-      return refuse(node, "can't declare variable of generic non-instantiated type #{generic.to_s}(#{generic.type_vars.join(", ")})")
+      return refuse(node, "can't declare variable of generic non-instantiated type #{generic.to_s}")
     end
     if declared_instance.is_a?(GenericModuleType)
       return refuse(node, "can't use #{declared_instance.to_s} as the type of an instance variable yet, use a more specific type")

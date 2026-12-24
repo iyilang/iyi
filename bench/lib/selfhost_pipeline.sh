@@ -1928,7 +1928,7 @@ prove_mutation "a block made from a forwarded proc is not typed against an unrea
   '    if (blk = block) && !target_def.uses_block_arg? && type_of?(blk).nil? && untyped_reason?(blk).nil?' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_proc_broken "no overload matches 'Proc(String, String)#call' with type Int32" || status=1
 prove_mutation "a typeof in a local's declared type is looked up as a constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if node.var.is_a?(Var) && TypeOfFinder.within?(node.declared_type)' '    if false' -- \
+  '    if node.var.is_a?(Var) && (TypeOfFinder.within?(node.declared_type) || bare_generic_argument?(node.declared_type))' '    if false' -- \
   builds_mutation_check pipeline_typeof_declaration "undefined constant typeof(x)" || status=1
 FORWARD_REFUSED="read before assignment to local variable 'block'"
 prove_mutation "an untyped captured block parameter is not typed as a proc" "$REPO/src/compiler/semantic/main_visitor.iyi" \

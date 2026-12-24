@@ -421,10 +421,6 @@ pub abstract class Type
     false
   end
 
-  def lookup_macro?(name : String) : Macro?
-    nil
-  end
-
   def nil_type? : Bool
     full_name == "Nil"
   end
@@ -1292,6 +1288,24 @@ pub abstract class ModuleType < NamedType
   def lookup_scope_macro?(call : Call) : Macro | Bool | Nil
     instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
     instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
+  end
+
+  # The macros named *name* a call in this type's scope finds, whatever they take (hosted Type#lookup_macros); none in the
+  # list when a def of the name hides them.
+  def macros_named(name : String, seen : Set(UInt64) = Set(UInt64).new) : Array(Macro)?
+    return nil if seen.includes?(object_id)
+    seen.add(object_id)
+    if list = @macros[name]?
+      return list unless list.empty?
+    end
+    return [] of Macro if @defs.has_key?(name)
+    @parents.each do |parent|
+      if walked = macro_parent?(parent)
+        found = walked.macros_named(name, seen)
+        return found unless found.nil?
+      end
+    end
+    nil
   end
 
   # A type already searched on this walk is not searched again (seen): the

@@ -790,7 +790,7 @@ pub class LiteralExpander < Transformer
     checked = @program.has_flag?("strict_multi_assign") || middle_splat
     tv = temp_var
     assigns = [] of ASTNode
-    assigns << Assign.new(tv.clone, value)
+    assigns << placed(Assign.new(tv.clone, value), value)
     if checked
       size_call = Call.new(tv.clone, "size")
       if middle_splat
@@ -799,7 +799,7 @@ pub class LiteralExpander < Transformer
         size_comp = Call.new(size_call, "!=", [NumberLiteral.new(count.to_s)] of ASTNode)
       end
       index_error = Call.new(Path.global(["IndexError"] of String), "new", [StringLiteral.new("Multiple assignment count mismatch")] of ASTNode)
-      assigns << If.new(size_comp, Call.global("raise", index_error))
+      assigns << placed(If.new(size_comp, Call.global("raise", index_error)), value)
     end
     i = 0
     while i < count
@@ -807,7 +807,7 @@ pub class LiteralExpander < Transformer
       if i == splat_at
         if !splat_underscore
           range = RangeLiteral.new(NumberLiteral.new(i.to_s), NumberLiteral.new((i - count).to_s), false)
-          assigns << transform_multi_assign_target(target, Call.new(tv.clone, "[]", [range] of ASTNode))
+          assigns << transform_multi_assign_target(target, placed(Call.new(tv.clone, "[]", [range] of ASTNode), value))
         end
       else
         index = i
@@ -815,7 +815,7 @@ pub class LiteralExpander < Transformer
           index = i - count
         end
         indexer = NumberLiteral.new(index.to_s)
-        assigns << transform_multi_assign_target(target, Call.new(tv.clone, "[]", [indexer] of ASTNode))
+        assigns << transform_multi_assign_target(target, placed(Call.new(tv.clone, "[]", [indexer] of ASTNode), value))
       end
       i += 1
     end

@@ -764,7 +764,10 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, splat_restriction, element) if answer.error
             answered = answer.type
             exact = false unless answered.nil? || CallMatch.covers?(element, answered)
-            answered = CallMatch.free_cast(splat_restriction.as(ASTNode), signature, i, match_free, bound) if answered.nil?
+            if answered.nil?
+              answered = CallMatch.free_cast(splat_restriction.as(ASTNode), signature, i, match_free, bound)
+              narrowed = true # the body binds T as here, not from the literal's own type
+            end
             return MatchAttempt.none if answered.nil?
             matched << answered
             declared << answered

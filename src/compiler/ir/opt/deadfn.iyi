@@ -111,10 +111,11 @@ pub def run_deadfn(mod : Module) : Bool
   true
 end
 
-# A constant a call passes: a number or a null pointer, or the address of a global.
+# A constant a call passes: a number of one word or a null pointer, or the address of a global. A wider number is kept as words.
 def passed_constant?(value : Value) : Bool
   return true if value.is_a?(Global)
-  value.is_a?(Inst) && (value.as(Inst).op == Op::ConstInt || value.as(Inst).op == Op::ConstNull)
+  return false unless value.is_a?(Inst)
+  value.as(Inst).op == Op::ConstNull || (value.as(Inst).op == Op::ConstInt && value.type.bits <= 64) # fixed-params-one-word
 end
 
 def same_constant?(a : Value, b : Value) : Bool

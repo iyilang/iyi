@@ -432,6 +432,7 @@ fixture_check deadfn asm_dotted keep
 # behind an update, a loop's test made ahead of it, a copy of all of an array, and the words of a union.
 fixture_check fixed-params one changed
 fixture_check fixed-params keep keep
+fixture_check fixed-params wide_keep keep
 fixture_check cfg-simplify tags changed
 fixture_check cfg-simplify tags_keep keep
 fixture_check ifconv wrap changed
@@ -1401,8 +1402,8 @@ prove_mutation 'ILD: a loop holds only the blocks that end in its back-edge' src
   -- mutation_check ILD inline loop_site_deep || fail 'ILD was not caught'
 mutation_result ILD
 prove_mutation 'SP1: a change leaves the passes before it settled' src/compiler/ir/opt/pipeline.iyi \
-  '  fn.settled = 0_u64 if changed # mutation SP1: a change unsettles every pass' \
-  '  fn.settled = 0_u64 if false # mutation SP1: a change unsettles every pass' \
+  '  fn.settled = fn.settled & undisturbed(id) if changed # mutation SP1: a change unsettles the passes it brings work' \
+  '  nil # mutation SP1: a change unsettles the passes it brings work' \
   -- mutation_check SP1 release full release || fail 'SP1 was not caught'
 mutation_result SP1
 prove_mutation 'KT1: two keys with the same first slot are one key' src/compiler/ir/opt/cse.iyi \
@@ -3026,6 +3027,11 @@ prove_mutation 'FP2: a function whose address is taken has its calls alone' src/
   '   # fixed-params-entered' \
   -- mutation_check FP2 fixed-params keep || fail 'FP2 was not caught'
 mutation_result FP2
+prove_mutation 'FP3: a number of two words is passed as its low one' src/compiler/ir/opt/deadfn.iyi \
+  '(value.as(Inst).op == Op::ConstInt && value.type.bits <= 64) # fixed-params-one-word' \
+  'value.as(Inst).op == Op::ConstInt # fixed-params-one-word' \
+  -- mutation_check FP3 fixed-params wide_keep || fail 'FP3 was not caught'
+mutation_result FP3
 prove_mutation 'WM1: a signed step that may leave its type is a wrap around' src/compiler/ir/opt/ifconv.iyi \
   '    next unless phi.args[at] == sum && (sum.args[0] == x || sum.args[1] == x) && signed_same?(test.args[0], x) # wrap-same-index' \
   '    next unless phi.args[at] == sum && (sum.args[0] == x || sum.args[1] == x) && true # wrap-same-index' \

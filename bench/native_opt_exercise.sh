@@ -120,7 +120,10 @@ PY
     if [ "$label" = M3 ] && grep -Fq 'BUG: erase of a used value' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
-    if [ "$label" = FO4 ] && grep -Fq 'arithmetic overflow' "$WORK/mut-actual.err"; then
+    if { [ "$label" = FO4 ] || [ "$label" = RG12 ]; } && grep -Fq 'arithmetic overflow' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
+    if [ "$label" = TH13 ] && grep -Fq 'BUG: operand use already registered' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
     echo "mutant $label could not be run (status $rc)" >&2

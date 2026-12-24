@@ -1078,9 +1078,9 @@ or_end_proof() {
 or_end_proof "an Or ends where its left side does" \
   'left = Or.new(left, right).at(location).at_end(right)' \
   'left = Or.new(left, right).at(location).at_end(left)'
-or_end_proof "an Or has no end location" \
+or_end_proof "an Or has no start location" \
   'left = Or.new(left, right).at(location).at_end(right)' \
-  'left = Or.new(left, right).at(location)'
+  'left = Or.new(left, right).at_end(right)'
 
 echo
 echo "== 4. Malformed-input and boundary rejection checks"

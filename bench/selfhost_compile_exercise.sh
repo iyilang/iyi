@@ -5126,8 +5126,8 @@ mutate_compiler_source "a yielded proc literal captures nothing" \
 # Hosted's cleanup rewrites the call.
 mutate_compiler_source "a primitive reads only positional arguments" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '    unless written_in_order?(node, arguments)' \
-  '    unless arguments.empty?' \
+  '    unless splatted || written_in_order?(node, arguments)' \
+  '    unless splatted || arguments.empty?' \
   -- check_port_fn named_primitive_port
 # The member the arm's instance names is read.
 mutate_compiler_source "a dispatched tuple index reads the first member" \

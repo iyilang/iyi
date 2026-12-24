@@ -15640,8 +15640,8 @@ pub class MainVisitor < TypeNodeHost
     body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0
     if bt = inner.merge_jump_values(body_type, inner.return_types)
       if rt = declared
-        merged = @program.type_merge(bt, rt)
-        if merged != rt
+        # Hosted ProcLiteral#update (bindings.cr 604-620): a proc written to return Nil drops what its body answers.
+        if !rt.nil_type? && @program.type_merge(bt, rt) != rt
           return refuse(node, "expected Proc to return #{rt.to_s}, not #{bt.to_s}")
         end
       else
@@ -15690,20 +15690,19 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A proc pointer, typed as the hosted MainVisitor#visit(ProcPointer) decides (main_visitor.cr 1462-1499): a
-  # receiver-less pointer and a pointer on a path that is not a lib are expanded into a proc literal that calls
-  # the target, and the pointer takes the expansion's type. Refused by name, not ported: a pointer that closes
-  # over a variable (its closure is refused in cleanup_transformer.cr 2297-2330, not ported), a lib function
-  # (main_visitor.cr 1501-1547), any other receiver, and the macro refusal (1474-1481).
+  # receiver-less pointer, one on a variable, whose value a temporary holds, and one on a path that is not a lib are
+  # expanded into a proc literal that calls the target, and the pointer takes the expansion's type. One that names a
+  # macro is refused. Refused by name, not ported: a lib function (main_visitor.cr 1501-1547) and any other receiver.
   def visit(node : ProcPointer) : Bool
     obj = node.obj
     if obj
       obj.accept(self)
     end
-    if obj.nil?
-      return proc_pointer_expansion(node)
+    if message = macro_pointer(node)
+      return refuse(node, message)
     end
-    if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
-      return refuse(node, "a proc pointer that closes over a variable is not ported yet: #{node.name}")
+    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
+      return proc_pointer_expansion(node)
     end
     if obj.is_a?(Path)
       owner = child_type(obj)
@@ -15714,6 +15713,21 @@ pub class MainVisitor < TypeNodeHost
       return proc_pointer_expansion(node)
     end
     refuse(node, "a proc pointer on this receiver is not ported yet: #{node.name}")
+  end
+
+  # Hosted's refusal of a proc pointer that names a macro (main_visitor.cr 1484-1493), nil when it names none.
+  private def macro_pointer(node : ProcPointer) : String?
+    obj = node.obj
+    receiver = obj.nil? ? nil : type_of?(obj)
+    return nil if obj && (receiver.nil? || !obj.is_a?(Path))
+    owner = receiver || @scope || @current_type
+    arguments = [] of ASTNode
+    node.args.each { |arg| arguments << arg }
+    call = Call.new(obj, node.name, arguments).at(node).as(Call)
+    macros = macros_of_call(call, node.name, owner)
+    return nil if macros.nil? || macros.none? { |definition| @program.macro_matches_call?(definition, call) }
+    where = receiver ? " for #{receiver.to_s}" : ""
+    "undefined method '#{node.name}'#{where}\n\n'#{node.name}' exists as a macro, but macros can't be used in proc pointers"
   end
 
   # The expansion of a proc pointer (literal_expander.cr 1225-1251), visited in place of the pointer, which takes

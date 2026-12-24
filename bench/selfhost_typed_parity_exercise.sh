@@ -708,9 +708,9 @@ PY
 
   prove_mutation "a proc pointer with no receiver is refused, not expanded (main_visitor.cr 1487-1490)" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if obj.nil?
+    '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
       return proc_pointer_expansion(node)' \
-    '    if obj.nil?
+    '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
       return refuse(node, "a proc pointer with no receiver is refused in this mutant")' \
     "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
 

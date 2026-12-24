@@ -45,7 +45,7 @@ module compiler/lower/call
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, Splat}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
@@ -400,7 +400,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     end
   end
   if primitive && primitive != "enum_new" && low.analysed.call_arguments[node]?
-    unless written_in_order?(node, arguments)
+    # `h.call(*pair)` passes the elements of a variable, which the splat put in their place.
+    splatted = node.named_args.nil? && node.args.any? { |arg| arg.is_a?(Splat) }
+    unless splatted || written_in_order?(node, arguments)
       pending_visit_node("a primitive called with named arguments out of order or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
     end
     # `x.fdiv(other: 2)`: hosted's cleanup rewrites the call to its positional arguments, which the primitives read.

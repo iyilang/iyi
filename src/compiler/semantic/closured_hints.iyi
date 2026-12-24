@@ -48,6 +48,11 @@ pub class PointerRead
   end
 end
 
+# The closure analysis of one typed body, for ClosuredHints.adopt_in_place: what it finds goes to ClosuredHints.found.
+pub abstract class ClosureAnalysis
+  abstract def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
+end
+
 # Hosted types every read of a variable that a proc literal or captured block closes over and that is assigned again
 # (MainVisitor#check_mutably_closured) by binding the read to the variable's MetaVar, so it has the type of every value
 # the variable is ever assigned, later ones included. Which reads hosted binds depends on the order it meets them and on
@@ -57,6 +62,14 @@ end
 # union as it is typed, the statements from the first of them typed again until it settles (MainVisitor
 # visit(Expressions)). The analysis then checks every read again, so a read typed otherwise is still refused.
 pub class ClosuredHints
+  # What walks one def's closures once its body is typed, or the top-level code's (closures.iyi's ClosureProbe, which
+  # needs the body typer this module comes before).
+  @@analysis : ClosureAnalysis? = nil
+  # Whether a body is typed again on the spot, in passes, when its own closure analysis finds reads to give the union
+  # (MainVisitor#closured_in_place?), and whether this run did. Such a run that is refused in the end is no answer: the
+  # program is compiled again without it (Compiler#compile).
+  @@in_place = true
+  @@in_place_used = false
   @@active = ClosuredHints.new
   @@found = ClosuredHints.new
   # The defs (by node) whose typing met a proc literal or a captured block this run, and whether top-level code did:
@@ -114,9 +127,51 @@ pub class ClosuredHints
     @@retries = value
   end
 
+  def self.analysis=(value : ClosureAnalysis?) : Nil
+    @@analysis = value
+  end
+
+  def self.in_place? : Bool
+    @@in_place && @@retries
+  end
+
+  def self.in_place_used? : Bool
+    @@in_place_used
+  end
+
+  # The body of `def_node` (nil: the top-level code *root*), typed now, met a closure, and its analysis finds reads this run
+  # did not type with the union: they join the hints this run types with, and the body is to be typed again.
+  def self.adopt_in_place(def_node : Def?, self_type : Type?, root : ASTNode) : Bool
+    analysis = @@analysis
+    return false if analysis.nil?
+    if d = def_node
+      return false unless @@closure_defs.has_key?(d)
+    elsif !@@closure_top
+      return false
+    end
+    kept = @@found
+    @@found = ClosuredHints.new
+    analysis.as(ClosureAnalysis).walk(def_node, self_type, root)
+    grew = found_new?
+    @@active.adopt_from(@@found) if grew
+    @@found = kept
+    @@in_place_used = true if grew
+    grew
+  end
+
+  # The next typings of the program start from source with no hints, and none is made on the spot.
+  def self.abandon_in_place : Nil
+    reset
+    @@retries = true
+    @@in_place = false
+  end
+
   # A compilation starts with no hints.
   def self.reset : Nil
     @@retries = false
+    @@in_place = true
+    @@in_place_used = false
+    @@analysis = nil
     @@active = ClosuredHints.new
     @@found = ClosuredHints.new
     @@closure_defs = NodeMap(Bool).new

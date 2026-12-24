@@ -27,7 +27,7 @@ import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_m
 import compiler/semantic/instance_vars::{ancestor_holders, check_class_var_ancestors, holder_label, instance_var_holder}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
-import compiler/syntax/ast::{RegexOptions, Unreachable, Visibility}
+import compiler/syntax/ast::{CapturingDefs, RegexOptions, Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/closured_hints::{ClosuredHints, ClosuredMeta, PointerRead}
 import compiler/semantic/late_instances::{LateInstances}
@@ -677,6 +677,8 @@ pub class DeclaredSettle
   # ClosuredHints#read_log's size when this pass started, and whether the list's passes settle closured reads too.
   property closured_mark : Int32 = 0
   property closured : Bool = false
+  # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
+  property in_place : Bool = false
 
   def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
@@ -1434,6 +1436,8 @@ pub class MainVisitor < TypeNodeHost
   getter declared_settle_limit : NodeMap(Int32) = NodeMap(Int32).new
   # The same for the first statement holding a read or assignment the closured hints name (closured_settle_index).
   getter closured_settle_from : NodeMap(Int32) = NodeMap(Int32).new
+  # Whether the body of a def (as written) holds a closure at all (ClosureScan), asked once for its instances.
+  @closing_defs : NodeMap(Bool) = NodeMap(Bool).new
   # The one-statement bodies held in a list to type them in passes (accept_settled_body).
   property settle_wrappers : NodeMap(Expressions) = NodeMap(Expressions).new
   property def_nil_resets : NodeMap(Set(String))
@@ -5552,7 +5556,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Expressions) : Bool
+    is_root = false
     if !@program.initializer_symbols_numbered && @current_def.nil? && @current_type.is_a?(SemanticProgram)
+      is_root = true
       @program.initializer_symbols_numbered = true
       number_initializer_symbols(node)
     end
@@ -5602,6 +5608,10 @@ pub class MainVisitor < TypeNodeHost
       # statement that reads or assigns a hinted one, the list is typed in passes until no union widens after a read.
       closured_from = closured_settle_index(node, i)
       settle_from = closured_from if closured_from >= 0 && (settle_from < 0 || closured_from < settle_from)
+      # Which reads those are is known once the body is typed. A body that may have some is typed in passes from the first
+      # statement with such a variable, so its own analysis can have it typed again here and not the program from source.
+      in_place_from = is_root || whole_def_body?(node) ? closured_candidate_index(node, i) : -1
+      settle_from = in_place_from if in_place_from >= 0 && (settle_from < 0 || in_place_from < settle_from)
       log_mark = @declared_log.size
       settle : DeclaredSettle? = nil
       settle_dead_mark = 0
@@ -5612,6 +5622,7 @@ pub class MainVisitor < TypeNodeHost
             started.stale_mark = @speculation.stale_hits
             started.fresh_before = @speculation.fresh
             started.closured = closured_from >= 0
+            started.in_place = in_place_from >= 0
             started.closured_mark = ClosuredHints.active.read_log.size
             settle = started
             @speculation.depth = @speculation.depth + 1
@@ -5663,6 +5674,10 @@ pub class MainVisitor < TypeNodeHost
         # A mutably closured variable's union widened after a read of it was typed (ClosuredHints): the pass is typed
         # again with nothing it refused kept, since every read it typed may have been narrower than hosted's.
         closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)
+        if pass.in_place && !widened && !closured_widened && @refusals.size == pass.refusal_mark && closured_in_place?(node)
+          pass.closured = true
+          closured_widened = true
+        end
         # Hosted types a statement once, with what its locals hold when it is reached, and reports what fails there;
         # a later write widens the binding, and what hosted types after that write sees the wider type. A refusal
         # met before the pass's first widening write is hosted's, and the pass keeps it; a later one is typed again.
@@ -5901,6 +5916,51 @@ pub class MainVisitor < TypeNodeHost
     end
     wrapper.accept(self)
     nil
+  end
+
+  # `node` is the body of the def being typed.
+  def whole_def_body?(node : Expressions) : Bool
+    if d = @current_def
+      return d.body.object_id == node.object_id
+    end
+    false
+  end
+
+  # The first statement of `node`, a whole body, with a variable a closure of it may close over and that is assigned again,
+  # or -1 (ClosuredCandidates).
+  def closured_candidate_index(node : Expressions, from : Int32) : Int32
+    return -1 unless ClosuredHints.in_place?
+    d = @current_def
+    if d
+      origin = d.origin || d
+      closes = @closing_defs[origin]?
+      if closes.nil?
+        closes = ClosureScan.within?(node)
+        @closing_defs[origin] = closes
+      end
+      return -1 unless closes
+    end
+    scan = ClosuredCandidates.new
+    if d
+      d.args.each { |arg| scan.assign(arg.name) }
+    end
+    j = from
+    while j < node.expressions.size
+      scan.statement = j
+      node.expressions[j].accept(scan)
+      j = j + 1
+    end
+    scan.first_statement
+  end
+
+  # The closure analysis of the body just typed finds reads hosted types with the union of a variable's assignments that
+  # this typing gave the flow's type: they are hints now, and the body's lists look for them again.
+  def closured_in_place?(node : Expressions) : Bool
+    owner = @scope
+    owner = nil if owner.is_a?(SemanticProgram)
+    return false unless ClosuredHints.adopt_in_place(@current_def, owner, node)
+    @closured_settle_from.clear
+    true
   end
 
   def closured_settle_index(node : Expressions, from : Int32) : Int32
@@ -16101,6 +16161,112 @@ class ClosuredHintScan < Visitor
       end
     end
     true
+  end
+end
+
+# Whether a tree holds a proc literal, or a block a call may capture (CapturingDefs).
+class ClosureScan < Visitor
+  getter found : Bool = false
+
+  def self.within?(node : ASTNode) : Bool
+    scan = ClosureScan.new
+    node.accept(scan)
+    scan.found
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @found
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(ProcLiteral)
+      @found = true
+    elsif node.is_a?(Call)
+      call = node.as(Call)
+      @found = true if !call.block.nil? && CapturingDefs.includes?(call.name)
+    end
+    !@found
+  end
+end
+
+# The variables of a body that a proc literal or a block a call may capture closes over, and that are assigned more than
+# once or inside it. Told from the text alone, so some are none: the closure analysis of the typed body decides
+# (MainVisitor#closured_in_place?).
+class ClosuredCandidates < Visitor
+  property statement : Int32 = 0
+  # Name -> the first statement it is in outside a closure.
+  @first = Hash(String, Int32).new
+  @assigns = Hash(String, Int32).new
+  @captured = Set(String).new
+  @captured_blocks = Set(UInt64).new
+  @depth : Int32 = 0
+
+  def assign(name : String) : Nil
+    @assigns[name] = (@assigns[name]? || 0) + (@depth > 0 ? 2 : 1)
+    mention(name)
+  end
+
+  def mention(name : String) : Nil
+    if @depth > 0
+      @captured.add(name)
+    elsif !@first.has_key?(name)
+      @first[name] = @statement
+    end
+    nil
+  end
+
+  def first_statement : Int32
+    found = -1
+    @captured.each do |name|
+      next if (@assigns[name]? || 0) < 2
+      if at = @first[name]?
+        found = at if found < 0 || at < found
+      end
+    end
+    found
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(ProcLiteral)
+      enclosed(node.as(ProcLiteral).def.body)
+      return false
+    elsif node.is_a?(Block)
+      return true unless @captured_blocks.includes?(node.object_id)
+      enclosed(node.as(Block).body)
+      return false
+    elsif node.is_a?(Var)
+      mention(node.as(Var).name)
+    elsif node.is_a?(Assign)
+      add_target(node.as(Assign).target)
+    elsif node.is_a?(OpAssign)
+      add_target(node.as(OpAssign).target)
+    elsif node.is_a?(MultiAssign)
+      node.as(MultiAssign).targets.each { |target| add_target(target) }
+    elsif node.is_a?(TypeDeclaration)
+      add_target(node.as(TypeDeclaration).var)
+    elsif node.is_a?(Out)
+      add_target(node.as(Out).exp)
+    elsif node.is_a?(Call)
+      call = node.as(Call)
+      if block = call.block
+        @captured_blocks.add(block.object_id) if CapturingDefs.includes?(call.name)
+      end
+      if macro_expansion = call.expanded
+        macro_expansion.accept(self)
+      end
+    end
+    true
+  end
+
+  def enclosed(body : ASTNode) : Nil
+    @depth = @depth + 1
+    body.accept(self)
+    @depth = @depth - 1
+    nil
+  end
+
+  def add_target(target : ASTNode) : Nil
+    assign(target.as(Var).name) if target.is_a?(Var)
+    nil
   end
 end
 

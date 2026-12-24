@@ -4084,6 +4084,21 @@ pub class ProcPointer < ASTNode
   end
 end
 
+# The names of the defs that read their block parameter (Def#uses_block_arg), so a block passed to them becomes a proc. A
+# call is resolved only as it is typed: before that, one of these names is what tells that its block may be captured.
+pub class CapturingDefs
+  @@names = Set(String).new
+
+  def self.add(name : String) : Nil
+    @@names.add(name)
+    nil
+  end
+
+  def self.includes?(name : String) : Bool
+    @@names.includes?(name)
+  end
+end
+
 pub class Def < ASTNode
   property name : String
   property args : Array(Arg)

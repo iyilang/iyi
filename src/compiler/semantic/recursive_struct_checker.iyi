@@ -97,12 +97,6 @@ pub class RecursiveStructChecker
     nil
   end
 
-  private def refuse(target : Type) : NoReturn
-    note = target.is_a?(AliasType) ? " (recursive aliases are structs)" : ""
-    named = target.is_a?(GenericClassInstanceType) ? target.as(GenericClassInstanceType).generic_type : target
-    raise_at_place(named.first_location, "recursive struct #{target.to_s} detected#{note}\n\n  #{@path.map { |step| step[1] }.join(" -> ")}\n\nThe struct #{target.to_s} has, either directly or indirectly,\nan instance variable whose type is, eventually, this same\nstruct. This makes it impossible to represent the struct\nin memory, because the size of this instance variable depends\non the size of this struct, which depends on the size of\nthis instance variable, causing an infinite cycle.\n\nYou should probably be using classes here, as classes\ninstance variables are always behind a pointer, which makes\nit possible to always compute a size for them.")
-  end
-
   def check_members(target : Type, current : Type, members : Array(Type)) : Nil
     @checked.add(current.object_id)
     push("", current)
@@ -125,7 +119,7 @@ pub class RecursiveStructChecker
     @path_types.pop
   end
 
-  def refuse(target : Type) : NoReturn
+  private def refuse(target : Type) : NoReturn
     note = target.is_a?(AliasType) ? " (recursive aliases are structs)" : ""
     steps = [] of String
     @path_types.each_with_index do |type, i|

@@ -57,6 +57,12 @@ pub class Match
   # took them in another order (CallMatch.attempt), or took some members of a union argument (`x : T | Array(T)` given
   # `Array(Int32) | String` binds T to Int32 and takes the array, which alone binds T to itself). The def's body reads those.
   property kept_bound : Hash(String, Type)? = nil
+  # The match answers every call that asks what the first did (CallMemo). Those with no block and no named argument on one
+  # receiver take one instance of the def: its key, its place in the instance table, and that receiver.
+  property shared : Bool = false
+  property instance_key : String? = nil
+  property instance_slot : Int32 = -1
+  property instance_owner : Type? = nil
 
   def initialize(@definition : Def, @arg_types : Array(Type), @owner : Type, @defining : ModuleType, @exact : Bool, @named_arg_types : Array(NamedArgumentType) = [] of NamedArgumentType, @declared : Array(Type) = [] of Type, @bound : Hash(String, Type) = Hash(String, Type).new)
   end

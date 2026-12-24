@@ -824,6 +824,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
   "$REPO"/bench/fixtures/syntax_implicit_rescue.iyi \
   "$REPO"/bench/fixtures/syntax_dotted_import.iyi \
+  "$REPO"/bench/fixtures/syntax_names_after_dot.iyi \
   "$REPO"/bench/fixtures/syntax_paren_types.iyi; do
   fixture_name="${fixture#"$REPO/"}"
   fixture_native="$(native_path "$fixture")"
@@ -2013,8 +2014,8 @@ prove_mutation "a short block's indexed store is read as an index with one more 
   '        indexed.name = "#{indexed.name}="' \
   '        indexed.name = indexed.name' -- short_block_syntax_matches || status=1
 prove_mutation "a short block's bang is no negation" "$PARSER" \
-  '      return parse_atomic_method_suffix(Not.new(obj).at_end(end_location).at(location), location)' \
-  '      return parse_atomic_method_suffix(obj.at_end(end_location).at(location), location)' -- short_block_syntax_matches || status=1
+  '      return parse_atomic_method_suffix(parse_negation_suffix(obj).at(location), location)' \
+  $'      parse_negation_suffix(obj)\n      return parse_atomic_method_suffix(obj, location)' -- short_block_syntax_matches || status=1
 
 named_forward_syntax_matches || status=1
 prove_mutation "parenthesized named arguments cannot precede a forwarded block" "$PARSER" \
@@ -2158,6 +2159,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi \
     "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
     "$REPO"/bench/fixtures/syntax_dotted_import.iyi \
+    "$REPO"/bench/fixtures/syntax_names_after_dot.iyi \
     "$REPO"/bench/fixtures/syntax_paren_types.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
       invalid_mutant "could not convert fixture path: $fixture"
@@ -2260,12 +2262,10 @@ run_proof_in "mutation 24: a heredoc is not read with its indent removed" "$PARS
 run_proof_in "mutation 25: a begin block gets the paren keyword" "$PARSER" \
   "      node.keyword = Expressions::Keyword::Begin" "      node.keyword = Expressions::Keyword::Paren"
 run_proof_in "mutation 26: &.name with a local of that name reads the local" "$PARSER" \
-  "      if is_var && !call_only" "      if is_var"
+  "      elsif is_var && !call_only" "      elsif is_var"
 run_proof_in "mutation 26b: a brace block after a local does not make it a call" "$PARSER" \
-  "        if @token.type == TokenKind::OP_LCURLY
-          # hosted parser.cr 6380-6402" \
-  "        if false && @token.type == TokenKind::OP_LCURLY
-          # hosted parser.cr 6380-6402"
+  $'arguments came first.\n      block = parse_curly_block(nil)' \
+  $'arguments came first.\n      block = is_var ? nil : parse_curly_block(nil)'
 run_proof_in "mutation 27: a comma does not continue a call across the line break" "$PARSER" \
   $'        next_token_skip_space_or_newline\n        if (@token.keyword == Keyword::END' \
   $'        next_token_skip_space\n        if (@token.keyword == Keyword::END'
@@ -2350,8 +2350,8 @@ run_proof_in "mutation 39: var? searches every enclosing scope, not only the inn
   $'    i = @var_scopes.size - 1\n    while i >= 0\n      return true if @var_scopes[i].includes?(name)\n      i = i - 1\n    end\n    false'
 # Mutation 40: a proc literal is isolated, so an outer local inside it is a call.
 run_proof_in "mutation 40: a proc literal is isolated, so an outer local is a call" "$PARSER" \
-  $'    with_lexical_var_scope do\n      params.each' \
-  $'    with_isolated_var_scope do\n      params.each'
+  $'    literal = with_lexical_var_scope do\n      params.each' \
+  $'    literal = with_isolated_var_scope do\n      params.each'
 # Mutation 41: a block is isolated, so an outer local inside it is a call.
 run_proof_in "mutation 41: a block is isolated, so an outer local is a call" "$PARSER" \
   $'    body = with_lexical_var_scope do\n      all_names' \
@@ -2617,6 +2617,21 @@ run_proof_in "mutation 95: a do block after an argument call's own arguments goe
 run_proof_in "mutation 96: a do block after a local's name is lost" "$PARSER" \
   "      if is_var && !force_call && block.nil?" \
   "      if is_var && !force_call"
+run_proof_in "mutation 97: a bang after a dot is no negation" "$PARSER" \
+  $'        if @token.type == TokenKind::OP_BANG\n          res = parse_negation_suffix(res).at(location)' \
+  $'        if false\n          res = parse_negation_suffix(res).at(location)'
+run_proof_in "mutation 98: an operator after a dot opens a literal" "$PARSER" \
+  $'        @wants_def_or_macro_name = true\n        next_token_skip_space_or_newline\n        @wants_def_or_macro_name = false' \
+  '        next_token_skip_space_or_newline'
+run_proof_in "mutation 99: a range with no end goes on past an arrow" "$PARSER" \
+  '@token.type == TokenKind::OP_SEMICOLON || @token.type == TokenKind::OP_EQ_GT || @token.type == TokenKind::NEWLINE' \
+  '@token.type == TokenKind::OP_SEMICOLON || @token.type == TokenKind::NEWLINE'
+run_proof_in "mutation 100: a quoted heredoc's name ends at a space" "$LEXER" \
+  'if Lexer.ident_part?(char) || has_single_quote' \
+  'if Lexer.ident_part?(char)'
+run_proof_in "mutation 101: a proc in a defer is a part of it" "$PARSER" \
+  $'    inside_defer = @inside_defer\n    @inside_defer = 0\n    literal' \
+  $'    inside_defer = @inside_defer\n    literal'
 prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
   '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
   '      nil' -- refusal_text_hold || status=1

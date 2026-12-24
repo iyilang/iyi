@@ -26,9 +26,10 @@ import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/error_text::{ErrorEdit}
 import compiler/foundation/location::{Location}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, ModuleType, PortWarnings, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
+import compiler/semantic/top_level::{AliasType, ModuleType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
@@ -158,7 +159,9 @@ pub class UnsafeCheck < Visitor
     root.accept(declared)
     typed = Set(String).new
     @visitor.typed_instances.each do |instance|
-      typed.add(instance.definition.location.to_s) if @visited.includes?(instance.definition.object_id)
+      place = instance.definition.location
+      next if place.nil? || !candidates.includes?(place.filename)
+      typed.add(place.to_s) if @visited.includes?(instance.definition.object_id)
     end
     candidates.each do |file|
       next if declared.places.any? { |place| place.filename == file && !typed.includes?(place.to_s) }
@@ -264,12 +267,12 @@ pub class UnsafeCheck < Visitor
     end
     pointer_typed(node)
     each_target(node) do |target|
-      if contract = contract_of(target)
+      if (contract = contract_of(target)) && told_place(node)
         note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise", contract_hint(target), "calls `#{target.name}`, whose caller keeps `#{contract}`")
       end
     end
     if lib_call = @visitor.lib_call_target?(node)
-      if c_fun = lib_call.lib_fun
+      if (c_fun = lib_call.lib_fun) && told_place(node)
         note(node, "`#{c_fun.name}` is a C function the compiler does not check", "", "calls the C function `#{c_fun.name}`")
       end
     end
@@ -460,6 +463,7 @@ pub class UnsafeCheck < Visitor
     return if typed.nil?
     type = typed.as(Type)
     return unless pointer_in?(type)
+    return if told_place(node).nil?
     shown = type.full_name
     if node.is_a?(Call)
       call = node.as(Call)
@@ -597,10 +601,10 @@ pub class UnsafeCheck < Visitor
   # How the message names the def's owner: the receiver it was typed for.
   def owner_name(target : Def) : String
     if owner = @instance_owner[target.object_id]?
-      return owner.full_name
+      return owner.is_a?(SemanticProgram) ? "<Program>" : owner.full_name
     end
     if declared = @program.def_owner(target)
-      return declared.full_name
+      return declared.is_a?(SemanticProgram) ? "<Program>" : declared.full_name
     end
     "<Program>"
   end
@@ -660,19 +664,26 @@ pub class UnsafeCheck < Visitor
     "#{vowel ? "an" : "a"} #{name}'s"
   end
 
+  # Where an operation *node* does is to be told, or nil: nothing is told of what the compiler wrote, of a file that is no
+  # iyi source, nor of a marked module, which is noted as having used its mark. Most operations are the runtime's own, so
+  # what is said of one is written only once this has given its place.
+  private def told_place(node : ASTNode) : Location?
+    return nil if @exempt > 0
+    found = written_at(node)
+    return nil if found.nil?
+    file = found.filename
+    return nil if file.empty? || !file.ends_with?(".iyi")
+    file = canonical(file)
+    return found unless @marked.includes?(file)
+    @used.add(file)
+    nil
+  end
+
   # *reason* is what `iyi fix` writes into the mark.
   def note(node : ASTNode, what : String, hint : String, reason : String) : Nil
-    return if @exempt > 0
-    found = written_at(node)
-    return if found.nil?
-    at = found.as(Location)
-    file = at.filename
-    return if file.empty? || !file.ends_with?(".iyi")
-    file = canonical(file)
-    if @marked.includes?(file)
-      @used.add(file)
-      return
-    end
+    at = told_place(node)
+    return if at.nil?
+    file = canonical(at.filename)
     places = @places[file]? || Set(String).new
     places.add("#{at.line_number}:#{at.column_number}")
     @places[file] = places

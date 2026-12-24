@@ -247,6 +247,14 @@ prove_mutation "a proc or a tuple is not restricted by its parts" "$SEMANTIC/res
   '    return nil if parts.nil? || parts.size != types.size' \
   '    return nil if parts.nil? || parts.size == types.size' \
   -- told_the_same accept_bare_parts || status=1
+prove_mutation "the parser warns about nothing" "$REPO/src/compiler/syntax/lexer.iyi" \
+  '      told.each { |warning| PortWarnings.add(warning[0], 1, warning[1]) }' \
+  '      nil' \
+  -- told_the_same accept_colon_warnings || status=1
+prove_mutation "a splat target takes any one value" "$SEMANTIC/main_visitor.iyi" \
+  '    if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) }' \
+  '    if false && (node.targets.any? { |target| target.is_a?(Splat) }' \
+  -- told_the_same splat_target_array || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

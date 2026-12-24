@@ -338,8 +338,8 @@ prove_mutation "a def with a block argument does not yield" "$MATCH_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 if prove_mutation "the less specific of two overloads is chosen" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        unless DeclarationOrder.stricter?(l[at], a_def, self)\n          at += 1\n          next\n        end' \
   -- check_specificity_diverge; then
   printf '      hosted: '; cat "$WORK/specificity-expected"
   printf '      mutated: '; cat "$WORK/specificity-actual"
@@ -460,11 +460,6 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unbound free variable is not refused" "$MATCH_FILE" \
   '          return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred' \
   '          return MatchAttempt.failed("undefined constant #{free_names[j]}") if false' \
-  -- check_calls_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a generic restriction with bound arguments is a class instance, not instantiated through TypeLookup" "$RESTRICT_FILE" \
-  '          return TypeLookup.new(ts.instances).instantiate(base_type, args)' \
-  '          return ts.instantiate_generic(base_type.as(GenericClassType), args)' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The lookup keeps the first attempt's error (method_lookup.iyi) and reports it

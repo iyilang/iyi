@@ -1,0 +1,6 @@
+def sum(*values : Int32) : Int32
+  values.size
+end
+
+numbers = {1, 2}
+puts sum(* numbers)

@@ -36,6 +36,7 @@ import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/closured_hints::{ClosuredHints, ClosuredMeta, PointerRead}
 import compiler/semantic/late_instances::{LateInstances}
 import compiler/semantic/local_table::{LocalTable}
+import compiler/semantic/node_types::{CallTargets, NodeTypes}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_offset_of, visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_enum_def, visit_uninitialized_var}
@@ -57,6 +58,7 @@ import compiler/semantic/match::{CallSignature, CallMatch}
 import compiler/semantic/match::{Match, NumericAutocast}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathValue}
 import compiler/semantic/method_lookup::{ArmWalk, Matches, MethodLookup}
+import compiler/semantic/call_memo::{CallMemo}
 import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
 import compiler/semantic/call_error::{CallError, CallFailure}
@@ -97,6 +99,15 @@ pub class Refusal
   property probe : Bool = false
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
+  end
+
+  # The refusal this one repeats, through every call that repeated it: where the program is wrong.
+  def origin : Refusal
+    met = self
+    while earlier = met.source
+      met = earlier
+    end
+    met
   end
 end
 
@@ -198,7 +209,7 @@ pub class CallerScope
   end
 end
 
-pub class CallExpansion
+pub struct CallExpansion
   getter target : Def
   getter arguments : Array(ASTNode)
 
@@ -243,6 +254,53 @@ pub class DefInstance
   property late_noted : Bool = false
 
   def initialize(@definition : Def, @return_type : Type?, @block_flow : BlockFlow? = nil)
+  end
+end
+
+# The instances by key. A key keeps its place when its instance is dropped, so a call that knows the place finds the
+# instance there now, or none, without reading the key.
+pub class InstanceTable
+  @places : Hash(String, Int32) = Hash(String, Int32).new
+  @instances : Array(DefInstance?) = [] of DefInstance?
+
+  # The place of *key*, made when there is none.
+  def slot(key : String) : Int32
+    if place = @places[key]?
+      return place
+    end
+    place = @instances.size
+    @places[key] = place
+    @instances << nil
+    place
+  end
+
+  def at(slot : Int32) : DefInstance?
+    @instances[slot]
+  end
+
+  def []?(key : String) : DefInstance?
+    place = @places[key]?
+    place ? @instances[place] : nil
+  end
+
+  def []=(key : String, instance : DefInstance) : DefInstance
+    @instances[slot(key)] = instance
+    instance
+  end
+
+  def has_key?(key : String) : Bool
+    !self[key]?.nil?
+  end
+
+  def each_value(& : DefInstance ->) : Nil
+    @instances.each { |instance| yield instance if instance }
+  end
+
+  def delete(key : String) : Nil
+    if place = @places[key]?
+      @instances[place] = nil
+    end
+    nil
   end
 end
 
@@ -340,7 +398,7 @@ pub class RecursiveClear < Visitor
   def visit_any(node : ASTNode) : Bool
     @visitor.node_types.delete(node)
     @visitor.untyped_reasons.delete(node)
-    @visitor.call_target_defs.delete(node)
+    @visitor.call_target_defs.delete(node) if node.is_a?(Call)
     @visitor.call_dispatch_targets.delete(node)
     @visitor.call_arguments.delete(node)
     @visitor.call_receivers.delete(node)
@@ -438,11 +496,21 @@ end
 # defs and types written in it. visit(Expressions) reads them to find a declaration a later write can widen.
 pub class DeclaredWrites < Visitor
   getter declared : Array(String) = [] of String
-  getter written : Set(String) = Set(String).new
+  # The names written, in the order they were met: few lists declare a local, so the set is made when one asks.
+  @writes : Array(String) = [] of String
+  @written : Set(String) = Set(String).new
+  @gathered : Int32 = 0
   # A declaration with a value a macro's write widened in an earlier typing (ClosuredHints#declared).
   property unforeseen : Bool = false
+  # The lists inside the one asked about, and whether a macro is written among them, which is expanded where its list is typed.
+  getter lists : Array(Expressions) = [] of Expressions
+  getter macros : Bool = false
 
   def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      @lists << node
+      return true
+    end
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
       node.as(ProcLiteral).def.body.accept(self)
@@ -463,6 +531,8 @@ pub class DeclaredWrites < Visitor
       node.as(MultiAssign).targets.each { |target| add_target(target) }
     elsif node.is_a?(Out)
       add_target(node.as(Out).exp)
+    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      @macros = true
     elsif node.is_a?(Call)
       if macro_expansion = node.as(Call).expanded
         macro_expansion.accept(self)
@@ -472,8 +542,16 @@ pub class DeclaredWrites < Visitor
   end
 
   def add_target(target : ASTNode) : Nil
-    @written.add(target.as(Var).name) if target.is_a?(Var)
+    @writes << target.as(Var).name if target.is_a?(Var)
     nil
+  end
+
+  def written?(name : String) : Bool
+    while @gathered < @writes.size
+      @written.add(@writes[@gathered])
+      @gathered = @gathered + 1
+    end
+    @written.includes?(name)
   end
 end
 
@@ -511,7 +589,7 @@ pub class ProbeCollect
   # (told_instance?). A refusal met after its probe's first is one hosted never reached: the next probe that calls the
   # instance is told it (MainVisitor#cached_instance).
   getter failed : Hash(String, Refusal) = Hash(String, Refusal).new
-  # The refusals (by object id) that are a probe's first.
+  # The refusals (by the object id of their origin) that are a probe's first.
   @told : Set(UInt64) = Set(UInt64).new
   # What the instances typed in this probe failed with, in order.
   @probe_failures : Array(Refusal) = [] of Refusal
@@ -542,10 +620,7 @@ pub class ProbeCollect
     return nil unless @first.nil?
     @first = refusal.reason
     @first_deferred = deferred
-    @told.add(refusal.object_id)
-    if source = refusal.source
-      @told.add(source.object_id)
-    end
+    @told.add(refusal.origin.object_id)
     nil
   end
 
@@ -556,7 +631,7 @@ pub class ProbeCollect
     @told_names << at unless at.nil?
     # The instance that wrote the name failed with it, and the probe tells it.
     if met = @probe_failures.find { |refusal| refusal.reason == missing }
-      @told.add(met.object_id)
+      @told.add(met.origin.object_id)
     else
       @missing = missing
     end
@@ -580,7 +655,7 @@ pub class ProbeCollect
   def told_instance?(key : String) : Bool
     return false if @failed.empty?
     if refusal = @failed[key]?
-      return @told.includes?(refusal.object_id)
+      return @told.includes?(refusal.origin.object_id)
     end
     false
   end
@@ -603,7 +678,7 @@ pub class ProbeCollect
     @failed[key] = refusal
     @probe_failures << refusal
     if refusal.reason == @missing
-      @told.add(refusal.object_id)
+      @told.add(refusal.origin.object_id)
       @missing = nil
     end
     nil
@@ -941,9 +1016,8 @@ pub class TypeFilters
   end
 
   def self.invert(f : TypeFilters?) : TypeFilters?
-    return nil if f.nil?
-    filters = f.as(TypeFilters)
-    TypeFilters.new(filters.neg.dup, filters.pos.dup)
+    # Filters are not written once they are made, so the two sides are the same tables.
+    f.nil? ? nil : TypeFilters.new(f.neg, f.pos)
   end
 
   def self.assign_var(filters : TypeFilters?, name : String) : TypeFilters
@@ -1049,9 +1123,9 @@ pub class MainVisitor < TypeNodeHost
   # Whether this types the value of an instance variable a generic type declares. Hosted types it in the program, outside
   # the type (types.cr run_instance_var_initializer), so `self` written there names nothing.
   property generic_initializer : Bool = false
-  property node_types : NodeMap(Type)
+  property node_types : NodeTypes
   property untyped_reasons : NodeMap(String)
-  property call_target_defs : NodeMap(Def)
+  property call_target_defs : CallTargets
   property call_dispatch_targets : NodeMap(Array(DispatchTarget))
   property call_arguments : NodeMap(Array(ASTNode))
   # The calls with a double splat among their written arguments, for the text of a no-overload error.
@@ -1269,7 +1343,11 @@ pub class MainVisitor < TypeNodeHost
   # The overloads a `super` with a dispatching argument matched, left by super_target_def for visit_super.
   @super_arms : Array(Match)? = nil
   # Every finished instantiation by its key (see def_instance_key). Shared with a fun body's visitor.
-  property def_instances : Hash(String, DefInstance)
+  property def_instances : InstanceTable
+  # What lookups of calls answered (CallMemo), shared by every visitor of the program, and the argument types of the
+  # lookup being asked.
+  property call_memo : CallMemo = CallMemo.new
+  @asked_types : Array(Type) = [] of Type
   # Per-concrete-type initializers, shared by every visitor typing this program.
   property instance_var_initializer_lists : Hash(UInt64, Array(InstanceVarInitializer))
 
@@ -1598,9 +1676,9 @@ pub class MainVisitor < TypeNodeHost
     @current_type = @program
     @scope = nil
     @vars = LocalTable.new
-    @node_types = NodeMap(Type).new
+    @node_types = NodeTypes.new
     @untyped_reasons = NodeMap(String).new
-    @call_target_defs = NodeMap(Def).new
+    @call_target_defs = CallTargets.new
     @call_dispatch_targets = NodeMap(Array(DispatchTarget)).new
     @call_arguments = NodeMap(Array(ASTNode)).new
     @clash_call = nil
@@ -1628,7 +1706,7 @@ pub class MainVisitor < TypeNodeHost
     @typing_keys = Hash(String, Int32).new
     @refusals = [] of Refusal
     @typed_instances = [] of TypedInstance
-    @def_instances = Hash(String, DefInstance).new
+    @def_instances = InstanceTable.new
     @instance_var_initializer_lists = Hash(UInt64, Array(InstanceVarInitializer)).new
   end
 
@@ -2096,6 +2174,8 @@ pub class MainVisitor < TypeNodeHost
     if cd = @current_def
       if defining = @program.def_owner(cd)
         if defining.is_a?(GenericModuleType)
+          extended = ArgRestriction.extended_instance(owner.as(Type), defining)
+          return extended.as(GenericModuleInstanceType) if extended.is_a?(GenericModuleInstanceType)
           return included_module_instance(owner.as(Type), defining, Set(UInt64).new)
         end
       end
@@ -2246,6 +2326,7 @@ pub class MainVisitor < TypeNodeHost
   def replace_class_var(mod_type : ModuleType, name : String, mv : MetaTypeVar) : Nil
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local
+      mv.location = old.location if mv.location.nil?
       mv.read = old.read
       mv.owner = old.owner
       mv.uninitialized = old.uninitialized
@@ -3023,6 +3104,19 @@ pub class MainVisitor < TypeNodeHost
   # A multiple assignment is expanded before it is typed, as the hosted pass does
   # (main_visitor.cr 3736): its targets are assigned from temporaries.
   def visit(node : MultiAssign) : Bool
+    if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) } || @program.normalizer.has_flag?("strict_multi_assign"))
+      value = node.values[0]
+      value.accept(self)
+      # A splat between two targets checks the size first and raises an IndexError, which this prelude has not.
+      splat_at = node.targets.index { |target| target.is_a?(Splat) }
+      if splat_at && splat_at > 0 && splat_at < node.targets.size - 1 && !@program.types.has_key?("IndexError")
+        return refuse(node, ErrorSites.at_place(nil, "undefined constant ::IndexError"))
+      end
+      # Hosted cleanup_transformer.cr transform(MultiAssign): a value whose elements are named from its end is Indexable.
+      if (given = child_type(value)) && !given.is_a?(NoReturnType) && !TypeRestrictions.parent_instantiates?(given, @program.types["Indexable"], 0)
+        return refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
+      end
+    end
     expand_literal(node)
   end
 
@@ -3677,7 +3771,10 @@ pub class MainVisitor < TypeNodeHost
     scope_name = def_inline_scope_name
     call_in_type = scope_name != "<Program>"
     facts = def_inline_facts
+    # The parameters of the type the call is written in, not the def's own (hosted expand_macro with path_lookup alone).
+    bindings = MacroBindings.of(defining_body_instance(@scope) || @scope, Hash(String, Type).new)
     if obj.is_a?(Path)
+      bindings = [] of MacroFreeBinding
       scope_name = expansion_scope.macro_scope_name
       facts = MacroBindings.facts(expansion_scope)
     end
@@ -3686,7 +3783,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @current_def
       in_derive_def = owner.from_derive
     end
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -5298,6 +5395,11 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : TypeDeclaration) : Bool
     statements = @statements
     statement_index = @statement_index
+    # A constant declared in a def assigns none (hosted visit(TypeDeclaration)).
+    if @current_def && node.var.is_a?(Path)
+      set_type(node, @program.nil_type)
+      return false
+    end
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
@@ -5784,7 +5886,10 @@ pub class MainVisitor < TypeNodeHost
         c.typing = false
         LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
         # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
-        @program.typed_const_initializers << c unless @program.typed_const_initializers.includes?(c)
+        unless c.initializer_typed
+          c.initializer_typed = true
+          @program.typed_const_initializers << c
+        end
         @program.current_imports = saved_imports
         @program.current_import_defs = saved_import_defs
         if c_type = child_type(c.value)
@@ -5966,7 +6071,18 @@ pub class MainVisitor < TypeNodeHost
         written = names
       end
     end
-    MacroBindings.of(@scope, free, written)
+    # A def of a generic module, trait or superclass reads the parameters of the instance it was found in (hosted path_lookup).
+    MacroBindings.of(defining_body_instance(@scope) || @scope, free, written)
+  end
+
+  private def defining_body_instance(owner : Type?) : Type?
+    return nil if owner.nil?
+    if found = current_module_instance(owner) || inherited_body_instance(owner)
+      return found
+    end
+    cd = @current_def
+    defining = cd ? @program.def_owner(cd) : nil
+    defining.is_a?(GenericTraitType) ? trait_instance(owner, defining, Set(String).new) : nil
   end
 
   # Whether a node is an inline macro site the splice expands.
@@ -6474,7 +6590,7 @@ pub class MainVisitor < TypeNodeHost
       node.expressions[j].accept(scan)
       settles = scan.unforeseen
       while before < scan.declared.size && !settles
-        settles = scan.written.includes?(scan.declared[before])
+        settles = scan.written?(scan.declared[before])
         before = before + 1
       end
       found = j if settles
@@ -6482,6 +6598,14 @@ pub class MainVisitor < TypeNodeHost
     end
     @declared_settle_from[node] = found
     @declared_settle_limit[node] = SETTLE_PASSES + scan.declared.size
+    # A list that declares none holds no list that does.
+    if scan.declared.empty? && !scan.macros
+      scan.lists.each do |list|
+        next if @declared_settle_from.has_key?(list)
+        @declared_settle_from[list] = -1
+        @declared_settle_limit[list] = SETTLE_PASSES
+      end
+    end
     found
   end
 
@@ -8969,13 +9093,45 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def lookup_call_arms(lookup_in : Type, owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, infer_class_vars : Bool = false, scope_fallback : Bool = true, autocast : Bool = true) : Matches
-    arg_types = [] of Type
+    asked = @asked_types
+    asked.clear
     args.each do |arg|
       found = child_type(arg)
       return Matches.new([] of Match, false, "argument has no analysed type (`#{arg}` of the call `#{name}` at #{call_node.location})") if found.nil?
-      arg_types << found.as(Type)
+      asked << found.as(Type)
     end
     indexer = CallRecalculation.check_tuple_indexer(lookup_in, name, args, type_node_system(@program), @current_type)
+    # A pass over the literals (@literal_pass) notes every def that would cast one, exact match or not.
+    unless indexer.nil? && call_node.named_args.nil? && @self_restrictions.empty? && !@literal_pass
+      return look_up_arms(lookup_in, owner, name, args, asked.dup, indexer, call_node, walk, infer_class_vars, scope_fallback, autocast)
+    end
+    # A call with no receiver also reads the scope it is written in: the lexical types, the imports and the file's own defs.
+    scope : ModuleType? = nil
+    imports : Hash(String, Array(Def))? = nil
+    file : FileModule? = nil
+    flags = (walk == ArmWalk::Modules ? 1 : 0) | (call_node.block ? 2 : 0) | (infer_class_vars ? 4 : 0) | (scope_fallback ? 8 : 0)
+    if call_node.obj.nil?
+      flags = flags | 16
+      scope = @current_type
+      imports = @program.current_import_defs
+      file = @program.file_module?(call_node.location)
+    end
+    mix = CallMemo.mix(lookup_in, owner, name, flags, asked)
+    if kept = @call_memo.find(@program.shape_epoch, @program.type_clock, mix, lookup_in, owner, name, flags, asked, scope, imports, file)
+      return kept
+    end
+    arg_types = asked.dup
+    clock = @program.type_clock
+    answer = look_up_arms(lookup_in, owner, name, args, arg_types, nil, call_node, walk, infer_class_vars, scope_fallback, autocast)
+    if answer.settled
+      answer.matches[0].shared = true
+      @call_memo.keep(@program.shape_epoch, clock, mix, lookup_in, owner, name, flags, arg_types, scope, imports, file, answer)
+    end
+    answer
+  end
+
+  # The lookup itself, for argument types in a list of its own; *indexer* is what check_tuple_indexer said of the call.
+  private def look_up_arms(lookup_in : Type, owner : Type, name : String, args : Array(ASTNode), arg_types : Array(Type), indexer : Def | String | Nil, call_node : Call, walk : ArmWalk, infer_class_vars : Bool, scope_fallback : Bool, autocast : Bool) : Matches
     if indexer.is_a?(String)
       return Matches.new([] of Match, false, indexer.as(String))
     end
@@ -9160,6 +9316,14 @@ pub class MainVisitor < TypeNodeHost
     CallCover.all?(CallSignature.new(signature.name, types, named_types, signature.block), matches, @program.cover_epoch)
   end
 
+  # The answer of a lookup whose last match, by *definition*, is exact.
+  private def settled_at(matches : Array(Match), definition : Def, first_error : String?) : Matches
+    exact = Matches.new(matches, true)
+    # A def with no place of its own is read with the caller's imports (enter_file_scope).
+    exact.settled = matches.size == 1 && first_error.nil? && !definition.location.nil?
+    exact
+  end
+
   def lookup_arm_levels(levels : Array(Type), owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, signature : CallSignature) : Matches
     matches = [] of Match
     # With the literals cast every def of a level is tried, as hosted tries them, for the ambiguity of a literal two of
@@ -9204,6 +9368,9 @@ pub class MainVisitor < TypeNodeHost
         if owner.is_a?(MetaclassType)
           instance = owner.as(MetaclassType).instance_type
           match_owner = instance if instance.is_a?(GenericInstanceType)
+          # A class method of a generic module the class extends reads the module's own parameters.
+          extended = defining.is_a?(GenericModuleType) ? ArgRestriction.extended_instance(owner, defining) : nil
+          match_owner = extended if extended
         end
         # `self` in a restriction is the receiver, not the module or trait instance its def is written in (hosted
         # restrictions.cr 866-869, `context.instantiated_type.instance_type`).
@@ -9225,7 +9392,7 @@ pub class MainVisitor < TypeNodeHost
           next if taken_whole
           matches << arm
           if arm.exact
-            return Matches.new(matches, true) unless casting
+            return settled_at(matches, definition, first_error) unless casting
             taken_whole = true
           end
         end
@@ -10198,6 +10365,37 @@ pub class MainVisitor < TypeNodeHost
     key.to_s
   end
 
+  # def_instance_key of the def *match* found for *node*. A match many calls share remembers the key: with no block and no
+  # named argument it is told by the receiver, the def and the argument types.
+  def matched_instance_key(match : Match, rec_type : Type, node : Call) : String?
+    unless match.shared && node.block.nil? && node.named_args.nil?
+      return def_instance_key(match.definition, rec_type, node)
+    end
+    if (key = match.instance_key) && (owner = match.instance_owner) && owner.object_id == rec_type.object_id
+      return key
+    end
+    key = def_instance_key(match.definition, rec_type, node)
+    if key && !new_expansion?(node, match.definition)
+      match.instance_key = key
+      match.instance_owner = rec_type
+      match.instance_slot = @def_instances.slot(key)
+    end
+    key
+  end
+
+  # Whether the instance *match* remembers for *owner* stands: the call takes it, and no body is typed with the match.
+  def known_instance?(node : Call, match : Match, owner : Type) : Bool
+    return false if !match.shared || match.instance_slot < 0 || node.block || node.expansion || node.named_args || @super_lookups.has_key?(node)
+    return false unless (kept = match.instance_owner) && kept.object_id == owner.object_id
+    !@def_instances.at(match.instance_slot).nil?
+  end
+
+  # The place of *key* in the instance table when it is the one *match* remembers, else -1.
+  def matched_slot(match : Match, key : String?) : Int32
+    own = match.instance_key
+    own && key && own.object_id == key.object_id ? match.instance_slot : -1
+  end
+
   # A text in a key, its length before it, so that no text runs into what follows.
   def sized_text(key : String::Builder, text : String) : Nil
     key << text.bytesize << ":" << text
@@ -10345,24 +10543,29 @@ pub class MainVisitor < TypeNodeHost
 
   # Reuse a written block only for the caller flow and storage it was typed for,
   # then merge its recorded writes into the caller's current flow.
-  def cached_instance(key : String?, node : ASTNode) : DefInstance?
+  # *slot* is the key's place in the instance table where the caller knows it, else -1.
+  def cached_instance(key : String?, node : ASTNode, slot : Int32 = -1) : DefInstance?
     if k = key
       if collect = @probe_collect
         if collect.live && @dead_depth == 0 && !collect.told_instance?(k)
           if said = collect.failed[k]?
+            around = calls_from(said, @def_instances[k]?, node)
+            # Told now, by this probe: hosted, which types the instance here for the first time, tells it inside these calls.
+            said.origin.call_frame = around if collect.first?
             if @speculation.depth == 0
               collect.note(said, LateInstances.defer?)
             else
               # What typing the instance again would record in the pass: the pass that settles raises it.
               again = Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
               again.source = said
+              again.call_frame = around
               @refusals << again
               @speculation.taint = @speculation.taint + 1
             end
           end
         end
       end
-      if latest = @def_instances[k]?
+      if latest = (slot < 0 ? @def_instances[k]? : @def_instances.at(slot))
         LateInstances.take_noted if latest.late_noted
         instance : DefInstance = latest
         answer : Type? = nil
@@ -10388,7 +10591,7 @@ pub class MainVisitor < TypeNodeHost
             @speculation.stale_hits = @speculation.stale_hits + 1
           end
         end
-        if @speculation.dirty_keys[k]?
+        if !@speculation.dirty_keys.empty? && @speculation.dirty_keys[k]?
           @speculation.taint = @speculation.taint + 1
         end
         if flow = instance.block_flow
@@ -10405,6 +10608,27 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     nil
+  end
+
+  # The calls that lead to what *instance* failed with, *said*, when the call *node* is what types it.
+  private def calls_from(said : Refusal, instance : DefInstance?, node : ASTNode) : CallFrame?
+    return said.call_frame if instance.nil?
+    within = [] of CallFrame
+    frame = said.call_frame
+    while met = frame
+      if met.definition.object_id == instance.definition.object_id
+        calls = CallFrame.new(@call_frame, node, met.definition, met.arguments)
+        i = within.size - 1
+        while i >= 0
+          calls = CallFrame.new(calls, within[i].site, within[i].definition, within[i].arguments)
+          i -= 1
+        end
+        return calls
+      end
+      within << met
+      frame = met.outer
+    end
+    said.call_frame
   end
 
   # Whether *node* calls an instance that failed in an earlier probe, which was told so, and declares no return type:
@@ -11055,7 +11279,7 @@ pub class MainVisitor < TypeNodeHost
         end
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
-      written_union_names = Set(String).new
+      written_union_names : Set(String)? = nil
       args.each_with_index do |call_arg, index|
         break if index >= target_def.args.size
         meta_restriction = target_def.args[index].restriction
@@ -11065,9 +11289,12 @@ pub class MainVisitor < TypeNodeHost
         spelled_arg = call_arg
         spelled_arg = spelled_arg.as(Expressions).expressions[0] if spelled_arg.is_a?(Expressions) && spelled_arg.as(Expressions).expressions.size == 1
         next unless spelled_arg.is_a?(Generic) && spelled_arg.as(Generic).name.is_a?(Path) && spelled_arg.as(Generic).name.as(Path).names.last == "Union"
-        written_union_names.add(meta_name.as(Path).names[0])
+        names = written_union_names ||= Set(String).new
+        names.add(meta_name.as(Path).names[0])
       end
-      @def_written_unions[target_def] = written_union_names unless written_union_names.empty?
+      if names = written_union_names
+        @def_written_unions[target_def] = names
+      end
     end
     # A `new` the class writes, called through its bare name: the instance typing inferred binds the class's type
     # variables, which the body reads as the free variables of the def (hosted binds them in the match context).
@@ -11473,6 +11700,12 @@ pub class MainVisitor < TypeNodeHost
       else
         return @program.nil_type
       end
+    end
+
+    # An artifact's declaration without its body answers what it declares.
+    if target_def.header_only
+      rt = target_def.return_type
+      return rt ? return_contract(rt, rec_type, target_def) : @program.nil_type
     end
 
     # A requirement supplies a return contract. Keep its absent implementation out
@@ -12818,6 +13051,9 @@ pub class MainVisitor < TypeNodeHost
   def call_expansion(node : Call, definition : Def) : CallExpansion?
     target = definition
     named = node.named_args
+    if named.nil? && definition.splat_index.nil? && definition.double_splat.nil? && node.args.size == definition.args.size
+      return CallExpansion.new(definition, node.args)
+    end
     if new_expansion?(node, definition)
       target = expand_new_default_arguments(definition, node.args.size, named, @call_receivers.has_key?(node))
       @program.copy_def_owner(definition, target)
@@ -12866,7 +13102,9 @@ pub class MainVisitor < TypeNodeHost
     CallExpansion.new(target, arguments)
   end
 
+  # The list may be the match's own: what adds to it copies it first.
   def match_bound_types(match : Match) : Array(Type)
+    return match.arg_types if match.named_arg_types.empty?
     result = match.arg_types.dup
     match.named_arg_types.each do |arg|
       result << arg.type
@@ -13239,6 +13477,8 @@ pub class MainVisitor < TypeNodeHost
   # iyi's prelude (SemanticProgram#integer_rule).
   def integer_rule?(node : Call) : Bool
     return false if node.obj.nil? || node.args.size != 1 || node.named_args || node.block || node.block_arg
+    # Every name but an operator begins with a letter, a `_` or a `[`.
+    return false if node.name.empty? || node.name.byte_at(0) >= 65_u8 && node.name.byte_at(0) != 94_u8 && node.name.byte_at(0) != 124_u8
     case node.name
     when "+", "-", "*", "/", "//", "%", "**", "&+", "&-", "&*", "&", "|", "^"
       return false unless @program.integer_rule
@@ -14017,7 +14257,8 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     original_def = matches[0].definition
-    take_match(node, matches[0])
+    # The named arguments' types are read from it where the receiver's variables are inferred.
+    take_match(node, matches[0]) if node.named_args
     if infer_class_vars
       if receiver = infer_constructor_receiver(node, rec_type, original_def)
         @call_receivers[node] = receiver
@@ -14036,7 +14277,8 @@ pub class MainVisitor < TypeNodeHost
         instance_owner = declared_owner if declared_owner.is_a?(SemanticProgram)
       end
     end
-    result = instantiate_call_target(node, rec_type, instance_owner, original_def, trait_receiver)
+    take_match(node, matches[0]) unless node.named_args || known_instance?(node, matches[0], instance_owner)
+    result = instantiate_call_target(node, rec_type, instance_owner, original_def, trait_receiver, matches[0])
     @matched_call_args.delete(node)
     result
   end
@@ -14654,10 +14896,12 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     refresh_captured_block(node.block)
-    dkey = def_instance_key(target_def, union_instance_owner, node)
+    dkey = matched_instance_key(arm, union_instance_owner, node)
+    slot = matched_slot(arm, dkey)
     # As instantiate_call_target keys the def a `super` reached.
     if @super_lookups.has_key?(node) && (key = dkey)
       dkey = "#{key}|super"
+      slot = -1
     end
     expanded = call_expansion(node, target_def)
     if expanded.nil?
@@ -14672,7 +14916,7 @@ pub class MainVisitor < TypeNodeHost
       @matched_call_args.delete(node)
       return nil
     end
-    if hit = cached_instance(dkey, node)
+    if hit = cached_instance(dkey, node, slot)
       instantiated_def = hit.definition
       ret_t = hit.return_type
     else
@@ -14701,6 +14945,7 @@ pub class MainVisitor < TypeNodeHost
       return nil
     end
     j = bound_types.size
+    bound_types = bound_types.dup if j < arguments.size
     while j < arguments.size
       magic_type = child_type(arguments[j])
       raise "BUG: materialized magic argument has no type" if magic_type.nil?
@@ -15550,23 +15795,31 @@ pub class MainVisitor < TypeNodeHost
     "#{no_overload_head(node, method_disp, arg_types_strs)}\n\n#{overloads_str}"
   end
 
-  def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool
+  def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool, match : Match? = nil) : Bool
     return false unless check_visibility(node, original_def, nil)
     # A loop's earlier pass can have dispatched the call over types its variable no longer has here.
     @call_dispatch_targets.delete(node)
     refresh_captured_block(node.block)
-    dkey = def_instance_key(original_def, instance_owner, node)
+    slot = -1
+    if found = match
+      dkey = matched_instance_key(found, instance_owner, node)
+      slot = matched_slot(found, dkey)
+    else
+      dkey = def_instance_key(original_def, instance_owner, node)
+    end
     # A default-argument expansion's forwarding call to a private top-level def makes the program's instance, apart
     # from the file's one direct calls make (SemanticProgram#forget_private_def_scope).
     program_instance = node.expansion && node.obj.nil? && !@program.private_def_scope(original_def).nil?
     if program_instance && (key = dkey)
       dkey = "#{key}|program"
+      slot = -1
     end
     # Hosted keys the def a `super` reached with its self among the argument types (call.cr:613-626): a typed def apart
     # from the one a plain call makes for the same self, with the ancestor `super` found it in as its owner. Both have
     # one symbol, so the function is the one lowered first (codegen/ast.cr:36-40), as hosted's is.
     if @super_lookups.has_key?(node) && (key = dkey)
       dkey = "#{key}|super"
+      slot = -1
     end
     expanded = call_expansion(node, original_def)
     return false if expanded.nil?
@@ -15580,7 +15833,7 @@ pub class MainVisitor < TypeNodeHost
       @type_filters = nil
       return false
     end
-    if hit = cached_instance(dkey, node)
+    if hit = cached_instance(dkey, node, slot)
       # cached_instance checked the caller and merged the block's writes.
       # The call keeps its typed clone, return type and recorded block breaks.
       instantiated_def = hit.definition
@@ -15967,8 +16220,6 @@ pub class MainVisitor < TypeNodeHost
     end
     if final = ret
       set_type(def_node, final)
-      # A pass of visit(Expressions) thrown away types the literal again, with the captured locals' wider types.
-      note_settle_type(node)
       set_type(node, TypeQueries.proc_of(@program, arg_types, final))
       record_closure_typing(node, body, @vars, read_mark, refusal_mark)
     else
@@ -16336,6 +16587,7 @@ pub class MainVisitor < TypeNodeHost
     inner.super_lookups = @super_lookups
     inner.super_owners = @super_owners
     inner.def_instances = @def_instances
+    inner.call_memo = @call_memo
     inner.instance_var_initializer_lists = @instance_var_initializer_lists
     inner.def_var_unions = @def_var_unions
     inner.def_nil_resets = @def_nil_resets

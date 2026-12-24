@@ -1,0 +1,4 @@
+module main
+
+private LIMIT : Int32 = 1
+puts LIMIT

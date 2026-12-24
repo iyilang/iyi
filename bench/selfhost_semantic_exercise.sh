@@ -1340,8 +1340,8 @@ prove_mutation "an impl that leaves a required method unwritten is accepted" "$S
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an impl is accepted without the impl of its trait's supertrait" "$SEM" \
-  '      missing << impl_type_label(supertrait) unless impl_implements?(target, supertrait)' \
-  '      missing << impl_type_label(supertrait) if false' \
+  '      elsif !impl_implements?(target, supertrait)' \
+  '      elsif false' \
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1769,8 +1769,8 @@ prove_mutation "wrong arity is reported as a type mismatch" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "declaration overload order ignores strictness" "$SEM" \
-  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        unless DeclarationOrder.stricter?(l[at], a_def, self)\n          at += 1\n          next\n        end' \
   -- check_declaration_order_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

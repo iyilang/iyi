@@ -1,0 +1,7 @@
+module app/wrong
+
+import app/shapes::{Box, largest}
+
+puts largest(1, 2)
+puts Box.new("three").area
+puts Box.new(3).helper(1)

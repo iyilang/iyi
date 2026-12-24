@@ -12,7 +12,12 @@ import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 pub class MacroAnswers
   # Whether the hosted compiler answers `method` on a receiver of `class_name`.
   def self.receiver?(class_name : String, method : String) : Bool
-    includes_name?(receiver_names(class_name), method)
+    names = @@receivers[class_name]?
+    if names.nil?
+      names = receiver_names(class_name)
+      @@receivers[class_name] = names
+    end
+    includes_name?(names, method)
   end
 
   # Whether the hosted compiler answers a receiverless call named `name`.
@@ -27,6 +32,8 @@ pub class MacroAnswers
 
   # The names of each list asked so far, by the list: a literal, so its address is its own for the whole run.
   @@split = Hash(UInt64, Set(String)).new
+  # The list of each class asked about so far.
+  @@receivers = Hash(String, String).new
 
   private def self.includes_name?(names : String, name : String) : Bool
     if name.empty?

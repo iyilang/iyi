@@ -1,6 +1,8 @@
 import std/int
 import std/digest::{MD5}
 import std/json::{Builder}
+import compiler/command/surface::{ModuleSurface}
+import compiler/artifact/declarations::{Declarations}
 import compiler/artifact/iyimod::{IyiMod, Artifact, Summary, Section, SectionEntry, Hashes, ImportEdge, Signature, TypeDecl, ImplRecord, Exports, ObjectUnit, TypeLayout, RegexConst, ClassVarRef, ClassVarDecl}
 
 module BenchSelfhostIyimodExercise
@@ -9,6 +11,10 @@ module BenchSelfhostIyimodExercise
       puts "Assertion failed: " + msg
       raise "Assertion failed: " + msg
     end
+  end
+
+  def self.surface(artifact : Artifact, docs : Bool = true, summary : Bool = false) : String
+    ModuleSurface.text(artifact, docs, summary)
   end
 
   def self.test_constants
@@ -172,24 +178,24 @@ module BenchSelfhostIyimodExercise
     assert(dump_str.includes?("def scan(source : String) : Array(Token) | BadCharacter"), "dump contains def")
     assert(dump_str.includes?("\ndoc           3 line(s)\n"), "dump counts the module doc's lines")
 
-    decls_str = IyiMod.declarations_to_s(art)
+    decls_str = Declarations.text(art)
     expected_decls = "module calc/lexer\n\nextend self\n\npub def scan(source : String) : Array(Token) | BadCharacter\nend\n\npub struct Token\n  @kind : String\nend\n"
     assert(decls_str == expected_decls, "declarations text matches exactly with no doubled pub")
     assert(!decls_str.includes?("pub pub"), "declarations has no doubled pub")
 
-    surface_str = IyiMod.surface_to_s(art)
+    surface_str = surface(art)
     expected_surface = "module calc/lexer\n# Scans.\n#\n# Twice.\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n"
     assert(surface_str == expected_surface, "surface text matches exactly with no doubled pub")
     assert(!surface_str.includes?("pub pub"), "surface has no doubled pub")
-    assert(IyiMod.surface_to_s(art, false) == "module calc/lexer\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n", "surface without docs has no module doc")
-    assert(IyiMod.surface_to_s(art, true, true) == "module calc/lexer\n# Scans.\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n", "summary surface has the module doc's first paragraph")
-    assert(IyiMod.surface_to_s(art, false).starts_with?("module calc/lexer\n\npub "), "surface without docs has no module doc")
-    assert(IyiMod.surface_to_s(art, true, true).starts_with?("module calc/lexer\n# Scans.\n\npub "), "summary surface has the module doc's first paragraph")
+    assert(surface(art, false) == "module calc/lexer\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n", "surface without docs has no module doc")
+    assert(surface(art, true, true) == "module calc/lexer\n# Scans.\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n", "summary surface has the module doc's first paragraph")
+    assert(surface(art, false).starts_with?("module calc/lexer\n\npub "), "surface without docs has no module doc")
+    assert(surface(art, true, true).starts_with?("module calc/lexer\n# Scans.\n\npub "), "summary surface has the module doc's first paragraph")
 
     json_str = IyiMod.to_json(art)
-    assert(json_str.includes?("\"module\":\"calc/lexer\""), "json contains module")
-    assert(json_str.includes?("\"name\":\"scan\""), "json contains scan function")
-    assert(json_str.includes?("\"module\":\"calc/lexer\",\"doc\":\"Scans.\\n\\nTwice.\""), "json carries the module doc")
+    assert(json_str.includes?("\"module\": \"calc/lexer\""), "json contains module")
+    assert(json_str.includes?("\"name\": \"scan\""), "json contains scan function")
+    assert(json_str.includes?("\"module\": \"calc/lexer\",\n  \"doc\": \"Scans.\\n\\nTwice.\""), "json carries the module doc")
     puts "ok"
   end
 
@@ -217,7 +223,7 @@ elsif Program.args[0] == "dump" && Program.args.size > 1
   print IyiMod.dump_to_s(art)
 elsif Program.args[0] == "declarations" && Program.args.size > 1
   art = IyiMod.read(Program.args[1], true)
-  print IyiMod.declarations_to_s(art)
+  print Declarations.text(art)
 elsif Program.args[0] == "json" && Program.args.size > 1
   art = IyiMod.read(Program.args[1], true)
   puts IyiMod.to_json(art)

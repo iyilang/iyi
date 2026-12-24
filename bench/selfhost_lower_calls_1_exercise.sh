@@ -1158,8 +1158,8 @@ free_dispatch_check() {
 }
 if free_dispatch_check; then
   prove_mutation "dispatch arms share a cached definition" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    dkey = def_instance_key(target_def, union_instance_owner, node)' \
-    '    dkey = def_instance_key(target_def, union_instance_owner, node)
+    '    dkey = matched_instance_key(arm, union_instance_owner, node)' \
+    '    dkey = matched_instance_key(arm, union_instance_owner, node)
     dkey = "#{node.node_id}|dispatch(#{node.args.map { |arg| child_type(arg).as(Type).full_name }.join(",")})" if dkey' -- free_dispatch_check identity || status=1
   prove_mutation "dispatch arms share the first arm's argument bindings" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    bound_types = take_match(node, arm)' \

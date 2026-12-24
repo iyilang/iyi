@@ -63,7 +63,7 @@ def left_behind(root):
                 continue
             if data[:4] == b"\x7fELF":
                 said = "<program>"
-            elif shown.endswith((".o", ".bc", ".ll", ".s")):
+            elif shown.endswith((".o", ".obj", ".bc", ".ll", ".s")):
                 said = "<object>"
             else:
                 said = data.decode("utf8", "replace")
@@ -91,13 +91,15 @@ def run_case(index, who, inst, case, options):
         text = text.replace(base, "<W>").replace(inst, "<INST>").replace(cache, "<CACHE>")
         text = re.sub(r"\binst[A-Z]\b", "inst", text)
         # The other toolchain's library, a directory the port has no program for.
-        text = text.replace("<INST>/bin/../share/iyi/crystal:", "")
+        text = text.replace("<INST>/bin/../share/iyi/crystal:", "").replace("<INST>/bin/../share/iyi/crystal, ", "")
         text = re.sub(r"iyi-(run|test|check|doctor)-[\w.-]+", r"iyi-\1-X", text)
         text = re.sub(r"\d+(\.\d+)?(ms|s)\b", "Ns", text)
         text = re.sub(r"\d\d:\d\d:\d\d\.\d+", "TIME", text)
-        text = re.sub(r'"seconds":[\d.]+', '"seconds":N', text)
+        text = re.sub(r'(\\?"seconds\\?"):[\d.]+', r"\1:N", text)
         text = re.sub(r"after \d+ ms", "after N ms", text)
         text = re.sub(r"chaos seeds \d+ to \d+", "chaos seeds N to N", text)
+        # The linker hosted finds on this machine and asks the C compiler driver for.
+        text = re.sub(r" -fuse-ld=\w+", "", text)
         # The commit, the date and whether the build was a release's are the build's own.
         text = re.sub(r"(built on \S+ [\w.-]+)( \[\w+\])?( \([\d-]+\))?\)", r"\1)", text)
         # The default triple's vendor is the LLVM build's.

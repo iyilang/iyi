@@ -23,7 +23,7 @@ import compiler/lsp/workspace::{Workspace}
 import compiler/macros/trace::{MacroTrace}
 import compiler/mod/modfile::{ModErrors}
 import compiler/semantic/spawn_notes::{SpawnNote, SpawnNotes}
-import compiler/semantic/top_level::{PortWarnings}
+import compiler/foundation/port_warnings::{PortWarnings}
 import std/file::{File}
 
 # What a compile of *text* as *path* said.
@@ -306,6 +306,7 @@ pub class BufferPrograms
     # Where each of the program's spawns runs is an inlay hint.
     opts.explain_spawn = "program"
     opts.filenames = [path]
+    Analysis.adopt_workspace(opts)
     compiler = Analysis.compiler(opts, "lsp", @config_path)
     return [Diagnostic.whole(compiler)] if compiler.is_a?(String)
     PortWarnings.reset

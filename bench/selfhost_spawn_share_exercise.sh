@@ -391,16 +391,16 @@ prove_mutation 'a virtual type is its base alone' "$REPO/src/compiler/semantic/s
 prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    @in_proc += 1
     node.def.body.accept(self)' '    @in_proc += 1' -- check_site_mutation class_var_proc_write pooled m-cvar-proc || exit 1
-prove_mutation 'an is_a? its operand always passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '  return true if filtered.as(Type).full_name == ot.full_name' '  return nil if filtered.as(Type).full_name == ot.full_name' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
+prove_mutation 'an is_a? its operand always passes is left to the value' "$REPO/src/compiler/types/indirection.iyi" \
+  '      decided = true' '      decided = nil' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
 prove_mutation 'a lib argument converted by to_unsafe reaches nothing' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      unsure("a lib call at #{node.location} converts an argument by its to_unsafe method, which the port does not type")' '      nil' -- check_site_mutation lib_to_unsafe pooled m-to-unsafe || exit 1
 prove_mutation 'a literal a defer node holds is an ordinary argument' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '        deferred = owner.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)' '        deferred = false' -- check_site_mutation defer_literal pooled m-defer || exit 1
 prove_mutation 'a def calling its own proc parameter reaches every literal of its type' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    if name = own_param(node.obj)' '    if name = own_param(nil)' -- check_site_mutation own_param_call as-written m-param || exit 1
-prove_mutation 'an is_a? its operand never passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '  return false if filtered.nil?' '  return nil if filtered.nil?' -- check_site_mutation isa_fold as-written m-isa || exit 1
+prove_mutation 'an is_a? its operand never passes is left to the value' "$REPO/src/compiler/types/indirection.iyi" \
+  '      decided = false' '      decided = nil' -- check_site_mutation isa_fold as-written m-isa || exit 1
 # Macro code is read as what it expands to on the type (share.iyi MutationScanner): its sites and the macros it calls,
 # and, where it needs more than the type (a `forall` variable it reads), in the instances the typer kept.
 prove_mutation 'a macro control site is not read' "$REPO/src/compiler/semantic/share.iyi" \
@@ -436,7 +436,7 @@ prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inlin
   if f = report.failure
     return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1
 prove_mutation 'a macro call names no def for @def' "$REPO/src/compiler/macros/engine.iyi" \
-  '    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def)' '    rep = report(a_macro, call, path_lookup, scope_name, facts)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
+  '    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def, bindings)' '    rep = report(a_macro, call, path_lookup, scope_name, facts, nil, bindings)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
 prove_mutation "an Arg's name is its inside spelling" "$REPO/src/compiler/macros/nodes.iyi" \
   '      when "name"          then MacroId.new(node.external_name)' '      when "name"          then MacroId.new(node.name)' -- check_site_mutation ext_arg_name pooled m-arg-name || exit 1
 prove_mutation "an Arg's internal_name is its outside spelling" "$REPO/src/compiler/macros/nodes.iyi" \
@@ -781,11 +781,11 @@ prove_mutation 'the self of an owning type'"'"'s block is not asked' "$REPO/src/
   '    if self_type = walk.self_capture
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' \
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why}; #{consequence}", nil)' \
   '    if self_type = (false ? walk.self_capture : nil)
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' -- \
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why}; #{consequence}", nil)' -- \
   check_boundary_mutation m-owning-self lock_self_ivar || exit 1
 prove_mutation 'a def'"'"'s @[Share(crossing:)] is not read' "$REPO/src/compiler/semantic/top_level.iyi" \
   '          node.share_crossing = crossing' '          nil' -- \

@@ -1,0 +1,222 @@
+# The artifacts of a build's imported modules (hosted compiler.cr prepare_iyimods and write_iyimods): each module of the
+# typed program described, hashed, and written at its module path under a directory.
+
+module compiler/artifact/write
+
+import compiler/artifact/collect::{ModuleCollector}
+import compiler/artifact/iyimod::{Artifact, ImportEdge, IyiMod, SpawnRecord}
+import compiler/artifact/travel::{Travel}
+import compiler/artifact/written::{WrittenIndex}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/mod/modfile::{ModErrors}
+import compiler/lower/program::{TypedProgram}
+import compiler/semantic/share::{ShareFacts}
+import compiler/semantic/share_reach::{ShareReach}
+import compiler/semantic/spawn_notes::{SpawnNote, SpawnNotes}
+import compiler/semantic/top_level::{TopLevelVisitor}
+import compiler/syntax/ast::{Call}
+import std/dir::{Dir}
+import std/file
+import std/text
+
+# What of the build a module's artifact records beside the module.
+pub class ArtifactBuild
+  getter compiler_version : String
+  getter target : String
+  getter flags : Array(String)
+  # The package name the types of each module of a package live under, by module path.
+  getter packages : Hash(String, String)
+  # The artifacts this build read in place of a module's source, by the file: such a module is not written again.
+  getter read : Hash(String, Artifact)
+  # No code is generated, so the artifacts hold declarations and the bodies a consumer compiles, and a build that links
+  # refuses them by name. With code, they hold the module's other bodies in place of its machine code.
+  getter declarations_only : Bool
+
+  def initialize(@compiler_version : String, @target : String, flags : Array(String), @packages : Hash(String, String), @read : Hash(String, Artifact), @declarations_only : Bool)
+    @flags = flags.uniq.sorted
+  end
+end
+
+pub class ArtifactWriter
+  def initialize(@typed : TypedProgram, @build : ArtifactBuild)
+    @reach = ShareReach.new(@typed.visitor, @typed.root)
+    @share = ShareFacts.new(@typed.visitor)
+    @travel = Travel.new(@typed.prog, @typed.visitor, @reach)
+    @written = WrittenIndex.new(@typed.prog)
+  end
+
+  # The imported modules, each described and hashed. A module of a package is among them, for the edges that name it.
+  def prepare : Array(Artifact)
+    # The program's tables name a file as the build spelled it, which is relative for an entry given so.
+    spelled = Hash(String, String).new
+    @typed.prog.loaded_files.each { |loaded| spelled[TopLevelVisitor.expanded_source(loaded)] = loaded }
+    made = [] of Artifact
+    known = Hash(String, Artifact).new
+    read = Set(String).new
+    @build.read.each do |file, artifact|
+      read.add(TopLevelVisitor.expanded_source(file))
+      known[artifact.module_name] = artifact
+    end
+    @typed.prog.module_paths.each { |file, name| made << describe(file, name, spelled[file]? || file) unless read.includes?(file) }
+    made.each { |artifact| known[artifact.module_name] = artifact }
+    made.each do |artifact|
+      artifact.imports = artifact.imports.map do |edge|
+        far = known[edge.module_name]?
+        far ? ImportEdge.new(edge.module_name, far.hashes.interface, far.hashes.implementation, edge.exported) : edge
+      end
+    end
+    made
+  end
+
+  # Writes each at its module path under *dir*. A package's module is not written: its path is its requirement's.
+  def self.write(artifacts : Array(Artifact), dir : String) : Nil
+    artifacts.each do |artifact|
+      next if artifact.module_name.includes?(".")
+      path = File.join(dir, "#{artifact.module_name}.iyimod")
+      Dir.mkdir_p(File.dirname(path))
+      IyiMod.write(artifact, path)
+    end
+  end
+
+  # Notes each spawn of a module that changed sides since its artifact under *dir* was written: one that ran in parallel and
+  # stays in its spawner's unit now, or the other way. One that spelled its placement cannot move, and one whose text was
+  # edited is a new one.
+  def self.note_moves(artifacts : Array(Artifact), dir : String) : Nil
+    artifacts.each do |artifact|
+      path = File.join(dir, "#{artifact.module_name}.iyimod")
+      next if artifact.spawns.empty? || artifact.module_name.includes?(".") || !File.file?(path)
+      read = [] of Artifact
+      ModErrors.caught { read << IyiMod.read(path) }
+      before = read[0]?
+      next if before.nil? || before.flags != artifact.flags || before.target_triple != artifact.target_triple
+      earlier = by_name(before.spawns)
+      by_name(artifact.spawns).each do |name, now|
+        was = earlier[name]?
+        next if was.nil? || was.asked || now.asked || was.parallel == now.parallel
+        where = now.owner.empty? ? "at #{artifact.module_name}'s top level" : "in `#{now.owner}`"
+        message = "spawn #{where} stayed in its spawner's unit when #{artifact.module_name} was last built, and runs in parallel now, in a unit of its own: it may start beside its spawner, and `unit: :same` keeps it where it was (SPEC.md III.4.16)"
+        message = "spawn #{where} ran in parallel when #{artifact.module_name} was last built, and stays in its spawner's unit now (SPEC.md III.4.18): #{now.reason}" if was.parallel
+        SpawnNotes.all << SpawnNote.new(Location.new(artifact.source_path, now.line, now.column), message, true, now.parallel, now.reason)
+      end
+    end
+  end
+
+  # Each spawn by what names it across builds: the def it is written in, its block's text, and which of those alike it is.
+  private def self.by_name(spawns : Array(SpawnRecord)) : Hash(String, SpawnRecord)
+    met = Hash(String, Int32).new
+    named = Hash(String, SpawnRecord).new
+    spawns.each do |spawn|
+      next if spawn.digest.empty?
+      key = "#{spawn.owner}\n#{spawn.digest}"
+      index = met[key]? || 0
+      met[key] = index + 1
+      named["#{key}\n#{index}"] = spawn
+    end
+    named
+  end
+
+  # *key* is the file as the program's tables name it.
+  private def describe(file : String, name : String, key : String) : Artifact
+    prog = @typed.prog
+    source = EntrySource.read(file)
+    collector = ModuleCollector.new(prog, @travel, @share, @written, name, file, prog.loaded_units[key]?, !@build.declarations_only)
+    handed = prog.exported_edges[key]? || [] of String
+    imports = (prog.module_edges[key]? || [] of String).map do |edge|
+      ImportEdge.new(prog.module_paths[TopLevelVisitor.expanded_source(edge)]? || edge, exported: handed.includes?(edge))
+    end
+    exports = collector.exports
+    reopened = collector.reopened
+    initialiser = prog.module_initialisers[file]?
+    artifact = Artifact.new(
+      module_name: name, source_path: HostNames.of(file), compiler_version: @build.compiler_version, target_triple: @build.target,
+      flags: @build.flags, imports: imports, usings: prog.import_names[key]? || [] of String, exports: exports,
+      has_initialiser: initialiser ? initialiser.uncarried : false, mono_bodies: collector.bodies, macro_bodies: collector.macros,
+      declarations_only: true, reopened: reopened, package_name: @build.packages[name]? || "", unsafe: unsafe_reason(file),
+      body_positions: collector.body_positions, doc: ArtifactWriter.overview(source))
+    if initialiser
+      artifact.initialiser = initialiser.written.text
+      artifact.initialiser_positions = initialiser.written.positions
+    end
+    artifact.type_ids = collector.type_ids
+    artifact.held_bodies = collector.held
+    artifact.held_positions = collector.held_positions
+    artifact.reaches = @reach.summarise(file, @share)
+    artifact.hashes = IyiMod.hashes_for(artifact, source)
+    artifact.spawns = spawns(file)
+    artifact
+  end
+
+  private def unsafe_reason(file : String) : String
+    @typed.prog.unsafe_files.each { |marked, reason| return reason if TopLevelVisitor.expanded_source(marked) == file }
+    ""
+  end
+
+  # One record for each place a spawn is written, in parallel only when every instance of the def it is in runs it so.
+  private def spawns(file : String) : Array(SpawnRecord)
+    by_place = Hash(Int64, SpawnRecord).new
+    SpawnNotes.sites.each do |site|
+      place = site.place
+      next unless TopLevelVisitor.expanded_source(place.filename) == file
+      key = (place.expanded_line.to_i64 << 32) | place.expanded_column.to_i64
+      reason = site.reason
+      if known = by_place[key]?
+        next if reason.nil? || !known.parallel
+        known.parallel = false
+        known.reason = reason
+      else
+        by_place[key] = SpawnRecord.new(site.owner, digest(site.call), place.expanded_line, place.expanded_column, reason.nil?, site.asked, reason || "")
+      end
+    end
+    by_place.keys.sorted.map { |key| by_place[key] }
+  end
+
+  # The text of the spawn's block between its ends, hashed: what names the spawn across builds.
+  private def digest(call : Call) : String
+    block = call.block
+    return "" if block.nil?
+    start = block.location
+    finish = block.end_location
+    return "" if start.nil? || finish.nil? || start.filename != finish.filename
+    lines = (EntrySource.read?(start.filename) || "").split("\n")
+    text = String.build do |io|
+      number = start.expanded_line
+      while number <= finish.expanded_line
+        line = number <= lines.size ? lines[number - 1] : ""
+        size = line.size
+        from = number == start.expanded_line ? start.expanded_column - 1 : 0
+        to = number == finish.expanded_line ? finish.expanded_column : size
+        from = from > size ? size : from
+        to = to > size ? size : to
+        io << line[from, to > from ? to - from : 0] << "\n"
+        number += 1
+      end
+    end
+    IyiMod.digest(text)[0, 16]
+  end
+
+  # The module's overview: the comment above its `module` line, paragraphs kept (hosted Compiler.module_doc_of).
+  def self.overview(text : String) : String
+    lines = [] of String
+    paragraph = false
+    text.lchop('\u{FEFF}').each_line do |line|
+      code = line.lstrip
+      if code.starts_with?('#')
+        comment = code[1, code.bytesize - 1].lchop(' ')
+        lines << "" if paragraph && !lines.last.empty?
+        lines << comment unless lines.empty? && comment.empty?
+        paragraph = false
+      elsif code.empty?
+        paragraph = !lines.empty?
+      elsif !code.starts_with?("@[")
+        return "" unless code.starts_with?("module ")
+        while !lines.empty? && lines.last.empty?
+          lines.pop
+        end
+        return lines.join("\n")
+      end
+    end
+    ""
+  end
+end

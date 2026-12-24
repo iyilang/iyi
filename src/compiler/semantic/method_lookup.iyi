@@ -20,6 +20,8 @@ pub class Matches
   getter matches : Array(Match)
   getter cover_all : Bool
   getter error : String?
+  # The one match is exact and no def before it was in error: every lookup that asks the same finds it (CallMemo).
+  property settled : Bool = false
   # Every def that took the call with its literals cast, the ones after the target too: what an ambiguous literal is
   # looked for in (hosted `analyze_all`). Nil for a lookup that casts nothing.
   getter considered : Array(Match)?

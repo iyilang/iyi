@@ -1,0 +1,8 @@
+trait Greet
+end
+
+impl Greet for Person
+end
+
+struct Person
+end

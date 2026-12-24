@@ -4206,6 +4206,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/types/types.iyi" \
     'generic_instance_type.generic_type.as(ModuleType).metaclass.defs' 'Hash(String, Array(Def)).new' -- \
     builds_mutation_check pipeline_module_metaclass "undefined method 'hello' for Mo(Int32).class" || status=1
+  prove_mutation "the match of a call on a generic module's metaclass is remembered past the instances that include the module" \
+    "$REPO/src/compiler/semantic/call_memo.iyi" \
+    '      if (asked.clock < 0 || asked.clock == clock) && asked.answers?' '      if asked.answers?' -- \
+    closure_run_mutation_check pipeline_module_metaclass || status=1
   prove_mutation "a downcast from a metaclass is refused" \
     "$REPO/src/compiler/lower/cast.iyi" \
     'if from_type.is_a?(MetaclassType) || from_type.is_a?(VirtualMetaclassType)' 'if false' -- \
@@ -4439,8 +4443,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return virtual_class_var_pointer(low, cvar, virtual.as(Type))' '    nil' -- \
     closure_run_mutation_check pipeline_class_var_virtual || status=1
   prove_mutation "every class a virtual self may be reads the copy of the class above" "$REPO/src/compiler/lower/class_var.iyi" \
-    '    context = LowerContext.new(fn, ft, owner, Hash(String, LowerVar).new)' \
-    '    context = LowerContext.new(fn, ft, base, Hash(String, LowerVar).new)' -- \
+    '    context = LowerContext.new(fn, ft, owner, LowerVars.new)' \
+    '    context = LowerContext.new(fn, ft, base, LowerVars.new)' -- \
     closure_run_mutation_check pipeline_class_var_virtual || status=1
   prove_mutation "a slash after a call's name opens a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
     '        # `k.v/2` divides; after a space a `/` may open a regex argument.
@@ -6568,9 +6572,9 @@ if [ "$decl_baseline" -eq 1 ]; then
   # `is_a?` with a metaclass restriction filters the value's type by the metaclass (codegen.cr codegen_type_filter);
   # restricted by its instance type instead, Own.class leaves no common descendent with Base+.class and the test is
   # false, both where an `if` folds it (static_is_a) and where it is lowered (codegen_is_a).
-  prove_mutation "an if folds is_a? with a metaclass restriction as its instance type" "$REPO/src/compiler/lower/call.iyi" \
-    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)' \
-    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct.is_a?(MetaclassType) ? ct.as(MetaclassType).instance_type : ct)' \
+  prove_mutation "an if folds is_a? with a metaclass restriction as its instance type" "$REPO/src/compiler/types/indirection.iyi" \
+    '    filtered = TypeIntersect.common_descendent(program, ot, remove_indirection(tested))' \
+    '    filtered = TypeIntersect.common_descendent(program, ot, tested.is_a?(Compiler::Semantic::TopLevel::MetaclassType) ? tested.as(Compiler::Semantic::TopLevel::MetaclassType).instance_type : tested)' \
     -- decl_mutation lower_metaclass_is_a 117 || status=1
   prove_mutation "is_a? with a metaclass restriction is lowered as its instance type" "$REPO/src/compiler/lower/lower.iyi" \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \
@@ -7209,7 +7213,7 @@ prove_mutation "a std file no toolchain has a module for is the runtime's" "$EFF
   '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return true' -- \
   effect_rules_mutation rule4b_ghost || status=1
 prove_mutation "the file of a def is read as written, not as expanded" "$EFFECT_FILE" \
-  '    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(filename))' '    posix = TopLevelVisitor.posix_spelling(filename)' -- \
+  '    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(@program.artifact_sources[filename]? || filename))' '    posix = TopLevelVisitor.posix_spelling(filename)' -- \
   effect_rules_mutation rule2_relative || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
@@ -8211,7 +8215,7 @@ if [ "$um_refusals" -eq 1 ]; then
     '    same_fun_type?(fun_return(program), other.fun_return(program), program)' '    true' \
     -- user_main_mutation refusal pipeline_fun_real_name || status=1
   prove_mutation "a fun is written with its real name where that is its name" "$REPO/src/compiler/syntax/ast.iyi" \
-    '      sb << " = " << rn unless rn == @name' '      sb << " = " << rn' \
+    '      sb << " = " << quote_for_named_argument(rn) unless rn == @name' '      sb << " = " << quote_for_named_argument(rn)' \
     -- user_main_mutation refusal pipeline_user_main_signature || status=1
   prove_mutation "the refusal names the earlier fun's file as written, not expanded" "$TOP_LEVEL_SRC" \
     '        where = "#{TopLevelVisitor.host_spelling(TopLevelVisitor.expanded_source(loc.filename))}:' '        where = "#{loc.filename}:' \
@@ -9284,8 +9288,8 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       $'      return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
       '      return pwd if File.same?(pwd, ".")' -- cwd_mutation || status=1
     prove_mutation "a source file's expanded name joins it to getcwd" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
-      '    Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
+      '    expanded = Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
+      '    expanded = Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes getcwd off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
       $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir' \
       $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
@@ -9962,7 +9966,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "a .cr file's qualified declaration is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    return unless filename.ends_with?(".iyi")' '    return if false' -- \
+    '    return if !filename.ends_with?(".iyi") ||' '    return if' -- \
     closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
   prove_mutation "a declaration a macro wrote is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    return if location.nil? || path.iyi_synthetic || location.macro_expansion' \

@@ -1,0 +1,43 @@
+# A trait that requires another at a type, and one that requires it at its own parameter.
+trait Convert(T)
+  abstract def convert : T
+end
+
+trait Counted : Convert(Int32)
+  def counted : Int32
+    convert + 1
+  end
+end
+
+trait Named(T) : Convert(T)
+  abstract def name : String
+end
+
+struct Item
+end
+
+impl Convert(Int32) for Item
+  def convert : Int32
+    41
+  end
+end
+
+impl Counted for Item
+end
+
+struct Label
+end
+
+impl Convert(String) for Label
+  def convert : String
+    "text"
+  end
+end
+
+impl Named(String) for Label
+  def name : String
+    convert + "!"
+  end
+end
+
+puts Item.new.counted, Label.new.name, Item.new.is_a?(Counted)

@@ -2,12 +2,13 @@
 module compiler/syntax/lexer
 
 pub import std/text
+import compiler/foundation/port_warnings::{PortWarnings}
 pub import compiler/foundation/location
 pub import compiler/foundation/errors
 pub import compiler/foundation/enums
 pub import compiler/foundation/string_pool
 pub import compiler/syntax/token
-import compiler/foundation/location::{Location, LocMark}
+import compiler/foundation/location::{Location, LocMark, LocationTable}
 import compiler/foundation/errors::{raise, ErrorTelling, SyntaxException}
 import compiler/foundation/string_pool::{StringPool}
 import std/unicode::{Unicode}
@@ -37,6 +38,7 @@ end
 
 pub class Lexer
   property doc_enabled : Bool
+  @warnings : Array({Location, String})? = nil
   property comments_enabled : Bool
   property count_whitespace : Bool
   property wants_raw : Bool
@@ -153,7 +155,7 @@ pub class Lexer
   end
 
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
-  property line_origins : Hash(Int32, Int32)? = nil
+  property line_origins : Array(Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
   # so that a lookahead can put back the ones it read (location_place).
   property location_marks : Array(LocMark)? = nil
@@ -188,6 +190,15 @@ pub class Lexer
   @stacked_origin : String = ""
   # The file the text was read from, as the lexer was given it.
   @source_name : String = ""
+  # That file's index in the table of places, -1 until a place in it is asked for.
+  @source_place : Int32 = -1
+  # Whether the text is read beside other files, on a thread of its own (Parser#read_apart).
+  @apart : Bool = false
+
+  # The parse ends quietly where it would refuse its text, or ask for its file's name (leave_apart).
+  def leaves_refusals=(value : Bool) : Bool
+    @apart = value
+  end
 
   def initialize(source : String, filename : String = "", string_pool : StringPool? = nil)
     # Strip UTF-8 BOM if present (0xEF, 0xBB, 0xBF)
@@ -199,7 +210,7 @@ pub class Lexer
 
     @filename = filename
     @source_name = filename
-    @iyi = filename.empty? || filename.ends_with?(".iyi")
+    @iyi = filename.empty? || filename.ends_with?(".iyi") || filename.ends_with?(".iyimod")
     @pos = 0
     @line_number = 1
     @column_number = 1
@@ -529,7 +540,37 @@ pub class Lexer
     @token.origin_line = origin_line_here
     @token.pragma_file = @pragma_file
     @token.macro_origin = @origin
+    @token.in_file(source_place) if in_source?
+    @extra_line = -1
     @place_told = true
+  end
+
+  # What a place on line @extra_line of an expansion has beside its file, line and column, while the token holds the
+  # lexer's place: the places of one line share it.
+  @extra_line : Int32 = -1
+  @extra_here : Int32 = 0
+
+  # Whether the lexer is in the file the text was read from, with nothing a macro or a pragma adds to its places.
+  private def in_source? : Bool
+    !@macro_expansion && !@pragma_file && !@stacked && @macro_text == 0 && @macro_site_line == 0 && @macro_site_column == 0 && @origin.empty? && @filename.object_id == @source_name.object_id
+  end
+
+  private def source_place : Int32
+    @source_place = LocationTable.file_index(@source_name, "", false) if @source_place < 0
+    @source_place
+  end
+
+  # The place *line*, *column* of the text being read.
+  def place_at(line : Int32, column : Int32) : Location
+    return Location.new(source_place, line, column, 0) if in_source?
+    if @place_told && line == @line_number
+      if @extra_line != line
+        @extra_line = line
+        @extra_here = Location.extra_of(@macro_expansion, @macro_site_line, origin_line_here, @macro_site_column, @macro_text)
+      end
+      return Location.new(LocationTable.file_index(@filename, @origin, @pragma_file), line, column, @extra_here)
+    end
+    Location.new(@filename, line, column, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file, @macro_site_column, @macro_text)
   end
 
   # Fires the location pragmas at or before *start*, the byte the next token starts at (hosted next_token: one that
@@ -589,7 +630,7 @@ pub class Lexer
   def origin_line_here : Int32
     if @macro_expansion
       if origins = @line_origins
-        return origins[@line_number]? || 0
+        return @line_number < origins.size ? origins[@line_number] : 0
       end
     end
     0
@@ -599,19 +640,25 @@ pub class Lexer
   # place to put back).
   private def location_pragma_text? : Bool
     if @pragma_text == 0
-      @pragma_text = 2
-      size = @source.bytesize - 5
-      ptr = @source.to_unsafe
-      pos = 0
-      while pos < size
-        if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
-          @pragma_text = 1
-          break
-        end
-        pos = pos + 1
-      end
+      @pragma_text = pragma_in?(0, @source.bytesize) ? 1 : 2
     end
     @pragma_text == 1
+  end
+
+  # Whether the text has `#<loc:` beginning in bytes *start*...*stop*; it is asked no more then, when it is not there.
+  def pragma_in?(start : Int32, stop : Int32) : Bool
+    last = @source.bytesize - 5
+    last = stop if stop < last
+    ptr = @source.to_unsafe
+    pos = start
+    while pos < last
+      if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
+        return true
+      end
+      pos = pos + 1
+    end
+    @pragma_text = 2
+    false
   end
 
   # The place a lookahead puts back when it fails (nil when the source has no location pragmas).
@@ -678,7 +725,7 @@ pub class Lexer
     end
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
-    @token.doc = nil
+    @token.doc = nil unless @token.type == TokenKind::SPACE || @token.type == TokenKind::NEWLINE
     @token.raw = ""
     @token.start = @pos
   end
@@ -800,13 +847,20 @@ pub class Lexer
     @token
   end
 
+  # Ends a parse that is made apart, for *what* it met: the text is read again alone, and what is wrong with it is told then.
+  def leave_apart(what : String = "a refusal") : Nil
+    IyiScheduler.panic_current(what) if @apart
+    nil
+  end
+
   def raise_syntax_error(msg : String, line : Int32 = @line_number, col : Int32 = @column_number) : NoReturn
+    leave_apart
     refuse(noted_syntax_error(msg, Location.new(@filename, line, col, @macro_expansion, @macro_site_line, 0, "", false, @macro_site_column, @macro_text)))
   end
 
   # Ends the read with *text*, in silence when the caller asked for that (quiet_refusal).
   def refuse(text : String) : NoReturn
-    IyiScheduler.panic_current(text) if @quiet_refusal
+    IyiScheduler.panic_current(text) if @quiet_refusal || @apart
     raise text
   end
 
@@ -1707,10 +1761,12 @@ pub class Lexer
       if current_char == '\n'
         next_char
         incr_line_number(1)
+        @token.doc = nil
       elsif current_char == '\r' && peek_next_char == '\n'
         next_char
         next_char
         incr_line_number(1)
+        @token.doc = nil
       else
         break
       end
@@ -1755,11 +1811,14 @@ pub class Lexer
     @token
   end
 
+  # A comment line above a declaration, without its `# ` and the `\r` a CRLF line ends in.
   private def consume_doc
-    # In doc mode, collect comment lines
+    next_char
+    next_char if current_char == ' '
     start_pos = current_pos
     skip_comment
     line_doc = string_range(start_pos)
+    line_doc = line_doc[0, line_doc.bytesize - 1] if line_doc.ends_with?('\r')
     if existing = @token.doc
       @token.doc = existing + "\n" + line_doc
     else
@@ -1767,8 +1826,35 @@ pub class Lexer
     end
   end
 
+  # Whether a space precedes the token read now, which is one byte long.
+  def space_before_byte_token? : Bool
+    at = current_pos - 2
+    return true if at < 0
+    before = @source.byte_at(at)
+    before == 32_u8 || before == 9_u8 || before == 10_u8 || before == 13_u8
+  end
+
+  # A warning about the source being read.
+  def warn(location : Location, message : String) : Nil
+    told = @warnings || [] of {Location, String}
+    told << {location, message}
+    @warnings = told
+    nil
+  end
+
+  # Adds the warnings to the build's: for the loader, whose parse is the one of the file.
+  def tell_warnings : Nil
+    if told = @warnings
+      told.each { |warning| PortWarnings.add(warning[0], 1, warning[1]) }
+    end
+    nil
+  end
+
   private def consume_variable(kind : TokenKind, start_pos : Int32)
     if Lexer.ident_start?(current_char)
+      if current_char.ascii_uppercase? && kind != TokenKind::GLOBAL
+        warn(@token.location, "uppercase #{kind == TokenKind::INSTANCE_VAR ? "instance" : "class"} variables are deprecated")
+      end
       while Lexer.ident_part?(next_char)
       end
       @token.type = kind
@@ -2194,11 +2280,13 @@ pub class Lexer
       elsif negative
         integer_doesnt_fit(literal, "Int64", "i128", start_pos)
       else
+        warn_large_literal(literal)
         NumberKind::U64
       end
     elsif sz == 20
       integer_doesnt_fit(literal, "Int64", "i128", start_pos) if negative
       if fits_in_u64?(num_str)
+        warn_large_literal(literal)
         NumberKind::U64
       else
         integer_doesnt_fit(literal, "UInt64", "i128", start_pos)
@@ -2216,6 +2304,10 @@ pub class Lexer
     else
       integer_doesnt_fit(literal, limit_type, nil, start_pos)
     end
+  end
+
+  private def warn_large_literal(literal : String) : Nil
+    warn(@token.location, "#{literal} doesn't fit in an Int64, try using the suffix u64 or i128")
   end
 
   private def fits_in_i32?(s : String, negative : Bool) : Bool
@@ -2601,18 +2693,18 @@ pub class Lexer
       when '\0'
         raise_syntax_error("Unexpected EOF on heredoc identifier")
       when '\''
+        end_here = current_pos
         if has_single_quote
           found_closing_single_quote = true
-          end_here = current_pos
           char = next_char
           if char == '\0'
             raise_syntax_error("Unexpected EOF on heredoc identifier")
           end
-          break
         end
+        break
       else
-        if Lexer.ident_part?(char)
-          # valid identifier char
+        if Lexer.ident_part?(char) || has_single_quote
+          # part of the name; a quoted one runs to its closing quote (`<<-'END OF TEXT'`)
         else
           end_here = current_pos
           break

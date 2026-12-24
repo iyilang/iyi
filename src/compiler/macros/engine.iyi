@@ -1,11 +1,12 @@
 module compiler/macros/engine
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Macro, MacroLiteral, Path}
+import compiler/syntax/ast::{Alias, AnnotationDef, ASTNode, Assign, Call, ClassDef, Def, EnumDef, Expressions, FunDef, Macro, MacroLiteral, ModuleDef, Path}
 import compiler/foundation/location::{LocMark, MacroTexts}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -57,6 +58,19 @@ pub class MacroOrigin < Visitor
   end
 end
 
+# The comment above a macro call is the comment of what the call declares (hosted PropagateDocVisitor).
+class MacroDoc < Visitor
+  def initialize(@doc : String)
+  end
+
+  def visit(node : ASTNode) : Bool
+    declares = node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(EnumDef) || node.is_a?(Def) || node.is_a?(FunDef) ||
+               node.is_a?(Macro) || node.is_a?(AnnotationDef) || node.is_a?(Alias) || node.is_a?(Assign) || node.is_a?(Call)
+    node.doc = node.doc || @doc if declares
+    !declares
+  end
+end
+
 pub class MacroEngine
   @interpreter : MacroInterpreter
   @flags : Array(String)
@@ -64,6 +78,7 @@ pub class MacroEngine
   @target_from_host : Bool
   # Whether this expands a derive, or a def one wrote (`run` is refused in one).
   property in_derive : Bool = false
+  property silent : Bool = false
   # Whether the site being expanded is in a def's body: such a site is expanded once for each instance of the def, and runs
   # its programs each time. A site anywhere else is one run, however many passes expand it.
   property site_in_def : Bool = false
@@ -145,17 +160,19 @@ pub class MacroEngine
   # names carry from one site to the next, as they do within one expansion.
   # `scope_name` and `facts` are the expansion scope's, what `@type` names: hosted
   # semantic_visitor.cr:2124 expands a call with `macro_scope || @scope || current_type`.
-  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, macro_def : Def? = nil) : MacroReport
+  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, macro_def : Def? = nil, bindings : Array(MacroFreeBinding)? = nil) : MacroReport
     interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)
     interp.type_facts = facts
     interp.confinement = @confinement
     interp.runner = @runner
     interp.in_derive = @in_derive
+    interp.silent = @silent
     interp.temp_names = @temp_names
     interp.top_level_names = @top_level_names
     interp.macro_def = macro_def
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.location_file = MacroEngine.shown_file_of(a_macro.location)
+    interp.bind_free_vars(bindings) if bindings
     interp.bind_args(a_macro, call)
 
     body = a_macro.body
@@ -185,6 +202,7 @@ pub class MacroEngine
       end
       i = i + 1
     end
+    MacroCoverage.expanded(call, !interp.failure.nil?)
 
     rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
     rep.marks = interp.marks
@@ -232,6 +250,7 @@ pub class MacroEngine
     interp.confinement = @confinement
     interp.runner = @runner
     interp.in_derive = @in_derive
+    interp.silent = @silent
     interp.temp_names = @temp_names
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.top_site = top_site
@@ -245,6 +264,7 @@ pub class MacroEngine
       interp.bind_free_vars(bound)
     end
     interp.interpret(site)
+    MacroCoverage.expanded(site, !interp.failure.nil?)
 
     line = 0
     column = 0
@@ -285,12 +305,12 @@ pub class MacroEngine
   # with `@vars`' names as its var scope); a name no local has stays a call. *in_def* is the def whose body holds the
   # call: the expansion is parsed as a def body (hosted parse_macro_source `def_nest = 1`) and normalized in that def
   # (macros.cr:197 `current_def:`), so a bare `super` or `previous_def` it writes passes the def's parameters on.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false, inside_type : Bool = false) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false, inside_type : Bool = false, bindings : Array(MacroFreeBinding)? = nil) : ASTNode | MacroFailure
     adopt(normalizer)
     @in_derive = in_derive
     use_host_flags(normalizer.host_flags)
     @top_level_names = normalizer.top_level_names
-    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def)
+    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def, bindings)
     if f = rep.failure
       return f
     end
@@ -333,6 +353,9 @@ pub class MacroEngine
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
     parser.visibility = call.visibility
     node = parser.parse
+    if doc = call.doc
+      node.accept(MacroDoc.new(doc))
+    end
     origin = MacroEngine.file_of(a_macro.location)
     node.accept(MacroOrigin.new(origin.empty? ? file : origin))
     normalizing = Normalizer.new(normalizer)

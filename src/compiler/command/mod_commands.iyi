@@ -3,6 +3,7 @@
 
 module compiler/command/mod_commands
 
+import compiler/artifact/declarations::{Declarations}
 import compiler/artifact/iyimod::{Artifact, Error, IyiMod}
 import compiler/command/imports::{SourceImports}
 import compiler/command/surface::{ModuleSurface}
@@ -240,7 +241,7 @@ pub class ModCommands
     artifact = read(filename, !(declarations || json))
     return 1 if artifact.nil?
     if declarations
-      STDOUT.print IyiMod.declarations_to_s(artifact)
+      STDOUT.print Declarations.text(artifact)
     elsif json
       STDOUT.puts IyiMod.to_json(artifact)
     else

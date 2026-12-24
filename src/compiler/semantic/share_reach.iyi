@@ -2,26 +2,34 @@ module compiler/semantic/share_reach
 
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassVar, Def, DoubleSplat, LibDef, Macro, MultiAssign, Path, Primitive, ProcLiteral, Splat, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
+import compiler/semantic/top_level::{Const, LibType, MetaTypeVar, MetaclassType, ModuleType, NonGenericModuleType, ReachClaim, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType}
+import compiler/artifact/iyimod::{ReachRecord}
 import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/lib_call::{LibCallTarget}
 import compiler/foundation/location::{Location}
-import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, VirtualMetaclassType}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, ProcInstanceType, VirtualMetaclassType}
 
 # A constant or class variable a body names (hosted ShareReach::Named): *key* is the state's identity,
-# *label* how the source spells it, *use* the expression it is used in, *claim* its `@[SafeReach]` reason.
+# *label* how the source spells it, *use* the expression it is used in, *claim* its `@[SafeReach]` or `@[UnsafeReach]`.
 # *proven* says the claim stands without hosted ReachProof, which this port does not have: a claim in std or
-# the prelude, which hosted proves on every build of them, and ARGV_UNSAFE's, which hosted holds robust.
+# the prelude, which hosted proves on every build of them, ARGV_UNSAFE's, which hosted holds robust, and an
+# `@[UnsafeReach]`, which is the author's word.
 pub class ReachNamed
   getter key : UInt64
   getter label : String
   getter type : Type
   getter use : String
   getter constant : Bool
-  getter claim : String?
+  getter claim : ReachClaim?
   getter proven : Bool
+  # Where the state is declared: a constant's value, and for a class variable the place that names it.
+  getter declared : Location?
+  # A constant its module exports, which another module's code may name.
+  getter exported : Bool
 
-  def initialize(@key : UInt64, @label : String, @type : Type, @use : String, @constant : Bool, @claim : String?, @proven : Bool)
+  def initialize(@key : UInt64, @label : String, @type : Type, @use : String, @constant : Bool, @claim : ReachClaim?, @proven : Bool, @declared : Location?, @exported : Bool)
   end
 end
 
@@ -69,8 +77,10 @@ class ReachFacts
   getter defer_pass : Bool
   getter dropped : Bool
   getter uncertain : String?
+  # The body calls a method on an open set: a module's including types (hosted Call#iyi_open_dispatch?).
+  getter open_dispatch : Bool
 
-  def initialize(@named : Array(ReachNamed), @calls : Array(Def), @procs : Array(ReachProcCall), @passes : Array(Type), @defer_pass : Bool, @dropped : Bool, @uncertain : String?)
+  def initialize(@named : Array(ReachNamed), @calls : Array(Def), @procs : Array(ReachProcCall), @passes : Array(Type), @defer_pass : Bool, @dropped : Bool, @uncertain : String?, @open_dispatch : Bool)
   end
 end
 
@@ -105,7 +115,8 @@ class ReachHome
 end
 
 # The runtime's proc calls the walk does not follow (hosted ShareReach::DROPPED), by file and def.
-REACH_DROPPED = ["prelude.iyi run", "thread.iyi run", "concurrency.iyi run_spawned_fiber", "concurrency.iyi spawn", "concurrency.iyi in_unit", "concurrency.iyi pooled", "concurrency.iyi on_main", "concurrency.iyi on_pool", "concurrency.iyi spawn_new", "concurrency.iyi spawn_pooled", "concurrency.iyi crossing_task", "concurrency.iyi unit_work", "concurrency.iyi spawn_in", "testing.iyi test", "testing.iyi assert_panics", "shared_proc.iyi call"]
+REACH_DROPPED       = ["prelude.iyi run", "thread.iyi run", "concurrency.iyi run_spawned_fiber", "concurrency.iyi spawn", "concurrency.iyi in_unit", "concurrency.iyi pooled", "concurrency.iyi on_main", "concurrency.iyi on_pool", "concurrency.iyi spawn_new", "concurrency.iyi spawn_pooled", "concurrency.iyi crossing_task", "concurrency.iyi unit_work", "concurrency.iyi spawn_in", "testing.iyi test", "testing.iyi assert_panics", "shared_proc.iyi call"]
+REACH_DROPPED_NAMES = REACH_DROPPED.map { |entry| entry.split(' ').last }
 
 # Hosted ShareReach (share_reach.cr), the reach rule's walk: the module state a block reaches through
 # the typed defs it calls, each piece once, by the shortest path. Not ported: artifacts' reach records
@@ -155,11 +166,17 @@ pub class ShareReach
   # the shortest path; what the block names in its own text is left out. *uncertain* receives the
   # first fact the walk could not read as hosted does.
   def reach(block_def : Def, uncertain : Array(String)) : Array(ReachFound)
+    found = [] of ReachFound
+    each_reached(block_def, uncertain) { |named, from| found << ReachFound.new(named, path_to(from)) }
+    found
+  end
+
+  # The same one at a time, with the def that names it: `path_to` answers how the walk came there until the next walk.
+  private def each_reached(block_def : Def, uncertain : Array(String), & : ReachNamed, Def ->) : Nil
     index
     start = facts_of(block_def)
     seen = Set(UInt64).new
     start.named.each { |named| seen.add(named.key) }
-    found = [] of ReachFound
     @parent.clear
     queue = [] of Def
     if why = start.uncertain
@@ -174,15 +191,9 @@ pub class ShareReach
       if why = facts.uncertain
         uncertain << why
       end
-      facts.named.each do |named|
-        unless seen.includes?(named.key)
-          seen.add(named.key)
-          found << ReachFound.new(named, path_to(a_def))
-        end
-      end
+      facts.named.each { |named| yield named, a_def if seen.add(named.key) }
       enqueue(facts, a_def, queue)
     end
-    found
   end
 
   # The methods of an Array or a Hash of plain values that answer a plain value, text or a flag, never the collection
@@ -440,6 +451,7 @@ pub class ShareReach
 
   def dropped?(home : Def?) : Bool
     return false unless home
+    return false unless REACH_DROPPED_NAMES.any? { |known| home.name.starts_with?(known) }
     location = home.location
     return false unless location
     file = location.filename
@@ -488,7 +500,93 @@ pub class ShareReach
     scanner = ReachScanner.new(self, home, depth, bound)
     body.accept(scanner)
     scanner.escapes.each { |key| @escaped.add(key) }
-    ReachFacts.new(scanner.named, scanner.calls, scanner.procs, scanner.passes, scanner.defer_pass, dropped?(home), scanner.uncertain)
+    ReachFacts.new(scanner.named, scanner.calls, scanner.procs, scanner.passes, scanner.defer_pass, dropped?(home), scanner.uncertain, scanner.open_dispatch)
+  end
+
+  # What each function written in *file* reaches of module state that is not safe for every thread, for the module's
+  # artifact (hosted ShareReach#summarise): a consumer has the declarations and not the bodies its spawns call. *share*
+  # says what is Share, asked from *file*.
+  def summarise(file : String, share : ShareFacts) : Array(ReachRecord)
+    records = [] of ReachRecord
+    recorded = Set(String).new
+    asked = share.from
+    share.from = file
+    # What each state is, once: the functions of a module reach much the same ones.
+    known = Hash(UInt64, String?).new
+    (defs_by_file[file]? || [] of Def).each do |item|
+      key = reach_key(item)
+      facts_of(item).named.each do |named|
+        if why = unsafe_state(named, share, known)
+          add_record(records, recorded, key, named, [] of Def, why)
+        end
+      end
+      each_reached(item, [] of String) do |named, from|
+        if why = unsafe_state(named, share, known)
+          add_record(records, recorded, key, named, path_to(from), why)
+        end
+      end
+    end
+    share.from = asked
+    # In one order whatever order the defs were typed in: the interface hash is over them.
+    records.sorted do |a, b|
+      order = a.function <=> b.function
+      order = a.module_name <=> b.module_name if order == 0
+      order = a.label <=> b.label if order == 0
+      order = a.kind <=> b.kind if order == 0
+      order
+    end
+  end
+
+  # The defs typed for their type, by the file each is written in.
+  @defs_by_file : Hash(String, Array(Def))? = nil
+
+  private def defs_by_file : Hash(String, Array(Def))
+    known = @defs_by_file
+    return known if known
+    found = {} of String => Array(Def)
+    names = {} of String => String
+    walked = Set(UInt64).new
+    @visitor.typed_instances.each do |instance|
+      item = instance.definition
+      next unless instance.kept_by_type && walked.add(item.object_id)
+      place = item.location
+      next if place.nil?
+      name = place.filename
+      file = names[name]? || (names[name] = TopLevelVisitor.expanded_source(name))
+      list = found[file]? || [] of Def
+      list << item
+      found[file] = list
+    end
+    @defs_by_file = found
+  end
+
+  # A function as a typed call to it names it in every program: the type that declares it and its name.
+  private def reach_key(item : Def) : String
+    owner = @visitor.program.def_owner(item.origin || item) || @visitor.program.def_owner(item)
+    "#{owner}##{item.name.split(':').first}"
+  end
+
+  # Why the state *named* is not safe for every thread, nil when it is.
+  private def unsafe_state(named : ReachNamed, share : ShareFacts, known : Hash(UInt64, String?)) : String?
+    return known[named.key] if known.has_key?(named.key)
+    why : String? = nil
+    # Proven here is not proven for every importer: what another module can name may be written there (hosted robust?).
+    unless named.claim && (named.proven || (!named.exported && read_only_claim?(named)))
+      why = share.witness(named.type)
+      if why && named.claim
+        why = "#{why}; its @[SafeReach] is proven for the program that wrote this artifact and not for every program importing the module: it is written outside the module's initialiser, named outside the module, or answered by a function"
+      end
+    end
+    known[named.key] = why
+    why
+  end
+
+  private def add_record(records : Array(ReachRecord), recorded : Set(String), key : String, named : ReachNamed, path : Array(Def), why : String) : Nil
+    place = named.declared
+    home = place ? @visitor.program.module_paths[TopLevelVisitor.expanded_source(place.filename)]? || "" : ""
+    return unless recorded.add("#{key}\n#{home}\n#{named.label}")
+    records << ReachRecord.new(key, named.label, TypeRenderer.type_name(named.type), named.constant ? "the constant" : "the class variable", named.use,
+      path.map { |step| called(step) }, why, home)
   end
 
   # The def as a path names it (hosted ShareReach.called): `ask`, `Model.find`, `Pool#checkout`.
@@ -544,6 +642,7 @@ class ReachScanner < Visitor
   getter passes : Array(Type)
   getter defer_pass : Bool = false
   getter uncertain : String? = nil
+  getter open_dispatch : Bool = false
   getter escapes : Set(UInt64)
   @approved : Set(UInt64)
   @keys : Set(UInt64)
@@ -584,21 +683,29 @@ class ReachScanner < Visitor
     true
   end
 
-  def targets_of(node : Call) : Array(Def)
-    found = [] of Def
-    if target = visitor.target_def?(node)
-      found << target
-    end
+  # Each def a call runs, once.
+  def each_target(node : Call, & : Def ->) : Nil
+    single = visitor.target_def?(node)
+    yield single if single
     if targets = visitor.dispatch_targets?(node)
-      targets.each do |target|
-        found << target.definition unless found.any? { |known| known.node_id == target.definition.node_id }
+      targets.each_with_index do |target, at|
+        id = target.definition.node_id
+        met = !single.nil? && single.node_id == id
+        k = 0
+        while !met && k < at
+          met = targets[k].definition.node_id == id
+          k += 1
+        end
+        yield target.definition unless met
       end
     end
-    found
   end
 
   def visit(node : Call) : Bool
-    targets_of(node).each do |target|
+    if !@open_dispatch && (receiver = node.obj) && (type = visitor.type_of?(receiver))
+      @open_dispatch = open_set?(type)
+    end
+    each_target(node) do |target|
       body = target.body
       if body.is_a?(Primitive) && body.as(Primitive).name == "proc_call"
         proc_call(node, target)
@@ -613,19 +720,27 @@ class ReachScanner < Visitor
     obj = node.obj
     if obj.is_a?(Path)
       if constant = visitor.target_const?(obj.as(Path))
-        if type = visitor.type_of?(obj)
-          note(constant.object_id, obj.to_s, type, "#{obj}.#{node.name}", true, constant.safe_reach, constant.value.location)
+        if !@keys.includes?(constant.object_id) && (type = visitor.type_of?(obj))
+          note(constant.object_id, obj.to_s, type, "#{obj}.#{node.name}", true, constant.reach_claim, constant.value.location, exported?(constant))
         end
-        if constant.safe_reach && ShareReach::READ_ONLY_CALLS.includes?(node.name)
-          targets = targets_of(node)
-          @approved.add(obj.node_id) unless targets.empty?
-          targets.each { |target| @reach.note_reader(constant.object_id, target) }
+        if constant.reach_claim && ShareReach::READ_ONLY_CALLS.includes?(node.name)
+          each_target(node) do |target|
+            @approved.add(obj.node_id)
+            @reach.note_reader(constant.object_id, target)
+          end
         end
       end
     elsif obj.is_a?(ClassVar)
       class_var(obj.as(ClassVar), "#{obj.as(ClassVar).name}.#{node.name}")
     end
     true
+  end
+
+  # A module as a value's type, alone or in a union: hosted looks a call on it up in every type that includes it.
+  private def open_set?(type : Type) : Bool
+    return type.as(UnionType).union_types.any? { |member| open_set?(member) } if type.is_a?(UnionType)
+    return false if type.is_a?(SemanticProgram) || type.is_a?(LibType)
+    type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
   end
 
   # A lib call (hosted target_defs = [external]): hosted replaces each argument a `to_unsafe` method converts with
@@ -757,8 +872,8 @@ class ReachScanner < Visitor
 
   def visit(node : Path) : Bool
     if constant = visitor.target_const?(node)
-      if type = visitor.type_of?(node)
-        note(constant.object_id, node.to_s, type, node.to_s, true, constant.safe_reach, constant.value.location)
+      if !@keys.includes?(constant.object_id) && (type = visitor.type_of?(node))
+        note(constant.object_id, node.to_s, type, node.to_s, true, constant.reach_claim, constant.value.location, exported?(constant))
       end
       @escapes.add(constant.object_id) unless @approved.includes?(node.node_id)
     end
@@ -782,7 +897,7 @@ class ReachScanner < Visitor
     return if cvar.thread_local
     type = cvar.type?
     return unless type
-    note(cvar.object_id, node.name, type.as(Type), use, false, visitor.program.class_var_claim?(node.name, cvar), node.location)
+    note(cvar.object_id, node.name, type.as(Type), use, false, visitor.program.class_var_claim?(node.name, cvar), node.location, false)
   end
 
   def resolve_class_var(node : ClassVar) : MetaTypeVar?
@@ -841,10 +956,17 @@ class ReachScanner < Visitor
     false
   end
 
-  def note(key : UInt64, label : String, type : Type, use : String, constant : Bool, claim : String?, declared : Location?) : Nil
+  def exported?(constant : Const) : Bool
+    namespace = constant.namespace
+    namespace.is_a?(ModuleType) && namespace.as(ModuleType).exported_names.includes?(constant.name)
+  end
+
+  def note(key : UInt64, label : String, type : Type, use : String, constant : Bool, claim : ReachClaim?, declared : Location?, exported : Bool) : Nil
     return unless @keys.add(key)
     proven = false
-    if claim
+    if claim == ReachClaim::Trusted
+      proven = true
+    elsif claim
       # The program's own ARGV_UNSAFE (top_level.iyi), not any constant spelled so.
       if argv = visitor.program.types["ARGV_UNSAFE"]?
         proven = key == argv.object_id
@@ -853,6 +975,6 @@ class ReachScanner < Visitor
         proven = true if @reach.std_file?(at.filename)
       end
     end
-    @named << ReachNamed.new(key, label, type, use, constant, claim, proven)
+    @named << ReachNamed.new(key, label, type, use, constant, claim, proven, declared, exported)
   end
 end

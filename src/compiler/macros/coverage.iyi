@@ -1,0 +1,97 @@
+module compiler/macros/coverage
+
+import compiler/foundation/location::{Location}
+import compiler/syntax/ast::{ASTNode, Expressions, MacroExpression, MacroLiteral, MultiAssign}
+
+# A node of a macro an expansion came to, with the place it is told at: evaluated, or passed over by a condition.
+pub class CoveredNode
+  getter node : ASTNode
+  getter place : Location
+  getter missed : Bool
+
+  def initialize(@node : ASTNode, @place : Location, @missed : Bool)
+  end
+end
+
+# What the macros of a program evaluated, kept while `iyi tool macro_code_coverage` compiles it (hosted
+# macro_code_coverage.cr, the hooks of MacroCoverageProcessor).
+pub class MacroCoverage
+  @@on : Bool = false
+  @@nodes : Array(CoveredNode) = [] of CoveredNode
+  @@expansions : Array(Array(CoveredNode)) = [] of Array(CoveredNode)
+  # The expansion of each site: a pass that reads one an earlier pass read expands it again, and it ran once.
+  @@sites : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  @@stopped : Bool = false
+
+  def self.on? : Bool
+    @@on
+  end
+
+  def self.on=(value : Bool) : Nil
+    @@on = value
+  end
+
+  # The nodes of each expansion, in the order they were met.
+  def self.expansions : Array(Array(CoveredNode))
+    @@expansions
+  end
+
+  # Whether the last expansion ended in an error.
+  def self.stopped? : Bool
+    @@stopped
+  end
+
+  # The program is compiled from its start.
+  def self.begin_run : Nil
+    return unless @@on
+    @@nodes = [] of CoveredNode
+    @@expansions = [] of Array(CoveredNode)
+    @@sites = Hash(UInt64, Int32).new
+    @@stopped = false
+  end
+
+  def self.note(node : ASTNode, at : Location? = nil) : Nil
+    add(node, at || node.location, false) if @@on
+  end
+
+  # *node* was passed over. It is told where its first code is, not at the `{%` or the text before it, unless it is an arm of
+  # an `if` within a macro expression (*whole*).
+  def self.miss(node : ASTNode, whole : Bool = false) : Nil
+    return unless @@on
+    told = whole ? node : MacroCoverage.significant(node)
+    add(told, told.location || node.location, true) unless node.location.nil?
+  end
+
+  # *site*, a macro call or an inline macro, is expanded.
+  def self.expanded(site : ASTNode, stopped : Bool) : Nil
+    return unless @@on
+    if known = @@sites[site.node_id]?
+      @@expansions[known] = @@nodes
+    else
+      @@sites[site.node_id] = @@expansions.size
+      @@expansions << @@nodes
+    end
+    @@nodes = [] of CoveredNode
+    @@stopped = stopped
+  end
+
+  def self.significant(node : ASTNode) : ASTNode
+    if node.is_a?(MacroExpression)
+      return MacroCoverage.significant(node.as(MacroExpression).exp)
+    elsif node.is_a?(Expressions)
+      if first = node.as(Expressions).expressions.find { |part| !part.is_a?(MacroLiteral) && !part.is_a?(MultiAssign) }
+        return MacroCoverage.significant(first)
+      end
+    end
+    node
+  end
+
+  private def self.add(node : ASTNode, place : Location?, missed : Bool) : Nil
+    return if place.nil?
+    # A macro an expansion wrote is told in the macro that wrote it, as many lines below its start.
+    if (text = place.macro_text) && (defined = text.defined)
+      place = Location.new(defined.filename, place.line_number + defined.line_number, place.column_number)
+    end
+    @@nodes << CoveredNode.new(node, place, missed)
+  end
+end

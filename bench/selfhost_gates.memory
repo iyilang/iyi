@@ -95,7 +95,7 @@ native_macro_exercise 4215
 native_mir_clean_exercise 860
 native_naked_source_exercise 4215
 native_obj_exercise 773
-native_opt_exercise 860
+native_opt_exercise 4354
 native_opt_pipeline_exercise 4344
 native_parallel_exercise 1300
 native_pe_exercise 791

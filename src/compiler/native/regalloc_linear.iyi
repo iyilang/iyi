@@ -41,7 +41,7 @@ module compiler/native/regalloc_linear
 # No hash table decides anything.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
-import compiler/native/rows::{bool_row, bit_row, word_row, int_row, long_row, list_row}
+import compiler/native/rows::{bool_row, bit_row, word_row, int_row, long_row, list_row, low_bit}
 import compiler/native/target::{isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
 
 # Where a register's first reservation starts: far past any position, so an unused vreg has no interval.
@@ -1077,6 +1077,8 @@ class LinearScan
   property fpr_pool : Array(Int32)
   property callee_fpr_pool : Array(Int32)
   property spill_gprs : Array(Int32)
+  # The row of every block without an unwind edge (unwind_live). Never written.
+  @no_unwind : Array(UInt64) = [] of UInt64
 
   # `optimistic`: no register is kept back for spill reloads, so the scratch registers are allocatable like any other. The
   # caller keeps the result only if nothing was spilled (spilled?), where no reload needs one.
@@ -1318,59 +1320,66 @@ class LinearScan
       b = b + 1
     end
     slots = slot_regs.size
-    preds = [] of Array(Int32)
-    kills = [] of Array(UInt64)
-    upward = [] of Array(Int32)
-    s = 0
-    while s < slots
-      upward << ([] of Int32)
-      s = s + 1
-    end
-    b = 0
-    while b < nb
-      preds << ([] of Int32)
-      kills << bit_row(slots)
-      b = b + 1
-    end
+    # The rows of the slots each block writes, one after another; the blocks that read a slot before they write it, and
+    # those that enter a block, as lists through one table each.
+    row = ((slots + 63) >> 6) << 6
+    kills = word_row(nb * (row >> 6))
+    reader_head = int_row(slots, -1)
+    reader_next = [] of Int32
+    reader_block = [] of Int32
+    pred_head = int_row(nb, -1)
+    pred_next = [] of Int32
+    pred_block = [] of Int32
     b = 0
     while b < nb
       @succs[b].each do |t|
-        preds[t] << b if t >= 0 && t < nb
+        next unless t >= 0 && t < nb
+        pred_next << pred_head[t]
+        pred_head[t] = pred_block.size
+        pred_block << b
       end
-      killed = kills[b]
+      killed = b * row
       @fn.blocks[b].insts.each do |inst|
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
-          next if slot < 0 || bit?(killed, slot)
-          blocks_using = upward[slot]
-          blocks_using << b unless blocks_using.size > 0 && blocks_using[blocks_using.size - 1] == b
+          next if slot < 0 || bit?(kills, killed + slot)
+          newest = reader_head[slot]
+          next if newest >= 0 && reader_block[newest] == b
+          reader_next << newest
+          reader_head[slot] = reader_block.size
+          reader_block << b
         end
         inst.defs.each do |op|
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
-          bit_set(killed, slot) if slot >= 0
+          bit_set(kills, killed + slot) if slot >= 0
         end
       end
       b = b + 1
     end
+    pending = [] of Int32
     s = 0
     while s < slots
       v = slot_regs[s]
-      pending = upward[s]
-      g = 0
-      while g < pending.size
-        bit_set(@live_in[pending[g]], v)
-        g = g + 1
+      pending.clear
+      reader = reader_head[s]
+      while reader >= 0
+        pending << reader_block[reader]
+        bit_set(@live_in[reader_block[reader]], v)
+        reader = reader_next[reader]
       end
       i = 0
       while i < pending.size
-        preds[pending[i]].each do |p|
+        edge = pred_head[pending[i]]
+        while edge >= 0
+          p = pred_block[edge]
           bit_set(@live_out[p], v)
-          if !bit?(kills[p], s) && !bit?(@live_in[p], v) # liveness-kill-edge
+          if !bit?(kills, p * row + s) && !bit?(@live_in[p], v) # liveness-kill-edge
             bit_set(@live_in[p], v)
             pending << p
           end
+          edge = pred_next[edge]
         end
         i = i + 1
       end
@@ -1393,9 +1402,8 @@ class LinearScan
       bits = row[w]
       v = w << 6
       while bits != 0_u64
-        extend_at(v, p) if (bits & 1_u64) != 0_u64
-        bits = bits >> 1
-        v = v + 1
+        extend_at(v + low_bit(bits), p)
+        bits = bits & (bits - 1_u64) # extend-next-bit
       end
       w = w + 1
     end
@@ -1470,19 +1478,15 @@ class LinearScan
             across[w] = across[w] | live[w]
             if live[w] != 0_u64
               word = live[w]
-              bit = 0
               while word != 0_u64
-                if (word & 1_u64) != 0_u64
-                  crossed = w * 64 + bit
-                  if inst.asm.nil?
-                    old_cost = @cross_cost[crossed]
-                    @cross_cost[crossed] = old_cost > spill_weight_limit - @block_factor[b] ? spill_weight_limit : old_cost + @block_factor[b]
-                  else
-                    @asm_cross[crossed] = true
-                  end
+                crossed = w * 64 + low_bit(word)
+                if inst.asm.nil?
+                  old_cost = @cross_cost[crossed]
+                  @cross_cost[crossed] = old_cost > spill_weight_limit - @block_factor[b] ? spill_weight_limit : old_cost + @block_factor[b]
+                else
+                  @asm_cross[crossed] = true
                 end
-                word = word.unsafe_shr(1_u64)
-                bit = bit + 1
+                word = word & (word - 1_u64)
               end
             end
             w = w + 1
@@ -1507,9 +1511,8 @@ class LinearScan
   # What is live where the unwinder resumes the function after a call in block b: the live-in of its unwind edges
   # (MBlock#eh_succs). Empty for a block with none.
   def unwind_live(b : Int32) : Array(UInt64)
-    acc = [] of UInt64
     succs = @fn.blocks[b].eh_succs
-    return acc if succs.empty?
+    return @no_unwind if succs.empty?
     acc = bit_row(@vcount)
     succs.each do |s|
       from = @live_in[s]
@@ -1972,9 +1975,9 @@ class LinearScan
       block = @fn.blocks[b]
       live = @live_out[b].dup
       insts = block.insts
-      before = Array(Array(MInst)).new(insts.size) { [] of MInst }
-      after = Array(Array(MInst)).new(insts.size) { [] of MInst }
-      any = false
+      saved = [] of Int32
+      starts = [] of Int32
+      calls = [] of Int32
       i = insts.size - 1
       while i >= 0
         inst = insts[i]
@@ -1982,12 +1985,11 @@ class LinearScan
           bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
         end
         if inst.call
-          savers.each do |s|
-            next unless bit?(live, s)
-            fp = @fn.vreg_classes[s] == RegClass::Fpr
-            before[i] << slot_access(@fn.isa, false, @homes[s], @fn.vreg_slot[s], fp)
-            after[i] << slot_access(@fn.isa, true, @homes[s], @fn.vreg_slot[s], fp)
-            any = true
+          first = saved.size
+          savers.each { |s| saved << s if bit?(live, s) }
+          if saved.size > first
+            calls << i
+            starts << first
           end
         end
         inst.uses.each do |op|
@@ -1995,13 +1997,29 @@ class LinearScan
         end
         i = i - 1
       end
-      if any
-        rebuilt = Array(MInst).new(insts.size)
+      unless calls.empty?
+        rebuilt = Array(MInst).new(insts.size + 2 * saved.size)
         k = 0
         while k < insts.size
-          before[k].each { |m| rebuilt << m }
-          rebuilt << insts[k]
-          after[k].each { |m| rebuilt << m }
+          # The calls were met last to first, so the next one is the list's last.
+          if !calls.empty? && calls.last == k # call-saves-of-this-call
+            calls.pop
+            first = starts.pop
+            j = first
+            while j < saved.size
+              rebuilt << call_save(saved[j], false)
+              j = j + 1
+            end
+            rebuilt << insts[k]
+            j = first
+            while j < saved.size
+              rebuilt << call_save(saved[j], true)
+              j = j + 1
+            end
+            saved.truncate(0, first)
+          else
+            rebuilt << insts[k]
+          end
           k = k + 1
         end
         block.insts = rebuilt
@@ -2009,6 +2027,11 @@ class LinearScan
       b = b + 1
     end
     nil
+  end
+
+  # The store of a caller-saved value to its slot before a call, or the load back after it.
+  def call_save(v : Int32, load : Bool) : MInst
+    slot_access(@fn.isa, load, @homes[v], @fn.vreg_slot[v], @fn.vreg_classes[v] == RegClass::Fpr)
   end
 
   # A frame slot for each value kept in the frame. Values whose intervals do not meet share one: walked by start, a
@@ -2143,11 +2166,9 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
         w = 0
         while w < unwind.size
           word = unwind[w]
-          bit = 0
-          while word != 0_u64 && bit < 64
-            coalesce_set_conflicts(w * 64 + bit, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict) if (word & 1_u64) != 0_u64
-            word = word.unsafe_shr(1_u64)
-            bit = bit + 1
+          while word != 0_u64
+            coalesce_set_conflicts(w * 64 + low_bit(word), live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
+            word = word & (word - 1_u64)
           end
           w = w + 1
         end

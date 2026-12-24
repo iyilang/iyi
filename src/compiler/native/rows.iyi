@@ -21,6 +21,33 @@ pub def word_row(n : Int32) : Array(UInt64)
   Array(UInt64).unsafe_build(n)
 end
 
+# The number of the lowest bit set in *word*, which has one: a sparse word of a row is walked from bit to bit.
+pub def low_bit(word : UInt64) : Int32
+  at = 0
+  rest = word
+  if (rest & 4294967295_u64) == 0_u64
+    rest = rest.unsafe_shr(32_u64)
+    at = 32
+  end
+  if (rest & 65535_u64) == 0_u64
+    rest = rest.unsafe_shr(16_u64)
+    at = at + 16
+  end
+  if (rest & 255_u64) == 0_u64
+    rest = rest.unsafe_shr(8_u64)
+    at = at + 8
+  end
+  if (rest & 15_u64) == 0_u64
+    rest = rest.unsafe_shr(4_u64)
+    at = at + 4
+  end
+  if (rest & 3_u64) == 0_u64
+    rest = rest.unsafe_shr(2_u64)
+    at = at + 2
+  end
+  (rest & 1_u64) == 0_u64 ? at + 1 : at
+end
+
 pub def int_row(n : Int32, value : Int32) : Array(Int32)
   row = Array(Int32).unsafe_build(n)
   return row if value == 0

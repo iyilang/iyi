@@ -2453,9 +2453,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a union of a virtual hierarchy type lists Nil last now" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    return [other, nil_member] of Type if other.virtual?' '    return [nil_member, other] of Type if other.virtual?' -- \
     closure_run_mutation_check pipeline_macro_union_nil_order_pipe || status=1
+  # A container's union is virtual (TypeQueries.virtual_type), so its order is known; with that rule switched off it is not.
+  unknown_order_check() {
+    mutation_with_line "$REPO/src/compiler/types/types.iyi" \
+      '      if members.any? { |member| virtual_type(member) != member }' '      if false' \
+      after_typing_mutation_check pipeline_macro_union_nil_order_array "macro method 'TypeNode#union_types' is not ported"
+  }
   prove_mutation "a hierarchy union of unknown order is answered as such" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     $'    return [nil_member, other] of Type if written\n    nil' $'    return [nil_member, other] of Type if written\n    [nil_member, other] of Type' -- \
-    after_typing_mutation_check pipeline_macro_union_nil_order_ivar "macro method 'TypeNode#union_types' is not ported" || status=1
+    unknown_order_check || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_union_derive_order's run check needs a host that runs the programs it builds"
 fi

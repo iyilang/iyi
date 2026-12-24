@@ -165,10 +165,12 @@ body_prove prove_mutation "generic arguments resolve their aliases before instan
   "      return expand(target.as(Type))" \
   "      return type" -- generic_alias_lookup_matches || status=1
 body_prove prove_mutation "a resolved pointer restriction binds its free variable" "$MAIN_VISITOR" \
-  "      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
-        @def_free_types[target_def] = free_types unless free_types.empty?" \
-  "      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
-        nil" -- atomic_free_at_floor || status=1
+  "        @def_free_types[target_def] = free_types unless free_types.empty?
+      end
+      written_union_names" \
+  "        nil
+      end
+      written_union_names" -- atomic_free_at_floor || status=1
 # Concrete static array annotations retain their element type and size.
 static_array_return_at_floor() {
   if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/static_array_mut_build.log" 2>&1; then
@@ -869,12 +871,8 @@ body_prove prove_mutation "a reopened private module's initializers are collecte
   '      t = @program.lookup_type_path?(node.as(ModuleDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "lowering enters a reopened private class by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \
-  $'pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool\n  t = low.analysed.program.lookup_type_path_any?' \
-  $'pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool\n  t = low.analysed.program.lookup_type_path' \
-  -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
-body_prove prove_mutation "lowering enters a reopened private module by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \
-  $'pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool\n  t = low.analysed.program.lookup_type_path_any?' \
-  $'pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool\n  t = low.analysed.program.lookup_type_path' \
+  $'pub def type_body_enter(low : Lowerer, name : Path) : Bool\n  t = low.analysed.program.lookup_type_path_any?' \
+  $'pub def type_body_enter(low : Lowerer, name : Path) : Bool\n  t = low.analysed.program.lookup_type_path' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a private constant after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
@@ -1203,8 +1201,8 @@ body_prove prove_mutation "a splatted variable of an unbound generic is written 
 
   # A union of a value tested against the generic writes it' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
 body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
-  '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
-  '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
+  '@in_type_args > 0 ? "can'"'"'t use underscore as generic type argument" : ' \
+  '' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
 body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/src/compiler/syntax/parser.iyi" \
   '    if named_tuple_start? || string_literal_start?
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' \
@@ -1261,8 +1259,8 @@ body_prove prove_mutation "a union alternative that names a free variable takes 
   '      return partial[0]' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
-  '    return arm_cast_ambiguity(matches, args, named_nodes) if cast' \
-  '    return arm_cast_ambiguity(matches, args, named_nodes) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '        if error = arm_cast_ambiguity(considered, args, named_nodes)' \
+  '      if false && (error = arm_cast_ambiguity(considered, args, named_nodes))' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a named argument's casts are recorded as a positional one's are" "$MAIN_VISITOR" \
   '    while i < args.size + named_nodes.size' \
   '    while i < args.size' -- typecheck_at_expected bodies_free_name_cast_ambiguous_named.iyi || status=1
@@ -1278,17 +1276,14 @@ body_prove prove_mutation "a union written in parentheses beside a free name hol
 body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
   '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "a literal cast to one alternative of a union is recorded as a cast" "$REPO/src/compiler/semantic/match.iyi" \
-  '    made.cast = true if union_cast' \
-  '    made.cast = true if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
-  '    return LiteralCast.new(partial[0], true) if partial.size == 1' \
-  '    return LiteralCast.new(partial[0], true) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    return LiteralCast.new(partial[0]) if partial.size == 1' \
+  '    return LiteralCast.new(partial[0]) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that two alternatives of a retried union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '      if partial.size > 1 && ambiguous.empty?' \
   '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
-  '    LiteralCast.new(allowed, false, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))' \
+  '    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))' \
   '    LiteralCast.new(nil)' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \

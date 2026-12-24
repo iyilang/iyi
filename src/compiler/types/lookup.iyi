@@ -4,7 +4,8 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
 import compiler/semantic/error_sites::{ErrorSites}
-import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported, UndefinedConstantHint}
+import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported, ScopePaths, UndefinedConstantHint}
+import compiler/semantic/math_interpreter::{MathInterpreter, MathValue}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
@@ -568,6 +569,14 @@ pub class TypeLookup
           return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?
           return StaticSize.new(value.as(NumberLiteral).value.to_i64, value.as(NumberLiteral))
         end
+        # `N = 4 * 1024` (hosted type_lookup.cr 340-353, MathInterpreter).
+        folded = MathInterpreter.new(nil, ScopePaths.new(program, found.as(Const).namespace || program)).interpret(value)
+        if folded.is_a?(MathValue) && (size = folded.decimal.to_i64?)
+          literal = NumberLiteral.new(folded.decimal, folded.kind)
+          return folded.decimal.to_i? ? StaticSize.new(size, literal) : size_not_integer(literal)
+        end
+      elsif found && !found.is_a?(TypeParameterType)
+        return LookupError.new("can't instantiate StaticArray(T, N) with N = #{found.to_s} (N must be an integer)")
       end
     end
     LookupError.new("a constant size of StaticArray is not ported yet")

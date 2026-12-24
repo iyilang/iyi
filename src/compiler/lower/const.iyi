@@ -50,11 +50,11 @@ pub def path_const(low : Lowerer, node : Path) : Compiler::Semantic::TopLevel::C
   low.analysed.target_const?(node)
 end
 
-# Match the original initializer even after macro expansion replaces Const#value.
+# The constant whose declaration writes *written* as its value. Match the original initializer even after macro expansion replaces Const#value.
 # Resolving only the target's bare name from the lowering scope would lose
 # namespaced assignments such as `Outer::S = 1`.
-pub def assigned_const(low : Lowerer, node : Assign) : Compiler::Semantic::TopLevel::Const?
-  id = node.value.object_id
+pub def assigned_const(low : Lowerer, written : ASTNode) : Compiler::Semantic::TopLevel::Const?
+  id = written.object_id
   inits = low.analysed.program.const_initializers
   i = 0
   while i < inits.size
@@ -745,8 +745,8 @@ end
 # runs reads (Const#reached: only a definition probe or a def nothing calls reads it), which its first read
 # initialises if anything reads it; any other used constant is initialised by `initialize_const`. The value of the
 # assignment is nil.
-pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
-  const = assigned_const(low, node)
+pub def codegen_path_assign(low : Lowerer, written : ASTNode) : Nil
+  const = assigned_const(low, written)
   if const.nil?
     refuse_port("lower: an assignment to a path that names a type or a module is not ported yet (hosted codegen.cr: codegen_assign(Path))")
   end

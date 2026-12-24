@@ -10,6 +10,12 @@ fun procs_pick(which : Int32) : Int32 -> Int32
   which == 0 ? ->(x : Int32) { x * 10 } : ->(x : Int32) { x * 100 }
 end
 
+# Nothing writes the parameter the literal reads.
+fun procs_add(x : Int32) : Int32
+  add = ->(y : Int32) { x + y }
+  add.call(10)
+end
+
 fun procs_wide(x : Int64, ratio : Float64) : Int64
   x * 2 + ratio.to_i64
 end
@@ -53,3 +59,4 @@ puts size.call(-21), typeof(size), procs_apply(size, -4)
 puts (->LibProcs.abs(Int32)).call(-8)
 row.work = size
 puts row.work.call(-2)
+puts procs_add(3)

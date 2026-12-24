@@ -683,6 +683,8 @@ pub class MetaTypeVar
   property owner : Type? = nil
   # iyi: a class variable declared `@[ThreadLocal]` (hosted MetaTypeVar#thread_local?).
   property thread_local : Bool = false
+  # Whether an expression was typed with the variable's type.
+  property read : Bool = false
   # iyi: a class variable declared `@@slot = uninitialized T`, which needs no initializer (hosted
   # MetaTypeVar#uninitialized?).
   property uninitialized : Bool = false
@@ -700,6 +702,12 @@ pub class MetaTypeVar
 
   def type? : Type?
     @var_type
+  end
+
+  # The type an expression that reads the variable has.
+  def read_type : Type
+    @read = true
+    type
   end
 end
 
@@ -3620,23 +3628,23 @@ pub class EnumType < ModuleType
   end
 end
 
-# The constants a fold of an enum member's written value reads (hosted `interpret_enum_value`,
-# semantic_visitor.cr:2423, whose path lookup is the enum): an earlier member, or a constant of an
-# enclosing namespace. A path that names no constant is hosted's "invalid constant value".
-class EnumPaths
-  def initialize(@program : SemanticProgram, @scope : EnumType)
+# The constants a fold of a value written in *scope* reads (hosted MathInterpreter's `path_lookup`): for an enum member
+# (`interpret_enum_value`, semantic_visitor.cr:2423) an earlier member or a constant of an enclosing namespace, for the
+# size of a StaticArray the constants its scope sees. A path that names no constant is hosted's "invalid constant value".
+pub class ScopePaths
+  def initialize(@program : SemanticProgram, @scope : ModuleType)
   end
 
   def program : SemanticProgram
     @program
   end
 
-  def scope : EnumType
+  def scope : ModuleType
     @scope
   end
 end
 
-impl MathPaths for EnumPaths
+impl MathPaths for ScopePaths
   def path_value(path : Path) : ASTNode | MathError
     target = program.lookup_type_path?(path, scope)
     # Hosted `interpret(Path)` (math_interpreter.cr:171-178) looks the path up with `lookup_type_var`, which raises
@@ -11346,6 +11354,10 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
+    # The class variables its body and defs assign are guessed as a class's are.
+    if node.members.any? { |member| !member.is_a?(Arg) }
+      @program.type_bodies << TypeBody.new(enum_type, Expressions.new(node.members).at(node), @program.current_imports, true)
+    end
     false
   end
 
@@ -11460,7 +11472,7 @@ pub class TopLevelVisitor < Visitor
     not_macros = Set(UInt64).new
     expand_value_macros(value, not_macros)
     @current_type = old_type
-    folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), EnumPaths.new(@program, enum_type), not_macros).interpret(value)
+    folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), ScopePaths.new(@program, enum_type), not_macros).interpret(value)
     if folded.is_a?(MathError)
       error = folded.as(MathError)
       refuse_port(error.message) if error.refused
@@ -12009,35 +12021,15 @@ pub class TopLevelVisitor < Visitor
     end
 
     if node.name == "initialize"
-      node.args.each do |arg|
+      node.args.each_with_index do |arg, index|
         if arg.name.starts_with?("@")
           if r = arg.restriction
-            @pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)
-          end
-        end
-      end
-      assigns = [] of Assign
-      if b = node.body
-        if b.is_a?(Assign)
-          assigns << b.as(Assign)
-        elsif b.is_a?(Expressions)
-          b.as(Expressions).expressions.each do |e|
-            assigns << e.as(Assign) if e.is_a?(Assign)
-          end
-        end
-      end
-      assigns.each do |asgn|
-        if asgn.target.is_a?(InstanceVar)
-          ivar_name = asgn.target.as(InstanceVar).name
-          if asgn.value.is_a?(Var)
-            vname = asgn.value.as(Var).name
-            node.args.each do |arg|
-              if arg.name == vname
-                if r = arg.restriction
-                  @pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)
-                end
-              end
+            # `*@items : *T` holds what T names; the tuple `*@items : Int32` makes is no guess (hosted guess_type(Var)).
+            if index == node.splat_index
+              next unless r.is_a?(Splat)
+              r = r.exp
             end
+            @pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)
           end
         end
       end
@@ -12142,45 +12134,53 @@ pub class TopLevelVisitor < Visitor
     if node.target.is_a?(InstanceVar) && @in_expression > 1
       raise_at(node, "can't use instance variables at the top level")
     end
-    if node.target.is_a?(Path)
-      path = node.target.as(Path)
-      scope = lookup_type_def_scope(node, path)
-      name = path.names.last
-      unsafe_reach_site(@pending_annotations, path.names.last)
-      existing = scope.lookup_type(name)
-      if existing
-        raise_at(path, "already initialized constant #{existing.to_s}")
-      end
-
-      const = Const.new(@program, scope, name, node.value)
-      const.reach_claim = reach_claim(@pending_annotations)
-      @program.const_initializers << const
-      if loc = node.location
-        const.add_location(loc)
-      end
-      if vis = node.visibility
-        const.visibility = vis
-      end
-      record_export(scope, name, node.visibility)
-      if iyi_unexported?(scope, node.visibility)
-        const.visibility = Visibility::Private
-      end
-      scope.add_type(name, const)
-    end
+    declare_constant(node, node.target.as(Path), node.value, @pending_annotations) if node.target.is_a?(Path)
     false
   end
 
+  # Hosted type_assign(Path) (top_level_visitor.cr 2558-2610): the constant `NAME = value` or `NAME : Type = value`
+  # declares.
+  private def declare_constant(node : ASTNode, path : Path, value : ASTNode, annotations : Array(Annotation), declared_type : ASTNode? = nil) : Nil
+    scope = lookup_type_def_scope(node, path)
+    name = path.names.last
+    unsafe_reach_site(annotations, name)
+    existing = scope.lookup_type(name)
+    if existing
+      raise_at(path, "already initialized constant #{existing.to_s}")
+    end
+
+    const = Const.new(@program, scope, name, value)
+    const.declared_type = declared_type
+    const.reach_claim = reach_claim(annotations)
+    @program.const_initializers << const
+    if loc = node.location
+      const.add_location(loc)
+    end
+    if vis = node.visibility
+      const.visibility = vis
+    end
+    record_export(scope, name, node.visibility)
+    if iyi_unexported?(scope, node.visibility)
+      const.visibility = Visibility::Private
+    end
+    scope.add_type(name, const)
+    nil
+  end
+
   def visit(node : TypeDeclaration) : Bool
-    check_pending_annotations if node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)
+    check_pending_annotations(!node.var.is_a?(Path)) if node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar) || node.var.is_a?(Path)
     # iyi: the annotations written before this declaration (hosted process_annotations): a
     # class variable takes @[ThreadLocal] from them, and each declaration consumes them.
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     # Hosted visit(TypeDeclaration) (2730-2743): the value is read here, for its macro calls, unless it is a constant's.
     declare_local(node.var)
-    if (value = node.value) && !node.var.is_a?(Path)
-      accept_nested(value)
+    value = node.value
+    if (path = node.var).is_a?(Path) && value
+      declare_constant(node, path.as(Path), value, annotations, node.declared_type)
+      return false
     end
+    accept_nested(value) if value
     if node.var.is_a?(InstanceVar)
       if @current_type.is_a?(SemanticProgram)
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")

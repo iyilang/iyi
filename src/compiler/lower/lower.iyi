@@ -67,8 +67,8 @@ import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, clear_v
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
-import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, codegen_pointerof_const, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
-import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
+import compiler/lower/const::{assigned_const, clean_fun_consts, codegen_path, codegen_path_assign, codegen_pointerof_const, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
+import compiler/lower/class_var::{class_body_leave, type_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{instance_var_type, read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
 import compiler/syntax/ast::{FunDef}
@@ -313,6 +313,8 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   body = node.body
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
   target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
+  # Only the record holds the types of a fun's parameters; the closure analysis binds those whose node has one.
+  node.args.each_with_index { |arg, i| low.analysed.set_type(arg, rec.arg_types[i]) }
   # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
   fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), fun_result_type(low, ret), ret, nil, nil, false, true)
   # Hosted fun.cr:842-855 propagates External annotations to the IR function.
@@ -775,7 +777,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   end
   if node.is_a?(Assign)
     if node.as(Assign).target.is_a?(Path)
-      codegen_path_assign(low, node.as(Assign))
+      codegen_path_assign(low, node.as(Assign).value)
       return
     end
   end
@@ -959,9 +961,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(EnumDef)
-    # Hosted visits only assignments in an enum body (codegen.cr 1257-1265).
+    # Hosted visits only assignments in an enum body (codegen.cr 1291-1300). Its class variables' run in a wrapper of
+    # their own (Compiler.enum_values).
     node.as(EnumDef).members.each do |member|
-      codegen_node(low, member) if member.is_a?(Assign)
+      codegen_node(low, member) if member.is_a?(Assign) && !member.as(Assign).target.is_a?(ClassVar)
     end
     low.last = llvm_nil(low)
     return
@@ -985,7 +988,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # The hosted `visit(ClassDef)`: the body is visited for its declarations; the definition emits nothing and its value is nil.
     wants = low.needs_value
     low.needs_value = false
-    entered = class_body_enter(low, node.as(ClassDef))
+    entered = type_body_enter(low, node.as(ClassDef).name)
     codegen_node(low, node.as(ClassDef).body)
     class_body_leave(low, entered)
     low.needs_value = wants
@@ -996,7 +999,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # The hosted `visit(ModuleDef)`: the same as a class.
     wants = low.needs_value
     low.needs_value = false
-    entered = module_body_enter(low, node.as(ModuleDef))
+    entered = type_body_enter(low, node.as(ModuleDef).name)
     codegen_node(low, node.as(ModuleDef).body)
     class_body_leave(low, entered)
     low.needs_value = wants
@@ -1185,7 +1188,8 @@ end
 
 # The hosted `visit(TypeDeclaration)` (codegen.cr:1800). A variable declaration is ported (codegen_declare_var). An
 # instance variable emits nothing, as the hosted case has no branch for it; the value is nil. A class variable's
-# initialiser (hosted initialize_class_var) is refused by name until the class-variable slice ports it.
+# initialiser (hosted initialize_class_var) is refused by name until the class-variable slice ports it. A constant's
+# (`LIMIT : Int64 = 5`) is its assignment.
 pub def codegen_type_declaration(low : Lowerer, node : TypeDeclaration) : Nil
   if node.var.is_a?(InstanceVar)
     low.last = llvm_nil(low)
@@ -1197,6 +1201,14 @@ pub def codegen_type_declaration(low : Lowerer, node : TypeDeclaration) : Nil
   end
   if node.var.is_a?(ClassVar)
     codegen_type_declaration_class_var(low, node)
+    return
+  end
+  if node.var.is_a?(Path) && (written = node.value)
+    if assigned_const(low, written).nil?
+      low.last = llvm_nil(low) # one written in a def declares nothing
+    else
+      codegen_path_assign(low, written)
+    end
     return
   end
   pending_visit_node("TypeDeclaration of an unknown kind (hosted codegen.cr: visit(TypeDeclaration))")

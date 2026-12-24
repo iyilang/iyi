@@ -720,6 +720,9 @@ end
 # that skipped that pass, is refused here by name rather than lowered as a call to another owner.
 def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, dispatch : Array(DispatchTarget)?) : Nil
   return if low.analysed.missed_notice_calls.includes?(node.object_id)
+  # The forwarding call of a default value is looked up in the type its def is written in, whatever a subclass overrides
+  # (hosted lookup_matches_checking_expansion).
+  return if node.expansion && node.obj.nil?
   receiver_type : Type? = nil
   if obj = node.obj
     receiver_type = low.analysed.type_of?(obj.as(ASTNode))

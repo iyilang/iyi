@@ -98,6 +98,8 @@ def run_case(index, who, inst, case, options):
         text = re.sub(r'(\\?"seconds\\?"):[\d.]+', r"\1:N", text)
         text = re.sub(r"after \d+ ms", "after N ms", text)
         text = re.sub(r"chaos seeds \d+ to \d+", "chaos seeds N to N", text)
+        # The linker hosted finds on this machine and asks the C compiler driver for.
+        text = re.sub(r" -fuse-ld=\w+", "", text)
         # The commit, the date and whether the build was a release's are the build's own.
         text = re.sub(r"(built on \S+ [\w.-]+)( \[\w+\])?( \([\d-]+\))?\)", r"\1)", text)
         # The default triple's vendor is the LLVM build's.

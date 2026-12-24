@@ -15,7 +15,7 @@ module compiler/native/link/libc_link
 
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/native/obj/object::{ObjectFile}
-import compiler/native/obj/elf::{write_object}
+import compiler/native/obj/merge::{object_bytes}
 import compiler/native/link/link::{LinkedImage}
 import std/slice::{Slice, Bytes}
 import std/dir::{Dir}
@@ -121,7 +121,7 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   objects.each_with_index do |obj, k|
     path = "#{dir}/iyi-link-#{k}.o" # link-object-name
     paths << path
-    File.write(path, String.new(write_object(obj)))
+    File.write(path, String.new(object_bytes(obj)))
   end
   args = [] of String
   words.each_with_index { |word, k| args << word if k > 0 }

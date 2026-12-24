@@ -3,7 +3,7 @@ module compiler/native/obj/merge
 # Several objects of one format as one relocatable object, for a linker that is not this compiler's: each keeps its
 # sections beside the others', and a name one of them defines and another leaves undefined is one symbol.
 
-import compiler/native/obj/object::{ObjectFile, ObjFormat, Reloc, Section, Symbol, SymbolBinding, SymbolKind}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Reloc, Section, SectionKind, Symbol, SymbolBinding, SymbolKind}
 import compiler/native/obj/coff
 import compiler/native/obj/elf
 import compiler/native/obj/macho
@@ -49,6 +49,8 @@ end
 pub def object_bytes(obj : ObjectFile) : Bytes
   case obj.format
   when ObjFormat::Elf
+    # An object that does not say so asks GNU ld for a stack that can be executed.
+    obj.sections << Section.new(".note.GNU-stack", SectionKind::Other, 1, Bytes.empty, 0_i64) # stack-note
     Compiler::Native::Obj::Elf.write_object(obj)
   when ObjFormat::Coff
     Compiler::Native::Obj::Coff.write_object(obj)

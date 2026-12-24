@@ -1906,7 +1906,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_restriction_kinds.txt")" = "$(printf 'any Square\nclosed Circle\nclosed (Circle | Line)\nclosed Line\nany Tuple(Square)\nclosed Tuple(Circle, Line)\nany Tuple(Circle, Square)\nclosed Tuple(Line)\nany NamedTuple(a: Square)\nclosed NamedTuple(a: Circle, b: Line)\nany NamedTuple(a: Circle, b: Square)\n1 UInt8\n1 UInt8\nHigh Tone\nHigh Tone\n{1, "a"} Tuple(UInt8, String)\nNamedTuple(a: UInt8, b: String) NamedTuple(a: UInt8, b: String)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_restriction_kinds.txt")" = "$(printf 'any Square\nclosed Circle\nclosed (Circle | Line)\nclosed Line\nany Tuple(Square)\nclosed Tuple(Circle, Line)\nany Tuple(Circle, Square)\nclosed Tuple(Line)\nany NamedTuple(a: Square)\nclosed NamedTuple(a: Circle, b: Line)\nany NamedTuple(a: Circle, b: Square)\n1 UInt8\n1 UInt8\nHigh Tone\nHigh Tone\n{1, "a"} Tuple(UInt8, String)\nNamedTuple(a: UInt8, b: String) NamedTuple(a: UInt8, b: String)\nvalue\nvalue\nvalue\nstruct\nstruct\nvalue\nfalse\nother\ntrue\nstruct\nfalse\nother')" ] \
    && restriction_kinds_port; then
   echo "  compile_restriction_kinds: identical stdout ($(tr -d '\r' < "$WORK/out_cr_restriction_kinds.txt" | tr '\n' ' '))"
 else
@@ -5513,6 +5513,12 @@ mutate_compiler_source "a nilable proc is not put in a union" \
   'value_type.is_a?(NilableType) || value_type.is_a?(NilableProcType) ||' \
   'value_type.is_a?(NilableType) ||' \
   -- check_port_fn union_tuple_cast_port
+# A tuple and a proc are values, as hosted declares them.
+mutate_compiler_source "a tuple and a proc are a Struct" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    return @program.value_type if generic.is_a?(ClassType) && sc == @program.struct_type && generic.superclass == @program.value_type' \
+  '    return sc if generic.is_a?(ClassType)' \
+  -- check_port_fn restriction_kinds_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
   "$REPO/src/compiler/semantic/match.iyi" \

@@ -620,19 +620,25 @@ pub class Lexer
   # place to put back).
   private def location_pragma_text? : Bool
     if @pragma_text == 0
-      @pragma_text = 2
-      size = @source.bytesize - 5
-      ptr = @source.to_unsafe
-      pos = 0
-      while pos < size
-        if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
-          @pragma_text = 1
-          break
-        end
-        pos = pos + 1
-      end
+      @pragma_text = pragma_in?(0, @source.bytesize) ? 1 : 2
     end
     @pragma_text == 1
+  end
+
+  # Whether the text has `#<loc:` beginning in bytes *start*...*stop*; it is asked no more then, when it is not there.
+  def pragma_in?(start : Int32, stop : Int32) : Bool
+    last = @source.bytesize - 5
+    last = stop if stop < last
+    ptr = @source.to_unsafe
+    pos = start
+    while pos < last
+      if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
+        return true
+      end
+      pos = pos + 1
+    end
+    @pragma_text = 2
+    false
   end
 
   # The place a lookahead puts back when it fails (nil when the source has no location pragmas).
@@ -821,9 +827,9 @@ pub class Lexer
     @token
   end
 
-  # Ends a parse that is made apart: the text is read again alone, and what is wrong with it is told then.
-  def leave_apart : Nil
-    IyiScheduler.panic_current("") if @apart
+  # Ends a parse that is made apart, for *what* it met: the text is read again alone, and what is wrong with it is told then.
+  def leave_apart(what : String = "a refusal") : Nil
+    IyiScheduler.panic_current(what) if @apart
     nil
   end
 

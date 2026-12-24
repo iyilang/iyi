@@ -27,7 +27,7 @@ import compiler/mod/resolution::{ImportResolution}
 import compiler/mod/zip::{ModZip}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/foundation/location::{Location, MacroTexts}
-import compiler/parse_ahead::{AheadFile, ParseAhead, written_loads}
+import compiler/parse_ahead::{AheadFile, ParseAhead}
 
 # Resolves module import paths against search paths and relative directories.
 pub class IyiPath
@@ -853,7 +853,7 @@ pub class Loader
   end
 
   # The files the walk is likely to load, the prelude's and the entry's *root* first: what each names is read from its text
-  # (written_loads) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
+  # (AheadFile) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
   # wrong is not asked for, and one that is not guessed is parsed by the walk.
   private def ahead_files(prelude : String, root : String) : Array(AheadFile)
     files = [] of AheadFile
@@ -871,9 +871,10 @@ pub class Loader
       next if seen.includes?(name)
       seen.add(name)
       source = EntrySource.read?(name)
-      next if source.nil? || ModZip.malformed_at(source)
-      files << AheadFile.new(name, source, package)
-      written_loads(source).each do |path, imported|
+      next if source.nil?
+      file = AheadFile.new(name, source, package)
+      files << file
+      file.loads.each do |path, imported|
         if imported
           if load = ahead_import(path, checkout)
             queue << load
@@ -953,7 +954,8 @@ pub class Loader
       HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
     end
 
-    if at = ModZip.malformed_at(source)
+    read_ahead = (ahead = @ahead) ? ahead.parsed?(clean_fn, source) : false
+    if !read_ahead && (at = ModZip.malformed_at(source))
       shown = relative_to(HostNames.of(clean_fn), @working_dir || hosted_current_dir, {{ flag?(:win32) }})
       refuse_load("file '#{shown}' is not a valid iyi source file: Unexpected byte 0x#{source.byte_at(at).to_i32.to_s(16)} at position #{at}, malformed UTF-8", importing_file ? @loading_import : nil)
     end

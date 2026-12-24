@@ -6,9 +6,10 @@ import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter}
 import compiler/semantic/top_level::{AliasType, EnumType, GenericClassType, MetaclassType, ModuleType, NonGenericModuleType, NoReturnType, SemanticProgram, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
+import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/lookup::{LookupError, TypeLookup}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, TupleInstanceType, VirtualMetaclassType}
+import compiler/types/types::{GenericInstanceType, NamedArgumentType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType}
 
 # The name, argument types, named arguments and block of a call: the hosted
 # CallSignature (record in method_lookup.cr). It lives here, not in
@@ -669,7 +670,7 @@ pub class CallMatch
         end
         return MatchAttempt.none if answered.nil?
         matched << answered.as(Type)
-        exact = false if answered.as(Type) != arg_type
+        exact = false unless CallMatch.covers?(arg_type, answered.as(Type))
         mandatory[i] = true
         declared << answered.as(Type)
         i += 1
@@ -691,7 +692,7 @@ pub class CallMatch
           return MatchAttempt.failed(alternatives.error.to_s) if alternatives.error
           restricted = alternatives.type
         else
-          restricted = ts.restrict(arg_type, allowed.as(Type))
+          restricted = ArgRestriction.restrict_by_written(ts, written, arg_type, allowed.as(Type))
         end
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
         # Hosted GenericInstanceType#restrict compares each type argument against
@@ -727,7 +728,7 @@ pub class CallMatch
         end
         return MatchAttempt.none if restricted.nil?
         matched << restricted.as(Type)
-        exact = false if restricted.as(Type) != arg_type
+        exact = false unless CallMatch.covers?(arg_type, restricted.as(Type))
       end
       mandatory[i] = true
       if allowed.nil?
@@ -782,7 +783,7 @@ pub class CallMatch
             return MatchAttempt.none if restricted.nil?
             # An element the restriction narrows is no exact match (hosted Matches#matches_exactly? compares every
             # argument type, a splatted one too), so the call is covered only by the arms that take the rest.
-            exact = false if restricted.as(Type) != element
+            exact = false unless CallMatch.covers?(element, restricted.as(Type))
             element = restricted.as(Type)
           end
         end
@@ -829,7 +830,7 @@ pub class CallMatch
               end
               return MatchAttempt.none if restricted.nil?
               value = restricted.as(Type)
-              exact = false if value != named_arg.type
+              exact = false unless CallMatch.covers?(named_arg.type, value)
             end
           end
           found_unmatched = true
@@ -850,7 +851,7 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, union_written.as(ASTNode), named_arg.type)
           end
           return MatchAttempt.none if answer.type.nil?
-          exact = false if answer.type.as(Type) != named_arg.type
+          exact = false unless CallMatch.covers?(named_arg.type, answer.type.as(Type))
           named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
           named_i += 1
           next
@@ -865,7 +866,7 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written_param, named_arg.type)
           end
           return MatchAttempt.none if answer.type.nil?
-          exact = false if answer.type.as(Type) != named_arg.type
+          exact = false unless CallMatch.covers?(named_arg.type, answer.type.as(Type))
           named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
           named_i += 1
           next
@@ -880,7 +881,7 @@ pub class CallMatch
           return MatchAttempt.refused(refusal)
         end
         if !allowed.nil?
-          restricted = ts.restrict(value, allowed.as(Type))
+          restricted = ArgRestriction.restrict_by_written(ts, definition.args[index].restriction, value, allowed.as(Type))
           restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)
           written_named = definition.args[index].restriction
           if restricted.nil? && written_named.is_a?(Generic) && value.is_a?(GenericInstanceType)
@@ -898,7 +899,7 @@ pub class CallMatch
           return MatchAttempt.none if restricted.nil?
           value = restricted.as(Type)
         end
-        exact = false if value != named_arg.type
+        exact = false unless CallMatch.covers?(named_arg.type, value)
         named_matched << NamedArgumentType.new(named_arg.name, value)
         named_i += 1
       end
@@ -1014,6 +1015,13 @@ pub class CallMatch
     # matches by that record and keeps the first of each receiver.
     made.cast = true if union_cast
     MatchAttempt.matched(made)
+  end
+
+  # Whether a parameter that restricted an argument to *taken* takes all of it (hosted matches_exactly? asks
+  # compatible_with?): the argument's own type, or for a proc one whose result the parameter drops.
+  def self.covers?(argument : Type, taken : Type) : Bool
+    return true if argument == taken
+    argument.is_a?(ProcInstanceType) && taken.is_a?(ProcInstanceType) && TypeIntersect.compatible_proc?(argument, taken)
   end
 
   # The failure of a restriction that does not resolve for an argument of type *arg_type*. A path to a private or

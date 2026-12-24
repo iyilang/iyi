@@ -839,7 +839,9 @@ pub def downcast_distinct(low : Lowerer, value : Value, to_type : Type, from_typ
   if to_type.is_a?(NilType)
     return llvm_nil(low)
   end
-  if from_type.is_a?(NilableProcType) && to_type.is_a?(ProcInstanceType)
+  # Hosted downcast_distinct(_, ProcInstanceType, NilableProcType | ProcInstanceType) (cast.cr:354, 469): the same pair
+  # (`Proc(Int32, Nil)` takes a proc of any result).
+  if to_type.is_a?(ProcInstanceType) && (from_type.is_a?(NilableProcType) || from_type.is_a?(ProcInstanceType))
     return value
   end
   # Hosted downcast_distinct(_, _, MetaclassType | GenericClassInstanceMetaclassType | GenericModuleInstanceMetaclassType |

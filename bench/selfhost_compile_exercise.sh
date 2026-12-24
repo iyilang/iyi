@@ -846,6 +846,10 @@ field_unions_port() {
 block_splat_port() {
   prelude_port block_splat "$REPO/bench/fixtures/compile_block_splat" main.iyi
 }
+# `Proc(Int32, Nil)` takes a proc of any result, `Int32 -> Nil` only its own.
+proc_result_port() {
+  prelude_port proc_result "$REPO/bench/fixtures/compile_proc_result" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1654,6 +1658,15 @@ if prelude_shipped block_splat "$REPO/bench/fixtures/compile_block_splat" main.i
   echo "  compile_block_splat: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_splat.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_splat diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped proc_result "$REPO/bench/fixtures/compile_proc_result" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_result.txt")" = "$(printf 'dog\ndog\ndog\nproc\nnumber\nint 2\nnil\nresult 2\nno result\n[2, 3, 7, 5, 1, -1, 3, 9]')" ] \
+   && proc_result_port; then
+  echo "  compile_proc_result: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_result.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_proc_result diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4385,6 +4398,18 @@ mutate_compiler_source "a block's splat parameter takes the first value" \
   '    assign(low, aggregate_field(low, type, tuple, i), member, types[splat_index + i], values[splat_index + i])' \
   '    assign(low, aggregate_field(low, type, tuple, i), member, types[i], values[i])' \
   -- check_port_fn block_splat_port
+# Hosted method_lookup.cr 455: the argument is compatible with what the parameter took.
+mutate_compiler_source "a proc whose result a parameter drops is no whole match" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    argument.is_a?(ProcInstanceType) && taken.is_a?(ProcInstanceType) && TypeIntersect.compatible_proc?(argument, taken)' \
+  '    false' \
+  -- check_port_fn proc_result_port
+# Hosted ProcInstanceType#restrict(ProcNotation) compares the result too.
+mutate_compiler_source "a proc written with an arrow takes a proc of another result" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    unless written.is_a?(ProcNotation) && written.output &&' \
+  '    unless false && written.is_a?(ProcNotation) && written.output &&' \
+  -- check_port_fn proc_result_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

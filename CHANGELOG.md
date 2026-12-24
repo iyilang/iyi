@@ -2702,6 +2702,13 @@
 
 ### Fixed
 
+- **The self-hosted compiler passes a proc of any result where
+  `Proc(Int32, Nil)` is asked for.** `->(n : Int32) { list << n }` was
+  refused with "expected argument #1 ... to be Proc(Int32, Nil), not
+  Proc(Int32, Array(Int32))". Written `Int32 -> Nil`, the parameter takes
+  only a proc that returns nil, and `-> Animal` takes a proc of a subclass
+  as it is.
+
 - **The self-hosted compiler splats a tuple in a yield and into a block's
   parameters.** `yield *pair` and `{ |first, *rest| ... }` were refused by
   name.

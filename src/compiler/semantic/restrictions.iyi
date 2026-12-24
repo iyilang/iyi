@@ -1,7 +1,7 @@
 module compiler/semantic/restrictions
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Union, Visibility}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 import compiler/types/merge::{TypeMerge}
@@ -710,6 +710,20 @@ pub class ArgRestriction
     RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
   end
 
+  # *arg* restricted by *allowed*, the type *written* names. A proc type written with an arrow and its output takes the
+  # argument's own type when each part of the argument restricts to itself (hosted ProcInstanceType#restrict(ProcNotation),
+  # restrictions.cr 1649-1701): `Int32 -> Nil` takes no proc that returns something, as `Proc(Int32, Nil)` or an alias does.
+  def self.restrict_by_written(ts : TypeSystem, written : ASTNode?, arg : Type, allowed : Type) : Type?
+    unless written.is_a?(ProcNotation) && written.output && arg.is_a?(ProcInstanceType) && allowed.is_a?(ProcInstanceType)
+      return ts.restrict(arg, allowed)
+    end
+    return nil if arg.arg_types.size != allowed.arg_types.size
+    arg.arg_types.each_with_index do |type, i|
+      return nil unless ts.restrict(type, allowed.arg_types[i]) == type
+    end
+    arg.return_type.is_a?(NoReturnType) || ts.restrict(arg.return_type, allowed.return_type) == arg.return_type ? arg : nil
+  end
+
   # A union restriction with no free names (`Mod | Unres`, `Ty?`), as hosted Type#restrict(other : Union) and
   # UnionType#restrict(other : Union) take it (restrictions.cr 905-921, 1080-1124): each written alternative
   # restricts the argument by itself, and what they took is joined without merging members into a common parent.
@@ -730,7 +744,7 @@ pub class ArgRestriction
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
       members.each_with_index do |member, index|
         next if taken[index]
-        if restricted = ts.restrict(member, allowed.as(Type))
+        if restricted = ArgRestriction.restrict_by_written(ts, alternative, member, allowed.as(Type))
           pieces << restricted
           taken[index] = true if argument.is_a?(UnionType)
         end
@@ -856,6 +870,15 @@ pub class ArgRestriction
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size
     i = 0
     while i < node.type_vars.size
+      # Hosted ProcInstanceType#restrict(Generic) (restrictions.cr 1738-1761): any result is taken by `Proc(..., Nil)`, which
+      # the argument then is, and one that never returns by any.
+      if inst.is_a?(ProcInstanceType) && i == node.type_vars.size - 1
+        if (output = node.type_vars[i]).is_a?(Path)
+          output_type = ts.program.lookup_written_type?(output, scope)
+          return RestrictResult.matched(ts.proc_of(inst.arg_types, output_type)) if output_type.is_a?(NilType)
+        end
+        break if inst.return_type.is_a?(NoReturnType)
+      end
       inner = ArgRestriction.restrict_argument(ts, scope, node.type_vars[i], inst.type_args[i], owner, free, bound, self_type)
       return inner if inner.error
       return RestrictResult.no_match if inner.type.nil?

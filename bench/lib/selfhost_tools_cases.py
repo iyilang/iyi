@@ -416,7 +416,7 @@ EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods 
 r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
 
 # A program as an object, for this host's linker and another one's.
-r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && ./linked; echo $?"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
+r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && { ./linked; echo ran $?; }"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
 r("build flags", "build --emit obj -o adir/prog args.iyi", ["$", "cc adir/prog.o -o linked -rdynamic && echo in | ./linked a; echo $?; echo in | ./adir/prog a; echo $?"], ["$", "rm linked"], name="an object beside the program")
 r("build flags", *[f"build --cross-compile --target {t} hello.iyi" for t in ("x86_64-pc-windows-msvc", "x86_64-linux-gnu", "arm64-apple-macosx14.0", "zz")], "build --cross-compile --target x86_64-pc-windows-msvc --no-debug --link-flags /VERBOSE -o w hello.iyi",
   "build --cross-compile --static -o b.o hello.iyi", "build --cross-compile --release hello.iyi", "build --cross-compile --no-codegen hello.iyi", "build --mattr +avx2,-bmi --emit obj --no-codegen hello.iyi", name="objects of other targets")

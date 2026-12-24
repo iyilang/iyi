@@ -7,7 +7,7 @@ import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, Ch
 import compiler/syntax/ast::{AlignOf, And, Block, OpAssign, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, NilType, UnionType, abstract_root_type?, bare_generic_trait?, declare_finished_hooks}
+import compiler/semantic/top_level::{AliasType, Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, NilType, UnionType, abstract_root_type?, declare_finished_hooks}
 import compiler/semantic/call_error::{CallError}
 import compiler/semantic/lib_checks::{LibChecks}
 import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require, Union}
@@ -1987,10 +1987,6 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
             else
               arg_type = program.declared_ivar_type(pi.restriction, pi.owner, pi.virtual)
             end
-          end
-          # Hosted declare_instance_var: a generic module (a trait with associated types, named bare) is no variable's type.
-          if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)
-            raise_at pi.restriction, "can't use #{arg_type.to_s} as the type of an instance variable yet, use a more specific type"
           end
           if supervar = inherited
             check_redeclared(program, og.owner, pi.name, supervar, arg_type, pi.location)

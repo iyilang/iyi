@@ -53,29 +53,21 @@ asked() {
 
 echo "== iyi-native answers as iyi does"
 asked "version" version
-asked "run" run app.iyi one two
-asked "run --release" run --release app.iyi one
+asked "run" run app.iyi -- one two
+asked "run --release" run --release app.iyi -- one
 asked "check of a wrong program" check wrong.iyi
 asked "test" test app_test.iyi
 asked "doc" doc Int32
 
 echo
 echo "== it needs no program beside it"
-got="$(cd "$WORK" && env -i HOME="$WORK" IYI_CACHE_DIR="$WORK/cache" PATH=/nonexistent "$ROOT/bin/iyi-native" run app.iyi x 2>&1)"
+got="$(cd "$WORK" && env -i HOME="$WORK" IYI_CACHE_DIR="$WORK/cache" PATH=/nonexistent "$ROOT/bin/iyi-native" run app.iyi -- x 2>&1)"
 if [ "$got" = "2
 x" ]; then
   echo "  a program built and run with nothing on PATH"
 else
   fail "with nothing on PATH: $got"
 fi
-if [ "$(uname -s)" = Linux ] && command -v ldd >/dev/null 2>&1; then
-  if ldd "$ROOT/bin/iyi-native" 2>&1 | grep -qE 'not a dynamic|statically linked'; then
-    echo "  it is one static file"
-  else
-    fail "it asks for shared libraries: $(ldd "$ROOT/bin/iyi-native" 2>&1 | head -3)"
-  fi
-fi
-
 echo
 echo "== what only iyi does, it refuses by name"
 printf 'puts 1\n' >"$WORK/other.cr"

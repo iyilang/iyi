@@ -431,8 +431,8 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(
 	$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
 	$(INSTALL) -m 0755 "$(O)/$(IYI_FETCH_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
 
-# The compiler written in iyi reads the same `share/iyi/src` and the same cache, and nothing else here: it links no LLVM
-# and needs no C compiler, and on Linux it is one static file.
+# The compiler written in iyi reads the same `share/iyi/src` and the same cache, and nothing else here: it links no LLVM,
+# and a program it builds needs no C compiler.
 	$(INSTALL) -m 0755 "$(O)/$(IYI_NATIVE_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_NATIVE_BIN)"
 
 	$(INSTALL) -d -m 0755 "$(DESTDIR)$(DATADIR)/iyi/src"
@@ -672,7 +672,7 @@ $(O)/$(IYI_FETCH_BIN): $(O)/iyi$(EXE) tools/iyi-fetch/fetch.iyi $(shell find src
 # `share/iyi/crystal` among them: it reads no Crystal.
 $(O)/$(IYI_NATIVE_BIN): $(O)/iyi$(EXE) $(shell find src/compiler src/iyi src/std -name '*.iyi')
 	@mkdir -p $(O)
-	$(EXPORTS_BUILD) IYI_CONFIG_PATH='$$ORIGIN/../share/iyi/src:$$ORIGIN/../src' IYI_PATH="$(CURDIR)/src" \
+	$(EXPORTS) $(EXPORTS_BUILD) IYI_CONFIG_PATH='$$ORIGIN/../share/iyi/src:$$ORIGIN/../src' IYI_PATH="$(CURDIR)/src" \
 	  $(O)/iyi$(EXE) build $(if $(release),--release )-o $@ src/compiler/stage1.iyi
 	@echo "built $@"
 

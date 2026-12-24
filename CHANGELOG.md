@@ -1424,6 +1424,16 @@
   object before and after for a thread's write, collects in every step of a
   phase whose threads start late, and catches fourteen broken copies.
 
+- **The self-hosted compiler types a program's bodies with 45% fewer
+  instructions, and parses its files on several threads** (train 22). A call
+  that matched one overload exactly keeps the match, by receiver, name and
+  argument types, until a definition is added; a node holds its type and a
+  call its target; a def is compared once with each overload of its name. The
+  files a program names are parsed side by side before the loader reads them,
+  a long one in pieces. `bench/parse_ahead_exercise.sh` compares every tree of
+  the prelude and the standard library with a whole parse's, and catches
+  seven broken copies.
+
 - **A variable a block keeps and assigns again no longer has the
   self-hosted compiler type the whole program twice** (train 21).
   `found = nil; hooks.on { |value| found = value }` gives every read of

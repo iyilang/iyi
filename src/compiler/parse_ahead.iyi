@@ -41,7 +41,8 @@ pub class AheadFile
     text = @source
     bytes = text.to_unsafe
     size = text.bytesize
-    whole = size > 0 && bytes[0] == 0xEF_u8 # A byte order mark, which the lexer drops: its places count from after it.
+    # A byte order mark, which the lexer drops: its places count from after it.
+    whole = size > 0 && bytes[0] == 0xEF_u8
     depth = 0
     start = 0
     line = 1
@@ -58,19 +59,22 @@ pub class AheadFile
         at += 1
       end
       first = at < stop ? bytes[at] : 0_u8
-      if at == start && ended && depth == 0 && start - piece >= PIECE && !whole && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8)) # '#', '@', a word
+      # A statement may start at a `#`, an `@` or a word.
+      if at == start && ended && depth == 0 && start - piece >= PIECE && !whole && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
         @pieces << AheadPiece.new(self, piece, start, piece_line)
         piece = start
         piece_line = line
       end
-      ended = at == stop || (at == start && stop - start == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8) # end
-      if first == 123_u8 && stop - at > 5 && bytes[at + 1] == 37_u8 # {%
+      # A blank line, or an `end` at the margin.
+      ended = at == stop || (at == start && stop - start == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8)
+      # `{%`, `req`, and an `i` or a `p` at the margin.
+      if first == 123_u8 && stop - at > 5 && bytes[at + 1] == 37_u8
         written = text[at, stop - at]
         depth += 1 if written.starts_with?("{% if ") || written.starts_with?("{% unless ") || written.starts_with?("{% for ")
         depth -= 1 if depth > 0 && written.includes?("{% end %}")
-      elsif first == 114_u8 && stop - at > 10 && bytes[at + 1] == 101_u8 && bytes[at + 2] == 113_u8 # req
+      elsif first == 114_u8 && stop - at > 10 && bytes[at + 1] == 101_u8 && bytes[at + 2] == 113_u8
         note_require(text[at, stop - at]) if depth < 2
-      elsif at == start && (first == 105_u8 || first == 112_u8) && stop - at > 7 # i, p
+      elsif at == start && (first == 105_u8 || first == 112_u8) && stop - at > 7
         note_import(text[at, stop - at])
       end
       start = stop + 1
@@ -92,7 +96,8 @@ pub class AheadFile
     from = line.starts_with?("import ") ? 7 : (line.starts_with?("pub import ") ? 11 : 0)
     return nil if from == 0
     to = from
-    while to < line.bytesize && (byte = line.byte_at(to)) != 58_u8 && byte != 32_u8 && byte != 35_u8 && byte != 13_u8 # ':', ' ', '#', a carriage return
+    # Up to a `:`, a blank, a `#` or the line's end.
+    while to < line.bytesize && (byte = line.byte_at(to)) != 58_u8 && byte != 32_u8 && byte != 35_u8 && byte != 13_u8
       to += 1
     end
     @loads << {line[from, to - from], true} if to > from
@@ -143,7 +148,7 @@ pub class AheadPiece
   end
 end
 
-# A thread's text for each this many bytes.
+# One thread for each this many bytes of text.
 AHEAD_SHARE = 65536_i64
 
 class ParseWork < ParallelWork

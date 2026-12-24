@@ -15456,19 +15456,24 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     @super_lookups[node] = lookup_in
-    if dispatch_arg
-      arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, ArmWalk::Parents)
-      unless arms.cover_all?
-        if message = arms.error
-          return refuse_call(node, message)
-        end
-        refuse_uncovered(node, lookup_in, name, node.args)
-        return nil
-      end
+    # The overloads are tried in the order any call tries them, and what the one taken makes of the arguments is the match's.
+    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, ArmWalk::Parents)
+    if arms.cover_all?
       if arms.matches.size > 1
         @super_arms = arms.matches
         return arms.matches[0].definition
       end
+      chosen = arms.matches[0]
+      if name != "initialize" || candidates.any? { |candidate| candidate.object_id == chosen.definition.object_id }
+        take_match(node, chosen)
+        return chosen.definition
+      end
+    elsif dispatch_arg
+      if message = arms.error
+        return refuse_call(node, message)
+      end
+      refuse_uncovered(node, lookup_in, name, node.args)
+      return nil
     end
     lookup_method_matching(lookup_in, name, node.args, node, candidates)
   end

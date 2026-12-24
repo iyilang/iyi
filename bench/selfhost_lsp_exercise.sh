@@ -97,7 +97,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a character past the first plane is one unit" "$LSP/text.iyi" \
   '      units += width == 4 ? 2 : 1' \
   '      units += 1' \
-  -- asks --only app.iyi --request hover --no-sessions || status=1
+  -- asks --only app.iyi --request completion --no-sessions || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a requirement and its answers are renamed apart" "$LSP/graph.iyi" \

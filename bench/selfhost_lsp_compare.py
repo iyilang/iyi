@@ -120,6 +120,7 @@ def plain(answer, root):
 
 
 # Each server reads the library beside its own executable.
+TEMPORARY = re.compile(r"__temp_\d+")
 LIBRARY = re.compile(r"/[^\" :]*/share/iyi/src/")
 
 
@@ -140,7 +141,7 @@ def shaped(answer, root):
             return [seen[key] for key in sorted(seen)]
         return items
     if isinstance(answer, str):
-        return answer.replace(root, "ROOT")
+        return TEMPORARY.sub("__temp_", answer.replace(root, "ROOT"))
     return answer
 
 
@@ -189,7 +190,10 @@ def ranges(selection):
 
 def offers_more(request, hosted, port):
     """Whether the port says all hosted does and more: hosted offers no name of the module where nothing has a type, and
-    leaves out the declaration of a def with a block and the place of a `{% for %}`."""
+    leaves out the declaration of a def with a block and the place of a `{% for %}`; where it says nothing of a place, it did
+    not find the program's type for it."""
+    if request in ("hover", "definition", "typeDefinition"):
+        return hosted is None
     if request == "completion":
         hosted, port = (hosted or {}).get("items"), (port or {}).get("items")
     elif request == "selectionRange":

@@ -13504,6 +13504,7 @@ pub class MainVisitor < TypeNodeHost
         key = def_instance_key(arms[i].definition, owner, node)
         @call_target_defs[node] = target.definition
         result = type_method_body(target.definition, owner, arguments[i], block, node, key, node, true)
+        result = @program.no_return_type if result.nil? && pending_recursion?(target.definition)
         if result.nil?
           @matched_call_args.delete(node)
           return false
@@ -13546,6 +13547,11 @@ pub class MainVisitor < TypeNodeHost
       end
       i = i + 1
     end
+    # Nothing but defs still being typed: their next pass types the call.
+    if dispatch_targets.all? { |target| pending_recursion?(target.definition) }
+      @matched_call_args.delete(node)
+      return false
+    end
     unless node.block.nil?
       unless settle_dispatch_block(node, arms, dispatch_targets, ret_types, block_arguments.as(Array(Array(ASTNode))), block_signatures.as(Array(Array(String))))
         return false
@@ -13570,6 +13576,13 @@ pub class MainVisitor < TypeNodeHost
     end
     @type_filters = nil
     false
+  end
+
+  # Whether *definition* is a def being typed that a call in its own body reached with no type known for it yet. Hosted
+  # binds such a call to the def, and a dispatch to the types its other arms have; the def is typed again with them
+  # (RecursiveFrame#estimate).
+  def pending_recursion?(definition : Def) : Bool
+    @speculation.recursive_frames.any? { |frame| frame.cyclic && frame.estimate.nil? && frame.definition.object_id == definition.object_id }
   end
 
   # One arm of a dispatched call: the arm's def instantiated and typed for its owner, and the
@@ -13638,6 +13651,7 @@ pub class MainVisitor < TypeNodeHost
       ret_t = type_method_body(instantiated_def, union_instance_owner, arguments, node.block, node, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def
     end
+    ret_t = @program.no_return_type if ret_t.nil? && pending_recursion?(instantiated_def)
     if ret_t.nil?
       @matched_call_args.delete(node)
       return nil

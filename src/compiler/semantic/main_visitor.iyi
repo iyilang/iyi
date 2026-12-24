@@ -4879,6 +4879,19 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The parameters of the block, captured block or proc literal *owner*, whose body is typed next: the type of each is the
+  # first value of the variable, which hosted binds its MetaVar to, and joins the union of the values assigned to it.
+  def closured_params(owner : ASTNode, args) : Nil
+    hints = ClosuredHints.active
+    return if hints.empty?
+    args.each do |arg|
+      if type = type_of?(arg)
+        hints.param_value(owner, arg.name, type, @program, typing_def)
+      end
+    end
+    nil
+  end
+
   # The type of the parameter *name* of the def instance being typed (typing_def).
   def param_type?(name : String) : Type?
     if instance = typing_def
@@ -7925,6 +7938,7 @@ pub class MainVisitor < TypeNodeHost
     @init_block_depth = @init_block_depth + 1
     exits_mark = (exits = @jump_block_exits) ? exits.size : 0
     breaks_mark = (breaks = @break_types) ? breaks.size : 0
+    closured_params(blk, blk.args)
     accept_settled_body(blk.body)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -10412,13 +10426,13 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # What a `break` or `next` of the block hands the writer: every name but the block's parameters. Hosted leaves out no name
-  # a parameter takes a tuple apart into (main_visitor.cr 2814, 2847: `block.args`), so the variable around the block it
-  # shares its name with is typed with its type too after the call.
+  # What a `break` or `next` of the block hands the writer: every name but the block's own. Hosted leaves out its parameters
+  # only (main_visitor.cr 2814, 2847: `block.args`), so a name a parameter takes a tuple apart into gives its type to the
+  # variable around the block of that name, whose value never has it: a fault of hosted's, not copied.
   # *untyped* are the caller's variables with no type: one its branch narrowed out has the type the block leaves it.
   def merge_block_exit(flow : LocalTable, state : LocalTable, blk : Block, untyped : Hash(String, String)) : Nil
     flow.each do |name, before|
-      next if blk.args.any? { |arg| arg.name == name }
+      next if blk.declares?(name)
       if left = state[name]?
         unless before == left
           note_settle_entry(flow, name)
@@ -10427,7 +10441,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     untyped.each do |name, reason|
-      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.args.any? { |arg| arg.name == name }
+      next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.declares?(name)
       if left = state[name]?
         note_settle_entry(flow, name)
         flow[name] = left
@@ -11272,6 +11286,7 @@ pub class MainVisitor < TypeNodeHost
                 @init_used_ivars = nil
                 @init_block_depth = @init_block_depth + 1
                 captured_read_mark = ClosuredHints.active.read_log.size
+                closured_params(literal_def, literal_def.args)
                 accept_settled_body(block_body)
                 @init_block_depth = @init_block_depth - 1
                 @init_found_self = saved_init_found_self
@@ -12445,6 +12460,7 @@ pub class MainVisitor < TypeNodeHost
     @init_found_self = nil
     @init_used_ivars = nil
     @init_block_depth = @init_block_depth + 1
+    closured_params(blk, blk.args)
     accept_settled_body(blk.body)
     @init_block_depth = @init_block_depth - 1
     @init_found_self = saved_init_found_self
@@ -15857,6 +15873,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(node)
+    inner.closured_params(def_node, def_node.args)
     inner.accept_settled_body(body)
     # The literal's own locals, stored as the union of everything written to them (hosted MetaVar#type of the fun's
     # vars): the lowering sizes each local's slot from it, as for a def.

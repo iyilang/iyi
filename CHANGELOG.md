@@ -2872,6 +2872,11 @@
   "instantiation depth exceeded", and a backtracking matcher written that
   way kept the compiler busy without an end.
 
+- **The self-hosted compiler lets a proc give a block's parameter another
+  type.** `list.each { |a| change = -> { a = [1]; a } ... }` was refused with
+  "hosted types every read of it as ...", as was a block that reads a
+  variable whose name a block in it uses for a parameter of another type.
+
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of
   tuples was refused with "read before assignment to local variable 'v'",

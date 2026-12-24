@@ -441,11 +441,17 @@ pub class ClosureWalk < Visitor
     end
   end
 
-  # A yielded block nested in this one: its reads and writes are this block's too.
+  # A yielded block nested in this one: its reads and writes are this block's too, but for those of its own variables,
+  # which a name of this block's can equal.
   def take_block(inner : ClosureWalk) : Nil
     return unless @frame.kind == FrameKind::Block
-    inner.block_writes.each { |write| note_block_write(write[0], write[1]) }
-    inner.block_reads.each { |name, type| @block_reads[name] = type unless @block_reads.has_key?(name) }
+    own = inner.frame
+    inner.block_writes.each do |write|
+      note_block_write(write[0], write[1]) unless own.local?(write[0].variable.name)
+    end
+    inner.block_reads.each do |name, type|
+      @block_reads[name] = type unless @block_reads.has_key?(name) || own.local?(name)
+    end
   end
 
   def block_reads : Hash(String, Type)

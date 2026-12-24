@@ -872,6 +872,10 @@ typeof_noreturn_port() {
 block_missing_params_port() {
   prelude_port block_missing_params "$REPO/bench/fixtures/compile_block_missing_params" main.iyi
 }
+# A variable a closure assigns another type to holds the parameter it is, too.
+closured_param_port() {
+  prelude_port closured_param "$REPO/bench/fixtures/compile_closured_param" main.iyi
+}
 # A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
@@ -1945,6 +1949,15 @@ if prelude_shipped block_missing_params "$REPO/bench/fixtures/compile_block_miss
   echo "  compile_block_missing_params: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_missing_params.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_missing_params diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped closured_param "$REPO/bench/fixtures/compile_closured_param" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closured_param.txt")" = "$(printf '[1]\n(Array(Int32) | Array(String))\n1\ntext\ntext\n[1.5]\n[1]\n["qq3one7three2", "r3one7three1"]')" ] \
+   && closured_param_port; then
+  echo "  compile_closured_param: identical stdout ($(tr -d '\r' < "$WORK/out_cr_closured_param.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_closured_param diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4799,6 +4812,18 @@ mutate_compiler_source "a captured block's missing parameter is named as an &. p
   'blk.args[index].name : @program.normalizer.new_temp_var_name)' \
   'blk.args[index].name : "__arg#{index}")' \
   -- check_port_fn block_missing_params_port
+# Hosted binds the MetaVar of a parameter to the parameter first.
+mutate_compiler_source "a closured block parameter's own type is not in its variable's union" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        hints.param_value(owner, arg.name, type, @program, typing_def)' \
+  '        type' \
+  -- check_port_fn closured_param_port
+# A name of the inner block's own is no write of the outer one's variable.
+mutate_compiler_source "a nested block's own variable is one of the block around it" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      note_block_write(write[0], write[1]) unless own.local?(write[0].variable.name)' \
+  '      note_block_write(write[0], write[1])' \
+  -- check_port_fn closured_param_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.
 mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -1384,6 +1384,13 @@
 - **The self-hosted compiler's typer copies the locals of a branch when the
   branch writes one** (train 21), not at every `if`.
 
+- **`Hash#dup` copies the table's arrays** (train 21). It put every pair into
+  a new table and hashed each key again; a table nothing was deleted from is
+  now copied as it stands, in the same order. The copy, its default, what is
+  deleted or added on either side afterwards and a copy made while the table
+  is walked are checked in `bench/collections_exercise.sh`, with three broken
+  copies caught.
+
 - **A name that starts with a capital letter of any script is a constant in
   the self-hosted compiler, as in hosted** (train 21). `Ünder` was read as a
   local variable: only the letters A to Z started a constant.
@@ -33006,7 +33013,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,433-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

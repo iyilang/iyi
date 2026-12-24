@@ -1,0 +1,154 @@
+# selfhost_tools floor: the command lines of bench/selfhost_tools_cases.py the port does not answer as the hosted compiler
+# does yet, one a line: `missing` (it refuses by name) or `differs`, a tab, the case. Every case that is not here is the
+# same. A line may only be taken out, or go from `missing` to `differs`.
+# help
+differs	daemon start --help
+differs	daemon build --help
+# build
+missing	build bad.txt
+missing	build cr.cr
+differs	build err.iyi
+differs	build syn.iyi
+differs	build typo.iyi
+differs	build miss.iyi
+missing	build hello.iyi adir/x.iyi
+differs	build --prelude empty empty.iyi
+# build flags
+differs	build --stats hello.iyi
+differs	build --progress hello.iyi
+differs	build --verbose hello.iyi
+differs	build --no-codegen err.iyi
+differs	build --error-trace err.iyi
+differs	build --no-color err.iyi
+differs	build -f json err.iyi
+missing	build --emit asm hello.iyi
+missing	build --emit obj hello.iyi
+missing	build --emit llvm-ir hello.iyi
+missing	build --emit llvm-bc hello.iyi
+missing	build --cross-compile hello.iyi
+missing	build --cross-compile --target aarch64-apple-darwin hello.iyi
+missing	build --target zz hello.iyi
+missing	build --mattr +avx2 hello.iyi
+missing	build --link-flags -s hello.iyi
+missing	build --ll hello.iyi
+missing	build --iyi-keep App hello.iyi
+missing	build --emit-iyimod mods -o a.out app/app.iyi
+missing	build --use-iyimod adir -o a.out app/app.iyi
+differs	build --crystal cr.cr
+missing	build --prelude nope hello.iyi
+differs	build --emit-bind adir hello.iyi
+differs	check --stdin-filename s.iyi
+# build
+differs	build twice, --force, --stats
+# run
+differs	run err.iyi
+differs	run syn.iyi
+differs	run --stats hello.iyi
+missing	run --sandbox hello.iyi
+missing	run --emit obj hello.iyi
+missing	run cr.cr
+# check
+differs	check err.iyi
+differs	check syn.iyi
+differs	check typo.iyi
+differs	check miss.iyi
+differs	check -f json err.iyi
+differs	check -f json syn.iyi
+differs	check -f json typo.iyi
+differs	check -f json miss.iyi
+differs	check --error-trace err.iyi
+missing	check cr.cr
+missing	check hello.iyi err.iyi
+differs	check --affected nope.iyi
+differs	check -s hello.iyi
+# test
+differs	test tests
+differs	test --json tests
+differs	test --affected nope.iyi
+missing	test --cached app
+missing	test --explain app
+differs	test --shard 1/2 tests
+missing	test --import-index a=b
+missing	test --export-index a=b
+missing	test --list-imports
+missing	test --clear-imports
+# tool
+missing	tool f
+differs	tool types err.iyi
+missing	tool macro_code_coverage macro.iyi
+missing	tool bind hello.iyi
+# vet
+differs	vet err.iyi
+# fmt
+missing	fmt ugly.iyi
+missing	format ugly.iyi
+missing	tool format ugly.iyi
+missing	fmt --check ugly.iyi
+missing	fmt --check hello.iyi
+missing	fmt nope.iyi
+missing	fmt syn.iyi
+missing	fmt adir
+missing	fmt -e adir
+missing	fmt cr.cr
+missing	fmt UP.IYI
+missing	fmt -
+missing	fmt - --stdin-filename a.iyi
+missing	fmt --check -
+missing	fmt [cwd app]
+missing	fmt --check [cwd app]
+# fix
+missing	fix typo.iyi
+missing	fix --json typo.iyi
+missing	fix err.iyi
+missing	fix hello.iyi
+missing	fix nope.iyi
+missing	fix adir
+missing	fix syn.iyi
+missing	fix a b
+# doc
+missing	doc app/lib.iyi
+missing	doc String
+missing	doc Nonesuch
+missing	doc hello.iyi
+differs	doc std/file
+differs	doc adir
+missing	doc Int32
+missing	doc lib.iyi [cwd app]
+differs	doc lib [cwd app]
+# mod
+missing	mod release
+missing	mod release v0.1.0
+differs	mod dump hello.iyi
+differs	mod diff hello.iyi hello.iyi
+missing	mod context hello.iyi
+missing	mod context app/app.iyi
+missing	mod context --json app/app.iyi
+missing	mod context app/lib.iyi
+missing	mod release [cwd app]
+missing	mod release v0.1.0 [cwd app]
+missing	emit, dump, diff and use an artifact
+# migrate
+missing	migrate nodir
+missing	migrate adir
+missing	migrate --check adir
+# daemon
+missing	daemon
+missing	daemon build hello.iyi
+# lsp
+missing	lsp
+# mcp
+missing	mcp
+# env vars
+differs	run hello.iyi [IYI_PATH=nowhere]
+differs	run hello.iyi [TMPDIR=/nonexistent]
+differs	check err.iyi [NO_COLOR=1]
+differs	check err.iyi [FORCE_COLOR=1]
+differs	run hello.iyi [PATH=/nonexistent]
+# packages
+differs	get versions
+# check
+differs	check spawn_new.iyi
+differs	check old.iyi
+differs	check --exclude-warnings adir old.iyi
+# build flags
+differs	build spawn_new.iyi

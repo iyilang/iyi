@@ -8,16 +8,19 @@
 
 module compiler/stage1
 
-import compiler/command/driver::{CommandDriver, OutputBuffer, CommandResult}
+import compiler/command/driver::{CommandDriver}
+import compiler/command/front::{CommandFront}
 import compiler/command/execute::{CommandExecutor}
+import compiler/foundation/working_dir::{settle_working_dir}
 
 # The driver's status: the process ends with it by the prelude's `exit` below, which keeps the runtime lock (the C library's
 # `exit` is ExitProcess on Windows, and ends the thread a collection resumes the main thread with).
 def run_driver : Int32
   IyiFiber.stack_bytes = CommandExecutor::PHASE_STACK_BYTES
   CommandDriver.program_name = "iyi"
-  driver = CommandDriver.new(Program.args)
-  result = driver.run
+  settle_working_dir
+  # Only the entry package may read the build environment, so what the build baked in is handed on from here.
+  result = CommandFront.new({{ env("IYI_CONFIG_BUILD_COMMIT") || "" }}, {{ env("SOURCE_DATE_EPOCH") || "" }}).run(Program.args)
   stdout_text = result.stdout_output
   if !stdout_text.empty?
     print stdout_text
@@ -30,9 +33,7 @@ def run_driver : Int32
   return code if code
   STDOUT.flush
   STDERR.flush
-  # Only the entry package may read the build environment. Pass the baked
-  # value into the loader instead of reading it in the compiler dependency.
-  CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }})
+  CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }}, {{ env("IYI_CONFIG_LIBRARY_PATH") }})
 end
 
 exit(run_driver)

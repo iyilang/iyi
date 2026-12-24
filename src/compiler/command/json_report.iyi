@@ -1,0 +1,25 @@
+# What `-f json` writes to standard error (hosted command.cr json_message_frame, warnings.cr json_report): one array of
+# frames, whatever ends the run.
+
+module compiler/command/json_report
+
+import compiler/foundation/location::{Location}
+import std/file::{File}
+import std/json::{JSON}
+
+pub class JsonReport
+  # A refusal with no place in a file.
+  def self.message(text : String) : String
+    "{\"file\":\"\",\"line\":null,\"column\":null,\"size\":0,\"message\":#{JSON.to_json(text)}}"
+  end
+
+  # What is said of a place in a file: *severity* is `warning` or `note`.
+  def self.at(place : Location, size : Int32, text : String, severity : String) : String
+    "{\"file\":#{JSON.to_json(File.expand_path(place.filename))},\"line\":#{place.line_number},\"column\":#{place.column_number}," \
+    "\"size\":#{size},\"message\":#{JSON.to_json(text)},\"severity\":\"#{severity}\"}"
+  end
+
+  def self.array(frames : Array(String)) : String
+    "[" + frames.join(",") + "]"
+  end
+end

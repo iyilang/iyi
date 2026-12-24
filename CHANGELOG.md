@@ -15,6 +15,27 @@
 
 ### Added
 
+- **The self-hosted compiler answers the command line as hosted does.**
+  `iyi help` and every verb's help, the version line, `init`, `env`,
+  `clear_cache`, `check` (with `--affected`), `vet`, `get`, `mod tidy`,
+  `mod reach`, `mod verify`, `mod download`, `iyi-foo` extensions on
+  `PATH` and `tool` `flags`, `types`, `hierarchy`, `dependencies`,
+  `implementations`, `context`, `expand` and `unreachable` run in it, with
+  hosted's text and exit status. `build`, `run` and `test` take
+  `IYI_OPTS`, `-D x=y`, every `-O` level (each above 0 is the one release
+  tier), `--debug`, `--mcpu`, `--no-codegen`, `--stdin-filename`,
+  `-f json`, `--stats`, `--progress`, `--time`, `--explain-spawn` and the
+  warning options; `test` takes `--json`, `--timeout`, `--affected`, `-v`,
+  `-p`, `--shard`, `--fresh` and `--chaos`. A use of what is
+  `@[Deprecated]` is warned about, `iyi check` notes a spawn it kept in
+  its spawner's unit, and refuses a spawn or a Share boundary `build`
+  refuses. A relative path under a stale `PWD` names a file of the
+  directory the compiler runs in.
+  `bench/selfhost_tools_exercise.sh` runs 552 command lines under both
+  compilers in one fixture tree and compares streams, status and files;
+  130 are not the same yet, each a line of `bench/selfhost_tools.floor`,
+  and seven broken copies are caught.
+
 - **A program the self-hosted compiler builds prints a panic's backtrace as
   hosted's does.** Lowering stamps each call with its place as hosted sets
   it, and the encoders record call rows and frame events: an x86_64 or

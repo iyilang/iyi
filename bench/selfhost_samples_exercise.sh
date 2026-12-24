@@ -531,7 +531,7 @@ mutation_regresses() {
   return 2
 }
 if ! prove_mutation 'stage-one refusal of a same sample' "$WORK/mutant/src/compiler/stage1.iyi" \
-  '  CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }})' \
+  '  CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }}, {{ env("IYI_CONFIG_LIBRARY_PATH") }})' \
   $'  STDERR.puts "Error: sample gate mutation"\n  1' -- mutation_regresses; then
   status=1
 fi

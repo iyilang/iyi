@@ -2877,6 +2877,11 @@
   "hosted types every read of it as ...", as was a block that reads a
   variable whose name a block in it uses for a parameter of another type.
 
+- **The self-hosted compiler no longer gives a variable the type of a block
+  parameter of its name after `next`.** `rows.each { |row| row.map { |k, a|
+  next 0 if k == "x"; ... } }` with an `a` around it was refused where that
+  `a` was read next ("downcast ... not ported"), or its `typeof` was wrong.
+
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of
   tuples was refused with "read before assignment to local variable 'v'",

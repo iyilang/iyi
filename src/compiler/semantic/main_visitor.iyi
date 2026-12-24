@@ -12434,8 +12434,10 @@ pub class MainVisitor < TypeNodeHost
     @break_types = @block_breaks[blk]?
     @next_types = [] of Type?
     @jump_block = blk
-    # Scratch typing must not join a next or break into the real call.
+    # Scratch typing must not join a next or break into the real call, nor a `next` into the block around this one.
     @jump_block_exits = nil
+    saved_next_states = @block_next_states
+    @block_next_states = [] of LocalTable
     @jump_whiles = [] of While
     @type_filters = nil
     @needs_type_filters = 0
@@ -12474,6 +12476,7 @@ pub class MainVisitor < TypeNodeHost
     @next_types = saved_next_types
     @jump_block = saved_jump_block
     @jump_block_exits = saved_jump_block_exits
+    @block_next_states = saved_next_states
     @jump_whiles = saved_jump_whiles
     @type_filters = saved_type_filters
     @needs_type_filters = saved_needs_type_filters

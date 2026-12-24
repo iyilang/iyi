@@ -876,6 +876,10 @@ block_missing_params_port() {
 closured_param_port() {
   prelude_port closured_param "$REPO/bench/fixtures/compile_closured_param" main.iyi
 }
+# `next` in a block typed ahead of its def's body is that block's own.
+block_next_scope_port() {
+  prelude_port block_next_scope "$REPO/bench/fixtures/compile_block_next_scope" main.iyi
+}
 # A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
@@ -1958,6 +1962,15 @@ if prelude_shipped closured_param "$REPO/bench/fixtures/compile_closured_param" 
   echo "  compile_closured_param: identical stdout ($(tr -d '\r' < "$WORK/out_cr_closured_param.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_closured_param diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_next_scope "$REPO/bench/fixtures/compile_block_next_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_next_scope.txt")" = "$(printf '[0]\nInt32\nInt32\n[7]\nInt32\nInt32\n9\n12')" ] \
+   && block_next_scope_port; then
+  echo "  compile_block_next_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_next_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_next_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4824,6 +4837,15 @@ mutate_compiler_source "a nested block's own variable is one of the block around
   '      note_block_write(write[0], write[1]) unless own.local?(write[0].variable.name)' \
   '      note_block_write(write[0], write[1])' \
   -- check_port_fn closured_param_port
+# The variables of a block typed ahead are given to nobody.
+mutate_compiler_source "a next typed ahead of the call leaves the block around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @block_next_states = [] of LocalTable
+    @jump_whiles = [] of While
+    @type_filters = nil' \
+  '    @jump_whiles = [] of While
+    @type_filters = nil' \
+  -- check_port_fn block_next_scope_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.
 mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

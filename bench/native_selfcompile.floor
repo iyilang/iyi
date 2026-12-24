@@ -24,6 +24,7 @@ src/compiler/ir/inst.iyi verify
 src/compiler/ir/intrinsics.iyi verify
 src/compiler/ir/layout.iyi verify
 src/compiler/ir/module.iyi verify
+src/compiler/ir/numbering.iyi verify
 src/compiler/ir/opt/analysis.iyi verify
 src/compiler/ir/opt/barrier.iyi verify
 src/compiler/ir/opt/callgraph.iyi verify
@@ -124,6 +125,7 @@ src/compiler/native/const_expr.iyi verify
 src/compiler/native/driver.iyi verify
 src/compiler/native/emit.iyi verify
 src/compiler/native/frame.iyi verify
+src/compiler/native/function_values.iyi verify
 src/compiler/native/jump_table.iyi verify
 src/compiler/native/link/codesign.iyi verify
 src/compiler/native/link/elf_exe.iyi verify

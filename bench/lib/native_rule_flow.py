@@ -19,7 +19,7 @@ HEADER = code.HEADER + """%P = type { i32, [2 x i64] }
 @list = external global i8
 """
 # The runtime's allocating entry, as the entry pass follows it. A module has it whole, or without its header's store, or with what makes
-# that pass keep the call at ONCE or TWICE.
+# that pass keep the call at ONCE or TWICE, or the call on two ways.
 ENTRY = """@asked = internal global i64 0, align 8
 @area = internal global %P { i32 3, [2 x i64] [ i64 5, i64 9 ] }, align 8
 declare external void @refill(ptr, i64)
@@ -46,8 +46,7 @@ known:
   %w = zext i1 %headed to i64
   %bits = shl i64 %w, 5
   %more = add i64 %type, 1
-ONCE  %at = call ptr (i64, i1, i64, i64) @take(i64 %size, i1 %clear, i64 %bits, i64 %type)
-  %hint = intrinsic llvm.expect.i1(i1 %headed, i1 false)
+ONCETAKEN  %hint = intrinsic llvm.expect.i1(i1 %headed, i1 false)
   br i1 %hint, label %header, label %plain
 header:
   %before = getelementptr inbounds i8, ptr %at, i64 -8
@@ -57,6 +56,19 @@ TWICE  br label %done
 done:
   ret ptr %at
 }
+"""
+TAKEN = "  %at = call ptr (i64, i1, i64, i64) @take(i64 %size, i1 %clear, i64 %bits, i64 %type)\n"
+# One call on each of two ways, which the size alone decides.
+TAKEN_APART = """  br i1 %large, label %far, label %near
+far:
+  %more_bits = or i64 %bits, 64
+  %one = call ptr (i64, i1, i64, i64) @take(i64 %size, i1 %clear, i64 %more_bits, i64 %type)
+  br label %taken
+near:
+  %two = call ptr (i64, i1, i64, i64) @take(i64 %size, i1 %clear, i64 %bits, i64 %type)
+  br label %taken
+taken:
+  %at = phi ptr [ %one, label %far ], [ %two, label %near ]
 """
 HEADED = "  store i64 %more, ptr %before, align 8\n"
 # The library's memcpy: the back end takes a function of that name for one.
@@ -1360,7 +1372,7 @@ def module(first, last):
         if not made.calls:
             leaves.append(seed)
         parts.append(made.text())
-    entry = ENTRY.replace("HEADED", HEADED if first // 50 % 4 != 2 else "").replace("ONCE", ONCE if first // 50 % 4 == 1 else "").replace("TWICE", TWICE if first // 50 % 4 == 3 else "")
+    entry = ENTRY.replace("HEADED", HEADED if first // 50 % 4 != 2 else "").replace("TAKEN", TAKEN_APART if first // 50 % 8 == 2 else TAKEN).replace("ONCE", ONCE if first // 50 % 4 == 1 else "").replace("TWICE", TWICE if first // 50 % 4 == 3 else "")
     return HEADER + entry + copy_text(first // 50) + "\n".join(parts)
 
 

@@ -44,10 +44,10 @@ src/compiler/command/build_inputs.iyi 33
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/daemon.iyi@windows 96
-src/compiler/command/driver.iyi 263
-src/compiler/command/execute.iyi 15
-src/compiler/command/test_runner.iyi 24
+src/compiler/command/driver.iyi 271
+src/compiler/command/execute.iyi 16
 # file shrank: the file holds 84 declarations and every one agrees; this row was 85 while the file held more
+src/compiler/command/test_runner.iyi 25
 src/compiler/compiler.iyi 84
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
@@ -325,7 +325,7 @@ src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7
 src/iyi/concurrency.iyi 705
-src/iyi/concurrency.iyi@darwin 707
+src/iyi/concurrency.iyi@darwin 709
 src/iyi/concurrency.iyi@windows 734
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 10
@@ -366,6 +366,7 @@ src/std/benchmark.iyi 65
 src/std/big.iyi 323
 src/std/bit_array.iyi 48
 src/std/bool.iyi 10
+src/std/budget.iyi 10
 src/std/box.iyi 8
 src/std/bzip2.iyi 86
 src/std/capsule.iyi 83
@@ -448,6 +449,7 @@ src/std/png.iyi 117
 src/std/process.iyi 151
 src/std/process.iyi@linux 158
 src/std/process.iyi@windows 154
+src/std/property.iyi 41
 src/std/qpack.iyi 91
 src/std/quic.iyi 384
 src/std/random.iyi 67

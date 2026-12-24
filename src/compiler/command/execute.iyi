@@ -32,6 +32,7 @@ pub class CommandExecutor
   def self.execute(result : CommandResult, config_path : String? = nil) : Int32
     command = result.selected_command
     return test(result) if command == "test"
+    return external(result) if command == "external"
     if command == "run" && result.subcommand_options.has_key?("sandbox")
       return fail("the self-hosted compiler does not run `run --sandbox` yet")
     end
@@ -40,6 +41,22 @@ pub class CommandExecutor
       return run(opts, config_path) if command == "run"
     end
     fail("the self-hosted compiler does not run `#{command}` yet")
+  end
+
+  # command.cr's extension run: the compiler's own directory first on PATH and
+  # named in IYI_EXEC_PATH, so the extension builds with this compiler.
+  def self.external(result : CommandResult) : Int32
+    executable = Process.executable
+    return fail("cannot resolve the compiler executable's path") unless executable
+    directory = Program.env("IYI_EXEC_PATH") || File.dirname(File.real_path(executable))
+    delimiter = ":"
+    {% if flag?(:win32) %}
+      delimiter = ";"
+    {% end %}
+    path = Program.env("PATH")
+    env = {"IYI_EXEC_PATH" => directory, "PATH" => path ? directory + delimiter + path : directory}
+    error = Process.exec(result.external.as(String), result.external_args, env: env)
+    fail(error.message)
   end
 
   def self.fail(message : String) : Int32
@@ -65,6 +82,9 @@ pub class CommandExecutor
       return fail(reason)
     end
     return fail("cannot resolve the compiler executable's path to build the tests") unless Process.executable
+    if seed = result.test_seed
+      ENV["IYI_TEST_SEED"] = seed
+    end
     TestRunner.run(result.test_files, result.test_build_flags, result.test_run, result.test_timeout)
   end
 

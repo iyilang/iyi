@@ -1,0 +1,394 @@
+# `iyi perf`: build a program with allocation counting, run it, and compare
+# what it cost against a saved baseline. `iyi` runs this as its `iyi-perf`
+# extension and names its own directory in IYI_EXEC_PATH.
+#
+# Allocations and bytes are exact and gate with zero tolerance. Instructions
+# are reported where the system counts them and gate only when asked, since
+# collector helper threads make them noisy.
+
+import std/file::{File}
+import std/json::{JSON, Any}
+import std/process::{Process, ProcessResult, ProcessError}
+import std/text
+
+USAGE = <<-TEXT
+  Usage: iyi perf FILE [--release] [--runs N] [--json]
+                  [--save BASELINE | --compare BASELINE [--max-instructions PCT]]
+
+  Builds FILE with allocation counting and runs it N times (3 by default) on
+  one worker. --save writes what it cost to BASELINE. --compare exits 1 when
+  it allocates more, or asks for more bytes, than BASELINE did; with
+  --max-instructions, also when instructions grew by more than PCT percent.
+  TEXT
+
+# What one build of the program cost.
+struct Cost
+  getter allocations : Int64
+  getter bytes : Int64
+  getter instructions : Int64?
+
+  def initialize(@allocations : Int64, @bytes : Int64, @instructions : Int64?)
+  end
+end
+
+struct Options
+  getter file : String
+  getter release : Bool
+  getter runs : Int32
+  getter json : Bool
+  getter save : String?
+  getter compare : String?
+  getter max_instructions : Float64?
+
+  def initialize(@file : String, @release : Bool, @runs : Int32, @json : Bool, @save : String?, @compare : String?, @max_instructions : Float64?)
+  end
+end
+
+def die(message : String, code : Int32 = 2) : NoReturn
+  STDERR.puts "iyi perf: " + message
+  exit code
+end
+
+def parse(args : Array(String)) : Options
+  file = nil.as(String?)
+  release = false
+  runs = 3
+  json = false
+  save = nil.as(String?)
+  compare = nil.as(String?)
+  limit = nil.as(Float64?)
+  index = 0
+  while index < args.size
+    arg = args[index]
+    index = index + 1
+    case arg
+    when "--help", "-h"
+      puts USAGE
+      exit 0
+    when "--version"
+      # The Makefile's check that a package ships an optimised build.
+      puts "iyi-perf"
+      {% unless flag?(:release) %}
+        puts "not built in release mode"
+      {% end %}
+      exit 0
+    when "--release"
+      release = true
+    when "--json"
+      json = true
+    when "--runs", "--save", "--compare", "--max-instructions"
+      die(arg + " takes a value") unless index < args.size
+      value = args[index]
+      index = index + 1
+      if arg == "--runs"
+        count = value.to_i?
+        die("--runs takes a number of runs, at least 1, not '" + value + "'") unless count && count > 0
+        runs = count
+      elsif arg == "--save"
+        save = value
+      elsif arg == "--compare"
+        compare = value
+      else
+        percent = value.to_f?
+        die("--max-instructions takes a percentage, 0 or more, not '" + value + "'") unless percent && percent >= 0.0
+        limit = percent
+      end
+    else
+      die("unknown flag " + arg) if arg.starts_with?("-")
+      die("one program at a time, and '" + arg + "' is a second") if file
+      file = arg
+    end
+  end
+  die("name the program to measure\n\n" + USAGE) unless file
+  die("--save and --compare do not go together") if save && compare
+  die("--max-instructions gates a --compare") if limit && !compare
+  Options.new(file, release, runs, json, save, compare, limit)
+end
+
+# The target the program is built for: this host's, which `iyi build` picks.
+def target : String
+  arch = "unknown"
+  {% if flag?(:aarch64) %}
+    arch = "aarch64"
+  {% elsif flag?(:x86_64) %}
+    arch = "x86_64"
+  {% end %}
+  os = "unknown"
+  {% if flag?(:darwin) %}
+    os = "darwin"
+  {% elsif flag?(:linux) %}
+    os = "linux"
+  {% elsif flag?(:win32) %}
+    os = "windows"
+  {% end %}
+  arch + "-" + os
+end
+
+def compiler : String
+  name = "iyi"
+  {% if flag?(:win32) %}
+    name = "iyi.exe"
+  {% end %}
+  directory = Program.env("IYI_EXEC_PATH")
+  return name unless directory
+  beside = File.join(directory, name)
+  File.file?(beside) ? beside : name
+end
+
+def ran(command : String, args : Array(String), env : Hash(String, String)? = nil) : ProcessResult
+  result = Process.run(command, args, env: env)
+  case result
+  when ProcessResult
+    result
+  when ProcessError
+    die(result.message, 1)
+  else
+    die("cancelled", 1)
+  end
+end
+
+def build(options : Options, binary : String) : Nil
+  args = ["build", "-Diyi_count_allocs"]
+  args << "--release" if options.release
+  args << options.file
+  args << "-o"
+  args << binary
+  built = ran(compiler, args)
+  return if built.success?
+  STDERR.print built.stdout
+  STDERR.print built.stderr
+  die(options.file + " does not build", 1)
+end
+
+# How this host counts a run's instructions: macOS's time(1), Linux's
+# perf(1) where it is installed and allowed, and nothing elsewhere.
+def counter : String?
+  {% if flag?(:darwin) %}
+    return "/usr/bin/time"
+  {% elsif flag?(:linux) %}
+    probe = Process.run("perf", ["stat", "-e", "instructions:u", "--", "true"])
+    return "perf" if probe.is_a?(ProcessResult) && probe.success?
+  {% end %}
+  nil
+end
+
+# The count in what the counter wrote, or nil when it wrote none.
+def instructions_in(text : String) : Int64?
+  text.each_line do |line|
+    {% if flag?(:darwin) %}
+      next unless line.ends_with?("instructions retired")
+      return line.strip.split(' ')[0].to_i64?
+    {% else %}
+      next unless line.includes?("instructions")
+      return line.split(';')[0].to_i64?
+    {% end %}
+  end
+  nil
+end
+
+# One run: its allocations, bytes, and instructions where counted.
+def measure(binary : String, how : String?, report : String, counts : String) : Cost
+  env = {"IYI_WORKERS" => "1", "IYI_ALLOC_REPORT" => report}
+  File.write(report, "")
+  result =
+    if how == "perf"
+      ran("perf", ["stat", "-x", ";", "-e", "instructions:u", "-o", counts, "--", binary], env)
+    elsif how
+      ran(how, ["-l", "-o", counts, binary], env)
+    else
+      ran(binary, [] of String, env)
+    end
+  unless result.success?
+    STDERR.print result.stderr
+    die("the program failed, exit status " + result.exit_code.to_s, 1)
+  end
+  text = File.read?(report)
+  fields = text.is_a?(String) ? text.strip.split(' ') : [] of String
+  allocations = fields.size == 2 ? fields[0].to_i64? : nil
+  bytes = fields.size == 2 ? fields[1].to_i64? : nil
+  die("the program ended without its allocation counts: did it end through exit or its last line?", 1) unless allocations && bytes
+  instructions = nil.as(Int64?)
+  if how
+    counted = File.read?(counts)
+    instructions = instructions_in(counted) if counted.is_a?(String)
+  end
+  Cost.new(allocations, bytes, instructions)
+end
+
+def cleanup(paths : Array(String)) : Nil
+  paths.each { |path| File.delete(path) if File.exists?(path) }
+end
+
+# The runs together: the most any run allocated, so that a program whose
+# count varies is judged by its worst, and the median instructions.
+def cost(options : Options) : {Cost, Bool}
+  binary = File.tempfile("iyi-perf", {% if flag?(:win32) %} ".exe" {% else %} "" {% end %})
+  report = File.tempfile("iyi-perf-allocs", ".txt")
+  counts = File.tempfile("iyi-perf-counts", ".txt")
+  defer cleanup([binary, report, counts, binary + ".dwarf"])
+  build(options, binary)
+  how = counter
+  allocations = 0_i64
+  bytes = 0_i64
+  varies = false
+  seen = [] of Int64
+  options.runs.times do |run|
+    one = measure(binary, how, report, counts)
+    varies = true if run > 0 && (one.allocations != allocations || one.bytes != bytes)
+    allocations = one.allocations if one.allocations > allocations
+    bytes = one.bytes if one.bytes > bytes
+    instructions = one.instructions
+    seen << instructions if instructions
+  end
+  median = nil.as(Int64?)
+  if seen.size == options.runs
+    seen.sort_in_place
+    median = seen[seen.size // 2]
+  end
+  {Cost.new(allocations, bytes, median), varies}
+end
+
+# The baseline file's text for *cost*.
+def baseline(options : Options, version : String, cost : Cost) : String
+  JSON.build(indent: 2) do |json|
+    json.object do
+      json.field("iyi_perf", 1)
+      json.field("file", options.file)
+      json.field("target", target)
+      json.field("tier", options.release ? "release" : "debug")
+      json.field("compiler", version)
+      json.field("allocations", cost.allocations)
+      json.field("bytes", cost.bytes)
+      instructions = cost.instructions
+      if instructions
+        json.field("instructions", instructions)
+      else
+        json.field("instructions", nil)
+      end
+    end
+  end + "\n"
+end
+
+def whole(json : Any, key : String) : Int64?
+  value = json[key]?
+  value ? value.as_i64? : nil
+end
+
+def same(path : String, json : Any, key : String, now : String) : Nil
+  value = json[key]?
+  was = (value ? value.as_s? : nil) || "none"
+  return if was == now
+  die(path + " was measured with " + key + " " + was + ", and this run's is " + now + ": save a new baseline")
+end
+
+# The baseline *path* holds, refused unless it was measured the same way.
+def saved(path : String, options : Options, version : String) : Cost
+  text = File.read?(path)
+  die("cannot read " + path) unless text.is_a?(String)
+  json = JSON.parse?(text)
+  die(path + " is not a baseline iyi perf wrote") unless json && whole(json, "iyi_perf") == 1_i64
+  same(path, json, "target", target)
+  same(path, json, "tier", options.release ? "release" : "debug")
+  same(path, json, "compiler", version)
+  allocations = whole(json, "allocations")
+  bytes = whole(json, "bytes")
+  die(path + " has no allocation counts") unless allocations && bytes
+  Cost.new(allocations, bytes, whole(json, "instructions"))
+end
+
+def shown(value : Int64?) : String
+  value ? value.to_s : "not counted"
+end
+
+def grew(was : Int64, now : Int64) : String
+  return "" if was == now
+  delta = now - was
+  delta > 0 ? " (+" + delta.to_s + ")" : " (" + delta.to_s + ")"
+end
+
+# Instructions move by millions, so their change is a percentage, to a tenth.
+def grew_percent(was : Int64, now : Int64) : String
+  return "" if was == 0 || was == now
+  tenths = (now - was) * 1000 // was
+  sign = tenths < 0 ? "-" : "+"
+  tenths = 0_i64 - tenths if tenths < 0
+  " (" + sign + (tenths // 10).to_s + "." + (tenths % 10).to_s + "%)"
+end
+
+# The regressions of *now* against *was*, and their lines on *out*.
+def judge(options : Options, was : Cost, now : Cost) : Array(String)
+  failed = [] of String
+  failed << "allocations" if now.allocations > was.allocations
+  failed << "bytes" if now.bytes > was.bytes
+  limit = options.max_instructions
+  if limit
+    before = was.instructions
+    after = now.instructions
+    die("instructions are not counted on this host or in the baseline: --max-instructions cannot gate them") unless before && after
+    failed << "instructions" if after.to_f > before.to_f * (1.0 + limit / 100.0)
+  end
+  failed
+end
+
+def line(name : String, was : Int64?, now : Int64?, failed : Bool) : String
+  text = name.ljust(14)
+  if was && now
+    change = name == "instructions" ? grew_percent(was, now) : grew(was, now)
+    text = text + was.to_s + " -> " + now.to_s + change
+  else
+    text = text + shown(was) + " -> " + shown(now)
+  end
+  failed ? text + "  REGRESSION" : text
+end
+
+def report(options : Options, now : Cost, was : Cost?, failed : Array(String), varies : Bool) : String
+  unless options.json
+    rows = [] of String
+    if was
+      rows << line("allocations", was.allocations, now.allocations, failed.includes?("allocations"))
+      rows << line("bytes", was.bytes, now.bytes, failed.includes?("bytes"))
+      rows << line("instructions", was.instructions, now.instructions, failed.includes?("instructions"))
+    else
+      rows << "allocations   " + now.allocations.to_s
+      rows << "bytes         " + now.bytes.to_s
+      rows << "instructions  " + shown(now.instructions)
+    end
+    rows << "allocations varied between runs; the largest counts are shown" if varies
+    return rows.join("\n") + "\n"
+  end
+  JSON.build(indent: 2) do |json|
+    json.object do
+      json.field("file", options.file)
+      json.field("allocations", now.allocations)
+      json.field("bytes", now.bytes)
+      instructions = now.instructions
+      if instructions
+        json.field("instructions", instructions)
+      else
+        json.field("instructions", nil)
+      end
+      json.field("varies", varies)
+      json.field("regressions") do
+        json.array do
+          failed.each { |name| json.string(name) }
+        end
+      end
+    end
+  end + "\n"
+end
+
+options = parse(Program.args)
+version = ran(compiler, ["--version"]).stdout.strip
+was = nil.as(Cost?)
+path = options.compare
+was = saved(path, options, version) if path
+now, varies = cost(options)
+failed = [] of String
+failed = judge(options, was, now) if was
+print report(options, now, was, failed, varies)
+save = options.save
+if save
+  written = File.write?(save, baseline(options, version, now))
+  die("cannot write " + save) if written.is_a?(Std::File::IOError)
+end
+exit 1 unless failed.empty?

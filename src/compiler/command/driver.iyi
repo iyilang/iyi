@@ -1334,8 +1334,18 @@ pub class CommandDriver
     when filename.starts_with?("-")
       abort "doc: unknown flag #{filename}", Exit::USAGE_ERROR
     else
+      kind = filename.ends_with?(".iyimod") ? ".iyimod" : (CommandDriver.source_name?(filename) ? ".iyi module" : nil)
+      if kind && !File.file?(filename)
+        abort File.directory?(filename) ? "#{filename} is a directory, not a #{kind}" : "no such file: #{filename}", Exit::USAGE_ERROR
+        return
+      end
       @subcommand_options["doc_target"] = filename
     end
+  end
+
+  # Whether *name* is written as a source file is. On Windows a name's case is not the file's.
+  def self.source_name?(name : String) : Bool
+    ({{ flag?(:win32) }} ? name.downcase : name).ends_with?(".iyi")
   end
 
   # The package request: one directory with a manifest.

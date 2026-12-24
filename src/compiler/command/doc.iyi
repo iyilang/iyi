@@ -36,14 +36,8 @@ pub class DocCommand
   def run(options : Hash(String, String)) : Int32
     return package(options["directory"]?) if options["json"]? == "true"
     subject = options["doc_target"]
-    if subject.ends_with?(".iyimod")
-      return missing(subject, ".iyimod") unless File.file?(subject)
-      return artifact(subject)
-    end
-    if source_name?(subject)
-      return missing(subject, ".iyi module") unless File.file?(subject)
-      return source(File.expand_path(subject, @here))
-    end
+    return artifact(subject) if subject.ends_with?(".iyimod")
+    return source(File.expand_path(subject, @here)) if CommandDriver.source_name?(subject)
     return prelude_index if subject == "prelude"
     return prelude_type(subject) if prelude_name?(subject)
     found = [] of String
@@ -62,15 +56,6 @@ pub class DocCommand
   private def refuse(message : String) : Int32
     STDERR.puts "Error: #{message}"
     Exit::USAGE_ERROR.value
-  end
-
-  private def missing(path : String, kind : String) : Int32
-    refuse(File.directory?(path) ? "#{path} is a directory, not a #{kind}" : "no such file: #{path}")
-  end
-
-  # On Windows a name's case is not the file's.
-  private def source_name?(name : String) : Bool
-    (IyiPath.folds_case? ? name.downcase : name).ends_with?(".iyi")
   end
 
   # `String`, `Hash::Entry`: a capital, then letters, digits, underscores and `::`.

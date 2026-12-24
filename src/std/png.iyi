@@ -1046,7 +1046,9 @@ pub struct Png
         ended = true
       when "gAMA"
         return PngError.new("png: gAMA holds #{len} bytes, not 4") if len != 4
-        gamma = PngBytes.be32(p, body).to_i32
+        g32 = PngBytes.be32(p, body)
+        return PngError.new("png: gAMA's value is #{g32}; it is at most 2^31 - 1") if g32 > 0x7fffffff_u32
+        gamma = g32.to_i32
       when "sRGB"
         return PngError.new("png: sRGB holds #{len} bytes, not 1") if len != 1
         return PngError.new("png: sRGB's rendering intent is #{p[body]}; it is 0 to 3") if p[body] > 3_u8

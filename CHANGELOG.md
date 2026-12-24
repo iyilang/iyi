@@ -3110,6 +3110,11 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler no longer runs `[f(raise "x")]` in a `case`
+  arm with another panic than the program's.** It refuses the literal by
+  name there, as it does everywhere else.
+- **The self-hosted compiler reports an error in a captured block a loop
+  types again.** It ended in an internal message.
 - **The self-hosted compiler types a closure in a yielded block with every
   type its variables have there.** After `last = 2`, a proc or a
   `g.spawn { }` made in `2.times { seen = last; ...; last = "w" }` read

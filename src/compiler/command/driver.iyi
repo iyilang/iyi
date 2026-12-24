@@ -2264,7 +2264,7 @@ pub class CommandDriver
         filename = option
       end
     end
-    unless filename
+    if filename.nil? || filename.empty?
       abort "expected a .iyimod path", Exit::USAGE_ERROR
       return
     end
@@ -2386,61 +2386,90 @@ pub class CommandDriver
     @subcommand_options["version"] = proposed if proposed
   end
 
+  # mod.cr's `mod diff`: one flag and two paths, on either side of each other.
   private def mod_diff : Nil
     @selected_command = "mod diff"
-    if @options.any? { |opt| opt == "--help" || opt == "-h" }
-      puts CommandDriver.mod_diff_usage
-      exit(0)
-      return
-    end
     exit_code = false
-    if first_opt(@options) == "--exit-code"
-      @options.shift
-      exit_code = true
+    paths = [] of String
+    while option = @options.shift?
+      if option == "--exit-code"
+        exit_code = true
+      elsif option == "--help" || option == "-h"
+        puts CommandDriver.mod_diff_usage
+        exit(0)
+        return
+      elsif option.starts_with?("-")
+        abort "mod diff: unknown flag #{option}", Exit::USAGE_ERROR
+        return
+      else
+        if paths.size == 2
+          abort "unexpected '#{option}' after the two .iyimod paths", Exit::USAGE_ERROR
+          return
+        end
+        paths << option
+      end
     end
-    old_file = @options.shift?
-    new_file = @options.shift?
-    unless old_file && new_file
+    unless paths.size == 2
       abort "expected two .iyimod paths", Exit::USAGE_ERROR
       return
     end
-    unless File.exists?(old_file)
-      abort "no such file: #{old_file}", Exit::USAGE_ERROR
-      return
-    end
-    unless File.exists?(new_file)
-      abort "no such file: #{new_file}", Exit::USAGE_ERROR
+    paths.each do |path|
+      next if File.file?(path)
+      abort(File.directory?(path) ? "#{path} is a directory, not a .iyimod" : "no such file: #{path}", Exit::USAGE_ERROR)
       return
     end
     @subcommand_options["subcommand"] = "diff"
     @subcommand_options["exit_code"] = exit_code.to_s
-    @subcommand_options["old_file"] = old_file
-    @subcommand_options["new_file"] = new_file
+    @subcommand_options["old_file"] = paths[0]
+    @subcommand_options["new_file"] = paths[1]
   end
 
+  # mod_context.cr's `mod context`: its flags on either side of one file.
   private def mod_context : Nil
     @selected_command = "mod context"
-    if @options.any? { |opt| opt == "--help" || opt == "-h" }
-      puts CommandDriver.mod_context_usage
-      exit(0)
+    as_json = false
+    budget : Int32? = nil
+    filename : String? = nil
+    while option = @options.shift?
+      if option == "--json"
+        as_json = true
+      elsif option == "--budget"
+        value = @options.shift?
+        budget = value ? value.to_i? : nil
+        if budget.nil? || budget <= 0
+          abort "--budget takes a token count", Exit::USAGE_ERROR
+          return
+        end
+      elsif option == "--help" || option == "-h"
+        puts CommandDriver.mod_context_usage
+        exit(0)
+        return
+      elsif option.starts_with?("-")
+        abort "mod context: unknown flag #{option}", Exit::USAGE_ERROR
+        return
+      else
+        if filename
+          abort "unexpected '#{option}' after the .iyi path", Exit::USAGE_ERROR
+          return
+        end
+        filename = option
+      end
+    end
+    if as_json && budget
+      abort "--budget shapes the text pack; --json is already data — slice it yourself", Exit::USAGE_ERROR
       return
     end
-    as_json = false
-    if first_opt(@options) == "--json"
-      @options.shift
-      as_json = true
-    end
-    filename = @options.shift?
     unless filename && filename.ends_with?(".iyi")
       abort "expected a .iyi file", Exit::USAGE_ERROR
       return
     end
-    unless File.exists?(filename)
-      abort "no such file: #{filename}", Exit::USAGE_ERROR
+    unless File.file?(filename)
+      abort(File.directory?(filename) ? "#{filename} is a directory, not a .iyi module" : "no such file: #{filename}", Exit::USAGE_ERROR)
       return
     end
     @subcommand_options["subcommand"] = "context"
     @subcommand_options["json"] = as_json.to_s
+    @subcommand_options["budget"] = budget.to_s if budget
     @subcommand_options["file"] = filename
   end
 

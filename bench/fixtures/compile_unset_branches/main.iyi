@@ -1,0 +1,134 @@
+# A variable given its first value in a branch that ends there, or by a call that never returns, is nil after the `if`.
+def stop : Int32
+  raise "stop"
+end
+
+def returned(i : Int32) : Nil
+  if i == 1
+    n = 1
+    return
+  end
+  puts n.inspect
+end
+
+def in_else(i : Int32) : Nil
+  if i == 1
+    m = i
+  else
+    n = "s"
+    raise "else"
+  end
+  puts m.inspect, n.inspect
+end
+
+def stopped_in_then(i : Int32) : Nil
+  if i == 1
+    n = stop
+  end
+  puts n.inspect
+  k = stop if i > 5
+  k ||= "set"
+  puts k
+end
+
+def stopped_in_else(i : Int32) : Nil
+  unless i == 1
+    n = stop
+    m = 2
+  end
+  puts n.inspect, m.inspect
+end
+
+def shorthand(i : Int32) : Nil
+  if (i > 5 && (a = stop)) || (b = i) > 100
+    c = 1
+    raise "c" if i > 0
+  else
+    d = "d"
+  end
+  puts a.inspect, b.inspect, c.inspect, d.inspect
+end
+
+def chosen(i : Int32) : Nil
+  case i
+  when 1 then x = stop
+  when 2 then x = 5
+  end
+  puts x.inspect
+end
+
+def looped : Nil
+  3.times do |i|
+    if i == 1
+      k = i
+      next
+    end
+    puts k.inspect
+  end
+  i = 0
+  while i < 3
+    i += 1
+    if i == 2
+      w = "w"
+      break
+    end
+    puts w.inspect
+  end
+  puts w.inspect
+end
+
+def either(i : Int32) : Int32?
+  if i == 0
+    v = 5
+    return v
+  else
+    if i == 2
+      v = stop
+    end
+  end
+  v
+end
+
+# The branch no value of the variable's type reaches.
+def never_then(x : Int32) : Nil
+  if x.is_a?(String)
+    n = x
+    return
+  end
+  puts n.inspect
+end
+
+def never_else(x : Int32) : Nil
+  if x.is_a?(Int32)
+    puts x
+  else
+    n = x
+    return
+  end
+  puts n.inspect
+end
+
+def closured(i : Int32) : Nil
+  if i == 2
+    u = stop
+  end
+  g = -> { u.inspect }
+  puts g.call
+end
+
+returned(0)
+in_else(1)
+stopped_in_then(2)
+stopped_in_else(1)
+shorthand(1)
+chosen(3)
+chosen(2)
+looped
+puts either(0).inspect, either(1).inspect
+never_then(1)
+never_else(1)
+closured(1)
+if Program.args.size > 5
+  top = stop
+end
+puts top.inspect

@@ -1337,8 +1337,9 @@ free_union_virtual_port() {
 # fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
-# the parent's overload a `super` runs, the names a required file imports, and casts where some of an argument's types are met.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs"
+# the parent's overload a `super` runs, the names a required file imports, casts where some of an argument's types are met,
+# and what an `if` leaves of a variable that only a branch that ends there gives a value.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs unset_branches"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -7391,6 +7392,20 @@ mutate_compiler_source "a number passed on after a written one is the written on
   '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
   '    number = lookup.number_argument(visitor.current_type, arg) unless known' \
   -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif !else_unreachable && !else_untyped.has_key?(name)
+          merged = @program.nil_type' \
+  '        elsif false
+          merged = @program.nil_type' \
+  -- check_port_fn typing_port unset_branches
+mutate_compiler_source "a variable given a value of no type in an else that ends is unset after the if" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif !then_unreachable
+      else_untyped.each' \
+  '    elsif !then_unreachable && !else_unreachable
+      else_untyped.each' \
+  -- check_port_fn typing_port unset_branches
 mutate_compiler_source "every number among an instance's arguments is met by any other" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match' \

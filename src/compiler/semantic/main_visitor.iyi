@@ -14335,8 +14335,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted lookup_super_matches (call.cr:1066-1107) types the call's signature, named arguments included, over the
-  # overloads the parent holds. The one that accepts it is the target; several are an argument dispatch, which super
-  # does not port (hosted codegen/call.cr:473-475).
+  # overloads the parent holds. The one that accepts it is the target; of several, the first that takes every type the
+  # arguments have, or an argument dispatch over them (`@super_arms`), as for any call.
   def super_named_target(node : Call, scope : Type, candidates : Array(Def), lookup_in : Type) : Def?
     found : Match? = nil
     found_owner : ModuleType? = nil
@@ -14344,12 +14344,21 @@ pub class MainVisitor < TypeNodeHost
       next unless CallMatch.yields?(definition) == !node.block.nil?
       match = signature_match(node, scope, definition)
       next if match.nil?
-      # The nearest ancestor with a def that accepts the call answers it; two of its own overloads are an argument
-      # dispatch.
+      # The nearest ancestor with a def that accepts the call answers it.
       if found
         this_owner = @program.def_owner(definition)
         break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id
-        return refuse_call(node, "not ported: super with named arguments that several overloads accept (hosted codegen/call.cr:473-475)")
+        arms = lookup_call_arms(lookup_in, scope, definition.name, node.args, node, ArmWalk::Parents)
+        unless arms.cover_all?
+          refuse_uncovered(node, lookup_in, definition.name, node.args)
+          return nil
+        end
+        if arms.matches.size > 1
+          @super_arms = arms.matches
+          return arms.matches[0].definition
+        end
+        found = arms.matches[0]
+        break
       end
       found = match
       found_owner = @program.def_owner(definition)

@@ -822,6 +822,10 @@ cast_failure_port() {
 union_free_var_port() {
   prelude_port union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi
 }
+# `super` with named arguments that several overloads take.
+super_named_port() {
+  prelude_port super_named "$REPO/bench/fixtures/compile_super_named" main.iyi
+}
 # A union written as the restriction of a named, splatted or double splatted parameter takes its alternatives alone.
 restriction_kinds_port() {
   prelude_port restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi
@@ -1525,6 +1529,15 @@ if prelude_shipped union_free_var "$REPO/bench/fixtures/compile_union_free_var" 
   echo "  compile_union_free_var: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_free_var.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_free_var diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped super_named "$REPO/bench/fixtures/compile_super_named" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_super_named.txt")" = "$(printf 'by place\n6\nby place\n6\nboth\nq\nby place\ntext 9 t, named 9 4, text 9 d\nby place\nnumber 9 8, named 9 4, text 9 d')" ] \
+   && super_named_port; then
+  echo "  compile_super_named: identical stdout ($(tr -d '\r' < "$WORK/out_cr_super_named.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_super_named diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4143,6 +4156,12 @@ mutate_compiler_source "T | Array(T) given an array takes nothing" \
   '          return false if conflict && !met && !(single' \
   '          return false if conflict && !met && !(false' \
   -- check_port_fn union_free_var_port
+# Named arguments that two overloads of the parent take choose the first that covers them.
+mutate_compiler_source "super with named arguments takes the last overload that accepts them" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        found = arms.matches[0]\n        break\n' \
+  $'        found = match\n' \
+  -- check_port_fn super_named_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
   "$REPO/src/compiler/semantic/match.iyi" \

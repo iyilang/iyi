@@ -824,11 +824,10 @@ pub class MacroInterpreter
 
     if na = call.named_args
       na.each do |named_arg|
-        a_macro.args.each do |ma|
-          if ma.external_name == named_arg.name
-            @vars[ma.name] = call_argument(named_arg.value)
-          end
-        end
+        # One that no parameter takes is a variable of its own name too.
+        name = named_arg.name
+        a_macro.args.each { |ma| name = ma.name if ma.external_name == named_arg.name }
+        @vars[name] = call_argument(named_arg.value)
       end
     end
 

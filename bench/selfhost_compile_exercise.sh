@@ -1972,7 +1972,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_external_names "$REPO/bench/fixtures/compile_macro_external_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_external_names.txt")" = "$(printf '20\n6\n9\n1\nby,first')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_external_names.txt")" = "$(printf '20\n6\n9\n3\nby,first')" ] \
    && macro_external_names_port; then
   echo "  compile_macro_external_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_external_names.txt" | tr '\n' ' '))"
 else
@@ -5681,8 +5681,8 @@ mutate_compiler_source "a union in macro code is laid out without its tag" \
   -- check_port_fn macro_type_layout_port
 mutate_compiler_source "a macro's named argument is matched to a parameter's own name" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '          if ma.external_name == named_arg.name' \
-  '          if ma.name == named_arg.name' \
+  '        a_macro.args.each { |ma| name = ma.name if ma.external_name == named_arg.name }' \
+  '        a_macro.args.each { |ma| name = ma.name if ma.name == named_arg.name }' \
   -- check_port_fn macro_external_names_port
 mutate_compiler_source "an annotation before an impl stays for the first method in it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

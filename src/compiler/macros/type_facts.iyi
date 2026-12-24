@@ -52,6 +52,9 @@ pub class MacroTypeFacts
   # `TypeNode.new(member)` is. Nil when the caller did not work them out (a union it did not key through
   # a binding or a derive); the method is then left unanswered. A type that is not a union answers itself.
   property union_members : Array(MacroMemberNode)? = nil
+  # Hosted TypeNode#type_vars (methods.cr:2416, 2602-2632): the type arguments of a generic instance, a tuple's members, each
+  # as the node `TypeNode.new(type)` is; none for a class that has none. Nil when the caller did not work them out.
+  property type_var_members : Array(MacroMemberNode)? = nil
   # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406): a class type that is not a struct, and one that is.
   # Nil when the caller did not key the node or the type is a described one it did not make.
   property is_class : Bool? = nil

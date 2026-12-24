@@ -859,7 +859,7 @@ class GuessVisitor < Visitor
         if element_node = literal.of
           if hook = @program.merge_hook
             if element = guess_lookup(element_node)
-              array = hook.instantiate_type(@program.types["Array"], [hook.virtual_of(element)] of Type)
+              array = hook.instantiate_type(@program.types["Array"], [hook.virtual_of(@program.remove_alias_if_simple(element))] of Type)
               return hook.virtual_of(array)
             end
           end
@@ -896,7 +896,7 @@ class GuessVisitor < Visitor
       value = guess_lookup(written.value)
       return nil if value.nil?
       if hook = @program.merge_hook
-        hash = hook.instantiate_type(@program.types["Hash"], [hook.virtual_of(key.as(Type)), hook.virtual_of(value.as(Type))] of Type)
+        hash = hook.instantiate_type(@program.types["Hash"], [hook.virtual_of(@program.remove_alias_if_simple(key.as(Type))), hook.virtual_of(@program.remove_alias_if_simple(value.as(Type)))] of Type)
         return hook.virtual_of(hash)
       end
       return nil

@@ -1343,6 +1343,53 @@ prove_mutation "thread-locals: the offset from the thread pointer is 8 bytes hig
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 0_i64))) # tpoff-relocation' \
   'mem_base_sym(reg(inst.uses[0]), RelocKind::X86TpOff32, inst.sym, 8_i64))) # tpoff-relocation' \
   check_tls_abi
+prove_mutation "thread-locals: a thread-local named by the access itself is read rip-relative" "$ISEL" \
+  '    return nil if g.tls != TlsModel::None
+    external' \
+  '    external' \
+  check_tls_hosted
+prove_mutation "rip-relative: a leaf of a global is loaded at the global's own address" "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-load' \
+  'inst.sym, 0_i64)) # rip-relative-load' \
+  check_hazards
+prove_mutation "rip-relative: a leaf of a global is stored at the global's own address" "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-store' \
+  'inst.sym, 0_i64)) # rip-relative-store' \
+  check_hazards
+prove_mutation "thread-locals: a load folded into %fs is made through %gs" "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  check_tls_hosted
+prove_mutation "thread-locals: a store folded into %fs lands one word past the variable" "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-store' \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm + 8_i64)) # tpoff-store' \
+  check_tls_hosted
+prove_mutation "thread-locals: an offset another instruction reads too is folded away with the address" "$ISEL" \
+  '    return nil unless single_local_use?(first, block) && single_local_use?(second, block)' \
+  '    return nil unless single_local_use?(first, block)' \
+  check_tls_hosted
+prove_mutation "thread-locals: an address kept across a call that moves the fiber is made again after the call" "$ISEL" \
+  '        return false # tls-fold-past-call' \
+  '        left = left + 0 # tls-fold-past-call' \
+  check_tls_hosted
+prove_mutation "sign extension: an i1 is left as the 0 or 1 its register holds" "$ISEL" \
+  'bind_result(i, [signed_value(src, src_type)]) # sext-canonical' \
+  'bind_result(i, [src]) # sext-canonical' \
+  check_hazards
+prove_mutation "frame operands: a 32-bit checked operation reads its slot in 64 bits, so its overflow is not seen" src/compiler/native/amd64/peephole.iyi \
+  '        m.size = second.size
+        m.cond = register_alu_digit(sop)' \
+  '        m.size = 64
+        m.cond = register_alu_digit(sop)' \
+  check_hazards
+prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
+  '    branch_if(cc_l, below.index)' \
+  '    branch_if(cc_g, below.index)' \
+  check_hazards
+prove_mutation "switch search: the lower half leaves out its highest key" "$ISEL" \
+  '    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 1)' \
+  '    switch_tree_node(v, keys, order, dests, fallback, lo, mid - 2)' \
+  check_hazards
 prove_mutation "jump table: a value outside the table is not sent to the default" "$ISEL" \
   '    branch_if(cc_a, default_dest) # table-range-check' \
   '    branch_if(cc_a, default_dest) if false # table-range-check' \
@@ -1527,8 +1574,8 @@ prove_mutation "linker: .text starts on a 16-byte boundary whatever its sections
   '    text = exe_align(hdr, 16_i64)' \
   check_link_align link_elf
 prove_mutation "linker: .eh_frame starts where .rodata ends, not on its 8-byte boundary" "$LINK" \
-  '    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))' \
-  '    ehframe = exe_align(rodata + @gsize[ExeConst::G_RODATA.to_i32], 1_i64)' \
+  '    ehframe = exe_align(ehhdr + @gsize[ExeConst::G_EHHDR.to_i32], base_align(ExeConst::G_EHFRAME, 8_i64))' \
+  '    ehframe = exe_align(ehhdr + @gsize[ExeConst::G_EHHDR.to_i32], 1_i64)' \
   check_link_align link_elf
 prove_mutation "linker: the thread block's size is not rounded to its alignment" "$LINK" \
   '    @tls_total = total > 0_i64 ? exe_align(total, @tls_align) : 0_i64' \
@@ -1710,11 +1757,11 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
       end' \
   check_overflow_order
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 120 ] || fail "the mutation inventory is not 120"
+[ "$mutation_total" -eq 131 ] || fail "the mutation inventory is not 131"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 120 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 131 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 120 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 131 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

@@ -1,0 +1,58 @@
+; iyi-ir 1
+source_filename = "thread_or_chain"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define internal i1 @thread_or_chain(i8 %c) {
+entry:
+  %a = icmp eq i8 %c, 42
+  br i1 %a, label %a_true, label %a_false
+a_true:
+  br label %join_a
+a_false:
+  %b = icmp eq i8 %c, 43
+  br label %join_a
+join_a:
+  %ab = phi i1 [ %a, label %a_true ], [ %b, label %a_false ]
+  br i1 %ab, label %ab_true, label %ab_false
+ab_true:
+  br label %join_b
+ab_false:
+  %d = icmp eq i8 %c, 45
+  br label %join_b
+join_b:
+  %abd = phi i1 [ %ab, label %ab_true ], [ %d, label %ab_false ]
+  br i1 %abd, label %abd_true, label %abd_false
+abd_true:
+  br label %join_c
+abd_false:
+  %e = icmp eq i8 %c, 46
+  br label %join_c
+join_c:
+  %all = phi i1 [ %abd, label %abd_true ], [ %e, label %abd_false ]
+  ret i1 %all
+}
+define internal i32 @thread_and_chain(i32 %c) {
+entry:
+  %a = icmp ne i32 %c, 1
+  br i1 %a, label %a_true, label %a_false
+a_true:
+  %b = icmp ne i32 %c, 2
+  br label %join_a
+a_false:
+  br label %join_a
+join_a:
+  %ab = phi i1 [ %b, label %a_true ], [ %a, label %a_false ]
+  br i1 %ab, label %ab_true, label %ab_false
+ab_true:
+  %d = icmp ne i32 %c, 3
+  br label %join_b
+ab_false:
+  br label %join_b
+join_b:
+  %abd = phi i1 [ %d, label %ab_true ], [ %ab, label %ab_false ]
+  br i1 %abd, label %yes, label %no
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}

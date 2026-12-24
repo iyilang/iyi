@@ -2,7 +2,7 @@ module fpr_frame_probe
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
 import compiler/ir/function::{Function}
-import compiler/native/mir::{MFunction, OperandKind, Role}
+import compiler/native/mir::{MFunction, MOp, OperandKind, Role}
 import compiler/native/driver::{symbol_table, function_mir}
 import compiler/native/target::{is_role?}
 import compiler/native/obj/object::{ObjectFile, ObjFormat}
@@ -29,7 +29,7 @@ while i < 8
 end
 mf.blocks.each do |b|
   b.insts.each do |inst|
-    next if is_role?(mf.isa, inst, Role::SaveReg) || is_role?(mf.isa, inst, Role::RestoreReg)
+    next if is_role?(mf.isa, inst, Role::SaveReg) || is_role?(mf.isa, inst, Role::RestoreReg) || inst.opcode == MOp::Ldp.value.to_i32 || inst.opcode == MOp::Stp.value.to_i32
     inst.defs.each do |op|
       if op.kind == OperandKind::Physical && op.reg >= 40 && op.reg <= 47
         expected = expected | (1_u64 << (op.reg - 40))
@@ -47,19 +47,29 @@ mf.blocks.each do |b|
     i = i + 1
   end
   b.insts.each do |inst|
-    if is_role?(mf.isa, inst, Role::SaveReg) && inst.uses.size > 0
-      op = inst.uses[0]
-      if op.kind == OperandKind::Physical && op.reg >= 40 && op.reg <= 47
-        index = op.reg - 40
-        saved = saved | (1_u64 << index)
-        offsets[index] = inst.imm
+    if is_role?(mf.isa, inst, Role::SaveReg) || (inst.opcode == MOp::Stp.value.to_i32 && inst.fp)
+      count = inst.opcode == MOp::Stp.value.to_i32 ? 2 : 1
+      k = 0
+      while k < count
+        op = inst.uses[k]
+        if op.kind == OperandKind::Physical && op.reg >= 40 && op.reg <= 47
+          index = op.reg - 40
+          saved = saved | (1_u64 << index)
+          offsets[index] = inst.imm + 8_i64 * k.to_i64
+        end
+        k = k + 1
       end
-    elsif is_role?(mf.isa, inst, Role::RestoreReg) && inst.defs.size > 0
-      op = inst.defs[0]
-      if op.kind == OperandKind::Physical && op.reg >= 40 && op.reg <= 47
-        index = op.reg - 40
-        restored = restored | (1_u64 << index)
-        restored_offsets[index] = inst.imm
+    elsif is_role?(mf.isa, inst, Role::RestoreReg) || (inst.opcode == MOp::Ldp.value.to_i32 && inst.fp)
+      count = inst.opcode == MOp::Ldp.value.to_i32 ? 2 : 1
+      k = 0
+      while k < count
+        op = inst.defs[k]
+        if op.kind == OperandKind::Physical && op.reg >= 40 && op.reg <= 47
+          index = op.reg - 40
+          restored = restored | (1_u64 << index)
+          restored_offsets[index] = inst.imm + 8_i64 * k.to_i64
+        end
+        k = k + 1
       end
     elsif is_role?(mf.isa, inst, Role::Return)
       missing = missing | (expected & (restored ^ 18446744073709551615_u64))

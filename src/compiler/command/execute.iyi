@@ -2,11 +2,13 @@ module compiler/command/execute
 
 import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
 import compiler/command/test_runner::{TestRunner}
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader, IyiPath}
+import compiler/semantic/top_level::{PortWarnings}
 import compiler/ir/opt/pipeline::{OptTier}
-import compiler/macros/runner::{MacroRunBuild}
+import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
 import compiler/platform/target::{Target}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/file
@@ -158,7 +160,11 @@ pub class CommandExecutor
     return "--stale-dump-elements is not in the self-hosted compiler yet" if opts.stale_dump_elements
     return "--stale-inputs is not in the self-hosted compiler yet" if opts.stale_inputs
     absolute_source = File.expand_path(source)
-    root = IyiPath.header_root_of(absolute_source, File.read(source)) || File.dirname(absolute_source)
+    BuildInputs.observe(absolute_source)
+    source_text = File.read(source)
+    BuildInputs.observed_bytes(absolute_source, source_text)
+    root = IyiPath.header_root_of(absolute_source, source_text) || File.dirname(absolute_source)
+    BuildInputs.observe(File.join(root, "mods"))
     if Dir.exists?(File.join(root, "mods"))
       return "workspace mods are not in the self-hosted compiler yet"
     end
@@ -166,14 +172,58 @@ pub class CommandExecutor
   end
 
   def self.build(opts : CompilerOptions, config_path : String? = nil) : Int32
+    if Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
+      if reason = unsupported(opts)
+        return fail(reason)
+      end
+      return compile(opts, opts.output_filename.as(String), config_path)
+    end
     if reason = unsupported(opts)
       return fail(reason)
     end
-    compile(opts, opts.output_filename.as(String), config_path)
+    output = opts.output_filename.as(String)
+    cache_root = macro_cache_root
+    return compile(opts, output, config_path) unless cache_root
+    Dir.mkdir_p(cache_root)
+    inputs = BuildInputs.new(output, cache_root)
+    # "a+", not "a": Windows locks no handle that can neither read nor write the file's data.
+    lock = File.open?(inputs.lock_path, "a+")
+    if lock.is_a?(Std::File::IOError)
+      return fail("cannot lock build record: #{lock.message}")
+    end
+    handle = lock.as(Std::File::FileIO)
+    defer handle.close
+    return fail("build record lock cancelled") if handle.flock_exclusive.is_a?(Cancelled)
+    defer handle.flock_unlock
+    unless opts.force
+      if inputs.up_to_date?
+        puts "#{output} is up to date"
+        return 0
+      end
+    end
+    return fail("cannot invalidate build record") unless inputs.forget
+    BuildInputs.current = inputs
+    # Eligibility probes run before the recorder is installed. Record them
+    # again so creating a workspace changes the next build's verdict.
+    if reason = unsupported(opts)
+      BuildInputs.current = nil
+      return fail(reason)
+    end
+    result = compile(opts, output, config_path)
+    BuildInputs.current = nil
+    inputs.record(output) if result == 0 && !opts.force
+    result
   end
 
+  # A run's temporary program, and the debug information the link wrote beside it.
   def self.remove_temporary(path : String) : Nil
     File.delete(path) if File.exists?(path)
+    dwarf = "#{path}.dwarf"
+    File.delete(dwarf) if File.exists?(dwarf)
+    {% if flag?(:win32) %}
+      pdb = path[0, path.bytesize - 4] + ".pdb"
+      File.delete(pdb) if File.exists?(pdb)
+    {% end %}
   end
 
   def self.run(opts : CompilerOptions, config_path : String? = nil) : Int32
@@ -183,7 +233,14 @@ pub class CommandExecutor
     if opts.specified_output
       return compile(opts, opts.output_filename.as(String), config_path)
     end
-    temp = File.join(Dir.tempdir, "iyi-run-#{File.basename(opts.output_filename.as(String))}-#{Process.pid}")
+    name = File.basename(opts.output_filename.as(String))
+    suffix = ""
+    {% if flag?(:win32) %}
+      # The process is named before the extension: the program database takes the program's name with `.pdb` for `.exe`.
+      suffix = ".exe"
+      name = name[0, name.bytesize - 4] if name.ends_with?(".exe")
+    {% end %}
+    temp = File.join(Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
     if File.exists?(temp) || File.symlink?(temp)
       return fail("temporary output already exists: #{temp}")
     end
@@ -236,6 +293,9 @@ pub class CommandExecutor
     return fail("the build ended without writing #{output}") unless made && made.file?
     if previous && previous.same_file?(made)
       return fail("the build did not replace #{output} with a new executable")
+    end
+    if report = PortWarnings.report
+      STDERR.puts report
     end
     0
   end

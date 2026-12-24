@@ -1,0 +1,27 @@
+import views::{render, framed, plain}
+
+def top : String
+  render "top"
+end
+
+class Page
+  def show(name : String) : String
+    render name
+  end
+
+  def each_name(names : Array(String)) : String
+    names.map { |n| render(n) }.join
+  end
+end
+
+struct Box
+  def wrapped : String
+    framed "inner", "outer"
+  end
+end
+
+puts top
+puts Page.new.show("page")
+puts Page.new.each_name(["a", "b"])
+puts Box.new.wrapped
+puts plain(render("both"))

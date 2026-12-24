@@ -359,7 +359,33 @@ class BoolPhiThreader
     @slots = Hash(Block, Array(Int32)).new
   end
 
+  # An i1 phi's incoming that the branch before the edge decided is written as the constant it is there. A nested
+  # `a || b || c` hands each test's phi to the next one's on the edge that proves it true; the phi was then used
+  # outside its own test, and no test of the chain threaded.
+  def name_known_values : Bool
+    changed = false
+    @fn.blocks.each do |block|
+      block.insts.each do |phi|
+        break unless phi.op == Op::Phi
+        next unless phi.type.int? && phi.type.bits == 1
+        k = 0
+        while k < phi.args.size
+          if literal_bit(phi.args[k]) < 0
+            bit = edge_bit(phi.targets[k], phi.args[k])
+            if bit >= 0
+              phi.args[k] = new_inst(Op::ConstInt, phi.type, [] of Value, bit.to_i64) # known-incoming-constant
+              changed = true
+            end
+          end
+          k = k + 1
+        end
+      end
+    end
+    changed
+  end
+
   def run : Bool
+    named = name_known_values
     changed = false
     i = 0
     while i < @fn.blocks.size
@@ -372,7 +398,7 @@ class BoolPhiThreader
       changed = true if thread_block(@again[head])
       head = head + 1
     end
-    return false unless changed
+    return named unless changed
     remove_unreachable(@fn)
     true
   end

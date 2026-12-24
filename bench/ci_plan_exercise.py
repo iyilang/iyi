@@ -85,7 +85,7 @@ check("a dispatch with no only_jobs runs the full set, as before", reason.starts
       f"{reason}: {len(jobs)} jobs")
 reason, jobs = dispatched("selfhost-windows")
 check("a dispatch of only_jobs runs those jobs and what they need, and says it is partial",
-      reason.startswith("PARTIAL dispatch: only selfhost-windows") and jobs == {"selfhost-windows", "selfhost-ir-oracle", "build"},
+      reason.startswith("PARTIAL dispatch: only selfhost-windows") and jobs == {"selfhost-windows", "selfhost-ir-oracle", "build", "selfhost-build-windows"},
       f"{reason}: {sorted(jobs)}")
 reason, jobs = dispatched("no-such-job")
 check("an only_jobs name the workflow does not plan is refused", reason.startswith("exit 1") and not jobs, reason)
@@ -221,8 +221,8 @@ reason, jobs = planned("bench/" + "std_base32" + "_exercise.iyi")
 std_exercise_before = {
     "build", "darwin", "darwin-build", "darwin-std", "darwin-std-siblings",
     "docs", "iyi", "samples", "samples-surfaces", "selfhost", "selfhost-darwin",
-    "selfhost-ir-oracle", "selfhost-windows", "stale-callpath", "stale-darwin",
-    "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
+    "selfhost-ir-oracle", "selfhost-windows", "selfhost-build-linux", "selfhost-build-windows",
+    "stale-callpath", "stale-darwin", "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
     "stale-rg3", "stale-windows", "stale-windows-fresh", "stale-windows-gates",
     "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
     "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
@@ -574,7 +574,7 @@ check("V3: V2 detects a hosted compiler recipe reading the port",
       changed_recipe != make_text and "src/compiler/probe.iyi" in "\n".join(recipe_violations))
 
 check("the Windows shards wait for the oracle, not the Linux shards",
-      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle"],
+      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle", "selfhost-build-windows"],
       str(actual_jobs["selfhost-windows"]["needs"]))
 for selected in ("selfhost", "selfhost-windows", "selfhost-linux-arm64"):
     closed = planner.close_over_needs(actual_jobs, {selected})
@@ -1000,40 +1000,41 @@ check("the lanes' memory limit is DEFAULT_LANE_MEMORY unless SELFHOST_LANE_MEMOR
       "bench/selfhost_gates.sh does not set LANE_MEMORY that way")
 
 
-def is_large(gate, peaks, unmeasured, limit):
-    """Whether *gate* and the largest measured peak exceed *limit* together."""
-    return peaks.get(gate, unmeasured) + unmeasured > limit
+def longest_lane(gates, weights, lanes, limit, peaks, unmeasured):
+    """The seconds of the longest lane *gates* take, *lanes* at a time: a gate that does not fit beside the
+    largest of them within *limit* is in lane 1, and every other one, heaviest first, goes to the lightest lane."""
+    top = max((peaks.get(gate, unmeasured) for gate in gates), default=0)
+    must = {gate for gate in gates if top + (lanes - 1) * peaks.get(gate, unmeasured) > limit}
+    load = [sum(weights[gate] for gate in must)] + [0] * (lanes - 1)
+    for gate in sorted(gates, key=lambda gate: (-weights[gate], gate)):
+        if gate not in must:
+            load[load.index(min(load))] += weights[gate]
+    return max(load)
 
 
-def deal_uneven(rows, shards, peaks, unmeasured, limit):
-    """What is uneven in a deal, as *rows* of (shard, weight, gate) say it. The large gates are dealt first,
-    each to the shard with the least weight of them so far, so no two shards differ in that weight by more
-    than the heaviest large gate. The rest then go by all the weight so far, so no two shards differ in
-    weight by more than the heaviest gate."""
-    uneven = []
-    for what, chosen in (("large gates", [row for row in rows if is_large(row[2], peaks, unmeasured, limit)]),
-                         ("gates", rows)):
-        load = [sum(weight for shard, weight, _ in chosen if shard == k) for k in range(1, shards + 1)]
-        heaviest = max((weight for _, weight, _ in chosen), default=0)
-        if max(load) - min(load) > heaviest:
-            uneven.append(f"the {what}: shard {load.index(max(load)) + 1} holds {max(load)} s and shard "
-                          f"{load.index(min(load)) + 1} holds {min(load)} s, more than the heaviest of them apart ({heaviest} s)")
-    return uneven
+def deal_uneven(rows, shards, lanes, peaks, unmeasured, limit):
+    """What is uneven in a deal, as *rows* of (shard, weight, gate) say it: each gate, heaviest first, goes to the
+    shard whose longest lane is the shortest with it, so the longest lanes of two shards are no further apart than
+    the heaviest gate."""
+    weights = {gate: weight for _, weight, gate in rows}
+    longest = [longest_lane([gate for shard, _, gate in rows if shard == k], weights, lanes, limit, peaks, unmeasured)
+               for k in range(1, shards + 1)]
+    heaviest = max(weights.values(), default=0)
+    if max(longest) - min(longest) <= heaviest:
+        return []
+    return [f"shard {longest.index(max(longest)) + 1}'s longest lane takes {max(longest)} s and shard "
+            f"{longest.index(min(longest)) + 1}'s {min(longest)} s, more than the heaviest gate apart ({heaviest} s)"]
 
 
-check("the large-gate check counts 4 beside 7 under a limit of 10",
-      is_large("b", {"a": 7, "b": 4, "c": 3}, 7, 10)
-      and not is_large("c", {"a": 7, "b": 4, "c": 3}, 7, 10)
-      and not is_large("a", {}, 0, 10)
-      and bool(deal_uneven([(1, 100, "a"), (2, 90, "c"), (2, 80, "b"), (3, 95, "x")],
-                           3, {"a": 7, "b": 4, "c": 7, "x": 1}, 7, 10))
-      and not deal_uneven([(1, 100, "a"), (2, 90, "c"), (3, 80, "b"), (3, 95, "x")],
-                          3, {"a": 7, "b": 4, "c": 7, "x": 1}, 7, 10),
-      "the checker missed a gate that cannot fit beside the largest gate")
+check("the deal's evenness check sees three gates of one lane in a shard, and passes them spread",
+      bool(deal_uneven([(1, 9, "a"), (1, 9, "b"), (1, 9, "c"), (2, 9, "d")], 2, 2, {"a": 7, "b": 7, "c": 7, "d": 1}, 7, 10))
+      and not deal_uneven([(1, 9, "a"), (1, 9, "b"), (2, 9, "c"), (2, 9, "d")], 2, 2, {"a": 7, "b": 7, "c": 7, "d": 1}, 7, 10)
+      and not deal_uneven([(1, 9, "a"), (1, 9, "b"), (1, 9, "c"), (2, 9, "d")], 2, 2, {"a": 5, "b": 5, "c": 5, "d": 1}, 5, 10),
+      "the check that holds the deal to the longest lane does not tell those apart")
 
-# Run the real shell dealer against a small gate set. The middle-sized gate
-# fits beside itself but not beside the largest one, and its shard changes
-# when it is dealt in the large phase. No fixture gate is executed.
+# Run the real shell dealer against a small gate set. b fits beside x and
+# beside neither a nor c, so b's shard is decided by the lane it must share,
+# not by the shard's weight. No fixture gate is executed.
 with tempfile.TemporaryDirectory() as temp:
     fixture_bench = Path(temp) / "bench"
     fixture_bench.mkdir()
@@ -1060,27 +1061,40 @@ with tempfile.TemporaryDirectory() as temp:
         return {m.group(2): int(m.group(1)) for m in found if m}
 
     fixture = fixture_listing()
-    check("the shell dealer spreads 5,555 MB beside a 7,204 MB largest gate before smaller gates",
-          fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "c": 2, "b": 3, "x": 3}
-          and "# shard 3 of 3: 2 of 4 gates, 175 s by the weights, 80 s of it large gates" in fixture.stdout,
+    check("the shell dealer puts a gate beside one it fits, not beside a lighter one it would share a lane with",
+          fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "x": 2, "b": 2, "c": 3}
+          and "# shard 2 of 3: 2 of 4 gates, 175 s by the weights, 95 s in the longest of 2 lanes" in fixture.stdout,
+          fixture.stdout + fixture.stderr)
+    # c and b need nearly all the memory now. By weight alone a and x take a shard each, and c and b share the third,
+    # 170 s in one lane. Dealt first, c and b take a shard each, and a and x run beside each other in 100 s.
+    fixture_memory.write_text("".join(f"selfhost_{name}_exercise {peak}\n" for name, peak in
+                                      [("a", 4000), ("x", 4000), ("c", 10000), ("b", 10000)]), encoding="utf-8")
+    fixture = fixture_listing()
+    check("the shell dealer spreads the gates that need nearly all the memory before the heavier ones",
+          fixture.returncode == 0 and fixture_shards(fixture) == {"c": 1, "b": 2, "a": 3, "x": 3}
+          and "# shard 3 of 3: 2 of 4 gates, 195 s by the weights, 100 s in the longest of 2 lanes" in fixture.stdout,
           fixture.stdout + fixture.stderr)
     fixture_memory.unlink()
     fixture = fixture_listing()
-    check("the shell dealer treats every gate as small without a memory file",
+    check("the shell dealer lets any two gates meet without a memory file",
           fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "x": 2, "c": 3, "b": 3}
-          and "# shard 3 of 3: 2 of 4 gates, 170 s by the weights, 0 s of it large gates" in fixture.stdout,
+          and "# shard 3 of 3: 2 of 4 gates, 170 s by the weights, 90 s in the longest of 2 lanes" in fixture.stdout,
           fixture.stdout + fixture.stderr)
 
 
-check("the deal's evenness check sees every large gate in one shard, and passes them spread",
-      bool(deal_uneven([(1, 9, "a"), (1, 9, "b"), (2, 9, "c"), (2, 9, "d")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10))
-      and not deal_uneven([(1, 9, "a"), (2, 9, "b"), (1, 9, "c"), (2, 9, "d")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10)
-      and bool(deal_uneven([(1, 9, "a"), (1, 9, "c"), (1, 9, "d"), (2, 9, "b")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10)),
-      "the check that holds the deal to its two rounds does not tell those apart")
-uneven = deal_uneven(rows, shards, memory, largest_row, lane_limit)
-large_gates = [gate for _, _, gate in rows if is_large(gate, memory, largest_row, lane_limit)]
-check(f"the deal spreads its {len(large_gates)} large gates over the shards first, and then the rest by weight",
-      bool(large_gates) and not uneven, "\n".join(uneven) or "no gate is large by bench/selfhost_gates.memory")
+deal_line = re.search(r"^DEAL_LANES=(\d+)$", driver.read_text(encoding="utf-8"), re.M)
+deal_lanes = int(deal_line.group(1)) if deal_line else 0
+linux_lanes = re.search(r"SELFHOST_LANES \|\| '(\d+)'", job_block(workflow_text, "selfhost"))
+check("the shards are dealt for the lanes the Linux job runs",
+      deal_lanes >= 1 and linux_lanes is not None and int(linux_lanes.group(1)) == deal_lanes,
+      f"DEAL_LANES={deal_lanes}, the workflow's {linux_lanes.group(1) if linux_lanes else 'none'}")
+uneven = deal_uneven(rows, shards, max(deal_lanes, 1), memory, largest_row, lane_limit)
+check("the deal's longest lanes are no further apart than the heaviest gate", not uneven, "\n".join(uneven))
+listed_longest = [int(n) for n in re.findall(r"^# shard \d+ of \d+: .* (\d+) s in the longest of \d+ lanes$", listing.stdout, re.M)]
+own_longest = [longest_lane([gate for shard, _, gate in rows if shard == k], {gate: weight for _, weight, gate in rows},
+                            max(deal_lanes, 1), lane_limit, memory, largest_row) for k in range(1, shards + 1)]
+check("the driver's longest lane of each shard is the one this file works out from the rows",
+      bool(own_longest) and listed_longest == own_longest, f"driver {listed_longest}, here {own_longest}")
 
 
 def lanes_uneven(rows, weights, lanes, limit, peaks, unmeasured):

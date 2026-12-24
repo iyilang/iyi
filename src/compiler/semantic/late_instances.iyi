@@ -16,12 +16,30 @@ import compiler/types/types::{GenericClassInstanceType}
 # end of the program; that run also says whether hosted's lookup would miss an instance (the refusal that names
 # `never looks it up again`, MainVisitor#generic_notice_missed): then the program stays refused, since the instances
 # made early in the next run would hide it.
+#
+# Only a refusal such a call can have caused is put off. A def is typed from the types of its call's arguments and the
+# declared types of the variables it reads, so what a definition probe refuses depends on the calls typed in that probe,
+# and in the instances and constants it took already typed: with no call on a generic class among them the refusal is the
+# program's, and it is raised where it is met. The program's own statements are one flow, from its first such call on.
+# A run that put its refusals off and reached the end found the instances itself, so it is not run again to find them,
+# and when none of them was made after the first call on its class every such call saw them all: the refusals stand.
 pub class LateInstances
   @@seed = [] of String
   @@relevant = Set(String).new
   @@discovering = false
   @@harvest = [] of String
   @@missed = [] of String
+  # What the run now typing has met (begin_run): the clock (SemanticProgram#type_clock) at its first call on each
+  # generic class, by name; how many such calls it typed or took typed; that count where the root being typed (a
+  # definition probe, or the program's own statements) started; the constants whose value holds such a call; the first
+  # refusal put off; whether the run reached the end, and found an instance made after a call that could dispatch to it.
+  @@noted_at = Hash(String, Int32).new
+  @@notes = 0
+  @@root_mark = 0
+  @@noted_consts = Set(UInt64).new
+  @@deferred : String? = nil
+  @@harvested = false
+  @@late = false
 
   # A compilation starts with nothing.
   def self.reset : Nil
@@ -30,31 +48,105 @@ pub class LateInstances
     @@discovering = false
     @@harvest = [] of String
     @@missed = [] of String
+    begin_run
+  end
+
+  # A run over the program starts: nothing is typed yet.
+  def self.begin_run : Nil
+    @@noted_at = Hash(String, Int32).new
+    @@notes = 0
+    @@root_mark = 0
+    @@noted_consts = Set(UInt64).new
+    @@deferred = nil
+    @@harvested = false
+    @@late = false
     nil
   end
 
-  # Typing met a call on *receiver*, a generic class or a union holding one (hosted lookup_matches_in(GenericType)).
-  def self.note(receiver : Type) : Nil
-    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
-    members.each do |member|
-      if member.is_a?(GenericClassType)
-        @@relevant.add(member.full_name)
-      elsif member.is_a?(GenericClassInstanceType)
-        @@relevant.add(member.as(GenericClassInstanceType).generic_type.full_name)
-      end
+  # Typing met, at *clock*, a call on *receiver*, a generic class or a union holding one (hosted
+  # lookup_matches_in(GenericType)).
+  def self.note(receiver : Type, clock : Int32) : Nil
+    if receiver.is_a?(UnionType)
+      receiver.as(UnionType).union_types.each { |member| note_member(member, clock) }
+    else
+      note_member(receiver, clock)
     end
     nil
   end
 
-  def self.noted? : Bool
-    !@@relevant.empty?
+  private def self.note_member(member : Type, clock : Int32) : Nil
+    generic : Type = member
+    generic = member.as(GenericClassInstanceType).generic_type if member.is_a?(GenericClassInstanceType)
+    return nil unless generic.is_a?(GenericClassType)
+    name = generic.full_name
+    @@notes += 1
+    unless @@noted_at.has_key?(name)
+      @@noted_at[name] = clock
+      @@relevant.add(name)
+    end
+    nil
   end
 
-  # A live refusal may be deferred instead of raised: a call on a generic class was typed in this run, so the
+  # How many calls on a generic class were typed so far: an instance or a constant whose typing moved it holds one.
+  def self.notes : Int32
+    @@notes
+  end
+
+  # Typing took an instance that holds such a call.
+  def self.take_noted : Nil
+    @@notes += 1
+    nil
+  end
+
+  def self.keep_noted_const(id : UInt64) : Nil
+    @@noted_consts.add(id)
+    nil
+  end
+
+  # Typing took a constant typed before.
+  def self.take_const(id : UInt64) : Nil
+    @@notes += 1 if !@@noted_consts.empty? && @@noted_consts.includes?(id)
+    nil
+  end
+
+  # A root starts: a definition probe, the program's own statements, or a check no such call can change.
+  def self.begin_root : Nil
+    @@root_mark = @@notes
+    nil
+  end
+
+  # What is typed from here on depends on every call typed so far.
+  def self.join_roots : Nil
+    @@root_mark = 0
+    nil
+  end
+
+  # A live refusal is put off instead of raised: a call on a generic class was typed in this root before it, so the
   # compilation may be retried with the instances made first (compiler.iyi compile). False while discovering (that
   # run is total) and in a keep-going run's table is handled by the visitor's total mode, which this precedes.
   def self.defer? : Bool
-    !@@discovering && !@@relevant.empty?
+    !@@discovering && @@notes > @@root_mark
+  end
+
+  # Keeps *reason*, the first refusal the run put off.
+  def self.defer(reason : String) : Nil
+    @@deferred = reason if @@deferred.nil?
+    nil
+  end
+
+  def self.deferred : String?
+    @@deferred
+  end
+
+  # Whether the run's refusal may be one the instances made first would cure: one was put off, or typing stopped where
+  # it would have been.
+  def self.unsettled? : Bool
+    !@@deferred.nil? || defer?
+  end
+
+  # Whether the run reached the end of the program, so what it found is all there is.
+  def self.harvested? : Bool
+    @@harvested
   end
 
   def self.seed : Array(String)
@@ -77,8 +169,8 @@ pub class LateInstances
     @@missed.empty? ? nil : @@missed[0]
   end
 
-  # The end of a discovery run: the instances of the generic classes the calls named, in the order they were made, and
-  # whether a refusal says hosted's lookup misses one.
+  # The end of a run: the instances of the generic classes the calls named, in the order they were made, whether one was
+  # made after such a call was typed, and whether a refusal says hosted's lookup misses one.
   def self.harvest(program : SemanticProgram, reasons : Array(String)) : Nil
     @@missed = reasons.select { |reason| reason.includes?("never looks it up again") }
     generics = [] of GenericClassType
@@ -87,9 +179,12 @@ pub class LateInstances
     generics.each do |generic|
       next unless relevant?(generic)
       generic.instantiated_types.each do |instance|
-        made << instance.as(GenericClassInstanceType) if instance.is_a?(GenericClassInstanceType) && instance.as(GenericClassInstanceType).made_at > 0
+        next unless instance.is_a?(GenericClassInstanceType) && instance.as(GenericClassInstanceType).made_at > 0
+        made << instance.as(GenericClassInstanceType)
       end
     end
+    @@late = made.any? { |instance| made_late?(instance) }
+    @@harvested = true
     made.sort_in_place_by { |instance| instance.made_at }
     names = [] of String
     seen = Set(String).new
@@ -103,11 +198,12 @@ pub class LateInstances
     nil
   end
 
-  # Ends the discovery run. True when it found instances the next run does not make early yet, which become its seed;
-  # false when there is nothing to add, or hosted's lookup would miss one (the refusal stands).
+  # Ends the run that found the instances. True when it found some the next run does not make early yet, which become its
+  # seed; false when there is nothing to add, every call saw them all, or hosted's lookup would miss one (the refusal
+  # stands).
   def self.adopt : Bool
     @@discovering = false
-    return false unless @@missed.empty?
+    return false unless @@missed.empty? && @@late
     return false if @@harvest.size <= @@seed.size
     @@seed = @@harvest
     @@harvest = [] of String
@@ -126,24 +222,39 @@ pub class LateInstances
 
   # A generic class a call names, or one that has such a class among its superclasses.
   def self.relevant?(generic : GenericClassType) : Bool
-    return true if @@relevant.includes?(generic.full_name)
+    generic_line(generic).any? { |name| @@relevant.includes?(name) }
+  end
+
+  # Whether a call that dispatches to *instance* was typed before it was made.
+  def self.made_late?(instance : GenericClassInstanceType) : Bool
+    generic = instance.generic_type
+    return false unless generic.is_a?(GenericClassType)
+    generic_line(generic).any? do |name|
+      noted = @@noted_at[name]?
+      !noted.nil? && instance.made_at > noted.as(Int32)
+    end
+  end
+
+  # The names of *generic* and of the generic classes among its superclasses.
+  private def self.generic_line(generic : GenericClassType) : Array(String)
+    names = [generic.full_name]
     up : Type? = generic.superclass
     guard = 0
     while up && guard < 64
       guard += 1
       if up.is_a?(GenericClassInstanceType)
         inst = up.as(GenericClassInstanceType)
-        return true if @@relevant.includes?(inst.generic_type.full_name)
+        names << inst.generic_type.full_name
         up = inst.superclass
       elsif up.is_a?(GenericClassType)
-        return true if @@relevant.includes?(up.full_name)
+        names << up.full_name
         up = up.as(GenericClassType).superclass
       elsif up.is_a?(ClassType)
         up = up.as(ClassType).superclass
       else
-        return false
+        break
       end
     end
-    false
+    names
   end
 end

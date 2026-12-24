@@ -1,0 +1,18 @@
+; iyi-ir 1
+source_filename = "induction_min_step_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i64 @induction_min_step_keep(i64 %arg) {
+entry:
+  %start = and i64 %arg, 7
+  br label %head
+head:
+  %i = phi i64 [ %start, label %entry ], [ %next, label %body ]
+  %more = icmp ugt i64 %i, 0
+  br i1 %more, label %body, label %done
+body:
+  %next = add i64 %i, -9223372036854775808
+  br label %head
+done:
+  ret i64 %i
+}

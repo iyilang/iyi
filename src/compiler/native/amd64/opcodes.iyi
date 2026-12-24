@@ -46,6 +46,14 @@ pub enum XOp
   LeaSym
   # gpr <- contents of the GOT entry of sym (mov, rip-relative)
   LoadGot
+  # dst <- [sym + imm], rip-relative: a load from a global the program itself defines; size bits, signed and fp as Load
+  LoadSym
+  # [sym + imm] <- uses[0], rip-relative; size bits
+  StoreSym
+  # dst <- %fs:[sym@TPOFF + imm]: a load from a local-exec thread-local of this thread; size bits, signed and fp as Load
+  LoadTpOff
+  # %fs:[sym@TPOFF + imm] <- uses[0]; size bits
+  StoreTpOff
   # gpr <- the thread pointer: mov r64, %fs:0 (the TCB's first word holds the thread pointer itself)
   LoadTp
   # gpr <- uses[0] + the local-exec offset of sym (lea with the TPOFF32 relocation)
@@ -203,6 +211,17 @@ pub enum XOp
   LeaIdx
   # tied: dst <- dst * imm (imm a signed 32-bit value)
   ImulImm
+  # gpr <- uses[0] rotated left by imm, in 32 or 64 bits (size): the flags other than carry and overflow are kept
+  RolImm
+  # [uses[0] + disp] <- value; size bits (8, 16, 32 or 64: a sign-extended 32-bit value). imm holds the displacement in
+  # its upper half and the value in its lower half, each a signed 32-bit number (see store_imm_operand)
+  StoreImm
+  # [frame slot uses[0]] <- [frame slot] op imm, with a 64-bit read-modify-write or compare: cond is the operation's digit
+  # (add 0, or 1, and 4, sub 5, xor 6, cmp 7), imm a signed 32-bit value
+  FrameAluImm
+  # dst <- dst op [frame slot] (cond is the ALU digit; defs[0] the register, uses[0] it again, uses[1] the FrameSlot), or
+  # flags <- uses[0] - [frame slot] for the compare (digit 7, no defs); size 32 or 64
+  FrameAlu
 end
 
 pub def amd64_op(v : Int32) : XOp
@@ -217,6 +236,10 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::LeaOutgoing if v == XOp::LeaOutgoing.value.to_i32
   return XOp::LeaSym if v == XOp::LeaSym.value.to_i32
   return XOp::LoadGot if v == XOp::LoadGot.value.to_i32
+  return XOp::LoadSym if v == XOp::LoadSym.value.to_i32
+  return XOp::StoreSym if v == XOp::StoreSym.value.to_i32
+  return XOp::LoadTpOff if v == XOp::LoadTpOff.value.to_i32
+  return XOp::StoreTpOff if v == XOp::StoreTpOff.value.to_i32
   return XOp::Load if v == XOp::Load.value.to_i32
   return XOp::Store if v == XOp::Store.value.to_i32
   return XOp::LoadFrame if v == XOp::LoadFrame.value.to_i32
@@ -299,6 +322,10 @@ pub def amd64_op(v : Int32) : XOp
   return XOp::StoreIdx if v == XOp::StoreIdx.value.to_i32
   return XOp::LeaIdx if v == XOp::LeaIdx.value.to_i32
   return XOp::ImulImm if v == XOp::ImulImm.value.to_i32
+  return XOp::RolImm if v == XOp::RolImm.value.to_i32
+  return XOp::StoreImm if v == XOp::StoreImm.value.to_i32
+  return XOp::FrameAluImm if v == XOp::FrameAluImm.value.to_i32
+  return XOp::FrameAlu if v == XOp::FrameAlu.value.to_i32
   raise "amd64: opcode #{v} is not an XOp member"
 end
 
@@ -358,7 +385,7 @@ end
 # The instructions that produce a typed floating value in an xmm register, which is never a pointer's bits.
 pub def amd64_typed_fpr_value?(inst : MInst) : Bool
   op = amd64_op(inst.opcode)
-  return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx
+  return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx || op == XOp::LoadSym || op == XOp::LoadTpOff
   op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F
 end
 
@@ -385,4 +412,17 @@ pub def amd64_reg_name(reg : Int32) : String
     return names[reg]
   end
   "r?#{reg}"
+end
+
+# The imm of a StoreImm: the displacement above, the value below. Both are signed 32-bit numbers.
+pub def store_imm_operand(disp : Int64, value : Int64) : Int64
+  (disp << 32) | (value & 4294967295_i64)
+end
+
+pub def store_imm_disp(imm : Int64) : Int64
+  imm >> 32
+end
+
+pub def store_imm_value(imm : Int64) : Int64
+  (imm << 32) >> 32
 end

@@ -20,6 +20,7 @@ calls refused mkpair: a result of 16 bytes is returned through sret: Win64 retur
 constexpr run-equal
 constexpr_mul run-equal
 control run-equal
+escape_reentry run-equal
 fp run-equal
 frame64k run-equal
 globals unlinked undefined symbol environ, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor

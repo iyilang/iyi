@@ -379,6 +379,19 @@ new_cast_check() {
   awk '/^SUMMARY/ { split($2, a, "="); split($3, b, "="); exit !(a[2] == b[2] && a[2] > 0) }' "$WORK/mut.out"
 }
 
+# cast_members_check <check...>: runs a check with the rule that takes any value but a tuple under a member it implements
+# switched back to references alone. That rule also takes a struct under a virtual struct member and a value that never
+# returns, which rules of their own are proved for below.
+cast_members_check() {
+  mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+    '  if !member && TypeQueries.reference_like?(value_type)' \
+    mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+    '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+    "$@"
+}
+
 cast_refusal_check() {
   local fixture="$1" message="$2" built_marker="${3:-}" result=0 first
   if ! awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/lowcast_$fixture.port.out"; then
@@ -468,7 +481,7 @@ prove_mutation "plain union loses mixed specialization" "$REPO/src/compiler/lowe
 cast_fixture=compatible_virtual
 new_cast_check || { echo "  baseline: compatible virtual union differs"; status=1; }
 prove_mutation "compatible virtual union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
-  '  if !member && TypeQueries.reference_like?(value_type)' '  if false' -- cast_refusal_check compatible_virtual 'lower: visit(assign Sub to (Base+ | Other): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
+  '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' '  if false' -- cast_refusal_check compatible_virtual 'lower: visit(assign Sub to (Base+ | Other): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
 cast_fixture=tuple_upcast
 new_cast_check || { echo "  baseline: tuple widening differs"; status=1; }
 prove_mutation "tuple widening is refused" "$REPO/src/compiler/lower/cast.iyi" \
@@ -509,9 +522,9 @@ prove_mutation "virtual target assignment is refused" "$REPO/src/compiler/lower/
 cast_fixture=virtual_struct_union
 new_cast_check || { echo "  baseline: virtual struct union stores differ"; status=1; }
 prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
-  '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' -- cast_refusal_check virtual_struct_union 'lower: visit(assign Square to (Shape+ | Nil): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
+  '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' -- cast_members_check cast_refusal_check virtual_struct_union 'lower: visit(assign Square to (Shape+ | Nil): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
 prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
-  '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' -- cast_refusal_check virtual_struct_union 'lower: visit(assign (Round+ | Nil) to (Shape+ | Nil): Round+ is not a member (hosted assign_distinct, cast of compatible members)) (hosted codegen.cr) is not ported yet' || status=1
+  '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' -- cast_members_check cast_refusal_check virtual_struct_union 'lower: visit(assign (Round+ | Nil) to (Shape+ | Nil): Round+ is not a member (hosted assign_distinct, cast of compatible members)) (hosted codegen.cr) is not ported yet' || status=1
 cast_fixture=nilable_mixed
 new_cast_check || { echo "  baseline: nilable union assignment differs"; status=1; }
 prove_mutation "nullable union stores a constant type id" "$REPO/src/compiler/lower/cast.iyi" \
@@ -646,7 +659,7 @@ fi
 
 no_return_check || { echo "  baseline: no-return union fixture differs"; status=1; }
 prove_mutation_all "a no-return union assignment stores a value" "$REPO/src/compiler/lower/cast.iyi" \
-  '  return if at_terminator?(low) || TypeQueries.no_return?(value_type)' '  return if false' -- no_return_check || status=1
+  '  return if at_terminator?(low) || TypeQueries.no_return?(value_type)' '  return if false' -- cast_members_check no_return_check || status=1
 if [ "$passed" -eq 0 ]; then
   echo "  NOT PROVEN: no cast fixture is identical to the hosted module yet, so no mutation can be"
   echo "  shown to change the result. The three patches are listed in the gate's source; they run"

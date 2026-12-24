@@ -1,0 +1,62 @@
+# A proc literal and a proc call whose argument or result is a value above 128 bytes: it travels through memory, a pointer to the
+# caller's bytes in, a slot of the caller's frame out (try's Recorded cache). With a closure context and without one.
+struct Wide
+  getter a : Int64
+  getter b : Int64
+  getter c : Int64
+  getter d : Int64
+  getter e : Int64
+  getter f : Int64
+  getter g : Int64
+  getter h : Int64
+  getter i : Int64
+  getter j : Int64
+  getter k : Int64
+  getter l : Int64
+  getter m : Int64
+  getter n : Int64
+  getter o : Int64
+  getter p : Int64
+  getter q : Int64
+  getter r : Int64
+
+  def initialize(@a : Int64, @b : Int64, @c : Int64, @d : Int64, @e : Int64, @f : Int64, @g : Int64, @h : Int64, @i : Int64,
+                 @j : Int64, @k : Int64, @l : Int64, @m : Int64, @n : Int64, @o : Int64, @p : Int64, @q : Int64, @r : Int64)
+  end
+
+  def sum : Int64
+    @a + @b + @c + @d + @e + @f + @g + @h + @i + @j + @k + @l + @m + @n + @o + @p + @q + @r
+  end
+end
+
+def wide(x : Int64) : Wide
+  Wide.new(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8, x + 9, x + 10, x + 11, x + 12, x + 13, x + 14, x + 15, x + 16, x + 17)
+end
+
+def apply(f : Proc(Wide, Int64), w : Wide) : Int64
+  f.call(w)
+end
+
+def make(f : Proc(Int64, Wide), x : Int64) : Wide
+  f.call(x)
+end
+
+offset = 100_i64
+plain = ->(w : Wide) { w.sum }
+closing = ->(w : Wide) { w.sum + offset }
+puts apply(plain, wide(1_i64))
+puts apply(closing, wide(1_i64))
+
+build = ->(x : Int64) { wide(x * 2) }
+shift = ->(x : Int64) { wide(x + offset) }
+puts make(build, 3_i64).sum
+puts make(shift, 3_i64).sum
+
+both = ->(w : Wide, n : Int64) { wide(w.a + n) }
+puts both.call(wide(5_i64), 7_i64).r
+puts both.call(wide(5_i64), 7_i64).sum
+
+pair = ->(w : Wide) { {w.a, w} }
+first, second = pair.call(wide(9_i64))
+puts first
+puts second.sum

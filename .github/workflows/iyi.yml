@@ -97,9 +97,9 @@ on:
         description: "PARTIAL run: only these job ids (comma-separated) and what they need; empty runs the full set"
         type: string
         default: ""
-      # The matrix shards of the Windows self-host job, as a comma-separated list such as `2, 4`; empty: all twelve.
+      # The matrix shards of the Linux and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all twelve.
       shards:
-        description: "PARTIAL run: only these shards of selfhost-windows (comma-separated); empty runs all twelve"
+        description: "PARTIAL run: only these shards of selfhost and selfhost-windows (comma-separated); empty runs all twelve"
         type: string
         default: ""
       # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
@@ -6283,13 +6283,64 @@ jobs:
           retention-days: 7
 
 
+  # The hosted compiler the Linux self-host gates build their tools with, built once a run in release mode and handed to
+  # the twelve shards (scripts/selfhost_hosted.sh says what each takes). A shard built its own debug one (100 to 178 s
+  # in run 50869514963), and every gate builds its tools with it: a release one does each build in a third of the time
+  # (bench/selfhost_gates.weights' rows are the debug compiler's). The darwin shards take darwin-build's the same way.
+  selfhost-build-linux:
+    needs: [plan, build]
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-build-linux') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SELFHOST_HOST: linux-x86_64
+    container:
+      image: crystallang/crystal:1.21.0-build
+    name: "Build the release hosted compiler for the Linux self-host gates"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: crystal
+          path: .build
+      - run: chmod +x .build/crystal
+
+      - name: Provision llvm-config
+        run: |
+          cfg="$(src/llvm/ext/find-llvm-config.sh 2>/dev/null || true)"
+          if [ -n "$cfg" ] && [ -x "$cfg" ]; then
+            [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
+            [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
+            echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
+          elif command -v llvm-config-20 >/dev/null 2>&1; then
+            cfg="$(command -v llvm-config-20)"
+            [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
+            [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
+            echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build `iyi` and its daemon in release mode
+        run: make -o .build/crystal iyi iyi-daemon release=1
+      - name: Stamp what was built
+        run: sh scripts/selfhost_hosted.sh stamp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selfhost-hosted-linux
+          path: selfhost-hosted
+          if-no-files-found: error
+          retention-days: 1
+
   # The self-host gates, twelve shards on each host (bench/selfhost_gates.sh
   # --shard K/12): one job per shard, so no job holds every gate. PR #217's
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
-  # proofs each rebuild the port driver. The shard dealer first spreads gates
-  # that cannot fit beside the largest measured peak under the default memory
-  # budget, then places the other gates by weight. The weights and their
+  # proofs each rebuild the port driver. The dealer puts each gate, heaviest
+  # first, in the shard whose longest lane is the shortest with it, by the lanes
+  # two gates at a time take within the memory limit. The weights and their
   # measurement limits are in bench/selfhost_gates.weights.
   # The body-typing gate is split into four and the calls gate into two. A
   # weight is a gate's largest share of any host's limit, so one deal holds
@@ -6341,14 +6392,14 @@ jobs:
   # of 180 minutes on Linux and 150 on Windows.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
-    needs: [plan, build]
+    needs: [plan, build, selfhost-build-linux]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
     env:
       SELFHOST_HOST: linux-x86_64
     container:
@@ -6382,13 +6433,21 @@ jobs:
             echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
           fi
 
-      - name: Build `iyi` and its daemon
-        run: make -o .build/crystal iyi iyi-daemon
+      # The release `iyi` and its daemon, as selfhost-build-linux built them: taken only when they are the files it stamped,
+      # from this checkout's sources, and `make` finds nothing to build (scripts/selfhost_hosted.sh).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selfhost-hosted-linux
+          path: .build
+      - name: The hosted compiler is the artifact
+        run: sh scripts/selfhost_hosted.sh verify
 
       # Each shard runs its share of the self-host gates with separate logs.
       - name: The self-host gates
+        id: gates
         env:
           SELFHOST_ARTIFACT_DIR: ${{ runner.temp }}/selfhost-elf
+          IYI_FP_SEED_OUT: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # Two gates at a time, the second in a checkout of its own
@@ -6397,9 +6456,25 @@ jobs:
           # to 1, runs them one after another again.
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
+          # Two shards of run 51311758756 lost their runner and with it their logs: the memory is printed as the gates run,
+          # and each gate's largest process at the end, which is what bench/selfhost_gates.memory's rows are.
+          SELFHOST_MEMORY_LOG: "30"
+          SELFHOST_GATE_PEAKS: "1"
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+
+      # Keep the compiler this run built. A cached verdict cannot supply its bytes.
+      # A shard that skipped the stages for lack of memory has no seed to upload.
+      - &keep_fixed_point_seed
+        name: Preserve the fixed point seed
+        if: ${{ steps.gates.outputs.fixed_point_seed == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iyi-seed-${{ env.SELFHOST_HOST }}
+          path: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Locate the AArch64 ELF artifact shard
         id: elf_shard
@@ -6514,7 +6589,9 @@ jobs:
       # the Linux runner and Namespace's Mac gave it, and GitHub's macOS runner
       # gives en_US.UTF-8's, which puts `x_y.iyi` before `x.iyi`.
       - name: The self-host gates
+        id: gates
         env:
+          IYI_FP_SEED_OUT: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # One gate at a time on darwin. GitHub's macos-15 has three cores
@@ -6526,6 +6603,8 @@ jobs:
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+
+      - *keep_fixed_point_seed
 
       - name: Preserve complete compiler component logs
         if: always()
@@ -6542,8 +6621,68 @@ jobs:
   # 152322327879 of run 49474372518 and job 152324235948 of run 49474358528.
   # With eleven shards the slowest took 137 (run 50036820528, above). The
   # limit is 240.
+  # The Windows counterpart of selfhost-build-linux: the fork's compiler (as the shards built it) and a release `iyi`, once
+  # a run. A Windows shard spent 160 to 272 s of its 79 to 147 minutes on the two builds (run 50869514963), twelve times.
+  selfhost-build-windows:
+    needs: [plan]
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-build-windows') }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      SELFHOST_HOST: windows-x86_64
+    name: "Build the release hosted compiler for the Windows self-host gates"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
+        with:
+          crystal: 1.21.0
+
+      - name: What this machine has
+        shell: pwsh
+        run: |
+          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
+            choco install make --version 4.4.1 --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "choco could not install make 4.4.1" }
+            $make = Join-Path $env:ChocolateyInstall 'lib\make\tools\install\bin\make.exe'
+            $hash = (Get-FileHash -Algorithm SHA256 $make).Hash.ToLower()
+            if ($hash -ne 'cc6dc291113dcbcc7735835acbfc23c52ed037e4e124ff2d7a0aeae6df563a9f') {
+              throw "Chocolatey's make.exe is not the one pinned here: $hash"
+            }
+          }
+          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
+          if (-not (Test-Path "$lib\llvm_VERSION")) {
+            throw "no llvm_VERSION beside the Crystal package's libraries, at $lib"
+          }
+          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
+          Write-Host "bootstrap libraries: $lib"
+          Write-Host "llvm: $llvm"
+          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          crystal --version
+
+      - name: Build the fork's compiler, then `iyi` in release mode
+        shell: cmd
+        run: |
+          make -f Makefile.win crystal || exit /b 1
+          make -f Makefile.win iyi release=1
+
+      - name: Stamp what was built
+        shell: bash
+        run: sh scripts/selfhost_hosted.sh stamp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selfhost-hosted-windows
+          path: selfhost-hosted
+          if-no-files-found: error
+          retention-days: 1
+
   selfhost-windows:
-    needs: [plan, selfhost-ir-oracle]
+    needs: [plan, selfhost-ir-oracle, selfhost-build-windows]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
     timeout-minutes: 240
@@ -6588,11 +6727,21 @@ jobs:
           "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           crystal --version
 
-      - name: Build the fork's compiler, then `iyi`
-        shell: cmd
-        run: |
-          make -f Makefile.win crystal || exit /b 1
-          make -f Makefile.win iyi
+      # The fork's compiler and the release `iyi`, as selfhost-build-windows built them: taken only when they are the files it
+      # stamped, from this checkout's sources, and `make` finds nothing to build (scripts/selfhost_hosted.sh).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selfhost-hosted-windows
+          path: .build
+      - name: The hosted compiler is the artifact
+        shell: bash
+        run: sh scripts/selfhost_hosted.sh verify
+
+      # A port that builds nothing on Windows is red here in minutes, not when a two-hour shard ends. One shard asks.
+      - name: The self-hosted compiler builds and runs a program
+        if: matrix.shard == 1
+        shell: bash
+        run: bash bench/selfhost_smoke.sh
 
       - name: Download the same-head Linux LLVM references
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -6601,9 +6750,11 @@ jobs:
           path: ${{ runner.temp }}/selfhost-ir-oracle
 
       - name: The self-host gates
+        id: gates
         shell: bash
         env:
           IR_ORACLE_DIR: ${{ runner.temp }}/selfhost-ir-oracle
+          IYI_FP_SEED_OUT: ${{ runner.temp }}/iyi-seed-${{ github.run_id }}-${{ github.run_attempt }}
           SELFHOST_GATE_LOGS: ${{ runner.temp }}/selfhost-gate-logs
           SELFHOST_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # Two gates at a time, as on Linux, and SELFHOST_LANES turns it off.
@@ -6615,6 +6766,8 @@ jobs:
           SELFHOST_JOB_SECONDS: "12000"
           SELFHOST_GATE_LIMIT: ${{ inputs.gate_limit }}
         run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+
+      - *keep_fixed_point_seed
 
       - name: Preserve complete compiler component logs
         if: always()
@@ -6757,7 +6910,8 @@ jobs:
             windows-native, windows-native-gates, windows-native-surfaces, windows-std,
             windows-std-platforms, windows-std-siblings, windows-gates, windows-compiler-specs,
             npm-recipe, wasi-run, wasm32-collector, wasm-freestanding, binary, clean-room, vscode, heap22, darwin-heap22, windows-heap22,
-            selfhost, selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build]
+            selfhost, selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build,
+            selfhost-build-linux, selfhost-build-windows]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -1,0 +1,21 @@
+# Hosted RangeLiteral#to_a (macros/methods.cr:1667-1670) is the array `map` walks: a loop of defs written per range element
+# (iyi-web's router) and the ends' kinds, an empty range and a char range.
+METHODS = %w(get post)
+
+class R
+  {% for method in METHODS %}{% for mask in (0..2).to_a %}
+    def {{method.id}}_{{mask}}(x : Int32) : Int32
+      x + {{mask}}
+    end
+  {% end %}{% end %}
+end
+
+puts R.new.get_1(1)
+puts R.new.post_2(10)
+
+macro walk
+  {% r = (5...8).to_a %}
+  puts({{ r.stringify }}, {{ r.size }}, {{ (3..1).to_a.stringify }}, {{ ('a'..'c').to_a.stringify }}, {{ (0_u8..2).to_a.stringify }})
+end
+
+walk

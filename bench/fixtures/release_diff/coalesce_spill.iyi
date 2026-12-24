@@ -1,0 +1,149 @@
+# Copies of a value that stays alive next to it, and values live across loops and branches in more places than there are
+# registers: a copy taken before the original is changed must keep the old value, a copy changed must leave the original,
+# two updated in turn must not share, and the spilled ones are updated in place and compared with constants.
+import std/int
+
+@[NoInline]
+def id(x : Int64) : Int64
+  x
+end
+
+def fib(n : Int32) : Int64
+  a = 0_i64
+  b = 1_i64
+  i = 0
+  while i < n
+    c = a &+ b
+    a = b
+    b = c
+    i += 1
+  end
+  a
+end
+
+def old_value(n : Int32) : Int64
+  a = 0_i64
+  s = 0_i64
+  i = 0
+  while i < n
+    b = a
+    a = a &+ 3_i64
+    s = s &+ b &* 7_i64 &+ a
+    i += 1
+  end
+  s
+end
+
+def copy_changed(n : Int32) : Int64
+  a = id(5_i64)
+  s = 0_i64
+  i = 0
+  while i < n
+    b = a
+    b = b &* 2_i64 &+ 1_i64
+    s = s &+ a &+ b
+    a = a &+ 1_i64
+    i += 1
+  end
+  s
+end
+
+def swap_pair(n : Int32) : Int64
+  a = id(1_i64)
+  b = id(2_i64)
+  i = 0
+  while i < n
+    t = a
+    a = b &+ i.to_i64
+    b = t &* 2_i64
+    i += 1
+  end
+  a &* 1000_i64 &+ b
+end
+
+def pressure(n : Int32) : Int64
+  v0 = id(1_i64); v1 = id(2_i64); v2 = id(3_i64); v3 = id(4_i64); v4 = id(5_i64); v5 = id(6_i64)
+  v6 = id(7_i64); v7 = id(8_i64); v8 = id(9_i64); v9 = id(10_i64); v10 = id(11_i64); v11 = id(12_i64)
+  v12 = id(13_i64); v13 = id(14_i64); v14 = id(15_i64); v15 = id(16_i64); v16 = id(17_i64); v17 = id(18_i64)
+  i = 0
+  while i < n
+    v0 = v0 &+ 1_i64
+    v1 = v1 &- 2_i64
+    v2 = v2 &+ v3
+    if v0 > 6_i64
+      v3 = v3 &+ v4 &* 2_i64
+      v4 = v4 &- 1_i64
+    else
+      v5 = v5 &+ v6
+    end
+    v6 = v6 &+ v7 &- v8
+    v7 = v7 &+ 1_i64
+    v8 = v8 ^ v9
+    v9 = v9 &+ v10
+    v10 = v10 &+ 3_i64
+    v11 = v11 &+ v12 &- v13
+    if v14 != 0_i64
+      v12 = v12 &+ 1_i64
+      v14 = v14 &- 1_i64
+    end
+    v13 = v13 &+ v15
+    v15 = v15 &+ v16
+    v16 = v16 &- v17
+    v17 = v17 &+ i.to_i64
+    i += 1
+  end
+  v0 &+ v1 &* 3_i64 &+ v2 &* 5_i64 &+ v3 &* 7_i64 &+ v4 &* 11_i64 &+ v5 &* 13_i64 &+ v6 &* 17_i64 &+ v7 &* 19_i64 &+ v8 &* 23_i64 &+ v9 &* 29_i64 &+ v10 &* 31_i64 &+ v11 &* 37_i64 &+ v12 &* 41_i64 &+ v13 &* 43_i64 &+ v14 &* 47_i64 &+ v15 &* 53_i64 &+ v16 &* 59_i64 &+ v17 &* 61_i64
+end
+
+# The value a loop leaves with is read after an early exit that sits between a copy into a spilled value and the update
+# of that copy: the exit sees the copy, not the update.
+def early_exit(n : Int32, limit : Int64) : Int64
+  v0 = id(1_i64); v1 = id(2_i64); v2 = id(3_i64); v3 = id(4_i64); v4 = id(5_i64); v5 = id(6_i64)
+  v6 = id(7_i64); v7 = id(8_i64); v8 = id(9_i64); v9 = id(10_i64); v10 = id(11_i64); v11 = id(12_i64)
+  v12 = id(13_i64); v13 = id(14_i64); v14 = id(15_i64); v15 = id(16_i64); v16 = id(17_i64)
+  last = 0_i64
+  i = 0
+  while i < n
+    t = v0
+    last = t
+    if t > limit
+      break
+    end
+    t = t &+ v1
+    v0 = t
+    u = v2
+    last = last &+ u
+    if u > limit
+      break
+    end
+    u = u &+ v3 &+ v4
+    v2 = u
+    v1 = v1 &+ v5 &+ v6
+    v3 = v3 &+ v7 &- v8
+    v4 = v4 &+ v9 &+ v10
+    v5 = v5 &+ v11
+    v6 = v6 &+ v12 &+ v13
+    v7 = v7 &+ v14
+    v8 = v8 &+ v15 &- v16
+    v9 = v9 &+ 1_i64
+    v10 = v10 &+ 2_i64
+    v11 = v11 &+ 3_i64
+    v12 = v12 &+ 4_i64
+    v13 = v13 &+ 5_i64
+    v14 = v14 &+ 6_i64
+    v15 = v15 &+ 7_i64
+    v16 = v16 &+ 8_i64
+    i += 1
+  end
+  v0 &+ v1 &* 3_i64 &+ v2 &* 5_i64 &+ v3 &* 7_i64 &+ v4 &* 11_i64 &+ v5 &* 13_i64 &+ v6 &* 17_i64 &+ v7 &* 19_i64 &+ v8 &* 23_i64 &+ v9 &* 29_i64 &+ v10 &* 31_i64 &+ v11 &* 37_i64 &+ v12 &* 41_i64 &+ v13 &* 43_i64 &+ v14 &* 47_i64 &+ v15 &* 53_i64 &+ v16 &* 59_i64 &+ last
+end
+
+puts fib(40)
+puts old_value(100)
+puts copy_changed(100)
+puts swap_pair(50)
+puts pressure(100)
+puts pressure(3)
+puts early_exit(50, id(1000000_i64))
+puts early_exit(50, id(2000_i64))
+puts early_exit(50, id(60_i64))

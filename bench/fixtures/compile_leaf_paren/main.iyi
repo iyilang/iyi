@@ -1,0 +1,30 @@
+# What reads a parenthesised expression that ends in a call on an abstract type no class descends from is untyped too, and
+# hosted reports nothing: kilim's `bounds.y + (bounds.h - c.line_height) / 2` with only the abstract Canvas loaded.
+abstract class Canvas
+  abstract def line_height : Float32
+end
+
+class Rect
+  getter y : Float32
+  getter h : Float32
+
+  def initialize(@y : Float32, @h : Float32)
+  end
+end
+
+def centre(r : Rect, c : Canvas) : Nil
+  ty = r.y + (r.h - c.line_height) / 2
+  puts ty
+end
+
+# The code runs, and only the branch that holds the call does not.
+def below(r : Rect, c : Canvas?) : Float32
+  if c
+    return r.y + (r.h - c.line_height) / 2
+  end
+  r.y
+end
+
+puts "ok"
+below(Rect.new(1.5_f32, 2_f32), nil)
+puts "below"

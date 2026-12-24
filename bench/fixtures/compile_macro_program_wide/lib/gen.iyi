@@ -1,0 +1,1 @@
+puts "#<loc:push>\n#<loc:\"x.eiy\",3,1>content_for \"t\" do\n puts \"in\"\nend\n#<loc:pop>\n#<loc:push>\n#<loc:\"x.eiy\",5,1>puts((yield_content(\"t\")))\n#<loc:pop>"

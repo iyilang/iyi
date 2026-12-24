@@ -1,0 +1,34 @@
+# `side` is typed before any Tile exists, by `peek`, which types; `twice` takes the instance of it and is refused only by the
+# first typing, and types with Tile(Int32) made first. The program's own error is the one hosted reports, and the two typings
+# are all it takes (bench/selfhost_compile_exercise.sh).
+abstract class Shape
+  abstract def area : Int32
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+
+  def area : Int32
+    7
+  end
+end
+
+def side(s : Shape)
+  return s.side if s.is_a?(Tile)
+  1
+end
+
+def peek(s : Shape) : Nil
+  side(s)
+end
+
+def twice(s : Shape) : Int32
+  side(s) * 2
+end
+
+peek(Tile.new(3))
+puts twice(Tile.new(4))
+puts 1.zork

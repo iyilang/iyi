@@ -1,0 +1,345 @@
+module compiler/native/obj/pdb
+
+# The program database a Windows executable's backtrace reads (std/debug's PdbReader): the functions' names and the
+# source line of each of their calls, in the MSF container the format keeps its streams in. Only what that reader
+# asks of it is written, and written whole: the PDB info stream that names the GUID of the build and the `/names`
+# stream, an empty TPI and IPI, a DBI stream holding one module and the contribution of the code to it, and that
+# module's stream, which holds a procedure record for each function (`S_GPROC32`) and each function's lines
+# (`DEBUG_S_LINES`) beside the file checksums they name (`DEBUG_S_FILECHKSMS`).
+#
+# Only calls have lines, as in the DWARF tables (obj/dwarf.iyi): a line entry at the first byte of each call that has a
+# place, which lasts until the next. The reader asks for a return address less one, and that is inside a call.
+
+import compiler/native/emit::{SectionWriter}
+import std/slice::{Bytes, Slice}
+
+# A function of the image, by its place: the 1-based section it is in and its offset there. `rows` are the calls with a
+# place: the offset from the function's first byte, the index of the file in the file table, and the line.
+pub class PdbFunction
+  getter name : String
+  getter section : Int32
+  getter offset : Int64
+  getter size : Int64
+  getter rows : Array({Int64, Int32, Int32})
+
+  def initialize(@name : String, @section : Int32, @offset : Int64, @size : Int64, @rows : Array({Int64, Int32, Int32}))
+  end
+end
+
+BLOCK = 4096_i64
+
+def pdb_pad4(w : SectionWriter) : Nil
+  while (w.offset % 4_i64) != 0_i64
+    w.put_le(0_i64, 1)
+  end
+end
+
+def pdb_cstring(w : SectionWriter, text : String) : Nil
+  i = 0
+  while i < text.bytesize
+    w.put_le(text.byte_at(i).to_i64, 1)
+    i = i + 1
+  end
+  w.put_le(0_i64, 1)
+end
+
+# Stream 1: version, signature, age, the GUID, and the named streams: `/names` is stream 5.
+def pdb_info_stream(guid : Array(UInt8), age : Int64) : Array(UInt8)
+  w = SectionWriter.new
+  w.put_le(20000404_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(age, 4)
+  guid.each { |b| w.put_le(b.to_i64, 1) }
+  names = "/names"
+  w.put_le(names.bytesize.to_i64 + 1_i64, 4) # the string buffer's byte size
+  pdb_cstring(w, names)
+  w.put_le(1_i64, 4) # entries present
+  w.put_le(1_i64, 4) # capacity
+  w.put_le(1_i64, 4) # present bit vector: one word
+  w.put_le(1_i64, 4)
+  w.put_le(0_i64, 4)        # deleted bit vector: no words
+  w.put_le(0_i64, 4)        # the key, an offset into the string buffer
+  w.put_le(5_i64, 4)        # the value, the stream
+  w.put_le(20140508_i64, 4) # the features: VC140
+  w.bytes
+end
+
+# Streams 2 and 4: the type and id records, none.
+def pdb_empty_type_stream(version : Int64) : Array(UInt8)
+  w = SectionWriter.new
+  w.put_le(version, 4)
+  w.put_le(56_i64, 4)     # header size
+  w.put_le(4096_i64, 4)   # first type index
+  w.put_le(4096_i64, 4)   # one past the last
+  w.put_le(0_i64, 4)      # record bytes
+  w.put_le(0xffff_i64, 2) # hash stream
+  w.put_le(0xffff_i64, 2)
+  w.put_le(4_i64, 4)       # hash key size
+  w.put_le(0x3ffff_i64, 4) # hash buckets
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.bytes
+end
+
+def pdb_names_stream(files : Array(String), offsets : Array(Int64)) : Array(UInt8)
+  strings = SectionWriter.new
+  strings.put_le(0_i64, 1)
+  files.each do |name|
+    offsets << strings.offset
+    pdb_cstring(strings, name)
+  end
+  w = SectionWriter.new
+  w.put_le(0xeffeeffe_i64, 4)
+  w.put_le(1_i64, 4)
+  w.put_le(strings.offset, 4)
+  strings.bytes.each { |b| w.put_le(b.to_i64, 1) }
+  w.put_le(0_i64, 4) # the hash table: no entries
+  w.bytes
+end
+
+def pdb_symbol_record(w : SectionWriter, f : PdbFunction) : Nil
+  start = w.offset
+  w.put_le(0_i64, 2)      # length, patched below
+  w.put_le(0x1110_i64, 2) # S_GPROC32
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(f.size, 4) # code size
+  w.put_le(0_i64, 4)
+  w.put_le(f.size, 4)
+  w.put_le(0_i64, 4) # function type
+  w.put_le(f.offset, 4)
+  w.put_le(f.section.to_i64, 2)
+  w.put_le(0_i64, 1)
+  pdb_cstring(w, f.name)
+  pdb_pad4(w)
+  length = w.offset - start - 2_i64
+  w.bytes[start.to_i32] = (length & 255_i64).to_u8
+  w.bytes[(start + 1_i64).to_i32] = ((length >> 8_i64) & 255_i64).to_u8
+  w.put_le(2_i64, 2) # S_PROC_ID_END: a record of its kind alone
+  w.put_le(0x114f_i64, 2)
+end
+
+def pdb_subsection(sink : SectionWriter, kind : Int64, body : SectionWriter) : Nil
+  sink.put_le(kind, 4)
+  sink.put_le(body.offset, 4)
+  body.bytes.each { |b| sink.put_le(b.to_i64, 1) }
+  pdb_pad4(sink)
+end
+
+def pdb_module_stream(functions : Array(PdbFunction), files : Array(String), name_offsets : Array(Int64), sym_bytes : Array(Int64), c13_bytes : Array(Int64)) : Array(UInt8)
+  w = SectionWriter.new
+  w.put_le(4_i64, 4) # C13 line information
+  functions.each { |f| pdb_symbol_record(w, f) }
+  sym_bytes << w.offset
+  lines = SectionWriter.new
+  functions.each do |f|
+    next if f.rows.empty?
+    body = SectionWriter.new
+    body.put_le(f.offset, 4)
+    body.put_le(f.section.to_i64, 2)
+    body.put_le(0_i64, 2)
+    body.put_le(f.size, 4)
+    # One block for each file the function's rows name, in the order the files first appear.
+    order = [] of Int32
+    f.rows.each { |row| order << row[1] unless order.includes?(row[1]) }
+    order.each do |file|
+      count = 0_i64
+      f.rows.each { |row| count = count + 1_i64 if row[1] == file }
+      body.put_le(file.to_i64 * 8_i64, 4) # the file's entry in the checksums list
+      body.put_le(count, 4)
+      body.put_le(12_i64 + count * 8_i64, 4)
+      f.rows.each do |row|
+        next unless row[1] == file
+        body.put_le(row[0], 4)
+        body.put_le(row[2].to_i64 & 0xffffff_i64 | 0x80000000_i64, 4) # the line, a statement
+      end
+    end
+    pdb_subsection(lines, 0xf2_i64, body)
+  end
+  checks = SectionWriter.new
+  files.each_with_index do |_, k|
+    checks.put_le(name_offsets[k], 4)
+    checks.put_le(0_i64, 1)
+    checks.put_le(0_i64, 1)
+    checks.put_le(0_i64, 2)
+  end
+  pdb_subsection(lines, 0xf4_i64, checks)
+  lines.bytes.each { |b| w.put_le(b.to_i64, 1) }
+  c13_bytes << lines.offset
+  w.put_le(0_i64, 4) # the global references: none
+  w.bytes
+end
+
+def pdb_dbi_stream(functions : Array(PdbFunction), module_stream : Int64, sym_bytes : Int64, c13_bytes : Int64, text_section : Int32, text_size : Int64) : Array(UInt8)
+  modules = SectionWriter.new
+  modules.put_le(0_i64, 4)
+  modules.put_le(text_section.to_i64, 2) # the module's own contribution: the whole of the code
+  modules.put_le(0_i64, 2)
+  modules.put_le(0_i64, 4)
+  modules.put_le(text_size, 4)
+  modules.put_le(0_i64, 4)
+  modules.put_le(0_i64, 2)
+  modules.put_le(0_i64, 2)
+  modules.put_le(0_i64, 4)
+  modules.put_le(0_i64, 4)
+  modules.put_le(0_i64, 2) # flags
+  modules.put_le(module_stream, 2)
+  modules.put_le(sym_bytes, 4)
+  modules.put_le(0_i64, 4)
+  modules.put_le(c13_bytes, 4)
+  modules.put_le(0_i64, 2) # source files
+  modules.put_le(0_i64, 2)
+  modules.put_le(0_i64, 4)
+  modules.put_le(0_i64, 4)
+  modules.put_le(0_i64, 4)
+  pdb_cstring(modules, "iyi")
+  pdb_cstring(modules, "iyi")
+  pdb_pad4(modules)
+  contributions = SectionWriter.new
+  contributions.put_le(0xf12eba2d_i64, 4)
+  contributions.put_le(text_section.to_i64, 2)
+  contributions.put_le(0_i64, 2)
+  contributions.put_le(0_i64, 4)
+  contributions.put_le(text_size, 4)
+  contributions.put_le(0x60000020_i64, 4)
+  contributions.put_le(0_i64, 2) # module 0
+  contributions.put_le(0_i64, 2)
+  contributions.put_le(0_i64, 4)
+  contributions.put_le(0_i64, 4)
+  w = SectionWriter.new
+  w.put_le(0xffffffff_i64, 4)
+  w.put_le(19990903_i64, 4)
+  w.put_le(1_i64, 4)      # age
+  w.put_le(0xffff_i64, 2) # global, public and symbol-record streams: none
+  w.put_le(0_i64, 2)
+  w.put_le(0xffff_i64, 2)
+  w.put_le(0_i64, 2)
+  w.put_le(0xffff_i64, 2)
+  w.put_le(0_i64, 2)
+  w.put_le(modules.offset, 4)
+  w.put_le(contributions.offset, 4)
+  w.put_le(0_i64, 4) # section map
+  w.put_le(0_i64, 4) # source info
+  w.put_le(0_i64, 4) # type server map
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4) # optional debug header
+  w.put_le(0_i64, 4) # edit and continue
+  w.put_le(0_i64, 2)
+  w.put_le(0x8664_i64, 2)
+  w.put_le(0_i64, 4)
+  modules.bytes.each { |b| w.put_le(b.to_i64, 1) }
+  contributions.bytes.each { |b| w.put_le(b.to_i64, 1) }
+  w.bytes
+end
+
+# The PDB of `functions` (of the 1-based section `text_section`, whose code is `text_size` bytes), whose rows index
+# `files`, for the build the 16-byte `guid` names.
+pub def write_pdb(guid : Array(UInt8), functions : Array(PdbFunction), files : Array(String), text_section : Int32, text_size : Int64) : Bytes
+  name_offsets = [] of Int64
+  names = pdb_names_stream(files, name_offsets)
+  sym_bytes = [] of Int64
+  c13_bytes = [] of Int64
+  module_stream = pdb_module_stream(functions, files, name_offsets, sym_bytes, c13_bytes)
+  streams = [] of Array(UInt8)
+  streams << ([] of UInt8)
+  streams << pdb_info_stream(guid, 1_i64)
+  streams << pdb_empty_type_stream(20040203_i64)
+  streams << pdb_dbi_stream(functions, 6_i64, sym_bytes[0], c13_bytes[0], text_section, text_size)
+  streams << pdb_empty_type_stream(20040203_i64)
+  streams << names
+  streams << module_stream
+  # The blocks: the superblock and the two free block maps, each stream's blocks in turn, the directory, and the
+  # block that lists the directory's blocks.
+  next_block = 3_i64
+  stream_blocks = [] of Array(Int64)
+  streams.each do |s|
+    held = [] of Int64
+    count = (s.size.to_i64 + BLOCK - 1_i64) // BLOCK
+    k = 0_i64
+    while k < count
+      held << next_block
+      next_block = next_block + 1_i64
+      k = k + 1_i64
+    end
+    stream_blocks << held
+  end
+  directory = SectionWriter.new
+  directory.put_le(streams.size.to_i64, 4)
+  streams.each { |s| directory.put_le(s.size.to_i64, 4) }
+  stream_blocks.each { |held| held.each { |b| directory.put_le(b, 4) } }
+  directory_blocks = [] of Int64
+  count = (directory.offset + BLOCK - 1_i64) // BLOCK
+  k = 0_i64
+  while k < count
+    directory_blocks << next_block
+    next_block = next_block + 1_i64
+    k = k + 1_i64
+  end
+  map_block = next_block
+  next_block = next_block + 1_i64
+  image = Slice(UInt8).new((next_block * BLOCK).to_i32)
+  image.fill(0_u8)
+  magic = "Microsoft C/C++ MSF 7.00\r\n\u001aDS"
+  i = 0
+  while i < magic.bytesize
+    image[i] = magic.byte_at(i)
+    i = i + 1
+  end
+  pdb_poke(image, 0x20_i64, BLOCK, 4)
+  pdb_poke(image, 0x24_i64, 1_i64, 4)
+  pdb_poke(image, 0x28_i64, next_block, 4)
+  pdb_poke(image, 0x2c_i64, directory.offset, 4)
+  pdb_poke(image, 0x34_i64, map_block, 4)
+  # The free block map: a set bit is a free block; the blocks in use are clear.
+  fpm = 1_i64
+  while fpm <= 2_i64
+    at = fpm * BLOCK
+    j = 0_i64
+    while j < BLOCK
+      image[(at + j).to_i32] = 255_u8
+      j = j + 1_i64
+    end
+    used = 0_i64
+    while used < next_block
+      byte = (at + used // 8_i64).to_i32
+      image[byte] = (image[byte].to_i32 & ~(1 << (used % 8_i64).to_i32)).to_u8
+      used = used + 1_i64
+    end
+    fpm = fpm + 1_i64
+  end
+  streams.each_with_index do |s, n|
+    held = stream_blocks[n]
+    held.each_with_index do |block, k|
+      from = k.to_i64 * BLOCK
+      j = 0_i64
+      while j < BLOCK && from + j < s.size.to_i64
+        image[(block * BLOCK + j).to_i32] = s[(from + j).to_i32]
+        j = j + 1_i64
+      end
+    end
+  end
+  directory_blocks.each_with_index do |block, k|
+    from = k.to_i64 * BLOCK
+    j = 0_i64
+    while j < BLOCK && from + j < directory.offset
+      image[(block * BLOCK + j).to_i32] = directory.bytes[(from + j).to_i32]
+      j = j + 1_i64
+    end
+    pdb_poke(image, map_block * BLOCK + k.to_i64 * 4_i64, block, 4)
+  end
+  image
+end
+
+def pdb_poke(image : Bytes, at : Int64, value : Int64, width : Int32) : Nil
+  i = 0
+  while i < width
+    image[(at + i.to_i64).to_i32] = ((value >> (i * 8)) & 255_i64).to_u8
+    i = i + 1
+  end
+end

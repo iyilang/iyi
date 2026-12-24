@@ -769,7 +769,7 @@ probe_reuse_check() {
   fi
   if [ "$result" -eq 1 ] && [ -f "$WORK/probe.baseline" ] &&
      grep -Fxq 'callee-clean=1' "$WORK/probe.out" &&
-     expected_refusal 1 "$WORK/probe.err" src/compiler/lower/pending.iyi '^a proc literal Proc\(PipelineBig, Int64\) that passes a value above 128 bytes through memory \(hosted fun\.cr: codegen_fun_signature_non_external, is_fun_literal\)$'; then
+     expected_refusal 1 "$WORK/probe.err" src/compiler/lower/pending.iyi '^lower: visit\(next outside a while or a block \(hosted codegen\.cr: visit\(Next\)\)\) \(hosted codegen\.cr\) is not ported yet$'; then
     echo 'decisive: callee-clean=1'
     return 1
   fi
@@ -1557,7 +1557,7 @@ definition_probe_check() {
 echo "== Definition-site typing rejects uncalled invalid definitions"
 if definition_probe_refusals "$WORK/compile_native$EXE"; then
   prove_mutation "definition-site probes are not prepended" "$REPO/src/compiler/semantic/definition_typing.iyi" \
-    '    root.expressions = kept + root.expressions' \
+    '    root.expressions = @probes + root.expressions' \
     '    root.expressions = root.expressions' -- definition_probe_check || status=1
   prove_mutation "a probe's call expands the macro it names" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @in_definition_probe && @current_def.nil?' \

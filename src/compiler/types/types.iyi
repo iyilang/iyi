@@ -338,6 +338,10 @@ pub class GenericClassInstanceType < GenericInstanceType
     true
   end
 
+  def macro_instance_metaclass : Type?
+    metaclass
+  end
+
   def macro_superclass : Type?
     @superclass
   end
@@ -584,6 +588,10 @@ pub class GenericModuleInstanceType < GenericInstanceType
     true
   end
 
+  def macro_instance_metaclass : Type?
+    metaclass
+  end
+
   def macro_includers : Array(Type)
     @including_types
   end
@@ -694,6 +702,17 @@ pub class GenericTraitInstanceType < GenericInstanceType
     return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
     nil
+  end
+
+  # As GenericModuleInstanceType#subtype_of?: a class that implements `Tr(Int32)`, or a trait with an associated type,
+  # is a value of the bare `Tr` and of what Tr requires.
+  def subtype_of?(other : Type) : Bool
+    return true if super
+    target = other.devirtualize
+    parents.each do |parent|
+      return true if parent.subtype_of?(target)
+    end
+    @generic_type.as(TraitType).subtype_of?(target)
   end
 
   def trait? : Bool
@@ -1293,8 +1312,9 @@ end
 # Hosted methods reopen classes from other files, which iyi cannot do, so the
 # port carries them as functions taking the receiver as their first argument.
 pub class TypeQueries
+  # A lib's `type H = Void*` is a pointer too (hosted TypeDefType delegates `pointer?` to the type it names).
   def self.pointer?(type : Type) : Bool
-    type.is_a?(PointerInstanceType)
+    type.remove_typedef.is_a?(PointerInstanceType)
   end
 
   def self.proc?(type : Type) : Bool
@@ -1321,6 +1341,11 @@ pub class TypeQueries
   # The generic instance metaclasses derive from MetaclassType here.
   def self.metaclass?(type : Type) : Bool
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+  end
+
+  # Hosted NonGenericModuleType | GenericModuleInstanceType, which a trait and a generic trait's instance are too.
+  def self.module_like?(type : Type) : Bool
+    type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
   end
 
   # A metaclass hosted passes as self (codegen/types.cr passed_as_self?): its generic instance class's, generic
@@ -1712,6 +1737,13 @@ pub class TypeQueries
       return virtual_type_bang(type) if is_struct && is_abstract && !is_leaf
       return type if is_struct
       return virtual_type_bang(type)
+    end
+    if type.is_a?(UnionType)
+      # Hosted UnionType#virtual_type: what holds an Int32 or an Animal (`[1, Animal.new]`) holds any class below Animal too.
+      members = type.as(UnionType).union_types
+      if members.any? { |member| virtual_type(member) != member }
+        return type.program.type_merge(members.map { |member| virtual_type(member) })
+      end
     end
     type
   end

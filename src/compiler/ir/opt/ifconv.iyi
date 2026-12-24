@@ -1,0 +1,168 @@
+module compiler/ir/opt/ifconv
+
+import compiler/ir/values::{Value, Param}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/opt/analysis::{Cfg, DefUse}
+import compiler/ir/opt/edit::{new_inst}
+
+# Hoist a checked operation by selecting zero on the bypass edge. The overflow
+# intrinsic and its original exit remain together, including its expect hint.
+pub def run_ifconv(mod : Module, fn : Function) : Bool
+  fn.relink
+  changed = false
+  # Rebuild uses after every edit: moved definitions can feed the next diamond.
+  loop do
+    candidate = false
+    fn.blocks.each do |block|
+      next unless block.terminated?
+      term = block.terminator
+      next unless term.op == Op::CondBr && term.targets.size == 2
+      term.targets.each do |target|
+        if target.insts.size == 5 && target.insts[0].op == Op::Intrinsic
+          candidate = true
+          break
+        end
+      end
+      break if candidate
+    end
+    break unless candidate
+    du = DefUse.new(fn)
+    cfg = Cfg.new(fn)
+    converted = false
+    fn.blocks.each do |head|
+      next unless cfg.reachable?(cfg.index(head)) && head.terminated?
+      branch = head.terminator
+      next unless branch.op == Op::CondBr && branch.loop_mark == 0 && branch.args.size == 1
+      cond = branch.args[0]
+      next unless profitable_condition?(cond)
+      if cond.is_a?(Inst)
+        hint = cond.as(Inst)
+        next if hint.op == Op::Intrinsic && hint.aux.is_a?(IntrinsicAux) && hint.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+      end
+      next unless branch.targets.size == 2 && branch.targets[0] != branch.targets[1]
+      side = 0
+      while side < 2
+        arm = branch.targets[side]
+        bypass = branch.targets[1 - side]
+        if convert(mod, fn, du, head, branch, cond, arm, bypass, side == 0)
+          converted = true
+          changed = true
+          break
+        end
+        side = side + 1
+      end
+      break if converted
+    end
+    break unless converted
+    fn.relink
+  end
+  changed
+end
+
+# Unit steps under a bit test can avoid an unpredictable branch. Ordered
+# comparisons and larger steps made predictable paths slower in measurements.
+def profitable_condition?(cond : Value) : Bool
+  return true if cond.is_a?(Param)
+  return false unless cond.is_a?(Inst)
+  test = cond.as(Inst)
+  if test.op == Op::Call
+    return false if test.args.empty? || !test.args[0].is_a?(Function)
+    callee = test.args[0].as(Function)
+    return false if callee.declaration?
+    returns = 0
+    callee.blocks.each do |block|
+      next unless block.terminated? && block.terminator.op == Op::Ret
+      term = block.terminator
+      return false unless term.args.size == 1 && bit_test?(term.args[0])
+      returns = returns + 1
+    end
+    return returns > 0
+  end
+  bit_test?(test)
+end
+
+def bit_test?(value : Value) : Bool
+  return false unless value.is_a?(Inst)
+  test = value.as(Inst)
+  return false unless test.op == Op::ICmp && test.args.size == 2
+  return false unless test.aux_int == IntPredicate::EQ.value.to_i64 || test.aux_int == IntPredicate::NE.value.to_i64
+  left = test.args[0]
+  right = test.args[1]
+  if left.is_a?(Inst) && left.as(Inst).op == Op::ConstInt && left.as(Inst).aux_int == 0_i64
+    left = test.args[1]
+    right = test.args[0]
+  end
+  right.is_a?(Inst) && right.as(Inst).op == Op::ConstInt && right.as(Inst).aux_int == 0_i64 &&
+    left.is_a?(Inst) && left.as(Inst).op == Op::And
+end
+
+def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Inst, cond : Value, arm : Block, bypass : Block, taken_on_true : Bool) : Bool
+  return false if arm == head || bypass == head || arm == bypass || arm == fn.blocks[0] || bypass == fn.blocks[0]
+  return false if arm.loop_id != 0 || bypass.loop_id != 0 || arm.no_vectorize || bypass.no_vectorize
+  return false unless arm.preds.size == 1 && arm.preds[0] == head && bypass.preds.size == 1 && bypass.preds[0] == head
+  return false unless bypass.insts.size == 1 && bypass.terminator.op == Op::Br && bypass.terminator.loop_mark == 0
+  join = bypass.terminator.targets[0]
+  return false if join == head || join == arm || join == bypass
+  return false unless arm.insts.size == 5
+  calc = arm.insts[0]
+  result = arm.insts[1]
+  overflow = arm.insts[2]
+  hint = arm.insts[3]
+  check = arm.insts[4]
+  return false unless calc.op == Op::Intrinsic && calc.aux.is_a?(IntrinsicAux) && calc.args.size == 2
+  id = calc.aux.as(IntrinsicAux).id
+  return false unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::UAddOverflow || id == IntrinsicId::SSubOverflow || id == IntrinsicId::USubOverflow
+  x = calc.args[0]
+  k = calc.args[1]
+  return false unless x.type.int? && k.is_a?(Inst) && k.as(Inst).op == Op::ConstInt && k.as(Inst).aux_int == 1_i64 && k.type == x.type
+  return false unless result.op == Op::ExtractValue && result.aux_int == 0_i64 && result.args.size == 1 && result.args[0] == calc
+  return false unless overflow.op == Op::ExtractValue && overflow.aux_int == 1_i64 && overflow.args.size == 1 && overflow.args[0] == calc
+  return false unless hint.op == Op::Intrinsic && hint.aux.is_a?(IntrinsicAux) && hint.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1 && hint.args.size == 2 && hint.args[0] == overflow
+  return false unless check.op == Op::CondBr && check.loop_mark == 0 && check.args.size == 1 && check.args[0] == hint && check.targets.size == 2
+  return false unless du.use_count(calc) == 2 && du.use_count(overflow) == 1 && du.use_count(hint) == 1
+  normal = check.targets[1]
+  failure = check.targets[0]
+  return false if normal == failure || normal == head || normal == arm || normal == bypass || normal == join
+  return false if failure == head || failure == arm || failure == bypass || failure == normal || failure == join
+  return false unless normal.preds.size == 1 && normal.preds[0] == arm && normal.loop_id == 0 && !normal.no_vectorize
+  return false unless normal.insts.size == 1 && normal.terminator.op == Op::Br && normal.terminator.loop_mark == 0 && normal.terminator.targets[0] == join
+  return false unless failure.insts.empty? || failure.insts[0].op != Op::Phi
+  return false unless join.preds.size == 2 && join.preds.includes?(bypass) && join.preds.includes?(normal)
+  return false if join.insts.empty? || join.insts[0].op != Op::Phi
+  phi = join.insts[0]
+  return false if join.insts.size > 1 && join.insts[1].op == Op::Phi
+  return false unless phi.args.size == 2 && phi.targets.size == 2 && phi.type == x.type
+  normal_index = phi.targets[0] == normal ? 0 : 1
+  bypass_index = 1 - normal_index
+  return false unless phi.targets[normal_index] == normal && phi.args[normal_index] == result && phi.targets[bypass_index] == bypass && phi.args[bypass_index] == x
+  return false unless du.use_count(result) == 1
+
+  # A branch observes undef once. Both selects must observe that same choice.
+  choice = new_inst(Op::Freeze, cond.type, [cond] of Value)
+  zero = new_inst(Op::ConstInt, x.type, [] of Value)
+  yes = taken_on_true ? k : zero
+  no = taken_on_true ? zero : k
+  selected = new_inst(Op::Select, x.type, [choice, yes, no] of Value)
+  calc.args[1] = selected
+  no_overflow = new_inst(Op::ConstInt, overflow.type, [] of Value)
+  flag_yes = taken_on_true ? overflow : no_overflow
+  flag_no = taken_on_true ? no_overflow : overflow
+  safe_flag = new_inst(Op::Select, overflow.type, [choice, flag_yes, flag_no] of Value)
+  hint.args[0] = safe_flag # mutation ifconv-unconditional: discard both conditions
+  head.insts.pop
+  head.insts << choice
+  head.insts << selected
+  arm.insts.each do |inst|
+    head.insts << inst
+    head.insts << safe_flag if inst == overflow
+  end
+  du.uses(phi).each { |use| use.user.args[use.index] = result }
+  join.insts.shift
+  kept = [] of Block
+  fn.blocks.each { |block| kept << block unless block == arm || block == bypass }
+  fn.blocks[0, fn.blocks.size] = kept
+  true
+end

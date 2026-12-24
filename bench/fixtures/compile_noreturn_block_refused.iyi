@@ -1,0 +1,12 @@
+# A call with an argument that never returns is untyped for hosted until its cleanup (call.cr:113-114), so a block that ends
+# with one gives `map` nothing to bind its free output to: "can't infer block return type" (bench/selfhost_compile_exercise.sh).
+def foo(x)
+  true
+end
+
+def top : Nil
+  r = [1, 2].map { |i| foo(raise "x") }
+  puts r.size
+end
+
+top

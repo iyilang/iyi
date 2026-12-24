@@ -1,0 +1,176 @@
+@[Unsafe("the selector folds raw addresses and constant stores, which this program reads back")]
+# Addresses the selector folds into the access: an integer base plus a constant or a scaled index (1, 2, 4, 8) made with
+# plain adds and shifts, read and written more than once (a read-modify-write names one address twice), a negative
+# displacement, a displacement and an index together, two registers added, and the fields of an object read and
+# written in different blocks. A wrong scale, a dropped displacement or an index taken from the wrong operand shows in a sum.
+import std/int
+
+@[NoInline]
+def id(x : Int32) : Int32
+  x
+end
+
+class Cell
+  property a : Int64
+  property b : Int64
+  property c : Int64
+
+  def initialize
+    @a = 0_i64
+    @b = 0_i64
+    @c = 0_i64
+  end
+
+  # The address of a field is read as a number as well as loaded and stored through: it is a value of its own.
+  def gap : Int64
+    pb = pointerof(@b)
+    pb[0] = pb[0] &+ 4_i64
+    (pb.address &- pointerof(@a).address).to_i64 &+ pb[0]
+  end
+end
+
+def bump(cell : Cell, n : Int32, flip : Bool) : Int64
+  i = 0
+  while i < n
+    cell.a = cell.a &+ 3_i64
+    if flip
+      cell.b = cell.b &+ cell.a
+    else
+      cell.c = cell.c &- cell.a
+    end
+    cell.a = cell.a &+ cell.b &- cell.c
+    flip = !flip
+    i += 1
+  end
+  cell.a &* 7_i64 &+ cell.b &* 5_i64 &+ cell.c
+end
+
+def words(n : Int32) : UInt64
+  base = Pointer(UInt64).malloc(n.to_u64 &+ 4_u64)
+  i = 0
+  while i < n &+ 4
+    base[i] = (i.to_u64 &* 1000003_u64) &+ 17_u64
+    i += 1
+  end
+  other = Pointer(UInt64).malloc(n.to_u64 &+ 4_u64)
+  i = 0
+  while i < n &+ 4
+    other[i] = (i.to_u64 &* 7919_u64) &+ 3_u64
+    i += 1
+  end
+  s = 0_u64
+  i = 0
+  while i < n
+    s = s &+ Pointer(UInt64).new(other.address &+ ((i &+ 1).to_u64 << 3))[0]
+    s = s &+ Pointer(UInt64).new(other.address &+ ((i &+ 2).to_u64 << 3) &+ 8_u64)[0] &* 5_u64
+    Pointer(UInt64).new(other.address &+ (i.to_u64 << 3) &+ 16_u64)[0] = s
+    p = Pointer(UInt64).new(base.address &+ (i.to_u64 << 3) &+ 16_u64)
+    s = s &+ p[0] &* (i.to_u64 &+ 1_u64)
+    p[0] = p[0] &+ 5_u64
+    p[0] = p[0] &* 3_u64
+    q = Pointer(UInt64).new(base.address &+ (i.to_u64 << 3))
+    s = s &+ q[0] &+ q[1]
+    s = s &+ Pointer(UInt64).new(base.address &+ (i.to_u64 << 3) &+ 24_u64)[0] &* 3_u64
+    i += 1
+  end
+  r = Pointer(UInt64).new(base.address &+ 32_u64 &- 8_u64)
+  s = s &+ r[0] &+ r[1]
+  s
+end
+
+def halves(n : Int32) : UInt64
+  base = Pointer(UInt16).malloc(n.to_u64 &+ 4_u64)
+  i = 0
+  while i < n &+ 4
+    base[i] = (i &* 37 &+ 5).unsafe_to_u16
+    i += 1
+  end
+  s = 0_u64
+  i = 0
+  while i < n
+    p = Pointer(UInt16).new(base.address &+ (i.to_u64 << 1) &+ 4_u64)
+    s = s &+ p[0].to_u64
+    p[0] = p[0] &+ 1_u16
+    s = s &+ p[0].to_u64 &* 3_u64
+    s = s &+ Pointer(UInt16).new(base.address &+ (i.to_u64 << 1) &+ 6_u64)[0].to_u64
+    i += 1
+  end
+  s
+end
+
+def quads(n : Int32) : UInt64
+  base = Pointer(UInt32).malloc(n.to_u64 &+ 4_u64)
+  i = 0
+  while i < n &+ 4
+    base[i] = (i &* 40503 &+ 11).unsafe_to_u32
+    i += 1
+  end
+  s = 0_u64
+  i = 0
+  while i < n
+    p = Pointer(UInt32).new(base.address &+ (i.to_u64 << 2))
+    s = s &+ p[0].to_u64 &+ p[2].to_u64
+    s = s &+ Pointer(UInt32).new(base.address &+ (i.to_u64 << 2) &+ 12_u64)[0].to_u64
+    p[1] = p[1] ^ 255_u32
+    i += 1
+  end
+  s &+ base[1].to_u64
+end
+
+def bytes(n : Int32) : UInt64
+  base = Pointer(UInt8).malloc(n.to_u64 &+ 8_u64)
+  i = 0
+  while i < n &+ 8
+    base[i] = (i &* 13 &+ 1).unsafe_to_u8
+    i += 1
+  end
+  s = 0_u64
+  i = 0
+  off = (n &+ 3).to_u64
+  while i < n
+    p = Pointer(UInt8).new(base.address &+ i.to_u64)
+    s = s &+ p[0].to_u64
+    s = s &+ Pointer(UInt8).new(base.address &+ i.to_u64 &+ off)[0].to_u64
+    t = Pointer(UInt8).new(base.address &+ off &- i.to_u64)
+    s = s &+ t[0].to_u64 &* 2_u64
+    t[0] = t[0] &+ 1_u8
+    i += 1
+  end
+  s
+end
+
+def floats(n : Int32) : Float64
+  a = Pointer(Float64).malloc(n.to_u64 &+ 2_u64)
+  b = Pointer(Float64).malloc(n.to_u64 &+ 2_u64)
+  i = 0
+  while i < n &+ 2
+    a[i] = 0.0
+    b[i] = 0.0
+    i += 1
+  end
+  i = 0
+  while i < n
+    a[i] = a[i] + i.to_f64 * 1.5
+    b[i] = i.to_f64 * 0.25 + 1.0
+    a[i &+ 1] = a[i &+ 1] + b[i]
+    i += 1
+  end
+  s = 0.0
+  i = 0
+  while i < n &+ 2
+    s = s + a[i] * (i &+ 1).to_f64 + b[i]
+    i += 1
+  end
+  s
+end
+
+c = Cell.new
+c.a = 10_i64
+puts c.gap
+puts floats(id(9))
+puts bump(Cell.new, id(10), true)
+puts bump(Cell.new, id(11), false)
+puts words(id(9))
+puts halves(id(9))
+puts quads(id(9))
+puts bytes(id(9))

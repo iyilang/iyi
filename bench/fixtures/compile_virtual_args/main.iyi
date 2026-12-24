@@ -1,0 +1,38 @@
+# A class with subclasses is held as its virtual type wherever a type is written: the input of a block a generic def asks for
+# (`&block : String, E -> String` with E bound to `Err`), and the arguments of a generic written in a def with free variables
+# (`{String, Err}` in a proc literal of `def f(x : T) forall T`). A value of a subclass keeps its own class there.
+class Err
+end
+
+class Blank < Err
+end
+
+class Other < Err
+end
+
+def reg(type : E.class, e : Err, &block : String, E -> String) : String forall E
+  e.is_a?(E) ? block.call("x", e) : "no"
+end
+
+def through(type : E.class, e : Err, &block : String, E -> String) : String forall E
+  pr = ->(pair : {String, Err}) : String? {
+    f = pair[1]
+    f.is_a?(E) ? block.call(pair[0], f) : nil
+  }
+  pr.call({"a", e}).to_s
+end
+
+def tuple_in_generic(x : T) : String forall T
+  pr = ->(pair : {String, Err}) : String? {
+    pair[1].class.to_s
+  }
+  pr.call({"a", Blank.new}).to_s
+end
+
+puts reg(Err, Blank.new) { |s, e| s + e.class.to_s }
+puts reg(Blank, Blank.new) { |s, e| s + e.class.to_s }
+puts reg(Other, Blank.new) { |s, e| s + e.class.to_s }
+puts through(Err, Other.new) { |s, e| s + e.class.to_s }
+puts through(Blank, Other.new) { |s, e| s + e.class.to_s }
+puts tuple_in_generic(1)
+puts tuple_in_generic("s")

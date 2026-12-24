@@ -2073,6 +2073,7 @@ pub class Formatter < Visitor
       format_nested_with_end(block.body)
     elsif @token.type == TokenKind::OP_LCURLY
       write_token(" ", TokenKind::OP_LCURLY)
+      skip_space(@indent + 2)
       if !block.args.empty?
         write_token(" ", TokenKind::OP_BAR)
         block.args.each_with_index do |arg, i|
@@ -2088,15 +2089,28 @@ pub class Formatter < Visitor
           end
         end
         skip_space_or_newline
-        write_token(TokenKind::OP_BAR, " ")
-      else
-        write(" ")
+        write_token(TokenKind::OP_BAR)
+        skip_space(@indent + 2)
       end
-      skip_space
       next_token_skip_space_or_newline if @token.type == TokenKind::OP_SEMICOLON
-      accept(block.body)
-      skip_space_or_newline
-      write_token(" ", TokenKind::OP_RCURLY)
+      if @token.type == TokenKind::NEWLINE || @wrote_newline
+        format_nested(block.body)
+        skip_space_or_newline
+        write_indent(@indent)
+      else
+        unless block.body.is_a?(Nop)
+          write(" ")
+          accept(block.body)
+        end
+        skip_space_or_newline
+        if @wrote_comment
+          write_line
+          write_indent(@indent)
+        else
+          write(" ")
+        end
+      end
+      write_token(TokenKind::OP_RCURLY)
     else
       write(" ") if needs_space
       write_token(TokenKind::OP_AMP)
@@ -3902,6 +3916,9 @@ pub class Formatter < Visitor
         end
       end
 
+      unless @line_output.to_s.strip.empty?
+        @comment_columns[@comment_columns.size - 1] = @column
+      end
       @wrote_comment = true
       write(value)
       next_token_skip_space
@@ -3997,12 +4014,11 @@ pub class Formatter < Visitor
     # As hosted's finish, `last: true`: comments after the file's only statement keep the blank line before them.
     skip_space_or_newline(last: true)
     result = rstrip(@output.to_s)
-    unless @when_infos.empty? && @assign_infos.empty?
-      lines = result.split('\n')
-      align_infos(lines, @when_infos)
-      align_infos(lines, @assign_infos)
-      result = lines.join("\n")
-    end
+    lines = result.split('\n')
+    align_infos(lines, @when_infos)
+    align_infos(lines, @assign_infos)
+    align_comments(lines)
+    result = lines.join("\n")
     if @shebang && result.starts_with?("# !")
       result = "#!" + result[3, result.bytesize - 3]
     end
@@ -4059,6 +4075,54 @@ pub class Formatter < Visitor
     end
     padding << line[middle, line.bytesize - middle]
     lines[info.line] = padding.to_s
+    if column = @comment_columns[info.line]
+      @comment_columns[info.line] = column + gap
+    end
+  end
+
+  # Align consecutive inline comments. Non-ASCII runs retain their existing
+  # spacing until the formatter can measure the hosted terminal cell widths.
+  private def align_comments(lines : Array(String)) : Nil
+    i = 0
+    while i < lines.size
+      if @comment_columns[i]
+        first = i
+        widest = 0
+        ascii = true
+        while i < lines.size && (column = @comment_columns[i])
+          j = 0
+          while j < column
+            ascii = false if lines[i].byte_at(j) >= 128_u8
+            j = j + 1
+          end
+          widest = column if column > widest
+          i = i + 1
+        end
+        if ascii
+          j = first
+          while j < i
+            if column = @comment_columns[j]
+              gap = widest - column
+              if gap > 0
+                line = lines[j]
+                padding = FormatterBuffer.new(line.bytesize + gap)
+                padding << line[0, column]
+                k = 0
+                while k < gap
+                  padding << " "
+                  k = k + 1
+                end
+                padding << line[column, line.bytesize - column]
+                lines[j] = padding.to_s
+              end
+            end
+            j = j + 1
+          end
+        end
+      else
+        i = i + 1
+      end
+    end
   end
 
   def write_keyword(kw : Keyword) : Nil

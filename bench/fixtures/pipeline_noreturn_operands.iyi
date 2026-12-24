@@ -1,0 +1,85 @@
+# An operand that never returns ends the construct that holds it (hosted cleanup_transformer.cr: transform(If), transform(While),
+# transform(Cast), transform(Call), transform(TupleLiteral)): a condition that never returns is the whole `if`, `unless`, `while`,
+# `&&`, `||` or ternary, a call with an argument or receiver that never returns is that operand, and so is a tuple literal's
+# element. The IR the port made after the `unreachable` of such an operand failed the verifier ("block entry has a terminator
+# before its last instruction"). Every case is typed and lowered, and none of them is reached but the last, which panics as hosted's
+# program does.
+def foo(x)
+  true
+end
+
+def foo2(a, b)
+  a
+end
+
+def nr
+  raise "n"
+end
+
+class K
+  def m(x)
+    1
+  end
+end
+
+def conditions(run : Bool) : Int32
+  return 0 unless run
+  puts(1) if foo(raise "x")
+  puts(2) unless foo(raise "x")
+  puts(3) if raise "x"
+  puts(4) if foo2(1, raise "x")
+  puts(5) if K.new.m(raise "x")
+  puts(6) if !(raise "x")
+  puts(7) if !(nr)
+  puts(8) if foo(nr)
+  x = foo(raise "x") ? 1 : 2
+  y = (raise "x") ? 1 : 2
+  puts(9) if foo(raise "x") && true
+  puts(10) if true && foo(raise "x")
+  puts(11) if foo(raise "x") || true
+  puts(12) if false || foo(raise "x")
+  if foo(raise "x")
+    puts 13
+  else
+    puts 14
+  end
+  unless foo(raise "x")
+    puts 15
+  else
+    puts 16
+  end
+  while foo(raise "x")
+    puts 17
+  end
+  while raise "x"
+    puts 18
+  end
+  z = if foo(raise "x")
+        1
+      else
+        2
+      end
+  puts({1, raise "x"}.size)
+  w = {a: 1, b: raise("x")}
+  puts(foo({1, raise "x"}))
+  u = {foo(raise "x"), 2}
+  0
+end
+
+def operands(run : Bool) : Int32
+  return 0 unless run
+  puts((raise "x").to_s)
+  puts(foo2(foo(raise "x"), 2))
+  puts(K.new.m(foo(1) && raise("x")))
+  v = foo2(1, raise "x")
+  puts(v)
+  (raise "x").as(Int32)
+  (foo(raise "x")).as?(Int32)
+  0
+end
+
+puts conditions(false)
+puts operands(false)
+puts "start"
+puts(1) if foo(raise "x")
+puts "end"

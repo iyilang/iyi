@@ -1,0 +1,25 @@
+; iyi-ir 1
+source_filename = "copy_index_used_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; the index is read after the loop, outside any phi
+declare void @touch()
+define internal i32 @f(ptr %dst, ptr %src, i32 %count) {
+entry:
+  br label %while
+while:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %c = icmp slt i32 %i, %count
+  br i1 %c, label %body, label %fail
+body:
+  %x = sext i32 %i to i64
+  %sp = getelementptr inbounds i8, ptr %src, i64 %x
+  %v = load i8, ptr %sp, align 1
+  %dp = getelementptr inbounds i8, ptr %dst, i64 %x
+  store i8 %v, ptr %dp, align 1
+  %next = add nsw i32 %i, 1
+  br label %while
+fail:
+  ret i32 %i
+}

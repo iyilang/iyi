@@ -7,6 +7,7 @@ src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/translate.iyi 2
 src/compiler/backend/native.iyi 3
 src/compiler/collector_growth.iyi 3
+src/compiler/command/build_inputs.iyi 4
 src/compiler/command/daemon.iyi 5
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2
@@ -16,12 +17,12 @@ src/compiler/compiler.iyi 4
 src/compiler/exception_handlers.iyi 2
 src/compiler/foundation/enums.iyi 4
 src/compiler/foundation/errors.iyi 2
-src/compiler/foundation/location.iyi 5
+src/compiler/foundation/location.iyi 8
 src/compiler/foundation/string_pool.iyi 4
 src/compiler/foundation/working_dir.iyi 4
 src/compiler/ir/builder.iyi 2
 src/compiler/ir/function.iyi 7
-src/compiler/ir/inst.iyi 18
+src/compiler/ir/inst.iyi 19
 src/compiler/ir/intrinsics.iyi 3
 src/compiler/ir/layout.iyi 3
 src/compiler/ir/module.iyi 2
@@ -37,6 +38,8 @@ src/compiler/ir/opt/edit.iyi 2
 src/compiler/ir/opt/effects.iyi 2
 src/compiler/ir/opt/escape.iyi 13
 src/compiler/ir/opt/fold.iyi 2
+src/compiler/ir/opt/idiom.iyi 2
+src/compiler/ir/opt/ifconv.iyi 1
 src/compiler/ir/opt/inline.iyi 2
 src/compiler/ir/opt/layout.iyi 2
 src/compiler/ir/opt/licm.iyi 2
@@ -45,6 +48,7 @@ src/compiler/ir/opt/pipeline.iyi 5
 src/compiler/ir/opt/prove.iyi 5
 src/compiler/ir/opt/simplify.iyi 2
 src/compiler/ir/opt/sroa.iyi 4
+src/compiler/ir/opt/stack_share.iyi 5
 src/compiler/ir/opt/switch.iyi 3
 src/compiler/ir/parser.iyi 8
 src/compiler/ir/printer.iyi 2
@@ -61,8 +65,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-# file shrank: the file declares 5 types and every one is identical; this row was 6 while the file declared more
-src/compiler/loader.iyi 5
+src/compiler/loader.iyi 7
 src/compiler/lower/abi/aarch64.iyi 2
 src/compiler/lower/asm.iyi 2
 src/compiler/lower/block.iyi 2
@@ -88,7 +91,8 @@ src/compiler/lower/phi.iyi 2
 src/compiler/lower/preempt.iyi 2
 src/compiler/lower/primitives.iyi 3
 src/compiler/lower/proc.iyi 2
-src/compiler/lower/program.iyi 6
+# file shrank: the file declares 5 types and every one is identical; this row was 6 while the file declared more
+src/compiler/lower/program.iyi 5
 # file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
 src/compiler/lower/symbols.iyi 1
 src/compiler/lower/type_id.iyi 2
@@ -97,17 +101,30 @@ src/compiler/lower/unions.iyi 2
 src/compiler/macros/answers.iyi 2
 # file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
 src/compiler/macros/ast.iyi 4
-src/compiler/macros/confinement.iyi 5
+# file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
+src/compiler/macros/confinement.iyi 4
 src/compiler/macros/engine.iyi 5
 # file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
 src/compiler/macros/interpreter.iyi 4
 src/compiler/macros/macro_parser.iyi 3
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
 src/compiler/macros/methods.iyi 3
+src/compiler/macros/numbers.iyi 2
 src/compiler/macros/runner.iyi 9
 src/compiler/macros/site_scan.iyi 5
 src/compiler/macros/target_flags.iyi 4
 src/compiler/macros/type_facts.iyi 7
+src/compiler/mod/cache.iyi 2
+src/compiler/mod/fetcher.iyi 2
+src/compiler/mod/installer.iyi 2
+src/compiler/mod/modfile.iyi 5
+src/compiler/mod/proxy.iyi 4
+src/compiler/mod/reach.iyi 3
+src/compiler/mod/resolution.iyi 4
+src/compiler/mod/resolver.iyi 3
+src/compiler/mod/sum.iyi 3
+src/compiler/mod/sumdb.iyi 17
+src/compiler/mod/zip.iyi 3
 src/compiler/native/aarch64/abi.iyi 1
 src/compiler/native/aarch64/asm.iyi 6
 # file shrank: the file declares 3 types and every one is identical; this row was 5 while the file declared more
@@ -115,12 +132,13 @@ src/compiler/native/aarch64/encode.iyi 3
 src/compiler/native/aarch64/fold.iyi 4
 src/compiler/native/aarch64/isel.iyi 4
 src/compiler/native/aarch64/opcodes.iyi 2
+src/compiler/native/aarch64/peephole.iyi 2
 src/compiler/native/aarch64/regs.iyi 4
 src/compiler/native/amd64/abi.iyi 2
 src/compiler/native/amd64/asm.iyi 5
 src/compiler/native/amd64/encode.iyi 5
 src/compiler/native/amd64/encode_fn.iyi 3
-src/compiler/native/amd64/isel.iyi 4
+src/compiler/native/amd64/isel.iyi 5
 src/compiler/native/amd64/opcodes.iyi 2
 src/compiler/native/amd64/peephole.iyi 1
 src/compiler/native/amd64/regs.iyi 4
@@ -147,9 +165,11 @@ src/compiler/native/mir.iyi 18
 src/compiler/native/mir_clean.iyi 1
 src/compiler/native/mir_const.iyi 1
 src/compiler/native/obj/coff.iyi 5
+src/compiler/native/obj/dwarf.iyi 2
 src/compiler/native/obj/elf.iyi 5
 src/compiler/native/obj/macho.iyi 6
 src/compiler/native/obj/object.iyi 21
+src/compiler/native/obj/pdb.iyi 2
 src/compiler/native/regalloc.iyi 1
 src/compiler/native/regalloc_linear.iyi 3
 src/compiler/native/rt/builtins_text.iyi 4
@@ -171,7 +191,7 @@ src/compiler/semantic/call.iyi 4
 src/compiler/semantic/call_error.iyi 3
 src/compiler/semantic/call_nodes.iyi 3
 src/compiler/semantic/cleanup.iyi 3
-src/compiler/semantic/closured_hints.iyi 3
+src/compiler/semantic/closured_hints.iyi 4
 src/compiler/semantic/closures.iyi 8
 src/compiler/semantic/cover.iyi 3
 src/compiler/semantic/default_arguments.iyi 2
@@ -183,7 +203,8 @@ src/compiler/semantic/late_instances.iyi 2
 src/compiler/semantic/lib_call.iyi 4
 src/compiler/semantic/literal_expander.iyi 3
 src/compiler/semantic/macro_bindings.iyi 3
-src/compiler/semantic/main_visitor.iyi 42
+# file shrank: the file declares 45 types and every one is identical; this row was 46 while the file declared more
+src/compiler/semantic/main_visitor.iyi 45
 src/compiler/semantic/match.iyi 9
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4
@@ -195,7 +216,7 @@ src/compiler/semantic/share.iyi 5
 src/compiler/semantic/share_boundary.iyi 4
 src/compiler/semantic/share_reach.iyi 11
 src/compiler/semantic/spawn_placement.iyi 18
-src/compiler/semantic/top_level.iyi 66
+src/compiler/semantic/top_level.iyi 67
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4

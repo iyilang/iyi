@@ -393,6 +393,12 @@ visibility_build() {
       echo "decisive: the port refuses $fixture, which hosted builds: ${first#iyi-compile-native: bodies: }"
       return 1
     fi
+    # A refusal with a place prints hosted's `Error: <message>` over its `source:` line.
+    first="$(grep -m 1 '^Error: ' "$WORK/visibility.allowed.log")"
+    if [ -n "$first" ]; then
+      echo "decisive: the port refuses $fixture, which hosted builds: ${first#Error: }"
+      return 1
+    fi
     echo "INVALID PROOF: $fixture failed without a refusal" >&9
     cat "$WORK/visibility.allowed.log" >&9
     return 2
@@ -595,10 +601,14 @@ bodies_cast_class_nilable.iyi	can't cast to Reference yet
 bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32
 bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
 bodies_free_name_cast_ambiguous_exact.iyi	ambiguous call, implicit cast of 1_u8 matches all of Int32, Int64
+bodies_free_name_cast_ambiguous_named.iyi	ambiguous call, implicit cast of 12_i8 matches all of Int32, Int64
 bodies_free_name_cast_ambiguous_closed.iyi	ambiguous call, implicit cast of 300 matches all of Int64, Float64
 bodies_named_tuple_overload_abstract.iyi	can't use Int as a generic type argument yet, use a more specific type
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
+bodies_generic_unused_null.iyi	undefined method 'null' for Pointer(UInt8).class
+bodies_generic_unused_mismatch.iyi	instance variable '@x' of GenUnusedMismatch(Int8) must be Int32, not String
+bodies_generic_unused_infer.iyi	can't infer the type of instance variable '@x' of GenUnusedInfer(T)
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
 TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 267)"
@@ -635,6 +645,7 @@ bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n
 bodies_regex_literal.iyi	123\nfalse\ntrue\ntrue\nb\ntrue\nIGNORE_CASE | EXTENDED\ntrue\na/b\n1.25\nccd\nIGNORE_CASE\nc+d\n6\noo,-\ntrue\nfalse
 bodies_regex_literal_sites.iyi	num\nword\nother\nzz\nx\nabc\nqq\nrr\nee\nee\n0+\ni\n1+\ni\n2+\ni\ndflt\nBb\nxy\ntrue\n/a/
 bodies_read_ivar_generic.iyi	true\nfalse\n2\ntrue\nfalse
+bodies_generic_unused_allowed.iyi	true\nGenUnusedSub
 bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\nfalse\n8\n/a b/x\n/a\/b/i\n%r()\n/\ #{x}/\n/a#{x}\/b#{x}/i\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
 bodies_macro_string_text.iyi	"a#{x}c"\n8\n"a#{x.size}\\n\\"q\\"c"\n20\n"\\#{b}"\n7\n"a\\#{b}c#{x}"\n13\n"#{x}\\#{x}"\n11\n"a\\#{b}#{x}"\n12\n"tab\\there\\e[0m\\u0000end"\n25\n"é日本\\u200B😀"\n12\n"#{x ? "q\\"r" : "s"}"\n21\n"#{1 + 2}#{:a}"\n15\na#{b}c\n6\nline\nbreak\n10\n#{\n2\n\\#\n2\n"a\\#{b}"\n8\n'\\n'\n'\\''\n'"'\n'\\\\'\n'\\u0001'\n'é'\n'#'\n"\\#{b}"\n:"\\"\\\\\\#{b}\\""\n"a b\\n"\n:"\\"a b\\\\n\\""\n"ab"\n[:i, :m, :x] of ::Symbol\n"a#{x}c"\n[:m] of ::Symbol\n""\n[] of ::Symbol
 bodies_macro_expr_text.iyi	"#{arr.map do |e| "#{e}" end}"\n"#{(x\ny)}"\n"#{(->(a : Int32) do\n  a\nend).call(1)}"\narr.map do |e| e end\narr.map do |e|\n  e\nend\narr.map do |e|\n  e\n  e\nend\narr.map do |e|\n  arr.map do |f|\n    f\n  end\nend\narr.each do\nend\n(x\ny)\n(x\ny)\nbegin\n  x\n  y\nend\n->(a : Int32) do\n  a\nend\n-> do\n  x\nend\n->(a : Int32) do\n  a\n  a\nend\n->(a : Int32) : Int32 do\n  a\nend\n[1, 2].size\n([] of Int32).size\n{1 => 2}.size\n{1, 2}.size\nx[1].foo\nx[1] = 2\nx.foo = 2\n-x\n(!x).foo\n(x + 1).foo\nx + (y + 1)\n(x.as(Int32)).foo\narr.map(&.to_s)\narr.map do |e|\n  if e\n    1\n  elsif x\n    2\n  else\n    3\n  end\nend\narr.map do |e|\n  if e\n    2\n  else\n    1\n  end\nend\narr.each do |e|\n  while e\n    x\n    y\n  end\nend\narr.each do |e|\n  while !e\n    x\n  end\nend\n"#{(begin\n  x\n  y\nend)}"\n30\n10\n["a", x, "b"]\n3\n[x, y]\n2\n[1, 2]
@@ -644,7 +655,7 @@ bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int3
 bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
-bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString
+bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested\nString\nString\nTuple(Char, Int64)
 bodies_with_yield_autocast_virtual.iyi	scope-i64\nown-h
 bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 bodies_with_yield_macro.iyi	7
@@ -821,6 +832,17 @@ else
   echo "  FAIL: the port's type checks differ from hosted's"
   status=1
 fi
+# A generic class's initializers are typed in every instance it makes (T19Macro2; hosted GenericClassType#instantiate): in one a
+# superclass, a type argument or `sizeof` only names, and a variable hosted cannot guess is refused where the class is read.
+body_prove prove_mutation "the initializers of a generic instance nothing allocates are not typed" "$REPO/src/compiler/lower/program.iyi" \
+  '  typed.visitor.type_unallocated_instance_initializers' '  nil' -- typecheck_at_expected 'bodies_generic_unused_*' || status=1
+body_prove prove_mutation "a generic class's variable hosted cannot guess is read as typed" "$MAIN_VISITOR" \
+  '        if @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' \
+  '        if false && @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
+body_prove prove_mutation "a number literal does not take the type an initializer declares" "$MAIN_VISITOR" \
+  '            cast = assign_autocast(value, val_type, declared)' '            cast = val_type' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
+body_prove prove_mutation "a variable the port cannot guess is refused in an instance nothing allocates here" "$MAIN_VISITOR" \
+  $'          elsif !lenient\n            refuse(value, "the type of instance variable' $'          else\n            refuse(value, "the type of instance variable' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
 body_prove prove_mutation "a private type after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if false' -- typecheck_at_expected bodies_private_type_path.iyi || status=1
@@ -1134,8 +1156,8 @@ body_prove prove_mutation "a parameter is written without its external name when
   '    if @external_name != @name' \
   '    if true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "an interpolation holds a do block as hosted reads it" "$REPO/src/compiler/syntax/parser.iyi" \
-  '        interp_exp = preserve_stop_on_do { parse_expression }' \
-  '        interp_exp = parse_expression' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+  '    expression = preserve_stop_on_do { parse_expression }' \
+  '    expression = parse_expression' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "a string literal ends where its closing quote does, so a block holding it is one line" "$REPO/src/compiler/syntax/parser.iyi" \
   '      interpolation = StringInterpolation.new(nodes).at(location).at_end(@delimiter_end_location)' \
   '      interpolation = StringInterpolation.new(nodes).at(location)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
@@ -1216,12 +1238,18 @@ body_prove prove_mutation "a def with a free variable is tried with each argumen
 body_prove prove_mutation "a later argument is a cast of the type a bare free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
   '        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
   '        return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a call with named arguments only casts them to the type a free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
+  '    count = 1 if count == 0 && signature.named_args' \
+  '    count = 0 if count == 0 && signature.named_args' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
   '      return partial[0]' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
-  '    return arm_cast_ambiguity(matches, args) if cast' \
-  '    return arm_cast_ambiguity(matches, args) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    return arm_cast_ambiguity(matches, args, named_nodes) if cast' \
+  '    return arm_cast_ambiguity(matches, args, named_nodes) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a named argument's casts are recorded as a positional one's are" "$MAIN_VISITOR" \
+  '    while i < args.size + named_nodes.size' \
+  '    while i < args.size' -- typecheck_at_expected bodies_free_name_cast_ambiguous_named.iyi || status=1
 body_prove prove_mutation "a free variable the literal's own type binds records no cast" "$MAIN_VISITOR" \
   '              next if names_free' \
   '              next if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_exact.iyi || status=1

@@ -1,0 +1,16 @@
+; iyi-ir 1
+source_filename = "gep_nonzero_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i64 @one(ptr %p, i64 %x) {
+entry:
+  %g = getelementptr i64, ptr %p, i64 1
+  %v = load i64, ptr %g, align 8
+  %h = getelementptr i64, ptr %p, i64 %x
+  %w = load i64, ptr %h, align 8
+  %f = getelementptr { i64, i64 }, ptr %p, i64 0, i32 0
+  %y = load i64, ptr %f, align 8
+  %a = add i64 %v, %w
+  %b = add i64 %a, %y
+  ret i64 %b
+}

@@ -1,0 +1,10 @@
+; iyi-ir 1
+source_filename = "trunc_unknown_div_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i64 @trunc_unknown_div_keep(i128 %arg) {
+entry:
+  %n = trunc i128 %arg to i64
+  %q = sdiv i64 %n, 2
+  ret i64 %q
+}

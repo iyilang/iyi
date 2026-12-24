@@ -1678,13 +1678,13 @@ prove_mutation "a range iterated by for keeps an end hosted cannot execute" "$IN
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a range iterated by map keeps an end hosted cannot execute" "$INTERP" \
-  "      unless range_ends_read(range)" \
-  "      if false" \
+  "    unless range_ends_read(range)" \
+  "    if false" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a failure while map reads its range is reported at the end, not the call" "$INTERP" \
-  "          fail_at(call, failure.message)" \
-  "          @failure = failure" \
+  "        fail_at(call, failure.message)" \
+  "        @failure = failure" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a for collection is located in its own text, not the file" "$REPO/src/compiler/macros/macro_parser.iyi" \

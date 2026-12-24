@@ -1,0 +1,57 @@
+# That `x.as(T)` or `x.as?(T)` is truthy says nothing about x: every branch keeps x's own type.
+class Card
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+end
+
+def say(x : Int32) : String
+  "int #{x}"
+end
+
+def say(x : String) : String
+  "text #{x}"
+end
+
+def say(x : Bool) : String
+  "bool #{x}"
+end
+
+def say(x : Nil) : String
+  "nothing"
+end
+
+def told(x : Int32 | String | Bool | Nil) : Nil
+  if x.as?(Int32)
+    puts "number, #{say(x)}"
+  else
+    puts "other, #{say(x)}"
+  end
+end
+
+[1, "a", true, nil].each { |x| told(x) }
+
+def kept(x : Int32?) : Nil
+  if x.as(Int32?)
+    puts "then #{typeof(x)}"
+  else
+    puts "else #{typeof(x)}"
+  end
+end
+
+kept(1.as(Int32?))
+kept(nil.as(Int32?))
+
+n = 0
+v = 7.as(Int32 | Bool | Nil)
+until n > 1 || v.as?(Nil)
+  puts say(v)
+  n += 1
+  v = false
+end
+
+# The right side of the `||` is typed with a card that may be there.
+card = Card.new(7).as(Card?)
+puts (card.as(Card) || card.as(Card)).n
+[Card.new(8).as(Card?)].each { |held| puts (held.as(Card) || held.as(Card)).n }

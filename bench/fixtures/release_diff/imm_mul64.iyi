@@ -1,0 +1,16 @@
+# A checked multiply of a variable and a constant at the edge of Int64: the values that do not overflow print, and the one that
+# does panics the same way as hosted's, after the same output. The constant is the instruction's immediate.
+import std/int
+@[NoInline]
+def id(x : Int64) : Int64
+  x
+end
+
+def ok(x : Int64) : Int64
+  (x * 3_i64) &+ (x * -2147483648_i64)
+end
+
+[0_i64, 1_i64, -1_i64, 3000000000_i64].each do |v|
+  puts ok(id(v))
+end
+puts(id(4611686018427387904_i64) * 3_i64)

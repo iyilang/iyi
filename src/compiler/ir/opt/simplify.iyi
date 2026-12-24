@@ -10,7 +10,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{DefUse, Use, local_value?}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast, fold_overflow}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -317,6 +317,32 @@ class Simplifier
     end
   end
 
+  # An overflow intrinsic of two constants is two constants: its result and whether it overflowed.
+  def fold_constant_overflow(inst : Inst, id : IntrinsicId) : Bool
+    return false unless inst.args.size == 2 && inst.args[0].type.int? && inst.args[0].type == inst.args[1].type
+    a = int_value(inst.args[0])
+    b = int_value(inst.args[1])
+    return false if a.nil? || b.nil?
+    folded = fold_overflow(id, inst.args[0].type.bits, a.as(Int64), b.as(Int64))
+    return false if folded.nil?
+    uses = [] of Use
+    @du.uses(inst).each { |use| uses << use }
+    uses.each do |use|
+      return false unless use.user.op == Op::ExtractValue && use.index == 0 && (use.user.aux_int == 0_i64 || use.user.aux_int == 1_i64)
+    end
+    pair = folded.as({Int64, Bool})
+    uses.each do |use|
+      extract = use.user
+      if extract.aux_int == 0_i64
+        replace(extract, @builder.const_int(inst.args[0].type, canonical(inst.args[0].type.bits, pair[0])))
+      else
+        replace(extract, @builder.const_int(extract.type, pair[1] ? 1_i64 : 0_i64))
+      end
+    end
+    erase_unused(inst)
+    true
+  end
+
   def lower_overflow(inst : Inst, op : Op) : Bool
     uses = [] of Use
     @du.uses(inst).each { |use| uses << use }
@@ -373,6 +399,90 @@ class Simplifier
     nil
   end
 
+  # The greatest value `v` can have as an unsigned integer, when its instruction says so: a logical shift right by a
+  # constant, an and with a constant, a zero extension, a remainder by a constant. nil when nothing is known.
+  def unsigned_bound(v : Value) : UInt64?
+    return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits <= 64
+    inst = v.as(Inst)
+    bits = v.type.bits
+    all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_u64)
+    case inst.op
+    when Op::LShr
+      k = int_value(inst.args[1])
+      return nil if k.nil? || k.as(Int64) <= 0_i64 || k.as(Int64) >= bits.to_i64
+      all.unsafe_shr(k.as(Int64).to_u64) # lshr-bound
+    when Op::And
+      c = int_value(inst.args[1])
+      c = int_value(inst.args[0]) if c.nil?
+      return nil if c.nil?
+      c.as(Int64).unsafe_to_u64 & all
+    when Op::ZExt
+      from = inst.args[0].type
+      return nil unless from.int? && from.bits < bits
+      0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - from.bits).to_u64)
+    else
+      nil
+    end
+  end
+
+  # An unsigned compare of a value with a known bound against a constant that settles it: `x >> 3 > 2^63 - 1`.
+  def fold_bounded_icmp(inst : Inst) : Value?
+    return nil unless inst.args[0].type.int? && inst.args[0].type.bits <= 64
+    limit = unsigned_bound(inst.args[0])
+    c = int_value(inst.args[1])
+    return nil if limit.nil? || c.nil?
+    bits = inst.args[0].type.bits
+    all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr((64 - bits).to_u64)
+    k = c.as(Int64).unsafe_to_u64 & all
+    result = if inst.aux_int == IntPredicate::UGT.value.to_i64 && k >= limit.as(UInt64)
+               false
+             elsif inst.aux_int == IntPredicate::ULE.value.to_i64 && k >= limit.as(UInt64)
+               true
+             elsif inst.aux_int == IntPredicate::ULT.value.to_i64 && k > limit.as(UInt64)
+               true
+             elsif inst.aux_int == IntPredicate::UGE.value.to_i64 && k > limit.as(UInt64)
+               false
+             else
+               return nil
+             end
+    @builder.const_int(@mod.types.int1, result ? 1_i64 : 0_i64)
+  end
+
+  # `x < -2^(n-1) | x > 2^(n-1) - 1`, the failed range check of a checked narrowing, is `x != sext(trunc x to iN)`: the
+  # truncation and the sign extension are one instruction each, where the two compares and the or are three.
+  def outside_narrow_range(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits == 1 && inst.args.size == 2
+    return nil unless inst.args[0].is_a?(Inst) && inst.args[1].is_a?(Inst)
+    low = inst.args[0].as(Inst)
+    high = inst.args[1].as(Inst)
+    return nil unless low.op == Op::ICmp && high.op == Op::ICmp
+    if low.aux_int == IntPredicate::SGT.value.to_i64
+      swapped = low
+      low = high
+      high = swapped
+    end
+    return nil unless low.aux_int == IntPredicate::SLT.value.to_i64 && high.aux_int == IntPredicate::SGT.value.to_i64
+    x = low.args[0]
+    return nil unless x.type.int? && same_value?(x, high.args[0]) && !indeterminate?(x) && !pointer_derived?(x)
+    c1 = int_value(low.args[1])
+    c2 = int_value(high.args[1])
+    return nil if c1.nil? || c2.nil?
+    narrow = 8
+    while narrow <= 32
+      if narrow < x.type.bits && x.type.bits <= 64 && c1.as(Int64) == -(1_i64 << (narrow - 1)) && c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range
+        truncated = new_inst(Op::Trunc, @mod.types.int(narrow), [x] of Value)
+        insert_before(inst, truncated)
+        widened = new_inst(Op::SExt, x.type, [truncated] of Value)
+        insert_before(inst, widened)
+        differs = new_inst(Op::ICmp, inst.type, [x, widened] of Value, IntPredicate::NE.value.to_i64)
+        insert_before(inst, differs)
+        return differs
+      end
+      narrow = narrow * 2
+    end
+    nil
+  end
+
   def simplify(inst : Inst) : Nil
     return if @removed[inst]? || opaque?(inst)
     case inst.op
@@ -387,6 +497,7 @@ class Simplifier
     when Op::Add, Op::Sub, Op::Mul, Op::SDiv, Op::UDiv, Op::SRem, Op::URem, Op::Shl, Op::LShr, Op::AShr, Op::And, Op::Or, Op::Xor, Op::FAdd, Op::FSub, Op::FMul, Op::FDiv
       value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[1], inst.aux_int)
       value = identity(inst) unless value
+      value = outside_narrow_range(inst) if !value && inst.op == Op::Or
       replace(inst, value) if value
     when Op::FNeg
       if value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[0], inst.aux_int)
@@ -395,6 +506,7 @@ class Simplifier
     when Op::ICmp
       value = fold_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1])
       value = fold_range_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1]) unless value
+      value = fold_bounded_icmp(inst) unless value
       if !value && inst.args[0].type.int? && !wide_constant_pair?(inst.args[0], inst.args[1]) && same_value?(inst.args[0], inst.args[1]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
         value = reflexive_icmp(@builder, inst.aux_int)
       end
@@ -402,6 +514,11 @@ class Simplifier
     when Op::Trunc, Op::ZExt, Op::SExt
       if value = fold_cast(@builder, inst.op, inst.args[0], inst.type)
         replace(inst, value)
+      end
+    when Op::Gep
+      # One index and it is zero: the address is the base, whatever the element type.
+      if inst.args.size == 2 && int_value(inst.args[1]) == 0_i64 && inst.type == inst.args[0].type # gep-zero
+        replace(inst, inst.args[0])
       end
     when Op::Select
       if same_value?(inst.args[1], inst.args[2]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
@@ -435,7 +552,7 @@ class Simplifier
         if intrinsic.id == IntrinsicId::ExpectI1
           replace(inst, inst.args[0]) if int_value(inst.args[0])
         elsif op = overflow_op(intrinsic.id)
-          lower_overflow(inst, op)
+          lower_overflow(inst, op) unless fold_constant_overflow(inst, intrinsic.id)
         end
       end
     end

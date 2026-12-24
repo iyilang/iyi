@@ -1,0 +1,20 @@
+# A macro one file imported is found by a call written in the code of a macro that another file wrote (iyi-web's templates: `content_for`
+# in what a `run` program prints, located in a template): hosted keeps the modules a file imports on the program scope.
+import lib/dsl::*
+
+def page : String
+  render 1
+end
+
+puts page
+
+def other : String
+  ::Lib::Tpl::Tpl.page do |__b__|
+    content_for "t" do
+      puts "in other"
+    end
+    yield_content "t"
+  end
+end
+
+puts other

@@ -58,6 +58,7 @@ CORPUS=(
   "bench/fixtures/formatter_when_values.fixture"
   "bench/fixtures/formatter_lib_macro.fixture"
   "bench/fixtures/formatter_literal_lines.fixture"
+  "bench/fixtures/formatter_inline_alignment.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -310,6 +311,7 @@ sources.append("bench/fixtures/formatter_string_continuation.fixture")
 sources.append("bench/fixtures/formatter_when_values.fixture")
 sources.append("bench/fixtures/formatter_lib_macro.fixture")
 sources.append("bench/fixtures/formatter_trailing_comments.fixture")
+sources.append("bench/fixtures/formatter_inline_alignment.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -718,6 +720,23 @@ run_fixture_proof "aligned assigned numbers not right-aligned" \
   'align_infos(lines, @assign_infos)' \
   'lines.size' \
   "bench/fixtures/formatter_enum_body.fixture"
+
+# Legality proofs of #411 (jwaldrip): the inline comment alignment and the braces of an empty block are each what a fixture line pins.
+run_fixture_proof "consecutive inline comments keep their own columns" \
+  '        if ascii
+          j = first' \
+  '        if false
+          j = first' \
+  "bench/fixtures/formatter_inline_alignment.fixture"
+
+run_fixture_proof "an empty brace block gets two spaces between its braces" \
+  '        unless block.body.is_a?(Nop)
+          write(" ")
+          accept(block.body)
+        end' \
+  '        write(" ")
+        accept(block.body)' \
+  "bench/fixtures/formatter_inline_alignment.fixture"
 
 run_fixture_proof "wrapping operators not written as binary operators" \
   'name == "**" || name == "&+" || name == "&-" || name == "&*" || name == "&**"' \

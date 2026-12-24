@@ -12466,22 +12466,25 @@ pub class MainVisitor < TypeNodeHost
     node.obj.accept(self)
     ot = child_type(node.obj)
     return false if ot.nil?
-    owner : Type = ot.as(Type)
-    owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
-    if owner.is_a?(ModuleType)
-      if ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
-        set_type(node, ivar.type)
-        return false
+    # A union's variable is each member's, their types merged (hosted ReadInstanceVar#update, bindings.cr).
+    owners = ot.is_a?(UnionType) ? ot.as(UnionType).union_types : [ot.as(Type)]
+    merged : Type? = nil
+    owners.each do |owner|
+      owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+      ivar : MetaTypeVar? = nil
+      if owner.is_a?(ModuleType)
+        ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
+      elsif owner.is_a?(GenericClassInstanceType)
+        ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)
       end
-    end
-    if owner.is_a?(GenericClassInstanceType)
-      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)
-        set_type(node, ivar.type)
-        return false
+      if ivar.nil?
+        # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.
+        return refuse(node, untyped_variable(node, "instance variable", node.name, owner))
       end
+      merged = merged.nil? ? ivar.type : @program.type_merge(merged, ivar.type)
     end
-    # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.
-    refuse(node, untyped_variable(node, "instance variable", node.name, owner))
+    set_type(node, merged.as(Type))
+    false
   end
 
   # Hosted codegen expands an omitted magic default at the call, not at the def.

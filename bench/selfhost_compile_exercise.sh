@@ -1205,6 +1205,11 @@ c_layouts_port() {
 macro_node_fields_port() {
   prelude_port macro_node_fields "$REPO/bench/fixtures/compile_macro_node_fields" main.iyi
 }
+# A union stored into one of another alignment, a union's instance variable, the size of a module or an abstract struct.
+union_storage_port() {
+  prelude_port union_storage "$REPO/bench/fixtures/compile_union_storage" main.iyi \
+    && prelude_port union_storage "$REPO/bench/fixtures/compile_union_storage" main.iyi --release
+}
 macro_numbers_port() {
   prelude_port macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi
 }
@@ -2540,6 +2545,15 @@ if prelude_shipped error_contract_virtual "$REPO/bench/fixtures/compile_error_co
   echo "  compile_error_contract_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_error_contract_virtual.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a def declared to answer an error type diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_storage "$REPO/bench/fixtures/compile_union_storage" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_storage.txt" | head -32 | tr '\n' ' ')" = '5 whole {1, "x"} text  {1, "y"} 1.5 real {1, "z"} 1.5 real {1, "z"}  small {2, "s"} (Float64 | Int32 | String | Nil) (String | Nil) 7 7 170141183460469231731687303715884105727 seven seven 170141183460469231731687303715884105727 7.5 7.5 170141183460469231731687303715884105727 24 16 8 48 4 only ' ] \
+   && union_storage_port; then
+  echo "  compile_union_storage: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_storage.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a union's storage diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6142,6 +6156,21 @@ mutate_compiler_source "a yielded block's input type is the plain class" \
   '      input_type = TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def)))' \
   '      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))' \
   -- check_port_fn block_input_virtual_port
+mutate_compiler_source "a union is stored into one of another alignment as it is" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  $'  if low.typer.align_of(to_ir) != low.typer.align_of(from_ir)\n' \
+  $'  if false\n' \
+  -- check_port_fn union_storage_port
+mutate_compiler_source "the instance variable of a union's member is not converted to the union of them all" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  $'    member_value = upcast(low, member_value, own_type, node_type)\n' \
+  '' \
+  -- check_port_fn union_storage_port
+mutate_compiler_source "an abstract struct is measured without its subclasses" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  return TypeIndirection.remove_indirection(TypeQueries.virtual_type(type)) if type.struct?' \
+  '  return type if type.struct?' \
+  -- check_port_fn union_storage_port
 mutate_compiler_source "a captured block's input type is the plain class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \

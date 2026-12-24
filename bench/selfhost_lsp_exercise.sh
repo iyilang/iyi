@@ -41,9 +41,10 @@ install_iyi() {
 }
 
 # The library is each install's own.
-compare() {
-  env -u IYI_PATH "$PY" "$REPO/bench/selfhost_lsp_compare.py" --hosted "$WORK/instH" "$@"
-}
+compare() (
+  unset IYI_PATH
+  "$PY" "$REPO/bench/selfhost_lsp_compare.py" --hosted "$WORK/instH" "$@"
+)
 
 echo "== 1. Building stage one"
 if ! "$REPO/bin/iyi" build -o "$WORK/stage1" "$ENTRY" >"$WORK/build.log" 2>&1; then

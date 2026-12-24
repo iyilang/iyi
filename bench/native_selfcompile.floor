@@ -179,7 +179,7 @@ src/compiler/native/wasm/module.iyi verify
 src/compiler/platform/flags.iyi verify
 src/compiler/platform/linker.iyi verify
 src/compiler/platform/target.iyi verify
-src/compiler/semantic/abstract_def_checker.iyi declarations
+src/compiler/semantic/abstract_def_checker.iyi verify
 src/compiler/semantic/call_error.iyi verify
 src/compiler/semantic/call.iyi verify
 src/compiler/semantic/call_nodes.iyi verify
@@ -188,7 +188,7 @@ src/compiler/semantic/closured_hints.iyi verify
 src/compiler/semantic/closures.iyi verify
 src/compiler/semantic/cover.iyi verify
 src/compiler/semantic/default_arguments.iyi verify
-src/compiler/semantic/definition_typing.iyi declarations
+src/compiler/semantic/definition_typing.iyi verify
 src/compiler/semantic/exhaustiveness.iyi verify
 src/compiler/semantic/inline_macros.iyi verify
 src/compiler/semantic/instance_vars.iyi declarations
@@ -211,7 +211,7 @@ src/compiler/semantic/spawn_placement.iyi verify
 src/compiler/semantic/top_level.iyi verify
 src/compiler/semantic/typed.iyi verify
 src/compiler/semantic/type_node_host.iyi verify
-src/compiler/semantic/type_nodes.iyi declarations
+src/compiler/semantic/type_nodes.iyi verify
 src/compiler/semantic/unsafe_check.iyi verify
 src/compiler/stage1.iyi verify
 src/compiler/syntax/ast.iyi verify

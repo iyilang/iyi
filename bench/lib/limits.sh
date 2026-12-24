@@ -91,14 +91,14 @@ _gl_report() {
       foreach ($p in $all) { if ($ids -contains $p.ProcessId) {
         $g = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
         "      pid={0} ppid={1} cpu={2:N1}s {3}" -f $p.ProcessId, $p.ParentProcessId, $g.CPU, ($p.CommandLine -replace "\s+", " ") } }' 2>/dev/null |
-      tr -d '\r' | cut -c1-300
+      tr -d '\r' | cut -c1-600
   else
     local pids
     pids="$(_gl_descendants "$1" | paste -sd, -)"
     [ -n "$pids" ] || return 0
     ps -o pid= -o ppid= -o etime= -o time= -o args= -p "$pids" 2>/dev/null | awk '{
       printf "      pid=%s ppid=%s elapsed=%s cpu=%s", $1, $2, $3, $4
-      $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print " " $0 }' | cut -c1-300
+      $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print " " $0 }' | cut -c1-600
   fi
 }
 
@@ -188,7 +188,8 @@ _gl_diagnose() {
       t1="$(printf '%s\n' "$first" | awk -v p="$pid" '$1 == p { n = split($2, a, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + a[i]; print s }')"
       t2="$(printf '%s\n' "$line" | awk '{ n = split($1, a, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + a[i]; print s }')"
       if [ -d "/proc/$pid/task" ]; then threads="$(ls "/proc/$pid/task" | wc -l | tr -d ' ')"; else threads="$(ps -M -p "$pid" 2> /dev/null | tail -n +2 | wc -l | tr -d ' ')"; fi
-      printf '      pid=%s cpu=%ss (+%ss in %s s) threads=%s state=%s :: %s\n' "$pid" "${t2:-?}" "$(( ${t2:-0} - ${t1:-0} ))" "$window" "${threads:-?}" \
+      # macOS gives hundredths of a second, which the shell's arithmetic does not take.
+      printf '      pid=%s cpu=%ss (+%ss in %s s) threads=%s state=%s :: %s\n' "$pid" "${t2:-?}" "$(awk -v a="${t1:-0}" -v b="${t2:-0}" 'BEGIN { print b - a }')" "$window" "${threads:-?}" \
         "$(printf '%s\n' "$line" | awk '{ print $2 }')" "$(printf '%s\n' "$line" | cut -d' ' -f3-)" | cut -c1-320
     done
     if command -v gdb > /dev/null 2>&1; then
@@ -224,7 +225,7 @@ _gl_wait() {
       _gl_say "      still running:"
       _gl_say "$(_gl_report "$pid")"
       _gl_say "$(_gl_resources)"
-      _gl_say "      what they were doing (10 s of CPU, threads, stacks):"
+      _gl_say "      what they were doing (${GATE_DIAG_WINDOW:-10} s of CPU, threads, stacks):"
       _gl_say "$(_gl_diagnose "$pid")"
       _gl_kill_tree "$pid"
       wait "$pid" 2> /dev/null || true

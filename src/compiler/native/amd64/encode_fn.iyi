@@ -14,11 +14,11 @@ module compiler/native/amd64/encode_fn
 # `xor`: MovImm leaves the flags alone (amd64/opcodes.iyi, "Flags").
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
-import compiler/native/obj/object::{Reloc, RelocKind}
+import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, store_imm_value, store_imm_disp}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
+import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -135,7 +135,7 @@ pub class FnEncoder
       refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
       return
     end
-    put(alu_imm(digit, 64, reg(inst.defs[0]), inst.imm))
+    put(alu_imm(digit, width(inst), reg(inst.defs[0]), inst.imm))
   end
 
   def branch_fixup(target : Int32) : Nil
@@ -165,6 +165,14 @@ pub class FnEncoder
       put(with_mem(lea(reg(inst.defs[0]), 0), mem_base(rsp, inst.imm)))
     elsif op == XOp::LeaSym
       put(with_mem(lea(reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm))) # rip-relative-address
+    elsif op == XOp::LoadSym
+      load(inst, reg(inst.defs[0]), mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm)) # rip-relative-load
+    elsif op == XOp::StoreSym
+      store(inst, reg(inst.uses[0]), mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm)) # rip-relative-store
+    elsif op == XOp::LoadTpOff
+      load(inst, reg(inst.defs[0]), mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load
+    elsif op == XOp::StoreTpOff
+      store(inst, reg(inst.uses[0]), mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-store
     elsif op == XOp::LoadGot
       put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::X86GotPcRel, inst.sym, 0_i64)))
     elsif op == XOp::Load
@@ -177,6 +185,16 @@ pub class FnEncoder
       store(inst, reg(inst.uses[0]), mem_base(reg(inst.uses[1]), inst.imm))
     elsif op == XOp::LoadIdx
       load(inst, reg(inst.defs[0]), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, inst.imm))
+    elsif op == XOp::StoreImm
+      put(with_mem(mov_imm(inst.size, 0, store_imm_value(inst.imm)), mem_base(reg(inst.uses[0]), store_imm_disp(inst.imm)))) # store-imm-width
+    elsif op == XOp::FrameAluImm
+      unless simm32?(inst.imm)
+        refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
+        return
+      end
+      put(alu_imm_mem(inst.cond, 64, slot_mem(inst.uses[0]), inst.imm))
+    elsif op == XOp::FrameAlu
+      put(with_mem(alu_load(inst.cond, width(inst), reg(inst.defs.empty? ? inst.uses[0] : inst.defs[0]), 0), slot_mem(inst.uses[inst.uses.size - 1]))) # frame-alu-operand
     elsif op == XOp::StoreIdx
       store(inst, reg(inst.uses[0]), mem_index(reg(inst.uses[1]), reg(inst.uses[2]), inst.size // 8, inst.imm))
     elsif op == XOp::LeaIdx
@@ -186,7 +204,7 @@ pub class FnEncoder
         refuse("a multiplier of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
-      put(imul_imm(64, reg(inst.defs[0]), reg(inst.defs[0]), inst.imm))
+      put(imul_imm(width(inst), reg(inst.defs[0]), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::LoadFrame
       load(inst, reg(inst.defs[0]), slot_mem(inst.uses[0]))
     elsif op == XOp::StoreFrame
@@ -262,6 +280,8 @@ pub class FnEncoder
       put(shift_imm(5, 64, reg(inst.defs[0]), inst.imm))
     elsif op == XOp::SarImm
       put(shift_imm(7, 64, reg(inst.defs[0]), inst.imm))
+    elsif op == XOp::RolImm
+      put(shift_imm(0, width(inst), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::Neg
       put(unary(3, 64, reg(inst.defs[0])))
     elsif op == XOp::Not
@@ -455,8 +475,21 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   eh = fn.eh
   enc.parent_rbp = eh.parent_rbp if eh
   calls = [] of {Int64, Int64, Int32, Int32}
+  rows = [] of {Int32, Int32}
+  events = [] of FrameEvent
   offsets = [] of Int64
   after_call = false
+  # The unwinder's table follows the stack pointer, as LLVM's does: the distance from rsp to the CFA, which a
+  # `push rbp` and each frame adjustment change, and which a return's epilogue undoes in turn. The frame pointer is
+  # no help to a walk that starts on another stack than the one its rbp points into, as a thread's first frame does.
+  cfa = 8_i64
+  body_cfa = 8_i64
+  epilogue = false
+  push_code = XOp::PushFp.value.to_i32
+  set_code = XOp::MovFp.value.to_i32
+  pop_code = XOp::PopFp.value.to_i32
+  ret_code = XOp::Ret.value.to_i32
+  adjust_code = XOp::SpAdjust.value.to_i32
   fn.blocks.each do |b|
     offsets << enc.here
     enc.in_funclet = b.funclet >= 0
@@ -471,6 +504,34 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
       enc.emit(inst)
       after_call = inst.call if enc.here > start
       calls << {start, enc.here, inst.eh_state, b.funclet} if eh && inst.call
+      rows << {start.to_i32, inst.loc} if inst.loc >= 0
+      code = inst.opcode
+      if code == push_code
+        cfa = cfa + 8_i64
+        events << FrameEvent.new(enc.here.to_i32, FrameOp::PushFrameRecord, 0, cfa)
+      elsif code == adjust_code
+        if inst.imm > 0_i64 && !epilogue
+          body_cfa = cfa
+          epilogue = true
+          events << FrameEvent.new(start.to_i32, FrameOp::EpilogueStart, 0, 0_i64)
+        end
+        cfa = cfa - inst.imm
+        events << FrameEvent.new(enc.here.to_i32, FrameOp::AllocStack, 0, cfa)
+      elsif code == pop_code
+        unless epilogue
+          body_cfa = cfa
+          epilogue = true
+          events << FrameEvent.new(start.to_i32, FrameOp::EpilogueStart, 0, 0_i64)
+        end
+        cfa = 8_i64
+        events << FrameEvent.new(enc.here.to_i32, FrameOp::PopFrameRecord, 0, cfa)
+      elsif code == ret_code
+        if epilogue
+          events << FrameEvent.new(enc.here.to_i32, FrameOp::EpilogueEnd, 0, 0_i64)
+          cfa = body_cfa
+          epilogue = false
+        end
+      end
     end
   end
   enc.finish(offsets)
@@ -479,5 +540,7 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   end
   encoded = EncodedFunction.new(enc.bytes, enc.relocs, offsets)
   encoded.calls = calls
+  encoded.rows = rows
+  encoded.frame_events = events
   encoded
 end

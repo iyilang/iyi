@@ -44,7 +44,8 @@ import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
-import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun}
+import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
+import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
@@ -194,6 +195,11 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal
+  # Hosted codegen.cr:351 and 395: the program's code is named after itself, and starts at the root file's line 1.
+  describe_internal_function(low, fn, nil)
+  if root_location = root.location
+    set_debug_place(low, Location.new(root_location.filename, 1, 1))
+  end
   # The hosted constructor gives an MSVC target's entry its personality when it makes it (codegen.cr:322-324).
   fn.personality = windows_personality_fun(low) if m.target.msvc?
   # Both program entries use the internal convention, including aggregate results.
@@ -494,6 +500,15 @@ def interpolation_constant(low : Lowerer, node : StringInterpolation) : String?
   end
 end
 
+# Hosted cleanup_transformer.cr transform(TupleLiteral) and transform(NamedTupleLiteral) keep the elements up to the first one
+# that never returns and drop the literal: an element that ended the block ends the literal, and nothing follows its terminator.
+def tuple_literal_ends?(low : Lowerer, element : ASTNode) : Bool
+  return false unless block_ended?(low) || low.analysed.type_of?(element).is_a?(NoReturnType)
+  low.builder.unreachable unless block_ended?(low)
+  low.last = llvm_nil(low)
+  true
+end
+
 # The hosted `codegen` visitor's dispatch over one node. A sequence visits each of its
 # expressions in order; the value of the last one is `low.last`.
 # The hosted visit(NamedTupleLiteral) allocates its aggregate and assigns entries
@@ -509,6 +524,10 @@ def codegen_named_tuple(low : Lowerer, node : NamedTupleLiteral) : Nil
   low.needs_value = true
   node.entries.each do |entry|
     codegen_node(low, entry.value)
+    if tuple_literal_ends?(low, entry.value)
+      low.needs_value = wants
+      return
+    end
     index = tuple_type.entries.index { |field| field.name == entry.key }
     raise "BUG: missing named tuple field #{entry.key}" if index.nil?
     field_index = index.as(Int32)
@@ -537,6 +556,10 @@ def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
       refuse_port("a splatted tuple literal (hosted visit(TupleLiteral), splat typing not ported)")
     end
     codegen_node(low, element)
+    if tuple_literal_ends?(low, element)
+      low.needs_value = wants
+      return
+    end
     ptr = low.builder.inbounds_gep(ir_type, tuple, [zero, low.builder.const_int(low.module.types.int32, index).as(Value)] of Value)
     value_type = low.analysed.type_of?(element)
     raise "BUG: tuple entry has no type" if value_type.nil?
@@ -673,6 +696,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Generic)
+    set_debug_location(low, node) # hosted visit(Generic) (codegen.cr:2277)
     typ = low.analysed.type_of?(node)
     raise "BUG: the analysed program has no type for a generic expression (hosted codegen.cr: visit(Generic))" if typ.nil?
     low.last = type_id_value(low, typ.as(Type))
@@ -681,6 +705,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   # Hosted visit(TypeOf) (codegen.cr:1317): the metaclass's type id, devirtualized, since only the non-virtual ids
   # are needed.
   if node.is_a?(TypeOf)
+    set_debug_location(low, node) # hosted visit(TypeOf) (codegen.cr:1320)
     typ = low.analysed.type_of?(node)
     raise "BUG: the analysed program has no type for a typeof expression (hosted codegen.cr: visit(TypeOf))" if typ.nil?
     low.last = type_id_value(low, typ.as(Type).devirtualize)
@@ -890,7 +915,8 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # expansion is already in the assembled root, so require that exact unit.
     import_node = node.as(ImportDecl)
     program = low.analysed.program
-    file = TopLevelVisitor.new(program).import_file(import_node.path.join("/"))
+    import_loc = import_node.location
+    file = TopLevelVisitor.new(program).import_file(import_node.path.join("/"), import_loc ? import_loc.filename : nil)
     if file.nil? || !program.unit_trees.has_key?(file.as(String))
       pending_visit_node("import #{import_node.path.join("/")} without its resolved unit")
       return
@@ -999,6 +1025,13 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       var = low.current_context.vars[exp.as(Var).name]?
       raise "BUG: variable #{exp.as(Var).name} is read before it is assigned (hosted codegen.cr: visit(PointerOf))" if var.nil?
       raise "BUG: pointerof argument #{exp.as(Var).name} has no addressable slot" if var.as(LowerVar).already_loaded
+      # The pointer reads and writes the slot by its element type, which must be the slot's own.
+      if (typed = low.analysed.type_of?(node)) && typed.is_a?(PointerInstanceType)
+        element = typed.as(PointerInstanceType).element_type
+        if element.full_name != var.as(LowerVar).type.full_name
+          refuse_port("lower: pointerof(#{exp.as(Var).name}) is typed over #{element.full_name}, and the variable is stored as #{var.as(LowerVar).type.full_name}: the union of all its assignments (hosted main_visitor.cr: pointerof_var) was not found")
+        end
+      end
       low.last = var.as(LowerVar).pointer
       return
     end
@@ -1131,6 +1164,8 @@ pub def codegen_declare_var(low : Lowerer, node : TypeDeclaration) : Nil
   low.needs_value = true
   codegen_part(low, declared_address, value.as(ASTNode))
   low.needs_value = wants
+  # As codegen_assign: a value that ends the block (a call with no type, which traps) is stored nowhere.
+  return if block_ended?(low)
   v = low.last
   raise "BUG: the declared value left no value (hosted codegen.cr: codegen_assign)" if v.nil?
   vt = low.analysed.type_of?(value.as(ASTNode))
@@ -1234,6 +1269,7 @@ pub def codegen_class_var_store(low : Lowerer, node : Assign) : Nil
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
   value_type = low.analysed.type_of?(node.value)
   raise "BUG: the analysed program has no type for the assigned value (hosted codegen.cr: codegen_assign)" if value_type.nil?
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   store_class_var(low, target, value.as(Value), value_type.as(Type))
   low.last = value
 end
@@ -1287,6 +1323,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   raise "BUG: the analysed program has no type for the assigned value (hosted codegen.cr: codegen_assign)" if value_type.nil?
   vt = value_type.as(Type)
   return if vt.is_a?(NoReturnType)
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   if low.current_context.vars[target.name]?.nil?
     # The analysis gives the target no type: the variable takes the value's.
     declare_assign_var(low, target.name, vt)
@@ -1337,6 +1374,7 @@ pub def codegen_instance_var_assign(low : Lowerer, node : Assign, address : Bool
     value = low.last
   end
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   store_instance_var(low, target.name, value.as(Value), value_type.as(Type))
   low.last = value
 end
@@ -1441,6 +1479,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   # A branch's value is the address it lives at when the join's is wanted (codegen_part); asked before the condition,
   # whose calls clear `address_node`.
   join_address = low.address_node == node.object_id
+  set_debug_location(low, node) # hosted visit(If) (codegen.cr:1385)
   if calls_c_question?(low, cond_node)
     # Hosted's answer, Program#iyi_runs_c?: yes for a program whose own code calls C (MainVisitor#note_c_call). Only
     # the Linux runtime asks. Yes, a thread is `pthread_create` on the runtime's stack (IyiThread.start_by_libc): from
@@ -1526,8 +1565,12 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
 
   low.needs_value = true
   codegen_node(low, cond_node)
-  cond_value = cond_bool(low, cond_node, low.last.as(Value))
   low.needs_value = wants
+  # Hosted cleanup_transformer.cr transform(If) makes the `if` of a condition that never returns that condition (a NoReturn call or
+  # one with a NoReturn argument, a `(a; b)` that stops at its first NoReturn expression, an `&&` whose left side never returns):
+  # neither branch exists, and nothing may follow the terminator the condition ended in.
+  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)
+  cond_value = cond_bool(low, cond_node, low.last.as(Value))
   low.builder.cond_br(cond_value, then_block, else_block)
 
   merge_type : IrType? = nil
@@ -1715,8 +1758,11 @@ pub def codegen_not(low : Lowerer, node : Not) : Nil
   wants = low.needs_value
   low.needs_value = true
   codegen_node(low, node.exp)
-  v = cond_bool(low, node.exp, low.last.as(Value))
   low.needs_value = wants
+  # A NoReturn operand ends the block, and the `!` of it never produces a value (hosted Not#update: a NoReturn operand
+  # gives a NoReturn `!`).
+  return if block_ended?(low)
+  v = cond_bool(low, node.exp, low.last.as(Value))
   low.last = low.builder.bitwise_xor(v, int1(low, 1_i64))
 end
 
@@ -1744,6 +1790,17 @@ pub def jump_target(node : ASTNode, lexical : ASTNode?) : ASTNode?
     return typed
   end
   lexical
+end
+
+# The blocks a construct made before its condition, when the condition ended the block: they have no way in, and are closed so the
+# function holds no block without a terminator.
+def close_dead_blocks(low : Lowerer, blocks : Array(Block)) : Nil
+  blocks.each do |dead|
+    low.builder.position_at_end(dead)
+    low.builder.unreachable
+  end
+  low.last = llvm_nil(low)
+  nil
 end
 
 # The hosted `visit(While)`. The `while` block tests the condition, the `body` runs and branches
@@ -1789,7 +1846,15 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
   low.builder.br(while_block)
   low.builder.position_at_end(while_block)
   low.needs_value = true
+  set_debug_location(low, node.cond) # hosted visit(While) (codegen.cr:1439)
   codegen_node(low, node.cond)
+  # As in codegen_branch: a condition that never returns is the whole loop (transform(While)).
+  if block_ended?(low)
+    low.loop_next = saved_next
+    low.loop_break = saved_break
+    low.loop_target = saved_target
+    return close_dead_blocks(low, [body_block, fail_block])
+  end
   cond_value = cond_bool(low, node.cond, low.last.as(Value))
   low.builder.cond_br(cond_value, body_block, fail_block)
 
@@ -1812,6 +1877,7 @@ end
 
 # The hosted `visit(Break)` without a value: a branch to the loop's exit block, made at the first break.
 pub def codegen_break(low : Lowerer, node : Break) : Nil
+  set_debug_location(low, node) # hosted visit(Break) (codegen.cr:1477)
   if low.loop_next.nil?
     # A break outside a while leaves the block call it is written in: its value goes to the call's phi (hosted break_phi).
     block_phi = low.current_context.break_phi
@@ -1858,6 +1924,7 @@ end
 
 # Hosted visit(Next): a captured block returns; a loop or yielded block branches.
 pub def codegen_next(low : Lowerer, node : Next) : Nil
+  set_debug_location(low, node) # hosted visit(Next) (codegen.cr:1501)
   if node.target.is_a?(Def)
     codegen_return_node(low, node)
     return
@@ -1980,6 +2047,8 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
   obj_t = low.analysed.type_of?(node.obj)
   if obj_t.nil?
     codegen_node(low, node.obj)
+    # A call with no type traps (lower_untyped_expression): nothing tests its value.
+    return if block_ended?(low)
     pending_visit_node("IsA of an object with no analysed type (hosted codegen.cr: codegen_type_filter)")
     return
   end
@@ -2055,7 +2124,7 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
 
   to_raw = low.analysed.type_of?(node.to)
   raise "BUG: Cast target has no analysed type (hosted codegen.cr: visit(Cast))" if to_raw.nil?
-  to_type = TypeQueries.virtual_type(TypeIndirection.remove_indirection(to_raw.as(Type)))
+  to_type = TypeIndirection.remove_indirection(TypeQueries.virtual_type(to_raw.as(Type)))
 
   if to_type.is_a?(PointerInstanceType)
     if obj_type.is_a?(NilType)
@@ -2104,7 +2173,8 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
     doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)
     low.builder.position_at_end(doesnt_match_block)
-    raise_cast_failed(low, tid, to_type, node)
+    # Hosted names the type as written: a module, not the classes that include it.
+    raise_cast_failed(low, tid, TypeQueries.virtual_type(to_raw.as(Type)), node)
     low.builder.position_at_end(matches_block)
     low.last = downcast(low, down_value, resulting_type, obj_type, true)
     return
@@ -2138,7 +2208,13 @@ pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
     low.last = upcast(low, llvm_nil(low), nil_t, resulting_type)
     return
   end
-  result_t = node.upcast ? to_type : filtered.as(Type)
+  # Hosted casts to the type the typing found, kept on the node (`non_nilable_type`): the target itself where no class of the
+  # object was one then, though a generic instance made since is.
+  result_t = node.upcast ? to_raw.as(Type) : filtered.as(Type)
+  if !node.upcast
+    found = TypeIntersect.union_or_nil(low.analysed.program, [TypeQueries.virtual_type(result_t), nil_t] of Type)
+    result_t = to_raw.as(Type) if found.as(Type).full_name != res_t.as(Type).full_name
+  end
   non_nilable_type = TypeIndirection.remove_indirection(TypeQueries.virtual_type(result_t))
 
   if node.upcast

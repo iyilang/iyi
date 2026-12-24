@@ -1,0 +1,14 @@
+module bt
+
+import std/debug
+
+def pick(a : Array(Int32), i : Int32) : Int32
+  a[i]
+end
+
+def divide(a : Int32, b : Int32) : Int32
+  a // b
+end
+
+puts divide(4, 2)
+puts pick([1, 2], 5)

@@ -41,7 +41,7 @@ import compiler/ir/inst::{Attribute, Inst, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
-import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor}
+import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor, describe_internal_function, set_debug_location}
 import compiler/lower/pending::{refuse_port}
 import compiler/lower/preempt::{pure_asm}
 import compiler/lower/globals::{ClassVarState, cvar_global_name, cvar_key, cvar_suffix}
@@ -382,6 +382,7 @@ pub def create_cvar_read_function(low : Lowerer, cvar : MetaTypeVar, name : Stri
   ptr = low.module.types.ptr(0)
   fun_type = low.module.types.func([] of IrType, ptr)
   fn = low.begin_main_function(read_name, fun_type, false)
+  describe_internal_function(low, fn, nil) # hosted class_var.cr:335
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
   st.read_fn = fn
@@ -428,6 +429,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   saved = low.enter_main
   fun_type = low.module.types.func([] of IrType, low.module.types.void)
   fn = low.begin_main_function(init_name, fun_type, true)
+  describe_internal_function(low, fn, node.location) # hosted class_var.cr:429
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
   # Hosted class_var.cr:156-163 evaluates the initializer in its declaring
@@ -507,12 +509,14 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
     # this site calls once. A block that already ended (a NoReturn call before this declaration) gets no call.
     flag = declare_cvar_flag(low, cvar, name, st)
     if !block_ended?(low)
+      set_debug_location(low, node) # hosted lazy_initialize_class_var (class_var.cr:135)
       run_once(low, flag, fn.as(Function))
     end
     return
   end
   st.no_init_flag = true
   ft = low.module.types.func([] of IrType, low.module.types.void)
+  set_debug_location(low, node) # hosted initialize_class_var (class_var.cr:124)
   low.builder.call(ft, fn.as(Function), [] of Value, "")
 end
 
@@ -617,6 +621,7 @@ end
 # The hosted `read_class_var` (class_var.cr:200-203) keeps aggregate values as
 # pointers and loads scalar values through `to_lhs`.
 pub def codegen_class_var_read(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Nil
+  set_debug_location(low, node) # hosted read_class_var (class_var.cr:198)
   cvar = class_var_of(low, node)
   low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)
 end

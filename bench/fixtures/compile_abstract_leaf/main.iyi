@@ -64,6 +64,72 @@ def branching(v : Shape?) : String
   1 > 2 ? v.label : "n"
 end
 
+# A value that is a call with no type is an argument of a call, or the value a block gives to its yield: what reads it is
+# untyped too, and nothing is refused.
+class Failure
+  getter message : String = ""
+end
+
+impl Error for Failure
+  def message : String
+    @message
+  end
+end
+
+class Holder
+end
+
+class Wrapper
+  def initialize(@held : Holder)
+  end
+end
+
+abstract class Maker
+  abstract def build(n : Int32) : Holder | Failure
+end
+
+class Cache(T)
+  def initialize
+    @items = {} of String => T
+  end
+
+  def fetch(key : String, & : -> T | Failure) : T | Failure
+    value = yield
+    return value if value.is_a?(Failure)
+    @items[key] = value
+    value
+  end
+end
+
+class Pool
+  def self.build(&factory : -> Holder | Failure) : String
+    factory.call
+    "built"
+  end
+
+  def self.open(&factory : -> Holder | Failure) : String
+    build(&factory)
+  end
+end
+
+def wrapped(m : Maker?) : String | Failure
+  return "none" if m.nil?
+  Wrapper.new(m.build(1)!)
+  "wrapped"
+end
+
+def wrapped_named(m : Maker?) : String | Failure
+  return "none" if m.nil?
+  Wrapper.new(held: m.build(1)!)
+  "wrapped"
+end
+
+def cached(m : Maker?) : String
+  return "none" if m.nil?
+  Cache(Holder).new.fetch("k") { m.build(3) }
+  "cached"
+end
+
 puts returned(nil)
 puts interpolated(nil)
 puts stored(nil)
@@ -71,3 +137,64 @@ puts passed(nil)
 puts chained(nil)
 puts with_argument(nil)
 puts branching(nil)
+
+def pooled(m : Maker?) : String
+  return "none" if m.nil?
+  Pool.open { m.build(4) }
+  "pooled"
+end
+
+puts wrapped(nil)
+puts wrapped_named(nil)
+puts cached(nil)
+puts pooled(nil)
+
+# A receiverless call in a branch of an `if` of an abstract class no concrete class descends from has no type either: the `if`
+# is its other branch's type, and nothing is refused.
+abstract class Source
+  def lookup(flag : Bool) : String | Failure
+    if flag
+      "cached"
+    else
+      load(flag)
+    end
+  end
+
+  abstract def load(flag : Bool) : String | Failure
+end
+
+def sourced(s : Source?) : String
+  return "none" if s.nil?
+  s.lookup(true)
+  "sourced"
+end
+
+puts sourced(nil)
+
+# A branch whose call takes a local that was a call on such a type (`at = position`) has no type for that, and the `if` is
+# its other branch's.
+class Mismatch
+  def initialize(@at : Int32)
+  end
+end
+
+abstract class Cursor
+  abstract def position : Int32
+
+  def check(value : Int32 | String) : Int32 | Mismatch
+    at = position
+    if value.is_a?(Int32)
+      value
+    else
+      Mismatch.new(at)
+    end
+  end
+end
+
+def checked(c : Cursor?) : String
+  return "none" if c.nil?
+  c.check(1)
+  "checked"
+end
+
+puts checked(nil)

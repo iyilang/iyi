@@ -47,8 +47,8 @@ module compiler/lower/call
 import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/foundation/location::{Location}
-import compiler/ir/function::{Function, Global, TlsModel}
-import compiler/ir/inst::{CallAux, CallConv, Inst}
+import compiler/ir/function::{Function, Global, Linkage, TlsModel}
+import compiler/ir/inst::{CallAux, CallConv, Inst, IntPredicate}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -67,12 +67,12 @@ import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
-import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?}
+import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
-import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
+import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
@@ -215,6 +215,9 @@ end
 def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var)
+  if node.is_a?(TypeOf)
+    return node.as(TypeOf).expressions.any? { |exp| reads_untyped_local?(low, exp) }
+  end
   return false unless node.is_a?(Compiler::Syntax::Ast::Call)
   call = node.as(Compiler::Syntax::Ast::Call)
   if obj = call.obj
@@ -489,6 +492,18 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       owner = implicit_owner(low, node)
       self_type = owner
       self_value = implicit_self_value(low) unless owner.nil?
+      # A call on the frame's own virtual self that one subclass answers (`perform_exec(args)` of an abstract `Statement` that
+      # only `DummyStatement` implements) is that subclass's def: its self is the subclass, as for the same call written
+      # with a receiver (`recv_type` above), and the frame's self, the same reference, is passed as it.
+      if single_dispatch && owner.is_a?(VirtualType)
+        arm_receiver = single_dispatch.as(DispatchTarget).receiver
+        if arm_receiver.is_a?(VirtualType)
+          # The def several subclasses of one abstract class share (`MySqlBaseResultSet#read`) has that class, virtual, as self.
+          self_type = arm_receiver
+        else
+          self_type = checked_dispatch_receiver(low, node, arm_receiver, single_dispatch.as(DispatchTarget).definition)
+        end
+      end
     end
   end
 
@@ -1044,6 +1059,7 @@ end
 # Emit the call after its receiver, arguments and optional captured block are evaluated. A target that raises marks the
 # caller, and inside an MSVC handler's body it is invoked (hosted codegen_call_or_invoke with `target_def.raises?`).
 pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target : Def, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
+  set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
   mark = fun_raises(low, target, func.name)
   if def_raises?(low, target) || !low.stub_defs[func.name]?.nil?
     note_raises(low, mark)
@@ -1366,6 +1382,7 @@ end
 # With *address* (the call is a receiver whose storage is wanted: visit_address), the body is lowered for its address,
 # as hosted's inlined body leaves it, so `yb { b.t }.bump` changes the field the block reads.
 pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Call, block : Block, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, arg_types : Array(Type), values : Array(Value), class_owner : Type?, address : Bool = false) : Nil
+  set_debug_location(low, node) # hosted codegen_call_with_block (call.cr:353)
   set_ensure_exception_handler(low, node)
   # The yielding def's own mark goes to the caller once its body is lowered inline (as the hosted cleanup marks the
   # caller after transforming the def); its body's calls mark the caller as they are lowered.
@@ -1859,7 +1876,7 @@ end
 # declared with the C calling convention and imported from the library its lib's `@[Link]` names,
 # unless its C name starts with `llvm.`: that fun emits a typed intrinsic. A NoReturn fun ends the block
 # with `unreachable`, and its value is nil. An argument that never returns ends the block, and the call is not made. Refused by
-# name: an argument converted by its to_unsafe method, nil to a proc or a variadic argument, an `out`
+# name: nil to a proc or a variadic argument, an `out`
 # argument that is not a variable, and a number argument that is not a literal.
 # External variables use the same evaluated arguments but load or store their C global.
 pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type) : Nil
@@ -1869,10 +1886,6 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   fun_opt = target.lib_fun
   raise "BUG: the lib call record of #{node.name} has no fun (hosted call.cr: codegen_extern_call)" if fun_opt.nil?
   lib_fun = fun_opt.as(LibFun)
-  if target.to_unsafe_index.size > 0
-    pending_visit_node("a lib argument converted by its to_unsafe method (hosted lib.cr, to_unsafe rewrite)")
-  end
-
   params = [] of IrType
   values = [] of Value
   wants = low.needs_value
@@ -1932,9 +1945,15 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
             pt = lib_fun.arg_types[i]
           end
           check_lib_aggregate(pt, "argument")
-          # Extra arguments stay variadic at the call site, outside the declared signature.
-          params << low.typer.llvm_type(pt) if fixed
-          values << v.as(Value)
+          if arg_t.is_a?(ProcInstanceType)
+            # Hosted prepare_call_args_external: a proc goes to C as its function pointer (check_proc_is_not_closure).
+            params << low.module.types.ptr(0) if fixed
+            values << proc_function_for_c(low, v.as(Value))
+          else
+            # Extra arguments stay variadic at the call site, outside the declared signature.
+            params << low.typer.llvm_type(pt) if fixed
+            values << v.as(Value)
+          end
         end
       end
     end
@@ -1983,6 +2002,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
       # defined, not as the lib declares it.
       fn_type = func.as(Function).fn_type
     end
+    set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
     inst = call_or_invoke(low, CallAux.new(fn_type, func.as(Function).call_convention), func.as(Function), values, invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))
   end
   if ret.is_a?(NoReturnType)

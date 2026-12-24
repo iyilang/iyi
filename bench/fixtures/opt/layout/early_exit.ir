@@ -1,0 +1,50 @@
+; iyi-ir 1
+source_filename = "early_exit"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i64 @search(ptr %p, i64 %want) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %step ]
+  %at = getelementptr i64, ptr %p, i64 %i
+  %v = load i64, ptr %at, align 8
+  %end = icmp eq i64 %v, 0
+  br i1 %end, label %none, label %body
+body:
+  %same = icmp eq i64 %v, %want
+  br i1 %same, label %found, label %step
+step:
+  %next = add i64 %i, 1
+  br label %head
+found:
+  ret i64 %i
+none:
+  ret i64 -1
+}
+define external i64 @search_in_rows(i64 %rows, i64 %n, i64 %want) {
+entry:
+  br label %row
+row:
+  %r = phi i64 [ 0, label %entry ], [ %r2, label %row_end ]
+  %more = icmp slt i64 %r, %rows
+  br i1 %more, label %cell, label %none
+cell:
+  %c = phi i64 [ 0, label %row ], [ %c2, label %cell_step ]
+  %inside = icmp slt i64 %c, %n
+  br i1 %inside, label %test, label %row_end
+test:
+  %key = mul i64 %r, %c
+  %same = icmp eq i64 %key, %want
+  br i1 %same, label %found, label %cell_step
+cell_step:
+  %c2 = add i64 %c, 1
+  br label %cell
+row_end:
+  %r2 = add i64 %r, 1
+  br label %row
+found:
+  ret i64 %r
+none:
+  ret i64 -1
+}

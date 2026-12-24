@@ -84,6 +84,21 @@ entry:
   %v = call i64 (i64) @plain_leaf(i64 %x)
   ret i64 %v
 }
+define internal i64 @__iyi_main(i64 %x) {
+entry:
+  %v = call i64 (i64) @plain_leaf(i64 %x)
+  ret i64 %v
+}
+define internal i64 @"~Leaf::value:init"(i64 %x) {
+entry:
+  %v = call i64 (i64) @plain_leaf(i64 %x)
+  ret i64 %v
+}
+define internal i64 @"~Leaf::state:const_init"(i64 %x) {
+entry:
+  %v = call i64 (i64) @plain_leaf(i64 %x)
+  ret i64 %v
+}
 define i32 @main() {
 entry:
   %a = call i64 (i64) @plain_leaf(i64 5)
@@ -92,11 +107,17 @@ entry:
   %d = call i64 (i64) @asm_leaf(i64 7)
   %e = call i64 (i64) @saved_leaf(i64 1)
   %f = call i64 (i64) @nonleaf(i64 5)
+  %g = call i64 (i64) @__iyi_main(i64 5)
+  %h = call i64 (i64) @"~Leaf::value:init"(i64 5)
+  %j = call i64 (i64) @"~Leaf::state:const_init"(i64 5)
   %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
   %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
   %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c)
   %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d)
   %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e)
   %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %j)
   ret i32 0
 }

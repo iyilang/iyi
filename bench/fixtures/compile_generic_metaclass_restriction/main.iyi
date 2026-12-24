@@ -1,0 +1,42 @@
+# A restriction written `Array(Int32).class` (the metaclass of a generic instance, or of an alias of one) takes the argument
+# `Array(Int32)` before the `T.class` that takes every type, in either order of the defs, as hosted resolves it.
+alias Blob = Slice(UInt8)
+
+abstract class Source
+  def read(klass : T.class) : String forall T
+    "generic #{klass}"
+  end
+end
+
+class Plain < Source
+  def read(t : Array(Int32).class) : String
+    "ints"
+  end
+
+  def read(t : Blob.class) : String
+    "bytes"
+  end
+
+  def read(t : Float64.class) : String
+    "float"
+  end
+end
+
+class Late
+  def read(klass : T.class) : String forall T
+    "generic #{klass}"
+  end
+
+  def read(t : Array(Int32).class) : String
+    "ints"
+  end
+end
+
+source : Source = Plain.new
+puts source.read(Array(Int32))
+puts source.read(Blob)
+puts source.read(Slice(UInt8))
+puts source.read(Float64)
+puts source.read(Array(String))
+puts Late.new.read(Array(Int32))
+puts Late.new.read(Array(Bool))

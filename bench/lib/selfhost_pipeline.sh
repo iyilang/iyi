@@ -5065,8 +5065,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_double_splat_restricted "no overload matches 'NamedTuple(T).new'" || status=1
   prove_mutation "Tuple.new infers its tuple" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    $'    return nil unless generic.splat_index.nil? || tuple' \
-    $'    return nil unless generic.splat_index.nil?' -- \
+    $'    return nil unless instance.is_a?(GenericClassType)\n    instance.as(GenericClassType)\n' \
+    $'    return nil unless instance.is_a?(GenericClassType) && instance.as(GenericClassType).splat_index.nil?\n    instance.as(GenericClassType)\n' -- \
     builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Tuple(*T).new'" || status=1
   prove_mutation "a macro's TypeNode has no keys" \
     "$REPO/src/compiler/macros/methods.iyi" \
@@ -7275,8 +7275,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A bare `*` is no splat for the inference of a generic class's type variables: without it `Box.new(7)` of an
   # `initialize(@value : T, *, @label = "box")` is "no overload matches".
   prove_mutation "a def with a bare * infers no type variables" "$REPO/src/compiler/semantic/match.iyi" \
-    '    return nil unless named_only.nil? || tuple || definition.args[named_only.as(Int32)].name.empty?' \
-    '    return nil unless named_only.nil? || tuple' \
+    $'    return nil unless instance.is_a?(GenericClassType)\n    instance.as(GenericClassType)\n' \
+    $'    return nil unless instance.is_a?(GenericClassType) && definition.splat_index.nil?\n    instance.as(GenericClassType)\n' \
     -- prelude_mutation pipeline_generic_new_named_only || status=1
   # `pre_initialize` clears the memory it is given and runs the declared defaults of the class and its superclasses.
   prove_mutation "pre_initialize leaves the memory as it was" "$REPO/src/compiler/lower/primitives.iyi" \

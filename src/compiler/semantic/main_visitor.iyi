@@ -9921,13 +9921,13 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Whether *definition*'s restriction *node*, which names *allowed*, takes an argument that is no subtype of it: an
-  # Array(Sub) for `Array(Base)`, a type that includes `Named(Int32)` for `Named(V)` (CallMatch.restrict_written).
+  # Array(Sub) for `Array(Base)`, a type that includes `Named(Int32)` for `Named(V)` (ArgRestriction.restrict_named).
   def restriction_takes_whole?(node : ASTNode, arg_t : Type, allowed : Type, receiver : Type, definition : Def) : Bool
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
     scope = @program.def_owner(definition) || @current_type
-    taken = CallMatch.restrict_written(type_node_system(@program), scope, node, arg_t, allowed, receiver, CallMatch::NO_NAMES, Hash(String, Type).new, nil)
+    taken = ArgRestriction.restrict_named(type_node_system(@program), scope, node, arg_t, allowed, receiver, CallMatch::NO_NAMES, Hash(String, Type).new, nil)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     found = taken.type
@@ -12871,7 +12871,12 @@ pub class MainVisitor < TypeNodeHost
     generic.as(GenericClassType).type_vars.each do |name|
       arg_type = bound.as(Hash(String, Type))[name]?
       return nil if arg_type.nil?
-      ordered << arg_type.as(Type)
+      # The variable of a splatted parameter stands for the tuple of its types (`class Set(*T)`, `new(*items : *T)`).
+      if generic.as(GenericClassType).splat_index == ordered.size && arg_type.is_a?(TupleInstanceType) && generic.as(GenericClassType).full_name != "Tuple"
+        ordered.concat(arg_type.as(TupleInstanceType).tuple_types)
+      else
+        ordered << arg_type.as(Type)
+      end
     end
     instance = ts.instantiate_type(generic.as(GenericClassType), ordered)
     type_node_metaclass(instance)

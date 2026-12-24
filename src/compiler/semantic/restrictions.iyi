@@ -803,11 +803,16 @@ pub class ArgRestriction
     arg.return_type.is_a?(NoReturnType) || ts.restrict(arg.return_type, allowed.return_type) == arg.return_type ? arg : nil
   end
 
-  # *arg* restricted by *allowed*, which *written* names. A generic takes an instance whose arguments each restrict to
+  # *arg* restricted by *allowed*, which *written*, the restriction of a parameter of any kind, names. Each alternative of a
+  # union restricts by itself (`x : B | C` takes no A, the class both come from). A generic takes an instance whose arguments each restrict to
   # themselves, and a type one of whose parents is such an instance; a union has each member restricted by itself and what
   # they left joined (hosted UnionType#restrict_type_or_fun_or_generic, restrictions.cr 1143-1148), so
   # `Array(Int32 | String)` takes the whole of `Array(Int32) | Array(Int32 | String)`.
   def self.restrict_named(ts : TypeSystem, scope : ModuleType, written : ASTNode?, arg : Type, allowed : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    union = written.is_a?(Generic) ? ArgRestriction.written_union?(written) : written
+    if union.is_a?(Union)
+      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg, owner, bound, free, self_type)
+    end
     if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)
       pieces = [] of Type
       arg.union_types.each do |member|

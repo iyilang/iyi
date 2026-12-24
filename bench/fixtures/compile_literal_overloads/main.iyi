@@ -112,3 +112,33 @@ end
 
 Seat::Aisle.take("ann")
 puts Seat::Aisle.holder, Seat::Window.holder, Seat::Window.take("bob")
+
+# The variable of a splatted class parameter is the tuple of what a constructor's splat takes.
+class Bag(*T)
+  def initialize(*@items : *T)
+  end
+
+  def items
+    @items
+  end
+end
+
+class Pair(H, *R)
+  def initialize(@head : H, *rest : *R)
+    @rest = rest
+  end
+
+  def show : String
+    "#{H} #{R} #{@head} #{@rest}"
+  end
+end
+
+puts Bag.new(1, "a").items, typeof(Bag.new('c')), Bag(Int32, String).new(1, "a").items[1]
+puts Pair.new(1, "a", 'c').show, Pair.new(1).show, Pair(Int32, String).new(1, "a").show
+
+# An arrow in a union takes no proc of another result, whatever the result is dropped to.
+def told(job : (Int32 -> Nil) | (Int32 -> Int32))
+  typeof(job)
+end
+
+puts told(->(x : Int32) { x + 1 })

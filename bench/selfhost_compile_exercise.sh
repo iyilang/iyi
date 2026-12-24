@@ -3005,6 +3005,7 @@ refusal_parity "enum with an alias of a namespaced Int32 as its base type" bench
 # metaclass value whose initialize another count of arguments takes, a root type as a variable's, a cast of a splat's member,
 # and another class for the `self` of a generic module's def.
 refusal_parity "a proc of a subclass's result" bench/fixtures/compile_proc_covariant_refused.iyi
+refusal_parity "a visibility modifier before a call that is no macro's" bench/fixtures/compile_call_modifier_refused.iyi
 refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
 refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
 refusal_parity "a variable of a root type" bench/fixtures/compile_root_variable_refused.iyi
@@ -3479,6 +3480,9 @@ check_refusal() {
     compile_module_initialize_refused.iyi)
       expected="wrong number of arguments for 'Kid#initialize' (given 1, expected 2)"
       ;;
+    compile_call_modifier_refused.iyi)
+      expected="can't apply visibility modifier"
+      ;;
     compile_root_variable_refused.iyi)
       expected="can't use Object as the type of a variable yet, use a more specific type"
       ;;
@@ -3827,6 +3831,7 @@ clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixt
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
 clean_must_pass "enum with an alias of a String as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
 clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
+clean_must_pass "a visibility modifier before a call refusal" check_refusal "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
 clean_must_pass "a proc of a subclass's result refusal" check_refusal "$REPO/bench/fixtures/compile_proc_covariant_refused.iyi" --prelude
 clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
@@ -5657,8 +5662,8 @@ mutate_compiler_source "a def replaces one whose named parameters have other nam
   -- check_port_fn overload_order_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), type, owner, bound, free, self_type)\n    end\n' \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg, owner, bound, free, self_type)\n    end\n' \
   '' \
   -- check_port_fn restriction_kinds_port
 # A literal is cast to the alternative of a union it fits.
@@ -6806,6 +6811,16 @@ mutate_compiler_source "the elements of a restricted splat bind no free variable
   '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   '          if false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   -- check_port_fn typing_port written_restrictions
+mutate_compiler_source "a modifier before a top-level call is dropped" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      top_level << node # refused where it is typed, unless the call is a macro'"'"'s' \
+  '      top_level << node.exp' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
+mutate_compiler_source "a generic class's splatted variable is the tuple itself" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        ordered.concat(arg_type.as(TupleInstanceType).tuple_types)' \
+  '        ordered << arg_type.as(Type)' \
+  -- check_port_fn typing_port literal_overloads
 mutate_compiler_source "a splat's elements bind a free name by their own types, cast or not" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        if arg_type = (given ? given[index]? : nil) || child_type(arg)' \

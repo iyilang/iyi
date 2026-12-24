@@ -61,7 +61,7 @@ import compiler/semantic/call_memo::{CallMemo}
 import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
 import compiler/semantic/call_error::{CallError, CallFailure}
-import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/foundation/error_text::{ErrorEdit}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
@@ -10270,8 +10270,9 @@ pub class MainVisitor < TypeNodeHost
     message = "`#{name}` is gone: one verb starts a task now. Write `g.#{spelling} { }`, which #{what}; `g.spawn { }` lets the compiler place it (SPEC.md III.4.16)"
     place = call_node.name_location
     fits = call_node.block && call_node.block_arg.nil? && call_node.args.empty? && !call_node.has_parentheses && call_node.named_args.nil?
-    return ErrorSites.at(call_node, message) unless fits && place
-    ErrorSites.at_place(place, message, name.size, nil, ErrorEdit.new(place.line_number, place.column_number, name.size, spelling))
+    hint = ReceiverHint.new(call_node, owner)
+    return ErrorSites.at(call_node, message, hint) unless fits && place
+    ErrorSites.at_place(place, message, name.size, hint, ErrorEdit.new(place.line_number, place.column_number, name.size, spelling))
   end
 
   # `g.spawn(serial: true) { }`, a placement spelled before a spawn named its unit (SPEC.md III.4.16, III.4.18): told at the

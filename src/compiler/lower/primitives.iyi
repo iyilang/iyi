@@ -861,13 +861,6 @@ def lower_pointer_primitive_with_values(low : Lowerer, name : String, ptr_type :
   if name == "pointer_set"
     actual = arg_types[0]
     target = TypeIndirection.remove_indirection(elem)
-    # Hosted pointer_set routes pointer-bearing writes through assign, which
-    # brackets them with the concurrent collector's write barrier.
-    if target.full_name != TypeIndirection.remove_indirection(actual).full_name
-      assign(low, values[0], target, actual, values[1])
-      low.last = values[1]
-      return
-    end
     if elem_kind == "int" || elem_kind == "char" || elem_kind == "float"
       store_aligned(low, values[1], values[0])
       low.last = values[1]
@@ -879,12 +872,8 @@ def lower_pointer_primitive_with_values(low : Lowerer, name : String, ptr_type :
       low.last = bool_stored
       return
     end
-    if !passed_by_value?(elem)
-      ref_stored = values[1]
-      assign(low, values[0], target, actual, ref_stored)
-      low.last = ref_stored
-      return
-    end
+    # Hosted pointer_set routes pointer-bearing writes through assign, which
+    # brackets them with the concurrent collector's write barrier.
     assign(low, values[0], target, actual, values[1])
     low.last = values[1]
     return

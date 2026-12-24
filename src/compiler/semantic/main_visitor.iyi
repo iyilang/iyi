@@ -5398,7 +5398,8 @@ pub class MainVisitor < TypeNodeHost
           set_type(cvar_node, held)
         end
       end
-      set_type(node, val_type)
+      # Hosted visit(TypeDeclaration): only a local's declaration has its value.
+      set_type(node, node.var.is_a?(Var) ? val_type : @program.nil_type)
     else
       if node.var.is_a?(Var)
         # Hosted declares the MetaVar only: the local has no value to read until it is assigned ("read before
@@ -5452,7 +5453,7 @@ pub class MainVisitor < TypeNodeHost
           set_type(cvar_node, held)
         end
       end
-      set_type(node, decl_type)
+      set_type(node, @program.nil_type)
     end
     false
   end
@@ -11157,9 +11158,6 @@ pub class MainVisitor < TypeNodeHost
     # binds the match context used by the callee's body and return annotation
     # (hosted call.cr 1259-1293, 1336-1432).
     captured_block_type : Type? = nil
-    # The captured block's body is a call on an abstract type no concrete class descends from: the block has no type, and the
-    # parameter that holds it is untyped for the callee's body, silently, as what reads such a call is.
-    captured_block_leaf = false
     if target_def.uses_block_arg?
       if blk = block
         if ba = target_def.block_arg
@@ -11378,6 +11376,8 @@ pub class MainVisitor < TypeNodeHost
                     end
                   end
                 end
+                # Hosted call.cr 1472-1481: with a free or a `_` output such a block has no type to give.
+                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && captured_leaf
                 # Hosted call.cr 1345-1356: an output that names a free variable no argument bound yet (`R?` forall R)
                 # does not resolve (lookup_node_type? is nil), so the block's type binds it, as a bare free output does.
                 unbound_output = false
@@ -11399,7 +11399,6 @@ pub class MainVisitor < TypeNodeHost
                 end
                 # Its writer's narrowed-out branch does not excuse what the block refused (hosted types it).
                 surface_dead_refusals(captured_refusal_mark) if @dead_depth > 0
-                captured_block_leaf = true if block_type.nil? && captured_leaf
                 if bt = block_type
                   resolved_output : Type? = nil
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -11866,10 +11865,6 @@ pub class MainVisitor < TypeNodeHost
       if ba = target_def.block_arg
         new_vars[ba.name] = bt
         set_type(ba, bt)
-      end
-    elsif captured_block_leaf
-      if ba = target_def.block_arg
-        @untyped_locals[ba.name] = LEAF_CALL_REASON
       end
     end
     @vars = new_vars
@@ -12340,14 +12335,14 @@ pub class MainVisitor < TypeNodeHost
     # Hosted types the call a block ends with, when an operand of it never returns, as nothing (call.cr:113-114), so the free
     # output has nothing to bind: this port types that call NoReturn at once.
     if block_type.is_a?(NoReturnType) && untyped_in_hosted?(blk.body)
-      refuse(anchor, "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says")
+      refuse(anchor, UNTYPED_BLOCK)
       return false
     end
     if block_type.nil?
       # Hosted call.cr 1472-1481: a block a narrowed-out branch left without a type gives its free output nothing
       # to bind (`[1, 2].map { |i| t.v + i }`), and hosted refuses the call. Elsewhere the body's own refusal stands.
       if @dead_depth > 0 && @speculation.depth == 0
-        refuse(anchor, "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says")
+        refuse(anchor, UNTYPED_BLOCK)
         return false
       end
       return true
@@ -14123,6 +14118,8 @@ pub class MainVisitor < TypeNodeHost
   # `new` and the owner is no metaclass): "small code comments without giving compile errors". The call keeps no type,
   # what reads it stays untyped, and the code never runs, since no instance of the type exists; lowering traps there
   # as it does for any call with an untyped operand (cleanup_transformer.cr untyped_expression).
+  # Hosted's words for a block whose type its call needs and nothing gives (call.cr 1472-1481).
+  UNTYPED_BLOCK    = "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says"
   LEAF_CALL_REASON = "the receiver is an abstract type no concrete class descends from, so the call has no type"
 
   def leaf_call_untyped?(node : Call, rec_type : Type) : Bool

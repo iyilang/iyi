@@ -65,6 +65,9 @@ pub class CommandExecutor
       return fail(reason)
     end
     return fail("cannot resolve the compiler executable's path to build the tests") unless Process.executable
+    if seed = result.test_seed
+      ENV["IYI_TEST_SEED"] = seed
+    end
     TestRunner.run(result.test_files, result.test_build_flags, result.test_run, result.test_timeout)
   end
 

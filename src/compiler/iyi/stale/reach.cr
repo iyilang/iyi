@@ -345,7 +345,13 @@ module Iyi::Stale
       end
     end
 
+    # Every def a reached call targets, inlined and trivial ones included,
+    # when a caller asks for them (`iyi test --list --reaching`); the walk
+    # itself records elements only for what codegen emits.
+    property targets : Set({Def, Type})? = nil
+
     def reach_call_target(node : Call, target_def : Def, owner : Type) : Nil
+      @targets.try &.<<({target_def, owner})
       owner = iyi_artifact_self_type(target_def, owner)
 
       if block = node.block

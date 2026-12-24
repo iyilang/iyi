@@ -184,7 +184,8 @@ class Iyi::Command
             "path": {"type": "string", "description": "directory or test file (default: .)"},
             "affected": {"type": "array", "items": {"type": "string"}, "description": "files that changed; only tests that can reach them run"},
             "cached": {"type": "boolean", "description": "reuse test receipts when code and environment have not changed"},
-            "run": {"type": "string", "description": "text a named case's name holds; the other named cases do not run"}
+            "run": {"type": "string", "description": "text a named case's name holds; the other named cases do not run"},
+            "reaching": {"type": "string", "description": "Type#method, Type.method or module/path::name: list the tests whose program reaches it, running none"}
           }
         }
       },
@@ -232,6 +233,9 @@ class Iyi::Command
         end
         if only = arguments.try(&.dig?("run")).try(&.as_s?)
           built << "--run" << only
+        end
+        if reaching = arguments.try(&.dig?("reaching")).try(&.as_s?)
+          built << "--list" << "--reaching" << reaching
         end
         if path = arguments.try(&.dig?("path")).try(&.as_s?)
           built << path

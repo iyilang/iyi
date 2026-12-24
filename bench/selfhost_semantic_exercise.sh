@@ -1407,7 +1407,7 @@ prove_mutation "instance variable lookup returns nil instead of inferred type" "
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "class variable non-nilable initializer check is bypassed" "$SEM_MAIN" \
-  "if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\")) && !cvar.type.nilable?" \
+  "if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\")) && !cvar.uninitialized && !cvar.type.nilable?" \
   "if false && (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\"))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

@@ -208,14 +208,9 @@ pub class CallMatch
     return nil unless owner.is_a?(MetaclassType)
     instance = owner.as(MetaclassType).instance_type
     return nil unless instance.is_a?(GenericClassType)
-    generic = instance.as(GenericClassType)
-    # The variadic Tuple is inferred by its `new(*args : *T)`, T standing for the whole tuple (as NamedTuple's `**options : **T`).
-    tuple = generic.full_name == "Tuple"
-    return nil unless generic.splat_index.nil? || tuple
-    # A bare `*` only marks the parameters after it as named-only; every positional argument binds as before.
-    named_only = definition.splat_index
-    return nil unless named_only.nil? || tuple || definition.args[named_only.as(Int32)].name.empty?
-    generic
+    # A splatted parameter binds as it does for a def's own free variables (FreeBindings.of_def): `*args : *T` binds T to the
+    # tuple of what it takes, `*args : T` to each of them in turn, a bare `*args` nothing.
+    instance.as(GenericClassType)
   end
 
   # A union's metaclass (`typeof(x)` of a union), alone or held by a union, passed where a restriction is written.

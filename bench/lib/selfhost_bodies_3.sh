@@ -1056,10 +1056,10 @@ body_prove prove_mutation "an instance variable's type is guessed from a regex l
   '      return std_regex_type' \
   '      return nil' -- typecheck_at_expected bodies_regex_literal_sites.iyi || status=1
 body_prove prove_mutation "a read of a generic instance's field names the instance's own field" "$MAIN_VISITOR" \
-  '    if owner.is_a?(GenericClassInstanceType)
-      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' \
-  '    if false
-      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' -- typecheck_at_expected bodies_read_ivar_generic.iyi || status=1
+  '      elsif owner.is_a?(GenericClassInstanceType)
+        ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' \
+  '      elsif false
+        ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' -- typecheck_at_expected bodies_read_ivar_generic.iyi || status=1
 body_prove prove_mutation "a regex literal written back as text is its pattern, not a quoted string" "$REPO/src/compiler/syntax/ast.iyi" \
   '      if value.is_a?(StringLiteral)
         sb << "\\" if starts_with_space?(value.value)

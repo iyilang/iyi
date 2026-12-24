@@ -1,0 +1,55 @@
+# A proc goes to C, and comes back, as a function pointer: a `fun`'s parameter and result, or a field of a C struct or
+# union. A program's own `fun` takes a number as any def does. A pointer to a lib's fun is the function itself.
+@[Unsafe("the C side is written here, as funs")]
+
+fun procs_apply(work : Int32 -> Int32, x : Int32) : Int32
+  work.call(x) + 1
+end
+
+fun procs_pick(which : Int32) : Int32 -> Int32
+  which == 0 ? ->(x : Int32) { x * 10 } : ->(x : Int32) { x * 100 }
+end
+
+fun procs_wide(x : Int64, ratio : Float64) : Int64
+  x * 2 + ratio.to_i64
+end
+
+lib LibProcs
+  struct Row
+    count : Int32
+    work : Int32 -> Int32
+    small : UInt8
+  end
+
+  union Slot
+    work : Int32 -> Int32
+    bits : UInt64
+  end
+
+  fun abs(x : Int32) : Int32
+end
+
+puts procs_apply(->(x : Int32) { x * 3 }, 5)
+puts procs_pick(0).call(3), procs_pick(1).call(3)
+count = 3
+puts procs_wide(count, 2.5), procs_wide(4, 1), procs_wide(ratio: 9.0, x: count)
+
+row = LibProcs::Row.new
+row.count = 7
+row.small = 200_u8
+row.work = ->(x : Int32) { x - 1 }
+puts row.work.call(4), row.count, row.small, sizeof(LibProcs::Row)
+work = row.work
+puts work.call(10), procs_apply(row.work, 1)
+row.work = procs_pick(1)
+puts row.work.call(2), row.count, row.small
+
+slot = LibProcs::Slot.new
+slot.work = ->(x : Int32) { x + 40 }
+puts slot.work.call(2), slot.bits != 0_u64
+
+size = ->LibProcs.abs
+puts size.call(-21), typeof(size), procs_apply(size, -4)
+puts (->LibProcs.abs(Int32)).call(-8)
+row.work = size
+puts row.work.call(-2)

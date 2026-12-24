@@ -1,0 +1,9 @@
+# `out` is a lib fun's alone.
+@[Unsafe("declares a fun")]
+
+fun own_split(place : Pointer(Int32)) : Int32
+  place.value = 3
+  1
+end
+
+puts own_split(out three)

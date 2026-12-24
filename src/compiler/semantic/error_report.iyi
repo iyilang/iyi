@@ -322,7 +322,7 @@ pub class ErrorReport
       frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
-        nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), ErrorSites.name_size(met)) }
+        nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
         frame.trace = ErrorTrace.new("", [] of ErrorFrame, reason.reason, nodes)
       elsif @traced
         frame.trace = owner_trace(site.hint, refusal)

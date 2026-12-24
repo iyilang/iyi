@@ -2772,6 +2772,13 @@
 
 ### Fixed
 
+- **The self-hosted compiler refuses a parallel unit that reaches state
+  other threads change.** A handler of `Server.serve` on several workers,
+  or a `spawn(unit: :new)`, that calls a def reading a `Set` or `Hash`
+  constant or class variable compiled and raced; hosted refuses it, with
+  the way the block reaches the state. A state with a `@[SafeReach]` claim
+  is reached as before.
+
 - **The self-hosted compiler builds a table of procs that use blocks.**
   `OPS = {"sum" => ->(list : Array(Int32)) : Int32 { ... list.each { |x|
   ... } ... }}`, a constant or class variable whose first value holds a

@@ -892,6 +892,10 @@ abstract_arguments_port() {
 initializer_blocks_port() {
   prelude_port initializer_blocks "$REPO/bench/fixtures/compile_initializer_blocks" main.iyi
 }
+# A parallel unit reaches module state that is Share, or that a claim covers.
+unit_reach_port() {
+  prelude_port unit_reach "$REPO/bench/fixtures/compile_unit_reach" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1969,6 +1973,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped unit_reach "$REPO/bench/fixtures/compile_unit_reach" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_unit_reach.txt")" = "$(printf '6')" ] \
+   && unit_reach_port; then
+  echo "  compile_unit_reach: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unit_reach.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_unit_reach diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped leaf_assign "$REPO/bench/fixtures/compile_leaf_assign" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_assign.txt")" = "$(printf '3\n4\ndeclared\nagain\n5\nbranched\nasked\nset before')" ] \
    && leaf_assign_port; then
@@ -2915,6 +2928,9 @@ check_refusal() {
     compile_forall_unbound_refused.iyi)
       expected="undefined constant T"
       ;;
+    compile_unit_reach_refused.iyi)
+      expected='reaches `DROPPED : Set(String)` (not Share) through `Gate#answer` → `DROPPED.includes?`'
+      ;;
     compile_export_untyped_refused.iyi)
       expected="\`total\` is exported and does not say what it returns"
       ;;
@@ -3246,6 +3262,7 @@ clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_rais
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
+clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi"
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
@@ -4762,6 +4779,19 @@ mutate_compiler_source "an initializer's proc literals have no closure facts" \
   captured = frame.closured.map' \
   '  captured = frame.closured.map' \
   -- check_port_fn initializer_blocks_port
+# Hosted check_share_reach walks the defs a parallel block calls.
+mutate_compiler_source "a parallel unit reaches module state unasked" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    @share.reach_refusal(step.proc_def.as(Def), boundary, call)' \
+  '    proof' \
+  -- check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi"
+# Hosted leaves state a claim covers to the claim's own proof.
+mutate_compiler_source "a claim on the state a parallel unit reaches is not read" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      next if named.claim
+' \
+  '' \
+  -- check_port_fn unit_reach_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

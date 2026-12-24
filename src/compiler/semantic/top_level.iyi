@@ -9487,7 +9487,7 @@ pub class TopLevelVisitor < Visitor
   # without it, a generic target is refused. A second impl is refused before the body is
   # declared, and the answers to the trait's associated types are checked after it.
   def visit(node : ImplDef) : Bool
-    annotations = [] of Annotation
+    annotations = take_annotations
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     trait_label = impl_type_label(trait_type)
     unless trait_type.trait?

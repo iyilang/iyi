@@ -156,13 +156,13 @@ pub class MacroLayout
   # The layout of a type of the program's own that every program lays out alike, nil for any other name.
   def self.scalar(name : String) : MacroLayout?
     case name
-    when "Nil"                                       then MacroLayout.new(0, 1, MacroLayoutKind::NilValue)
-    when "NoReturn"                                  then MacroLayout.new(0, 1)
-    when "Void", "Bool", "Int8", "UInt8"             then MacroLayout.new(1, 1)
-    when "Int16", "UInt16"                           then MacroLayout.new(2, 2)
+    when "Nil"                                          then MacroLayout.new(0, 1, MacroLayoutKind::NilValue)
+    when "NoReturn"                                     then MacroLayout.new(0, 1)
+    when "Void", "Bool", "Int8", "UInt8"                then MacroLayout.new(1, 1)
+    when "Int16", "UInt16"                              then MacroLayout.new(2, 2)
     when "Int32", "UInt32", "Float32", "Char", "Symbol" then MacroLayout.new(4, 4)
-    when "Int64", "UInt64", "Float64", "Pointer"     then MacroLayout.new(8, 8)
-    when "Int128", "UInt128"                         then MacroLayout.new(16, 16)
+    when "Int64", "UInt64", "Float64", "Pointer"        then MacroLayout.new(8, 8)
+    when "Int128", "UInt128"                            then MacroLayout.new(16, 16)
     end
   end
 

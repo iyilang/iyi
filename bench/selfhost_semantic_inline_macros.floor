@@ -320,7 +320,7 @@ src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 32
 src/compiler/types/types.iyi 316
 src/compiler/types/unification.iyi 8
-src/iyi/array.iyi 104
+src/iyi/array.iyi 105
 src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7

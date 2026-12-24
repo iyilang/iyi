@@ -1109,12 +1109,13 @@ write_probe_memory() {
   else sed '/^def show/,/^end/d; $d' "$REPO/bench/fixtures/compile_probe_many_refused.iyi"; fi
 }
 # The first of two typings is garbage when the second starts, and its memory is collected before it: the peak is near that
-# of one typing (1.1 times it; 2.3 times it when the first is left standing).
+# of one typing (1.1 times it; 2.1 times it when the first is left standing). The collector's growth is held at 200 for this:
+# the compile's own lets so much garbage stand beside a small live set that the second peak was 1.6 times the first.
 probe_memory_port() {
   local kind runs once twice
   for kind in plain late; do
     write_probe_memory "$kind" > "$WORK/probe_memory_$kind.iyi"
-    /usr/bin/time -f '%M' -o "$WORK/probe_memory_$kind.peak" "$COMPILE" "$WORK_NATIVE/probe_memory_$kind.iyi" -o "$WORK_NATIVE/probe_memory$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/probe_memory_$kind.log" 2>&1
+    IYI_GC_GROWTH=200 /usr/bin/time -f '%M' -o "$WORK/probe_memory_$kind.peak" "$COMPILE" "$WORK_NATIVE/probe_memory_$kind.iyi" -o "$WORK_NATIVE/probe_memory$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/probe_memory_$kind.log" 2>&1
     grep -q '^20 errors, one per definition' "$WORK/probe_memory_$kind.log" || { set_why "the $kind program is not refused with its twenty errors"; return 1; }
   done
   runs=$(grep -c '^\[phase\] bodies: start' "$WORK/probe_memory_late.log" || true)

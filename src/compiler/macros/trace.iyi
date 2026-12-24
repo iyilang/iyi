@@ -23,6 +23,12 @@ pub class MacroTrace
     @@calls << call
   end
 
+  def self.forget : Nil
+    @@macros = Hash(UInt64, Macro).new
+    @@calls = [] of Call
+    nil
+  end
+
   def self.of(call : Call) : Macro?
     @@macros[call.object_id]?
   end

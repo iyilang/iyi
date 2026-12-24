@@ -25,6 +25,7 @@ import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
+import compiler/macros/trace::{MacroTrace}
 import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/engine::{MacroEngine}
@@ -460,6 +461,11 @@ pub class Compiler
     # left.
     note_lowered_heap
     forget_typed_program
+    # A node leads to its type, and a type to the whole program: what the loading and the telling of errors keep of them goes.
+    ErrorSites.forget_nodes
+    InlineMacroLedger.reset
+    MacroTrace.forget
+    @loader.forget_macros(flags)
     clear_dead_stack
     tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
     pace_from_here

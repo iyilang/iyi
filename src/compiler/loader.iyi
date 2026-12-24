@@ -852,6 +852,13 @@ pub class Loader
     fn
   end
 
+  # Lets go of the macros the loading read, when the program is lowered (Compiler#compile_once).
+  def forget_macros(flags : Array(String)) : Nil
+    @macros = Hash(String, Array(Macro)).new
+    @macro_engine = MacroEngine.new(flags)
+    nil
+  end
+
   # The files the walk is likely to load, the prelude's and the entry's *root* first: what each names is read from its text
   # (AheadFile) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
   # wrong is not asked for, and one that is not guessed is parsed by the walk.

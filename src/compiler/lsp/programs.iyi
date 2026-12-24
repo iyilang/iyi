@@ -57,10 +57,9 @@ class HeldProgram
 end
 
 pub class BufferPrograms
-  # The programs held at once, for a question over the workspace asks for one after the other, and the bytes that live from
-  # which on none is held beside the one being made. They are given up together, with the tables their places are read
-  # through, and after so many compiles, since those tables only grow.
-  PROGRAMS =             8
+  # The programs are held for a question over the workspace, which asks for one after the other, until this many bytes
+  # live; a small one keeps some 20 MB. They are given up together, with the tables their places are read through, and
+  # after so many compiles, since those tables only grow.
   LIVE     = 268435456_u64
   COMPILES =            32
 
@@ -92,7 +91,7 @@ pub class BufferPrograms
   private def give_up : Nil
     @compiler = nil
     @compiles += 1
-    if @compiles >= COMPILES || @held.size >= PROGRAMS || IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
+    if @compiles >= COMPILES || IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
       @held = Hash(String, HeldProgram).new
       @compiles = 0
       LocationTable.reset

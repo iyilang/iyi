@@ -11,6 +11,7 @@ import compiler/ir/types::{IrType}
 import compiler/ir/inst::{Attribute}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
+import compiler/lower/c_proc::{make_fun}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, def_function_type, def_param_type, safe_mangling}
 import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, windows_host?}
@@ -139,20 +140,6 @@ pub class ProcScan < Visitor
     end
     true
   end
-end
-
-# The hosted `make_fun` (codegen.cr:2378): the proc value of a function and its context, built in an alloca whose
-# two fields are stored, then loaded as one struct. Field 0 is the function, field 1 the context.
-pub def make_fun(low : Lowerer, proc_type : Type, fun_ptr : Value, ctx_ptr : Value) : Value
-  struct_type = low.typer.llvm_type(proc_type)
-  closure_ptr = low.alloca(struct_type)
-  i32 = low.module.types.int32
-  zero = low.builder.const_int(i32, 0).as(Value)
-  fun_field = low.builder.inbounds_gep(struct_type, closure_ptr, [zero, low.builder.const_int(i32, 0).as(Value)] of Value)
-  store_aligned(low, fun_ptr, fun_field)
-  ctx_field = low.builder.inbounds_gep(struct_type, closure_ptr, [zero, low.builder.const_int(i32, 1).as(Value)] of Value)
-  store_aligned(low, ctx_ptr, ctx_field)
-  load_aligned(low, struct_type, closure_ptr).as(Value)
 end
 
 # A closure function takes its heap context before its ordinary parameters.

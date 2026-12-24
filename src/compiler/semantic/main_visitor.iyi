@@ -57,7 +57,7 @@ import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathValu
 import compiler/semantic/method_lookup::{ArmWalk, Matches, MethodLookup}
 import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
-import compiler/semantic/call_error::{CallError}
+import compiler/semantic/call_error::{CallError, CallFailure}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
@@ -1291,6 +1291,8 @@ pub class MainVisitor < TypeNodeHost
   # The record of each call on a lib (see visit_lib_call): the fun, the result type and the
   # arguments the lowering passes.
   property lib_call_targets : NodeMap(LibCallTarget) = NodeMap(LibCallTarget).new
+  # The call of a lib's fun that types a pointer to it (`->LibC.free`, hosted ProcPointer#call): it is never made.
+  property proc_pointer_calls : NodeMap(Call) = NodeMap(Call).new
   # The expanded tree of each literal the hosted pass keeps (node.expanded).
   # Lowering reads this map the same way it reads lib_call_targets. The typed
   # dump prints nothing from it.
@@ -12226,6 +12228,8 @@ pub class MainVisitor < TypeNodeHost
   # the call as a lib call, which is what the lowering emits for an External: a C call.
   def visit_global_fun_call(node : Call, lib_fun : LibFun) : Bool
     args = [] of LibCallArgument
+    # Hosted check_not_lib_out_args (lib.cr 235-238).
+    node.args.each { |arg| return refuse(arg, "out can only be used with lib funs") if arg.is_a?(Out) }
     node.args.each do |arg|
       args << LibCallArgument.new(arg, type_of?(arg), nil)
     end
@@ -12234,8 +12238,35 @@ pub class MainVisitor < TypeNodeHost
         args << LibCallArgument.new(na.value, type_of?(na.value), na.name, na)
       end
     end
-    target = LibCall.recalculate_fun(lib_fun, node.name, @program, type_node_system(@program), args)
+    target = LibCall.recalculate_fun(lib_fun, node.name, @program, type_node_system(@program), args, true)
+    return false if target.error.nil? && !target.untyped_args && !own_fun_matches?(node, lib_fun)
     record_lib_call(node, target)
+  end
+
+  # Whether a call of a program's own `fun` gives it the types it takes, as any def's: a number converts as an overload's
+  # does, and nothing converts as C's (no nil for a pointer, no `to_unsafe`).
+  def own_fun_matches?(node : Call, lib_fun : LibFun) : Bool
+    header = lib_fun.node
+    return true if header.nil?
+    definition = Def.new(lib_fun.name, header.args, Nop.new).at(header)
+    ts = type_node_system(@program)
+    types = node.args.map { |arg| type_of(arg) }
+    named_types : Array(NamedArgumentType)? = nil
+    named_nodes : Array(ASTNode)? = nil
+    if named = node.named_args
+      named_types = named.map { |entry| NamedArgumentType.new(entry.name, type_of(entry.value)) }
+      named_nodes = named.map { |entry| entry.value.as(ASTNode) }
+    end
+    signature = CallSignature.new(lib_fun.name, types, named_types, false)
+    signature.autocast_nodes = node.args
+    signature.named_autocast_nodes = named_nodes
+    return true unless CallMatch.attempt(ts, signature, definition, @program, @program).match.nil?
+    message = CallFailure.first_line(@program, ts, lib_fun.name, types, [definition], true)
+    hint = OverloadsHint.new(node, lib_fun.name, @program, [definition], node.args)
+    named_place = "expected argument "
+    hint.argument = keyed_argument(node, node.args, message[named_place.size, message.size - named_place.size].split(' ')[0]) if message.starts_with?(named_place)
+    told_overloads(node, message, hint)
+    false
   end
 
   # The fun the program declares at its top level under *name*, or nil.
@@ -15613,10 +15644,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A proc pointer, typed as the hosted MainVisitor#visit(ProcPointer) decides (main_visitor.cr 1462-1499): a
-  # receiver-less pointer and a pointer on a path that is not a lib are expanded into a proc literal that calls
-  # the target, and the pointer takes the expansion's type. Refused by name, not ported: a pointer that closes
-  # over a variable (its closure is refused in cleanup_transformer.cr 2297-2330, not ported), a lib function
-  # (main_visitor.cr 1501-1547), any other receiver, and the macro refusal (1474-1481).
+  # receiver-less pointer, a pointer on a variable (kept in a temporary the closure holds) and a pointer on a path that
+  # is not a lib are expanded into a proc literal that calls the target, and the pointer takes the expansion's type. A
+  # lib's fun is pointed to itself. Refused by name, not ported: any other receiver, and the macro refusal (1474-1481).
   def visit(node : ProcPointer) : Bool
     obj = node.obj
     if obj
@@ -15625,18 +15655,45 @@ pub class MainVisitor < TypeNodeHost
     if obj.nil?
       return proc_pointer_expansion(node)
     end
-    if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
-      return refuse(node, "a proc pointer that closes over a variable is not ported yet: #{node.name}")
-    end
+    return proc_pointer_expansion(node) if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
     if obj.is_a?(Path)
       owner = child_type(obj)
       return false if owner.nil?
       if owner.is_a?(LibType)
-        return refuse(node, "a proc pointer to a lib function is not ported yet: #{node.name}")
+        return lib_fun_pointer(node, owner.as(LibType))
       end
       return proc_pointer_expansion(node)
     end
     refuse(node, "a proc pointer on this receiver is not ported yet: #{node.name}")
+  end
+
+  # `->LibC.free` (hosted main_visitor.cr 1513-1586): a pointer to the C function, typed as a call with an argument of
+  # each parameter's type. With types written it is a proc literal that makes the call, as hosted does where a written
+  # type is not the parameter's.
+  def lib_fun_pointer(node : ProcPointer, owner : LibType) : Bool
+    lib_fun = owner.lookup_fun(node.name)
+    if lib_fun.nil? || lib_fun.external_var
+      return refuse(node, "undefined fun '#{node.name}' for #{owner.to_s}")
+    end
+    unless node.args.empty?
+      if !lib_fun.varargs? && node.args.size != lib_fun.args.size
+        return refuse(node, "wrong number of arguments for '#{owner.to_s}##{node.name}' (given #{node.args.size}, expected #{lib_fun.args.size})")
+      end
+      return proc_pointer_expansion(node)
+    end
+    args = [] of ASTNode
+    lib_fun.arg_types.each_with_index do |type, i|
+      var = Var.new("arg#{i}").at(node)
+      set_type(var, type)
+      args << var
+    end
+    call = Call.new(node.obj, node.name, args).at(node)
+    visit_lib_call(call, owner)
+    result = child_type(call)
+    return false if result.nil?
+    @proc_pointer_calls[node] = call
+    set_type(node, type_node_system(@program).instances.proc_of(lib_fun.arg_types, result))
+    false
   end
 
   # The expansion of a proc pointer (literal_expander.cr 1225-1251), visited in place of the pointer, which takes
@@ -15873,6 +15930,7 @@ pub class MainVisitor < TypeNodeHost
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
     inner.lib_call_targets = @lib_call_targets
+    inner.proc_pointer_calls = @proc_pointer_calls
     inner.expansions = @expansions
     inner.target_consts = @target_consts
     inner.enum_member_paths = @enum_member_paths

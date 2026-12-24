@@ -1194,6 +1194,19 @@ macro_type_class_port() {
 macro_collections_port() {
   prelude_port macro_collections "$REPO/bench/fixtures/compile_macro_collections" main.iyi
 }
+# A proc given to C or taken from it is a function pointer, a `fun`'s argument a def's.
+c_procs_port() {
+  prelude_port c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
+    && prelude_port c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi --release
+}
+# A pointer to a method of a value holds the value as it was.
+proc_pointers_port() {
+  prelude_port proc_pointers "$REPO/bench/fixtures/compile_proc_pointers" main.iyi
+}
+# `out` of an instance variable, and of `_`.
+lib_out_port() {
+  prelude_port lib_out "$REPO/bench/fixtures/compile_lib_out" main.iyi
+}
 macro_strings_port() {
   prelude_port macro_strings "$REPO/bench/fixtures/compile_macro_strings" main.iyi
 }
@@ -2607,6 +2620,35 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_procs.txt" | head -22 | tr '\n' ' ')" = '16 30 300 8 9 15 3 7 200 24 9 1 200 7 200 42 true 21 Proc(Int32, Int32) 5 8 2 ' ] \
+   && c_procs_port; then
+  echo "  compile_c_procs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_procs.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a proc that goes to C or comes from it diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped proc_pointers "$REPO/bench/fixtures/compile_proc_pointers" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_pointers.txt" | head -7 | tr '\n' ' ')" = '7 Proc(Int32, Int32) 13 7 54 21 50 ' ] \
+   && proc_pointers_port; then
+  echo "  compile_proc_pointers: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_pointers.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a proc pointer on a value diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_lib_out calls frexp, which the native linker's import table does not list"
+elif prelude_shipped lib_out "$REPO/bench/fixtures/compile_lib_out" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_out.txt" | head -5 | tr '\n' ' ')" = '0.5 1 4 2 0.75 0.75 1 -1 2 0.625 5 ' ] \
+   && lib_out_port; then
+  echo "  compile_lib_out: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_out.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: an \`out\` argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_lib_alias.txt")" = "$(printf 'true\nfalse\n7\n4\n6\nInt32')" ] \
    && lib_alias_port; then
@@ -3525,6 +3567,12 @@ check_refusal() {
     compile_own_fun_nil_refused.iyi)
       expected="expected argument #1 to 'own_length' to be Pointer(UInt8), not Nil"
       ;;
+    compile_own_fun_out_refused.iyi)
+      expected="out can only be used with lib funs"
+      ;;
+    compile_proc_pointer_c_refused.iyi)
+      expected="can't send closure to C function (closured vars: order)"
+      ;;
     compile_closure_refused_again.iyi)
       expected="undefined method 'size' for Int32 (compile-time type is (Int32 | String))"
       ;;
@@ -3697,6 +3745,9 @@ clean_must_pass "a generic class refuses the no-argument new of an initialize re
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 clean_must_pass "a call in a captured block that a loop types again is refused" check_refusal "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
+clean_must_pass "nil is no pointer for a program's own fun" check_refusal "$REPO/bench/fixtures/compile_own_fun_nil_refused.iyi" --prelude
+clean_must_pass "out is refused for a program's own fun" check_refusal "$REPO/bench/fixtures/compile_own_fun_out_refused.iyi" --prelude
+clean_must_pass "a pointer to a method is not sent to C" check_refusal "$REPO/bench/fixtures/compile_proc_pointer_c_refused.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
@@ -6225,6 +6276,51 @@ mutate_compiler_source "a lib fun's argument type keeps the alias written" \
   '        f.arg_types[i] = remove_alias_if_simple(f.arg_types[i])' \
   '        f.arg_types[i] = f.arg_types[i]' \
   -- check_port_fn lib_alias_port
+mutate_compiler_source "a proc a fun takes keeps the function pointer as a pair" \
+  "$REPO/src/compiler/lower/fun.iyi" \
+  $'    param = proc_from_c(low, arg_type, param) if external && arg_type.is_a?(ProcInstanceType)\n' \
+  '' \
+  -- check_port_fn c_procs_port
+mutate_compiler_source "a proc field of a C struct is read as a pair" \
+  "$REPO/src/compiler/lower/instance_var.iyi" \
+  $'  if TypeQueries.extern?(owner) && ivar_t.is_a?(ProcInstanceType)\n    return proc_from_c(' \
+  $'  if false && ivar_t.is_a?(ProcInstanceType)\n    return proc_from_c(' \
+  -- check_port_fn c_procs_port
+mutate_compiler_source "a number a program's fun takes is not widened" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '            widened = fixed && arg_t' \
+  '            widened = false && arg_t' \
+  -- check_port_fn c_procs_port
+mutate_compiler_source "a pointer to a lib's fun is not ported" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return lib_fun_pointer(node, owner.as(LibType))' \
+  '        return refuse(node, "not ported")' \
+  -- check_port_fn c_procs_port
+mutate_compiler_source "a proc pointer on an instance variable is not expanded" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return proc_pointer_expansion(node) if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
+  '    return proc_pointer_expansion(node) if obj.is_a?(Var)' \
+  -- check_port_fn proc_pointers_port
+[ "$HOST_OS" = windows ] || mutate_compiler_source "out of an instance variable writes a place nothing reads" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  $'      if out_exp.is_a?(InstanceVar)\n' \
+  $'      if false && out_exp.is_a?(InstanceVar)\n' \
+  -- check_port_fn lib_out_port
+mutate_compiler_source "a program's fun takes what C's functions take" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' && !own_fun_matches?(node, lib_fun)' \
+  ' && false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_own_fun_nil_refused.iyi" --prelude
+mutate_compiler_source "a program's fun takes an out argument" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    node.args.each { |arg| return refuse(arg, "out can only be used with lib funs") if arg.is_a?(Out) }\n' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_own_fun_out_refused.iyi" --prelude
+mutate_compiler_source "a pointer to a method goes to C with its object" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  $'      raise_at(arg, "#{message} (closured vars: #{held})") if held.is_a?(Var)\n' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_pointer_c_refused.iyi" --prelude
 mutate_compiler_source "a lib fun's return type keeps the alias written" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        f.resolved_return = remove_alias_if_simple(declared)' \
@@ -6238,7 +6334,7 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
 # An argument past a lib fun's declared ones is widened as C's `...` takes it.
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a variadic argument goes to C as narrow as it is" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))' \
+  '            values << (fixed ? (widened ? downcast(low, v.as(Value), pt, arg_t, true) : v.as(Value)) : variadic_value(low, v.as(Value), pt))' \
   '            values << v.as(Value)' \
   -- check_port_fn lib_varargs_port
 # `T` of `class Pack(*T)` is the tuple of the arguments it takes, not the first of them.

@@ -50,7 +50,7 @@ import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
+import compiler/lower/call::{codegen_call_node, codegen_lib_fun_pointer, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -79,7 +79,7 @@ import compiler/lower/asm::{codegen_asm}
 import compiler/semantic/top_level::{LibFun}
 import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
-import compiler/lower/fun::{codegen_fun, return_indirect}
+import compiler/lower/fun::{c_result, codegen_fun, return_indirect}
 import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{VoidType}
@@ -297,9 +297,14 @@ end
 pub def fun_def_type(low : Lowerer, rec : LibFun, ret : Type) : IrType
   params = [] of IrType
   rec.arg_types.each do |t|
-    params << low.typer.llvm_type(t)
+    params << (t.is_a?(ProcInstanceType) ? low.module.types.ptr(0) : low.typer.llvm_type(t))
   end
-  low.module.types.func(params, low.typer.llvm_return_type(ret))
+  low.module.types.func(params, fun_result_type(low, ret))
+end
+
+# A proc goes in and out of a `fun` as C has it, a function pointer.
+def fun_result_type(low : Lowerer, ret : Type) : IrType
+  ret.is_a?(ProcInstanceType) ? low.module.types.ptr(0) : low.typer.llvm_return_type(ret)
 end
 
 # The body of a fun definition, lowered into its function (the hosted codegen_fun of a External).
@@ -309,7 +314,7 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
   target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
   # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
-  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), low.typer.llvm_return_type(ret), ret, nil, nil, false, true)
+  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), fun_result_type(low, ret), ret, nil, nil, false, true)
   # Hosted fun.cr:842-855 propagates External annotations to the IR function.
   fn.attrs << Attribute.new("naked", 0_u64, nil, nil) if rec.naked
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if rec.no_inline
@@ -644,6 +649,13 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # node identities and evaluation order.
     if expanded = low.analysed.expansions[node]?
       codegen_node(low, expanded)
+      return
+    end
+  end
+  if node.is_a?(ProcPointer)
+    if call = low.analysed.proc_pointer_calls[node]?
+      set_debug_location(low, node)
+      codegen_lib_fun_pointer(low, call, low.analysed.type_of?(node).as(Type))
       return
     end
   end
@@ -2160,7 +2172,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
     return
   end
   returned = to_rhs(low, returned, ret_type.as(Type)) if returned.type.pointer?
-  low.builder.ret(returned)
+  low.builder.ret(c_result(low, returned, ret_ir))
 end
 
 # The hosted `visit(IsA)` (codegen.cr codegen_type_filter): the object is evaluated, and with its value

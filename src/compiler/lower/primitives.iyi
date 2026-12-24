@@ -43,6 +43,7 @@ import compiler/lower/cast::{type_id_global}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
+import compiler/lower/c_proc::{call_raise, proc_function_for_c}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/fun::{visit_node, visit_node_address}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
@@ -298,15 +299,18 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     owner = TypeIndirection.remove_indirection(t1)
     field = "@" + target.name.rchop
     field_type = instance_var_type(owner, field)
-    # Hosted stores a proc into a C field as its function pointer, after ~check_proc_is_not_closure
-    # (primitives.cr 1063-1064); the port has neither, and the {fun, ctx} pair overruns the field.
-    if field_type.is_a?(ProcInstanceType)
-      pending_visit_node("a proc stored to the C field #{field} of #{owner.full_name} (hosted codegen_primitive_struct_or_union_set, check_proc_is_not_closure)")
-    end
     field_pointer = instance_var_pointer(low, owner, field, recv)
     stored = values[1]
     if arg_types[0].is_a?(NilType)
       stored = low.builder.const_null(low.module.types.ptr(0)).as(Value)
+    elsif field_type.is_a?(ProcInstanceType)
+      stored = proc_function_for_c(low, stored)
+    end
+    # A C field holds a proc's function pointer alone, which is no object: the store needs no write barrier.
+    if field_type.is_a?(ProcInstanceType)
+      store_aligned(low, stored, field_pointer)
+      low.last = values[1]
+      return
     end
     # Typing admits only the field's own type, nil to a pointer and a pointer to a void pointer,
     # each stored as is at the field's type (hosted store_value, no conversion).
@@ -1628,42 +1632,6 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   raise_fn = fn.as(Function)
   call_raise(low, raise_fn, [from_name, to_name, location] of Value)
   low.builder.unreachable
-end
-
-# The hosted `check_proc_is_not_closure` (codegen.cr:2401-2447) for a proc passed to a C fun: the function pointer of a proc
-# whose context is null, and the program's `__iyi_raise_closure_to_c` (the iyi ABI; a prelude-free program has only the
-# hosted AST fallback) for one that closes over something.
-pub def proc_function_for_c(low : Lowerer, value : Value) : Value
-  name = abi_name(low, "raise_closure_to_c")
-  fn = low.module.get_function?(name)
-  if fn.nil?
-    found = false
-    low.analysed.program.global_funs.each do |record|
-      found = true if record.real_name == name
-    end
-    unless found
-      pending_visit_node("a proc passed to a C fun with no #{name} in the program (hosted check_proc_is_not_closure)")
-      return value
-    end
-    fn = low.module.add_function(name, low.module.types.func([] of IrType, low.module.types.void), CallConv::C)
-  end
-  fun_ptr = low.builder.extract_value(value, 0)
-  ctx = low.builder.extract_value(value, 1)
-  null_block = low.new_block("ctx_is_null")
-  context_block = low.new_block("ctx_is_not_null")
-  is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
-  low.builder.cond_br(is_null, null_block, context_block)
-  low.builder.position_at_end(context_block)
-  call_raise(low, fn.as(Function), [] of Value)
-  low.builder.unreachable
-  low.builder.position_at_end(null_block)
-  fun_ptr
-end
-
-# The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed) pass `raises = true`: inside an MSVC
-# handler's body the raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
-def call_raise(low : Lowerer, raise_fn : Function, args : Array(Value)) : Nil
-  call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)
 end
 
 # The hosted `codegen_addsub_with_overflow`: a checked `+` or `-` of two integers. Operands

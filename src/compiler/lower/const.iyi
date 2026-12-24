@@ -19,7 +19,7 @@ import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, MarkEvent, MarkRecord, MarkStep}
+import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVars, MarkEvent, MarkRecord, MarkStep}
 import compiler/lower/helpers::{build_string_constant, float_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/locals::{prepare_initializer}
@@ -410,7 +410,7 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
   # Hosted const.cr:191-192: "self" in a constant is the constant's namespace, so a bare `new` is that class's.
   namespace = const.namespace
   if namespace.is_a?(ModuleType) && !namespace.is_a?(SemanticProgram)
-    context = LowerContext.new(fn, fun_type, namespace, Hash(String, LowerVar).new)
+    context = LowerContext.new(fn, fun_type, namespace, LowerVars.new)
     context.top_level = true
     context.inherit_preempt(low.context)
     low.context = context
@@ -801,7 +801,7 @@ end
 # call it meets, with that def or fun current, in an order this lowering does not follow). A raising initialiser of
 # an unsettled constant marks every function that reads it as not settled (note_const_read).
 pub def clean_fun_consts(low : Lowerer, body : ASTNode) : Nil
-  clean_body_consts(low, body, true)
+  clean_body_consts(low, body, true) if low.marks
 end
 
 # A fun body the lowering does not lower in the hosted cleanup's order: a call to the fun met before the main code
@@ -809,7 +809,7 @@ end
 # well-known fun lowered on entry (lower.iyi emit_well_known_funs). Every read in it, and in what it reaches, is
 # unsettled.
 pub def unsettle_fun_consts(low : Lowerer, node : FunDef) : Nil
-  walk_unsettled(low, node)
+  walk_unsettled(low, node) if low.marks
 end
 
 # The body of a def or a fun with a body (*item*), walked once: every read in it, and in what it reaches, unsettled.

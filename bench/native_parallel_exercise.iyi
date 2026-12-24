@@ -5,25 +5,35 @@
 #                           that panic, whose panics stay values
 #   late ROUNDS THREADS     ROUNDS phases whose every step collects and writes over what was freed: with more threads than
 #                           the pool has workers most start after the first ones' collections, and the job must still be there
+#   feed ROUNDS THREADS     ROUNDS phases whose pieces are made while others run: each is run once, by a thread that runs no
+#                           other then, with collections between; and with pieces that panic
 #   threads COUNT WEIGHT SHARE   the number of threads a phase of that size takes
+#   feedthreads             the number of threads a phase whose pieces are made one after another takes
 #   object IN.ir OUT TIMES  the object of IN.ir, compiled TIMES times: OUT is the first, and the others must be its bytes
 #   paced IN.ir OUT TIMES   the same as a compile that optimizes makes it, whose native phase collects from a thread
+#   streamed IN.ir OUT TIMES   the same with the functions handed to the threads while the module is made (NativeStream): each
+#                           is a declaration until its turn, every seventh is left for the end, and `late` and `memcpy` get
+#                           their bodies once the threads have compiled functions that name them; and what the module's
+#                           verifier says is what it says without the threads
 #   verify IN.ir            the rules IN.ir breaks, as the verifier lists them
 #   unwritten IN.ir         verifies the module and compiles its functions ahead, and reads every heap object reachable from
 #                           the module, the symbol table and the target's description before and after: a thread that
 #                           writes to one of them is a race with the threads that read it
+#   unwritten-stream IN.ir  the same of a stream over the whole module
 #
-# IYI_COMPILER_THREADS names the threads of the last four.
+# IYI_COMPILER_THREADS names the threads of the last six.
 @[Unsafe("walks the words of the heap objects under a value, to compare them with a copy of themselves")]
 module native_parallel_exercise
 
 import std/atomic
 import compiler/collector_growth::{CollectorGrowth, pace_from_here}
-import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
+import compiler/foundation/parallel::{ParallelFeed, ParallelPiece, ParallelWork, feed_parallel, feed_threads, parallel_threads, run_parallel}
 import compiler/ir/parser::{parse, IrParseError}
+import compiler/ir/function::{Function}
+import compiler/ir/inst::{Block}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
-import compiler/native/driver::{compile_module, compile_ahead, symbol_table, macho_bytes}
+import compiler/native/driver::{NativeStream, compile_module, compile_ahead, symbol_table, macho_bytes}
 import compiler/native/function_values::{FunctionValues}
 import compiler/native/targets::{target_desc}
 import compiler/native/target::{TargetDesc}
@@ -120,6 +130,67 @@ def late(rounds : Int32, threads : Int32) : Nil
   print "late ok\n"
 end
 
+# What the pieces of one feed write in, each in its own place or its own worker's.
+@[Share]
+class FeedLedger
+  getter runs : Array(Int32)
+  getter busy : Array(Bool)
+  getter shared : Atomic(Int32)
+
+  def initialize(count : Int32, threads : Int32)
+    @runs = Array(Int32).new(count, 0)
+    @busy = Array(Bool).new(threads, false)
+    @shared = Atomic(Int32).new(0)
+  end
+
+  def meet : Nil
+    @shared.add(1)
+    nil
+  end
+
+  def met : Int32
+    @shared.get
+  end
+end
+
+@[Share]
+class FeedPiece < ParallelPiece
+  def initialize(@ledger : FeedLedger, @number : Int32, @word : Array(UInt64), @panics : Bool)
+  end
+
+  def run(worker : Int32) : Nil
+    @ledger.meet if worker < 0 || worker >= @ledger.busy.size || @ledger.busy[worker]
+    @ledger.busy[worker] = true
+    IyiMark.collect if @number % 5 == 0
+    48.times { |k| Array(UInt64).new(1 + k % 12, 0x5a5a5a5a5a5a5a5a_u64) }
+    @ledger.meet unless @word[0] == @number.to_u64
+    @ledger.runs[@number] = @ledger.runs[@number] + 1
+    @ledger.busy[worker] = false
+    raise "piece #{@number} panics" if @panics
+    nil
+  end
+end
+
+def fed(rounds : Int32, threads : Int32) : Nil
+  rounds.times do |round|
+    count = round % 3 == 0 ? 3 : 200
+    panics = round % 4 == 3
+    ledger = FeedLedger.new(count, threads)
+    feed = ParallelFeed.new
+    answer = feed_parallel(feed, threads) do
+      # Only the feed holds a piece once it is offered.
+      count.times { |k| feed.offer(FeedPiece.new(ledger, k, [k.to_u64], panics && k % 2 == 0)) }
+      round
+    end
+    fail("round #{round}: the answer is #{answer}") unless answer == round
+    fail("round #{round}: #{ledger.met} pieces met another of their worker's number, or lost what they hold") unless ledger.met == 0
+    ledger.runs.each_with_index do |runs, k|
+      fail("round #{round}: piece #{k} was run #{runs} times") if panics ? runs > 1 : runs != 1
+    end
+  end
+  print "feed ok\n"
+end
+
 # What a compile that optimizes has allocated since its last collection when its native phase begins: more than it may
 # before the next (CollectorGrowth::PACED_LEAST), so that phase's first step collects.
 def owe_collection : Nil
@@ -139,7 +210,10 @@ def object_of(path : String, paced : Bool) : String
   owe_collection if paced
   result = compile_module(mod, mod.target.darwin?)
   fail(result.as(String)) if result.is_a?(String)
-  obj = result.as(ObjectFile)
+  object_bytes(result.as(ObjectFile))
+end
+
+def object_bytes(obj : ObjectFile) : String
   if obj.format == ObjFormat::MachO
     String.new(macho_bytes(obj))
   elsif obj.format == ObjFormat::Coff
@@ -147,6 +221,52 @@ def object_of(path : String, paced : Bool) : String
   else
     String.new(write_object(obj))
   end
+end
+
+# The object of a module compiled while it is made: as object_of's, whatever the threads met of it.
+def streamed_object(path : String) : String
+  mod = load(path)
+  fns = mod.functions.reject { |fn| fn.declaration? }
+  bodies = fns.map { |fn| fn.blocks.dup }
+  fns.each { |fn| fn.blocks.clear }
+  threads = feed_threads
+  fail("a stream needs two threads") if threads < 2
+  feed = ParallelFeed.new
+  stream = NativeStream.of(feed, mod, threads)
+  fail("the target has no stream") if stream.nil?
+  known = stream.symbols[0].names.size
+  feed_parallel(feed, threads) do
+    last = [] of Int32
+    fns.each_with_index do |fn, k|
+      if fn.name == "late" || fn.name == "memcpy"
+        last << k
+        next
+      end
+      bodies[k].each { |block| fn.blocks << block }
+      stream.take(fn) unless k % 7 == 3
+    end
+    # Every second function names `late` and each names one other: these are of functions met while it was not defined.
+    until stream.symbols.any? { |met| met.names.size > known + 20 }
+      sleep(1)
+    end
+    last.each { |k| bodies[k].each { |block| fns[k].blocks << block } }
+    stream.finish
+  end
+  stream.settle([] of Function)
+  told = verify(mod, stream.errors).map { |error| error.to_s }
+  fail("the verifier says something else of a module in a stream: #{told}") unless told == verify(mod).map { |error| error.to_s }
+  result = compile_module(mod, mod.target.darwin?, stream)
+  fail(result.as(String)) if result.is_a?(String)
+  object_bytes(result.as(ObjectFile))
+end
+
+def same_streamed(path : String, output : String, times : Int32) : Nil
+  first = object_of(path, false)
+  File.write(output, first)
+  times.times do |k|
+    fail("streamed build #{k + 1} of #{path} is not the bytes of the one made alone") unless streamed_object(path) == first
+  end
+  print "streamed ok\n"
 end
 
 def same_objects(path : String, output : String, times : Int32, paced : Bool) : Nil
@@ -205,7 +325,7 @@ class HeapCopy
   end
 end
 
-def unwritten(path : String) : Nil
+def unwritten(path : String, streamed : Bool) : Nil
   mod = load(path)
   darwin = mod.target.darwin?
   desc = target_desc(mod, darwin)
@@ -234,13 +354,20 @@ def unwritten(path : String) : Nil
   # The verifier makes these two on the caller's thread, before it starts another.
   mod.types.ptr(0)
   mod.types.int1
+  feed = ParallelFeed.new
+  stream = NativeStream.of(feed, mod, feed_threads)
+  fail("the target has no stream") if stream.nil?
   IyiMark.growth = 100000_u64
   before = HeapCopy.new
   before.add(mod.object_id)
   before.add(syms.object_id)
   before.add(target.object_id)
-  fail("the module is not well formed") unless verify(mod).empty?
-  fail("nothing was compiled ahead") unless compile_ahead(mod, fns, syms, darwin, target)
+  if streamed
+    feed_parallel(feed, feed_threads) { stream.finish }
+  else
+    fail("the module is not well formed") unless verify(mod).empty?
+    fail("nothing was compiled ahead") unless compile_ahead(mod, fns, syms, darwin, target)
+  end
   if found = before.written
     fail("a thread wrote to what the threads share: #{found}")
   end
@@ -249,13 +376,17 @@ end
 
 args = Program.args
 case args[0]
-when "steps"     then steps(args[1].to_i, args[2].to_i)
-when "threads"   then print "#{parallel_threads(args[1].to_i, args[2].to_i64, args[3].to_i64)}\n"
-when "late"      then late(args[1].to_i, args[2].to_i)
-when "object"    then same_objects(args[1], args[2], args[3].to_i, false)
-when "paced"     then same_objects(args[1], args[2], args[3].to_i, true)
-when "verify"    then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
-when "unwritten" then unwritten(args[1])
+when "steps"            then steps(args[1].to_i, args[2].to_i)
+when "threads"          then print "#{parallel_threads(args[1].to_i, args[2].to_i64, args[3].to_i64)}\n"
+when "late"             then late(args[1].to_i, args[2].to_i)
+when "object"           then same_objects(args[1], args[2], args[3].to_i, false)
+when "paced"            then same_objects(args[1], args[2], args[3].to_i, true)
+when "verify"           then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
+when "unwritten"        then unwritten(args[1], false)
+when "unwritten-stream" then unwritten(args[1], true)
+when "feed"             then fed(args[1].to_i, args[2].to_i)
+when "feedthreads"      then print "#{feed_threads}\n"
+when "streamed"         then same_streamed(args[1], args[2], args[3].to_i)
 else
   fail("unknown command #{args[0]}")
 end

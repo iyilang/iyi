@@ -105,7 +105,8 @@ class ReachHome
 end
 
 # The runtime's proc calls the walk does not follow (hosted ShareReach::DROPPED), by file and def.
-REACH_DROPPED = ["prelude.iyi run", "thread.iyi run", "concurrency.iyi run_spawned_fiber", "concurrency.iyi spawn", "concurrency.iyi in_unit", "concurrency.iyi pooled", "concurrency.iyi on_main", "concurrency.iyi on_pool", "concurrency.iyi spawn_new", "concurrency.iyi spawn_pooled", "concurrency.iyi crossing_task", "concurrency.iyi unit_work", "concurrency.iyi spawn_in", "testing.iyi test", "testing.iyi assert_panics", "shared_proc.iyi call"]
+REACH_DROPPED       = ["prelude.iyi run", "thread.iyi run", "concurrency.iyi run_spawned_fiber", "concurrency.iyi spawn", "concurrency.iyi in_unit", "concurrency.iyi pooled", "concurrency.iyi on_main", "concurrency.iyi on_pool", "concurrency.iyi spawn_new", "concurrency.iyi spawn_pooled", "concurrency.iyi crossing_task", "concurrency.iyi unit_work", "concurrency.iyi spawn_in", "testing.iyi test", "testing.iyi assert_panics", "shared_proc.iyi call"]
+REACH_DROPPED_NAMES = REACH_DROPPED.map { |entry| entry.split(' ').last }
 
 # Hosted ShareReach (share_reach.cr), the reach rule's walk: the module state a block reaches through
 # the typed defs it calls, each piece once, by the shortest path. Not ported: artifacts' reach records
@@ -440,6 +441,7 @@ pub class ShareReach
 
   def dropped?(home : Def?) : Bool
     return false unless home
+    return false unless REACH_DROPPED_NAMES.any? { |known| home.name.starts_with?(known) }
     location = home.location
     return false unless location
     file = location.filename
@@ -584,21 +586,26 @@ class ReachScanner < Visitor
     true
   end
 
-  def targets_of(node : Call) : Array(Def)
-    found = [] of Def
-    if target = visitor.target_def?(node)
-      found << target
-    end
+  # Each def a call runs, once.
+  def each_target(node : Call, & : Def ->) : Nil
+    single = visitor.target_def?(node)
+    yield single if single
     if targets = visitor.dispatch_targets?(node)
-      targets.each do |target|
-        found << target.definition unless found.any? { |known| known.node_id == target.definition.node_id }
+      targets.each_with_index do |target, at|
+        id = target.definition.node_id
+        met = !single.nil? && single.node_id == id
+        k = 0
+        while !met && k < at
+          met = targets[k].definition.node_id == id
+          k += 1
+        end
+        yield target.definition unless met
       end
     end
-    found
   end
 
   def visit(node : Call) : Bool
-    targets_of(node).each do |target|
+    each_target(node) do |target|
       body = target.body
       if body.is_a?(Primitive) && body.as(Primitive).name == "proc_call"
         proc_call(node, target)
@@ -613,13 +620,14 @@ class ReachScanner < Visitor
     obj = node.obj
     if obj.is_a?(Path)
       if constant = visitor.target_const?(obj.as(Path))
-        if type = visitor.type_of?(obj)
+        if !@keys.includes?(constant.object_id) && (type = visitor.type_of?(obj))
           note(constant.object_id, obj.to_s, type, "#{obj}.#{node.name}", true, constant.safe_reach, constant.value.location)
         end
         if constant.safe_reach && ShareReach::READ_ONLY_CALLS.includes?(node.name)
-          targets = targets_of(node)
-          @approved.add(obj.node_id) unless targets.empty?
-          targets.each { |target| @reach.note_reader(constant.object_id, target) }
+          each_target(node) do |target|
+            @approved.add(obj.node_id)
+            @reach.note_reader(constant.object_id, target)
+          end
         end
       end
     elsif obj.is_a?(ClassVar)
@@ -757,7 +765,7 @@ class ReachScanner < Visitor
 
   def visit(node : Path) : Bool
     if constant = visitor.target_const?(node)
-      if type = visitor.type_of?(node)
+      if !@keys.includes?(constant.object_id) && (type = visitor.type_of?(node))
         note(constant.object_id, node.to_s, type, node.to_s, true, constant.safe_reach, constant.value.location)
       end
       @escapes.add(constant.object_id) unless @approved.includes?(node.node_id)

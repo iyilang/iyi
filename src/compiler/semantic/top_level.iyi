@@ -120,6 +120,8 @@ pub abstract class Type
   property annotations : Hash(AnnotationType, Array(Annotation))? = nil
   property share_trusted : Bool = false
   property share_owns : Bool = false
+  # What the lowering found the class to be by its name (lower/typer.iyi `primitive_kind`).
+  property primitive_kind : String? = nil
 
   def add_annotation(annotation_type : AnnotationType, value : Annotation) : Nil
     annotations = @annotations
@@ -4730,6 +4732,25 @@ pub class SemanticProgram < NonGenericModuleType
   # superclasses set, and the generic instances made. It moves whenever one of them does.
   def cover_epoch : Int64
     @shape_epoch + (@type_clock.to_i64 << 32)
+  end
+
+  # What TypeIndirection.decided_test found, by the address of the value's type and then of the tested one: 1 for a value
+  # that passes, 0 for one that does not, -1 where the value decides. It holds while the cover's answers do.
+  @type_tests : Hash(UInt64, Hash(UInt64, Int32)) = Hash(UInt64, Hash(UInt64, Int32)).new
+  @type_tests_epoch : Int64 = -1_i64
+
+  # The answers for the values of one type.
+  def type_tests(object : Type) : Hash(UInt64, Int32)
+    unless @type_tests_epoch == cover_epoch
+      @type_tests.clear
+      @type_tests_epoch = cover_epoch
+    end
+    if known = @type_tests[object.object_id]?
+      return known
+    end
+    fresh = Hash(UInt64, Int32).new
+    @type_tests[object.object_id] = fresh
+    fresh
   end
 
   @arm_levels : Hash(UInt64, ArmLevels) = Hash(UInt64, ArmLevels).new

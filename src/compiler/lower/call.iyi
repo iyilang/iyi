@@ -56,7 +56,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer, lower_never_made_operand}
 import compiler/lower/locals::{LocalOrder, reset_nil_slot, reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
-import compiler/lower/context::{Lowerer, LowerContext, LowerVar, MarkEvent, MarkRecord, MarkStep, MarkWindow}
+import compiler/lower/context::{Lowerer, LowerContext, LowerVar, LowerVars, MarkEvent, MarkRecord, MarkStep, MarkWindow}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type_id_value, upcast, downcast, pointer_of_value, type_id_of_value, mixed_type_id_of_pointer, match_type_id}
 import compiler/lower/ensure::{set_ensure_exception_handler}
@@ -138,12 +138,7 @@ pub def static_is_a(low : Lowerer, node : IsA) : Bool?
   obj_t = low.analysed.type_of?(node.obj)
   const_t = low.analysed.type_of?(node.const)
   return nil if obj_t.nil? || const_t.nil?
-  ot = TypeIndirection.remove_indirection(obj_t.as(Type))
-  ct = TypeIndirection.remove_indirection(const_t.as(Type))
-  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)
-  return false if filtered.nil?
-  return true if filtered.as(Type).full_name == ot.full_name
-  nil
+  TypeIndirection.decided_test(low.analysed.program, obj_t.as(Type), const_t.as(Type))
 end
 
 # A def's body as hosted codegen sees it after cleanup: a macro site or a macro call is its expansion
@@ -1177,11 +1172,14 @@ end
 # caller, and inside an MSVC handler's body it is invoked (hosted codegen_call_or_invoke with `target_def.raises?`).
 pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target : Def, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
   set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
-  mark = fun_raises(low, target, func.name)
-  if def_raises?(low, target) || !low.stub_defs[func.name]?.nil?
-    note_raises(low, mark)
-  else
-    note_read(low, func.name, mark)
+  mark = 0
+  if low.marks
+    mark = fun_raises(low, target, func.name)
+    if def_raises?(low, target) || !low.stub_defs[func.name]?.nil?
+      note_raises(low, mark)
+    else
+      note_read(low, func.name, mark)
+    end
   end
   args = call_arguments(self_value, values)
   # Hosted codegen_call_or_invoke (call.cr:641-648, 699-700): a result passed indirectly is written by the callee
@@ -1192,7 +1190,7 @@ pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target 
     args << slot
     return_slot = slot
   end
-  inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?(low, mark, "the def #{target.name}", func.name))
+  inst = call_or_invoke(low, function_aux(func), func, args, !low.rescue_block.nil? && invoke_target?(low, mark, "the def #{target.name}", func.name))
   if slot = return_slot
     # As a by-value result's spill below: the slot is the call's value only when it is wanted.
     if low.needs_value
@@ -1529,7 +1527,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
                 else
                   nil
                 end
-  block_vars = Hash(String, LowerVar).new
+  block_vars = LowerVars.new
   if writer_vars
     # A with ... yield's `%scope` is the writer's too (hosted with_cloned_context keeps context.vars["%scope"]), so a
     # block written in a with block reaches the scope the receiverless calls it shares with that block are passed.
@@ -1581,7 +1579,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   phi = LowerPhi.new(true, merge, join)
   # A `break` or `return` value joins the call's value: lowered for its address when the call's is wanted.
   phi.address_wanted = address
-  frame = LowerContext.new(caller.fun, caller.fun_type, def_context_type(self_type, class_owner), Hash(String, LowerVar).new)
+  frame = LowerContext.new(caller.fun, caller.fun_type, def_context_type(self_type, class_owner), LowerVars.new)
   frame.block_node = block
   # Hosted call.cr:380-383: the inlined def's loops check as its caller's do, unless the def is `@[NoPreempt]`; the
   # block's own code keeps the caller's answer through its context.
@@ -1779,7 +1777,7 @@ end
 # makes them: an alloca for each, named by the variable, in the alloca block. An argument shadows a
 # caller variable of the same name (hosted `undef_vars`). A block argument never yielded to has the nil
 # type, as the hosted `var.type? || @program.nil`.
-pub def allocate_block_vars(low : Lowerer, block : Block, vars : Hash(String, LowerVar), captured : Array(String) = [] of String) : Nil
+pub def allocate_block_vars(low : Lowerer, block : Block, vars : LowerVars, captured : Array(String) = [] of String) : Nil
   owner = low.analysed.block_owners[block]?
   storage_types = owner.nil? ? nil : owner.local_storage.unions
   i = 0
@@ -1795,7 +1793,7 @@ pub def allocate_block_vars(low : Lowerer, block : Block, vars : Hash(String, Lo
     end
     i += 1
   end
-  collector = LocalOrder.new(low.analysed)
+  collector = LocalOrder.new(low.analysed, true)
   block.body.accept(collector)
   unpacked = block.unpacked_names
   collector.vars.each do |var|
@@ -1826,7 +1824,7 @@ end
 # The def's arguments, then its locals, as the hosted `alloca_vars(target_def.vars)` makes them before
 # the arguments are copied: every argument gets an alloca (the inlined def's arguments are not read in
 # place), and each local assigned in the body gets one, in the order its first assignment is met.
-pub def allocate_def_vars(low : Lowerer, def_node : Def, arg_types : Array(Type), vars : Hash(String, LowerVar), captured : Array(String) = [] of String) : Nil
+pub def allocate_def_vars(low : Lowerer, def_node : Def, arg_types : Array(Type), vars : LowerVars, captured : Array(String) = [] of String) : Nil
   storage_types = low.analysed.def_var_unions[def_node]?
   i = 0
   while i < def_node.args.size
@@ -1845,7 +1843,7 @@ pub def allocate_def_vars(low : Lowerer, def_node : Def, arg_types : Array(Type)
     end
     i += 1
   end
-  collector = LocalOrder.new(low.analysed)
+  collector = LocalOrder.new(low.analysed, true)
   def_node.body.accept(collector)
   collector.vars.each do |var|
     name = var.name
@@ -1868,7 +1866,7 @@ end
 # The hosted `create_local_copy_of_arg` for an argument of an inlined def: the value is stored into the
 # argument's alloca. A value passed by value goes through an alloca of its own first (hosted
 # `pointer2`, then `assign`), which the loaded value is read from.
-pub def copy_args(low : Lowerer, def_node : Def, arg_types : Array(Type), values : Array(Value), vars : Hash(String, LowerVar)) : Nil
+pub def copy_args(low : Lowerer, def_node : Def, arg_types : Array(Type), values : Array(Value), vars : LowerVars) : Nil
   i = 0
   while i < def_node.args.size
     arg = def_node.args[i]
@@ -2105,11 +2103,14 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   if fun_node = lib_fun.node
     unsettle_fun_consts(low, fun_node.as(FunDef)) unless low.fun_defs_done[real]?
   end
-  mark = raise_union(lib_fun_raises(low, lib_fun), fun_const_mark(low, lib_fun, [] of String))
-  if lib_fun_read?(low, lib_fun)
-    note_read(low, real, mark)
-  else
-    note_raises(low, mark)
+  mark = 0
+  if low.marks
+    mark = raise_union(lib_fun_raises(low, lib_fun), fun_const_mark(low, lib_fun, [] of String))
+    if lib_fun_read?(low, lib_fun)
+      note_read(low, real, mark)
+    else
+      note_raises(low, mark)
+    end
   end
   if real.starts_with?("llvm.")
     inst = codegen_lib_intrinsic(low, lib_fun, params, values, ret)
@@ -2119,7 +2120,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     # Hosted codegen_call_or_invoke calls the module's function with its own type (`call func`): a fun the module
     # already defines, as `__iyi_main` with the root expression's result (codegen.cr:315-316), is called as it is
     # defined, not as the lib declares it.
-    inst = call_or_invoke(low, CallAux.new(func.fn_type, func.call_convention), func, values, invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))
+    inst = call_or_invoke(low, CallAux.new(func.fn_type, func.call_convention), func, values, !low.rescue_block.nil? && invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))
   end
   if ret.is_a?(NoReturnType)
     low.builder.unreachable

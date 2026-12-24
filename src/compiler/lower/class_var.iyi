@@ -40,7 +40,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Attribute, Inst, IntPredicate, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
+import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, LowerVars}
 import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor, describe_internal_function, set_debug_location}
 import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{refuse_port}
@@ -430,7 +430,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   fn.linkage = Linkage::Internal
   # Hosted class_var.cr:156-163 evaluates the initializer in its declaring
   # class, with fresh locals, even when another function triggered a lazy read.
-  context = LowerContext.new(fn, fun_type, owner, Hash(String, LowerVar).new)
+  context = LowerContext.new(fn, fun_type, owner, LowerVars.new)
   context.inherit_preempt(low.context)
   context.top_level = true
   low.context = context
@@ -631,7 +631,7 @@ def make_virtual_cvar_read_function(low : Lowerer, cvar : MetaTypeVar, virtual :
     equal = low.builder.icmp(IntPredicate::EQ, fn.params[0], type_id_value(low, compared))
     low.builder.cond_br(equal, current, following)
     low.builder.position_at_end(current)
-    context = LowerContext.new(fn, ft, owner, Hash(String, LowerVar).new)
+    context = LowerContext.new(fn, ft, owner, LowerVars.new)
     context.inherit_preempt(low.context)
     context.top_level = true
     low.context = context

@@ -1530,6 +1530,15 @@
   object before and after for a thread's write, collects in every step of a
   phase whose threads start late, and catches fourteen broken copies.
 
+- **The self-hosted compiler makes native code while it lowers the program**
+  (train 22). A build with no optimizer pass no longer waits for the last
+  function to be lowered: each one goes to the threads once nothing more is
+  written in it, and is verified and compiled beside the lowering, which
+  itself does a third less work. What is written is the same bytes at any
+  number of threads. `bench/native_stream_exercise.sh` compares whole
+  programs for three targets at 1, 2, 8 and 24 threads and catches three
+  broken copies, and `bench/native_parallel_exercise.sh` nine more.
+
 - **A variable a block keeps and assigns again no longer has the
   self-hosted compiler type the whole program twice** (train 21).
   `found = nil; hooks.on { |value| found = value }` gives every read of

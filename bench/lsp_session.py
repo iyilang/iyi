@@ -183,12 +183,16 @@ def file_uri(path):
 
 
 def rss_mb(pid):
-    """Resident megabytes of one process, or 0 where the kernel does not
-    say. `/proc` is Linux's, and Windows says it through the process's
-    working set; on darwin this answers 0 and whoever asked reports its
-    bound unmeasured rather than unasserted-and-claimed."""
+    """Resident megabytes, or 0 if the process has gone or cannot be read."""
     if os.name == "nt":
         return nt_working_set_mb(pid)
+    if sys.platform == "darwin":
+        try:
+            result = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)],
+                                    capture_output=True, text=True, timeout=5)
+            return int(result.stdout.strip()) // 1024 if result.returncode == 0 else 0
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return 0
     try:
         with open(f"/proc/{pid}/status") as status:
             for line in status:
@@ -358,9 +362,14 @@ def process_created(pid):
 
 
 def process_binary(pid):
-    """The file *pid* was started from. Linux's `/proc/<pid>/exe`; on
-    Windows the image name the kernel keeps for the process, which is the
-    same path, and a running `.exe` may be renamed there, not deleted."""
+    """The executable of *pid*, or OSError if it has gone."""
+    if sys.platform == "darwin":
+        result = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)],
+                                capture_output=True, text=True, timeout=5)
+        name = result.stdout.strip()
+        if result.returncode != 0 or not name:
+            raise OSError(f"cannot read executable for pid {pid}")
+        return os.path.realpath(name)
     if os.name != "nt":
         return os.readlink(f"/proc/{pid}/exe")
     import ctypes
@@ -1353,7 +1362,7 @@ def orphan_steps():
     A wait the gate ends cannot end first."""
     if os.name != "nt" and not sys.platform.startswith("linux"):
         for label, name in (("73j", "a request after a worker died with its pipes held is answered"),
-                            ("73k", "a request the worker died holding, its pipes held, is refused")):
+                            ("73k", "a dead worker's request is refused while editor input continues")):
             print(f"step {label} {name}: unmeasured here, no process a worker starts holds its "
                   "stdout but on Windows (inherited) and Linux (through /proc)", flush=True)
         return
@@ -1417,13 +1426,13 @@ def orphan_steps():
     # verdict - the answer, and its code - is what judges it either way.
     gone_first = []
 
-    def kill_alone(worker):
+    def kill_alone(worker, wait=True):
         try:
             os.kill(worker, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
         except OSError:
             gone_first.append(worker)
         deadline = time.monotonic() + 10
-        while worker in children(o.proc.pid) and time.monotonic() < deadline:
+        while wait and worker in children(o.proc.pid) and time.monotonic() < deadline:
             time.sleep(0.1)
 
     # 73j. The worker dies inside a buffer's compile, with no request in
@@ -1456,10 +1465,30 @@ def orphan_steps():
             f.write(text)
         queued = o.request_nowait("textDocument/diagnostic", {"textDocument": {"uri": file_uri(slower)}})
         second, second_held = inside(mark)
+    traffic = {"sent": 0}
     if second:
-        kill_alone(second)
+        # Keep ordinary cancellation notifications arriving while the
+        # dead worker's stdout is held. Their IDs name no active request.
+        stop = threading.Event()
+        def send_traffic():
+            for _ in range(25):
+                if stop.is_set():
+                    break
+                try:
+                    o.send("$/cancelRequest", {"id": "already-finished"}, wait=False)
+                    traffic["sent"] += 1
+                except (OSError, ValueError):
+                    break
+                stop.wait(0.25)
+        kill_alone(second, wait=False)
+        sender = threading.Thread(target=send_traffic, daemon=True)
+        sender.start()
         started = time.monotonic()
-        refused = answer_within(o, queued, 10)
+        try:
+            refused = answer_within(o, queued, 6)
+        finally:
+            stop.set()
+            sender.join(2)
         refused_took = time.monotonic() - started
     for pid in left:
         try:
@@ -1483,11 +1512,11 @@ def orphan_steps():
          f"{len(held)} holder(s); "
          f"{'no answer' if after is None else 'an outline' if 'result' in after else json.dumps(after.get('error'))[:70]} "
          f"in {after_took:.1f} s{', the worker gone before the kill' if worker in gone_first else ''}")
-    step("73k", "a request the worker died holding, its pipes held, is refused",
-         bool(second) and bool(second_held) and refused is not None
+    step("73k", "a dead worker's request is refused while editor input continues",
+         bool(second) and bool(second_held) and traffic["sent"] > 0 and refused is not None
          and refused.get("error", {}).get("code") == -32603,
          "the held request's compile did not start within 30 s" if not second else
-         f"{len(second_held)} holder(s); "
+         f"{len(second_held)} holder(s), {traffic['sent']} notifications; "
          f"{'no answer' if refused is None else json.dumps(refused.get('error') or refused.get('result'))[:70]} "
          f"in {refused_took:.1f} s{', the worker gone before the kill' if second in gone_first else ''}")
 
@@ -4276,6 +4305,44 @@ def main():
     traits_disk_and_completion()
     held_verdict_step()
     held_release_step()
+    # Client IDs remain client IDs even when they resemble proxy IDs.
+    private_uri = opened(c, work, "proxy_private.iyi", "def legitimate\nend\n")
+    client_id = "iyi/proxy:1"
+    reply = c.send_raw_request(
+        {"jsonrpc": "2.0", "id": client_id, "method": "textDocument/documentSymbol",
+         "params": {"textDocument": {"uri": private_uri}}}, client_id)
+    names = [item["name"] for item in reply.get("result") or []]
+    step("74c", "a client ID resembling a proxy ID receives its own reply",
+         names == ["legitimate"], f"outline {names}")
+
+    # An editor cannot impersonate the private handover or fence.
+    denied = [
+        c.send("iyi/proxy/fence", {"token": "editor"}),
+        c.send("iyi/adopt", {"documents": [
+            {"uri": private_uri, "text": "def replaced\nend\n", "version": 7}]}),
+    ]
+    reply = c.send("textDocument/documentSymbol", {"textDocument": {"uri": private_uri}})
+    names = [item["name"] for item in reply.get("result") or []]
+    step("74d", "private worker controls cannot be invoked by the editor",
+         all(item.get("error", {}).get("code") == -32601 for item in denied)
+         and names == ["legitimate"], f"outline {names}")
+
+    # EOF after shutdown and exit still owes the shutdown response.
+    eof_client = Client()
+    eof_client.send("initialize", {"rootUri": file_uri(work), "capabilities": {}})
+    eof_client.send("initialized", {}, wait=False)
+    eof_ids = eof_client.write_batch([
+        ("textDocument/hover", {"textDocument": {"uri": private_uri},
+                                "position": {"line": 0, "character": 0}}, True),
+        ("shutdown", {}, True),
+        ("exit", {}, False),
+    ])
+    eof_client.proc.stdin.close()
+    shutdown_reply = answer_within(eof_client, eof_ids[1], 5)
+    status = eof_client.proc.wait(timeout=10)
+    step("74e", "EOF after shutdown and exit returns the shutdown response",
+         status == 0 and shutdown_reply is not None and "result" in shutdown_reply,
+         f"exit {status}, shutdown {shutdown_reply}")
     # 53. shutdown/exit: the server leaves when told, not before — and
     # between the two it answers a request with the code the protocol has
     # for it rather than an empty result.

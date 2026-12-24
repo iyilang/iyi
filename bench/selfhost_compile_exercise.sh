@@ -1044,6 +1044,10 @@ block_closures_port() {
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
 }
+# `it` in an arm of a case is that case's subject, not the subject of the case around it.
+case_it_port() {
+  prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi && prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi --release
+}
 # An overload that takes some members of a union reads the free variable its match bound.
 union_members_free_port() {
   prelude_port union_members_free "$REPO/bench/fixtures/compile_union_members_free" main.iyi
@@ -1921,6 +1925,15 @@ if prelude_shipped block_closures "$REPO/bench/fixtures/compile_block_closures" 
   echo "  compile_block_closures: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_closures.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_closures diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped case_it "$REPO/bench/fixtures/compile_case_it" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_case_it.txt")" = "$(printf 'inner 3\nouter 2\ninner 6\nouter 2\ninner nil\nouter 2\nouter 1 11\nouter 2 2\n100\n3\ntrue\n3\nnil\n7\n8\n21\n1\nfour\n4\n4\nmore 3\nthree 3\nless 1')" ] \
+   && case_it_port; then
+  echo "  compile_case_it: identical stdout ($(tr -d '\r' < "$WORK/out_cr_case_it.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_case_it diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5546,6 +5559,21 @@ mutate_compiler_source "a proc literal written in a loop is in that loop" \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))' \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while))' \
   -- check_port_fn loop_captures_port
+mutate_compiler_source "a case in an arm reads the outer case's subject as its own" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  '    return super if cond.nil? || cond.is_a?(TupleLiteral)' \
+  '    return super' \
+  -- check_port_fn case_it_port
+mutate_compiler_source "a block's own parameter named it is the subject" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  '    node.args.each { |arg| arg.transform(self) }' \
+  '    nil' \
+  -- check_port_fn case_it_port
+mutate_compiler_source "a proc's own parameter named it is the subject" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  $'    return node if node.args.any? { |arg| arg.name == "it" }\n    super' \
+  '    super' \
+  -- check_port_fn case_it_port
 # The match's own binding, in the call and in each arm of a dispatch.
 mutate_compiler_source "an overload that takes some members of a union binds its free variable again from those" \
   "$REPO/src/compiler/semantic/match.iyi" \

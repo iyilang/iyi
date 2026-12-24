@@ -120,7 +120,7 @@ pub class CommandExecutor
       paths = options["paths"]?
       return FlagsTool.run(paths ? paths.split('\n') : [] of String)
     end
-    # An .iyi program is built from nothing in less time than a daemon's build of one takes.
+    # The daemon keeps the hosted compiler's analysed prelude: a build here reads it again, and needs no daemon to work.
     aside = command == "daemon" ? ", which a build of .iyi files does not need" : ""
     HostedCompiler.take_over(LeftToHosted.new("run `#{command}`#{aside}"))
   end

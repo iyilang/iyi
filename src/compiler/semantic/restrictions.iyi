@@ -284,15 +284,15 @@ pub class ArgRestriction
   end
 
   # A proc restriction read under *owner*: TypeLookup#lookup_proc (hosted
-  # type_lookup.cr 394-441) with each input and the output read by lookup_bound,
-  # so the receiver's type arguments bind the names they write.
-  def self.lookup_proc_bound(ts : TypeSystem, scope : ModuleType, node : ProcNotation, owner : Type?, self_type : Type?) : Type | LookupError
+  # type_lookup.cr 394-441) with each input and the output read by lookup_free,
+  # so the receiver's type arguments and the free variables in *bound* give the names they write.
+  def self.lookup_proc_bound(ts : TypeSystem, scope : ModuleType, node : ProcNotation, owner : Type?, self_type : Type?, bound : Hash(String, Type) = {} of String => Type) : Type | LookupError
     shapes = TypeLookup.new(ts.instances)
     inputs = [] of Type
     if written = node.inputs
       written.each do |input|
         if input.is_a?(Splat)
-          spliced = ArgRestriction.lookup_bound(ts, scope, input.as(Splat).exp, owner, self_type)
+          spliced = ArgRestriction.lookup_free(ts, scope, input.as(Splat).exp, owner, bound, self_type)
           return spliced if spliced.is_a?(LookupError)
           tuple = spliced.as(Type)
           unless tuple.is_a?(TupleInstanceType)
@@ -301,7 +301,7 @@ pub class ArgRestriction
           tuple.as(TupleInstanceType).tuple_types.each { |member| inputs << member }
           next
         end
-        found = ArgRestriction.lookup_bound(ts, scope, input, owner, self_type)
+        found = ArgRestriction.lookup_free(ts, scope, input, owner, bound, self_type)
         return found if found.is_a?(LookupError)
         arg_type = found.as(Type)
         unless shapes.can_be_stored?(arg_type)
@@ -312,7 +312,7 @@ pub class ArgRestriction
     end
     ret : Type = ts.program.nil_type
     if output = node.output
-      found = ArgRestriction.lookup_bound(ts, scope, output, owner, self_type)
+      found = ArgRestriction.lookup_free(ts, scope, output, owner, bound, self_type)
       return found if found.is_a?(LookupError)
       ret_type = found.as(Type)
       unless shapes.can_be_stored?(ret_type)
@@ -465,6 +465,9 @@ pub class ArgRestriction
         end
       end
     end
+    if node.is_a?(ProcNotation)
+      return ArgRestriction.lookup_proc_bound(ts, scope, node, owner, self_type, bound)
+    end
     if node.is_a?(Metaclass)
       # `M.class` with M bound: the metaclass of the type M is bound to.
       inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)
@@ -610,6 +613,10 @@ pub class ArgRestriction
     if found.is_a?(LookupError)
       if by_parts = ArgRestriction.restrict_parts(ts, scope, node, arg_type, owner, free, bound, self_type)
         return by_parts
+      end
+      # An arrow with a `_` in it is no type: a proc is restricted by its parts, and nothing else is met by it.
+      if node.is_a?(ProcNotation) && found.message.starts_with?("can't use underscore")
+        return ArgRestriction.restrict_proc(ts, scope, node, arg_type, owner, free, bound, self_type)
       end
       # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
       if node.is_a?(Generic) && found.message.starts_with?("can't use ")
@@ -873,13 +880,19 @@ pub class ArgRestriction
     pieces = [] of Type
     node.types.each do |alternative|
       found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
-      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError)
-      allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
+      # An arrow whose parts name no type of their own (`Int32 -> _`, `Box -> Int32`) takes a proc part by part.
+      arrow = found.is_a?(LookupError) ? alternative.as?(ProcNotation) : nil
+      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError) && arrow.nil?
+      allowed = found.is_a?(Type) ? ArgRestriction.unwrap_alias(ts, found) : nil
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
-      ArgRestriction.refuse_constant(alternative, allowed.as(Type))
+      ArgRestriction.refuse_constant(alternative, allowed) if allowed
       members.each_with_index do |member, index|
         next if taken[index]
-        attempt = ArgRestriction.restrict_named(ts, scope, alternative, member, allowed.as(Type), owner, free, bound, self_type)
+        attempt = if arrow
+                    ArgRestriction.restrict_proc(ts, scope, arrow, member, owner, free, bound, self_type)
+                  else
+                    ArgRestriction.restrict_named(ts, scope, alternative, member, allowed.as(Type), owner, free, bound, self_type)
+                  end
         return attempt if attempt.error
         if restricted = attempt.type
           pieces << restricted

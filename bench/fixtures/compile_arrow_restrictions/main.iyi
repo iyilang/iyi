@@ -1,0 +1,58 @@
+# Procs among the alternatives of a restriction, and in what a def with free variables answers. An arrow with a `_` in it names
+# no type and takes a proc by its parts; the restriction a parameter gets from the variable it is assigned to writes one.
+def f(x : (Int32 -> _) | (String -> _) | Nil) : String
+  typeof(x).to_s
+end
+
+def f(x : _) : String
+  "other"
+end
+
+class Slot
+  @f : (Int32 -> Nil) | (String -> Nil) | Nil
+
+  def put(x) : Nil
+    @f = x
+  end
+
+  def run : String
+    f = @f
+    case f
+    when Proc(Int32, Nil)  then "i"
+    when Proc(String, Nil) then "s"
+    when Nil               then "n"
+    else                        "other #{typeof(f)}"
+    end
+  end
+end
+
+class Row(T)
+  @l = [] of T
+
+  def add(x : T) : self
+    @l << x
+    self
+  end
+
+  def later(& : T -> V) : Array(-> V) forall V
+    r = [] of -> V
+    @l.each { |e| v = yield e; r << -> { v } }
+    r
+  end
+end
+
+def both(x : T, & : T -> V) : {(T -> V), (-> T)?, Hash(String, -> V)} forall T, V
+  v = yield x
+  {->(y : T) { v }, -> { x }, {"a" => -> { v }}}
+end
+
+puts f(->(x : Int32) { x }), f(nil), f(->(x : String) { nil }), f(->(x : Char) { nil }), f(3)
+s = Slot.new
+puts s.run
+s.put(->(x : Int32) { x })
+puts s.run
+s.put(->(x : String) { nil })
+puts s.run
+puts Row(Int32).new.add(3).later { |e| e + 1 }.map(&.call)
+r = both(3) { |e| e.to_s }
+puts r[0].call(1), typeof(r), r[2]["a"].call

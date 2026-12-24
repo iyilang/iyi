@@ -2809,6 +2809,17 @@
 
 ### Fixed
 
+- **The self-hosted compiler builds `iyi-fetch`.** A variable a block inside
+  a loop makes, narrows and closes over with a `defer` or a proc was taken
+  for one the loop assigns again and refused with "variable 'file' is
+  captured by a proc literal or captured block and assigned again".
+
+- **The self-hosted compiler places what a generated `new` does where the
+  `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
+  needs `@[Unsafe]` was refused at the parameter, a generic made over a
+  `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
+  where hosted finds no method.
+
 - **The self-hosted compiler builds a lib that binds LLVM's bit
   intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
   `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with

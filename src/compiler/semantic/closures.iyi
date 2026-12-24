@@ -411,6 +411,9 @@ pub class ClosureWalk < Visitor
   def initialize(@facts : ClosureFacts, @visitor : MainVisitor, @frame : ClosureFrame, @inside_while : Bool = false, @h_while : Bool = false, @h_block : Bool = false)
   end
 
+  # In a loop of this walk's own body: one around the block or the proc makes its variables anew each time round, so it does
+  # not assign them again.
+  @own_while : Bool = false
   # Inside a `typeof` (hosted check_closured returns at once there).
   @in_typeof : Bool = false
   # In a yielded block's walk: the type each name was first read with, the variables it assigned with their values'
@@ -558,13 +561,15 @@ pub class ClosureWalk < Visitor
       if type = value
         binding.record_type(type, @visitor.program)
       end
-      binding.variable.mutably = true if @inside_while
+      home = binding.home
+      own = !home.nil? && home.node.node_id == @frame.node.node_id
+      binding.variable.mutably = true if own ? @own_while : @inside_while
       capture(name, true)
       hosted_assign(binding, target, true)
       note_block_write(binding, value)
     elsif type = fresh
       bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
-      bound.variable.mutably = true if @inside_while
+      bound.variable.mutably = true if @own_while
       hosted_assign(bound, target, false) if assigns
       note_block_write(bound, value)
     end
@@ -705,9 +710,11 @@ pub class ClosureWalk < Visitor
 
   def visit(node : While) : Bool
     previous = @inside_while
+    saved_own = @own_while
     saved_while = @h_while
     saved_block = @h_block
     @inside_while = true
+    @own_while = true
     node.cond.accept(self)
     @h_while = true
     @h_block = false
@@ -715,6 +722,7 @@ pub class ClosureWalk < Visitor
     @h_while = saved_while
     @h_block = saved_block
     @inside_while = previous
+    @own_while = saved_own
     false
   end
 

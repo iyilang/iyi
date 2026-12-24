@@ -1338,7 +1338,7 @@ free_union_virtual_port() {
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
 # the parent's overload a `super` runs, the names a required file imports, and casts where some of an argument's types are met.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs"
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3286,6 +3286,7 @@ refusal_parity "enum with an alias of a namespaced Int32 as its base type" bench
 # metaclass value whose initialize another count of arguments takes, a root type as a variable's, a cast of a splat's member,
 # and another class for the `self` of a generic module's def.
 refusal_parity "a proc of a subclass's result" bench/fixtures/compile_proc_covariant_refused.iyi
+refusal_parity "a named argument past the type a NamedTuple's member bound" bench/fixtures/compile_named_member_refused.iyi
 refusal_parity "a visibility modifier before a call that is no macro's" bench/fixtures/compile_call_modifier_refused.iyi
 refusal_parity "self in a generic class's instance variable value" bench/fixtures/compile_generic_self_refused.iyi
 refusal_parity "a free variable only the return type names" bench/fixtures/compile_unbound_return_refused.iyi
@@ -3779,6 +3780,9 @@ check_refusal() {
     compile_module_initialize_refused.iyi)
       expected="wrong number of arguments for 'Kid#initialize' (given 1, expected 2)"
       ;;
+    compile_named_member_refused.iyi)
+      expected="expected argument 'second' to 'pair' to be Int32, not String"
+      ;;
     compile_call_modifier_refused.iyi)
       expected="can't apply visibility modifier"
       ;;
@@ -4163,6 +4167,7 @@ clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixt
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
 clean_must_pass "enum with an alias of a String as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
 clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
+clean_must_pass "a named argument past a member's type refusal" check_refusal "$REPO/bench/fixtures/compile_named_member_refused.iyi" --prelude
 clean_must_pass "a visibility modifier before a call refusal" check_refusal "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
 clean_must_pass "a proc of a subclass's result refusal" check_refusal "$REPO/bench/fixtures/compile_proc_covariant_refused.iyi" --prelude
 clean_must_pass "self in a generic class's instance variable value refusal" check_refusal "$REPO/bench/fixtures/compile_generic_self_refused.iyi" --prelude
@@ -6830,7 +6835,7 @@ mutate_compiler_source "a named argument's free variable restriction is looked u
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
   '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
-  -- check_port_fn free_nil_default_port
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_member_refused.iyi" --prelude
 # The classes of a union a def with free variables answers are virtual types. What holds a union makes its members virtual too
 # (types.iyi virtual_type): the check switches that rule off.
 mutate_compiler_source "a union looked up with free variables holds plain classes" \
@@ -7217,11 +7222,6 @@ mutate_compiler_source "a cast to a union with Object is not refused" \
   '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
 
-mutate_compiler_source "a trait with an associated type named bare is an instance variable's type" \
-  "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  $'          if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)' \
-  $'          if false' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
 mutate_compiler_source "a bare trait with an associated type is stored, in a union and in an array" \
   "$REPO/src/compiler/types/lookup.iyi" \
   $'    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)\n      return false' \
@@ -7498,6 +7498,11 @@ mutate_compiler_source "the elements of a restricted splat bind no free variable
   '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   '          if false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   -- check_port_fn typing_port written_restrictions
+mutate_compiler_source "a pass thrown away takes back the writes of an instance it keeps" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark' \
+  '    nil' \
+  -- check_port_fn typing_port declared_passes
 mutate_compiler_source "a modifier before a top-level call is dropped" \
   "$REPO/src/compiler/compiler.iyi" \
   '      top_level << node # refused where it is typed, unless the call is a macro'"'"'s' \

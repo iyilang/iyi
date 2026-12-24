@@ -1154,7 +1154,7 @@ body_prove prove_mutation "a narrowed-out block a callee yields from its own blo
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
-  "    false" -- strict_typing_at_expected "^no overload matches 'BodiesDigestReachHelper::ConcreteDigest\.new'$" \
+  "    false" -- strict_typing_at_expected "^wrong number of arguments for 'BodiesDigestReachHelper::DigestBase#initialize' \\(given 0, expected 1\\)$" \
   '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
 # A union restriction of one hierarchy's classes resolves to a virtual type, whose name (with its +) the hosted
 # definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, which the union

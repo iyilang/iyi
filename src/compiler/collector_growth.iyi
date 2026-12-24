@@ -48,7 +48,7 @@ pub class CollectorGrowth
   # What a compile may allocate between two collections once its program is lowered: a percentage of what the last one kept,
   # and this much at the least. hello and samples/iyi/collections.iyi built with --release peak at 175 and 193 MB with it,
   # under what the hosted compiler takes for them, and at 350 and 362 with 256 MiB, for 11% and 5% fewer instructions.
-  PACED_GROWTH =       150_u64
+  PACED_GROWTH =       130_u64
   PACED_LEAST  = 100663296_u64
 
   # The heap `note_lowered_heap` found, 0 before.

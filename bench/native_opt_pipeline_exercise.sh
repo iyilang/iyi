@@ -319,7 +319,7 @@ else
 fi
 # Without the variable the growth follows the live set (CollectorGrowth.growth_for): 800 for a small one, 200 for a larger,
 # and in a compile whose heap came to 2 GiB what a ceiling of 5 GiB leaves it, never under 50. A lowered program under 2 GiB
-# that is optimized is collected after one and a half times what the last collection kept, and 96 MiB at the least
+# that is optimized is collected after 1.3 times what the last collection kept, and 96 MiB at the least
 # (CollectorGrowth.paced_for).
 cat >"$WORK/growth/ceiling.iyi" <<'IYI'
 import compiler/collector_growth::{CollectorGrowth}
@@ -327,7 +327,7 @@ import compiler/collector_growth::{CollectorGrowth}
 [1_u64, 33554431_u64, 33554432_u64, 1073741824_u64, 1610612736_u64, 2147483648_u64, 17179869184_u64].each do |live|
   puts "#{live} #{CollectorGrowth.growth_for(live, false)} #{CollectorGrowth.growth_for(live, true)}"
 end
-[0_u64, 67108864_u64, 67108964_u64, 629145600_u64].each do |live|
+[0_u64, 67108864_u64, 77433400_u64, 629145600_u64].each do |live|
   puts "#{live} #{CollectorGrowth.paced_for(live)}"
 end
 IYI
@@ -336,9 +336,9 @@ if ! "$IYI" build -o "$WORK/growth/ceiling" "$WORK/growth/ceiling.iyi" >"$WORK/g
   fail 'the hosted compiler did not build the program that reads the growth and the pace'
 else
   printed="$("$WORK/growth/ceiling" 2>&1 | tr '\n' ' ')"
-  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 200 133 1610612736 200 77 2147483648 200 50 17179869184 200 50 0 100663296 67108864 100663296 67108964 100663350 629145600 943718400 '
+  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 200 133 1610612736 200 77 2147483648 200 50 17179869184 200 50 0 100663296 67108864 100663296 77433400 100663420 629145600 817889280 '
   [ "$printed" = "$expected" ] || fail "the growth and the pace by live set read '$printed'; expected '$expected'"
-  [ "$printed" != "$expected" ] || echo '  the collector growth: 800 under 32 MiB, 200 above, 133 to 50 only in a compile of 2 GiB or more; the pace: one and a half times the live set, 96 MiB at the least'
+  [ "$printed" != "$expected" ] || echo '  the collector growth: 800 under 32 MiB, 200 above, 133 to 50 only in a compile of 2 GiB or more; the pace: 1.3 times the live set, 96 MiB at the least'
 fi
 rm -f "$WORK/growth/tier.ir"
 if ! IYI_GC_GROWTH=800 "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/tier.ir" --pipeline typed --probe-phase --emit ir >"$WORK/growth/tier.trace" 2>&1; then

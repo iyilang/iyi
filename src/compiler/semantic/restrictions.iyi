@@ -567,6 +567,10 @@ pub class ArgRestriction
     end
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
+      # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
+      if node.is_a?(Generic) && found.message.starts_with?("can't use ")
+        return ArgRestriction.restrict_generic_parents(ts, scope, node, arg_type, owner, free, bound, self_type)
+      end
       return RestrictResult.failed(found.as(LookupError).message)
     end
     allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
@@ -884,7 +888,11 @@ pub class ArgRestriction
       return RestrictResult.no_match if inner.type.nil?
       # Hosted restrict_type_var requires the entire element type to match,
       # not just a nonempty intersection (restrictions.cr:1329).
-      return RestrictResult.no_match if inner.type.as(Type).full_name != inst.type_args[i].full_name
+      unless inner.type.as(Type).full_name == inst.type_args[i].full_name
+        # The argument may be a recursive alias, which stays the alias where it is held (`Array(Json)`).
+        held = ArgRestriction.unwrap_alias(ts, inst.type_args[i])
+        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name
+      end
       i += 1
     end
     RestrictResult.matched(inst)

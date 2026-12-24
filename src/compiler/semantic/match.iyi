@@ -700,20 +700,15 @@ pub class CallMatch
         next
       end
       restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
-      if restriction.error && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
-        # Hosted restricts the argument by the written arguments, not by the type they make: `{Number, Int32}`, which is no
-        # type a value has, takes a pair whose first member is a number.
-        generic_match = ArgRestriction.restrict_generic(ts, defining, written, arg_type, owner, match_free, bound, self_type)
-        if generic_match.error.nil?
-          return MatchAttempt.none if generic_match.type.nil?
-          taken = generic_match.type.as(Type)
-          matched << taken
-          declared << taken
-          exact = false unless CallMatch.covers?(arg_type, taken)
-          mandatory[i] = true
-          i += 1
-          next
-        end
+      if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type))
+        return MatchAttempt.none if by_parts.type.nil?
+        taken = by_parts.type.as(Type)
+        matched << taken
+        declared << taken
+        exact = false unless CallMatch.covers?(arg_type, taken)
+        mandatory[i] = true
+        i += 1
+        next
       end
       if restriction.error
         return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, written, arg_type)
@@ -906,6 +901,13 @@ pub class CallMatch
           next
         end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
+        if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))
+          return MatchAttempt.none if by_parts.type.nil?
+          exact = false unless CallMatch.covers?(named_arg.type, by_parts.type.as(Type))
+          named_matched << NamedArgumentType.new(named_arg.name, by_parts.type.as(Type))
+          named_i += 1
+          next
+        end
         if restriction.error
           return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
         end
@@ -1054,6 +1056,18 @@ pub class CallMatch
     # matches by that record and keeps the first of each receiver.
     made.cast = true if union_cast
     MatchAttempt.matched(made)
+  end
+
+  # *type* restricted by what *written* writes, part by part, for a restriction that makes no type of its own: hosted reads
+  # `{Number, Int32}`, which no value has as its type, by its members, and `{Number, Int32}?` by its alternatives. Nil for
+  # one that has another reason not to resolve.
+  def self.restrict_by_parts(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
+    made = if written.is_a?(Union)
+             ArgRestriction.restrict_union(ts, scope, written, type, owner, free, bound, self_type)
+           elsif written.is_a?(Generic)
+             ArgRestriction.restrict_argument(ts, scope, written, type, owner, free, bound, self_type)
+           end
+    made.nil? || made.error ? nil : made
   end
 
   # Whether a parameter that restricted an argument to *taken* takes all of it (hosted matches_exactly? asks

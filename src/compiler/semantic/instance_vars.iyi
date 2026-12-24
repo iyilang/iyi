@@ -5,7 +5,7 @@ import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, Ch
 import compiler/syntax/ast::{AlignOf, And, Block, OpAssign, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, NilType, UnionType, abstract_root_type?, bare_generic_trait?, declare_finished_hooks}
+import compiler/semantic/top_level::{AliasType, Const, ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, NilType, UnionType, abstract_root_type?, bare_generic_trait?, declare_finished_hooks}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require, Union}
 import compiler/semantic/type_nodes::{type_node_metaclass, type_node_system}
@@ -998,6 +998,8 @@ class GuessVisitor < Visitor
   # so the variable is one no guess reads), and a class is its virtual type.
   def storable(found : Type?) : Type?
     return nil if found.nil? || found.is_a?(Const)
+    # `Bytes.new(16)`, a name for another type, makes a variable of that type.
+    found = @program.remove_alias(found) if found.is_a?(AliasType)
     return nil if found.is_a?(GenericClassType) || found.is_a?(GenericModuleType)
     unless TypeLookup.new(type_node_system(@program).instances).can_be_stored?(found.as(Type))
       @cant_use = found.as(Type).full_name
@@ -1056,6 +1058,7 @@ class GuessVisitor < Visitor
     if obj.is_a?(Path) || obj.is_a?(Generic)
       obj_type = written_type?(obj.as(ASTNode))
       return nil if obj_type.nil? || obj_type.is_a?(Const)
+      obj_type = @program.remove_alias(obj_type) if obj_type.is_a?(AliasType)
       return lib_fun_type(obj_type.as(LibType), node.name) if obj_type.is_a?(LibType)
       guessed = guess_from_class_method(obj_type.as(Type), node)
       # An unbound result is no guess unless the receiver is a generic (`Box(T)` named by a class method of `Box`).
@@ -1084,6 +1087,11 @@ class GuessVisitor < Visitor
   # body, read in the type it is called on.
   def guess_from_class_method(obj_type : Type, node : Call) : Type?
     holder = obj_type.is_a?(VirtualType) ? obj_type.as(VirtualType).base_type : obj_type
+    if holder.is_a?(GenericClassInstanceType)
+      # `Bytes.of(text)`: the generic's class methods. An answer that names the generic's arguments is left without a guess.
+      guessed = guess_from_class_method(holder.generic_type, node)
+      return guessed && TypeQueries.unbound?(guessed) ? nil : guessed
+    end
     return nil unless holder.is_a?(ModuleType)
     root = holder.as(ModuleType)
     defs = [] of Def

@@ -884,10 +884,6 @@ field_unions_port() {
 block_splat_port() {
   prelude_port block_splat "$REPO/bench/fixtures/compile_block_splat" main.iyi
 }
-# A parameter may be written with a type no value is stored as, inside a union, a tuple, a splat or a proc.
-abstract_arguments_port() {
-  prelude_port abstract_arguments "$REPO/bench/fixtures/compile_abstract_arguments" main.iyi
-}
 # A block inside a proc literal that a constant or a class variable is first given.
 initializer_blocks_port() {
   prelude_port initializer_blocks "$REPO/bench/fixtures/compile_initializer_blocks" main.iyi
@@ -895,6 +891,14 @@ initializer_blocks_port() {
 # A parallel unit reaches module state that is Share, or that a claim covers.
 unit_reach_port() {
   prelude_port unit_reach "$REPO/bench/fixtures/compile_unit_reach" main.iyi
+}
+# A parameter may be written with a type no value is stored as, inside a union, a tuple, a splat or a proc.
+abstract_arguments_port() {
+  prelude_port abstract_arguments "$REPO/bench/fixtures/compile_abstract_arguments" main.iyi
+}
+# An instance variable first given `Bytes.new(16)`, and an array of a recursive alias as a default.
+alias_uses_port() {
+  prelude_port alias_uses "$REPO/bench/fixtures/compile_alias_uses" main.iyi
 }
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
@@ -1955,15 +1959,6 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if prelude_shipped abstract_arguments "$REPO/bench/fixtures/compile_abstract_arguments" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_arguments.txt")" = "$(printf 'a=1 b=2.5 c=x 3\n1.5 nil\ns 3\n1.5 2\n3\n2\n4\ns\nnone\n3\nRight')" ] \
-   && abstract_arguments_port; then
-  echo "  compile_abstract_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_arguments.txt" | tr '\n' ' '))"
-else
-  echo "  FAIL: compile_abstract_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
-  status=1
-fi
-rm -f "$WORK/why"
 if prelude_shipped initializer_blocks "$REPO/bench/fixtures/compile_initializer_blocks" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_initializer_blocks.txt")" = "$(printf '3\n6\nsum 40\neven 2\nover 3\n11\n16\n5\n4\ntrue\nfalse')" ] \
    && initializer_blocks_port; then
@@ -1979,6 +1974,24 @@ if prelude_shipped unit_reach "$REPO/bench/fixtures/compile_unit_reach" main.iyi
   echo "  compile_unit_reach: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unit_reach.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_unit_reach diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped abstract_arguments "$REPO/bench/fixtures/compile_abstract_arguments" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_abstract_arguments.txt")" = "$(printf 'a=1 b=2.5 c=x 3\n1.5 nil\ns 3\n1.5 2\n3\n2\n4\ns\nnone\n3\nRight\n1\n2.5\n\nnone\n3\n4.0\n1\n2.5\n{3, 4}\n1\n2.5\n{3.5, 4}')" ] \
+   && abstract_arguments_port; then
+  echo "  compile_abstract_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_arguments.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_abstract_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_uses "$REPO/bench/fixtures/compile_alias_uses" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_uses.txt")" = "$(printf '56\nStd::Slice::Slice(UInt8) Array(String) Node Std::Slice::Slice(UInt8)\ntrue\n2\ntrue\n0\ntrue\n1')" ] \
+   && alias_uses_port; then
+  echo "  compile_alias_uses: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_uses.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_alias_uses diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4769,8 +4782,8 @@ mutate_compiler_source "a def whose parameter holds Number is typed on its own" 
 # Hosted restricts each member by the written one.
 mutate_compiler_source "a tuple that holds Number takes no tuple" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      if restriction.error && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
-  '      if false && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
+  '      if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type,' \
+  '      if false && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type,' \
   -- check_port_fn abstract_arguments_port
 # Hosted lowers the value as a def of its own, with its vars analysed.
 mutate_compiler_source "an initializer's proc literals have no closure facts" \
@@ -4792,6 +4805,25 @@ mutate_compiler_source "a claim on the state a parallel unit reaches is not read
 ' \
   '' \
   -- check_port_fn unit_reach_port
+# A guess is the type an alias stands for.
+mutate_compiler_source "an instance variable made through an alias has the alias for its type" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    found = @program.remove_alias(found) if found.is_a?(AliasType)
+' \
+  '' \
+  -- check_port_fn alias_uses_port
+# Hosted looks the method up in the instance's metaclass.
+mutate_compiler_source "a class method of a generic instance tells no type" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    if holder.is_a?(GenericClassInstanceType)' \
+  '    if false && holder.is_a?(GenericClassInstanceType)' \
+  -- check_port_fn alias_uses_port
+# Hosted keeps the alias as the type argument, which equals what it stands for.
+mutate_compiler_source "an array of a recursive alias is not the array written" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name' \
+  '        return RestrictResult.no_match' \
+  -- check_port_fn alias_uses_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

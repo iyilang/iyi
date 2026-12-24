@@ -2772,6 +2772,13 @@
 
 ### Fixed
 
+- **The self-hosted compiler takes an instance variable's type through an
+  alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave
+  the variable the alias for its type, and reading `@storage.size` was
+  refused; `@data = Bytes.of(text)` could not be inferred. A default
+  `values : Array(DBValue) = [] of DBValue` was refused with "can't
+  restrict" when the alias holds arrays of itself.
+
 - **The self-hosted compiler refuses a parallel unit that reaches state
   other threads change.** A handler of `Server.serve` on several workers,
   or a `spawn(unit: :new)`, that calls a def reading a `Set` or `Hash`
@@ -2793,8 +2800,9 @@
 - **The self-hosted compiler accepts a def whose parameter is written with
   a type no variable holds.** `def attr(value : Number | String | Nil)` with
   a return type was refused with "can't use Number in unions yet" though the
-  calls give it `Int32` and `Float64`; `{Number, Int32}`, `Number*` and
-  `Hash(String, Int | String)` were as well.
+  calls give it `Int32` and `Float64`; `{Number, Int32}`,
+  `Tuple(Number, Number)? = nil`, `Number*` and `Hash(String, Int | String)`
+  were as well.
 
 - **The self-hosted compiler passes a proc of any result where
   `Proc(Int32, Nil)` is asked for.** `->(n : Int32) { list << n }` was

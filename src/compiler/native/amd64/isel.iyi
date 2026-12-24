@@ -34,6 +34,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
+import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
@@ -170,6 +171,7 @@ class X64Isel
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
 
   def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc)
+    own = FunctionValues.new(@fn)
     @module_ref = module_ref
     @layout = module_ref.layout
     @mf = MFunction.new(@fn.name)
@@ -177,20 +179,20 @@ class X64Isel
     @mf.regs = @desc.regs
     @values = [] of Value
     @leaves = [] of Array(Int32)
-    @index = Hash(Value, Int32).new
-    @slots = Hash(Value, Int32).new
-    @uses = Hash(Value, Int32).new
-    @inst_blocks = Hash(Value, Int32).new
-    @deferred = Hash(Value, DeferredKind).new
+    @index = FunctionInts.new(own)
+    @slots = FunctionInts.new(own)
+    @uses = FunctionInts.new(own)
+    @inst_blocks = FunctionInts.new(own)
+    @deferred = FunctionMap(DeferredKind).new(own)
     @rotates = Hash(Value, Inst).new
     @zero_loads = Hash(Value, Bool).new
     @tls_addresses = Hash(Value, {Int32, Int64}).new
-    @mem_uses = Hash(Value, Int32).new
+    @mem_uses = FunctionInts.new(own)
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
-    @places = Hash(Value, Int32).new
-    @users = Hash(Value, Array(Inst)).new
+    @places = FunctionInts.new(own)
+    @users = FunctionMap(Array(Inst)).new(own)
     @block_index = Hash(String, Int32).new
     @edge_count = 0
     @failure = nil
@@ -735,7 +737,7 @@ class X64Isel
     @fn.blocks.each do |b|
       b.insts.each do |i|
         carried = long_int?(i.type) ? i.type : nil
-        i.args.each { |a| carried = a.type if long_int?(a.type) }
+        i.each_arg { |a| carried = a.type if long_int?(a.type) }
         next unless carried
         op = i.op
         next if is_const_op?(op) && carried.bits % 64 == 0
@@ -2857,12 +2859,12 @@ class X64Isel
         @places[i] = place
         place = place + 1
         if i.op == Op::Load && i.args[0].type.address_space == 0
-          @mem_uses[i.args[0]] = (@mem_uses[i.args[0]]? || 0) + 1
+          @mem_uses.count(i.args[0])
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst && i.args[0] != i.args[1]
-          @mem_uses[i.args[1]] = (@mem_uses[i.args[1]]? || 0) + 1
+          @mem_uses.count(i.args[1])
         end
-        i.args.each do |arg|
-          @uses[arg] = (@uses[arg]? || 0) + 1
+        i.each_arg do |arg|
+          @uses.count(arg)
           if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp)
             users = @users[arg]?
             unless users

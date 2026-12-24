@@ -1,5 +1,6 @@
 module compiler/ir/opt/effects
 
+import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, MemAux, CallAux, IntrinsicAux, AsmAux, Ordering, terminator_op?}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -161,6 +162,17 @@ def whole_symbol_in?(text : String, form : String) : Bool
     start = at + 1
   end
   false
+end
+
+# A constant whose operands may name a function or a global. A ConstBytes is not one: it holds only bytes.
+pub def names_held?(value : Value) : Bool
+  return false unless value.is_a?(Inst)
+  case value.as(Inst).op
+  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names
+    true
+  else
+    false
+  end
 end
 
 # The functions an inline-assembly template names as a whole symbol, either as

@@ -21,6 +21,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
+import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
@@ -123,17 +124,18 @@ class Isel
   property sret_vreg : Int32
 
   def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @darwin : Bool, desc : TargetDesc?)
+    own = FunctionValues.new(@fn)
     @module_ref = module_ref
     @layout = module_ref.layout
     @mf = MFunction.new(@fn.name)
     @values = [] of Value
     @leaves = [] of Array(Int32)
-    @index = Hash(Value, Int32).new
-    @uses = Hash(Value, Int32).new
-    @users = Hash(Value, Array(Inst)).new
-    @inst_blocks = Hash(Value, Int32).new
-    @deferred = Hash(Value, DeferredKind).new
-    @slots = Hash(Value, Int32).new
+    @index = FunctionInts.new(own)
+    @uses = FunctionInts.new(own)
+    @users = FunctionMap(Array(Inst)).new(own)
+    @inst_blocks = FunctionInts.new(own)
+    @deferred = FunctionMap(DeferredKind).new(own)
+    @slots = FunctionInts.new(own)
     @overflow_value = Hash(Value, Inst).new
     @paired = Hash(Value, Inst).new
     @block_index = Hash(String, Int32).new
@@ -714,7 +716,7 @@ class Isel
     @fn.blocks.each do |b|
       b.insts.each do |i|
         carried = long_int?(i.type) ? i.type : nil
-        i.args.each { |a| carried = a.type if long_int?(a.type) }
+        i.each_arg { |a| carried = a.type if long_int?(a.type) }
         next unless carried
         op = i.op
         next if is_const_op?(op)
@@ -735,8 +737,8 @@ class Isel
     @fn.blocks.each do |b|
       b.insts.each do |i|
         @inst_blocks[i] = block
-        i.args.each do |arg|
-          @uses[arg] = (@uses[arg]? || 0) + 1
+        i.each_arg do |arg|
+          @uses.count(arg)
           if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ExtractValue)
             users = @users[arg]?
             unless users

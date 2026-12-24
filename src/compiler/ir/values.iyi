@@ -10,8 +10,11 @@ import compiler/ir/types::{IrType}
 pub class Value
   property name : String
   getter type : IrType
+  # This value's place in the tables of the pass that runs now (ir/numbering.iyi); 0 when no pass numbered it.
+  property number : Int32
 
   def initialize(@type : IrType, @name : String = "")
+    @number = 0
   end
 end
 

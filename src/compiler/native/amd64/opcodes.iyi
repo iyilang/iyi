@@ -232,8 +232,17 @@ pub def amd64_op(v : Int32) : XOp
   XOp.new(v)
 end
 
+# The role of each opcode, one byte each: the passes ask it of every instruction several times.
+XOP_ROLES = String.build do |io|
+  XOp.values.each { |op| io << listed_role(op).value.to_u8.unsafe_chr }
+end
+
 # The role of an x86_64 opcode. Roles are the only thing the shared passes read about an opcode.
 pub def amd64_role(op : XOp) : Role
+  Role.new(XOP_ROLES.byte_at(op.value.to_i32).to_i32)
+end
+
+def listed_role(op : XOp) : Role
   return Role::Copy if op == XOp::Mov || op == XOp::MovF
   return Role::GprToFpr if op == XOp::MovToF
   return Role::Branch if op == XOp::Jmp

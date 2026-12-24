@@ -1,0 +1,7 @@
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+HELD : Box = Box.new(1)
+puts 1

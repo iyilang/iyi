@@ -1,0 +1,5 @@
+def f(x : Int32) : Int32
+	  	y = "a	b"; x.nope
+end
+
+puts f(1)

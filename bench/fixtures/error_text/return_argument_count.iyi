@@ -1,0 +1,10 @@
+def make(n : Int32) : Hash(String)
+  {"a" => n}
+end
+
+def take(h : Hash(Strng, Int32)) : Int32
+  1
+end
+
+puts make(1)
+puts take({"a" => 1})

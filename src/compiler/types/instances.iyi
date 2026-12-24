@@ -1,5 +1,6 @@
 module compiler/types/instances
 
+import compiler/foundation/errors::{raise}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, GenericTraitType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/semantic/top_level::{ClassType}
 import compiler/syntax/ast::{NumberLiteral}

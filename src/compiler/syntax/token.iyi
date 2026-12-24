@@ -566,6 +566,7 @@ pub class Token
   getter macro_expansion : Bool
   getter macro_site_line : Int32
   getter macro_site_column : Int32
+  getter macro_text : Int32
   getter origin_line : Int32
   getter pragma_file : Bool
   getter macro_origin : String
@@ -604,6 +605,11 @@ pub class Token
     @macro_site_column = value
   end
 
+  def macro_text=(value : Int32) : Int32
+    @extra_index = -1
+    @macro_text = value
+  end
+
   def origin_line=(value : Int32) : Int32
     @extra_index = -1 if value != @origin_line
     @origin_line = value
@@ -629,6 +635,7 @@ pub class Token
     @macro_expansion = false
     @macro_site_line = 0
     @macro_site_column = 0
+    @macro_text = 0
     @origin_line = 0
     @pragma_file = false
     @macro_origin = ""
@@ -636,7 +643,7 @@ pub class Token
 
   def location : Location
     @file_index = LocationTable.file_index(@filename, @macro_origin, @pragma_file) if @file_index < 0
-    @extra_index = Location.extra_of(@macro_expansion, @macro_site_line, @origin_line, @macro_site_column) if @extra_index < 0
+    @extra_index = Location.extra_of(@macro_expansion, @macro_site_line, @origin_line, @macro_site_column, @macro_text) if @extra_index < 0
     Location.new(@file_index, @line_number, @column_number, @extra_index)
   end
 

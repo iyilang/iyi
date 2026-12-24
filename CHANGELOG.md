@@ -48,6 +48,21 @@
   Linux x86_64 and compares the panics frame for frame, reads the written
   tables back, and catches eleven broken copies.
 
+- **The self-hosted compiler tells a wrong program as hosted does.** An error
+  names its file, line and column, shows the line with a caret under the word
+  it is about, and says below the sentence what hosted says there: the
+  nearest name, the module that has it, the overloads. `--error-trace` shows
+  the calls that led to it. Several definitions that do not type are told
+  together, each once. It refuses what it took before: a stray `break`, a
+  bound the argument does not meet, a declared type with the wrong number of
+  arguments, a module the file did not import, a type that holds itself. It
+  builds what it refused: a tuple where a trait is asked, a variable an
+  `impl` assigns, an abstract class method at the top level. Of 1,000
+  programs made wrong by one mistake a person makes, 995 are told byte for byte
+  as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
+  the programs of `bench/fixtures/error_text` and catches eighteen broken
+  copies.
+
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
   minimal version selection, `iyi.sum`, `replace`, the major-version check,
   the module fetcher (git clone, `IYI_MOD_MIRROR`), the proxy, the zip and
@@ -2790,6 +2805,20 @@
   block takes several.** `xs.sort(&.abs)` in a file with another `&.` call
   before it gave the proc two arguments of one name: refused by the
   verifier where their types differ from what the body reads.
+- **The self-hosted compiler takes an instance variable's type through an
+  alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave
+  the variable the alias for its type, and reading `@storage.size` was
+  refused; `@data = Bytes.of(text)` could not be inferred. A default
+  `values : Array(DBValue) = [] of DBValue` was refused with "can't
+  restrict" when the alias holds arrays of itself.
+
+- **The self-hosted compiler refuses a parallel unit that reaches state
+  other threads change.** A handler of `Server.serve` on several workers,
+  or a `spawn(unit: :new)`, that calls a def reading a `Set` or `Hash`
+  constant or class variable compiled and raced; hosted refuses it, with
+  the way the block reaches the state. A state with a `@[SafeReach]` claim
+  is reached as before.
+
 - **The self-hosted compiler builds a table of procs that use blocks.**
   `OPS = {"sum" => ->(list : Array(Int32)) : Int32 { ... list.each { |x|
   ... } ... }}`, a constant or class variable whose first value holds a
@@ -2804,8 +2833,9 @@
 - **The self-hosted compiler accepts a def whose parameter is written with
   a type no variable holds.** `def attr(value : Number | String | Nil)` with
   a return type was refused with "can't use Number in unions yet" though the
-  calls give it `Int32` and `Float64`; `{Number, Int32}`, `Number*` and
-  `Hash(String, Int | String)` were as well.
+  calls give it `Int32` and `Float64`; `{Number, Int32}`,
+  `Tuple(Number, Number)? = nil`, `Number*` and `Hash(String, Int | String)`
+  were as well.
 
 - **The self-hosted compiler passes a proc of any result where
   `Proc(Int32, Nil)` is asked for.** `->(n : Int32) { list << n }` was

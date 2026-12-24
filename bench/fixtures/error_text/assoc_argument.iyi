@@ -1,0 +1,18 @@
+module shop/rows
+
+import std/enumerable::{Enumerable}
+
+pub struct Row
+  def initialize(@cells : Array(Int32))
+  end
+end
+
+impl Enumerable for Row
+  type Elem = Int32
+
+  def each(& : Int32 -> Nil) : Nil
+    @cells.each { |cell| yield cell }
+  end
+end
+
+puts Row.new([1]).in_groups_of(2, nil)

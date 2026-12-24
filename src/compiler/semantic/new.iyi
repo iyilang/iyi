@@ -153,6 +153,7 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
   expansion = Def.new(name, args, Nop.new, nil, block_arg, nil, false, false, forward_index, nil, nil, definition.uses_block_arg)
   # Hosted expand_default_arguments keeps the def's free variables (default_arguments.cr 154).
   expansion.free_vars = definition.free_vars
+  expansion.free_var_bounds = definition.free_var_bounds
   expansion.at(definition)
   expansion.visibility = definition.visibility
   # Hosted new.cr:323 copies the annotations: `@[NoPreempt]` stays on the expansion.
@@ -343,6 +344,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     # Hosted expand_new_signature_from_initialize (new.cr 130-142): the initialize's free variables
     # and annotations.
     made.free_vars = init.free_vars
+    made.free_var_bounds = init.free_var_bounds
     made.unsafe_contract = init.unsafe_contract
     made.no_preempt = init.no_preempt
     made.visibility = program.new_visibility(init)

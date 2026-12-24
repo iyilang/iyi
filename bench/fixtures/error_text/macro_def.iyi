@@ -1,0 +1,8 @@
+macro make(name)
+  def {{name.id}} : Int32
+    1.zork
+  end
+end
+
+make held
+puts held

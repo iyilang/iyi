@@ -1,0 +1,13 @@
+class Reg
+  @open : Hash(String)
+
+  def initialize
+    @open = {} of String => Int32
+  end
+
+  def put : Nil
+    @open["a"] = 1
+  end
+end
+
+Reg.new.put

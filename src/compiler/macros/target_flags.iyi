@@ -1,6 +1,7 @@
 @[Unsafe("reads the host OS version and SDK settings through platform buffers")]
 module compiler/macros/target_flags
 
+import compiler/foundation/errors::{raise}
 import compiler/platform/target::{Target}
 import compiler/platform/flags::{PlatformFlags}
 

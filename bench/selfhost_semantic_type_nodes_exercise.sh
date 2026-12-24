@@ -185,7 +185,7 @@ prove_mutation "union type arguments print with their outer parentheses" "$TYPES
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "unbound generic name drops its type variables" "$TOP_LEVEL" \
-  '"#{base_full_name}(#{@type_vars.join(", ")})"' \
+  '"#{base_full_name}(#{printed.join(", ")})"' \
   '"#{base_full_name}"' \
   -- check_outputs_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

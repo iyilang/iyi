@@ -16,6 +16,7 @@ module compiler/lower/context
 # finished, an alloca block with nothing in it is removed from the function, and an
 # alloca block with allocas branches to the entry block.
 
+import compiler/foundation/errors::{raise}
 import compiler/semantic/local_table::{LocalTable}
 import compiler/ir/module::{Module}
 import compiler/ir/function::{Function}

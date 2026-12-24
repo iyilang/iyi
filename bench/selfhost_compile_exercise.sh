@@ -1206,6 +1206,11 @@ float32_literal_port() {
 class_splat_port() {
   prelude_port class_splat "$REPO/bench/fixtures/compile_class_splat" main.iyi
 }
+# A number written through a pointer, or used as its offset, count or address, at the width the pointer needs, at both tiers.
+pointer_numbers_port() {
+  prelude_port pointer_numbers "$REPO/bench/fixtures/compile_pointer_numbers" main.iyi \
+    && prelude_port pointer_numbers "$REPO/bench/fixtures/compile_pointer_numbers" main.iyi --release
+}
 # `T.class` and `T.type_vars` of the type a def's free variable names.
 macro_type_class_port() {
   prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
@@ -2658,6 +2663,15 @@ if prelude_shipped class_splat "$REPO/bench/fixtures/compile_class_splat" main.i
   echo "  compile_class_splat: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_splat.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a splatted type parameter of a generic type diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped pointer_numbers "$REPO/bench/fixtures/compile_pointer_numbers" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_numbers.txt" | tr '\n' ' ')" = '5 7 -3 1 65535 3.0 2.0 9 8 9 200 6 65000 16 5 Int64 ' ] \
+   && pointer_numbers_port; then
+  echo "  compile_pointer_numbers: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_numbers.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a number a pointer's instruction takes diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6253,6 +6267,17 @@ mutate_compiler_source "a splatted type parameter names its first argument" \
   '        bound[name] = own ? type_args[at] : tuple_of(type_args[at, taken])' \
   '        bound[name] = type_args[at]' \
   -- check_port_fn class_splat_port
+# A number a pointer's instruction takes is passed at its parameter's type.
+mutate_compiler_source "a number a pointer's instruction takes keeps its own width" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    if param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""' \
+  '    if false && param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""' \
+  -- check_port_fn pointer_numbers_port
+mutate_compiler_source "a narrow offset is taken with its top bit as a sign" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  when "pointer_add"' \
+  '  when "pointer_plus"' \
+  -- check_port_fn pointer_numbers_port
 # A Float32 literal is read as a single, not as a double rounded once more.
 mutate_compiler_source "a Float32 literal is rounded to a double first" \
   "$REPO/src/compiler/lower/helpers.iyi" \

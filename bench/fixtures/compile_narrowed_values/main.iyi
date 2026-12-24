@@ -37,7 +37,7 @@ def blocks(no : Bool) : Nil
 end
 
 blocks(false)
-v = 4
+v = yes ? 4 : 'c'
 d = yes && v.is_a?(String) ? {1 => v}[2]? : 2_i64
 puts typeof(d), d
 e = yes && v.is_a?(String) ? {v => 1} : 3_i64

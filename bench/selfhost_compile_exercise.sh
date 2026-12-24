@@ -1338,9 +1338,9 @@ free_union_virtual_port() {
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
 # the parent's overload a `super` runs, the names a required file imports, casts where some of an argument's types are met, blocks and hashes of a variable a test
-# leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, and what
-# `@def` names in a proc.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def"
+# leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, what `@def`
+# names in a proc, and the type parameters a local variable and a proc write.
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3294,6 +3294,7 @@ refusal_parity "a free variable only the return type names" bench/fixtures/compi
 refusal_parity "a block's parameter written _" bench/fixtures/compile_block_underscore_refused.iyi
 refusal_parity "an instance variable assigned itself in a proc" bench/fixtures/compile_proc_self_assign_refused.iyi
 refusal_parity "an instance variable declared in a proc" bench/fixtures/compile_proc_declares_refused.iyi
+refusal_parity "an instance variable in a proc of a class method" bench/fixtures/compile_proc_metaclass_ivar_refused.iyi
 refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
 refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
 refusal_parity "a super of an initialize the superclass's module writes" bench/fixtures/compile_super_initialize_refused.iyi
@@ -3801,6 +3802,9 @@ check_refusal() {
     compile_proc_declares_refused.iyi)
       expected="declaring the type of an instance variable must be done at the class level"
       ;;
+    compile_proc_metaclass_ivar_refused.iyi)
+      expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+      ;;
     compile_argument_count_refused.iyi)
       expected="wrong number of type vars for Box(T) (given 2, expected 1)"
       ;;
@@ -4179,6 +4183,7 @@ clean_must_pass "self in a generic class's instance variable value refusal" chec
 clean_must_pass "a block's parameter written _ refusal" check_refusal "$REPO/bench/fixtures/compile_block_underscore_refused.iyi" --prelude
 clean_must_pass "an instance variable assigned itself in a proc refusal" check_refusal "$REPO/bench/fixtures/compile_proc_self_assign_refused.iyi" --prelude
 clean_must_pass "an instance variable declared in a proc refusal" check_refusal "$REPO/bench/fixtures/compile_proc_declares_refused.iyi" --prelude
+clean_must_pass "an instance variable in a proc of a class method refusal" check_refusal "$REPO/bench/fixtures/compile_proc_metaclass_ivar_refused.iyi" --prelude
 clean_must_pass "a free variable only the return type names refusal" check_refusal "$REPO/bench/fixtures/compile_unbound_return_refused.iyi" --prelude
 clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
 clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
@@ -7284,7 +7289,7 @@ mutate_compiler_source "a typed class variable's value is read for its assignmen
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
 mutate_compiler_source "an instance variable read in a class method is typed as an instance's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
+  $'    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
   $'    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_read_refused.iyi"
 
@@ -7520,6 +7525,36 @@ mutate_compiler_source "an instance variable is declared in a proc" \
   '    if typing_def && node.var.is_a?(InstanceVar)' \
   '    if @current_def && node.var.is_a?(InstanceVar)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_declares_refused.iyi" --prelude
+mutate_compiler_source "a variable's written type is no type parameter of its def" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # A name is a free variable of the def first (hosted lookup_type with free_vars), as lookup_under reads it.\n    free = body_free_types' \
+  '    free = nil.as(Hash(String, Type)?)' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a proc of an inherited def reads no type parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @current_def || @literal_enclosing\n  end' \
+  $'    @current_def\n  end' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a proc of a class method reads an instance variable" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?' \
+  '    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_metaclass_ivar_refused.iyi" --prelude
+mutate_compiler_source "a named tuple of a free variable is not made" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      if base_type.is_a?(GenericClassType) && base_type.full_name == "NamedTuple"' \
+  '      if false' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a module of a free variable is not made" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'      if base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)\n        args = [] of Type' \
+  $'      if base_type.is_a?(GenericClassType)\n        args = [] of Type' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a class method reads no parameter of its class in a written type" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      binding = binding.as(MetaclassType).instance_type' \
+  '      nil' \
+  -- check_port_fn typing_port written_parameters
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

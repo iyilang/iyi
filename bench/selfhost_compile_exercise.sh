@@ -818,6 +818,10 @@ cast_failure_port() {
   printf '%s\n' "the port's failed cast says: $(head -1 "$WORK/iyi_cast_failure.err")" > "$WORK/why"
   return 1
 }
+# A call in a loop that an earlier typing of the body dispatched over more types.
+loop_redispatch_port() {
+  prelude_port loop_redispatch "$REPO/bench/fixtures/compile_loop_redispatch" main.iyi
+}
 # A pointer to a class variable points at the value the program left there: its first value is made once. The shipped compiler
 # makes it again at a `pointerof`, so the port is held to the written answer.
 class_var_pointer_port() {
@@ -1504,6 +1508,15 @@ if [ "$(grep -o 'Cast from .* failed' "$WORK/cr_cast_failure.err")" = "Cast from
   echo "  compile_cast_failure: identical message (Cast from Line to Round failed)"
 else
   echo "  FAIL: compile_cast_failure: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped loop_redispatch "$REPO/bench/fixtures/compile_loop_redispatch" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_redispatch.txt")" = "$(printf 'point\nnumber false\noff Bool number false\nnumber false\nnumber 1.5\non (Float64 | Int64 | Point) number 3\non (Float64 | Int64 | Point) number 3\nnothing\nafter (Point | Nil) nothing\nafter (Point | Nil) point\nquiet')" ] \
+   && loop_redispatch_port; then
+  echo "  compile_loop_redispatch: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_redispatch.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_loop_redispatch diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4092,6 +4105,18 @@ mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   $'    @needs_type_filters = 0\n    result = visit_nilable_cast(self, node)' \
   $'    result = visit_nilable_cast(self, node)' \
   -- check_port_fn cast_no_narrow_port
+# A call typed for one def forgets the dispatch an earlier pass gave it.
+mutate_compiler_source "a call keeps the dispatch of a loop pass whose types its variable lost" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # A loop\'s earlier pass can have dispatched the call over types its variable no longer has here.\n    @call_dispatch_targets.delete(node)\n' \
+  '' \
+  -- check_port_fn loop_redispatch_port
+# A node the last pass finds unreachable loses the type an earlier one gave it.
+mutate_compiler_source "a node with no type keeps the one an earlier pass over the loop gave it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # A loop\'s earlier pass can have given it a type.\n    @node_types.delete(node)\n' \
+  '' \
+  -- check_port_fn loop_redispatch_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \
   "$REPO/src/compiler/lower/class_var.iyi" \

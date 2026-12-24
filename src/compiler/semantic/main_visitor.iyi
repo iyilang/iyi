@@ -1580,6 +1580,8 @@ pub class MainVisitor < TypeNodeHost
   # false, so a visit can end with `return untyped(node, "...")`. An unreachable
   # branch records nothing: what it cannot type is not a refusal.
   def untyped(node : ASTNode, reason : String) : Bool
+    # A loop's earlier pass can have given it a type.
+    @node_types.delete(node)
     @untyped_reasons[node] = reason
     if @dead_depth == 0
       record_refusal(node, reason)
@@ -14391,6 +14393,8 @@ pub class MainVisitor < TypeNodeHost
 
   def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool
     return false unless check_visibility(node, original_def, nil)
+    # A loop's earlier pass can have dispatched the call over types its variable no longer has here.
+    @call_dispatch_targets.delete(node)
     refresh_captured_block(node.block)
     dkey = def_instance_key(original_def, instance_owner, node)
     # A default-argument expansion's forwarding call to a private top-level def makes the program's instance, apart

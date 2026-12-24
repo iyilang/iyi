@@ -39,7 +39,7 @@
 @[Unsafe("it writes and reads raw blocks by address and reads the heap's page bits")]
 {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
   SEED = 0x5A17C0DE00000000_u64
-  RING = 1024
+  RING =                   1024
 
   def pattern(block : Pointer(UInt8), who : Int32) : UInt64
     block.address ^ SEED ^ (who.to_u64 + 1_u64).unsafe_shl(40_u64)

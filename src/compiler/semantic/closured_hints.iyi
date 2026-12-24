@@ -109,6 +109,10 @@ pub class ClosuredHints
   # The positions of the `pointerof(x)` of a local that a later write gave another type: hosted types the pointer by the
   # variable's MetaVar, so this typing settles the statements from them with every value the variable is assigned.
   getter pointers : Hash(String, Bool) = Hash(String, Bool).new
+  # The types an instance or class variable declared a union takes as members of its own after a def read it (a proc of
+  # another result than its Nil one, MainVisitor#field_takes?), written as in a source, by the variable (field_key) and the
+  # type's name: this typing gives them to it before its first read.
+  getter fields : Hash(String, Hash(String, ASTNode)) = Hash(String, Hash(String, ASTNode)).new
   # How many times hints joined these while the program was being typed (adopt_in_place): a block typed before the last
   # time may have read a variable without its hint.
   getter epoch : Int32 = 0
@@ -250,6 +254,7 @@ pub class ClosuredHints
     return true if found.narrows.any? { |key, group| active.narrows[key]? != group }
     return true if found.declared.any? { |key, _| !active.declared.has_key?(key) }
     return true if found.pointers.any? { |key, _| !active.pointers.has_key?(key) }
+    return true if found.fields.any? { |key, members| members.any? { |name, _| !active.field_member?(key, name) } }
     found.bound_assigns.any? { |key, _| !active.bound_assigns.has_key?(key) }
   end
 
@@ -275,6 +280,7 @@ pub class ClosuredHints
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
     other.declared.each_key { |key| @declared[key] = true }
     other.pointers.each_key { |key| @pointers[key] = true }
+    other.fields.each { |key, members| members.each { |name, written| add_field(key, name, written) } }
   end
 
   def next_epoch : Nil
@@ -284,6 +290,22 @@ pub class ClosuredHints
 
   def empty? : Bool
     @reads.empty? && @assigns.empty? && @narrows.empty? && @pointers.empty?
+  end
+
+  def self.field_key(owner : Type, name : String) : String
+    "#{owner.full_name}|#{name}"
+  end
+
+  def field_member?(key : String, name : String) : Bool
+    members = @fields[key]?
+    !members.nil? && members.has_key?(name)
+  end
+
+  def add_field(key : String, name : String, written : ASTNode) : Nil
+    members = @fields[key]? || Hash(String, ASTNode).new
+    members[name] = written
+    @fields[key] = members
+    nil
   end
 
   # A node's position key: nil where it has none, or a macro wrote it (two expansions may share it).

@@ -18,7 +18,8 @@ import compiler/types/types::{BoolType, CharType, FloatType, GenericInstanceType
 pub class TypeToRestriction
   getter from_type : Type
 
-  def initialize(@from_type : Type)
+  # *exact*: a proc that returns Nil is written so, for a type that is looked up again (`_` names none).
+  def initialize(@from_type : Type, @exact : Bool = false)
   end
 
   def convert(type : Type) : ASTNode?
@@ -120,7 +121,7 @@ pub class TypeToRestriction
       inputs << argument(arg_type)
     end
     output : ASTNode = Underscore.new
-    if !type.return_type.is_a?(NilType)
+    if @exact || !type.return_type.is_a?(NilType)
       output = argument(type.return_type)
     end
     ProcNotation.new(inputs, output)

@@ -43,6 +43,7 @@ import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_n
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType, NumberValueType, GenericClassInstanceMetaclassType}
+import compiler/types/to_restriction::{TypeToRestriction}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
@@ -2199,22 +2200,54 @@ pub class MainVisitor < TypeNodeHost
 
   # Whether the instance or class variable *var* takes a value of type *value*. One declared a union takes a proc of
   # another result than its Nil one (`@f : (Int32 -> Nil)?` a Proc(Int32, Int32)) as a member of its own: hosted's
-  # variable holds the types bound to it, of which each only implements the declared one (bindings.cr set_type). One a def
-  # read before keeps the type it was read with, and holds the proc as the declared member.
+  # variable holds the types bound to it, of which each only implements the declared one (bindings.cr set_type), and what
+  # read it is typed again. Here the program is, from source, with the member there before the first read (field_read).
   def field_takes?(var : MetaTypeVar, value : Type) : Bool
     held = var.type
     return false unless value.subtype_of?(held)
-    if !var.read && held.is_a?(UnionType) && held.as(UnionType).union_types.any? { |member| member.is_a?(ProcInstanceType) }
-      var.var_type = @program.type_merge(held, value)
+    if held.is_a?(UnionType) && held.as(UnionType).union_types.any? { |member| member.is_a?(ProcInstanceType) }
+      widened = @program.type_merge(held, value)
+      if !var.read
+        var.var_type = widened
+      elsif widened != held && (owner = var.owner) && (written = TypeToRestriction.new(field_scope(owner), true).convert(value))
+        ClosuredHints.found.add_field(ClosuredHints.field_key(owner, var.name), value.full_name, written)
+      end
     end
     true
+  end
+
+  # The type a read of the instance or class variable *var* has, with the members an earlier typing found it given later.
+  def field_read(var : MetaTypeVar) : Type
+    widen_field(var) if !var.read && !ClosuredHints.active.fields.empty?
+    var.read_type
+  end
+
+  private def widen_field(var : MetaTypeVar) : Nil
+    owner = var.owner
+    return if owner.nil?
+    if members = ClosuredHints.active.fields[ClosuredHints.field_key(owner, var.name)]?
+      declared = var.type
+      members.each_value do |written|
+        member = @program.lookup_type_node(written, field_scope(owner))
+        var.var_type = @program.type_merge(var.type, member) if member.subtype_of?(declared)
+      end
+    end
+    nil
+  end
+
+  private def field_scope(owner : Type) : ModuleType
+    home = owner.is_a?(GenericInstanceType) ? owner.generic_type : owner
+    home.as(ModuleType)
   end
 
   def replace_class_var(mod_type : ModuleType, name : String, mv : MetaTypeVar) : Nil
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local
       mv.read = old.read
+      mv.owner = old.owner
       mv.uninitialized = old.uninitialized
+      # A def typed before the declaration read the variable with the members it is given later.
+      widen_field(mv) if mv.read
     end
     mod_type.class_vars[name] = mv
     nil
@@ -3809,14 +3842,14 @@ pub class MainVisitor < TypeNodeHost
     if target_type.is_a?(ModuleType)
       if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
-        set_type(node, ivar.read_type)
+        set_type(node, field_read(ivar))
         return false
       end
     end
     if target_type.is_a?(GenericClassInstanceType)
       if ivar = target_type.as(GenericClassInstanceType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
-        set_type(node, ivar.read_type)
+        set_type(node, field_read(ivar))
         return false
       end
     end
@@ -4142,7 +4175,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if target_type.is_a?(ModuleType)
       if cvar = target_type.as(ModuleType).lookup_class_var?(node.name)
-        set_type(node, cvar.read_type)
+        set_type(node, field_read(cvar))
         return false
       end
     end
@@ -12748,7 +12781,8 @@ pub class MainVisitor < TypeNodeHost
         # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.
         return refuse(node, untyped_variable(node, "instance variable", node.name, owner))
       end
-      merged = merged.nil? ? ivar.read_type : @program.type_merge(merged, ivar.read_type)
+      read = field_read(ivar)
+      merged = merged.nil? ? read : @program.type_merge(merged, read)
     end
     set_type(node, merged.as(Type))
     false

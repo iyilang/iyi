@@ -34,31 +34,18 @@ pub class DefUse
   # An entry no chain holds.
   FREE = -2
 
-  @base : Int32
-  # By value: the first and the last entry of its chain, -1 for none, how many there are, and whether they are out of order.
-  @heads : Array(Int32)
-  @tails : Array(Int32)
-  @counts : Array(Int32)
-  @unsorted : Array(Bool)
-  # By instruction: its place in the program, -1 before it has one, its first entry, and the entries of its run.
-  @order : Array(Int32)
-  @first : Array(Int32)
-  @room : Array(Int32)
-  # By entry.
-  @users : Array(Inst)
-  @next : Array(Int32)
-  @previous : Array(Int32)
-  @next_order : Int32
-
   def initialize(fn : Function)
     @base = 0
+    # By value: the first and the last entry of its chain, -1 for none, how many there are, and whether they are out of order.
     @heads = [] of Int32
     @tails = [] of Int32
     @counts = [] of Int32
     @unsorted = [] of Bool
+    # By instruction: its place in the program, -1 before it has one, its first entry, and the entries of its run.
     @order = [] of Int32
     @first = [] of Int32
     @room = [] of Int32
+    # By entry.
     @users = [] of Inst
     @next = [] of Int32
     @previous = [] of Int32

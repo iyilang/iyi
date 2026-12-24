@@ -1,0 +1,4 @@
+def show(x : Strng) : Nil
+end
+
+show("a")

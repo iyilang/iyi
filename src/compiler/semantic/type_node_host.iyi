@@ -6,6 +6,7 @@ module compiler/semantic/type_node_host
 # cycle, and iyi keeps the import graph a DAG. The methods raise here so a
 # caller that reaches the base by mistake fails loudly.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, FunDef}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ModuleType, SemanticProgram, Type}

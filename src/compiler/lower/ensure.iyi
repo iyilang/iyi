@@ -10,6 +10,7 @@ module compiler/lower/ensure
 # whose target raises (`@[Raises]`, a cast, or a call to one that raises: lower/helpers.iyi fun_raises) and the inner
 # rethrow are invoked into its `rescue:` block.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, ExceptionHandler}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/inst::{Block, CallConv, Op}

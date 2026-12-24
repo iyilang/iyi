@@ -25,6 +25,7 @@ module compiler/lower/cast
 # non-member compatible-tuple reads from mixed unions, nil into a virtual slot, indirectly
 # passed values or tuple elements, and conversions not covered below.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId}

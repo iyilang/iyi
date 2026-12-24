@@ -17,8 +17,36 @@ struct LocationExtra
   getter site_line : Int32
   getter origin_line : Int32
   getter site_column : Int32
+  # The expansion a place is in (MacroTexts), 0 for none.
+  getter text : Int32
 
-  def initialize(@macro_expansion : Bool, @site_line : Int32, @origin_line : Int32, @site_column : Int32)
+  def initialize(@macro_expansion : Bool, @site_line : Int32, @origin_line : Int32, @site_column : Int32, @text : Int32)
+  end
+end
+
+# A macro's expansion, as an error in it is told (hosted VirtualFile): the macro's name and place, the text it wrote and
+# the place that expanded it, which can be in an expansion of its own.
+pub class MacroText
+  getter name : String
+  getter source : String
+  getter defined : Location?
+  getter site : Location?
+
+  def initialize(@name : String, @source : String, @defined : Location?, @site : Location?)
+  end
+end
+
+# The expansions parsed so far, by the number their places carry (Location#macro_text).
+pub class MacroTexts
+  @@texts : Array(MacroText) = [MacroText.new("", "", nil, nil)]
+
+  def self.add(name : String, source : String, defined : Location?, site : Location?) : Int32
+    @@texts << MacroText.new(name, source, defined, site)
+    @@texts.size - 1
+  end
+
+  def self.at(index : Int32) : MacroText
+    @@texts[index]
   end
 end
 
@@ -33,7 +61,7 @@ class LocationTable
   @@last_origin : String = ""
   @@last_pragma : Bool = false
   @@last_index : Int32 = 0
-  @@extras : Array(LocationExtra) = [LocationExtra.new(false, 0, 0, 0)]
+  @@extras : Array(LocationExtra) = [LocationExtra.new(false, 0, 0, 0, 0)]
   # The extras by the site and origin lines (a Hash keyed by a tuple hashed four fields a place; this hashes one word), and
   # the last one asked for: the tokens of one line of a macro's text share it.
   @@extra_index : Hash(Int64, Array(Int32)) = Hash(Int64, Array(Int32)).new
@@ -76,23 +104,23 @@ class LocationTable
     index
   end
 
-  def self.extra_index(macro_expansion : Bool, site_line : Int32, origin_line : Int32, site_column : Int32) : Int32
+  def self.extra_index(macro_expansion : Bool, site_line : Int32, origin_line : Int32, site_column : Int32, text : Int32) : Int32
     if @@last_extra != 0
       last = @@extras[@@last_extra]
-      return @@last_extra if last.macro_expansion == macro_expansion && last.site_line == site_line && last.origin_line == origin_line && last.site_column == site_column
+      return @@last_extra if last.macro_expansion == macro_expansion && last.site_line == site_line && last.origin_line == origin_line && last.site_column == site_column && last.text == text
     end
     key = (site_line.to_i64 << 32) | (origin_line.to_i64 & 0xFFFFFFFF_i64)
     if candidates = @@extra_index[key]?
       candidates.each do |index|
         entry = @@extras[index]
-        if entry.macro_expansion == macro_expansion && entry.site_column == site_column
+        if entry.macro_expansion == macro_expansion && entry.site_column == site_column && entry.text == text
           @@last_extra = index
           return index
         end
       end
     end
     index = @@extras.size
-    @@extras << LocationExtra.new(macro_expansion, site_line, origin_line, site_column)
+    @@extras << LocationExtra.new(macro_expansion, site_line, origin_line, site_column, text)
     if candidates = @@extra_index[key]?
       candidates << index
     else
@@ -109,11 +137,11 @@ pub struct Location
   getter column_number : Int32
   @extra : Int32
 
-  def initialize(filename : String = "", line_number : Int32 = 0, column_number : Int32 = 0, macro_expansion : Bool = false, site_line : Int32 = 0, origin_line : Int32 = 0, macro_origin : String = "", pragma_file : Bool = false, site_column : Int32 = 0)
+  def initialize(filename : String = "", line_number : Int32 = 0, column_number : Int32 = 0, macro_expansion : Bool = false, site_line : Int32 = 0, origin_line : Int32 = 0, macro_origin : String = "", pragma_file : Bool = false, site_column : Int32 = 0, text : Int32 = 0)
     @file = LocationTable.file_index(filename, macro_origin, pragma_file)
     @line_number = line_number
     @column_number = column_number
-    @extra = macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0 ? LocationTable.extra_index(macro_expansion, site_line, origin_line, site_column) : 0
+    @extra = macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0 ? LocationTable.extra_index(macro_expansion, site_line, origin_line, site_column, text) : 0
   end
 
   def filename : String
@@ -157,6 +185,18 @@ pub struct Location
   # Location#expanded_location answers that site's line and column for a VirtualFile).
   def site_column : Int32
     @extra == 0 ? 0 : LocationTable.extra(@extra).site_column
+  end
+
+  # The number of the macro's expansion a place is in (MacroTexts), 0 when it is in a source file.
+  def text_index : Int32
+    @extra == 0 ? 0 : LocationTable.extra(@extra).text
+  end
+
+  # The expansion a macro wrote this place in; nil for a place in a source file.
+  def macro_text : MacroText?
+    return nil if @extra == 0
+    extra = LocationTable.extra(@extra)
+    extra.macro_expansion && extra.text != 0 ? MacroTexts.at(extra.text) : nil
   end
 
   # The file whose `import`s a name written here sees: the file read, which a pragma's name does not change.

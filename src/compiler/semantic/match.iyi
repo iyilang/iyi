@@ -3,6 +3,7 @@ module compiler/semantic/match
 import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
+import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter}
 import compiler/semantic/top_level::{AliasType, EnumType, GenericClassType, MetaclassType, ModuleType, NonGenericModuleType, NoReturnType, SemanticProgram, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
@@ -448,7 +449,7 @@ pub class CallMatch
       return type if fits
       return nil if partial.empty?
       if partial.size > 1 && ambiguous.empty?
-        ambiguous << NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })
+        ambiguous << ErrorSites.looked_up node.as(ASTNode), NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })
       end
       return partial[0]
     end
@@ -719,7 +720,7 @@ pub class CallMatch
                 restricted = partial[0]
                 union_cast = true
               elsif partial.size > 1
-                ambiguity ||= NumericAutocast.ambiguity(nodes[i].to_s, CallMatch.in_written_order(written, partial))
+                ambiguity ||= ErrorSites.looked_up(nodes[i], NumericAutocast.ambiguity(nodes[i].to_s, CallMatch.in_written_order(written, partial)))
                 restricted = allowed.as(Type)
               end
             end

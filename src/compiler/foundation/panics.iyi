@@ -1,0 +1,6 @@
+module compiler/foundation/panics
+
+# The runtime's `raise`, for the module that takes its name (compiler/foundation/errors).
+pub def panic_with(message : String, file : String, line : Int32) : NoReturn
+  raise(message, file, line)
+end

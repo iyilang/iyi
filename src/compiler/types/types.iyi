@@ -1,7 +1,7 @@
 module compiler/types/types
 
+import compiler/foundation/errors::{raise, refuse_port}
 import compiler/foundation/named_key::{quote_for_named_argument}
-import compiler/foundation/errors::{refuse_port}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
@@ -1598,7 +1598,7 @@ pub class TypeQueries
   # raises before it caches the instance.
   def self.refuse_too_nested(inst : Type) : Nil
     return if inst.generic_nest <= 300
-    raise("generic type too nested: #{inst.full_name}")
+    raise("generic type too nested: #{inst.to_s}")
   end
 
   def self.record_builtin(generic : GenericClassType, key : String, inst : Type) : Nil

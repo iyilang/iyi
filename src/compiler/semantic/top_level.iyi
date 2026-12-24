@@ -1,11 +1,12 @@
 module compiler/semantic/top_level
 
 import compiler/foundation/location::{Location}
-import compiler/foundation/errors::{refuse_port}
+import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
+import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{AnnotationDef, UsingDecl}
-import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
+import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
@@ -207,6 +208,14 @@ pub abstract class Type
   end
 
   def all_instance_vars? : Hash(String, MetaTypeVar)?
+    nil
+  end
+
+  # Where this type is first declared.
+  def first_location : Location?
+    if places = @locations
+      return places.as(Array(Location)).first?
+    end
     nil
   end
 
@@ -2370,7 +2379,7 @@ pub class RestrictionResolver
   # outside a generic argument has no target (hosted: infinite recursive definition).
   def alias_target(alias_type : AliasType) : ResolvedRestriction?
     if @stack.any? { |seen| seen.object_id == alias_type.object_id }
-      raise "the alias #{alias_type.full_name} names itself outside a generic argument (hosted: infinite recursive definition of alias #{alias_type.full_name}); a restriction compared through it is refused"
+      raise "the alias #{alias_type.to_s} names itself outside a generic argument (hosted: infinite recursive definition of alias #{alias_type.to_s}); a restriction compared through it is refused"
     end
     @stack << alias_type
     resolved = node(alias_type.value, alias_type.namespace || @program, nil, false, false)
@@ -2662,7 +2671,7 @@ pub class RestrictionResolver
     end
     pending = @program.pending_generic_includes.select { |entry| entry.owner.object_id == mod.object_id && entry.base.object_id == parent.object_id }
     if pending.size > 1
-      raise "#{mod.full_name} includes #{parent.full_name} more than once, and a restriction compared through an alias reads its parents (hosted restrictions.cr Type#restriction_of?): this pass refuses it"
+      raise "#{mod.to_s} includes #{parent.to_s} more than once, and a restriction compared through an alias reads its parents (hosted restrictions.cr Type#restriction_of?): this pass refuses it"
     end
     return written_parent(pending.first.node, mod, mod, subst, resolved) if pending.size == 1
     return from_type(parent, subst) if parent.generic_base
@@ -3031,7 +3040,18 @@ pub class GenericClassType < ClassType
   # The unbound generic with its type variables, `Box(T)`: the hosted
   # `to_s_with_options` (2204-2215). `full_name` is the name without them.
   def to_s : String
-    "#{base_full_name}(#{@type_vars.join(", ")})"
+    printed = @type_vars.map_with_index { |var, i| i == @splat_index ? "*#{var}" : var }
+    "#{base_full_name}(#{printed.join(", ")})"
+  end
+
+  # Hosted names the built-in generics by what they are, any other by its kind.
+  def type_desc : String
+    if @namespace.is_a?(SemanticProgram)
+      return "function" if @name == "Proc"
+      return "tuple" if @name == "Tuple"
+      return "named tuple" if @name == "NamedTuple"
+    end
+    @struct ? "generic struct" : "generic class"
   end
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @type_vars : Array(String), @splat_index : Int32? = nil, superclass : Type? = nil)
@@ -3172,7 +3192,7 @@ pub class LinkAnnotationRecord
   def self.from(ann : Annotation) : LinkAnnotationRecord
     record = LinkAnnotationRecord.new
     if ann.args.empty? && ann.named_args.nil?
-      raise("missing link arguments: must at least specify a library name")
+      raise_at(ann, "missing link arguments: must at least specify a library name")
     end
     i = 0
     while i < ann.args.size
@@ -3181,7 +3201,7 @@ pub class LinkAnnotationRecord
         if b = arg.as?(BoolLiteral)
           record.is_static = b.value
         else
-          raise("'static' link argument must be a Bool")
+          raise_at(arg, "'static' link argument must be a Bool")
         end
       else
         if s = arg.as?(StringLiteral)
@@ -3192,10 +3212,10 @@ pub class LinkAnnotationRecord
           elsif i == 3
             record.framework = s.value
           else
-            raise("too many link arguments")
+            raise_at(ann, "wrong number of link arguments (given #{ann.args.size}, expected 1..4)")
           end
         else
-          raise("link argument #{i + 1} must be a String")
+          raise_at(arg, "'#{i == 0 ? "lib" : i == 1 ? "ldflags" : "framework"}' link argument must be a String")
         end
       end
       i = i + 1
@@ -3203,11 +3223,14 @@ pub class LinkAnnotationRecord
     if named = ann.named_args
       named.each do |na|
         value = na.value
+        # A positional argument that said the same.
+        taken = na.name == "lib" ? 0 : na.name == "ldflags" ? 1 : na.name == "static" ? 2 : na.name == "framework" ? 3 : -1
+        raise_at(na, "'#{na.name}' link argument already specified") if taken >= 0 && ann.args.size > taken
         if na.name == "static"
           if b = value.as?(BoolLiteral)
             record.is_static = b.value
           else
-            raise("'static' link argument must be a Bool")
+            raise_at(na, "'static' link argument must be a Bool")
           end
         elsif s = value.as?(StringLiteral)
           if na.name == "lib"
@@ -3219,14 +3242,16 @@ pub class LinkAnnotationRecord
           elsif na.name == "pkg_config"
             record.pkg_config = s.value
           elsif na.name == "dll"
+            raise_at(na, "'dll' link argument must use a '.dll' file extension") unless s.value.downcase.ends_with?(".dll")
+            raise_at(na, "'dll' link argument must not include directory separators") if s.value.includes?("/") || s.value.includes?("\\")
             record.dll = s.value
           elsif na.name == "wasm_import_module"
             # not recorded (see above)
           else
-            raise("unknown link argument: '#{na.name}'")
+            raise_at(na, "unknown link argument: '#{na.name}' (valid arguments are 'lib', 'ldflags', 'static', 'pkg_config', 'framework', 'wasm_import_module', and 'dll')")
           end
         else
-          raise("'#{na.name}' link argument must be a String")
+          raise_at(na, "'#{na.name}' link argument must be a String")
         end
       end
     end
@@ -3285,7 +3310,12 @@ pub class GenericModuleType < ModuleType
   # The unbound generic with its type variables, `Box(T)`: the hosted
   # `to_s_with_options` (2204-2215). `full_name` is the name without them.
   def to_s : String
-    "#{base_full_name}(#{@type_vars.join(", ")})"
+    printed = @type_vars.map_with_index { |var, i| i == @splat_index ? "*#{var}" : var }
+    "#{base_full_name}(#{printed.join(", ")})"
+  end
+
+  def type_desc : String
+    "generic module"
   end
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @type_vars : Array(String), @splat_index : Int32? = nil)
@@ -3342,6 +3372,16 @@ pub class GenericTraitType < TraitType
     super(program, namespace, name)
   end
 
+  # Only the parameters are printed: an associated type is none (hosted GenericTraitType#to_s_with_options).
+  def to_s : String
+    params = trait_params
+    params.empty? ? full_name : "#{full_name}(#{params.join(", ")})"
+  end
+
+  def type_desc : String
+    "generic trait"
+  end
+
   def generic_type_vars : Array(String)?
     @type_vars
   end
@@ -3373,6 +3413,8 @@ pub class Const < NamedType
   # Const#used and pointer_read). The analysis and the lowering set them.
   property used : Bool = false
   property pointer_read : Bool = false
+  # Whether its value is being typed, so that a read of it in there ends.
+  property typing : Bool = false
   # iyi: the reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` on the constant gives (hosted
   # Const#iyi_safe_reach, semantic_visitor.cr iyi_mark_reach); nil without one.
   property safe_reach : String? = nil
@@ -4849,8 +4891,8 @@ pub class SemanticProgram < NonGenericModuleType
     end
     written = reason
     unless mark.args.size == 1 && mark.named_args.nil? && written && !written.strip.empty?
-      raise "a module's @[Unsafe] says why the module handles raw memory, as one string: " \
-            "`@[Unsafe(\"frames are read straight off the socket buffer\")]` (SPEC.md III.13)"
+      raise_at mark, "a module's @[Unsafe] says why the module handles raw memory, as one string: " \
+                     "`@[Unsafe(\"frames are read straight off the socket buffer\")]` (SPEC.md III.13)"
     end
     if loc = mark.location
       @unsafe_files[loc.filename] = written || ""
@@ -4871,9 +4913,9 @@ pub class SemanticProgram < NonGenericModuleType
     end
     written = contract
     unless mark.args.empty? && count == 1 && written.is_a?(StringLiteral) && !written.as(StringLiteral).value.strip.empty?
-      raise "@[Unsafe(\"why\")] marks a module and is the first statement of its file, above its " \
-            "`module` header; on a def it is the promise each caller keeps, " \
-            "`@[Unsafe(call: \"index is in 0...size\")]` (SPEC.md III.13)"
+      raise_at mark, "@[Unsafe(\"why\")] marks a module and is the first statement of its file, above its " \
+                     "`module` header; on a def it is the promise each caller keeps, " \
+                     "`@[Unsafe(call: \"index is in 0...size\")]` (SPEC.md III.13)"
     end
     nil
   end
@@ -4894,7 +4936,7 @@ pub class SemanticProgram < NonGenericModuleType
   # The constants with an initializer, in declaration order (hosted program.const_initializers).
   @const_initializers : Array(Const)
   # The records of the funs the pass declared, by the node's id (`lib_fun_of`).
-  @lib_funs_by_node : Hash(UInt64, LibFun)
+  getter lib_funs_by_node : Hash(UInt64, LibFun)
   getter typedefs : Array(TypeDefType) = [] of TypeDefType
   # Every fun declared, in a lib or at the top level, by its real name: the last one (hosted
   # TypeDeclarationVisitor @externals).
@@ -5005,7 +5047,7 @@ pub class SemanticProgram < NonGenericModuleType
         next unless result.is_a?(Macro)
         next if chosen_in && chosen_in.object_id == unit.object_id
         if chosen_in
-          raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+          raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.to_s} and #{unit.to_s}. Qualify the call, or narrow one of the imports' name lists.")
         end
         chosen = result.as(Macro)
         chosen_in = unit
@@ -5024,7 +5066,7 @@ pub class SemanticProgram < NonGenericModuleType
       result = unit.lookup_call_macro_in_scope?(call)
       next unless result.is_a?(Macro)
       if chosen_in
-        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.to_s} and #{unit.to_s}. Qualify the call, or narrow one of the imports' name lists.")
       end
       chosen = result.as(Macro)
       chosen_in = unit
@@ -5482,7 +5524,7 @@ pub class SemanticProgram < NonGenericModuleType
     @deferred_cvars.each do |dc|
       @current_imports = dc.imports
       resolved = lookup_type_node(dc.restriction, dc.owner)
-      mv = MetaTypeVar.new(dc.name, resolved, dc.initializer)
+      mv = MetaTypeVar.new(dc.name, resolved, dc.initializer, dc.location)
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local
       dc.owner.class_vars[dc.name] = mv
@@ -5672,7 +5714,7 @@ pub class SemanticProgram < NonGenericModuleType
     @declared_ivars.each do |di|
       @current_imports = di.imports
       if t = declared_ivar_type?(di.restriction, di.owner, di.virtual)
-        mv = MetaTypeVar.new(di.name, t, di.initializer)
+        mv = MetaTypeVar.new(di.name, t, di.initializer, di.location)
         mv.owner = di.owner
         di.owner.instance_vars[di.name] = mv
       end
@@ -5762,12 +5804,18 @@ pub class SemanticProgram < NonGenericModuleType
   def declared_ivar_type(restriction : ASTNode, owner : ModuleType, virtual : Bool) : Type
     if hook = @merge_hook
       resolved = remove_alias(lookup_type_node(restriction, owner))
+      refuse_constant_type(restriction, resolved)
       if virtual
         return hook.virtual_of(resolved)
       end
       return resolved
     end
     remove_alias(lookup_type_node(restriction, owner))
+  end
+
+  private def refuse_constant_type(written : ASTNode, found : Type) : Nil
+    raise_at(written, "#{found.to_s} is not a type, it's a constant") if found.is_a?(Const)
+    nil
   end
 
   # The same lookup, or nil when a name is not in this program. Re-resolution uses it so a bare
@@ -5779,6 +5827,7 @@ pub class SemanticProgram < NonGenericModuleType
     @strict_instantiation = saved_strict
     return nil unless found
     resolved = remove_alias(found)
+    refuse_constant_type(restriction, resolved)
     if virtual
       if hook = @merge_hook
         return hook.virtual_of(resolved)
@@ -6382,13 +6431,13 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted include_in (top_level_visitor.cr 3030-3032): a generic module written without its type arguments is no
   # module to include or extend. A name that is an alias of a generic instance stands for the instance, which the
   # alias value of this program does not keep.
-  def refuse_bare_generic_module(name : ASTNode, type : Type, current_type : ModuleType) : Nil
+  def refuse_bare_generic_module(node : ASTNode, name : ASTNode, type : Type, current_type : ModuleType) : Nil
     return nil unless name.is_a?(Path) && type.is_a?(GenericModuleType)
     found = lookup_type_path_any?(name.as(Path), current_type)
     if found.is_a?(AliasType)
       return nil if alias_of_generic_instance?(found.as(AliasType))
     end
-    raise("generic type arguments must be specified when including #{type.to_s}")
+    raise_at(node, "generic type arguments must be specified when including #{type.to_s}")
   end
 
   def pending_include_of(written : Generic) : PendingGenericInclude?
@@ -6627,7 +6676,7 @@ pub class SemanticProgram < NonGenericModuleType
       elsif base.is_a?(UnionType)
         base.as(UnionType).metaclass
       else
-        raise("#{base.full_name} doesn't have a metaclass")
+        raise_at(node, "#{base.to_s} doesn't have a metaclass")
       end
     elsif node.is_a?(Self)
       current_type
@@ -6656,7 +6705,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
       proc_type
     else
-      raise("expected type, got #{node.to_s}")
+      raise_at(node, node.is_a?(TypeOf) ? "can't use 'typeof' here" : "expected type, got #{node.to_s}")
     end
   end
 
@@ -6761,9 +6810,9 @@ pub class SemanticProgram < NonGenericModuleType
         return nil if t.nil?
         # Hosted lookup(Union) raises for a member that cannot be stored whether or not the lookup is the raising one.
         if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))
-          raise(message)
+          raise_at(subnode, message)
         end
-        raise("can't use #{t.full_name} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)
+        raise_at(subnode, "can't use #{t.to_s} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)
         if hook = @merge_hook
           plain = recursive_alias_now?(t) ? t : remove_alias?(t)
           return nil if plain.nil?
@@ -7028,7 +7077,7 @@ pub class SemanticProgram < NonGenericModuleType
     if path.names.size > 1 && !path.iyi_synthetic && path.location
       if message = private_path_error?(path, current_type)
         return nil if @total_mode || @private_paths_unresolved
-        raise message
+        raise_at path, message
       end
     end
     found
@@ -7183,16 +7232,18 @@ pub class SemanticProgram < NonGenericModuleType
     if found = lookup_type_path?(path, current_type)
       return found
     end
-    refuse_constant(path)
+    refuse_constant(path, current_type)
   end
 
   # iyi: a name the program cannot resolve. Strict mode refuses it as the port
   # always has. Total mode answers an UnresolvedType, so the nodes that name it
   # are recorded untyped with the reason and the pass goes on.
-  def refuse_constant(path : Path) : Type
+  def refuse_constant(path : Path, scope : Type) : Type
     message = "undefined constant #{path.to_s}"
     unless @total_mode
-      if loc = path.location
+      if ErrorTelling.on?
+        ErrorSites.at(path, message, UndefinedConstantHint.new(path, scope))
+      elsif loc = path.location
         unless loc.filename.empty? || loc.line_number <= 0
           message = "#{message}\n  source: #{loc.filename}:#{loc.line_number}:#{loc.column_number}"
         end
@@ -7202,6 +7253,15 @@ pub class SemanticProgram < NonGenericModuleType
       @probe_missing = message if @probe_missing.nil?
     end
     UnresolvedType.new(self, path.to_s)
+  end
+end
+
+# A constant's name nothing in *scope* has.
+pub class UndefinedConstantHint < ErrorHint
+  getter path : Path
+  getter scope : Type
+
+  def initialize(@path : Path, @scope : Type)
   end
 end
 
@@ -7329,8 +7389,10 @@ pub class PendingIvar
   # Only an explicit `@x : T` declaration overrides an initialize-argument guess for the same ivar.
   property explicit : Bool
   property imports : Hash(String, Type)? = nil
+  # Where the declaration is written, and how much of it names the variable.
+  getter location : Location?
 
-  def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode? = nil, @virtual : Bool = false, @explicit : Bool = false)
+  def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode? = nil, @virtual : Bool = false, @explicit : Bool = false, @location : Location? = nil)
   end
 end
 
@@ -7343,8 +7405,10 @@ pub class DeclaredIvar
   property initializer : ASTNode?
   property virtual : Bool
   property imports : Hash(String, Type)
+  # Where the declaration is written.
+  getter location : Location?
 
-  def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @virtual : Bool, @imports : Hash(String, Type))
+  def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @virtual : Bool, @imports : Hash(String, Type), @location : Location? = nil)
   end
 end
 
@@ -7363,8 +7427,9 @@ pub class DeferredClassVar
   getter initializer : ASTNode?
   getter imports : Hash(String, Type)
   getter thread_local : Bool
+  getter location : Location?
 
-  def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @imports : Hash(String, Type), @thread_local : Bool)
+  def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @imports : Hash(String, Type), @thread_local : Bool, @location : Location? = nil)
   end
 end
 
@@ -7404,7 +7469,7 @@ class TypeParamRenamer < Transformer
     return node if node.global || node.names.size != 1
     name = node.names[0]
     if @targets.includes?(name)
-      @refusal = "#{name} is what this impl's target declared its type parameter as, so it can't also be used as a name here; rename the `forall` parameter to #{name}"
+      @refusal = ErrorSites.at node, "#{name} is what this impl's target declared its type parameter as, so it can't also be used as a name here; rename the `forall` parameter to #{name}"
       return node
     end
     if renamed = @renames[name]?
@@ -7668,7 +7733,7 @@ pub class TopLevelVisitor < Visitor
         mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)
         mv.owner = pi.owner
         pi.owner.instance_vars[pi.name] = mv
-        @program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, @program.current_imports)
+        @program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, @program.current_imports, pi.location)
       end
     end
     @program.current_imports = saved
@@ -7693,9 +7758,10 @@ pub class TopLevelVisitor < Visitor
   # `@in_expression` counts the enclosing nodes that are not declarations or lists of them. A macro call's expansion is
   # read outside the call (expand_macro), and a constant's assignment is itself one of the nodes it counts.
   def visit_any(node : ASTNode) : Bool
+    ErrorSites.reading = node
     if @in_expression > 0
       if what = TopLevelVisitor.declaration_name(node)
-        raise(what)
+        raise_at(node, what)
       end
     end
     @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
@@ -7754,7 +7820,7 @@ pub class TopLevelVisitor < Visitor
   # are read on several threads at once, so the block's parameters must be Share too.
   def process_def_share(node : Def, ann : Annotation) : Nil
     unless ann.args.empty?
-      raise("Share on a def takes only named arguments, 'serial', 'crossing' and 'elements': it says the block the def keeps may run on other threads")
+      raise_at(ann, "Share on a def takes only named arguments, 'serial', 'crossing' and 'elements': it says the block the def keeps may run on other threads")
     end
     if named_args = ann.named_args
       named_args.each do |named_arg|
@@ -7766,13 +7832,13 @@ pub class TopLevelVisitor < Visitor
             param = call.name if call.obj.nil? && call.args.empty? && call.block.nil?
           end
           if param.nil? || !node.args.any? { |arg| arg.external_name == param.as(String) }
-            raise("Share's 'serial' names a parameter of `#{node.name}`, as `serial: workers`: a call that passes it the literal 1 keeps the def on one thread")
+            raise_at(named_arg, "Share's 'serial' names a parameter of `#{node.name}`, as `serial: workers`: a call that passes it the literal 1 keeps the def on one thread")
           end
           node.share_serial = param
         elsif named_arg.name == "crossing"
           valid = value.is_a?(NamedTupleLiteral) && value.as(NamedTupleLiteral).entries.all? { |entry| entry.value.is_a?(StringLiteral) && node.args.any? { |arg| arg.external_name == entry.key } }
           unless valid
-            raise("Share's 'crossing' names parameters of `#{node.name}` it hands to other threads, each with what to pass instead of a value that is not Share: `crossing: {tls: \"Pass `config.frozen`\"}`")
+            raise_at(named_arg, "Share's 'crossing' names parameters of `#{node.name}` it hands to other threads, each with what to pass instead of a value that is not Share: `crossing: {tls: \"Pass `config.frozen`\"}`")
           end
           crossing = Hash(String, String).new
           value.as(NamedTupleLiteral).entries.each { |entry| crossing[entry.key] = entry.value.as(StringLiteral).value }
@@ -7783,11 +7849,11 @@ pub class TopLevelVisitor < Visitor
             block_named = block_arg.name != ""
           end
           unless value.is_a?(StringLiteral) && block_named
-            raise("Share's 'elements' says the values `#{node.name}` hands its block are read on other threads, with what to do instead when they are not Share: `elements: \"Make them Share\"`, on a def that keeps its block, `&block : T -> R`")
+            raise_at(named_arg, "Share's 'elements' says the values `#{node.name}` hands its block are read on other threads, with what to do instead when they are not Share: `elements: \"Make them Share\"`, on a def that keeps its block, `&block : T -> R`")
           end
           node.share_elements = value.as(StringLiteral).value
         else
-          raise("unknown Share named argument on a def, valid arguments are: 'serial', 'crossing', 'elements'")
+          raise_at(named_arg, "unknown Share named argument on a def, valid arguments are: 'serial', 'crossing', 'elements'")
         end
       end
     end
@@ -7796,7 +7862,7 @@ pub class TopLevelVisitor < Visitor
       block_kept = block_arg.name != ""
     end
     unless block_kept || !node.share_crossing.nil?
-      raise("Share on a def says the block it keeps may run on other threads, and `#{node.name}` keeps no block: name one, `&block : A -> R`")
+      raise_at(ann, "Share on a def says the block it keeps may run on other threads, and `#{node.name}` keeps no block: name one, `&block : A -> R`")
     end
     node.share_annotated = block_kept
   end
@@ -7806,11 +7872,11 @@ pub class TopLevelVisitor < Visitor
   # which also records the def as an operation only a module marked `@[Unsafe]` may write.
   def primitive_body(node : Def, ann : Annotation) : Nil
     if ann.args.size != 1
-      raise("expected Primitive annotation to have one argument")
+      raise_at(ann, "expected Primitive annotation to have one argument")
     end
     arg = ann.args[0]
     unless arg.is_a?(SymbolLiteral)
-      raise("expected Primitive argument to be a symbol literal")
+      raise_at(arg, "expected Primitive argument to be a symbol literal")
     end
     primitive = Primitive.new(arg.as(SymbolLiteral).value)
     primitive.location = node.location
@@ -7880,19 +7946,19 @@ pub class TopLevelVisitor < Visitor
     is_private = node.modifier == Visibility::Private
     if exp.is_a?(ClassDef) || exp.is_a?(ModuleDef) || exp.is_a?(EnumDef) || exp.is_a?(Alias) || exp.is_a?(LibDef)
       return false if is_private
-      raise("can only use 'private' for types")
+      raise_at(node, "can only use 'private' for types")
     elsif exp.is_a?(Assign)
       if exp.as(Assign).target.is_a?(Path)
         return false if is_private
-        raise("can only use 'private' for constants")
+        raise_at(node, "can only use 'private' for constants")
       end
     elsif exp.is_a?(Def) || exp.is_a?(Call)
       return false
     elsif exp.is_a?(Macro)
       return false if is_private
-      raise("can only use 'private' for macros")
+      raise_at(node, "can only use 'private' for macros")
     end
-    raise("can't apply visibility modifier")
+    raise_at(node, "can't apply visibility modifier")
   end
 
   # A `require "./x"` reads that file, relative to this one, as the hosted pass
@@ -8226,7 +8292,7 @@ pub class TopLevelVisitor < Visitor
       result = unit.lookup_call_macro_in_scope?(call)
       next unless result.is_a?(Macro)
       if chosen_in
-        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.full_name} and #{unit.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.to_s} and #{unit.to_s}. Qualify the call, or narrow one of the imports' name lists.")
       end
       chosen = result.as(Macro)
       chosen_in = unit
@@ -8408,18 +8474,21 @@ pub class TopLevelVisitor < Visitor
       end
     end
 
-    raise("`#{path}` already exists#{declared_in}, and this file cannot add to it\n\n" \
-          "R-3: iyi has no open classes. A type's methods are the ones its own module\n" \
-          "declares, which is what lets a consumer answer \"does this type implement\n" \
-          "that trait?\" by reading one `.iyimod` instead of the whole program.\n\n" \
-          "Add the method where the type is declared, or write `impl Trait for #{path}`\n" \
-          "here, which R-3 allows when the trait is this module's.")
+    raise_at(path, "`#{path}` already exists#{declared_in}, and this file cannot add to it\n\n" \
+                   "R-3: iyi has no open classes. A type's methods are the ones its own module\n" \
+                   "declares, which is what lets a consumer answer \"does this type implement\n" \
+                   "that trait?\" by reading one `.iyimod` instead of the whole program.\n\n" \
+                   "Add the method where the type is declared, or write `impl Trait for #{path}`\n" \
+                   "here, which R-3 allows when the trait is this module's.")
   end
 
   # Hosted check_type_is_type_container (top_level_visitor.cr 3276-3282).
   def check_type_is_type_container(scope : Type, path : Path) : ModuleType
     if scope.is_a?(EnumType) || !scope.is_a?(ModuleType)
-      raise("can't declare type inside #{scope.type_desc} #{scope.full_name}")
+      # The caret underlines the names before the last, the ones that lead to the type.
+      size = path.names.size - 2
+      path.names.each_with_index { |name, index| size += name.size if index < path.names.size - 1 }
+      raise(ErrorSites.at_place(path.location, "can't declare type inside #{scope.type_desc} #{scope.to_s}", size))
     end
     scope.as(ModuleType)
   end
@@ -8434,7 +8503,7 @@ pub class TopLevelVisitor < Visitor
     target = @program.lookup_type_def_path(prefix, base_type)
     # Hosted: an alias of a generic instance is the instance, which is no namespace (a NamedType).
     if target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))
-      raise("#{target.as(AliasType).value} can't be used as a namespace")
+      raise_at(path, "#{target.as(AliasType).value} can't be used as a namespace")
     end
     target = @program.remove_alias_if_simple(target.as(Type)) if target
 
@@ -8467,7 +8536,7 @@ pub class TopLevelVisitor < Visitor
 
     named = target.as(Type)
     unless named.is_a?(NamedType)
-      raise("#{named.full_name} can't be used as a namespace")
+      raise_at(path, "#{named.to_s} can't be used as a namespace")
     end
     named
   end
@@ -8511,11 +8580,11 @@ pub class TopLevelVisitor < Visitor
       kind = lookup_annotation_type(ann.path)
       next unless kind.is_a?(AnnotationType) && kind.object_id == @program.types["Primitive"].object_id
       if ann.args.size != 1
-        raise("expected Primitive annotation to have one argument")
+        raise_at(ann, "expected Primitive annotation to have one argument")
       end
       arg = ann.args[0]
       unless arg.is_a?(SymbolLiteral)
-        raise("expected Primitive argument to be a symbol literal")
+        raise_at(arg, "expected Primitive argument to be a symbol literal")
       end
       value = arg.as(SymbolLiteral).value
       unless value == "ReferenceStorageType"
@@ -8568,8 +8637,8 @@ pub class TopLevelVisitor < Visitor
       if tv = node.type_vars
         if cls.is_a?(GenericClassType)
           gen = cls.as(GenericClassType)
-          if tv != gen.type_vars
-            raise("type var#{gen.type_vars.size > 1 ? "s" : ""} must be #{gen.type_vars.join(", ")}, not #{tv.join(", ")}")
+          if tv != gen.type_vars || node.splat_index != gen.splat_index
+            raise(reopened_type_vars(gen.type_vars, gen.splat_index, tv, node.splat_index))
           end
         else
           raise("#{name} is not a generic #{cls.type_desc}")
@@ -8626,6 +8695,10 @@ pub class TopLevelVisitor < Visitor
       if sc_node.is_a?(Generic)
         g = sc_node.as(Generic)
         base_sc = @program.lookup_type_node(g.name, @current_type)
+        g.type_vars.each do |arg|
+          raise_at(arg, "there's no self in this scope") if arg.is_a?(Self)
+          raise_at(arg, "undefined constant #{arg}") if arg.is_a?(Path) && enclosing_type_parameter?(arg.as(Path), node.type_vars)
+        end
         superclass_display = "#{base_sc.full_name}(#{g.type_vars.map(&.to_s).join(", ")})"
         if type.is_a?(GenericClassType)
           superclass = @program.lookup_generic_superclass(g, base_sc, type)
@@ -8637,12 +8710,12 @@ pub class TopLevelVisitor < Visitor
         superclass_display = superclass.full_name
         # Hosted top_level_visitor.cr 172-173: a generic class written without its type arguments is no superclass.
         if superclass.is_a?(GenericClassType)
-          raise("generic type arguments must be specified when inheriting #{superclass.to_s}")
+          raise_at(sc_node, "generic type arguments must be specified when inheriting #{superclass.to_s}")
         end
       end
 
       if superclass == @program.enum_type
-        raise("can't inherit Enum. Use the enum keyword to define enums")
+        raise_at(sc_node, "can't inherit Enum. Use the enum keyword to define enums")
       end
       if superclass.is_a?(UnresolvedType) && @program.total_mode
         # iyi: total mode carries an unresolved superclass past, as an unresolved constant: the class
@@ -8651,8 +8724,9 @@ pub class TopLevelVisitor < Visitor
         superclass = node.struct ? @program.struct_type : @program.reference_type
         superclass_display = superclass.full_name
       end
-      unless superclass.is_a?(ClassType) || superclass.class?
-        raise("#{superclass.full_name} is not a class, it's a #{superclass.type_desc}")
+      if superclass.is_a?(MetaclassType) || !(superclass.is_a?(ClassType) || superclass.class?)
+        implementing = superclass.trait? ? ". A type implements a trait after its declaration: `impl #{superclass.to_s} for #{node.name}`, holding the trait's methods (SPEC.md R-3)" : ""
+        raise_at(sc_node, "#{superclass.to_s} is not a class, it's a #{superclass.type_desc}#{implementing}")
       end
     elsif created_new_type
       superclass = node.struct ? @program.struct_type : @program.reference_type
@@ -8666,17 +8740,17 @@ pub class TopLevelVisitor < Visitor
                     else
                       "nil"
                     end
-      raise("superclass mismatch for class #{type.full_name} (#{sc_str} for #{type_sc_str})")
+      raise("superclass mismatch for class #{type.to_s} (#{sc_str} for #{type_sc_str})")
     end
 
     if superclass && (created_new_type || type.superclass.nil?)
       sc_cls = superclass
       if node.struct != sc_cls.struct?
-        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{sc_cls.full_name}'")
+        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{sc_cls.to_s}'")
       end
 
       if sc_cls.struct? && !sc_cls.abstract?
-        raise("can't extend non-abstract struct #{sc_cls.full_name}")
+        raise("can't extend non-abstract struct #{sc_cls.to_s}")
       end
 
       if created_new_type && reference_storage && sc_cls.object_id != @program.value_type.object_id
@@ -8788,7 +8862,7 @@ pub class TopLevelVisitor < Visitor
     @pending_annotations.each do |ann|
       kind = lookup_annotation_type(ann.path)
       unless kind.is_a?(AnnotationType)
-        raise("#{ann.path} is not an annotation, it's a #{kind.type_desc}")
+        raise_at(ann, "#{ann.path} is not an annotation, it's a #{kind.type_desc}")
       end
       refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id
     end
@@ -8799,14 +8873,14 @@ pub class TopLevelVisitor < Visitor
   # malformed one on a class, struct, enum, module, constant or alias is refused as that.
   def refuse_effect_annotation(ann : Annotation) : Nil
     validate_effect_annotation(ann)
-    raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
+    raise_at(ann, "@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
   end
 
   def process_class_annotations(type : Type, annotations : Array(Annotation)) : Nil
     annotations.each do |ann|
       annotation_type = lookup_annotation_type(ann.path)
       unless annotation_type.is_a?(AnnotationType)
-        raise("#{ann.path} is not an annotation")
+        raise_at(ann, "#{ann.path} is not an annotation, it's a #{annotation_type.type_desc}")
       end
       refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id
       type.add_annotation(annotation_type.as(AnnotationType), ann)
@@ -8818,16 +8892,16 @@ pub class TopLevelVisitor < Visitor
           "trusts @[Share] on `#{type.full_name}`")
         type.share_trusted = true
         unless ann.args.empty?
-          raise("Share annotation can't have positional arguments, only named arguments: 'owns'")
+          raise_at(ann, "Share annotation can't have positional arguments, only named arguments: 'owns'")
         end
         if named_args = ann.named_args
           named_args.each do |named_arg|
             unless named_arg.name == "owns"
-              raise("unknown Share named argument, valid arguments are: 'owns'")
+              raise_at(named_arg, "unknown Share named argument, valid arguments are: 'owns'")
             end
             value = named_arg.value
             unless value.is_a?(BoolLiteral)
-              raise("Share's 'owns' is true or false")
+              raise_at(named_arg, "Share's 'owns' is true or false")
             end
             type.share_owns = value.as(BoolLiteral).value
           end
@@ -8836,8 +8910,8 @@ pub class TopLevelVisitor < Visitor
       # Hosted top_level_visitor.cr 277-292: `@[Unsafe]` on a type is refused, and `@[Extern]` on a
       # struct declares a C struct only a module marked `@[Unsafe]` may write.
       if annotation_type.object_id == @program.types["Unsafe"].object_id
-        raise("@[Unsafe(call: \"...\")] is the promise a def's caller keeps, and `#{type.full_name}` is a type: " \
-              "write it on the def, or mark the module with `@[Unsafe(\"why\")]` above its header (SPEC.md III.13)")
+        raise_at(ann, "@[Unsafe(call: \"...\")] is the promise a def's caller keeps, and `#{type.to_s}` is a type: " \
+                      "write it on the def, or mark the module with `@[Unsafe(\"why\")]` above its header (SPEC.md III.13)")
       end
       if annotation_type.object_id == @program.types["Extern"].object_id && type.is_a?(NonGenericClassType) && type.struct?
         # Hosted top_level_visitor.cr 282-308: the struct is extern, a union when `union: true` says so.
@@ -8864,6 +8938,79 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  CALL_CONVENTIONS = ["C", "Fast", "Cold", "WebKit_JS", "AnyReg", "X86_StdCall", "X86_FastCall"]
+
+  # The convention a `@[CallConvention("...")]` names.
+  private def check_call_convention(ann : Annotation) : Nil
+    if ann.args.size != 1
+      raise_at(ann, "wrong number of arguments for annotation CallConvention (given #{ann.args.size}, expected 1)")
+    end
+    named = ann.args[0]
+    raise_at(named, "argument to CallConvention must be a string") unless named.is_a?(StringLiteral)
+    # As an enum member is parsed: whatever the case, and with or without its underscores.
+    wanted = named.as(StringLiteral).value.downcase.gsub("_", "").gsub("-", "")
+    unless CALL_CONVENTIONS.any? { |name| name.downcase.gsub("_", "") == wanted }
+      raise_at(named, "invalid call convention. Valid values are #{CALL_CONVENTIONS.join(", ")}")
+    end
+    nil
+  end
+
+  # Whether *path* names a type parameter of the generic type being declared around a class, which the class cannot see: it
+  # is one type, not one for each instance.
+  private def enclosing_type_parameter?(path : Path, own : Array(String)?) : Bool
+    return false if path.global || path.names.size != 1
+    name = path.names[0]
+    return false if own && own.includes?(name)
+    holder = @current_type
+    type_vars = holder.is_a?(GenericClassType) ? holder.as(GenericClassType).type_vars : holder.is_a?(GenericModuleType) ? holder.as(GenericModuleType).type_vars : nil
+    return false if type_vars.nil? || !type_vars.includes?(name)
+    @program.lookup_type_path?(path, holder.namespace || @program).nil?
+  end
+
+  def visit(node : AssocTypeDecl) : Bool
+    return false if node.in_type_body
+    raise_at(node, "an associated type can only be declared directly in a trait or an impl body")
+  end
+
+  # R-2: an exported signature has full types (hosted IyiMod.check_types_written).
+  private def check_types_written(node : Def) : Nil
+    place = node.location
+    return nil if place && place.macro_expansion
+    untyped = [] of String
+    node.args.each_with_index do |arg, index|
+      next if arg.restriction || (arg.name.empty? && index == node.splat_index)
+      untyped << "`#{arg.name}`"
+    end
+    unless untyped.empty?
+      raise_at(node, "`#{node.name}` is exported and does not say what #{untyped.join(", ")} #{untyped.size == 1 ? "is" : "are"}\n\n" \
+                     "R-2 asks an exported signature for full types, so that a module reading it from a `.iyimod` infers nothing. Nothing here can be recovered from the body, because the body is what stays behind.\n\n" \
+                     "Annotate the parameter, or leave the def unexported.")
+    end
+    return nil if node.return_type || node.name == "initialize" || node.name.ends_with?('=')
+    raise_at(node, "`#{node.name}` is exported and does not say what it returns\n\n" \
+                   "R-2 asks an exported signature for full types. A consumer types a call to this from the return type alone, since the body stays in this module: without one it infers `Nil`, and the symbol it then asks the linker for is not the symbol this module emitted.\n\n" \
+                   "Annotate the return type, or leave the def unexported.")
+  end
+
+  private def check_class_var_annotations(annotations : Array(Annotation)) : Nil
+    annotations.each do |ann|
+      next unless kind = annotation_type_of?(ann)
+      next if kind == @program.types["ThreadLocal"]? || kind == @program.types["SafeReach"]? || kind == @program.types["UnsafeReach"]?
+      raise_at(ann, "class variables can only be annotated with ThreadLocal, SafeReach or UnsafeReach")
+    end
+    nil
+  end
+
+  # Hosted check_reopened_generic.
+  private def reopened_type_vars(declared : Array(String), declared_splat : Int32?, written : Array(String), written_splat : Int32?) : String
+    shown = ->(names : Array(String), splat : Int32?) do
+      parts = [] of String
+      names.each_with_index { |name, index| parts << (index == splat ? "*#{name}" : name) }
+      parts.join(", ")
+    end
+    "type var#{declared.size > 1 ? "s" : ""} must be #{shown.call(declared, declared_splat)}, not #{shown.call(written, written_splat)}"
+  end
+
   def visit(node : ModuleDef) : Bool
     check_pending_annotations(false)
     scope, name, existing = lookup_type_def(node, node.name)
@@ -8872,14 +9019,14 @@ pub class TopLevelVisitor < Visitor
 
     if ex = existing
       unless ex.module?
-        raise("#{name} is not a module, it's a #{ex.type_desc}")
+        raise("#{name} is not a module, it's a #{ex.is_a?(AliasType) ? @program.remove_alias(ex).type_desc : ex.type_desc}")
       end
       mod = ex.as(ModuleType)
       if tv = node.type_vars
         if mod.is_a?(GenericModuleType)
           gen = mod.as(GenericModuleType)
-          if tv != gen.type_vars
-            raise("type var#{gen.type_vars.size > 1 ? "s" : ""} must be #{gen.type_vars.join(", ")}, not #{tv.join(", ")}")
+          if tv != gen.type_vars || node.splat_index != gen.splat_index
+            raise(reopened_type_vars(gen.type_vars, gen.splat_index, tv, node.splat_index))
           end
         else
           raise("#{name} is not a generic module")
@@ -8994,13 +9141,13 @@ pub class TopLevelVisitor < Visitor
       sts.each do |st_node|
         st = @program.lookup_type_node(st_node, @current_type)
         unless st.trait?
-          raise("can't require #{st.full_name}, it's a #{st.type_desc}. A trait can only require another trait")
+          raise_at(st_node, "can't require #{st.to_s}, it's a #{st.type_desc}. A trait can only require another trait")
         end
         if st == type
-          raise("#{type.full_name} can't require itself")
+          raise_at(st_node, "#{type.to_s} can't require itself")
         end
         if type.supertraits.includes?(st)
-          raise("#{type.full_name} already requires #{st.full_name}")
+          raise_at(st_node, "#{type.to_s} already requires #{st.to_s}")
         end
         type.supertraits << st
       end
@@ -9025,61 +9172,61 @@ pub class TopLevelVisitor < Visitor
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
-      return refuse_impl("can't implement #{trait_label}, it's a #{trait_type.type_desc}. Only a trait can be implemented")
+      return refuse_impl_at(node.trait, "can't implement #{trait_label}, it's a #{trait_type.type_desc}. Only a trait can be implemented")
     end
 
     if message = check_impl_trait_args(node, trait_type)
-      return refuse_impl(message)
+      return refuse_impl_at(node.trait, message)
     end
 
     target_type : Type
     if type_vars = node.type_vars
       resolved = resolve_generic_impl_target(node, type_vars)
-      return refuse_impl(resolved.as(String)) if resolved.is_a?(String)
+      return refuse_impl_at(node.target, resolved.as(String)) if resolved.is_a?(String)
       target_type = resolved.as(Type)
     else
       if message = check_generic_impl_without_forall(node)
-        return refuse_impl(message)
+        return refuse_impl_at(node.target, message)
       end
       target_type = @program.lookup_type_node(node.target, @current_type)
       # Hosted lookup_type: an alias stands for the type it names, and an instance, a
       # union, a proc or a metaclass is not a type an impl can target.
       if target_type.is_a?(AliasType)
         aliased = impl_alias_target(target_type.as(AliasType), true)
-        return refuse_impl(aliased.as(String)) if aliased.is_a?(String)
+        return refuse_impl_at(node.target, aliased.as(String)) if aliased.is_a?(String)
         target_type = aliased.nil? ? @program.remove_alias(target_type) : aliased.as(Type)
       end
     end
     target_label = impl_type_label(target_type)
     if target_type.trait?
-      return refuse_impl("can't implement #{trait_label} for #{target_label}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_label} a default #{trait_label}, iyi has no blanket impls (SPEC.md II.7)")
+      return refuse_impl_at(node.target, "can't implement #{trait_label} for #{target_label}, it's a trait. A trait is implemented for a type, and a trait is not one \u{2014} to give every implementer of #{target_label} a default #{trait_label}, iyi has no blanket impls (SPEC.md II.7)")
     end
 
     # Hosted top_level_visitor.cr:808-810: a module is not a type an impl can target.
     if impl_module_target?(target_type)
-      return refuse_impl("can't implement #{trait_label} for #{target_label}, it's a module. A trait is implemented for a type, and a module is not one: every type that includes #{target_label} would get #{trait_label} with no impl of its own for R-3 to check, which is the `include` hole II.8 refuses \u{2014} implement #{trait_label} for each type instead (SPEC.md II.8)")
+      return refuse_impl_at(node.target, "can't implement #{trait_label} for #{target_label}, it's a module. A trait is implemented for a type, and a module is not one: every type that includes #{target_label} would get #{trait_label} with no impl of its own for R-3 to check, which is the `include` hole II.8 refuses \u{2014} implement #{trait_label} for each type instead (SPEC.md II.8)")
     end
 
     unless target_type.is_a?(ModuleType)
-      return refuse_impl("can't implement a trait for #{target_label}, it's a #{target_type.type_desc}")
+      return refuse_impl_at(node.target, "can't implement a trait for #{target_label}, it's a #{target_type.type_desc}")
     end
 
     target_mod = target_type.as(ModuleType)
 
     if message = check_impl_coherence(node, trait_type, target_mod)
-      return refuse_impl(message)
+      return refuse_impl_at(node, message)
     end
 
     impl_label = "impl #{impl_written_trait_label(node, trait_type)} for #{target_label}"
     impl_body_defs(node).each do |written|
       @program.impl_def_origins[written.object_id] = ImplOrigin.new(node, impl_label)
       if message = impl_block_undescribed(written)
-        return refuse_impl(message)
+        return refuse_impl_at(node, message)
       end
     end
 
     if message = check_single_impl(trait_type, target_mod)
-      return refuse_impl(message)
+      return refuse_impl_at(node, message)
     end
 
     old_type = @current_type
@@ -9088,17 +9235,17 @@ pub class TopLevelVisitor < Visitor
     @current_type = old_type
 
     if message = check_impl_assoc_types(node, trait_type, target_mod)
-      return refuse_impl(message)
+      return refuse_impl_at(node, message)
     end
     unless @witness_impls
       if message = check_impl_default_collision(node, impl_label, trait_type, target_mod)
-        return refuse_impl(message)
+        return refuse_impl_at(node, message)
       end
       if message = check_impl_supertraits(trait_type, target_mod)
-        return refuse_impl(message)
+        return refuse_impl_at(node, message)
       end
       if message = check_impl_requirements(trait_type, target_mod)
-        return refuse_impl(message)
+        return refuse_impl_at(node, message)
       end
     end
     # Hosted 931-950 looks the trait's arguments up here, as the arguments of the include
@@ -10018,6 +10165,11 @@ pub class TopLevelVisitor < Visitor
 
   # An impl the hosted pass refuses. Strict mode raises its message; total mode
   # carries it and leaves the impl undeclared.
+  # As `refuse_impl`, at *node* unless the sentence has a place already.
+  def refuse_impl_at(node : ASTNode, message : String) : Bool
+    refuse_impl(ErrorSites.exactly(message) ? message : ErrorSites.at(node, message))
+  end
+
   def refuse_impl(message : String) : Bool
     raise(message) unless @program.total_mode
     @program.carried_refusals << message
@@ -10328,7 +10480,7 @@ pub class TopLevelVisitor < Visitor
     end
 
     if bounds = node.type_var_bounds
-      return "trait bounds on impl type parameters (`forall #{bounds.keys.join(", ")} : ...`) are not implemented yet"
+      return ErrorSites.at(node, "trait bounds on impl type parameters (`forall #{bounds.keys.join(", ")} : ...`) are not implemented yet")
     end
 
     unless target.is_a?(Generic)
@@ -10356,7 +10508,7 @@ pub class TopLevelVisitor < Visitor
     end
     declared_vars = impl_generic_vars(base)
     if declared_vars.nil?
-      return "#{base.full_name} is not a generic type"
+      return ErrorSites.at(generic.name, "#{base.full_name} is not a generic type")
     end
     declared = declared_vars.as(Array(String))
     base_label = impl_type_label(base)
@@ -10373,7 +10525,7 @@ pub class TopLevelVisitor < Visitor
       arg = args[index]
       if arg.is_a?(Splat)
         unless index == splat_index
-          return "#{declared[index]} is not a splat parameter of #{base_label}, so it is bound without `*`: `#{iyi_generic_impl_spelling(node, generic)}`"
+          return ErrorSites.at(arg, "#{declared[index]} is not a splat parameter of #{base_label}, so it is bound without `*`: `#{iyi_generic_impl_spelling(node, generic)}`")
         end
         arg = arg.as(Splat).exp
       end
@@ -10386,11 +10538,11 @@ pub class TopLevelVisitor < Visitor
         end
       end
       if name.nil?
-        return "expected one of the type parameters introduced by `forall` (#{type_vars.join(", ")}); iyi has no specialised impls, so a concrete type here is not a narrower impl but an error"
+        return ErrorSites.at(arg, "expected one of the type parameters introduced by `forall` (#{type_vars.join(", ")}); iyi has no specialised impls, so a concrete type here is not a narrower impl but an error")
       end
       bound_name = name.as(String)
       if renames.has_key?(bound_name)
-        return "type parameter #{bound_name} is bound twice; each of #{base_label}'s parameters needs its own"
+        return ErrorSites.at(arg, "type parameter #{bound_name} is bound twice; each of #{base_label}'s parameters needs its own")
       end
       renames[bound_name] = declared[index]
       index += 1
@@ -10399,7 +10551,7 @@ pub class TopLevelVisitor < Visitor
     unused = [] of String
     type_vars.each { |var| unused << var unless renames.has_key?(var) }
     unless unused.empty?
-      return "`forall` introduces #{unused.join(", ")}, which #{unused.size == 1 ? "is" : "are"} never used in #{target.to_s}"
+      return ErrorSites.at(node, "`forall` introduces #{unused.join(", ")}, which #{unused.size == 1 ? "is" : "are"} never used in #{target.to_s}")
     end
 
     renamed = false
@@ -10440,8 +10592,41 @@ pub class TopLevelVisitor < Visitor
     if node.path.names.last == "Flags"
       @pending_flags = true
     end
+    check_message_annotation(node)
     @pending_annotations << node
     false
+  end
+
+  # Hosted DeprecatedAnnotation.from and ExperimentalAnnotation.from: at most one message, a String.
+  private def check_message_annotation(node : Annotation) : Nil
+    name = node.path.names.last
+    return nil unless name == "Deprecated" || name == "Experimental"
+    kind = annotation_type_of?(node)
+    return nil if kind.nil? || kind != @program.types[name]?
+    if (named = node.named_args) && !named.empty?
+      raise_at(node, "too many named arguments (given #{named.size}, expected maximum 0)")
+    end
+    return nil if node.args.empty?
+    raise_at(node.args[0], "first argument must be a String") unless node.args[0].is_a?(StringLiteral)
+    raise_at(node, "wrong number of #{name.downcase} annotation arguments (given #{node.args.size}, expected 1)") if node.args.size > 1
+    nil
+  end
+
+  # Hosted process_def_annotations of `@[TargetFeature("+sve", cpu: "a64fx")]`.
+  private def check_target_feature(annotations : Array(Annotation)) : Nil
+    annotations.each do |ann|
+      next unless ann.path.names.last == "TargetFeature" && annotation_type_of?(ann) == @program.types["TargetFeature"]?
+      if named = ann.named_args
+        named.each do |named_arg|
+          raise_at(named_arg, "no argument named '#{named_arg.name}', expected 'cpu'") unless named_arg.name == "cpu"
+          raise_at(named_arg, "expected argument 'cpu' to be String") unless named_arg.value.is_a?(StringLiteral)
+        end
+      end
+      next if ann.args.empty?
+      raise_at(ann, "wrong number of arguments for TargetFeature (given #{ann.args.size}, expected 0..1)") if ann.args.size > 1
+      raise_at(ann, "expected argument #1 to 'TargetFeature' to be String") unless ann.args[0].is_a?(StringLiteral)
+    end
+    nil
   end
 
   # An `@[UnsafeReach]` among *annotations*, written on a constant or a class variable: the
@@ -10488,7 +10673,7 @@ pub class TopLevelVisitor < Visitor
       break unless aliased.simple?
       found = value
     end
-    raise("enum base type must be an integer type") unless integer_primitive?(found)
+    raise_at(written, "enum base type must be an integer type") unless integer_primitive?(found)
     found
   end
 
@@ -10519,7 +10704,7 @@ pub class TopLevelVisitor < Visitor
       if bt = node.base_type
         written = enum_base_type(bt)
         unless written == enum_type.base_type
-          raise("enum #{name}'s base type is #{enum_type.base_type}, not #{written}")
+          raise_at(bt, "enum #{name}'s base type is #{enum_type.base_type}, not #{written}")
         end
       end
     else
@@ -10546,7 +10731,7 @@ pub class TopLevelVisitor < Visitor
     annotations.each do |ann|
       annotation_type = lookup_annotation_type(ann.path)
       unless annotation_type.is_a?(AnnotationType)
-        raise("#{ann.path} is not an annotation")
+        raise_at(ann, "#{ann.path} is not an annotation, it's a #{annotation_type.type_desc}")
       end
       enum_type.add_annotation(annotation_type.as(AnnotationType), ann)
     end
@@ -10559,7 +10744,7 @@ pub class TopLevelVisitor < Visitor
     add_enum_members(enum_type, node.members, nil, direct_names, false, !existing.nil?)
 
     if enum_type.members.empty?
-      raise("enum #{node.name.names.last} must have at least one member")
+      raise_at(node, "enum #{node.name} must have at least one member")
     end
 
     if @enum_flags
@@ -10649,19 +10834,20 @@ pub class TopLevelVisitor < Visitor
         raise("can't reopen enum and add more constants to it") if existed
         arg = node.as(Arg)
         mname = arg.name
+        raise_at(arg, "enum '#{enum_type.to_s}' already contains a member named '#{mname}'") if enum_type.members.has_key?(mname)
         if def_val = arg.default_value
           value = enum_member_value(enum_type, def_val)
         elsif last = previous
-          value = enum_next_value(enum_type, last, mname)
+          value = enum_next_value(enum_type, last, arg)
         else
           value = MathValue.new(@enum_flags ? 1_u128 : 0_u128, kind)
         end
         # Hosted visit_enum_member (top_level_visitor.cr:2455-2460): None and All of a @[Flags] enum are autogenerated.
         if @enum_flags && !enum_type.namespace.is_a?(LibType)
           if mname == "None" && value.decimal != "0"
-            raise("flags enum can't redefine None member to non-0")
+            raise_at(arg, "flags enum can't redefine None member to non-0")
           elsif mname == "All"
-            raise("flags enum can't redefine All member. None and All are autogenerated")
+            raise_at(arg, "flags enum can't redefine All member. None and All are autogenerated")
           end
         end
         member = enum_type.add_member(mname, NumberLiteral.new(value.decimal, kind))
@@ -10708,7 +10894,7 @@ pub class TopLevelVisitor < Visitor
   # type: the previous value doubled in a @[Flags] enum, one more otherwise. After a zero a @[Flags] member is 1 as an
   # Int32 (hosted `counter = 1`), so the members after it double in Int32, whatever the base type. A count that wraps,
   # so the value no longer moves away from the previous one, is hosted's overflow error.
-  def enum_next_value(enum_type : EnumType, previous : MathValue, name : String) : MathValue
+  def enum_next_value(enum_type : EnumType, previous : MathValue, member : Arg) : MathValue
     kind = previous.kind
     if @enum_flags
       return MathValue.new(1_u128, NumberKind::I32) if previous.zero?
@@ -10718,7 +10904,7 @@ pub class TopLevelVisitor < Visitor
       value = MathInterpreter.wrap(previous.bits &+ 1_u128, kind)
       wrapped = MathInterpreter.compare(value, previous) <= 0
     end
-    raise("value of enum member #{name} would overflow the base type #{enum_type.base_type}") if wrapped
+    raise_at(member, "value of enum member #{member.name} would overflow the base type #{enum_type.base_type}") if wrapped
     value
   end
 
@@ -10736,7 +10922,7 @@ pub class TopLevelVisitor < Visitor
     if folded.is_a?(MathError)
       error = folded.as(MathError)
       refuse_port(error.message) if error.refused
-      raise(error.message)
+      raise_at(value, error.message)
     end
     folded.as(MathValue)
   end
@@ -10933,19 +11119,21 @@ pub class TopLevelVisitor < Visitor
       record.node = node
       record.owner = @current_type
       record.imports = @program.current_imports
+      check_target_feature(annotations) unless annotations.empty?
       # Hosted process_def_annotations and visit(FunDef): a fun takes NoInline, AlwaysInline, Naked, ReturnsTwice,
       # Raises, TargetFeature, CallConvention and Primitive; any other annotation, `@[Link]` among them, is an error.
       annotations.each do |ann|
         annotation_type = @program.lookup_type_path?(ann.path, @current_type)
         if annotation_type
           unless FUN_ANNOTATIONS.any? { |name| annotation_type == @program.types[name] }
-            raise("funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")
+            raise_at(ann, "funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")
           end
           record.naked = true if annotation_type == @program.types["Naked"]
           record.no_inline = true if annotation_type == @program.types["NoInline"]
           record.always_inline = true if annotation_type == @program.types["AlwaysInline"]
           record.returns_twice = true if annotation_type == @program.types["ReturnsTwice"]
           record.raises = true if annotation_type == @program.types["Raises"]
+          check_call_convention(ann) if annotation_type == @program.types["CallConvention"]
         end
       end
       # iyi: the argument and return types resolved here, as the hosted pass resolves them when it
@@ -10954,7 +11142,7 @@ pub class TopLevelVisitor < Visitor
         if restriction = arg.restriction
           record.arg_types << @program.lookup_type_node(restriction, @current_type)
         else
-          raise("a lib fun argument needs a type: #{arg.name} of #{node.name}")
+          raise_at(arg, "a lib fun argument needs a type: #{arg.name} of #{node.name}")
         end
       end
       if rt = node.return_type
@@ -11003,6 +11191,10 @@ pub class TopLevelVisitor < Visitor
       type.add_location(loc)
     end
     @current_type.add_type(node.name, type)
+    body = node.body
+    if body.is_a?(Nop) || (body.is_a?(Expressions) && body.as(Expressions).expressions.empty?)
+      raise_at(node, "empty #{type.type_desc}s are disallowed")
+    end
     declare_c_struct_fields(type, node.body)
     false
   end
@@ -11024,9 +11216,9 @@ pub class TopLevelVisitor < Visitor
       field_name = decl.var.as(Var).name
       var_name = "@" + field_name
       if type.lookup_instance_var?(var_name)
-        raise("#{type.type_desc} #{type.full_name} already defines a field named '#{field_name}'")
+        raise_at(field, "#{type.type_desc} #{type.to_s} already defines a field named '#{field_name}'")
       end
-      @pending_ivars << PendingIvar.new(type, var_name, decl.declared_type)
+      @pending_ivars << PendingIvar.new(type, var_name, decl.declared_type, location: decl.location)
       @program.record_type_declaration(type, [decl.declared_type] of ASTNode)
 
       # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
@@ -11160,7 +11352,7 @@ pub class TopLevelVisitor < Visitor
           validate_effect_annotation(ann)
           location = node.location
           unless location && runtime_library_file?(location.filename)
-            raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
+            raise_at(ann, "@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
           end
         end
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
@@ -11186,7 +11378,10 @@ pub class TopLevelVisitor < Visitor
         end
       end
     end
-    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?
+    unless @pending_annotations.empty?
+      check_target_feature(@pending_annotations)
+      node.annotations = resolve_annotation_keys(@pending_annotations)
+    end
     @pending_annotations = [] of Annotation
     target_type : ModuleType
 
@@ -11194,7 +11389,9 @@ pub class TopLevelVisitor < Visitor
       if rec.is_a?(Var) && rec.as(Var).name == "self"
         target_type = @current_type.metaclass
       else
+        raise_at(rec, "def receiver can only be a Type or self") if rec.is_a?(Var)
         rec_type = @program.lookup_type_node(rec, @current_type)
+        raise_at(rec, "can't define method in lib #{rec_type.to_s}") if rec_type.is_a?(LibType)
         target_type = rec_type.as(ModuleType).metaclass
       end
     else
@@ -11202,10 +11399,18 @@ pub class TopLevelVisitor < Visitor
     end
 
     if node.abstract
-      if (target_type.class? || target_type.struct?) && !target_type.abstract?
+      if (target_type.class? || target_type.struct?) && !target_type.abstract? && !target_type.is_a?(MetaclassType)
         raise("can't define abstract def on non-abstract #{target_type.type_desc}")
       end
+      raise_at(node, "can't define abstract def on metaclass") if target_type.is_a?(MetaclassType) && !@current_type.trait?
     end
+    if node.name == "finalize" && target_type.struct? && !target_type.is_a?(MetaclassType)
+      raise_at(node, "structs can't have finalizers because they are not tracked by the GC")
+    end
+    if node.name == "initialize" && target_type.is_a?(EnumType)
+      raise_at(node, "enums can't define an `initialize` method, try using `def self.new`")
+    end
+    check_types_written(node) if node.visibility == Visibility::Public && @current_type.iyi_unit
     @program.top_level_def_bodies << TypeBody.new(@program, node, @program.current_imports) if @current_type.is_a?(SemanticProgram)
 
     if iyi_unexported?(@current_type, node.visibility)
@@ -11218,7 +11423,7 @@ pub class TopLevelVisitor < Visitor
       node.args.each do |arg|
         if arg.name.starts_with?("@")
           if r = arg.restriction
-            @pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true)
+            @pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)
           end
         end
       end
@@ -11240,7 +11445,7 @@ pub class TopLevelVisitor < Visitor
             node.args.each do |arg|
               if arg.name == vname
                 if r = arg.restriction
-                  @pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true)
+                  @pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)
                 end
               end
             end
@@ -11316,13 +11521,14 @@ pub class TopLevelVisitor < Visitor
     check_pending_annotations(!node.target.is_a?(Path)) if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)
     if node.target.is_a?(InstanceVar)
       if @current_type.is_a?(SemanticProgram)
-        raise("can't use instance variables at the top level")
+        raise_at(node, "can't use instance variables at the top level")
       end
     end
     if node.target.is_a?(ClassVar)
       if @current_type.is_a?(SemanticProgram)
-        raise("can't use class variables at the top level")
+        raise_at(node.target, "can't use class variables at the top level")
       end
+      check_class_var_annotations(@pending_annotations)
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations))
       if @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
@@ -11339,7 +11545,7 @@ pub class TopLevelVisitor < Visitor
     # Hosted type_assign (top_level_visitor.cr 2606-2620): more than the assignment's own expression around an instance
     # variable's write.
     if node.target.is_a?(InstanceVar) && @in_expression > 1
-      raise("can't use instance variables at the top level")
+      raise_at(node, "can't use instance variables at the top level")
     end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
@@ -11348,7 +11554,7 @@ pub class TopLevelVisitor < Visitor
       unsafe_reach_site(@pending_annotations, path.names.last)
       existing = scope.lookup_type(name)
       if existing
-        raise("already initialized constant #{existing.full_name}")
+        raise_at(path, "already initialized constant #{existing.to_s}")
       end
 
       const = Const.new(@program, scope, name, node.value)
@@ -11386,23 +11592,24 @@ pub class TopLevelVisitor < Visitor
       end
       ivar_name = node.var.as(InstanceVar).name
       @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations), true)
-      @pending_ivars << PendingIvar.new(@current_type, ivar_name, node.declared_type, node.value, true, true)
+      @pending_ivars << PendingIvar.new(@current_type, ivar_name, node.declared_type, node.value, true, true, node.location)
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
     elsif node.var.is_a?(ClassVar)
       if @current_type.is_a?(SemanticProgram)
         raise("can't use class variables at the top level")
       end
+      check_class_var_annotations(annotations)
       unsafe_reach_site(annotations, node.var.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.var.as(ClassVar).name, reach_claim(annotations))
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
       if @imported_unit || @defer_class_vars
         thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
-        @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local)
+        @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local, node.location)
         return false
       end
       decl_type = @program.lookup_type_node(node.declared_type, @current_type)
       cvar_name = node.var.as(ClassVar).name
-      mv = MetaTypeVar.new(cvar_name, decl_type, node.value)
+      mv = MetaTypeVar.new(cvar_name, decl_type, node.value, node.location)
       mv.owner = @current_type
       annotations.each do |ann|
         mv.thread_local = true if ann.path.names.last == "ThreadLocal"
@@ -11416,13 +11623,13 @@ pub class TopLevelVisitor < Visitor
   def visit(node : Include) : Bool
     type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an include")
     if type.trait?
-      raise("can't include #{type.full_name}, it's a trait. A type implements a trait by having an `impl #{type.full_name} for #{@current_type.full_name}`, which is what lets the orphan rule check it — see SPEC.md R-3")
+      raise_at(node.name, "can't include #{type.to_s}, it's a trait. A type implements a trait by having an `impl #{type.to_s} for #{@current_type.to_s}`, which is what lets the orphan rule check it — see SPEC.md R-3")
     end
 
     unless type.module?
-      raise("#{type.full_name} is not a module, it's a #{type.type_desc}")
+      raise_at(node.name, "#{type.to_s} is not a module, it's a #{type.type_desc}")
     end
-    @program.refuse_bare_generic_module(node.name, type, @current_type)
+    @program.refuse_bare_generic_module(node, node.name, type, @current_type)
 
     # Hosted ModuleType#include skips an instance the type includes already; the generic is held alone here, so an
     # instance written the same twice is the same instance.
@@ -11443,13 +11650,13 @@ pub class TopLevelVisitor < Visitor
   def visit(node : Extend) : Bool
     type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an extend")
     if type.trait?
-      raise("can't extend #{type.full_name}, it's a trait. A type implements a trait by having an `impl #{type.full_name} for #{@current_type.full_name}`, which is what lets the orphan rule check it — see SPEC.md R-3")
+      raise_at(node.name, "can't extend #{type.to_s}, it's a trait. A type implements a trait by having an `impl #{type.to_s} for #{@current_type.to_s}`, which is what lets the orphan rule check it — see SPEC.md R-3")
     end
 
     unless type.module?
-      raise("#{type.full_name} is not a module, it's a #{type.type_desc}")
+      raise_at(node.name, "#{type.to_s} is not a module, it's a #{type.type_desc}")
     end
-    @program.refuse_bare_generic_module(node.name, type, @current_type)
+    @program.refuse_bare_generic_module(node, node.name, type, @current_type)
 
     meta = @current_type.metaclass
     ancestors = meta.parents.dup
@@ -11727,36 +11934,36 @@ pub class TopLevelVisitor < Visitor
   # Hosted Effects.validate_annotation (effects.cr:127-167): the arguments of an `@[Effect]`.
   def validate_effect_annotation(ann : Annotation) : Nil
     if (named = ann.named_args) && !named.empty?
-      raise("@[Effect] takes no named arguments")
+      raise_at(ann, "@[Effect] takes no named arguments")
     end
     if ann.args.empty?
-      raise("@[Effect] requires at least one argument specifying the effect kind")
+      raise_at(ann, "@[Effect] requires at least one argument specifying the effect kind")
     end
     first = ann.args[0]
     unless first.is_a?(SymbolLiteral)
-      raise("expected first argument of @[Effect] to be a Symbol literal")
+      raise_at(ann.args[0], "expected first argument of @[Effect] to be a Symbol literal")
     end
     kind = first.as(SymbolLiteral).value
     unless EFFECT_KINDS.includes?(kind)
-      raise("unknown or disallowed effect kind :#{kind}")
+      raise_at(ann.args[0], "unknown or disallowed effect kind :#{kind}")
     end
     if kind == "file_write"
       if ann.args.size < 2
-        raise("@[Effect(:file_write)] requires an operation argument (create, delete, rename, mkdir, link, symlink, touch, chmod)")
+        raise_at(ann, "@[Effect(:file_write)] requires an operation argument (create, delete, rename, mkdir, link, symlink, touch, chmod)")
       end
       if ann.args.size > 2
-        raise("too many arguments for @[Effect(:file_write)] (expected 2)")
+        raise_at(ann, "too many arguments for @[Effect(:file_write)] (expected 2)")
       end
       second = ann.args[1]
       unless second.is_a?(SymbolLiteral)
-        raise("expected second argument of @[Effect(:file_write)] to be a Symbol literal")
+        raise_at(ann.args[1], "expected second argument of @[Effect(:file_write)] to be a Symbol literal")
       end
       op = second.as(SymbolLiteral).value
       unless FILE_WRITE_OPS.includes?(op)
-        raise("unknown file_write operation :#{op} (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)")
+        raise_at(ann.args[1], "unknown file_write operation :#{op} (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)")
       end
     elsif ann.args.size > 1
-      raise("too many arguments for @[Effect(:#{kind})] (expected 1)")
+      raise_at(ann, "too many arguments for @[Effect(:#{kind})] (expected 1)")
     end
   end
 
@@ -11818,7 +12025,7 @@ pub class TopLevelVisitor < Visitor
   def expand_derive(node : Call) : Nil
     owner = @derive_owners.last
     if node.args.empty? || node.named_args || node.block
-      raise("`derive` takes one or more exported macro names, for example `derive equality`")
+      raise_at(node, "`derive` takes one or more exported macro names, for example `derive equality`")
     end
     generated = [] of ASTNode
     scope = @current_type
@@ -11837,7 +12044,7 @@ pub class TopLevelVisitor < Visitor
       call.location = node.location
       a_macro = lookup_derive_macro(call)
       if a_macro.nil?
-        raise("`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
+        raise_at(argument, "`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
       end
       engine = MacroEngine.new(@program.normalizer.macro_flags)
       InlineMacroLedger.expanding_derive = true
@@ -11876,7 +12083,7 @@ pub class TopLevelVisitor < Visitor
       if seen_derive && declaration.is_a?(Call)
         below = declaration.as(Call)
         if below.expanded.nil? && below.name != "derive"
-          raise("`#{derive_macro_name(derive.args[0])}` cannot read `#{below.name}` because it is written below the derive, and a macro's declarations only exist once it has run. Move `derive` below `#{below.name}`")
+          raise_at(derive, "`#{derive_macro_name(derive.args[0])}` cannot read `#{below.name}` because it is written below the derive, and a macro's declarations only exist once it has run. Move `derive` below `#{below.name}`")
         end
       end
       collect_derive_fields(declaration, fields)
@@ -12394,14 +12601,14 @@ pub class TopLevelVisitor < Visitor
     if name.is_a?(Path)
       names = name.as(Path).names
       return names[0] if names.size == 1
-      raise("expected an exported macro name after `derive`, not a path")
+      raise_at(name, "expected an exported macro name after `derive`, not a path")
     end
     if name.is_a?(Call)
       call = name.as(Call)
       return call.name if call.obj.nil? && call.args.empty? && call.block.nil?
-      raise("expected an exported macro name after `derive`, not a call")
+      raise_at(name, "expected an exported macro name after `derive`, not a call")
     end
-    raise("expected an exported macro name after `derive`, not an expression")
+    raise_at(name, "expected an exported macro name after `derive`, not an expression")
   end
 
   def visit(node : Call) : Bool
@@ -12969,7 +13176,7 @@ pub def dump_type(t : Type, io : String::Builder, indent : String, entry : Strin
     seen = [] of AliasType
     target = al.process_value
     while target.is_a?(AliasType)
-      raise("infinite recursive definition of alias #{al.full_name}") if seen.includes?(al)
+      raise("infinite recursive definition of alias #{al.to_s}") if seen.includes?(al)
       seen << al
       al = target.as(AliasType)
       target = al.process_value

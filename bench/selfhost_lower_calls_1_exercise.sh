@@ -1426,7 +1426,7 @@ else
   status=1
 fi
 prove_mutation "a lib fun is imported from no library" "$REPO/src/compiler/lower/call.iyi" \
-  "    made.import_library = import_from" "    made.import_library = nil" -- link_import_check || status=1
+  "  made.import_library = import_from" "  made.import_library = nil" -- link_import_check || status=1
 prove_mutation "a function's linkage is external" "$REPO/src/compiler/lower/fun.iyi" \
   "fn.linkage = Linkage::Internal" "fn.linkage = Linkage::External" -- lower_calls_check || status=1
 prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lower/fun.iyi" \

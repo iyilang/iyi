@@ -2604,7 +2604,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped storage_places "$REPO/bench/fixtures/compile_storage_places" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | head -13 | tr '\n' ' ')" = '5 2.5 2 5 true Nil 9 8 6 1 4 2 16 ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | head -21 | tr '\n' ' ')" = '5 2.5 2 5 true Nil 9 8 6 1 4 2 16 5 five Right 5 5 8 {8, true} 9 ' ] \
    && storage_places_port; then
   echo "  compile_storage_places: identical stdout ($(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | tr '\n' ' '))"
 else
@@ -4597,8 +4597,8 @@ mutate_compiler_source "new of a generic class by its bare name is told about al
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_new_refused.iyi"
 mutate_compiler_source "an instance variable read is told as undefined" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.\n    refuse(node, untyped_variable(node, "instance variable", node.name, owner))' \
-  $'    refuse(node, "undefined instance variable \'#{node.name}\' for #{owner.full_name}")' \
+  $'        # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.\n        return refuse(node, untyped_variable(node, "instance variable", node.name, owner))' \
+  $'        return refuse(node, "undefined instance variable \'#{node.name}\' for #{owner.full_name}")' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_read_refused.iyi"
 mutate_compiler_source "a name the module does not declare is told it is not exported" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -5318,8 +5318,8 @@ mutate_compiler_source "a yielded proc literal captures nothing" \
 # Hosted's cleanup rewrites the call.
 mutate_compiler_source "a primitive reads only positional arguments" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '    unless written_in_order?(node, arguments)' \
-  '    unless arguments.empty?' \
+  '    unless splatted || written_in_order?(node, arguments)' \
+  '    unless splatted || arguments.empty?' \
   -- check_port_fn named_primitive_port
 # The member the arm's instance names is read.
 mutate_compiler_source "a dispatched tuple index reads the first member" \
@@ -6106,6 +6106,16 @@ mutate_compiler_source "a value that never comes is stored" \
   $'  # `@@count = raise "none"`: the value never comes, and nothing is stored.\n  return if block_ended?(low)\n' \
   '' \
   -- check_port_fn storage_places_port
+mutate_compiler_source "a symbol written through a pointer is no member of its enum" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  if member = symbol_enum_member_value(low, arg_node, param)' \
+  '  if member = nil.as(Value?)' \
+  -- check_port_fn storage_places_port
+mutate_compiler_source "a number an atomic instruction takes keeps its own width" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  passed_operand(low, node, left.as(Value), type.as(Type), elem)[0]' \
+  '  left.as(Value)' \
+  -- check_port_fn storage_places_port
 mutate_compiler_source "a folded constant has no address" \
   "$REPO/src/compiler/lower/const.iyi" \
   $'  if folded.nil?\n' \
@@ -6456,8 +6466,8 @@ mutate_compiler_source "a splatted type parameter names its first argument" \
 # A number a pointer's instruction takes is passed at its parameter's type.
 mutate_compiler_source "a number a pointer's instruction takes keeps its own width" \
   "$REPO/src/compiler/lower/primitives.iyi" \
-  '    if param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""' \
-  '    if false && param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""' \
+  '    if param = pointer_primitive_param(low, name, pt.as(Type))' \
+  '    if param = nil.as(Type?)' \
   -- check_port_fn pointer_numbers_port
 mutate_compiler_source "a narrow offset is taken with its top bit as a sign" \
   "$REPO/src/compiler/lower/primitives.iyi" \

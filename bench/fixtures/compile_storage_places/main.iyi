@@ -1,9 +1,9 @@
 # The address of a constant and of another object's instance variable, a class variable that starts uninitialized, a nil
-# constant, a value that never comes, and a number literal a primitive takes at its parameter's type.
+# constant, a value that never comes, and a number or symbol literal a primitive takes at its parameter's type.
 @[Unsafe("takes addresses")]
 module compile_storage_places
 
-LIMIT = 5
+LIMIT =   5
 RATIO = 2.5
 WORDS = ["a", "b"]
 NONE  = nil
@@ -33,6 +33,11 @@ class Cell
   end
 end
 
+enum Side
+  Left
+  Right
+end
+
 struct Flat
   @value = 3
 
@@ -58,6 +63,21 @@ many.value = 1
 many = many.realloc(8)
 (many + 7).value = 2
 puts many.value, (many + 2).value, (many + 7).value, Pointer(Int32).new(16).address
+
+mixed = Pointer(Int64 | String).malloc(2)
+mixed.value = 5
+puts mixed.value
+mixed.value = "five"
+puts mixed.value
+side = Pointer(Side).malloc(1)
+side.value = :right
+puts side.value
+
+wide = Pointer(Int64).malloc(1)
+wide.value = -1_i64
+IyiAtomic.store(wide, 5, :sequentially_consistent, false)
+puts wide.value, IyiAtomic.rmw(:add, wide, 3, :sequentially_consistent, false), wide.value
+puts IyiAtomic.cmpxchg(wide, 8, 9, :sequentially_consistent, :sequentially_consistent), wide.value
 
 Cell.halt if WORDS.size > 2
 cell.stop if WORDS.size > 3

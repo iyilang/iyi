@@ -20,10 +20,12 @@ lib LibProcs
     work : Int32 -> Int32
     small : UInt8
   end
+
   union Slot
     work : Int32 -> Int32
     bits : UInt64
   end
+
   fun abs(x : Int32) : Int32
 end
 
@@ -51,4 +53,3 @@ puts size.call(-21), typeof(size), procs_apply(size, -4)
 puts (->LibProcs.abs(Int32)).call(-8)
 row.work = size
 puts row.work.call(-2)
-

@@ -10,8 +10,8 @@ def raise(msg : String) : NoReturn
   LibC.exit(98)
 end
 
-# A proc stored into a C struct's proc field: hosted stores its function pointer after ~check_proc_is_not_closure, which the
-# port does not build, so the port refuses StubExercise#refused by name (lowwait_proc_c_field).
+# A proc stored into a C struct's proc field: hosted stores its function pointer after ~check_proc_is_not_closure. A
+# program with no prelude has no fun that check ends in, so the port refuses StubExercise#refused by name.
 struct StubExercise
   def initialize
     @q = 17

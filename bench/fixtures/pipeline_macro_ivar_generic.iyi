@@ -1,5 +1,5 @@
 # A variable of a generic instance or of a class under one: hosted answers its default value and annotations from the
-# generic; the port does not know them, so the three methods are refused by name.
+# generic's declaration.
 class Gen(T)
   @w : Int32 = 1
 end

@@ -1,0 +1,92 @@
+# A block's parameter types come from the proc type written for the block, and a class is its virtual type there as in any
+# type written (hosted match_block_arg, call.cr:1709-1723): `rows` is a Cursor+, so an abstract method of Cursor is reached
+# through the subclasses, and an override runs.
+class Failure
+  getter message : String = ""
+end
+
+impl Error for Failure
+  def message : String
+    @message
+  end
+end
+
+abstract class Cursor
+  abstract def label : String
+end
+
+class Rows < Cursor
+  def label : String
+    "rows"
+  end
+end
+
+class Empty < Cursor
+  def label : String
+    "empty"
+  end
+end
+
+class Base
+  def name : String
+    "base"
+  end
+end
+
+class Derived < Base
+  def name : String
+    "derived"
+  end
+end
+
+class Store
+  def with_cursor(*args : *T, rest : Array(A)? = nil, & : Cursor -> U) : U | Failure forall T, A, U
+    yield Rows.new
+  end
+
+  def each_cursor(& : Cursor -> Nil) : Nil
+    yield Empty.new
+  end
+
+  def each_base(& : Base -> Nil) : Nil
+    yield Derived.new
+  end
+
+  def named(&block : Cursor -> String) : String
+    block.call(Rows.new)
+  end
+
+  def forwarded(&block : Cursor -> String) : String
+    named(&block)
+  end
+end
+
+def run(store : Store) : String | Failure
+  puts store.with_cursor(1) { |cursor| cursor.label }!
+  store.with_cursor { |cursor| puts cursor.label.size }!
+  store.each_cursor { |cursor| puts cursor.label }
+  store.each_base { |base| puts base.name }
+  puts store.named { |cursor| cursor.label }
+  puts store.forwarded { |cursor| cursor.label }
+  "done"
+end
+
+puts run(Store.new)
+
+# A captured block's input written as an alias of a class is that class's virtual type.
+alias Named = Base
+
+class Kept
+  def initialize(@block : Proc(Named, String))
+  end
+
+  def run : String
+    @block.call(Derived.new)
+  end
+end
+
+def keep(&block : Named -> String) : String
+  Kept.new(block).run
+end
+
+puts keep { |item| item.name }

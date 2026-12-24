@@ -1,0 +1,13 @@
+# A cast no filtering allows, in a block the callee never yields, written in a branch the cleanup never walks: hosted types
+# the block (its parameter is restricted) but its cleanup skips the branch, so the program builds.
+def foo(&block : Int32 -> Int32)
+  1
+end
+
+if false
+  foo do |a|
+    a.as(String)
+    3
+  end
+end
+puts 1

@@ -9,7 +9,7 @@ entry:
 declare external ptr @dlsym(ptr, ptr)
 define external i64 @lookup(ptr %name) {
 entry:
-  %p = call ptr (i64, i64, i64) @__iyi_new(i64 8, i64 1, i64 2)
+  %p = call ptr (i64, i64, i64) @__iyi_new(i64 160, i64 1, i64 2)
   %f = call ptr (ptr, ptr) @dlsym(ptr null, ptr %name)
   %next = call i64 (ptr) %f(ptr %name)
   %v = load i64, ptr %p, align 8

@@ -1,0 +1,28 @@
+; iyi-ir 1
+source_filename = "ifconv-callee"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i1 @bit(i64 %word, i64 %mask) {
+entry:
+  %bits = and i64 %word, %mask
+  %c = icmp ne i64 %bits, 0
+  ret i1 %c
+}
+define external i64 @test(i64 %x, i64 %word, i64 %mask) {
+entry:
+  %c = call i1 (i64, i64) @bit(i64 %word, i64 %mask)
+  %0 = freeze i1 %c
+  %1 = select i1 %0, i64 1, i64 0
+  %pair = intrinsic llvm.sadd.with.overflow.i64(i64 %x, i64 %1)
+  %sum = extractvalue { i64, i1 } %pair, 0
+  %flag = extractvalue { i64, i1 } %pair, 1
+  %2 = select i1 %0, i1 %flag, i1 false
+  %hint = intrinsic llvm.expect.i1(i1 %2, i1 false)
+  br i1 %hint, label %overflow, label %normal
+normal:
+  br label %join
+join:
+  ret i64 %sum
+overflow:
+  ret i64 -1
+}

@@ -1,0 +1,31 @@
+unwind table: 6 descriptions, sorted
+_start (_start) 40 bytes
+  cfa: +0 sp+0, +4 sp+16, +8 x29+16, +32 sp+0, +36 x29+16
+  +5 /a/b/c.iyi:15:3
+  +20 /a/d.iyi:400:20
+  +26 /a/b/c.iyi:17:9
+  end +40
+tail_one (tail_one) 24 bytes
+  cfa: +0 sp+0
+  +2 /a/b/c.iyi:90:1
+  end +24
+alpha (alpha) 40 bytes
+  cfa: +0 sp+0, +4 sp+16, +8 x29+16, +32 sp+0, +36 x29+16
+  +5 /a/b/c.iyi:15:3
+  +20 /a/d.iyi:400:20
+  +26 /a/b/c.iyi:17:9
+  end +40
+beta (beta) 24 bytes
+  cfa: +0 sp+0
+  +2 /a/b/c.iyi:90:1
+  end +24
+gamma (gamma) 40 bytes
+  cfa: +0 sp+0, +4 sp+16, +8 x29+16, +32 sp+0, +36 x29+16
+  +5 /a/b/c.iyi:15:3
+  +20 /a/d.iyi:400:20
+  +26 /a/b/c.iyi:17:9
+  end +40
+delta (delta) 24 bytes
+  cfa: +0 sp+0
+  +2 /a/b/c.iyi:90:1
+  end +24

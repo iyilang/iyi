@@ -1,0 +1,13 @@
+# A generic module written as an extend without its type arguments is refused by hosted with the include's sentence
+# (top_level_visitor.cr 3030-3032): `extend Tagged` names no module to extend.
+module Tagged(T)
+  def tag : String
+    "tagged"
+  end
+end
+
+class Plain
+  extend Tagged
+end
+
+puts "unused"

@@ -1,0 +1,6 @@
+# A file both required by a relative path and imported through a search root is one file: its default arguments name it
+# as the first load did (bench/selfhost_default_values_exercise.sh, "file names").
+require "../lib/where/dupe"
+import where/dupe::{dupe_call}
+
+dupe_call

@@ -12,8 +12,9 @@ head:
 body:
   store i1 false, ptr %negative_out, align 1
   store i1 false, ptr %above_out, align 1
-  %next = add i32 %i, 1
+  %next = add nsw i32 %i, 1
   br label %head
 done:
   ret void
 }
+

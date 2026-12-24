@@ -1,0 +1,35 @@
+# A constant that is a path to a type (`Alias = Outer::Inner`) is the type's id, initialised as any constant: the
+# hosted MathInterpreter inlines only a literal, so it is no compile-time value. `Alias.new` and `Alias` as a
+# restriction-free argument both read it, and so does a constant that is a path to that constant. Each putchar writes one value as a character code.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+module Outer
+  class Inner
+    def initialize(@a : Int32 = 66)
+    end
+
+    def a
+      @a
+    end
+
+    def self.tag
+      67
+    end
+  end
+end
+
+Alias = Outer::Inner
+Chain = Alias
+
+def tag_of(kind)
+  kind.tag
+end
+
+LibC.putchar(Alias.new.a)
+LibC.putchar(Alias.new(68).a)
+LibC.putchar(tag_of(Alias))
+LibC.putchar(tag_of(Chain))
+LibC.putchar(Chain.new(69).a)

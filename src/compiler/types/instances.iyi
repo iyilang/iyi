@@ -2,6 +2,7 @@ module compiler/types/instances
 
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, GenericTraitType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/semantic/top_level::{ClassType}
+import compiler/syntax/ast::{NumberLiteral}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, NamedArgumentType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 
 # The instances of the type model, one object per spelling. The lookup of
@@ -18,7 +19,7 @@ pub class TypeInstances
   end
 
   def instantiate_generic(generic_type : GenericClassType, type_args : Array(Type)) : GenericClassInstanceType
-    key = "#{generic_type.full_name}(#{type_args.map(&.full_name).join(", ")})"
+    key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
     if cached = @generic_cache[key]?
       return cached.as(GenericClassInstanceType)
     end
@@ -69,7 +70,7 @@ pub class TypeInstances
   end
 
   def instantiate_generic_module(generic_type : GenericModuleType, type_args : Array(Type)) : GenericModuleInstanceType
-    key = "#{generic_type.full_name}(#{type_args.map(&.full_name).join(", ")})"
+    key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
     if cached = @generic_cache[key]?
       return cached.as(GenericModuleInstanceType)
     end
@@ -98,6 +99,9 @@ pub class TypeInstances
       if parent.is_a?(GenericModuleInstanceType)
         known = parent.as(GenericModuleInstanceType).including_types
         parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
+      elsif parent.is_a?(GenericTraitInstanceType)
+        known = parent.as(GenericTraitInstanceType).including_types
+        parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
       elsif parent.is_a?(NonGenericModuleType)
         known = parent.as(NonGenericModuleType).including_types
         parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
@@ -114,7 +118,7 @@ pub class TypeInstances
   end
 
   def instantiate_generic_trait(generic_type : GenericTraitType, type_args : Array(Type)) : GenericTraitInstanceType
-    key = "#{generic_type.full_name}(#{type_args.map(&.full_name).join(", ")})"
+    key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
     if cached = @generic_cache[key]?
       return cached.as(GenericTraitInstanceType)
     end
@@ -147,7 +151,7 @@ pub class TypeInstances
     TypeQueries.pointer_of(@program, element_type)
   end
 
-  def static_array_of(element_type : Type, size : Int64) : StaticArrayInstanceType
-    TypeQueries.static_array_of(@program, element_type, size)
+  def static_array_of(element_type : Type, size : Int64, literal : NumberLiteral? = nil) : StaticArrayInstanceType
+    TypeQueries.static_array_of(@program, element_type, size, literal)
   end
 end

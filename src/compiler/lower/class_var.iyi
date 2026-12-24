@@ -41,7 +41,7 @@ import compiler/ir/inst::{Attribute, Inst, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
-import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor}
+import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor, describe_internal_function, set_debug_location}
 import compiler/lower/pending::{refuse_port}
 import compiler/lower/preempt::{pure_asm}
 import compiler/lower/globals::{ClassVarState, cvar_global_name, cvar_key, cvar_suffix}
@@ -50,7 +50,8 @@ import compiler/lower/fun::{block_ended?}
 import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType, symbol_enum_target}
+import compiler/lower/const::{symbol_enum_member_value}
 import compiler/types/types::{GenericInstanceType, MixedUnionType, NilableProcType}
 
 # The scope a class variable name is looked up in: the type of the function being lowered, or else the class
@@ -193,15 +194,20 @@ end
 # module's own variable read from the module is the module's (types.cr:1255-1256): from the module's class methods
 # (the scope is its metaclass, or the module itself: a module instance method is typed for each includer, whose own
 # scope it then has) and from its body. A type that includes the module reads its own copy instead
-# (types.cr:1258-1280), which is not ported, so any other read of a variable of a module some type includes still
-# refuses by name, as generic owners do.
+# (types.cr:1258-1280): it is the includer that owns it, as a class that inherits one has. Any other read of a
+# variable of a module some type includes still refuses by name, as generic owners do.
 pub def cvar_owner(low : Lowerer, name : String) : ModuleType
   scope = class_var_scope(low)
   if class_var_declarer(scope, name).nil?
-    # A variable an included module declares: hosted gives the includer its own copy (types.cr:1267-1280), which is not
-    # ported.
-    if mod = included_class_var_module(class_var_start(scope), name, [] of UInt64)
-      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
+    # A variable an included module declares: hosted gives the includer its own copy (types.cr:1267-1280), made from
+    # the module's (its type and initializer), so the includer is the owner, as a class that inherits one has. A module
+    # that includes the module (itself an includer for each type that includes it) is not ported.
+    start = class_var_start(scope)
+    if mod = included_class_var_module(start, name, [] of UInt64)
+      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        return start
+      end
+      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is included by #{start.full_name}, not a plain class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
     end
     raise "BUG: no class declares class variable #{name} from this scope (hosted class_var.cr: class_var_global_name)"
   end
@@ -238,6 +244,8 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
     return low.typer.llvm_type(cvar.type)
   end
   ir = low.typer.llvm_type(cvar.type)
+  # Nil is the one value-less type: a class variable of it is the empty `Nil` struct (hosted llvm_type(NilType)).
+  return ir if cvar.type.is_a?(NilType)
   if !(ir.int? || ir.float? || ir.pointer?)
     refuse_port("lower: class variable #{cvar.name} has an unsupported non-scalar type (hosted class_var.cr: initialize_class_var)")
   end
@@ -374,6 +382,7 @@ pub def create_cvar_read_function(low : Lowerer, cvar : MetaTypeVar, name : Stri
   ptr = low.module.types.ptr(0)
   fun_type = low.module.types.func([] of IrType, ptr)
   fn = low.begin_main_function(read_name, fun_type, false)
+  describe_internal_function(low, fn, nil) # hosted class_var.cr:335
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
   st.read_fn = fn
@@ -420,6 +429,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   saved = low.enter_main
   fun_type = low.module.types.func([] of IrType, low.module.types.void)
   fn = low.begin_main_function(init_name, fun_type, true)
+  describe_internal_function(low, fn, node.location) # hosted class_var.cr:429
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
   # Hosted class_var.cr:156-163 evaluates the initializer in its declaring
@@ -433,6 +443,11 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   v = low.last
   if v.nil?
     refuse_port("lower: class variable #{cvar.name} has no value to store (hosted class_var.cr: create_initialize_class_var_function)")
+  end
+  # A symbol that initializes a variable of an enum type is the member it names (check_automatic_cast).
+  literal = cleaned_literal(node)
+  if literal.is_a?(SymbolLiteral) && !symbol_enum_target(literal, cvar.type).nil?
+    v = symbol_enum_member_value(low, literal, cvar.type)
   end
   val = v.as(Value)
   if (ir.int? || ir.float?) && val.is_a?(Inst) && (val.as(Inst).op == Op::ConstInt || val.as(Inst).op == Op::ConstFloat)
@@ -494,26 +509,26 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
     # this site calls once. A block that already ended (a NoReturn call before this declaration) gets no call.
     flag = declare_cvar_flag(low, cvar, name, st)
     if !block_ended?(low)
+      set_debug_location(low, node) # hosted lazy_initialize_class_var (class_var.cr:135)
       run_once(low, flag, fn.as(Function))
     end
     return
   end
   st.no_init_flag = true
   ft = low.module.types.func([] of IrType, low.module.types.void)
+  set_debug_location(low, node) # hosted initialize_class_var (class_var.cr:124)
   low.builder.call(ft, fn.as(Function), [] of Value, "")
 end
 
 # A class variable without an initialiser (declared without a value, or with nil, which hosted does not keep) is read or
 # stored directly, with no initialiser function or flag (hosted read_class_var_ptr, class_var.cr:227-231), its global
-# declared at that first use. get_global_var (codegen.cr:1722-1735) supplies its zero initializer: null for a nilable
-# reference, a zero aggregate for a nilable proc or a mixed union with Nil.
+# declared at that first use. get_global_var (codegen.cr:1764-1792) supplies its zero initializer (`llvm_type.null`): null
+# for a nilable reference, the zero value of the type for any other (a nilable proc, a mixed union with Nil, Nil itself;
+# semantic accepts no other type without an initializer, but whatever it accepts is zero here as in hosted).
 pub def uninitialised_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, st : ClassVarState) : Global
   take_thread_local_annotation(low, cvar)
-  if cvar.type.is_a?(NilableProcType) || zero_aggregate_cvar?(cvar)
-    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)
-  end
   if !nilable_reference_type?(cvar.type)
-    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")
+    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)
   end
   ir = cvar_ir_type(low, cvar)
   g = declare_cvar_global(low, cvar, name, ir, st)
@@ -606,6 +621,7 @@ end
 # The hosted `read_class_var` (class_var.cr:200-203) keeps aggregate values as
 # pointers and loads scalar values through `to_lhs`.
 pub def codegen_class_var_read(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Nil
+  set_debug_location(low, node) # hosted read_class_var (class_var.cr:198)
   cvar = class_var_of(low, node)
   low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)
 end

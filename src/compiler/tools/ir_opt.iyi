@@ -9,14 +9,10 @@ import compiler/ir/function::{Function}
 import compiler/ir/opt/pipeline::{PassId, OptTier, PassOptions, pass_name, pass_named, tier_passes, run_passes}
 import compiler/ir/opt/escape::{call_cycle_edge_count}
 
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
-
 module IrOpt
   def self.usage : NoReturn
     STDERR.puts "iyi-opt: usage: run [--verify-each] [--no-verify] PASSES FILE | print FILE | passes | stats PASSES FILE | call-edges FILE"
-    LibC.exit(2)
+    exit(2)
   end
 
   # File.read raises on open and read errors. Opening the same prelude IO
@@ -36,12 +32,12 @@ module IrOpt
     text = read_input(path)
     unless text
       STDERR.puts "iyi-opt: cannot read #{path}"
-      LibC.exit(2)
+      exit(2)
     end
     parsed = parse(text)
     if parsed.is_a?(IrParseError)
       STDERR.puts "iyi-opt: #{path}: #{parsed.to_s}"
-      LibC.exit(2)
+      exit(2)
     end
     parsed.as(Module)
   end
@@ -56,7 +52,7 @@ module IrOpt
       pass = pass_named(names[k])
       unless pass
         STDERR.puts "iyi-opt: unknown pass: #{names[k]}"
-        LibC.exit(2)
+        exit(2)
       end
       passes << pass
       k = k + 1
@@ -74,7 +70,7 @@ module IrOpt
     errors = verify(mod)
     unless errors.empty?
       STDERR.puts "iyi-opt: the input does not verify: #{error_text(errors[0])}"
-      LibC.exit(2)
+      exit(2)
     end
   end
 
@@ -94,7 +90,7 @@ module IrOpt
     command = args[0]
     if command == "passes"
       usage unless args.size == 1
-      passes = [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Inline, PassId::DeadFn, PassId::Cse, PassId::Prove, PassId::Licm, PassId::Layout, PassId::Escape, PassId::Barrier, PassId::BarrierStack]
+      passes = [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Inline, PassId::DeadFn, PassId::Cse, PassId::Prove, PassId::IfConv, PassId::Licm, PassId::Layout, PassId::Escape, PassId::Barrier, PassId::BarrierStack, PassId::Switch, PassId::Idiom, PassId::StackShare]
       k = 0
       while k < passes.size
         tiers = k < 4 ? "default,release" : "release"
@@ -153,13 +149,13 @@ module IrOpt
     options = PassOptions.new(!no_verify && (verify_each || env_options.verify_each), env_options.time_passes)
     if reason = run_passes(mod, passes, options)
       STDERR.puts "iyi-opt: #{reason}"
-      LibC.exit(1)
+      exit(1)
     end
     unless no_verify
       errors = verify(mod)
       unless errors.empty?
         STDERR.puts "iyi-opt: output: #{error_text(errors[0])}"
-        LibC.exit(1)
+        exit(1)
       end
     end
     if command == "stats"

@@ -131,8 +131,6 @@ def port_node_classes():
     found.pop("StringBuilder", None)
     found.pop("NodeMap", None)
     found.pop("ASTNode", None)
-    # A MacroId the port marks as what a `run` printed: macro code sees a MacroId, so it has no class of its own here.
-    found.pop("MacroRunText", None)
     return found
 
 

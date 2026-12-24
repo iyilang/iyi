@@ -1,0 +1,13 @@
+# A restriction that names a constant nothing defines is hosted's error for the call, even where another overload would
+# take the argument: the port took the fallback.
+def pick(x : Misspelled) : Int32
+  1
+end
+
+def pick(x) : Int32
+  2
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  pick(7)
+end

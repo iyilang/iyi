@@ -1,0 +1,43 @@
+# A block is its writer's code, not the code of the def that yields it. The def below stands in a `defer` handler and has a
+# local `early`; the program's own `early` is another variable of another type. The port typed the block while the callee's
+# handler was live, so what the block read and wrote by that name joined the callee's handler variables and the
+# cleanup's `early` was typed `(Array(Int32) | Bool)`, refused by name (std_http_parallel's `group` against its own
+# top-level `early`). Hosted keeps the two apart.
+def j(e : Bool) : Nil
+  puts e
+end
+
+def grp(&) : Nil
+  early = true
+  defer j(early)
+  yield
+end
+
+def grp_any(&) : Nil
+  early = true
+  defer puts early.inspect
+  yield
+  early = false
+end
+
+early = [] of Int32
+early << 4
+grp do
+  early.each { |s| puts s }
+end
+grp do
+  [1].each { [2].each { puts early.size } }
+end
+n = 1
+grp_any do
+  [1].each { puts n }
+end
+early = "s"
+grp_any do
+  early = "t"
+  puts early
+end
+grp_any do
+  [1].each { early = "u" }
+end
+puts early

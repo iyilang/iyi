@@ -1,0 +1,11 @@
+# An @[Unsafe] mark stands above the header.
+@[Unsafe("calls the C library")]
+module guard/main
+
+import guard/util
+
+lib LibC
+  fun abs(x : Int32) : Int32
+end
+
+puts "E#{LibC.abs(-3)}"

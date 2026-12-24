@@ -1,0 +1,58 @@
+# An enum's base type written as an alias of an integer type, through any chain of aliases and any namespace, is that
+# integer type: hosted visit(EnumDef) asks lookup_type, which removes a simple alias, and checks what is left.
+alias Byte = UInt8
+alias Octet = Byte
+alias Wide = Int64
+
+module Sizes
+  alias Short = Int16
+end
+
+enum Small : Byte
+  A
+  B = 200
+end
+
+enum Chained : Octet
+  C = 255
+end
+
+enum Reopened : Byte
+  D = 7
+end
+
+enum Reopened : UInt8
+  def seven : Bool
+    value == 7_u8
+  end
+end
+
+enum Reopened : Octet
+  def twice : UInt8
+    value + value
+  end
+end
+
+enum Big : Wide
+  E = 5000000000
+end
+
+enum Shorter : Sizes::Short
+  F = -300
+end
+
+@[Flags]
+enum Bits : Byte
+  X
+  Y
+end
+
+module Inner
+  alias Signed = Int8
+
+  enum Sign : Signed
+    Neg = -1
+  end
+end
+
+alias Tall = StaticArray(Int32, 2)

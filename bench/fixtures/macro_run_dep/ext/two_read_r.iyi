@@ -1,0 +1,4 @@
+# Two location pragmas in a row, then a `read_file` of the calling package's file: judged as the macro that wrote it.
+macro r
+  {{ "#<loc:\"a.iyi\",1,1>\n#<loc:\"b.iyi\",2,2>\n{{ read_file(\"app/data.txt\") }}".id }}
+end

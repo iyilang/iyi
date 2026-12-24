@@ -1,0 +1,63 @@
+# Declarations under a prefix that are not reopening a type declared elsewhere, which hosted builds: a type this file
+# declares (also found through a namespace), an alias this file declares (the alias is the name, whatever it names),
+# a name no type holds, a type variable that is not a type in the program, a declaration a macro writes (the
+# expansion is a virtual file, not this one), and a prefix that is no type at all (the prelude's Math is a unit this
+# file did not import).
+class Own
+end
+
+class Own::Inner
+  def self.path : String
+    "#{self}"
+  end
+end
+
+module Ns
+  class Own::Second
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+alias MyInt = Int32
+
+class MyInt::Zed
+  def self.path : String
+    "#{self}"
+  end
+end
+
+class Missing::Deep
+  def self.path : String
+    "#{self}"
+  end
+end
+
+macro make_under_std
+  class Array::Made
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+make_under_std
+
+class Top
+end
+
+class Gen(Top)
+  class Top::Held
+  end
+end
+
+module Math::Extra
+end
+
+puts Own::Inner.path
+puts Ns::Own::Second.path
+puts MyInt::Zed.path
+puts Missing::Deep.path
+puts Array::Made.path
+puts 1

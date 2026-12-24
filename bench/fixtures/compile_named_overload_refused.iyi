@@ -1,0 +1,11 @@
+# A named argument no overload takes is named by its name, and the overload the call's names do not fit is no candidate: the
+# second `initialize` has no `buffer_size`, so only the first is at fault and both are listed (bench/selfhost_compile_exercise.sh).
+class Stream
+  def initialize(fd : Int64, buffer_size : Int32 = 4096, sync : Bool = false)
+  end
+
+  def initialize(name : String)
+  end
+end
+
+Stream.new(1_i64, buffer_size: "wrong", sync: true)

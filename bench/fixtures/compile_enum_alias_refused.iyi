@@ -1,0 +1,14 @@
+# An alias of a type that is no integer type is no enum base: hosted refuses `enum Tag : Label` over `alias Label = String`
+# ("enum base type must be an integer type"), and so does the pure compiler (bench/selfhost_compile_exercise.sh). A type named
+# like an integer type in another namespace is no integer type either.
+alias Label = String
+
+enum Tag : Label
+  Red
+end
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(65)

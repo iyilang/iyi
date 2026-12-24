@@ -280,6 +280,7 @@ bodies_visibility_private_new.iyi	private method 'new' called for VisHidden.clas
 bodies_visibility_private_class_method.iyi	private method 'sec' called for VisClassSecret.class
 bodies_visibility_private_inherited.iyi	private method 'sec' called for VisPrivateBase
 bodies_visibility_private_dispatch.iyi	private method 'foo' called for VisArmChild
+bodies_visibility_late_protected_broken.iyi	protected method 'shown' called for VisLateSpace::GenLateImpl(T)
 bodies_visibility_initialize_outside_new.iyi	private method 'initialize' called for VisSelfMade
 bodies_visibility_protected_unrelated.iyi	protected method 'prot' called for VisGuarded
 bodies_visibility_protected_top_level.iyi	protected method 'prot' called for VisGuardedTop
@@ -509,7 +510,9 @@ body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAI
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
 # A generic implementer made after the call was typed: the program is typed again with it made first (LateInstances), as for a
 # generic class's and a virtual receiver's late instance, so what the recalculation gives the call the first time is thrown away
-# and no mutation of it shows. The program is held to its answer: the call reaches the arm from the scope it is written in.
+# and no mutation of it shows: with the scope of the def that makes the instance, a call that may reach the arm still does, and
+# one that may not (bodies_visibility_late_protected_broken) is still refused. The program is held to its answer: the call
+# reaches the arm from the scope it is written in.
 visibility_late_subclass() {
   visibility_tool || return $?
   visibility_allowed "$VISIBILITY_LATE_SUBCLASS" "$VISIBILITY_LATE_SUBCLASS_OUTPUT"

@@ -1349,8 +1349,8 @@ prove_mutation "a generic owner's own type variable is looked up as a path when 
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "two overloads each as strict as the other are both kept, and the first one written answers" "$MUT_SEM" \
-  '      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)' \
-  '      if false' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        break unless DeclarationOrder.stricter?(l[at], a_def, self)\n        if at >= 0\n          at += 1\n          next\n        end' \
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an external variable's setter is not added" "$MUT_SEM" \

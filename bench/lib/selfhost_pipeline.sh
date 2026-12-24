@@ -9284,8 +9284,8 @@ elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       $'      return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
       '      return pwd if File.same?(pwd, ".")' -- cwd_mutation || status=1
     prove_mutation "a source file's expanded name joins it to getcwd" "$REPO/src/compiler/semantic/top_level.iyi" \
-      '    Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
-      '    Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
+      '    expanded = Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
+      '    expanded = Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
     prove_mutation "a file's relative name takes getcwd off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
       $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = hosted_working_dir' \
       $'    spelled = TopLevelVisitor.host_spelling(file)\n    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1

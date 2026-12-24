@@ -260,8 +260,8 @@ status=0
 prove_mutation 'cover requires a matching arm for each combination' "$REPO/src/compiler/semantic/cover.iyi" \
   '      return true if uncovered?(positions, depth + 1, next_alive, scratch)' '      return false if uncovered?(positions, depth + 1, next_alive, scratch)' -- check_arms || status=1
 prove_mutation 'stricter overload is inserted before broader overload' "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        unless DeclarationOrder.stricter?(l[at], a_def, self)\n          at += 1\n          next\n        end' -- check_arms || status=1
 prove_mutation 'generic metaclass restrictions use the bound instance' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          match_owner = instance if instance.is_a?(GenericInstanceType)' \
   '          match_owner = owner if instance.is_a?(GenericInstanceType)' -- check_arms || status=1
@@ -281,8 +281,8 @@ prove_mutation 'unresolved restrictions are reported only when no arm matches' "
   '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
   '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1
 prove_mutation 'autocast compares every viable overload' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?' \
-  '          return Matches.new(matches, true) if arm.exact' -- check_arms || status=1
+  '          if arm.exact && signature.autocast_nodes.nil?' \
+  '          if arm.exact' -- check_arms || status=1
 prove_mutation 'multiple union arms with the same numeric cast are not ambiguous' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast })' \
   '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast }) || "ambiguity"' -- check_arms || status=1

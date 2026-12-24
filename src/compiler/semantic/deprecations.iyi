@@ -4,11 +4,12 @@
 
 module compiler/semantic/deprecations
 
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/macros/trace::{MacroTrace}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{AliasType, Deprecated, MetaclassType, ModuleType, PortWarnings, SemanticProgram, Type}
+import compiler/semantic/top_level::{AliasType, Deprecated, MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/types/types::{GenericInstanceType}
-import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, Macro, Path, TypeOf, Var}
+import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, ImplDef, Macro, ModuleDef, Path, TraitDef, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 
 pub class DeprecationCheck < Visitor
@@ -16,6 +17,8 @@ pub class DeprecationCheck < Visitor
   @owners : Hash(UInt64, Type) = Hash(UInt64, Type).new
   # The def being walked.
   @current : Def? = nil
+  # The type whose body is being walked, where its type parameters hide the program's types.
+  @holder : ModuleType? = nil
 
   def initialize(@program : SemanticProgram, @visitor : MainVisitor)
     @visitor.typed_instances.each do |instance|
@@ -82,7 +85,28 @@ pub class DeprecationCheck < Visitor
     if (parent = node.superclass) && parent.is_a?(Path) && Deprecated.of(node).nil?
       path_use(parent)
     end
+    in_type(node.name, node.body)
+  end
+
+  def visit(node : ModuleDef) : Bool
+    in_type(node.name, node.body)
+  end
+
+  def visit(node : TraitDef) : Bool
+    in_type(node.name, node.body)
+  end
+
+  def visit(node : ImplDef) : Bool
+    path_use(node.trait.as(Path)) if node.trait.is_a?(Path)
     node.body.accept(self)
+    false
+  end
+
+  private def in_type(name : Path, body : ASTNode) : Bool
+    outer = @holder
+    @holder = @program.declared_scopes[name]? || outer
+    body.accept(self)
+    @holder = outer
     false
   end
 
@@ -128,6 +152,9 @@ pub class DeprecationCheck < Visitor
     end
     message = Deprecated.of(target)
     return if message.nil?
+    # The `new` made with a type stands where the type is written, whose mark is the type's.
+    owner = @owners[target.object_id]? || @program.def_owner(target)
+    return if target.name == "new" && owner.is_a?(MetaclassType) && (made = owner.instance_type.first_location) && made.to_s == target.location.to_s
     if current = @current
       return if Deprecated.of(current)
     end
@@ -150,7 +177,7 @@ pub class DeprecationCheck < Visitor
       end
       return
     end
-    scope : ModuleType = @program
+    scope : ModuleType = @holder || @program
     if (current = @current) && (owner = @program.def_owner(current))
       scope = owner
     end

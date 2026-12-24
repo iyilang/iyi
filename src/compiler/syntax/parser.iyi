@@ -2616,6 +2616,7 @@ pub class Parser < Lexer
       if @token.keyword && invalid_internal_name?(name)
         syntax_error("cannot use '#{name}' as a block parameter name", location)
       end
+      check_valid_param_name
       if all_names.includes?(name)
         syntax_error("duplicated block parameter name: #{name}", location)
       end
@@ -3656,6 +3657,7 @@ pub class Parser < Lexer
     skip_space
 
     if @no_type_declaration == 0 && @token.type == TokenKind::OP_COLON && type.is_a?(Path)
+      warn_colon_space("type declaration")
       parse_type_declaration(type, true)
     else
       parse_custom_literal(type)
@@ -5722,7 +5724,11 @@ pub class Parser < Lexer
         macro_var_name = @token.value
         loc = @token.location
         macro_var_exps : Array(ASTNode)? = nil
+        warn(loc, "macro fresh variables with constant names are deprecated") if macro_var_name[0].ascii_uppercase?
         if advance_to_lcurly?
+          # Hosted looks past the name first, which leaves the place after it.
+          after = Location.new(loc.filename, loc.line_number, loc.column_number + macro_var_name.size + 1)
+          warn(after, "single-letter macro fresh variables with indices are deprecated") if macro_var_name.size == 1
           macro_var_exps = parse_macro_var_exps
         end
         pieces << MacroVar.new(macro_var_name, macro_var_exps).at(loc)
@@ -5939,6 +5945,7 @@ pub class Parser < Lexer
     return_type : ASTNode? = nil
     if @token.type == TokenKind::OP_COLON
       check_python_colon
+      warn_colon_space("return type restriction")
       next_token_skip_space
       return_type = parse_bare_proc_type
       end_location = return_type.end_location
@@ -6376,6 +6383,7 @@ pub class Parser < Lexer
       if external_name && param_name == external_name
         syntax_error("when specified, external name must be different than internal name", @token.location)
       end
+      check_valid_param_name
       do_next_token = true
     when TokenKind::INSTANCE_VAR
       param_name = @token.value[1, @token.value.bytesize - 1]
@@ -6415,6 +6423,7 @@ pub class Parser < Lexer
       if ext = external_name
         unexpected_token("expected parameter internal name") if quoted
         syntax_error("cannot use '#{ext}' as a parameter name", reserved) if reserved
+        warn_param_name(ext, location) unless ext.empty?
         param_name = ext
       else
         unexpected_token
@@ -6430,6 +6439,14 @@ pub class Parser < Lexer
     {param_name, external_name || param_name, found_space, uses_param}
   end
 
+  private def check_valid_param_name : Nil
+    warn_param_name(@token.value, @token.location)
+  end
+
+  private def warn_param_name(name : String, location : Location) : Nil
+    warn(location, "invalid parameter name: #{name}") if name.ends_with?('?') || name.ends_with?('!')
+  end
+
   def parse_def_block_param(extra_assigns : Array(ASTNode)?, annotations : Array(Annotation)?) : Arg
     name_location = @token.location
     param_name = ""
@@ -6443,6 +6460,7 @@ pub class Parser < Lexer
 
     type_spec : ASTNode? = nil
     if @token.type == TokenKind::OP_COLON
+      warn_colon_space("type restriction")
       next_token_skip_space_or_newline
       type_spec = parse_bare_proc_type
     end
@@ -7749,6 +7767,7 @@ pub class Parser < Lexer
       next_token
       skip_space
       check(TokenKind::OP_COLON)
+      warn_colon_space("type declaration")
       type_declaration = parse_type_declaration(var)
       # A declaration that is an argument of a call (`getter name : String`) declares no
       # local variable, so the name stays a call afterwards (the oracle's rule).
@@ -7757,6 +7776,11 @@ pub class Parser < Lexer
     else
       yield
     end
+  end
+
+  # The `:` read now stands right after what it says the type of.
+  private def warn_colon_space(where : String) : Nil
+    warn(@token.location, "space required before colon in #{where} (run `iyi fmt` to fix this)") unless space_before_byte_token?
   end
 
   def parse_type_declaration(var : ASTNode, is_const : Bool = false) : TypeDeclaration
@@ -7782,6 +7806,7 @@ pub class Parser < Lexer
     skip_space
 
     if @no_type_declaration == 0 && @token.type == TokenKind::OP_COLON
+      warn_colon_space("type declaration")
       parse_type_declaration(var)
     else
       var
@@ -7797,6 +7822,7 @@ pub class Parser < Lexer
     skip_space
 
     if @no_type_declaration == 0 && @token.type == TokenKind::OP_COLON
+      warn_colon_space("type declaration")
       parse_type_declaration(var)
     else
       var

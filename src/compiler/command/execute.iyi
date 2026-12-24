@@ -20,7 +20,7 @@ import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
 import compiler/semantic/spawn_notes::{SpawnNotes}
-import compiler/semantic/top_level::{PortWarnings}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/macros/runner::{macro_cache_root}
 import compiler/mod/reach::{ModReach}
 import compiler/platform/target::{Target}

@@ -1,6 +1,6 @@
 module compiler/semantic/top_level
 
-import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
@@ -4552,55 +4552,6 @@ pub class ArmLevels
   getter modules_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
 
   def initialize(@type : Type)
-  end
-end
-
-# The warnings a build reports, as hosted prints them (Warning: ...): the port has no other. A warning is kept once
-# for the place it is written at, whichever attempt of the compile met it; the driver prints them when the build succeeded.
-pub class PortWarnings
-  @@frames = [] of ErrorFrame
-  @@seen = Set(String).new
-  # `--warnings none`, and the directories and files whose uses are not warned about.
-  @@silent = false
-  @@excluded = [] of String
-
-  def self.watch(silent : Bool, excluded : Array(String)) : Nil
-    @@silent = silent
-    @@excluded = excluded.map { |path| File.expand_path(path) }
-    nil
-  end
-
-  # What the last compile of this process warned about is not the next one's.
-  def self.reset : Nil
-    @@frames = [] of ErrorFrame
-    @@seen = Set(String).new
-    nil
-  end
-
-  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil) : Nil
-    return if @@silent
-    unless @@excluded.empty?
-      written = File.expand_path(location.filename)
-      return if @@excluded.any? { |path| written.starts_with?(path) }
-    end
-    key = "#{location}:#{message}"
-    return if @@seen.includes?(key)
-    @@seen.add(key)
-    frame = ErrorFrame.new(message, location, size)
-    frame.edit = edit
-    @@frames << frame
-    nil
-  end
-
-  def self.frames : Array(ErrorFrame)
-    @@frames
-  end
-
-  # The report a build ends with, or nil when it met none.
-  def self.report(color : Bool = false) : String?
-    return nil if @@frames.empty?
-    teller = ErrorText.new(color, false)
-    "#{@@frames.map { |frame| teller.warning(frame) + "\n" }.join("\n")}\nA total of #{@@frames.size} warnings were found."
   end
 end
 
@@ -11439,6 +11390,15 @@ pub class TopLevelVisitor < Visitor
       end
       # Hosted keeps every annotation of the lib on its type (`annotation` reads them), as for a class.
       if kind = annotation_type_of?(ann)
+        if kind.object_id == @program.types["Link"].object_id
+          link = LinkAnnotationRecord.from(ann)
+          warn_at(ann, "specifying static linking for individual libraries is deprecated") if link.is_static
+          warn_at(ann, "using non-named arguments for Link annotations is deprecated") if ann.args.size > 1
+          lib_type.link_annotations << link
+        elsif kind.object_id == @program.types["CallConvention"].object_id
+          raise_at(ann, "call convention already specified") unless lib_type.annotation(kind).nil?
+          check_call_convention(ann)
+        end
         lib_type.add_annotation(kind, ann)
       end
     end
@@ -11449,6 +11409,12 @@ pub class TopLevelVisitor < Visitor
     @current_type = old_type
 
     false
+  end
+
+  private def warn_at(node : ASTNode, message : String) : Nil
+    if place = node.location
+      PortWarnings.add(place, 1, message)
+    end
   end
 
   # Lib and global funs share the resolved signature read by call typing and

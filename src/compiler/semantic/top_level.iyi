@@ -12078,7 +12078,7 @@ pub class TopLevelVisitor < Visitor
 
     const = Const.new(@program, scope, name, value)
     const.declared_type = declared_type
-    const.safe_reach = reach_claim(annotations)
+    const.safe_reach = reach_claim(annotations, "`#{name}`", name)
     @program.const_initializers << const
     if loc = node.location
       const.add_location(loc)

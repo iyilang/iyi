@@ -1191,8 +1191,7 @@ end
 # initialiser (hosted initialize_class_var) is refused by name until the class-variable slice ports it. A constant's
 # (`LIMIT : Int64 = 5`) is its assignment.
 pub def codegen_type_declaration(low : Lowerer, node : TypeDeclaration) : Nil
-  # A constant's declaration is an assignment (Normalizer), but in a def, where it does nothing.
-  if node.var.is_a?(InstanceVar) || node.var.is_a?(Path)
+  if node.var.is_a?(InstanceVar)
     low.last = llvm_nil(low)
     return
   end

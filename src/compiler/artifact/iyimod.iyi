@@ -4,6 +4,7 @@ module compiler/artifact/iyimod
 import std/int
 import std/digest::{MD5}
 import std/json::{Builder}
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Def, Arg, Path, Nop}
 import compiler/syntax/visitor::{Visitor}
 
@@ -902,12 +903,15 @@ pub class IyiMod
   end
 
   def self.read_table(r : BinaryReader, path : String) : Array(SectionEntry)
-    if r.remaining < 16
+    if r.remaining < 8
       raise Error.new(path + " is too short to be a .iyimod").to_s
     end
     magic = r.read_bytes(8)
     unless magic == MAGIC
       raise Error.new(path + " is not a .iyimod").to_s
+    end
+    if r.remaining < 8
+      raise Error.new(path + " is too short to be a .iyimod").to_s
     end
 
     format_version = r.read_u32_le

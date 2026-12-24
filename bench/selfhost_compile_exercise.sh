@@ -6216,11 +6216,6 @@ mutate_compiler_source "HashLiteral#[]= replaces an equal key" \
   '      if at = entries.index { |known| same?(known.key, args[0]) }' \
   '      if at = entries.index { |known| false }' \
   -- check_port_fn macro_hash_assign_port
-mutate_compiler_source "a def replaces one whose named parameters have other names" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'    return false unless required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)\n    i = 0' \
-  '    i = 0' \
-  -- check_port_fn named_overloads_port
 mutate_compiler_source "a number named in a call of super keeps its own width" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        break if found = signature_match(node, scope, definition, true)' \

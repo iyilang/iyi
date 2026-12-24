@@ -52,10 +52,6 @@ pub class Match
   getter declared : Array(Type)
   getter bound : Hash(String, Type)
 
-  # The match was found only once arguments were cast to the type a free variable is bound to (CallMatch.attempt's
-  # retry), or took a literal as one alternative of a union; the call's lookup keeps the first match of each receiver
-  # when none of its arguments is ambiguous.
-  property cast : Bool = false
   # The names the arguments bound when the types they matched as would not bind the same: the match came from a retry that
   # took them in another order (CallMatch.attempt), or took some members of a union argument (`x : T | Array(T)` given
   # `Array(Int32) | String` binds T to Int32 and takes the array, which alone binds T to itself). The def's body reads those.
@@ -327,7 +323,6 @@ pub class CallMatch
           if text = cast.as(FreeCast).ambiguity
             return MatchAttempt.refused(text)
           end
-          found.cast = true
           found.kept_bound = cast.as(FreeCast).bound
           return retried
         end
@@ -467,15 +462,14 @@ pub class CallMatch
     nil
   end
 
-  # *type* restricted by what a parameter of any kind writes: each alternative of a union by itself (`x : B | C` takes no A,
-  # the class both come from), any other type by *allowed*, the type it names.
-  def self.restrict_written(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, allowed : Type, owner : Type?, bound : Hash(String, Type)) : RestrictResult
-    if written.is_a?(Union)
-      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound)
-    end
-    restricted = ArgRestriction.restrict_by_written(ts, written, type, allowed)
-    return RestrictResult.no_match if restricted.nil?
-    RestrictResult.matched(restricted.as(Type))
+  # The type a literal (or a typed integer that fits) takes of the one another argument bound a bare free variable to
+  # (`Math.gcd(4, wide)`: hosted restricts its AutocastType against the variable's binding).
+  def self.free_cast(written : ASTNode, signature : CallSignature, index : Int32, free : Array(String), bound : Hash(String, Type)) : Type?
+    nodes = signature.autocast_nodes
+    return nil if nodes.nil? || index >= nodes.size
+    name = FreeBindings.bare_free_name(written, free)
+    type = name ? bound[name]? : nil
+    type && NumericAutocast.accepts?(nodes[index], signature.arg_types[index], type) ? type : nil
   end
 
   # The names of the types *partial* in the order the union *written* lists them, which is the order hosted records a
@@ -659,7 +653,6 @@ pub class CallMatch
     # for them), for the union restriction that writes two names that are still unbound.
     opened = match_free.empty? ? NO_NAMES : [] of String
     ambiguity : String? = nil
-    union_cast = false
     narrowed = false
     i = 0
     while i < given && i < prefix
@@ -682,21 +675,14 @@ pub class CallMatch
           return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written.as(ASTNode), arg_type)
         end
         answered = answer.type
+        cast_taken = false
         if answered.nil?
-          # A literal (or a typed integer that fits) meets the type another argument bound a bare free variable to
-          # (`Math.gcd(4, wide)`: hosted restricts its AutocastType against the variable's binding).
-          nodes = signature.autocast_nodes
-          if nodes && i < nodes.size
-            free_name = FreeBindings.bare_free_name(written.as(ASTNode), match_free)
-            bound_type = free_name ? bound[free_name]? : nil
-            if bound_type && NumericAutocast.accepts?(nodes[i], arg_type, bound_type)
-              answered = bound_type
-            end
-          end
+          answered = CallMatch.free_cast(written.as(ASTNode), signature, i, match_free, bound)
+          cast_taken = !answered.nil?
         end
         return MatchAttempt.none if answered.nil?
         matched << answered.as(Type)
-        unless CallMatch.covers?(arg_type, answered.as(Type))
+        unless cast_taken || CallMatch.covers?(arg_type, answered.as(Type))
           exact = false
           narrowed = true if arg_type.is_a?(UnionType) && written.is_a?(Union)
         end
@@ -726,34 +712,22 @@ pub class CallMatch
       if allowed.nil?
         matched << arg_type
       else
-        by_written = CallMatch.restrict_written(ts, defining, written, arg_type, allowed.as(Type), owner, bound)
+        by_written = ArgRestriction.restrict_by_node(ts, defining, written, arg_type, allowed.as(Type), owner, match_free, bound, self_type)
         return MatchAttempt.failed(by_written.error.to_s) if by_written.error
         restricted = by_written.type
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
-        # Hosted GenericInstanceType#restrict compares each type argument against
-        # its written restriction (iyi/semantic/restrictions.cr:1185-1277).
-        # The literal itself retains its inferred element type.
-        # A type that is no instance of the written generic meets it through its parents (restrictions.cr 1006-1013):
-        # `x : Named(V)` in Hold(V) takes a Kid that includes Named(Int32) for Hold(Int32).
-        if restricted.nil? && written.is_a?(Generic)
-          generic_match = ArgRestriction.restrict_generic_or_parents(ts, defining, written.as(Generic), arg_type, owner, match_free, bound, self_type)
-          return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-          restricted = generic_match.type
-        end
-        # A restriction naming an instance as a type (an alias) restricts it by its arguments as well.
-        restricted = ArgRestriction.restrict_instance(ts, arg_type, allowed.as(Type)) if restricted.nil? && !written.is_a?(Generic)
+        cast_taken = restricted.nil?
         if restricted.nil?
           nodes = signature.autocast_nodes
           if nodes && i < nodes.size
             cast = LiteralCast.of(nodes[i], arg_type, allowed.as(Type), written)
             restricted = cast.type
-            union_cast = true if cast.alternative
             ambiguity ||= cast.ambiguity
           end
         end
         return MatchAttempt.none if restricted.nil?
         matched << restricted.as(Type)
-        exact = false unless CallMatch.covers?(arg_type, restricted.as(Type))
+        exact = false unless cast_taken || CallMatch.covers?(arg_type, restricted.as(Type))
       end
       mandatory[i] = true
       if allowed.nil?
@@ -783,6 +757,19 @@ pub class CallMatch
           if CallMatch.two_free_names_in_union?(splat_restriction.as(ASTNode), match_free, opened)
             return MatchAttempt.hard("can't specify more than one free var in union restriction")
           end
+          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)
+            # `*x : T`: the first element binds T, which restricts the others.
+            answer = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(ASTNode), element, owner, match_free, bound, self_type)
+            return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, splat_restriction, element) if answer.error
+            answered = answer.type
+            exact = false unless answered.nil? || CallMatch.covers?(element, answered)
+            answered = CallMatch.free_cast(splat_restriction.as(ASTNode), signature, i, match_free, bound) if answered.nil?
+            return MatchAttempt.none if answered.nil?
+            matched << answered
+            declared << answered
+            i += 1
+            next
+          end
           allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound, self_type)
           if allowed_found.error
             return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)
@@ -792,29 +779,24 @@ pub class CallMatch
             return MatchAttempt.refused(refusal)
           end
           if allowed
-            by_written = CallMatch.restrict_written(ts, defining, splat_restriction, element, allowed.as(Type), owner, bound)
+            by_written = ArgRestriction.restrict_by_node(ts, defining, splat_restriction, element, allowed.as(Type), owner, match_free, bound, self_type)
             return MatchAttempt.failed(by_written.error.to_s) if by_written.error
             restricted = by_written.type
-            if restricted.nil? && splat_restriction.is_a?(Generic) && element.is_a?(GenericInstanceType)
-              generic_match = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound, self_type)
-              return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-              restricted = generic_match.type
-            end
-            restricted = ArgRestriction.restrict_instance(ts, element, allowed.as(Type)) if restricted.nil? && !splat_restriction.is_a?(Generic)
+            cast_taken = restricted.nil?
             if restricted.nil?
               nodes = signature.autocast_nodes
               if nodes && i < nodes.size
                 cast = LiteralCast.of(nodes[i], element, allowed.as(Type), splat_restriction)
                 restricted = cast.type
-                union_cast = true if cast.alternative
                 ambiguity ||= cast.ambiguity
               end
             end
             return MatchAttempt.none if restricted.nil?
             # An element the restriction narrows is no exact match (hosted Matches#matches_exactly? compares every
             # argument type, a splatted one too), so the call is covered only by the arms that take the rest.
-            exact = false unless CallMatch.covers?(element, restricted.as(Type))
+            exact = false unless cast_taken || CallMatch.covers?(element, restricted.as(Type))
             element = restricted.as(Type)
+            declared << allowed.as(Type)
           end
         end
         matched << element
@@ -845,27 +827,22 @@ pub class CallMatch
                 return MatchAttempt.failed(restriction.error.to_s)
               end
               allowed = restriction.type.as(Type)
-              by_written = CallMatch.restrict_written(ts, defining, dsplat_restriction, value, allowed, owner, bound)
+              by_written = ArgRestriction.restrict_by_node(ts, defining, dsplat_restriction, value, allowed, owner, match_free, bound, self_type)
               return MatchAttempt.failed(by_written.error.to_s) if by_written.error
               restricted = by_written.type
               restricted = allowed if named_arg.type.is_a?(NoReturnType)
-              if restricted.nil? && dsplat_restriction.is_a?(Generic) && value.is_a?(GenericInstanceType)
-                generic_match = ArgRestriction.restrict_argument(ts, defining, dsplat_restriction.as(Generic), value, owner, match_free, bound, self_type)
-                return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-                restricted = generic_match.type
-              end
+              cast_taken = restricted.nil?
               if restricted.nil?
                 nodes = signature.named_autocast_nodes
                 if nodes && named_i < nodes.size
                   cast = LiteralCast.of(nodes[named_i], value, allowed, dsplat_restriction)
                   restricted = cast.type
-                  union_cast = true if cast.alternative
                   ambiguity ||= cast.ambiguity
                 end
               end
               return MatchAttempt.none if restricted.nil?
               value = restricted.as(Type)
-              exact = false unless CallMatch.covers?(named_arg.type, value)
+              exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
             end
           end
           found_unmatched = true
@@ -919,34 +896,29 @@ pub class CallMatch
         end
         allowed = restriction.type
         value = named_arg.type
+        cast_taken = false
         if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)
           return MatchAttempt.refused(refusal)
         end
         if !allowed.nil?
           written_named = definition.args[index].restriction
-          by_written = CallMatch.restrict_written(ts, defining, written_named, value, allowed.as(Type), owner, bound)
+          by_written = ArgRestriction.restrict_by_node(ts, defining, written_named, value, allowed.as(Type), owner, match_free, bound, self_type)
           return MatchAttempt.failed(by_written.error.to_s) if by_written.error
           restricted = by_written.type
           restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)
-          if restricted.nil? && written_named.is_a?(Generic) && value.is_a?(GenericInstanceType)
-            generic_match = ArgRestriction.restrict_argument(ts, defining, written_named.as(Generic), value, owner, match_free, bound, self_type)
-            return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
-            restricted = generic_match.type
-          end
-          restricted = ArgRestriction.restrict_instance(ts, value, allowed.as(Type)) if restricted.nil? && !written_named.is_a?(Generic)
+          cast_taken = restricted.nil?
           if restricted.nil?
             nodes = signature.named_autocast_nodes
             if nodes && named_i < nodes.size
               cast = LiteralCast.of(nodes[named_i], value, allowed.as(Type), written_named)
               restricted = cast.type
-              union_cast = true if cast.alternative
               ambiguity ||= cast.ambiguity
             end
           end
           return MatchAttempt.none if restricted.nil?
           value = restricted.as(Type)
         end
-        exact = false unless CallMatch.covers?(named_arg.type, value)
+        exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
         named_matched << NamedArgumentType.new(named_arg.name, value)
         named_i += 1
       end
@@ -1051,16 +1023,10 @@ pub class CallMatch
       end
     end
 
-    # A successful numeric autocast is a covering match: the hosted second pass
-    # treats a partial number match as compatible, which sets cover_all.
-    exact = true if signature.autocast_nodes
     if text = ambiguity
       return MatchAttempt.refused(text)
     end
     made = Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound)
-    # A literal cast to one alternative of a union is recorded as the retry's casts are: the call's lookup orders its
-    # matches by that record and keeps the first of each receiver.
-    made.cast = true if union_cast
     made.kept_bound = bound if narrowed
     MatchAttempt.matched(made)
   end
@@ -1253,7 +1219,10 @@ pub class NumericAutocast
 
   # A number literal always may. Other typed numeric expressions may when their
   # integer range is supported, or when their type is Float32.
+  # A member of a splatted value is none of the call's own nodes, and hosted casts it to nothing (call.cr
+  # lookup_matches_with_splat): the splat stands for it.
   def self.supports?(node : ASTNode, type : Type) : Bool
+    return false if node.is_a?(Splat) || node.is_a?(DoubleSplat)
     return true if node.is_a?(NumberLiteral) || node.is_a?(SymbolLiteral)
     bits = NumericAutocast.integer_bits(type)
     return bits > 0 && bits <= 64 if bits > 0
@@ -1384,18 +1353,16 @@ end
 # def matches.
 pub class LiteralCast
   getter type : Type?
-  # The type is one alternative of a union.
-  getter alternative : Bool
   getter ambiguity : String?
 
-  def initialize(@type : Type?, @alternative : Bool = false, @ambiguity : String? = nil)
+  def initialize(@type : Type?, @ambiguity : String? = nil)
   end
 
   def self.of(node : ASTNode, type : Type, allowed : Type, written : ASTNode?) : LiteralCast
     return LiteralCast.new(allowed) if NumericAutocast.accepts?(node, type, allowed)
     partial = NumericAutocast.union_partials(node, type, allowed)
     return LiteralCast.new(nil) if partial.empty?
-    return LiteralCast.new(partial[0], true) if partial.size == 1
-    LiteralCast.new(allowed, false, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))
+    return LiteralCast.new(partial[0]) if partial.size == 1
+    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))
   end
 end

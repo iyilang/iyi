@@ -4871,11 +4871,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_block_free_nilable "undefined constant R" || status=1
   prove_mutation "a proc argument of another arity matches a written proc type that names a free variable" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    return RestrictResult.no_match if inputs.size != proc_type.arg_types.size' '    nil' -- \
+    '    return RestrictResult.no_match if at != proc_type.arg_types.size' '    nil' -- \
     closure_run_mutation_check pipeline_proc_free_arms || status=1
   prove_mutation "a proc argument's input type need only restrict to the written input, not equal it" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.arg_types[i]' \
+    '      return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != given' \
     '      return RestrictResult.no_match if restricted.nil?' -- \
     closure_run_mutation_check pipeline_proc_free_arms || status=1
   prove_mutation "a captured block's type that an alternative of its unbound output takes is refused" \
@@ -5019,8 +5019,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_double_splat "wrong number of arguments for 'with_positional'" || status=1
   prove_mutation "a restricted double splat takes a named argument its restriction does not accept" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    $'              return MatchAttempt.none if restricted.nil?\n              value = restricted.as(Type)\n              exact = false unless CallMatch.covers?(named_arg.type, value)' \
-    $'              value = (restricted || value).as(Type)\n              exact = false unless CallMatch.covers?(named_arg.type, value)' -- \
+    $'              return MatchAttempt.none if restricted.nil?\n              value = restricted.as(Type)\n              exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)' \
+    $'              value = (restricted || value).as(Type)\n              exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)' -- \
     closure_run_mutation_check pipeline_double_splat_restricted || status=1
   prove_mutation "a restricted double splat takes a call with no named arguments" \
     "$REPO/src/compiler/semantic/match.iyi" \
@@ -5372,7 +5372,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_free_bound_splat || status=1
   prove_mutation "an element a splat restriction narrows is an exact match" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    '            exact = false unless CallMatch.covers?(element, restricted.as(Type))' '            exact = true if false' -- \
+    '            exact = false unless cast_taken || CallMatch.covers?(element, restricted.as(Type))' '            exact = true if false' -- \
     closure_run_mutation_check pipeline_free_bound_splat || status=1
   prove_mutation "a number literal a default's restriction does not take keeps its own type" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5406,7 +5406,7 @@ prove_mutation "the cover of a call does not read a splat parameter's restrictio
   refuses_with_mutation_check pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL" || status=1
 prove_mutation "an element a splat restriction narrows is an exact match, so the call needs no cover" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '            exact = false unless CallMatch.covers?(element, restricted.as(Type))' '            exact = true if false' -- \
+  '            exact = false unless cast_taken || CallMatch.covers?(element, restricted.as(Type))' '            exact = true if false' -- \
   refuses_with_mutation_check pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL" || status=1
 TWO_FREE_REFUSAL="can't specify more than one free var in union restriction"
 if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_free_union_two_broken.hosted$EXE" \
@@ -6666,10 +6666,10 @@ if [ "$decl_baseline" -eq 1 ]; then
       # Hosted VirtualType#restrict(Generic)' '    if false
       # Hosted VirtualType#restrict(Generic)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
-  prove_mutation "a non-instance argument does not meet a generic restriction without free names through its parents" "$REPO/src/compiler/semantic/match.iyi" \
-    '        if restricted.nil? && written.is_a?(Generic)
-          generic_match' '        if restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
-          generic_match' \
+  prove_mutation "a non-instance argument does not meet a generic restriction without free names through its parents" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if written.is_a?(Generic)
+      return ArgRestriction.restrict_generic_or_parents' '    if written.is_a?(Generic) && arg.is_a?(GenericInstanceType)
+      return ArgRestriction.restrict_generic_or_parents' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a path is a restriction of a generic written with the other def's free variables" "$TOP_LEVEL_SRC" \
     '        return false if writes_free?(second, second_vars)' '        nil' \
@@ -6764,9 +6764,9 @@ if [ "$decl_baseline" -eq 1 ]; then
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
   # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
   # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.
-  prove_mutation "an instance named through an alias matches only itself" "$REPO/src/compiler/semantic/match.iyi" \
-    '        restricted = ArgRestriction.restrict_instance(ts, arg_type, allowed.as(Type)) if restricted.nil? && !written.is_a?(Generic)' \
-    '        restricted = nil if restricted.nil? && !written.is_a?(Generic)' \
+  prove_mutation "an instance named through an alias matches only itself" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if restricted = ArgRestriction.restrict_instance(ts, arg, allowed)' \
+    '    if false && (restricted = ArgRestriction.restrict_instance(ts, arg, allowed))' \
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2

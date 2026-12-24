@@ -4320,8 +4320,8 @@ mutate_compiler_source "a require that finds no file says module" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
 mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '(args[i].is_a?(SymbolLiteral) ? args[i].to_s : type_of(args[i]).to_s)' \
-  '(args[i].is_a?(SymbolLiteral) ? args[i].to_s : "0")' \
+  'node.is_a?(SymbolLiteral) ? node.to_s : type.to_s' \
+  'node.is_a?(SymbolLiteral) ? node.to_s : "0"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_value_refused.iyi"
 
 mutate_compiler_source "a class is a module for include" \
@@ -5405,8 +5405,8 @@ mutate_compiler_source "a nilable proc is not put in a union" \
   -- check_port_fn union_tuple_cast_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  $'    if written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound)\n    end\n' \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg, owner, free, bound, self_type)\n    end\n' \
   '' \
   -- check_port_fn restriction_kinds_port
 # A literal is cast to the alternative of a union it fits.

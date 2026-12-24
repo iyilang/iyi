@@ -1261,8 +1261,8 @@ body_prove prove_mutation "a union alternative that names a free variable takes 
   '      return partial[0]' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
-  '    return arm_cast_ambiguity(matches, args, named_nodes) if cast' \
-  '    return arm_cast_ambiguity(matches, args, named_nodes) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '      if error = arm_cast_ambiguity(considered, args, named_nodes)' \
+  '      if false && (error = arm_cast_ambiguity(considered, args, named_nodes))' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a named argument's casts are recorded as a positional one's are" "$MAIN_VISITOR" \
   '    while i < args.size + named_nodes.size' \
   '    while i < args.size' -- typecheck_at_expected bodies_free_name_cast_ambiguous_named.iyi || status=1
@@ -1278,17 +1278,14 @@ body_prove prove_mutation "a union written in parentheses beside a free name hol
 body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
   '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "a literal cast to one alternative of a union is recorded as a cast" "$REPO/src/compiler/semantic/match.iyi" \
-  '    made.cast = true if union_cast' \
-  '    made.cast = true if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
-  '    return LiteralCast.new(partial[0], true) if partial.size == 1' \
-  '    return LiteralCast.new(partial[0], true) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    return LiteralCast.new(partial[0]) if partial.size == 1' \
+  '    return LiteralCast.new(partial[0]) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that two alternatives of a retried union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '      if partial.size > 1 && ambiguous.empty?' \
   '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
-  '    LiteralCast.new(allowed, false, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))' \
+  '    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))' \
   '    LiteralCast.new(nil)' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \

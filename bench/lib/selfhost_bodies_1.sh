@@ -1542,11 +1542,11 @@ array_restriction_matches() {
   "$MUT_TD" "$(native_path "$fx")" "$REPO_NATIVE/src" > "$WORK/array_restriction.port" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
   diff -q "$WORK/array_restriction.hosted" "$WORK/array_restriction.port" >/dev/null
 }
-body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/match.iyi" \
-  'if restricted.nil? && written.is_a?(Generic)
-          generic_match' \
-  'if false && restricted.nil? && written.is_a?(Generic)
-          generic_match' -- array_restriction_matches || status=1
+body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if written.is_a?(Generic)
+      return ArgRestriction.restrict_generic_or_parents' \
+  '    if false && written.is_a?(Generic)
+      return ArgRestriction.restrict_generic_or_parents' -- array_restriction_matches || status=1
 body_prove prove_mutation "an abstract requirement is typed as an empty implementation" "$MAIN_VISITOR" \
   '    if target_def.abstract' '    if false && target_def.abstract' -- abstract_probe_at_expected || status=1
 owner_mutant_at_expected() {

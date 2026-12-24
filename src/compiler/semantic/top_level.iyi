@@ -1061,6 +1061,17 @@ pub abstract class ModuleType < NamedType
       return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)
     end
     return false unless a.args.size == b.args.size
+    # What a call must name is part of the signature: `f(*, a : T)` and `f(*, b : T)` are two overloads (hosted
+    # restrictions.cr old_restriction_of?, required_named_arguments).
+    if splat = a.splat_index
+      i = splat + 1
+      while i < a.args.size
+        required = a.args[i].default_value.nil?
+        return false unless required == b.args[i].default_value.nil?
+        return false if required && a.args[i].external_name != b.args[i].external_name
+        i += 1
+      end
+    end
     i = 0
     while i < a.args.size
       return false unless restrictions_match?(a.args[i].restriction, b.args[i].restriction, a.free_vars, b.free_vars)

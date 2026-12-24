@@ -1041,6 +1041,8 @@ pub class MainVisitor < TypeNodeHost
   property call_arguments : NodeMap(Array(ASTNode))
   # The calls with a double splat among their written arguments, for the text of a no-overload error.
   @double_splat_calls : Set(UInt64) = Set(UInt64).new
+  # The arguments expand_call_splats made of the members of a splatted tuple.
+  @splat_elements : Set(UInt64) = Set(UInt64).new
   # The class variable assignments a class body's statements hold where hosted's initializer pass reads them (ClassBodyCvarAssigns).
   @body_cvar_assigns : Set(UInt64) = Set(UInt64).new
   @body_cvar_sites : Set(UInt64) = Set(UInt64).new
@@ -8726,7 +8728,7 @@ pub class MainVisitor < TypeNodeHost
       block_present = true
     end
     signature = CallSignature.new(name, arg_types, nil, block_present)
-    target = CallRecalculation.recalculate_signature(rec_type, type_node_system(@program), signature, false, args, call_node.iyi_synthetic || call_node.with_scope_receiver)
+    target = CallRecalculation.recalculate_signature(rec_type, type_node_system(@program), signature, false, castable_arguments(args), call_node.iyi_synthetic || call_node.with_scope_receiver)
     return nil if target.error
     target.definition
   end
@@ -8889,14 +8891,15 @@ pub class MainVisitor < TypeNodeHost
     named_arg_types = [] of Type
     if named = call_node.named_args
       named.each do |arg|
-        named_nodes << arg.value
+        named_nodes << (@double_splat_entries.includes?(arg.object_id) ? DoubleSplat.new(arg.value) : arg.value)
         named_arg_types << type_of(arg.value)
       end
     end
-    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
+    cast_nodes = castable_arguments(args)
+    unless autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
       return found
     end
-    signature.autocast_nodes = args
+    signature.autocast_nodes = cast_nodes
     signature.named_autocast_nodes = named_nodes
     widened = Matches.new([] of Match, false)
     if file_level = private_level
@@ -8907,30 +8910,27 @@ pub class MainVisitor < TypeNodeHost
     end
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
-    if widened.matches.size > 1
-      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast })
+    # Hosted asks a call with a splat for no ambiguity (call.cr lookup_matches_with_splat).
+    splatted = cast_nodes.object_id != args.object_id || @double_splat_calls.includes?(call_node.object_id)
+    if !splatted && widened.error.nil? && (considered = widened.considered) && considered.size > 1
+      if error = arm_cast_ambiguity(considered, args, named_nodes)
         return Matches.new([] of Match, false, error)
       end
-    end
-    # Hosted stops at the first def that matches a receiver once the cast arguments are compatible with it. When one
-    # of the matches needed a cast to a free variable's type and no argument is ambiguous between them, the first of
-    # each receiver is the call's target, not a dispatch over every def that takes the arguments.
-    if widened.matches.size > 1 && widened.matches.any? { |m| m.cast }
-      kept = [] of Match
-      widened.matches.each do |m|
-        kept << m unless kept.any? { |k| k.owner.object_id == m.owner.object_id }
-      end
-      widened = Matches.new(kept, true)
-    end
-    if widened.error.nil? && !widened.matches.empty?
-      cover = arm_autocast_cover(signature, widened.matches, args, named_nodes)
-      return Matches.new(widened.matches, cover)
     end
     widened
   end
 
-  # The literal that two matches cast to different types. Once a match needed the free-variable retry, the literal's
-  # record is hosted's (AutocastType#restrict): a parameter that is a number type the literal's own type equals is an
+  # The nodes a call's arguments are cast by: a splat in place of each member of a splatted value.
+  private def castable_arguments(args : Array(ASTNode)) : Array(ASTNode)
+    return args if @splat_elements.empty? || args.none? { |arg| @splat_elements.includes?(arg.object_id) }
+    nodes = [] of ASTNode
+    args.each { |arg| nodes << (@splat_elements.includes?(arg.object_id) ? Splat.new(arg) : arg) }
+    nodes
+  end
+
+  # The literal that two matches cast to different types, *matches* being every def that took the call, the ones after
+  # the target too. The literal's record is hosted's (AutocastType#restrict): a parameter that is a number type (or
+  # Symbol, for a symbol) the literal's own type equals is an
   # exact match, which drops what was recorded and ignores the partial casts after it, and one it is cast to is a
   # partial match; a parameter that is not a number type (a union of numbers is its alternatives) records nothing, nor
   # does a free variable the literal's own type binds. So `f(2_i64, 3)` against `(T, T)` and `(Int32, Int32)` is not
@@ -8946,8 +8946,10 @@ pub class MainVisitor < TypeNodeHost
         partial = [] of Type
         matches.each do |match|
           if i < args.size
-            next if i >= match.declared.size || i >= match.definition.args.size
-            written = match.definition.args[i].restriction
+            splat = match.definition.splat_index
+            param = splat && i > splat ? splat : i
+            next if i >= match.declared.size || param >= match.definition.args.size
+            written = match.definition.args[param].restriction
             declared = match.declared[i]
           else
             next if i - args.size >= match.named_arg_types.size
@@ -8962,7 +8964,7 @@ pub class MainVisitor < TypeNodeHost
           names_free = !free.nil? && FreeBindings.mentions?(written.as(ASTNode), free.as(Array(String)))
           members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
           members.each do |member|
-            next unless NumericAutocast.integer_bits(member) > 0 || member.full_name == "Float32" || member.full_name == "Float64"
+            next unless NumericAutocast.numeric?(member) || (node.is_a?(SymbolLiteral) && (member.is_a?(EnumType) || member == type))
             if member.full_name == type.full_name
               next if names_free
               exact = true
@@ -8973,43 +8975,9 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         if !exact && partial.size > 1
-          return ErrorSites.looked_up node, NumericAutocast.ambiguity(node.to_s, partial.map { |member| member.full_name })
+          value = node.is_a?(NumberLiteral) || node.is_a?(SymbolLiteral) ? node.to_s : type.to_s
+          return ErrorSites.looked_up node, NumericAutocast.ambiguity(value, partial.map { |member| member.full_name })
         end
-      end
-      i += 1
-    end
-    nil
-  end
-
-  def arm_autocast_ambiguity(matches : Array(Match), args : Array(ASTNode), named_nodes : Array(ASTNode), cast : Bool = false) : String?
-    return arm_cast_ambiguity(matches, args, named_nodes) if cast
-    i = 0
-    while i < args.size
-      names = [] of String
-      matches.each do |match|
-        if i < match.declared.size
-          text = match.declared[i].to_s
-          names << text unless names.includes?(text)
-        end
-      end
-      if names.size > 1 && NumericAutocast.supports?(args[i], type_of(args[i]))
-        value = args[i].is_a?(NumberLiteral) ? args[i].as(NumberLiteral).value : (args[i].is_a?(SymbolLiteral) ? args[i].to_s : type_of(args[i]).to_s)
-        return ErrorSites.looked_up(args[i], NumericAutocast.ambiguity(value, names))
-      end
-      i += 1
-    end
-    i = 0
-    while i < named_nodes.size
-      names = [] of String
-      matches.each do |match|
-        if i < match.named_arg_types.size
-          text = match.named_arg_types[i].type.to_s
-          names << text unless names.includes?(text)
-        end
-      end
-      if names.size > 1 && NumericAutocast.supports?(named_nodes[i], type_of(named_nodes[i]))
-        value = named_nodes[i].is_a?(NumberLiteral) ? named_nodes[i].as(NumberLiteral).value : (named_nodes[i].is_a?(SymbolLiteral) ? named_nodes[i].to_s : type_of(named_nodes[i]).to_s)
-        return ErrorSites.looked_up(named_nodes[i], NumericAutocast.ambiguity(value, names))
       end
       i += 1
     end
@@ -9046,6 +9014,10 @@ pub class MainVisitor < TypeNodeHost
 
   def lookup_arm_levels(levels : Array(Type), owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, signature : CallSignature) : Matches
     matches = [] of Match
+    # With the literals cast every def of a level is tried, as hosted tries them, for the ambiguity of a literal two of
+    # them cast to different types; the ones after the first that takes the whole call are no targets of it.
+    casting = !signature.autocast_nodes.nil?
+    considered = [] of Match
     first_error : String? = nil
     levels.each do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
@@ -9066,6 +9038,7 @@ pub class MainVisitor < TypeNodeHost
       next if defs.nil?
       ordered = defs.as(Array(Def))
       level_start = matches.size
+      taken_whole = false
       ordered.each do |definition|
         next if definition.abstract && !owner.is_a?(TraitType)
         if call_node.named_args.nil? && definition.splat_index.nil?
@@ -9084,7 +9057,11 @@ pub class MainVisitor < TypeNodeHost
           instance = owner.as(MetaclassType).instance_type
           match_owner = instance if instance.is_a?(GenericInstanceType)
         end
-        attempt = CallMatch.attempt(type_node_system(@program), signature, definition, match_owner, defining, true, @self_restrictions[definition.node_id]?)
+        # `self` in a restriction is the receiver, not the module or trait instance its def is written in (hosted
+        # restrictions.cr 866-869, `context.instantiated_type.instance_type`).
+        self_restriction = @self_restrictions[definition.node_id]?
+        self_restriction = TypeQueries.instance_type(owner) if self_restriction.nil? && match_owner.object_id == level.object_id && level.object_id != owner.object_id
+        attempt = CallMatch.attempt(type_node_system(@program), signature, definition, match_owner, defining, true, self_restriction)
         @current_type = old_type
         @program.current_imports = old_imports
         @program.current_import_defs = old_defs
@@ -9095,20 +9072,29 @@ pub class MainVisitor < TypeNodeHost
           arm = match
           if match_owner != owner
             arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
-            arm.cast = match.cast
           end
+          considered << arm if casting
+          next if taken_whole
           matches << arm
-          return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?
+          if arm.exact
+            return Matches.new(matches, true) unless casting
+            taken_whole = true
+          end
         end
       end
-      if signature.autocast_nodes && matches.size > level_start
-        return Matches.new(matches, true)
-      end
-      return Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch)) if walk == ArmWalk::Modules && matches.size > level_start
-      return Matches.new(matches, true) if signature.autocast_nodes.nil? && CallCover.all?(signature, matches, @program.cover_epoch)
+      return Matches.new(matches, true, nil, considered) if taken_whole
+      next if matches.empty?
+      covered = arm_levels_cover(signature, matches, args, call_node)
+      return Matches.new(matches, covered, nil, considered) if covered || (walk == ArmWalk::Modules && matches.size > level_start)
     end
     return Matches.new(matches, false, first_error) if matches.empty? && first_error
-    Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch))
+    Matches.new(matches, !matches.empty? && arm_levels_cover(signature, matches, args, call_node), nil, considered)
+  end
+
+  # Whether *matches* cover the call, a literal being cast counting as the type the first match gave it.
+  private def arm_levels_cover(signature : CallSignature, matches : Array(Match), args : Array(ASTNode), call_node : Call) : Bool
+    return CallCover.all?(signature, matches, @program.cover_epoch) if signature.autocast_nodes.nil?
+    arm_autocast_cover(signature, matches, args, signature.named_autocast_nodes || [] of ASTNode)
   end
 
   # Two imports supplying a def named *name* (recorded by `add_imported_defs`): hosted
@@ -9342,7 +9328,7 @@ pub class MainVisitor < TypeNodeHost
     args.each { |arg| arg_types << type_of(arg) }
     signature = CallSignature.new(name, arg_types, nil, call_node.block != nil)
     signature.infer_class_vars = infer_class_vars
-    widened = CallRecalculation.recalculate_signature(match_receiver, type_node_system(@program), signature, false, args, call_node.iyi_synthetic || call_node.with_scope_receiver)
+    widened = CallRecalculation.recalculate_signature(match_receiver, type_node_system(@program), signature, false, castable_arguments(args), call_node.iyi_synthetic || call_node.with_scope_receiver)
     if widened.error.nil? && widened.definition && pinned_allows?(pinned, widened.definition.as(Def))
       @matched_call_args[call_node] = widened.arg_types
       return widened.definition
@@ -9609,7 +9595,7 @@ pub class MainVisitor < TypeNodeHost
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
           # (TypeQueries.virtualizing_metaclass?).
           virtual_gap = TypeRestrictions.virtual_gap?(arg_t, exp_t)
-          unless arg_t.subtype_of?(exp_t) && whole && !virtual_gap
+          unless ((!ArgRestriction.writes_arrow?(r) && arg_t.subtype_of?(exp_t)) || restriction_takes_whole?(r, arg_t, exp_t, rec_type, d)) && whole && !virtual_gap
             e_def << di
             e_key << keys[i]
             e_actual << arg_t
@@ -9752,7 +9738,7 @@ pub class MainVisitor < TypeNodeHost
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
     scope = @program.def_owner(definition) || @current_type
-    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
+    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, CallMatch::NO_NAMES, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     taken.error.nil? && taken.type.nil?
@@ -9767,12 +9753,26 @@ pub class MainVisitor < TypeNodeHost
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
     scope = @program.def_owner(definition) || @current_type
-    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
+    taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, CallMatch::NO_NAMES, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
     return true if taken.error
     found = taken.type
     !found.nil? && found.as(Type) == arg_t
+  end
+
+  # Whether *definition*'s restriction *node*, which names *allowed*, takes an argument that is no subtype of it: an
+  # Array(Sub) for `Array(Base)`, a type that includes `Named(Int32)` for `Named(V)` (ArgRestriction.restrict_by_node).
+  def restriction_takes_whole?(node : ASTNode, arg_t : Type, allowed : Type, receiver : Type, definition : Def) : Bool
+    old_imports = @program.current_imports
+    old_import_defs = @program.current_import_defs
+    enter_file_scope(definition, true)
+    scope = @program.def_owner(definition) || @current_type
+    taken = ArgRestriction.restrict_by_node(type_node_system(@program), scope, node, arg_t, allowed, receiver, CallMatch::NO_NAMES, Hash(String, Type).new, nil)
+    @program.current_imports = old_imports
+    @program.current_import_defs = old_import_defs
+    found = taken.type
+    !found.nil? && found == arg_t
   end
 
   # Overload diagnostics resolve restrictions in the same file and owner as
@@ -12794,7 +12794,9 @@ pub class MainVisitor < TypeNodeHost
         splat_type.as(TupleInstanceType).tuple_types.each do |element|
           num = NumberLiteral.new(index.to_s)
           set_type(num, @program.int32_type)
-          expanded << Call.new(exp, "[]", num).at(arg)
+          member = Call.new(exp, "[]", num).at(arg)
+          @splat_elements.add(member.object_id)
+          expanded << member
           index += 1
         end
       elsif splat_type.is_a?(UnionType)

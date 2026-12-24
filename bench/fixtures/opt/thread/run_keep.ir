@@ -43,6 +43,9 @@ b:
 head:
   %i = phi i32 [ 0, label %a ], [ 5, label %b ], [ %j, label %body ]
   %v = load i32, ptr %p, align 4
+  %odd = trunc i32 %v to i1
+  br i1 %odd, label %asks, label %end
+asks:
   br i1 %c, label %body, label %out
 body:
   %j = add i32 %i, %v
@@ -51,5 +54,5 @@ body:
 out:
   ret i32 %i
 end:
-  ret i32 %j
+  ret i32 7
 }

@@ -2932,7 +2932,7 @@ pub class MainVisitor < TypeNodeHost
   # (477-479). The value is compared as the cleanup leaves it: a one-expression list is its expression (311-314).
   def assignment_has_no_effect?(node : Assign) : Bool
     target = node.target
-    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?
+    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && typing_def.nil?
     value = node.value
     while value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
       value = value.as(Expressions).expressions.first
@@ -5399,7 +5399,7 @@ pub class MainVisitor < TypeNodeHost
     statements = @statements
     statement_index = @statement_index
     # A constant declared in a def assigns none (hosted visit(TypeDeclaration)).
-    if @current_def && node.var.is_a?(Path)
+    if typing_def && node.var.is_a?(Path)
       set_type(node, @program.nil_type)
       return false
     end
@@ -5408,10 +5408,10 @@ pub class MainVisitor < TypeNodeHost
     type_node_system(@program)
     # Hosted main_visitor.cr 474-484: an instance or class variable's type is declared in the type's body,
     # never in a def's.
-    if @current_def && node.var.is_a?(InstanceVar)
+    if typing_def && node.var.is_a?(InstanceVar)
       return refuse(node, "declaring the type of an instance variable must be done at the class level")
     end
-    if @current_def && node.var.is_a?(ClassVar)
+    if typing_def && node.var.is_a?(ClassVar)
       return refuse(node, "declaring the type of a class variable must be done at the class level")
     end
     if (target = node.var).is_a?(Var) && local_already_declared?(target.as(Var).name, node)
@@ -16478,7 +16478,7 @@ pub class MainVisitor < TypeNodeHost
   # pass has handled it (hosted: no `@untyped_def`). The node is Nil either way; the
   # lowering stores nothing for it (codegen.cr 1866-1881).
   def visit_uninitialized_ivar(node : UninitializedVar, var : InstanceVar) : Bool
-    if @current_def.nil?
+    if typing_def.nil?
       set_type(node, @program.nil_type)
       return false
     end

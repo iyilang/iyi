@@ -1508,7 +1508,7 @@ else
 fi
 prove_mutation "a type body's class variable initializer is checked as an assignment in a def" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
+  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && typing_def.nil?' '    return false if false' -- \
   builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
 
 echo "== 4i-b2. Checks hosted makes of code nothing uses, and an instance variable's declaration is no unsafe value"

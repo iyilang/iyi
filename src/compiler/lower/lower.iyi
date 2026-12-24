@@ -1130,7 +1130,8 @@ end
 # instance variable emits nothing, as the hosted case has no branch for it; the value is nil. A class variable's
 # initialiser (hosted initialize_class_var) is refused by name until the class-variable slice ports it.
 pub def codegen_type_declaration(low : Lowerer, node : TypeDeclaration) : Nil
-  if node.var.is_a?(InstanceVar)
+  # A constant's declaration is an assignment (Normalizer), but in a def, where it does nothing.
+  if node.var.is_a?(InstanceVar) || node.var.is_a?(Path)
     low.last = llvm_nil(low)
     return
   end

@@ -8000,9 +8000,10 @@ pub class TopLevelVisitor < Visitor
     note_deprecation(node) unless @pending_annotations.empty?
     ErrorSites.reading = node
     if @in_expression > 0
-      if what = TopLevelVisitor.declaration_name(node)
-        raise_at(node, what)
-      end
+      what = TopLevelVisitor.declaration_name(node)
+      # Hosted counts the assignment itself, which `LIMIT : Int64 = 5` is not: one expression around it is let through.
+      typed_constant = @in_expression == 1 && node.is_a?(Assign) && !node.as(Assign).declared_type.nil?
+      raise_at(node, what) if what && !typed_constant
     end
     @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
     true
@@ -8200,7 +8201,7 @@ pub class TopLevelVisitor < Visitor
       return false if is_private
       raise_at(node, "can only use 'private' for types")
     elsif exp.is_a?(Assign)
-      if exp.as(Assign).target.is_a?(Path)
+      if exp.as(Assign).target.is_a?(Path) && exp.as(Assign).declared_type.nil?
         return false if is_private
         raise_at(node, "can only use 'private' for constants")
       end
@@ -11882,7 +11883,11 @@ pub class TopLevelVisitor < Visitor
       end
 
       const = Const.new(@program, scope, name, node.value)
-      const.safe_reach = reach_claim(@pending_annotations)
+      if written = node.declared_type
+        const.declared_type = written
+        @program.record_type_declaration(@current_type, [written] of ASTNode)
+      end
+      const.safe_reach = reach_claim(@pending_annotations, "`#{name}`", name)
       @program.const_initializers << const
       if loc = node.location
         const.add_location(loc)

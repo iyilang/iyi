@@ -1,0 +1,2 @@
+LIMIT : Int32 = "text"
+puts LIMIT

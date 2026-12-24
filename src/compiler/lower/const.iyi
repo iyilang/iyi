@@ -76,6 +76,8 @@ pub def literal_value(low : Lowerer, const : Compiler::Semantic::TopLevel::Const
   if float_const?(const)
     return nil
   end
+  # Hosted holds a nil in a global of no size: a read of it is nil.
+  return llvm_nil(low) if const.value.is_a?(NilLiteral)
   value = literal_node_value(low, const.value)
   return value unless value.nil?
   type = low.analysed.type_of?(const.value)
@@ -293,14 +295,6 @@ pub def float_zero_division(low : Lowerer, const : Compiler::Semantic::TopLevel:
   end
   ir = low.module.types.float(a.kind == NumberKind::F32 ? 32 : 64)
   Inst.new(Op::ConstFloat, ir, [] of Value, bits, nil, [] of Block, [] of Int64)
-end
-
-# Refuses a simple literal the port does not inline: its hosted global comes from `initialize_simple_constants`.
-pub def check_not_simple_literal(const : Compiler::Semantic::TopLevel::Const) : Nil
-  value = const.value
-  if value.is_a?(NilLiteral)
-    refuse_port("lower: constant #{const.full_name} is a simple literal that is not an integer: its global comes from initialize_simple_constants, not ported yet (hosted const.cr: initialize_simple_const)")
-  end
 end
 
 # A string constant is a simple literal (hosted `simple?`): the program's start emits its global, and neither its
@@ -748,7 +742,6 @@ pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
     return
   end
   if c.used? && low.analysed.program.const_reached?(c)
-    check_not_simple_literal(c)
     initialize_const(low, c)
   end
   low.last = llvm_nil(low)
@@ -757,16 +750,12 @@ end
 # The hosted `initialize_predefined_constants` and `initialize_simple_constants`, which run at the start of
 # `__crystal_main`, before the program's own code. The predefined constants (ARGC_UNSAFE, ARGV_UNSAFE) are stored by
 # the core (lower.iyi codegen_program). The simple constants are walked in the order a read first typed each (hosted
-# `const_initializers`, which holds no constant nothing reads): an integer, Bool or Char literal is inlined and needs
-# no global; a string constant gets its global here; a nil constant is refused by name until its global is ported.
+# `const_initializers`, which holds no constant nothing reads): an integer, Bool, Char or nil literal is inlined and needs
+# no global; a string, float or symbol constant gets its global here.
 pub def initialize_program_constants(low : Lowerer) : Nil
   low.analysed.program.typed_const_initializers.each do |const|
     if literal_value(low, const).nil?
-      if string_const?(const) || float_const?(const) || symbol_const?(const)
-        initialize_simple_const(low, const)
-      else
-        check_not_simple_literal(const)
-      end
+      initialize_simple_const(low, const) if string_const?(const) || float_const?(const) || symbol_const?(const)
     end
   end
 end

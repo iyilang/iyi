@@ -2889,6 +2889,9 @@ pub class Assign < ASTNode
   # 190-194): the value is checked against it, and a number literal that does not fit takes its type. Set only on
   # the assignments the default expansion makes.
   property restriction : ASTNode? = nil
+  # The type a constant is declared with (`LIMIT : Int64 = 5`): the normalizer writes such a declaration as the
+  # assignment it is.
+  property declared_type : ASTNode? = nil
 
   def initialize(@target : ASTNode, @value : ASTNode)
   end
@@ -2901,6 +2904,9 @@ pub class Assign < ASTNode
     copy = Assign.new(@target.clone, @value.clone)
     if written = @restriction
       copy.restriction = written.clone
+    end
+    if written = @declared_type
+      copy.declared_type = written.clone
     end
     copy
   end
@@ -2930,7 +2936,13 @@ pub class Assign < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @target.to_s(sb)
+    target = @target
+    sb << "pub " if target.is_a?(Path) && @visibility == Visibility::Public
+    target.to_s(sb)
+    if written = @declared_type
+      sb << " : "
+      written.to_s(sb)
+    end
     sb << " = "
     print_as_expression(@value, sb)
   end

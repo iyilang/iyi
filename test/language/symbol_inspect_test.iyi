@@ -1,0 +1,31 @@
+module test/language/symbol_inspect_test
+
+import std/named_tuple
+
+test "inspects symbols as literals in the prelude" do
+  assert_eq ":a", :a.inspect
+  assert_eq ":+", :+.inspect
+  assert_eq ":_", :_.inspect
+  assert_eq ":sort!", :sort!.inspect
+  assert_eq ":empty?", :empty?.inspect
+  assert_eq ":\"hello world\"", :"hello world".inspect
+  assert_eq ":\"+ -\"", :"+ -".inspect
+  assert_eq ":\"123\"", :"123".inspect
+  assert_eq ":\"foo-bar\"", :"foo-bar".inspect
+  assert_eq ":\"a\\\"b\"", :"a\"b".inspect
+  assert_eq ":\"a\\nb\"", :"a\nb".inspect
+  assert_eq ":\"a\\eb\"", :"a\eb".inspect
+  assert_eq ":\"x\\u0001y\\u001Fz\\u007F\"", :"x\u0001y\u001fz\u007f".inspect
+  assert_eq ":\"nul\\u0000x\"", :"nul\0x".inspect
+  assert_eq ":\"h\\\#{x}\"", :"h\#{x}".inspect
+  assert_eq ":\"é\\\"\"", :"é\"".inspect
+end
+
+test "inspects symbol keys in hashes and sets as literals" do
+  nt = {a: 1, b: 2}
+  assert_eq "{:a => 1, :b => 2}", nt.to_h.inspect
+  keys = Set(Symbol).new
+  keys.add(:b)
+  keys.add(:a)
+  assert_eq "Set{:b, :a}", keys.inspect
+end

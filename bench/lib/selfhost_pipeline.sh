@@ -4375,7 +4375,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a word of a %w literal ends at each piece the lexer reads" "$REPO/src/compiler/syntax/parser.iyi" \
     '        pieces << StringLiteral.new(@token.value)
       when' '        elements << StringLiteral.new(@token.value)
-      when' -- closure_run_mutation_check pipeline_percent_words || status=1
+      when' -- closure_run_refusal_check pipeline_percent_words || status=1
   prove_mutation "a %i literal is an array of strings" "$REPO/src/compiler/syntax/parser.iyi" \
     'Path.global("Symbol")' 'Path.global("String")' -- closure_run_refusal_check pipeline_percent_words || status=1
 else

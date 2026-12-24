@@ -39,6 +39,11 @@ pub class CollectorGrowth
   # the memory of a compile many times its size.
   LARGE_HEAP = 2147483648_u64
 
+  # The heap at the start of the lowering from which a compile lowers the whole program before it makes native code. Beside
+  # the lowering that code is made while the typed program lives, which costs iyi-web's hello 60 MB at a heap of 0.6 GB; the
+  # compiler's own source, 2.7 GB resident there, came to 6.7 GB for 4.4 on 8 threads.
+  STREAM_HEAP = 1073741824_u64
+
   # What the heap of a compile over LARGE_HEAP may come to, in bytes: a collection's budget is a third of the room the live
   # set leaves under it, since the resident heap passes the live set and the budget by the warm arenas and the chunks not
   # yet swept. The compiler's own source, built with --release, keeps 0.8 to 1.3 GB live from its lowering on; the peak
@@ -135,11 +140,23 @@ pub def adapt_collector_growth : Nil
   {% end %}
 end
 
+# What the last mark kept and what was allocated since, 0 where no collector says.
+def heap_now : UInt64
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    IyiStat.get(IyiStat::LAST_MARKED) + IyiMark.allocated_since
+  {% else %}
+    0_u64
+  {% end %}
+end
+
+# Whether a compile about to lower its program has the memory to make native code meanwhile (CollectorGrowth::STREAM_HEAP).
+pub def heap_to_stream? : Bool
+  heap_now < CollectorGrowth::STREAM_HEAP
+end
+
 # Called when the program is lowered, before its typed form is dropped: how large a compile this is.
 pub def note_lowered_heap : Nil
-  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    CollectorGrowth.heap = IyiStat.get(IyiStat::LAST_MARKED) + IyiMark.allocated_since
-  {% end %}
+  CollectorGrowth.heap = heap_now
 end
 
 # Called when the program is lowered and its typed form dropped: from here on `pace_collector` runs the collections of a

@@ -4,7 +4,7 @@ import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
 import std/env::{ENV}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, register_alu_digit, frame_alu_digit, store_imm_operand, store_imm_disp, store_imm_value}
 import compiler/native/regalloc_linear::{block_successors}
-import compiler/native/rows::{bool_row, int_row, word_row}
+import compiler/ir/rows::{bool_row, int_row, word_row}
 
 # Copies the allocator left in the code, after it has run: a register that holds a copy of another is read through the
 # original where an operand may name any register, and a copy or a constant nothing reads again is dropped.
@@ -346,7 +346,7 @@ end
 def drop_flag_tests(block : MBlock) : Int32
   insts = block.insts
   return 0 if insts.size < 2
-  gone = [] of Bool
+  gone = nil.as(Array(Bool)?)
   removed = 0
   k = 1
   while k < insts.size
@@ -361,22 +361,14 @@ def drop_flag_tests(block : MBlock) : Int32
       sum = (pop == XOp::Add || pop == XOp::AddImm || pop == XOp::Sub || pop == XOp::SubImm) && producer.size == test.size && zero_flag_only?(insts, k) # sum-sets-zero
       logical = pop == XOp::And || pop == XOp::AndImm || pop == XOp::Or || pop == XOp::OrImm || pop == XOp::Xor || pop == XOp::XorImm
       if (logical || sum) && producer.asm.nil? && producer.defs.size == 1 && producer.defs[0].kind == OperandKind::Physical && producer.defs[0].reg == test.uses[0].reg && (producer.size == 32) == (test.size == 32)
-        gone = bool_row(insts.size) if gone.empty?
+        gone = bool_row(insts.size) if gone.nil?
         gone[k] = true
         removed = removed + 1
       end
     end
     k = k + 1
   end
-  if removed > 0
-    kept = [] of MInst
-    k = 0
-    while k < insts.size
-      kept << insts[k] unless gone[k]
-      k = k + 1
-    end
-    block.insts = kept
-  end
+  keep_unless(block, gone) if removed > 0
   removed
 end
 
@@ -480,9 +472,9 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
   return 0 if insts.size < 2
   # What is live after each instruction, for the move that follows: walked at the first pair that asks, so before any
   # pair is changed, and most blocks have none.
-  live_after = [] of UInt64
+  live_after = nil.as(Array(UInt64)?)
   removed = 0
-  gone = [] of Bool
+  gone = nil.as(Array(Bool)?)
   k = 0
   while k + 1 < insts.size
     producer = insts[k]
@@ -493,9 +485,9 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
       if j > 0 && (amd64_op(move.opcode) == XOp::Mov || amd64_op(move.opcode) == XOp::MovF) && move.defs.size == 1 && move.uses.size == 1 && move.defs[0].kind == OperandKind::Physical && move.uses[0].kind == OperandKind::Physical
         b = move.defs[0].reg
         if move.uses[0].reg == a && a != b && b != 4 && b != 5 && a != 4 && a != 5 && (a >= 32) == (b >= 32) && untouched?(insts, k, j, b)
-          live_after = live_after_each(block, succs, rows) if live_after.empty?
+          live_after = live_after_each(block, succs, rows) if live_after.nil?
           if (live_after[j] & bit_of(a)) == 0_u64
-            gone = bool_row(insts.size) if gone.empty?
+            gone = bool_row(insts.size) if gone.nil?
             producer.defs[0] = Operand.new(OperandKind::Physical, b)
             gone[j] = true
             removed = removed + 1
@@ -505,15 +497,7 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
     end
     k = k + 1
   end
-  if removed > 0
-    kept = [] of MInst
-    k = 0
-    while k < insts.size
-      kept << insts[k] unless gone[k]
-      k = k + 1
-    end
-    block.insts = kept
-  end
+  keep_unless(block, gone) if removed > 0
   removed
 end
 
@@ -564,17 +548,15 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64), s
   insts = block.insts
   return 0 if insts.size < 2
   # Made at the first value loaded from its slot: before any instruction is changed, and most blocks load none.
-  live_after = [] of UInt64
-  gone = [] of Bool
+  live_after = nil.as(Array(UInt64)?)
+  gone = nil.as(Array(Bool)?)
   removed = 0
   k = 0
   while k + 1 < insts.size
     load = insts[k]
     if amd64_op(load.opcode) == XOp::LoadFrame && load.asm.nil? && load.size == 64 && !load.fp && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.size == 1 && load.uses[0].kind == OperandKind::FrameSlot && load.defs[0].reg >= 0 && load.defs[0].reg < 16
-      if live_after.empty?
-        live_after = live_after_each(block, succs, rows)
-        gone = bool_row(insts.size)
-      end
+      live_after = live_after_each(block, succs, rows) if live_after.nil?
+      gone = bool_row(insts.size) if gone.nil?
       r = load.defs[0].reg
       slot = load.uses[0]
       second = insts[k + 1]
@@ -620,20 +602,13 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64), s
     end
     k = k + 1
   end
-  if removed > 0
-    kept = [] of MInst
-    k = 0
-    while k < insts.size
-      kept << insts[k] unless gone[k]
-      k = k + 1
-    end
-    block.insts = kept
-  end
+  keep_unless(block, gone) if removed > 0
   removed
 end
 
 # The instructions a block keeps.
-def keep_unless(block : MBlock, gone : Array(Bool)) : Nil
+def keep_unless(block : MBlock, gone : Array(Bool)?) : Nil
+  return if gone.nil?
   kept = [] of MInst
   k = 0
   while k < block.insts.size
@@ -668,18 +643,16 @@ ADDRESS_REACH = 48
 def fold_addresses(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
   return 0 if insts.size < 2
-  after = [] of UInt64
-  gone = [] of Bool
+  after = nil.as(Array(UInt64)?)
+  gone = nil.as(Array(Bool)?)
   removed = 0
   k = 0
   while k + 1 < insts.size
     lea = insts[k]
     lop = amd64_op(lea.opcode)
     if (lop == XOp::LeaIdx || (lop == XOp::Lea && lea.sym < 0)) && lea.asm.nil? && lea.defs[0].kind == OperandKind::Physical && lea.uses.all? { |u| u.kind == OperandKind::Physical }
-      if after.empty?
-        after = live_after_each(block, succs, rows)
-        gone = Array(Bool).new(insts.size, false) if gone.empty?
-      end
+      after = live_after_each(block, succs, rows) if after.nil?
+      gone = bool_row(insts.size) if gone.nil?
       last = last_through(insts, after, k)
       if last > k
         r = lea.defs[0].reg
@@ -690,7 +663,7 @@ def fold_addresses(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
         end
         gone[k] = true
         removed = removed + 1
-        after = [] of UInt64 # address-folded-liveness
+        after = nil.as(Array(UInt64)?) # address-folded-liveness
       end
     end
     k = k + 1
@@ -769,17 +742,15 @@ end
 # a number or a register. The flags are those of the operation at the width of the memory.
 def fold_memory_updates(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
-  after = [] of UInt64
-  gone = [] of Bool
+  after = nil.as(Array(UInt64)?)
+  gone = nil.as(Array(Bool)?)
   removed = 0
   k = 0
   while k + 2 < insts.size
     m = memory_update(insts, k)
     unless m.nil?
-      if after.empty?
-        after = live_after_each(block, succs, rows)
-        gone = Array(Bool).new(insts.size, false)
-      end
+      after = live_after_each(block, succs, rows) if after.nil?
+      gone = bool_row(insts.size) if gone.nil?
       if (after[k + 2] & bit_of(insts[k].defs[0].reg)) == 0_u64 # memory-update-dead
         gone[k] = true
         gone[k + 1] = true
@@ -833,8 +804,8 @@ end
 # The sum's own flags are the same, but for the carry of the second, a borrow.
 def fold_carried_bits(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
-  after = [] of UInt64
-  gone = [] of Bool
+  after = nil.as(Array(UInt64)?)
+  gone = nil.as(Array(Bool)?)
   removed = 0
   k = 2
   while k < insts.size
@@ -844,10 +815,8 @@ def fold_carried_bits(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
     if amd64_op(sum.opcode) == XOp::Add && amd64_op(bit.opcode) == XOp::Setcc && amd64_op(zero.opcode) == XOp::MovImm && (bit.cond == 2 || bit.cond == 3) && zero.imm == 0_i64
       r = bit.defs[0].reg
       if zero.defs[0].reg == r && sum.uses[1].reg == r && sum.uses[0].reg != r && sum.defs[0].kind == OperandKind::Physical # carried-bit-operands
-        if after.empty?
-          after = live_after_each(block, succs, rows)
-          gone = Array(Bool).new(insts.size, false)
-        end
+        after = live_after_each(block, succs, rows) if after.nil?
+        gone = bool_row(insts.size) if gone.nil?
         if (after[k] & bit_of(r)) == 0_u64 && (bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead
           m = MInst.new(XOp::CarryImm.value.to_i32)
           m.size = sum.size
@@ -874,18 +843,16 @@ end
 def fold_memory_operands(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
   return 0 if insts.size < 2
-  after = [] of UInt64
-  gone = [] of Bool
+  after = nil.as(Array(UInt64)?)
+  gone = nil.as(Array(Bool)?)
   removed = 0
   k = 0
   while k + 1 < insts.size
     load = insts[k]
     lop = amd64_op(load.opcode)
     if (lop == XOp::Load || lop == XOp::LoadIdx || lop == XOp::LoadSym || lop == XOp::LoadTpOff) && load.asm.nil? && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.all? { |u| u.kind == OperandKind::Physical }
-      if after.empty?
-        after = live_after_each(block, succs, rows)
-        gone = Array(Bool).new(insts.size, false)
-      end
+      after = live_after_each(block, succs, rows) if after.nil?
+      gone = bool_row(insts.size) if gone.nil?
       r = load.defs[0].reg
       bases = 0_u64
       load.uses.each { |u| bases = bases | bit_of(u.reg) }
@@ -1026,7 +993,7 @@ end
 def fold_copied_sums(block : MBlock) : Int32
   insts = block.insts
   return 0 if insts.size < 2
-  gone = [] of Bool
+  gone = nil.as(Array(Bool)?)
   removed = 0
   k = 0
   while k + 1 < insts.size
@@ -1042,7 +1009,7 @@ def fold_copied_sums(block : MBlock) : Int32
         m.loc = sum.loc
         m.uses[0] = copy.uses[0]
         insts[k + 1] = m
-        gone = Array(Bool).new(insts.size, false) if gone.empty?
+        gone = bool_row(insts.size) if gone.nil?
         gone[k] = true
         removed = removed + 1
       elsif op != XOp::ImulImm && tied && a != d && a != 4 && a != 5 && !flags_wanted?(insts, k + 1) # sum-flags-unread
@@ -1063,7 +1030,7 @@ def fold_copied_sums(block : MBlock) : Int32
         unless m.nil?
           m.as(MInst).defs << sum.defs[0]
           insts[k + 1] = m.as(MInst)
-          gone = Array(Bool).new(insts.size, false) if gone.empty?
+          gone = bool_row(insts.size) if gone.nil?
           gone[k] = true
           removed = removed + 1
           k = k + 2

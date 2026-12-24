@@ -80,6 +80,18 @@ def collapse_same_targets(mod : Module, fn : Function) : Bool
   changed
 end
 
+# Whether the block is entered from one other alone, which goes nowhere else: only behind such a block is there one to merge.
+def ends_way?(fn : Function, block : Block) : Bool
+  return false if block.preds.size != 1 || block == fn.blocks[0]
+  pred = block.preds[0]
+  pred != block && pred.terminator.op == Op::Br
+end
+
+# Whether the block does nothing but branch, the one kind that is taken out of a way.
+def empty_hop?(fn : Function, block : Block) : Bool
+  block.insts.size == 1 && block.insts[0].op == Op::Br && block != fn.blocks[0]
+end
+
 class BlockMerger
   def initialize(@fn : Function)
     # Most blocks do not begin with a single-predecessor phi. Constructing a
@@ -784,8 +796,8 @@ pub def run_cfg_simplify(mod : Module, fn : Function) : Bool
   while true
     collapsed = collapse_same_targets(mod, fn)
     remove_unreachable(fn) if collapsed # the arms the test no longer reaches
-    merged = BlockMerger.new(fn).run
-    forwarded = EmptyBlockForwarder.new(fn).run
+    merged = fn.blocks.any? { |block| ends_way?(fn, block) } && BlockMerger.new(fn).run
+    forwarded = fn.blocks.any? { |block| empty_hop?(fn, block) } && EmptyBlockForwarder.new(fn).run
     threaded = thread_bool_phis(fn)
     threaded = true if TagThreader.new(fn).run
     break unless collapsed || merged || forwarded || threaded

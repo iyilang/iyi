@@ -1,7 +1,7 @@
 module compiler/native/mir_clean
 
 import compiler/native/mir::{MFunction, MInst, OperandKind, Role}
-import compiler/native/rows::{bool_row, int_row}
+import compiler/ir/rows::{bool_row, int_row}
 import compiler/native/target::{is_role?, invert_branch, block_branch?, table_branch?}
 import std/env::{ENV}
 

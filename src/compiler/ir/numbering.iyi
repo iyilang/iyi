@@ -3,6 +3,7 @@ module compiler/ir/numbering
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Block}
 import compiler/ir/function::{Function}
+import compiler/ir/rows::{bool_row, word_row, int_row}
 
 # Dense numbers for the values and the blocks of the function a pass works on, and the tables kept by them.
 #
@@ -92,6 +93,11 @@ pub class Numbering
   end
 end
 
+# What a table that holds nothing yet has for a row: one for all of them, and nothing is ever added to it.
+NO_WORDS   = [] of UInt64
+NO_NUMBERS = [] of Int32
+NO_FLAGS   = [] of Bool
+
 # The size of a table's row that must reach `place`: the values numbered now, and room for some to come. A table has no
 # row before it is written, so a pass may make one it seldom uses.
 def row_size(place : Int32, count : Int32) : Int32
@@ -106,7 +112,7 @@ pub class ValueSet
 
   def initialize
     @base = Numbering.value_base
-    @bits = [] of UInt64
+    @bits = NO_WORDS
   end
 
   def includes?(value : Value) : Bool
@@ -120,7 +126,7 @@ pub class ValueSet
   def add?(value : Value) : Bool
     place = Numbering.place(value, @base)
     word = place >> 6
-    @bits = widened(@bits, (row_size(place, Numbering.value_count) + 63) >> 6, 0_u64) if word >= @bits.size
+    @bits = wider_words(@bits, (row_size(place, Numbering.value_count) + 63) >> 6) if word >= @bits.size
     bit = 1_u64 << (place & 63)
     row = @bits[word]
     return false if row & bit != 0_u64
@@ -149,7 +155,7 @@ pub class ValueInts
 
   def initialize
     @base = Numbering.value_base
-    @row = [] of Int32
+    @row = NO_NUMBERS
   end
 
   # The value's number, -1 for none.
@@ -161,7 +167,7 @@ pub class ValueInts
 
   def []=(value : Value, number : Int32) : Int32
     place = Numbering.place(value, @base)
-    @row = widened(@row, row_size(place, Numbering.value_count), -1) if place >= @row.size
+    @row = wider_numbers(@row, row_size(place, Numbering.value_count)) if place >= @row.size
     @row[place] = number
   end
 
@@ -216,7 +222,7 @@ pub class BlockSet
 
   def initialize
     @base = Numbering.block_base
-    @row = [] of Bool
+    @row = NO_FLAGS
   end
 
   def includes?(block : Block) : Bool
@@ -227,7 +233,7 @@ pub class BlockSet
   # Adds the block, and answers whether it was new.
   def add?(block : Block) : Bool
     place = Numbering.block_place(block, @base)
-    @row = widened(@row, row_size(place, Numbering.block_count), false) if place >= @row.size
+    @row = wider_flags(@row, row_size(place, Numbering.block_count)) if place >= @row.size
     return false if @row[place]
     @row[place] = true
     true
@@ -252,7 +258,7 @@ pub class BlockInts
 
   def initialize
     @base = Numbering.block_base
-    @row = [] of Int32
+    @row = NO_NUMBERS
   end
 
   # The block's number, -1 for none.
@@ -264,7 +270,7 @@ pub class BlockInts
 
   def []=(block : Block, number : Int32) : Int32
     place = Numbering.block_place(block, @base)
-    @row = widened(@row, row_size(place, Numbering.block_count), -1) if place >= @row.size
+    @row = wider_numbers(@row, row_size(place, Numbering.block_count)) if place >= @row.size
     @row[place] = number
   end
 end
@@ -301,5 +307,24 @@ def widened(row : Array(T), size : Int32, fill : T) : Array(T) forall T
   while wider.size < size
     wider << fill
   end
+  wider
+end
+
+# The same for the rows that begin zeroed, or as -1.
+def wider_words(row : Array(UInt64), size : Int32) : Array(UInt64)
+  wider = word_row(size)
+  row.each_with_index { |element, k| wider[k] = element }
+  wider
+end
+
+def wider_flags(row : Array(Bool), size : Int32) : Array(Bool)
+  wider = bool_row(size)
+  row.each_with_index { |element, k| wider[k] = element }
+  wider
+end
+
+def wider_numbers(row : Array(Int32), size : Int32) : Array(Int32)
+  wider = int_row(size, -1)
+  row.each_with_index { |element, k| wider[k] = element }
   wider
 end

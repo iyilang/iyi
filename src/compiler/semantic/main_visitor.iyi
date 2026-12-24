@@ -4822,7 +4822,17 @@ pub class MainVisitor < TypeNodeHost
     end
     names = definition.free_vars || [] of String
     answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
-    return val_type if answer.error
+    if answer.error && (by_parts = CallMatch.restrict_by_parts(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound, nil))
+      answer = by_parts
+    end
+    if failure = answer.error
+      # A name nothing has fails the call its default is typed for, as an argument's restriction does.
+      return val_type if !failure.starts_with?("undefined constant ") || lookup_default_restriction?(restriction)
+      if CallMatch.evaluates_restriction?(type_node_system(@program), defining.as(ModuleType), @scope || defining, restriction, val_type)
+        refuse(node, ArgRestriction.unbound_name(restriction, failure))
+        return nil
+      end
+    end
     unless answer.type.nil?
       # Hosted binds the def's free variables the default's restriction names (AssignWithRestriction#restrict, main_visitor.cr
       # 968-972): `response : M.class = Nil` makes M Nil in the body, as a call's own argument would.
@@ -4844,6 +4854,9 @@ pub class MainVisitor < TypeNodeHost
         node.value = member.as(Path)
         return allowed_type
       end
+    elsif node.value.is_a?(NumberLiteral)
+      # Hosted casts a number to a type that is none, which leaves it as it is (check_automatic_cast given nil).
+      return val_type
     end
     refuse(node, "can't restrict #{val_type.to_s} to #{restriction}")
     nil
@@ -9681,6 +9694,18 @@ pub class MainVisitor < TypeNodeHost
             i = i + 1
             next
           end
+          if missing_name?(r, d)
+            left = CallMatch.restrict_by_parts(ts, (@program.def_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
+            if left.nil? || left.type.nil?
+              e_def << di
+              e_key << keys[i]
+              e_actual << arg_t
+              e_expected << WrittenRestriction.new(@program, r.to_s)
+              e_extra << false
+            end
+            i = i + 1
+            next
+          end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
@@ -9772,6 +9797,13 @@ pub class MainVisitor < TypeNodeHost
       arg_types_strs = args.map { |a| shown_name(type_of(a)) }
       told_overloads(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}", OverloadsHint.new(call_node, name, rec_type, listed, args))
     end
+  end
+
+  # Whether *restriction* of *definition* writes a name nothing has: a call it did not fail is told by what is written.
+  private def missing_name?(restriction : ASTNode, definition : Def) : Bool
+    return false if restriction.is_a?(Path) || restriction.is_a?(Self)
+    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.def_owner(definition) || @current_type, restriction)
+    found.is_a?(LookupError) && found.message.starts_with?("undefined constant ")
   end
 
   # What a refusal names a restriction by that holds a free variable (hosted compute_expected_type): the type it is with the

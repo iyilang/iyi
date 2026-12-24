@@ -91,6 +91,14 @@ impl Sink for Fanout
   end
 end
 
+# Its `new` takes a number as the member it fits.
+class Limit
+  getter to : Sink | Int64
+
+  def initialize(@to)
+  end
+end
+
 puts Access.parse("rw"), Access.parse("w").count, Access.parse("x").count
 puts Plain::RED.name, Plain::BLUE.name, Plain::BOTH.size, Plain::PAIR
 puts Point::ORIGIN.x + Point::ORIGIN.y, Point::UNIT.x + Point::UNIT.y
@@ -98,3 +106,4 @@ a, b = Buffer.new, Buffer.new
 f = Fanout.new([a, b] of Sink, b)
 Fanout.new([f] of Sink, a).write("x")
 puts a.text, b.text
+puts Limit.new(5).to.class, Limit.new(a).to.class

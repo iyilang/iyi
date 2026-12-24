@@ -15,6 +15,18 @@
 
 ### Added
 
+- **The self-hosted compiler builds for the other two targets from any of
+  the three hosts, and writes objects.** `iyi build --target
+  x86_64-pc-windows-msvc hello.iyi` on Linux writes the program Windows
+  runs, with no linker or SDK of Windows there, and the same goes for
+  `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`. `--cross-compile`
+  writes the object and prints the command that links it, `--emit obj`
+  writes it beside the program, `--link-flags` gives a Linux program's link
+  to the C compiler driver, and `--mattr` takes the instruction sets a CPU
+  has beyond the ones the code uses. `iyi mcp` serves the verbs as tools and
+  `iyi tool macro_code_coverage` reports the lines of macros that ran. What
+  needs LLVM or Crystal's library is refused in one sentence that says so.
+
 - **The self-hosted compiler answers the command line as hosted does.**
   `iyi help` and every verb's help, the version line, `init`, `env`,
   `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod
@@ -32,10 +44,10 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 606 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 614 command
   lines under both compilers in one fixture tree and compares streams,
-  status and files; 47 are not the same yet, each a line of
-  `bench/selfhost_tools.floor`, and nineteen broken copies are caught.
+  status and files; 36 are not the same yet, each a line of
+  `bench/selfhost_tools.floor`, and twenty-three broken copies are caught.
 
 - **The self-hosted compiler writes and reads a module's artifact, and
   answers what is asked of one.** `--emit-iyimod` in a build that generates

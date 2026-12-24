@@ -8,14 +8,16 @@ import compiler/command/cursor::{ContextTool, Cursor, ExpandTool, Implementation
 import compiler/command/dependencies::{DependencyPrinter}
 import compiler/command/driver::{CompilerOptions}
 import compiler/command/hierarchy::{HierarchyTool}
+import compiler/command/coverage_report::{MacroCoverageReport}
 import compiler/command/path_filter::{PathFilter}
 import compiler/command/source_tools::{TypesTool}
 import compiler/command/unreachable::{UnreachableTool}
 import compiler/compiler::{Compiler}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/trace::{MacroTrace}
 
 pub class ToolCommands
-  COMMANDS = ["vet", "tool unreachable", "tool dependencies", "tool types", "tool hierarchy", "tool implementations", "tool context", "tool expand"]
+  COMMANDS = ["vet", "tool unreachable", "tool dependencies", "tool types", "tool hierarchy", "tool implementations", "tool context", "tool expand", "tool macro_code_coverage"]
 
   def self.runs?(command : String) : Bool
     COMMANDS.includes?(command)
@@ -30,6 +32,7 @@ pub class ToolCommands
       return 1
     end
     MacroTrace.on = command == "tool expand"
+    return macro_coverage(compiler, opts) if command == "tool macro_code_coverage"
     return 1 unless Analysis.compile(compiler, opts)
     typed = compiler.analysed
     return 1 if typed.nil?
@@ -61,6 +64,15 @@ pub class ToolCommands
       ExpandTool.new(typed, cursor).run(json) if cursor
     end
     0
+  end
+
+  # What the macros evaluated is told of a program one of them stopped too.
+  private def self.macro_coverage(compiler : Compiler, opts : CompilerOptions) : Int32
+    MacroCoverage.on = true
+    compiled = Analysis.compile(compiler, opts)
+    return 1 unless compiled || MacroCoverage.stopped?
+    MacroCoverageReport.new(PathFilter.new(opts.includes, opts.excludes, compiler.loader.iyi_path.entries)).run
+    compiled ? 0 : 1
   end
 
   # The libraries, and every package the manifest builds from, are not the program's own.

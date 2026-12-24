@@ -576,6 +576,8 @@ pub class Loader
   # The other files the command named: each is part of the program, its top level run after those before it.
   property more_entries : Array(String) = [] of String
   property load_prelude : Bool
+  # The library a command line named in the prelude's place (`--prelude NAME`), when it is none this compiler has.
+  property missing_prelude : String? = nil
   # Expands a file's top-level `{% if %}` and `{% for %}` sites, so that a `require` is loaded only from the
   # branch the target's flags pick. One engine for the whole resolution: each site still gets a fresh interpreter.
   property macro_engine : MacroEngine
@@ -673,6 +675,8 @@ pub class Loader
         refuse_missing_prelude(cleaned_root)
       end
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
+    elsif named = @missing_prelude
+      refuse_foreign_prelude(named, cleaned_root)
     end
     resolve_file(cleaned_root, nil, true)
     @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
@@ -1210,6 +1214,14 @@ pub class Loader
     raise(ErrorTelling.note(message, message, written, 0, written.nil?)) if ErrorTelling.on?
     STDERR.puts "Error: #{message}"
     exit(1)
+  end
+
+  # `--prelude NAME` for a file that is not there, as hosted says it, or for one that is and cannot stand for iyi's.
+  private def refuse_foreign_prelude(name : String, root : String) : NoReturn
+    if @iyi_path.find(name, Loader.dirname(root), nil)
+      refuse_load("--prelude #{name}: the native compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)")
+    end
+    refuse_load("can't find file '#{name}'\n\nThis is the prelude `--crystal` gives a program: Crystal's standard library, a directory on the search path that iyi's own library does not need. The Windows zip does not include it; a checkout of iyi's source has it in `src`, and IYI_PATH can name that directory", Location.new(root, 1, 1))
   end
 
   # No directory of the search path has the prelude: told about the program's first line, with where it was looked for.

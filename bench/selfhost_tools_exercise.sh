@@ -168,6 +168,26 @@ prove_mutation "an artifact with a changed source is used" "$REPO/src/compiler/a
   'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
   -- asks "an artifact that is not its module" || status=1
 
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a program's object has no runtime" "$REPO/src/compiler/native/driver.iyi" \
+  '  object_bytes(merge_objects(objects[from, 2]))' '  object_bytes(merge_objects(objects[from, 1]))' \
+  -- asks "an object of a program is linked by the host's linker" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an arm of a macro's condition that did not run is not told" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      passed_over(ran ? mi.else : mi.then)' '      nil' \
+  -- asks "how often the lines of macros ran" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a tool that found something has failed" "$COMMAND/mcp.iyi" \
+  '    told(id, said, !answered?(name, said, ran.success?))' '    told(id, said, !ran.success?)' \
+  -- asks "the verbs as tools over a stream" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an error met by way of another def is told there" "$REPO/src/compiler/semantic/error_report.iyi" \
+  '      return refusals[i].origin if refusals[i].reason.object_id == message.object_id' '      return refusals[i] if refusals[i].reason.object_id == message.object_id' \
+  -- asks "an error several defs run into" || status=1
+
 echo "  $MUTATIONS_RUN mutations tried"
 echo
 if [ "$status" -eq 0 ]; then

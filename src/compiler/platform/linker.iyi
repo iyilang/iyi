@@ -239,9 +239,8 @@ pub class Linker
     mcpu : String = "",
     msvc_linker : String = "cl.exe",
     msvc_link_args : Array(String) = [] of String,
+    default_linker : String = "cc",
   ) : LinkCommandResult
-    default_linker = "cc"
-
     if target.msvc?
       # Discovery belongs to the caller. The formatter only uses its result.
       direct = direct_msvc_linker?(msvc_linker)

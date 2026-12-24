@@ -6,6 +6,7 @@ import compiler/foundation/location::{LocMark, MacroTexts}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -198,6 +199,7 @@ pub class MacroEngine
       end
       i = i + 1
     end
+    MacroCoverage.expanded(call, !interp.failure.nil?)
 
     rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
     rep.marks = interp.marks
@@ -258,6 +260,7 @@ pub class MacroEngine
       interp.bind_free_vars(bound)
     end
     interp.interpret(site)
+    MacroCoverage.expanded(site, !interp.failure.nil?)
 
     line = 0
     column = 0

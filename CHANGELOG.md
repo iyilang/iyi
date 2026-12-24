@@ -2823,6 +2823,20 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler builds a closure over a variable that a block
+  in a loop declares.** `while true; read do |line|; found = ...; defer
+  found.close; end; end` was refused, as if the loop assigned `found`
+  again; `tools/iyi-fetch` is such a program.
+- **The self-hosted compiler knows an overload's free variable when it takes
+  part of a union.** `x : T | Array(T)`, given `Array(Int32) | String`,
+  takes the array with `T` as `Int32`; `T` was `Array(Int32)` in the body.
+- **The self-hosted compiler calls `value`, `value=`, `+` and `address` on a
+  union of pointers.** Each was refused.
+- **The self-hosted compiler's programs no longer die after a method, a loop
+  or a block that a type test ends early.** A call on an abstract class
+  written after one ended in `can't execute` when the first concrete class
+  is an instance of a generic made further down. An `if` around a `return`
+  that no type passes is no longer refused.
 - **The self-hosted compiler takes code after a call that never returns.**
   The `!` of a call and an element of an array or hash literal, given a value
   such a call would have made, were refused though the code is dropped.

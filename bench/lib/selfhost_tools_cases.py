@@ -376,6 +376,8 @@ puts scale(LIMIT) # old
 """
 KIT = "cd mirror/example.com/me/kit && "
 r("packages", ["$", RELEASES], *[["$", KIT + c] for c in ("iyi mod release", "iyi mod release v0.1.0", "iyi mod release v0.1.2", "iyi mod release v0.2.0", "iyi mod release v1.0.0", "iyi mod release v2.0.0", "echo >> iyi.mod; iyi mod release v0.0.1", "iyi doc --json", "git worktree list | wc -l")], name="what the next release has to be", **M)
+# Nothing is gone from the module, and whoever implements its trait has one more method to write.
+r("packages", ["$", RELEASES], ["$", KIT + "git tag v0.2.0; sed -i 's/  abstract def side.*/&\\n  abstract def corners : Int32/' kit.iyi; git -c user.name=a -c user.email=a@b commit -qam four; iyi mod release"], name="a release that asks more of an implementer", **M)
 r("packages", ["$", RELEASES], ["$", KIT + "git tag v0.2.0"], *[["$", "cd user && " + c] for c in ("iyi get example.com/me/kit@v0.1.1", "iyi doc example.com/me/kit", "iyi mod context user.iyi", "iyi get example.com/me/kit", "iyi get example.com/me/kit@v0.1.0", "iyi doc example.com/me/kit/kit/extra")], name="what a get changes in what the project uses", **M)
 MOVES = r"""mkdir -p work
 cat > work/tally.iyi <<'X'
@@ -414,7 +416,7 @@ EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods 
 r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
 
 # A program as an object, for this host's linker and another one's.
-r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "cc crash.o -o linked -lm -rdynamic && ./linked; echo $?"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
+r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && ./linked; echo $?"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
 r("build flags", "build --emit obj -o adir/prog args.iyi", ["$", "cc adir/prog.o -o linked -rdynamic && echo in | ./linked a; echo $?; echo in | ./adir/prog a; echo $?"], ["$", "rm linked"], name="an object beside the program")
 r("build flags", *[f"build --cross-compile --target {t} hello.iyi" for t in ("x86_64-pc-windows-msvc", "x86_64-linux-gnu", "arm64-apple-macosx14.0", "zz")], "build --cross-compile --target x86_64-pc-windows-msvc --no-debug --link-flags /VERBOSE -o w hello.iyi",
   "build --cross-compile --static -o b.o hello.iyi", "build --cross-compile --release hello.iyi", "build --cross-compile --no-codegen hello.iyi", "build --mattr +avx2,-bmi --emit obj --no-codegen hello.iyi", name="objects of other targets")

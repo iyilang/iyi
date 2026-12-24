@@ -484,7 +484,7 @@ check_unsupported_options() {
   refuse_build --prelude --prelude prelude || failed=1
   refuse_build "can't find file 'other'" --prelude other || failed=1
   # The code generator has a description for the MSVC environment and no other Windows triple.
-  refuse_build x86_64-unknown-windows-gnu --target x86_64-pc-windows-gnu || failed=1
+  refuse_build x86_64-pc-windows-gnu --target x86_64-pc-windows-gnu || failed=1
   refuse_build aarch64-unknown-linux-gnu --target aarch64-unknown-linux-gnu || failed=1
   refuse_build "Invalid target triple: zz" --target zz || failed=1
   refuse_build --emit --emit llvm-ir || failed=1
@@ -592,8 +592,8 @@ check_accepted_options() {
 }
 
 # A program for each of the three targets, from this host. The one for this host is the program a build without --target
-# writes, byte for byte; the others are files of their target's format, and the object of each is one too. A program
-# built elsewhere for this host is compared by hand (SELFCOMPILE.md): the bytes are the same.
+# writes, byte for byte; the others are files of their target's format, and the object of each is one too. That
+# another host writes the same bytes for a target takes two hosts, and is not asked here.
 check_targets() {
   local triple exe obj magic
   mkdir -p "$WORK/targets/own" "$WORK/targets/named" || return 1

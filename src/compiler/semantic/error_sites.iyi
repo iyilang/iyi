@@ -120,15 +120,6 @@ pub class ErrorSites
     @@macro_raise_class
   end
 
-  # When the program is lowered: no sentence is told of its nodes any more, and a node leads to its type and so to all of it.
-  def self.forget_nodes : Nil
-    ErrorSites.reset
-    ErrorSites.forget_macro_raise
-    @@recent = [] of ErrorSite
-    @@recent_at = 0
-    nil
-  end
-
   # Before a program is loaded, which expands the sites at its top level.
   def self.forget_macro_raise : Nil
     @@macro_raise = nil
@@ -142,6 +133,8 @@ pub class ErrorSites
     @@calling = nil
     @@noted = [] of ErrorSite
     @@reading = nil
+    @@recent = [] of ErrorSite
+    @@recent_at = 0
     nil
   end
 

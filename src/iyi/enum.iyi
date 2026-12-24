@@ -1,24 +1,9 @@
-# What an `enum` can do — SPEC.md, "0.1.0", item 3.
+# What an `enum` can do - SPEC.md, "0.1.0", item 3.
 #
-# The compiler gives an enum exactly two methods: `value`, the integer the
-# member was numbered with, and `new`, which wraps one (`EnumType#initialize`).
-# Everything a program does with an enum is the library's, and until
-# `samples/iyi/enums.iyi` asked there was none of it — so the answers were
-# `Object`'s: `Level::Warn == Level::Warn` was **false**, `to_s` printed the
-# type's name, and `case level when Level::Warn` matched nothing, because a
-# `when` naming a member lowers to `Level::Warn === level` and `===` is `==`.
-# The compiler's own per-member question methods (`level.warn?`) call that
-# same `==`, and a `@[Flags]` enum's call `includes?`, so those were broken by
-# one gap apiece.
-#
-# `Enum` is predefined — it is what every enum's ancestor is, created before a
-# prelude line is read — so this reopens it the way `Range` and `String` are
-# reopened rather than declaring it.
-#
-# Read off the type at each instantiation: a method here is stencilled onto the
-# enum that calls it, so `@type` is that enum and `@type.constants` are its
-# members. Nothing walks a table at run time and nothing is allocated to answer
-# a name: `to_s` is a `case` over integers the compiler folds.
+# The compiler gives an enum `value` and `new`; the rest is the library's.
+# `Enum` is predefined, so this reopens it as `Range` and `String` are. Each
+# method is stencilled onto the calling enum: `@type.constants` are its members
+# and `to_s` is a `case` over integers the compiler folds.
 struct Enum
   # Equality is the value's, which is what makes every other name work: `!=`
   # and `===` are `Object`'s and both read this, `case` lowers to `===`, and

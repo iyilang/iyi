@@ -1,6 +1,6 @@
 module compiler/semantic/spawn_placement
 
-import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ProcPointer, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type}
@@ -10,8 +10,8 @@ import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/share::{ShareFacts, ShareProof}
 import compiler/semantic/share_boundary::{ShareBoundary, parallel_boundary, shared_block_boundary, spawn_boundary, thread_boundary, unit_boundary}
 import compiler/semantic/share_reach::{ShareReach}
+import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, VirtualMetaclassType}
-import compiler/types/intersect::{TypeIntersect}
 import compiler/types/indirection::{TypeIndirection}
 
 pub enum SpawnTarget
@@ -55,21 +55,20 @@ def spawn_target?(visitor : MainVisitor, definition : Def, receiver : Type?) : B
 end
 
 pub def spawn_call?(visitor : MainVisitor, call : Call) : Bool
+  definition = visitor.target_def?(call)
+  targets = visitor.dispatch_targets?(call)
+  # The targets' names say no for all but a few calls, without the receiver's type.
+  named = !definition.nil? && spawn_name?(definition.name)
+  named = targets.any? { |target| spawn_name?(target.definition.name) } if targets && !named
+  return false unless named
   receiver = visitor.call_receiver?(call)
   if receiver.nil?
     if obj = call.obj
       receiver = visitor.type_of?(obj)
     end
   end
-  if definition = visitor.target_def?(call)
-    return true if spawn_target?(visitor, definition, receiver)
-  end
-  if targets = visitor.dispatch_targets?(call)
-    targets.each do |target|
-      return true if spawn_target?(visitor, target.definition, receiver || target.receiver)
-    end
-  end
-  false
+  return true if definition && spawn_target?(visitor, definition, receiver)
+  targets ? targets.any? { |target| spawn_target?(visitor, target.definition, receiver || target.receiver) } : false
 end
 
 # Missing call bindings cannot establish either hosted's target or placement.
@@ -151,12 +150,7 @@ def spawn_static_is_a(visitor : MainVisitor, node : IsA) : Bool?
   obj_t = visitor.type_of?(node.obj)
   const_t = visitor.type_of?(node.const)
   return nil if obj_t.nil? || const_t.nil?
-  ot = TypeIndirection.remove_indirection(obj_t.as(Type))
-  ct = TypeIndirection.remove_indirection(const_t.as(Type))
-  filtered = TypeIntersect.common_descendent(visitor.program, ot, ct)
-  return false if filtered.nil?
-  return true if filtered.as(Type).full_name == ot.full_name
-  nil
+  TypeIndirection.decided_test(visitor.program, obj_t.as(Type), const_t.as(Type))
 end
 
 # The truthiness hosted cleanup knows of an expression once it has transformed it (cleanup_transformer.cr:231-274
@@ -345,6 +339,8 @@ pub class SpawnAnalysis
   getter boundary_ordered : Array(SpawnVerdict)
   getter pool_site : String?
   getter pool_proven : Bool
+  # The closures of the program's own code, where a site in it asked for them.
+  property root_facts : ClosureFacts? = nil
   # The first spawn the walk reaches that is not kept as written, whatever proves the pool after it (sidecar only).
   getter first_site : String?
 
@@ -691,6 +687,7 @@ class SpawnSiteCollector < Visitor
         facts.analyse_def(definition, @self_type)
       else
         facts.analyse_program(@root)
+        @analysis.root_facts ||= facts if @root.object_id == @share.root.object_id
       end
       @facts = facts
     end
@@ -732,7 +729,7 @@ class SpawnSiteCollector < Visitor
     return ShareProof.new(nil, nil) unless answer
     proof = @share.share.proof(answer)
     if why = proof.reason
-      return ShareProof.new("#{spelled_unit_spawn(call)} answers `#{answer}`, which is not Share: #{why}; what a task of a Unit answers leaves the unit while the unit lives on, and the unit no longer guards it. Answer a Share value - a count, a copy's numbers, a String (SPEC.md III.4.18)", nil)
+      return ShareProof.new("#{spelled_unit_spawn(call)} answers `#{TypeRenderer.type_name(answer)}`, which is not Share: #{why}; what a task of a Unit answers leaves the unit while the unit lives on, and the unit no longer guards it. Answer a Share value - a count, a copy's numbers, a String (SPEC.md III.4.18)", nil)
     end
     ShareProof.new(nil, proof.uncertain)
   end
@@ -898,7 +895,7 @@ class SpawnSiteCollector < Visitor
       proof = @share.share.proof(type.as(Type))
       if why = proof.reason
         alone = serial ? ", or pass `#{serial}: 1` so it stays on one thread" : ""
-        return ShareProof.new("#{share_called(owner, definition)} hands `#{param} : #{type}` to other threads, several at once, and it is not Share: #{why}. #{instead}#{alone} (SPEC.md III.4.4)", nil)
+        return ShareProof.new("#{share_called(owner, definition)} hands `#{param} : #{TypeRenderer.type_name(type)}` to other threads, several at once, and it is not Share: #{why}. #{instead}#{alone} (SPEC.md III.4.4)", nil)
       end
       if why = proof.uncertain
         return ShareProof.new(nil, why)
@@ -930,7 +927,7 @@ class SpawnSiteCollector < Visitor
     given.each do |type|
       proof = @share.share.proof(type)
       if why = proof.reason
-        return ShareProof.new("#{share_called(owner, definition)} hands its block `#{type}` on other threads, several at once, and it is not Share: #{why}. #{instead} (SPEC.md III.4.4)", nil)
+        return ShareProof.new("#{share_called(owner, definition)} hands its block `#{TypeRenderer.type_name(type)}` on other threads, several at once, and it is not Share: #{why}. #{instead} (SPEC.md III.4.4)", nil)
       end
       if why = proof.uncertain
         return ShareProof.new(nil, why)
@@ -958,7 +955,7 @@ class SpawnSiteCollector < Visitor
   private def check_closures_to_c(call : Call) : Nil
     message = "can't send closure to C function"
     unless @visitor.lib_call_target?(call)
-      return nil unless call.name.ends_with?('=') && (receiver = call.obj)
+      return nil unless call.name.ends_with?("=") && (receiver = call.obj)
       holder = @visitor.type_of?(receiver)
       return nil unless holder.is_a?(NonGenericClassType) && holder.as(NonGenericClassType).extern
       message = "can't set closure as C #{holder.type_desc} member"
@@ -970,6 +967,14 @@ class SpawnSiteCollector < Visitor
   private def check_closure(arg : ASTNode, message : String) : Nil
     if arg.is_a?(Expressions)
       arg.as(Expressions).expressions.each { |exp| check_closure(exp, message) }
+    elsif arg.is_a?(ProcPointer)
+      # `->work.run` holds `work`: hosted names the variable the pointer is written on.
+      held = arg.as(ProcPointer).obj
+      raise_at(arg, "#{message} (closured vars: #{held})") if held.is_a?(Var)
+      raise_at(arg, "#{message} (closured vars: self)") if held.is_a?(InstanceVar)
+      if expanded = @visitor.expansions[arg]?
+        check_closure(expanded, message)
+      end
     elsif arg.is_a?(Call)
       # A call that answers its captured block as it is.
       block = arg.as(Call).block
@@ -1048,7 +1053,7 @@ class SpawnSiteCollector < Visitor
       if result = @visitor.type_of?(call)
         proven = @share.share.proof(result.as(Type))
         if why = proven.reason
-          answer = ShareProof.new("#{name}##{definition.name} answers `#{result}`, which is not Share: #{why}; what a block behind the #{name}'s lock answers leaves the lock, and the lock no longer guards it. Answer a Share value - a count, a copy's numbers, a String - or use `lock`, which answers nil (SPEC.md III.4.4)", nil)
+          answer = ShareProof.new("#{name}##{definition.name} answers `#{TypeRenderer.type_name(result)}`, which is not Share: #{why}; what a block behind the #{name}'s lock answers leaves the lock, and the lock no longer guards it. Answer a Share value - a count, a copy's numbers, a String - or use `lock`, which answers nil (SPEC.md III.4.4)", nil)
         elsif why = proven.uncertain
           answer = ShareProof.new(nil, why)
         end
@@ -1111,6 +1116,7 @@ end
 # through the defs it calls (ShareReach). An answer this port cannot read as hosted does is `uncertain`, and the
 # spawn is refused rather than placed.
 pub class SpawnProofs
+  getter root : ASTNode
   getter share : ShareFacts
   @reach : ShareReach
   @written : Hash(UInt64, String)? = nil
@@ -1133,7 +1139,7 @@ pub class SpawnProofs
       proof = @share.proof(constant.type)
       if why = proof.reason
         @witness = constant.path
-        return ShareProof.new("#{subject} names the constant `#{constant.path} : #{constant.type}`, which is not Share: #{why} (SPEC.md III.4.5)#{boundary.or_alone}", nil)
+        return ShareProof.new("#{subject} names the constant `#{constant.path} : #{TypeRenderer.type_name(constant.type)}`, which is not Share: #{why} (SPEC.md III.4.5)#{boundary.or_alone}", nil)
       end
       if why = proof.uncertain
         return uncertain(why)
@@ -1162,7 +1168,7 @@ pub class SpawnProofs
       proof = @share.proof(type.as(Type))
       if why = proof.reason
         @witness = node
-        return ShareProof.new("#{subject} names the class variable `#{node.name} : #{type}`, which is not Share: #{why} (SPEC.md III.4.5)#{boundary.or_alone}", nil)
+        return ShareProof.new("#{subject} names the class variable `#{node.name} : #{TypeRenderer.type_name(type)}`, which is not Share: #{why} (SPEC.md III.4.5)#{boundary.or_alone}", nil)
       end
       if why = proof.uncertain
         return uncertain(why)
@@ -1174,9 +1180,9 @@ pub class SpawnProofs
       if why = proof.reason
         @witness = mention_of(walk, capture)
         if boundary.alone.empty?
-          return ShareProof.new("#{subject} captures `#{capture.name} : #{capture.type}`, which is not Share: #{why} (SPEC.md III.4.4)", nil)
+          return ShareProof.new("#{subject} captures `#{capture.name} : #{TypeRenderer.type_name(capture.type)}`, which is not Share: #{why} (SPEC.md III.4.4)", nil)
         end
-        return ShareProof.new("#{subject} captures `#{capture.name} : #{capture.type}`, which is not Share: #{why}. Put it behind a lock, a `Mutex(#{capture.type})` (std/mutex), or #{boundary.alone} (SPEC.md III.4.4)", nil)
+        return ShareProof.new("#{subject} captures `#{capture.name} : #{TypeRenderer.type_name(capture.type)}`, which is not Share: #{why}. Put it behind a lock, a `Mutex(#{TypeRenderer.type_name(capture.type)})` (std/mutex), or #{boundary.alone} (SPEC.md III.4.4)", nil)
       end
       if why = proof.uncertain
         return uncertain(why)
@@ -1192,7 +1198,7 @@ pub class SpawnProofs
     if self_type = walk.self_capture
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why} #{boundary.consequence}", nil)
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why} #{boundary.consequence}", nil)
       end
       if why = proof.uncertain
         return uncertain(why)
@@ -1214,7 +1220,7 @@ pub class SpawnProofs
         path = item.path.map { |step| "`#{@reach.called(step)}`" }
         path << "`#{named.use}`"
         where = named.constant ? "the constant" : "the class variable"
-        return ShareProof.new("the block reaches #{where} `#{named.label} : #{named.type}` through #{path.join(" → ")}, and it is not Share: #{why}; if every thread may reach it safely - every write is before the first parallel task starts, or behind one `Mutex#lock` on a constant or a class variable - say why on it with `@[SafeReach(\"...\")]`, which the compiler proves (SPEC.md III.4.4)", nil)
+        return ShareProof.new("the block reaches #{where} `#{named.label} : #{TypeRenderer.type_name(named.type)}` through #{path.join(" → ")}, and it is not Share: #{why}; if every thread may reach it safely - every write is before the first parallel task starts, or behind one `Mutex#lock` on a constant or a class variable - say why on it with `@[SafeReach(\"...\")]`, which the compiler proves (SPEC.md III.4.4)", nil)
       end
       if why = proof.uncertain
         return uncertain("the block reaches `#{named.label}`: #{why}")
@@ -1240,7 +1246,7 @@ pub class SpawnProofs
       if at = call.location
         place = "#{File.basename(at.filename)}:#{at.macro_expansion ? at.site_line : at.line_number}"
       end
-      return ShareProof.new("#{boundary.subject} (#{place}) reaches `#{named.label} : #{named.type}` (not Share) through #{path.join(" → ")}: #{why}. A parallel unit may not reach module state that is not Share (SPEC.md III.4.5). Keep the value behind a `Mutex` (std/mutex), or, when every thread may reach it safely - every write is before the first parallel task starts, or behind one `Mutex#lock` on a constant or a class variable - say why on #{where}: `@[SafeReach(\"...\")]`, which the compiler proves", nil)
+      return ShareProof.new("#{boundary.subject} (#{place}) reaches `#{named.label} : #{TypeRenderer.type_name(named.type)}` (not Share) through #{path.join(" → ")}: #{why}. A parallel unit may not reach module state that is not Share (SPEC.md III.4.5). Keep the value behind a `Mutex` (std/mutex), or, when every thread may reach it safely - every write is before the first parallel task starts, or behind one `Mutex#lock` on a constant or a class variable - say why on #{where}: `@[SafeReach(\"...\")]`, which the compiler proves", nil)
     end
     ShareProof.new(nil, nil)
   end
@@ -1254,7 +1260,7 @@ pub class SpawnProofs
       proof = @share.proof(constant.type)
       if why = proof.reason
         @witness = constant.path
-        return ShareProof.new("#{subject} names the constant `#{constant.path} : #{constant.type}`, which is not Share: #{why}; #{consequence}", nil)
+        return ShareProof.new("#{subject} names the constant `#{constant.path} : #{TypeRenderer.type_name(constant.type)}`, which is not Share: #{why}; #{consequence}", nil)
       end
       if why = proof.uncertain
         return uncertain(why)
@@ -1268,7 +1274,7 @@ pub class SpawnProofs
       proof = @share.proof(type.as(Type))
       if why = proof.reason
         @witness = node
-        return ShareProof.new("#{subject} names the class variable `#{node.name} : #{type}`, which is not Share: #{why}; #{consequence}", nil)
+        return ShareProof.new("#{subject} names the class variable `#{node.name} : #{TypeRenderer.type_name(type)}`, which is not Share: #{why}; #{consequence}", nil)
       end
       if why = proof.uncertain
         return uncertain(why)
@@ -1278,7 +1284,7 @@ pub class SpawnProofs
       proof = @share.proof(capture.type)
       if why = proof.reason
         @witness = mention_of(walk, capture)
-        return ShareProof.new("#{subject} captures `#{capture.name} : #{capture.type}`, which is not Share: #{why}; #{consequence}", nil)
+        return ShareProof.new("#{subject} captures `#{capture.name} : #{TypeRenderer.type_name(capture.type)}`, which is not Share: #{why}; #{consequence}", nil)
       end
       if why = proof.uncertain
         return uncertain(why)
@@ -1287,7 +1293,7 @@ pub class SpawnProofs
     if self_type = walk.self_capture
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why}; #{consequence}", nil)
       end
       if why = proof.uncertain
         return uncertain(why)

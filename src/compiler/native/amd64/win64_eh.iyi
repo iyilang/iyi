@@ -81,7 +81,7 @@ class EhAnalysis
 
   def initialize(@fn : Function, @reachable : Array(Bool))
     @failure = nil
-    @index = Hash(String, Int32).new
+    @index = Hash(Block, Int32).new
     @block_of = Hash(Inst, Int32).new
     @preds = [] of Array(Int32)
     @pad_of_block = [] of Inst?
@@ -108,7 +108,7 @@ class EhAnalysis
   end
 
   def block_index(b : Block) : Int32
-    @index[b.name]
+    @index[b]
   end
 
   # The blocks a terminator can pass control to, the unwinder's edges included.
@@ -122,7 +122,7 @@ class EhAnalysis
   def index_blocks : Nil
     k = 0
     @fn.blocks.each do |b|
-      @index[b.name] = k
+      @index[b] = k
       @preds << ([] of Int32)
       @color << -2
       first = b.first_instruction

@@ -21,9 +21,8 @@ module compiler/lower/cast
 #   - tuple and named-tuple narrowing: each field is downcast into fresh target storage.
 #   - `type_id_value`: the type id of a type, read from its global `@"<Name>:type_id"` as the
 #     hosted `type_id` does (an internal constant global, loaded).
-# Refused by name: union copies requiring compatible-member casts other than a tuple's or different
-# alignment, nil into a virtual slot, indirectly passed values or tuple elements, and conversions
-# not covered below.
+# Refused by name: union copies requiring compatible-member casts other than a tuple's, nil into a virtual slot,
+# indirectly passed values or tuple elements, and conversions not covered below.
 
 import compiler/foundation/errors::{raise}
 import compiler/ir/function::{Function, Global, Linkage}
@@ -430,6 +429,12 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
     store_in_union(low, target, pointer, value_type, value)
     return
   end
+  if target.is_a?(ProcInstanceType) && value_type.is_a?(MixedUnionType)
+    # Procs that differ only in a result nobody reads (`Proc(Int32, Nil)`): each member is the same pair in the value area.
+    held = union_value_ptr(low, low.typer.llvm_type(value_type), aggregate_pointer(low, value_type, value))
+    store_aligned(low, load_aligned(low, low.typer.llvm_type(target), held), pointer)
+    return
+  end
   if value_type.is_a?(UnionType)
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name} (union into a non-mixed target, hosted assign_distinct)")
     return
@@ -534,7 +539,7 @@ end
 # union is a member of the target and the two have the same alignment: the value's bytes are
 # copied (hosted `assign_distinct_union_types`, the copy branch). A different alignment needs
 # `store_union_in_union` (a memcpy of the value area), and a member the target lacks needs a
-# compatible-type cast (tuples); both are refused by name.
+# compatible-type cast (tuples), which is refused by name.
 pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnionType, value_type : MixedUnionType, value : Value) : Nil
   # Hosted needs_value_cast_inside_union?: the tuples and named tuples of the value that the target lacks but holds a
   # compatible member for are converted to it where the value's type id says so (cast.cr:124-166).
@@ -560,10 +565,6 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
   end
   to_ir = low.typer.llvm_type(target)
   from_ir = low.typer.llvm_type(value_type)
-  if low.typer.align_of(to_ir) != low.typer.align_of(from_ir)
-    pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: different alignment (hosted store_union_in_union, memcpy)")
-    return
-  end
   exit_block : Block? = nil
   unless casts.empty?
     source = aggregate_pointer(low, value_type, value)
@@ -585,7 +586,9 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
   end
   # Hosted assign_distinct_union_types: `store_value from_pointer, from_type, ...`, a memory copy for a union passed
   # indirectly.
-  if low.typer.passed_indirectly?(value_type)
+  if low.typer.align_of(to_ir) != low.typer.align_of(from_ir)
+    store_union_in_union(low, to_ir, pointer, from_ir, aggregate_pointer(low, value_type, value))
+  elsif low.typer.passed_indirectly?(value_type)
     store_indirect_value(low, value, value_type, pointer, false)
   else
     if value.type == low.module.types.ptr(0)
@@ -595,7 +598,9 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
     end
     clear_value_holes(low, pointer, value_type)
   end
-  clear_union_holes(low, to_ir, pointer, low.typer.size_of(mixed_union_value_area(from_ir)))
+  if low.typer.align_of(to_ir) == low.typer.align_of(from_ir)
+    clear_union_holes(low, to_ir, pointer, low.typer.size_of(mixed_union_value_area(from_ir)))
+  end
   if exit = exit_block
     low.builder.br(exit)
     low.builder.position_at_end(exit)
@@ -816,6 +821,8 @@ end
 pub def downcast_distinct(low : Lowerer, value : Value, to_type : Type, from_type : Type) : Value
   to_type = specialize_mixed_union(TypeIndirection.remove_indirection(to_type))
   from_type = specialize_mixed_union(TypeIndirection.remove_indirection(from_type))
+  # Hosted downcast compares the two without their indirection: a virtual struct with one subclass is that subclass.
+  return value if from_type == to_type
   # Hosted downcast_distinct uses unchecked numeric conversion for arguments
   # whose automatic cast was already accepted by the semantic matcher.
   from_kind = primitive_kind(from_type)
@@ -970,14 +977,21 @@ def copy_mixed_union(low : Lowerer, value : Value, target : MixedUnionType, sour
     return value
   end
   result = low.alloca(to_ir, "")
+  store_union_in_union(low, to_ir, result, from_ir, value)
+  result
+end
+
+# Hosted store_union_in_union: the tag and the value area copied one by one, for two unions of different alignment, whose
+# value areas are not at the same offset (one that holds an Int128 and one that does not).
+def store_union_in_union(low : Lowerer, to_ir : IrType, pointer : Value, from_ir : IrType, value : Value) : Nil
   tag = load_aligned(low, low.module.types.int32, union_type_id_ptr(low, from_ir, value))
-  store_aligned(low, tag, union_type_id_ptr(low, to_ir, result))
+  store_aligned(low, tag, union_type_id_ptr(low, to_ir, pointer))
   from_area = mixed_union_value_area(from_ir)
   to_area = mixed_union_value_area(to_ir)
   size = low.typer.size_of(from_area)
   to_size = low.typer.size_of(to_area)
   size = to_size if to_size < size
-  dest = union_value_ptr(low, to_ir, result)
+  dest = union_value_ptr(low, to_ir, pointer)
   src = union_value_ptr(low, from_ir, value)
   dest_align = Attribute.new("align", low.typer.access_align(to_area).to_u64, nil, nil)
   src_align = Attribute.new("align", low.typer.access_align(from_area).to_u64, nil, nil)
@@ -986,8 +1000,7 @@ def copy_mixed_union(low : Lowerer, value : Value, target : MixedUnionType, sour
   count = low.builder.const_int(low.typer.size_t, size)
   volatile = low.builder.const_int(low.module.types.int1, 0_i64)
   low.builder.intrinsic_with(IntrinsicId::Memcpy, [ptr, ptr, low.typer.size_t] of IrType, [dest, src, count, volatile] of Value, attrs)
-  clear_union_holes(low, to_ir, result, size)
-  result
+  clear_union_holes(low, to_ir, pointer, size)
 end
 
 # The hosted `downcast_distinct(to, MixedUnionType)`: the value area read at the target's type.

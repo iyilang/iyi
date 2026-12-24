@@ -63,8 +63,8 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 37,491 lines, of which 4,857 are the library held to the 4,857 ceiling (7,766 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 158,081 lines of Crystal |
+| iyi's own prelude | 37,705 lines, of which 4,857 are the library held to the 4,857 ceiling (7,827 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| hosted compiler | 159,115 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -88,7 +88,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 37,491 lines
+> "No standard library worth the name" is still true of iyi's own 37,705 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -270,7 +270,7 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 37,491 lines,
+**3. A deliberately tiny prelude, written in iyi. Done: 37,705 lines,
 primitives included, of which the library is 4,857.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
@@ -304,9 +304,9 @@ the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
 **4,857 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 2,909 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 2,970 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,766 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,827 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -495,7 +495,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **2,909 lines**
+exists for the same reason, the platform floor measures **2,970 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -1179,9 +1179,9 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 158,081 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,491-line own prelude + 154,182 in std |
-| Specs | 21,146 lines | 19,677 for iyi |
+| Compiler | 24,984 lines, **written in Crystal** | 159,115 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 37,705-line own prelude + 159,248 in std |
+| Specs | 21,146 lines | 19,778 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |
@@ -2386,6 +2386,18 @@ language already had:
   no libgcc — the dependency floor does not move, which is what III.10's
   "own the walk" row turns out to cost: nothing, because III.1 left
   only panics to unwind and a list is a walk you can own outright.
+- **A program may ask to be told.** `IyiPanic.hook`, a proc set once
+  before any task starts, is called with an `IyiPanic::Report` - the
+  message and the `raise`'s file and line - on the task that panicked,
+  after the report is printed and before the defers. It may run on any
+  thread, so what it writes is held to III.4.5 as a parallel task's is.
+  It is for recording - a crash report, a log -
+  and never for resuming: it answers nothing, and the task dies all the
+  same. It hears the library's own site, which the report leaves out. It
+  is called once for each task that dies, so a panic no one reads is
+  heard again as its owner's `a task panicked: ...`. A panic inside it is
+  printed, does not call it again, and leaves the unwind and the task's
+  message as they were. A stack overflow unwinds nothing and is not told.
 - **A panicking task dies alone.** Its defers run, its group is told on
   the child's own stack, the siblings are cancelled — the same policy a
   returned error triggers (III.4.3) — and the fiber is never scheduled
@@ -8182,6 +8194,17 @@ so there is no second kind of line to keep in step. `iyi.sum` keeps one
 entry per module that builds. `--check` writes nothing and exits 1 when a
 change is due.
 
+**`iyi mod graph` and `iyi mod why` read the graph MVS walks.** `graph`
+prints one edge per requirement the resolver read: the root module names
+each line without a version of its own, and a dependency is named at the
+exact version whose manifest wrote the edge, including a version another
+minimum outbids because its requirements still count. `why MODULE` names
+the selected version - the highest minimum - and every requirement that
+asks for the module, each with a path from the root to the manifest that
+wrote it; a requirement read from an outbid manifest is included too. A
+module nothing requires is named as such rather than handed an empty
+answer, and neither verb writes `iyi.mod` or `iyi.sum`.
+
 **A package's reach is said when it arrives and when it moves.** Go's
 `go get` names the version and nothing about what came with it; an
 upgrade that starts opening sockets reads the same as one that fixed a
@@ -8651,28 +8674,28 @@ than they fix. A collector on the compiler binary is the ancestor
 library III.9 spent a release shedding, and it taxes every one-shot
 build (the Makefile's own measure: 29% more peak memory). A second
 binary with a collector keeps the floor but adds an exception to it.
-What the daemon does needs neither: **analyse, work, exit, and let the
-next process be the forgetting.** So `iyi lsp` is two processes — a
-proxy that speaks the protocol and keeps the open buffers, and a worker
-(`iyi lsp --worker`, today's server unchanged) that compiles and is
-*retired*: when it has cost half a gigabyte, which it measures and says
-(`iyi/footprint`), or when the wire has been quiet for two seconds, so
-the replacement's first compile is paid out of the silence instead of
-the next keystroke. A worker with a request in flight is never retired,
-which is what keeps the code lens that runs the person's program from
-being killed to save memory. The result is a session whose cost is what
-is open rather than how long it has been open: the same forty edits
-peak at 518 MB and rest at **95–112 MB**, measured by
-`bench/lsp_memory.py`, whose `--direct` flag drives the single process
-so the numbers it rules out stay reproducible rather than remembered.
-Two properties fell out and are worth as much as the megabytes: a
-front-end crash is now one bad answer — whoever was waiting is told
-`-32603` and the next question is answered by a fresh worker, where
-before the session died with the process — and the proxy is small
-enough to be boring, because it parses four notifications and two
-requests and relays everything else as bytes, malformed frames
-included, so the protocol's refusals still come from the one place that
-implements them.
+What the daemon does needs neither: analyse, work, exit, and let the next
+process forget. `iyi lsp` is a proxy that speaks the protocol and keeps
+the open buffers, plus a worker (`iyi lsp --worker`) that compiles.
+The proxy admits one ordinary turn at a time and observes its private
+fence before admitting another. It retires an idle worker after reported
+memory growth crosses its threshold or after two seconds of quiet. A
+request still owed an answer keeps its worker alive, so a code lens
+running the person's program is not killed to save memory. A successor
+receives the dispatched buffer versions before it takes the next turn.
+If a worker dies before it gets permission to analyze an edit, the
+successor checks the current full text and version. It does not apply
+the incremental ranges twice. An analysis already granted is not
+replayed automatically: the text itself may have caused the crash.
+
+For the forty-edit workload measured by `bench/lsp_memory.py`, the tree
+peaked at 518 MB and rested at 95-112 MB. The gate also drives a
+25-document restore and pipelined typing, checking answers, queueing and
+process-tree RSS. The queue stores waiting frames in the proxy; neither
+its size nor the memory used by one analysis has an absolute byte cap.
+A front-end crash reports `-32603` to requests it interrupted, and the
+next request can start a new worker. Malformed frames still reach the
+worker's protocol handler.
 
 #### 3. The rest of the verbs, and which are design consequences
 
@@ -10199,12 +10222,12 @@ the runtime's aside - are marked: the compiler writes the list into the
 binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
-**Where the repository stands.** `src/std` has 86 marked modules of
-123, every reason read and rewritten by hand from `iyi fix`'s starting
+**Where the repository stands.** `src/std` has 87 marked modules of
+124, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-106 marked programs of 248, and none of `samples/iyi`'s 28 programs
+107 marked programs of 248, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10231,8 +10254,8 @@ warning, which keeps the set honest, and splitting raw code into a small
 module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
-and a mark per declaration 1,535, 469 and 258 defs, against 86, 15 and
-106 module marks.
+and a mark per declaration 1,535, 469 and 258 defs, against 87, 15 and
+107 module marks.
 
 ---
 
@@ -14559,7 +14582,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 37,491-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 37,705-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

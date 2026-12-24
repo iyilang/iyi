@@ -1,11 +1,12 @@
 module compiler/macros/engine
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Macro, MacroLiteral, Path}
+import compiler/syntax/ast::{Alias, AnnotationDef, ASTNode, Assign, Call, ClassDef, Def, EnumDef, Expressions, FunDef, Macro, MacroLiteral, ModuleDef, Path}
 import compiler/foundation/location::{LocMark, MacroTexts}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -54,6 +55,19 @@ pub class MacroOrigin < Visitor
       end
     end
     true
+  end
+end
+
+# The comment above a macro call is the comment of what the call declares (hosted PropagateDocVisitor).
+class MacroDoc < Visitor
+  def initialize(@doc : String)
+  end
+
+  def visit(node : ASTNode) : Bool
+    declares = node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(EnumDef) || node.is_a?(Def) || node.is_a?(FunDef) ||
+               node.is_a?(Macro) || node.is_a?(AnnotationDef) || node.is_a?(Alias) || node.is_a?(Assign) || node.is_a?(Call)
+    node.doc = node.doc || @doc if declares
+    !declares
   end
 end
 
@@ -185,6 +199,7 @@ pub class MacroEngine
       end
       i = i + 1
     end
+    MacroCoverage.expanded(call, !interp.failure.nil?)
 
     rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
     rep.marks = interp.marks
@@ -245,6 +260,7 @@ pub class MacroEngine
       interp.bind_free_vars(bound)
     end
     interp.interpret(site)
+    MacroCoverage.expanded(site, !interp.failure.nil?)
 
     line = 0
     column = 0
@@ -333,6 +349,9 @@ pub class MacroEngine
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
     parser.visibility = call.visibility
     node = parser.parse
+    if doc = call.doc
+      node.accept(MacroDoc.new(doc))
+    end
     origin = MacroEngine.file_of(a_macro.location)
     node.accept(MacroOrigin.new(origin.empty? ? file : origin))
     normalizing = Normalizer.new(normalizer)

@@ -9,11 +9,15 @@
 @[Unsafe("reads source files through the C library's file calls declared in its lib, which the compiler does not check")]
 module compiler/loader
 
+import compiler/artifact/declarations::{Declarations, HeaderMarker}
+import compiler/artifact/iyimod::{Artifact}
+import compiler/artifact/shelf::{ArtifactShelf}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
 import std/dir::{Dir}
@@ -225,7 +229,7 @@ pub class IyiPath
       cleaned = Loader.collapse(cleaned) if expand
       # A directory named like a candidate is no file (hosted asks File.file?).
       BuildInputs.observe(cleaned)
-      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)
+      return cleaned if EntrySource.file?(cleaned)
     end
     nil
   end
@@ -254,7 +258,7 @@ pub class IyiPath
       [".iyi", ".cr"].each do |ext|
         candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
         BuildInputs.observe(candidate)
-        return Loader.file_join(root[1], "#{mod_path}#{ext}") if File.exists?(candidate) && !Dir.exists?(candidate)
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if EntrySource.file?(candidate)
       end
     end
     nil
@@ -339,7 +343,7 @@ pub class IyiPath
     roots.each do |root|
       require_candidates(root, mod_path).each do |candidate|
         cleaned = Loader.collapse(Loader.clean_path(candidate))
-        return [cleaned] if File.exists?(cleaned) && !Dir.exists?(cleaned)
+        return [cleaned] if EntrySource.file?(cleaned)
       end
     end
     nil
@@ -569,9 +573,13 @@ pub class Loader
   property working_dir : String?
   property header_root : String?
   property project_root : String?
+  # The root `answer_from` was given, in place of the entry's directory.
+  @given_root : String? = nil
   # The other files the command named: each is part of the program, its top level run after those before it.
   property more_entries : Array(String) = [] of String
   property load_prelude : Bool
+  # The library a command line named in the prelude's place (`--prelude NAME`), when it is none this compiler has.
+  property missing_prelude : String? = nil
   # Expands a file's top-level `{% if %}` and `{% for %}` sites, so that a `require` is loaded only from the
   # branch the target's flags pick. One engine for the whole resolution: each site still gets a fresh interpreter.
   property macro_engine : MacroEngine
@@ -596,6 +604,10 @@ pub class Loader
   property module_packages : Hash(String, String)
   # A package's own short names, by its prefix (hosted `@iyi_package_short_names`).
   property package_short_names : Hash(String, Array(Tuple(String, String)))
+  # Where the imported modules' artifacts are read from, nil when none is.
+  property shelf : ArtifactShelf? = nil
+  # The artifact each module was read from in place of its source, by loaded name.
+  getter artifacts : Hash(String, Artifact) = Hash(String, Artifact).new
   # The imports being loaded, outermost first, by the path each resolved to: a refusal that is no one node's is told under
   # each of them (hosted `while importing "x"`, SemanticVisitor#import_file).
   property import_trail : Array(String)
@@ -658,7 +670,7 @@ pub class Loader
     read_modules(root_file, entry_text.is_a?(String) ? entry_text.as(String) : "") unless @modules_read
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
-    @project_root = Loader.dirname(cleaned_root)
+    @project_root = @given_root || Loader.dirname(cleaned_root)
     # The prelude a real build loads before the program, as a dependency, so the root's names resolve as they do there.
     # Off unless the caller asks: whole-program builds that do not need it stay as they were.
     if @load_prelude
@@ -668,7 +680,10 @@ pub class Loader
       end
       @ahead = ParseAhead.new(ahead_files(Loader.clean_path(prelude_fn), cleaned_root)) if ParseAhead.possible?
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
+    elsif named = @missing_prelude
+      refuse_foreign_prelude(named, cleaned_root)
     end
+    of_prelude = @modules.has_key?(spelling(cleaned_root))
     resolve_file(cleaned_root, nil, true)
     if ahead = @ahead
       ahead.forget
@@ -686,8 +701,9 @@ pub class Loader
         result << info
       end
     end
-    # The files a `macro finished` hook loads were read after the entry, which stays last.
-    if result.any? { |info| info.hooked }
+    # The files a `macro finished` hook loads were read after the entry, which stays last; one of the prelude's own files
+    # asked about was read before.
+    if of_prelude || result.any? { |info| info.hooked }
       entry = @modules[spelling(cleaned_root)]?
       ordered = [] of ModuleInfo
       result.each { |info| ordered << info unless info.hooked || (entry && info.object_id == entry.object_id) }
@@ -878,7 +894,7 @@ pub class Loader
     while at < queue.size
       name, package, checkout = queue[at]
       at += 1
-      next if seen.includes?(name)
+      next if seen.includes?(name) || name.ends_with?(".iyimod")
       seen.add(name)
       source = EntrySource.read?(name)
       next if source.nil?
@@ -925,6 +941,7 @@ pub class Loader
   private def resolve_file(filename : String, importing_file : String?, by_import : Bool, found_as : String? = nil, module_path : String? = nil) : Nil
     clean_fn = spelling(Loader.clean_path(filename))
     return if @modules.has_key?(clean_fn)
+    CompileStop.check
 
     if @import_stack.includes?(clean_fn)
       # A file being loaded is already required, as hosted marks it before it parses it: another require of it, in
@@ -965,7 +982,7 @@ pub class Loader
     end
 
     read_ahead = (ahead = @ahead) ? ahead.parsed?(clean_fn, source) : false
-    if !read_ahead && (at = ModZip.malformed_at(source))
+    if !read_ahead && !clean_fn.ends_with?(".iyimod") && (at = ModZip.malformed_at(source))
       shown = relative_to(HostNames.of(clean_fn), @working_dir || hosted_current_dir, {{ flag?(:win32) }})
       refuse_load("file '#{shown}' is not a valid iyi source file: Unexpected byte 0x#{source.byte_at(at).to_i32.to_s(16)} at position #{at}, malformed UTF-8", importing_file ? @loading_import : nil)
     end
@@ -976,16 +993,17 @@ pub class Loader
       @file_packages[clean_fn] = inside[0]
     end
 
-    package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
-    ast : ASTNode? = nil
-    if ahead = @ahead
-      ast = ahead.take(clean_fn, source, package_name)
-    end
-    if ast.nil?
-      parser = Parser.new(source, clean_fn)
-      parser.host_paths = true
-      parser.iyi_package_name = package_name
-      ast = parser.parse
+    if clean_fn.ends_with?(".iyimod")
+      source, ast = parse_artifact(clean_fn)
+    else
+      package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
+      ast = (ahead = @ahead) ? ahead.take(clean_fn, source, package_name) : nil
+      if ast.nil?
+        parser = Parser.new(source, clean_fn)
+        parser.host_paths = true
+        parser.iyi_package_name = package_name
+        ast = parser.parse
+      end
     end
 
     import_paths = [] of ImportEntry
@@ -1036,6 +1054,7 @@ pub class Loader
       host_raw : String? = nil
       target : ImportTarget? = nil
       if entry.is_import
+        @loading_written = entry.written
         chosen_target = resolve_import_target(mod_path)
         target = chosen_target
         if hit = chosen_target.file
@@ -1117,6 +1136,16 @@ pub class Loader
     info.exported_imports = exported_filenames
     @modules[clean_fn] = info
     @order << clean_fn
+  end
+
+  # The program's root and its packages, given by a caller whose entry is not in the project (hosted
+  # Compiler#iyi_project_root and #iyi_mod_table): imports are looked for under *root* first.
+  def answer_from(root : String, table : Array(Tuple(String, String))) : Nil
+    @given_root = root
+    @mod_table = table
+    @modules_read = true
+    manifest = File.join(root, Installer::MANIFEST)
+    @root_package = File.file?(manifest) ? {ModFile.parse(Installer.read(manifest), manifest).path, root} : nil
   end
 
   # Reads the manifest of the program *root_file* is the entry of, once, ahead of the resolution (the macros of the compile
@@ -1269,6 +1298,14 @@ pub class Loader
     exit(1)
   end
 
+  # `--prelude NAME` for a file that is not there, as hosted says it, or for one that is and cannot stand for iyi's.
+  private def refuse_foreign_prelude(name : String, root : String) : NoReturn
+    if @iyi_path.find(name, Loader.dirname(root), nil)
+      refuse_load("--prelude #{name}: the native compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)")
+    end
+    refuse_load("can't find file '#{name}'\n\nThis is the prelude `--crystal` gives a program: Crystal's standard library, a directory on the search path that iyi's own library does not need. The Windows zip does not include it; a checkout of iyi's source has it in `src`, and IYI_PATH can name that directory", Location.new(root, 1, 1))
+  end
+
   # No directory of the search path has the prelude: told about the program's first line, with where it was looked for.
   private def refuse_missing_prelude(root : String) : NoReturn
     searched = @iyi_path.entries
@@ -1330,6 +1367,9 @@ pub class Loader
     similar.nil? ? "" : "\nDid you mean `#{similar}`?"
   end
 
+  # Where the import being resolved is written.
+  @loading_written : Location? = nil
+
   private def resolve_import_target(written : String) : ImportTarget
     path = expand_short_name(written)
     package = resolve_package(path)
@@ -1363,6 +1403,13 @@ pub class Loader
       canonical = hit.prefix.ends_with?("/#{hit.inner}") ? hit.prefix : "#{hit.prefix}/#{hit.inner}"
       return ImportTarget.new(path, hit.file, hit.file, hit.file, canonical, {hit.prefix, hit.checkout})
     end
+    if shelf = @shelf
+      refusals = [] of String
+      kept = shelf.prefers_source && source_of(path) ? nil : shelf.find(path, ->(name : String) { source_of(name) },
+        ->(name : String, file : String) { root_package_name_for(name, file) || "" }, refusals)
+      refuse_load(refusals[0], @loading_written) unless refusals.empty?
+      return ImportTarget.new(path, kept, kept, kept) if kept
+    end
     # Inside a package only IYI_PATH is asked: what reaches there from a package is iyi's standard library.
     inside_package = !@package_stack.empty?
     relative = inside_package ? nil : @project_root
@@ -1374,6 +1421,30 @@ pub class Loader
       return ImportTarget.new(path, one, raw, host)
     end
     ImportTarget.new(path)
+  end
+
+  # The source file of the module *path*, or nil (hosted resolve_import).
+  private def source_of(path : String) : String?
+    inside_package = !@package_stack.empty?
+    @iyi_path.find(path, inside_package ? nil : @project_root, inside_package ? nil : @header_root, false)
+  end
+
+  # The module in the artifact at *file*, parsed from its declarations, with the nodes of its bodies where they were
+  # written.
+  private def parse_artifact(file : String) : {String, ASTNode}
+    refusals = [] of String
+    artifact = @shelf.as(ArtifactShelf).read(file, refusals)
+    refuse_load(refusals[0], @loading_import) if artifact.nil?
+    @artifacts[file] = artifact
+    declarations = Declarations.new(artifact, @shelf.as(ArtifactShelf).whole?)
+    source = declarations.module_text
+    parser = Parser.new(source, file)
+    parser.location_marks = declarations.marks unless declarations.marks.empty?
+    parser.iyi_package_name = artifact.package_name.empty? ? nil : artifact.package_name
+    @module_packages[artifact.module_name] = artifact.package_name unless artifact.package_name.empty?
+    ast = parser.parse
+    ast.accept(HeaderMarker.new)
+    {source, ast}
   end
 
   # The `require`s the `macro finished` hooks write (hosted process_finished_hooks: each hook is expanded once everything is

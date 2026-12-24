@@ -49,6 +49,10 @@ pub class MacroTexts
   def self.at(index : Int32) : MacroText
     @@texts[index]
   end
+
+  def self.reset : Nil
+    @@texts = [MacroText.new("", "", nil, nil)]
+  end
 end
 
 # The two tables. A place is made by the lexer and the macro engine, one task at a time (a phase runs as one task), so
@@ -76,6 +80,20 @@ pub class LocationTable
   @@extra_index : Hash(Int64, Array(Int32)) = Hash(Int64, Array(Int32)).new
   @[UnsafeReach("a file parsed beside others has its index before the parses start, and what a macro or a pragma adds ends such a parse (Parser#read_apart): the parses add nothing here")]
   @@last_extra : Int32 = 0
+
+  # Forgets every place, for a process that compiles again and again (`iyi lsp`): no place made before may be read after.
+  def self.reset : Nil
+    @@files = [LocationFile.new("", "", false)]
+    @@named = Hash(String, Array(Int32)).new
+    @@last_name = ""
+    @@last_origin = ""
+    @@last_pragma = false
+    @@last_index = 0
+    @@extras = [LocationExtra.new(false, 0, 0, 0, 0)]
+    @@extra_index = Hash(Int64, Array(Int32)).new
+    @@last_extra = 0
+    MacroTexts.reset
+  end
 
   def self.file(index : Int32) : LocationFile
     @@files[index]

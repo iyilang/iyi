@@ -1,0 +1,29 @@
+@[Unsafe("a minimal pool runtime: the slow half of a preemption check and the entry")]
+require "../../../../../src/iyi/primitives"
+
+class IyiHeap
+end
+
+class IyiRuntimeLock
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+lib LibIyiMain
+  fun __iyi_main(argc : Int32, argv : UInt8**) : Void*
+end
+
+@[NoInline]
+fun __iyi_preempt : Nil
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibIyiMain.__iyi_main(argc, argv)
+  0
+end
+
+def finish(status : Int32) : NoReturn
+  LibC.exit(status)
+end

@@ -167,6 +167,11 @@ plain_clone = plain_nt.clone
 assert_true plain_clone == plain_nt, "clone of plain values"
 mixed_clone = {n: 7, item: box}.clone
 assert_true mixed_clone[:n] == 7 && mixed_clone[:item].val == 42 && mixed_clone[:item] != box, "clone of a plain value beside a cloneable one"
+list_nt = {list: [1], n: 2}
+list_clone = list_nt.clone
+list_clone[:list] << 3
+assert_true list_nt[:list] == [1], "clone copies an array value"
+assert_true list_clone[:list] == [1, 3], "the clone's array takes its own append"
 puts "  merge, reverse_merge, to_a, to_h, and clone"
 
 puts "\n== edges"

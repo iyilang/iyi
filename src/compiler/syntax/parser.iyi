@@ -184,6 +184,18 @@ pub class Parser < Lexer
   # consume_delimiter returns them with the delimiter state): `/a/i`, `/a b/x`.
   @regex_options : RegexOptions = RegexOptions::None
 
+  # Whether the comments above declarations are kept on their nodes (hosted Program#wants_doc): what `iyi doc` and an
+  # artifact show. Set for a compile that writes one (Compiler), and read by every parser made during it.
+  @@keeps_docs : Bool = false
+
+  def self.keeps_docs=(value : Bool) : Bool
+    @@keeps_docs = value
+  end
+
+  def self.keeps_docs? : Bool
+    @@keeps_docs
+  end
+
   def self.parse(str : String, string_pool : StringPool? = nil, var_scopes : Array(Set(String)) = [Set(String).new]) : ASTNode
     new(str, "", string_pool, var_scopes).parse
   end
@@ -194,8 +206,8 @@ pub class Parser < Lexer
     @stop_on_do = false
     @stop_on_yield = 0
     @inside_defer = 0
-    @wants_doc = false
-    @doc_enabled = false
+    @wants_doc = @@keeps_docs
+    @doc_enabled = @@keeps_docs
     @is_constant_assignment = false
     @assigned_vars = [] of String
     @call_args_start_locations = [] of Location
@@ -784,6 +796,29 @@ pub class Parser < Lexer
   end
 
   def parse_op_assign(allow_ops : Bool = true, allow_suffix : Bool = true) : ASTNode
+    return parse_op_assign_bare(allow_ops, allow_suffix) unless @wants_doc
+    doc = @token.doc
+    node = parse_op_assign_bare(allow_ops, allow_suffix)
+    keep_doc(node, doc)
+    node
+  end
+
+  # The comment above a declaration, on its node; one above a `private` is the declaration's as well.
+  private def keep_doc(node : ASTNode, doc : String?) : Nil
+    return if doc.nil?
+    documents = node.is_a?(Def) || node.is_a?(Macro) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(TraitDef) ||
+                node.is_a?(ImplDef) || node.is_a?(EnumDef) || node.is_a?(AnnotationDef) || node.is_a?(Annotation) ||
+                node.is_a?(Alias) || node.is_a?(LibDef) || node.is_a?(FunDef) || node.is_a?(CStructOrUnionDef) ||
+                node.is_a?(Assign) || node.is_a?(TypeDeclaration) || (node.is_a?(Call) && node.as(Call).obj.nil?)
+    if node.is_a?(VisibilityModifier)
+      node.doc = doc
+      node.as(VisibilityModifier).exp.doc = doc
+    elsif documents
+      node.doc = node.doc || doc
+    end
+  end
+
+  private def parse_op_assign_bare(allow_ops : Bool, allow_suffix : Bool) : ASTNode
     location = @token.location
     atomic = parse_question_colon
 
@@ -2070,7 +2105,7 @@ pub class Parser < Lexer
       c.end_location = (block ? block.end_location : nil) || call_args.end_location || name_end
       c.global = global
       c.has_parentheses = has_parens
-      c.name_location = location
+      c.name_location = name_location
       c.iyi_group = true if name == "group" && block && args.empty?
       c
     else
@@ -2081,7 +2116,7 @@ pub class Parser < Lexer
           block = parse_curly_block(nil)
           c = Call.new(nil, name, [] of ASTNode, block).at(location)
           c.end_location = (block ? block.end_location : nil) || name_end
-          c.name_location = location
+          c.name_location = name_location
           c
         else
           note_block_arg_read(name)
@@ -2093,6 +2128,7 @@ pub class Parser < Lexer
         end
         c = Call.new(nil, name).at(location)
         c.end_location = name_end
+        c.name_location = name_location
         c.global = global
         c
       end
@@ -2808,13 +2844,14 @@ pub class Parser < Lexer
       end
     end
 
+    end_location = token_end_location
     if check_end
       check_keyword(Keyword::END)
       closed
       next_token_skip_space
     end
 
-    If.new(cond, a_then, a_else).at(location)
+    If.new(cond, a_then, a_else).at(location).at_end(end_location)
   end
 
   def parse_unless : ASTNode
@@ -2840,11 +2877,13 @@ pub class Parser < Lexer
       a_else = parse_expressions
     end
 
+    end_location = token_end_location
     check_keyword(Keyword::END)
     closed
+    end_location = token_end_location
     next_token_skip_space
 
-    Unless.new(cond, a_then, a_else).at(location)
+    Unless.new(cond, a_then, a_else).at(location).at_end(end_location)
   end
 
   def parse_while : ASTNode
@@ -2918,6 +2957,7 @@ pub class Parser < Lexer
     # exhaustive (`in`) or not (`when`), and every later arm must use the same keyword.
     exhaustive : Bool? = nil
     when_exps = [] of ASTNode
+    end_location : Location? = nil
     while true
       case @token.keyword
       when Keyword::WHEN, Keyword::IN
@@ -2989,7 +3029,7 @@ pub class Parser < Lexer
 
         when_body = parse_expressions
         skip_statement_end
-        whens << When.new(when_conds, when_body, is_in).at(when_loc)
+        whens << When.new(when_conds, when_body, is_in).at(when_loc).at_end(when_conds.last.end_location)
       when Keyword::ELSE
         if exhaustive == true
           raise_syntax_error("exhaustive case (case ... in) doesn't allow an 'else'")
@@ -2998,17 +3038,17 @@ pub class Parser < Lexer
         a_else = parse_expressions
         skip_statement_end
         check_keyword(Keyword::END)
-        next_token
         break
       when Keyword::END
-        next_token
         break
       else
         unexpected_token("expecting when, else or end")
       end
     end
 
-    Case.new(cond, whens, a_else, exhaustive == true).at(location)
+    end_location = token_end_location
+    next_token
+    Case.new(cond, whens, a_else, exhaustive == true).at(location).at_end(end_location)
   end
 
   # Hosted check_valid_exhaustive_expression (parser.cr 4461-4486): what an `in` arm takes.
@@ -3114,6 +3154,7 @@ pub class Parser < Lexer
 
     whens = [] of When
     a_else : ASTNode? = nil
+    end_location : Location? = nil
     while true
       case @token.keyword
       when Keyword::WHEN
@@ -3135,7 +3176,7 @@ pub class Parser < Lexer
 
         body = parse_expressions
         skip_space_or_newline
-        whens << When.new([condition] of ASTNode, body).at(when_loc)
+        whens << When.new([condition] of ASTNode, body).at(when_loc).at_end(condition.end_location)
       when Keyword::ELSE
         if whens.empty?
           unexpected_token("expecting when")
@@ -3145,20 +3186,20 @@ pub class Parser < Lexer
         a_else = parse_expressions
         skip_statement_end
         check_keyword(Keyword::END)
-        next_token
         break
       when Keyword::END
         if whens.empty?
           unexpected_token("expecting when, else or end")
         end
-        next_token
         break
       else
         unexpected_token("expecting when, else or end")
       end
     end
 
-    Select.new(whens, a_else).at(location)
+    end_location = token_end_location
+    next_token
+    Select.new(whens, a_else).at(location).at_end(end_location)
   end
 
   def valid_select_when?(node : ASTNode) : Bool
@@ -3364,20 +3405,26 @@ pub class Parser < Lexer
 
   def parse_return : ASTNode
     location = @token.location
+    end_location = token_end_location
     next_token
-    Return.new(parse_control_value).at(location)
+    value = parse_control_value
+    Return.new(value).at(location).at_end(value ? nil : end_location)
   end
 
   def parse_break : ASTNode
     location = @token.location
+    end_location = token_end_location
     next_token
-    Break.new(parse_control_value).at(location)
+    value = parse_control_value
+    Break.new(value).at(location).at_end(value ? nil : end_location)
   end
 
   def parse_next : ASTNode
     location = @token.location
+    end_location = token_end_location
     next_token
-    Next.new(parse_control_value).at(location)
+    value = parse_control_value
+    Next.new(value).at(location).at_end(value ? nil : end_location)
   end
 
   # Hosted parse_control_expression: several values (or one splat) are one tuple, as `return {1, 2}`.
@@ -3396,15 +3443,17 @@ pub class Parser < Lexer
   # is a syntax error there (a tuple needs parentheses), unlike `return {1, 2}`.
   def parse_yield(scope : ASTNode? = nil, location : Location = @token.location) : ASTNode
     @definition_yields = true
+    end_location = token_end_location
     next_token
     call_args = preserve_stop_on_do { parse_call_args(control: true) }
     exps = [] of ASTNode
     if call_args
+      end_location = nil
       if a = call_args.args
         exps = a
       end
     end
-    Yield.new(exps, scope).at(location)
+    Yield.new(exps, scope).at(location).at_end(call_args ? nil : end_location)
   end
 
   # Hosted parse_yield_with_scope (parser.cr:7686-7696): `with <scope> yield`, the scope ended by `yield`.
@@ -4058,6 +4107,11 @@ pub class Parser < Lexer
       mark = first_node.as(Annotation)
       mark.iyi_file_mark = true
       expressions = expressions[1..]
+      # The comment above the mark is the next statement's.
+      if (doc = mark.doc) && (documented = expressions.first?)
+        documented = documented.as(VisibilityModifier).exp if documented.is_a?(VisibilityModifier)
+        documented.doc = documented.doc || doc
+      end
     end
 
     # iyi: one file, one module (R-1, IV.6). A file has one path, so a second
@@ -4659,7 +4713,7 @@ pub class Parser < Lexer
     while expression && @token.type == TokenKind::OP_QUESTION
       end_location = token_end_location
       next_token
-      type = Generic.new(Path.new(["Union"], true), [type, Path.new(["Nil"], true)] of ASTNode, nil, Generic::Suffix::Question).at(type).at_end(end_location)
+      type = Generic.new(Path.new(["Union"], true).at(type), [type, Path.new(["Nil"], true).at(type)] of ASTNode, nil, Generic::Suffix::Question).at(type).at_end(end_location)
     end
 
     type
@@ -5413,7 +5467,7 @@ pub class Parser < Lexer
     end
 
     result_if = if is_unless
-                  MacroIf.new(cond, else_ast, then_ast)
+                  MacroIf.new(cond, else_ast, then_ast, true)
                 else
                   MacroIf.new(cond, then_ast, else_ast)
                 end
@@ -5559,6 +5613,7 @@ pub class Parser < Lexer
 
     node = Macro.new(name, params, body, double_splat: double_splat, block_arg: block_arg, splat_index: splat_index).at(location)
     node.name_location = name_location
+    node.end_location = end_location
     set_visibility(node)
     node
   end
@@ -5644,7 +5699,7 @@ pub class Parser < Lexer
                    else
                      unexpected_token("expecting ident or underscore")
                    end
-        vars << Var.new(var_name).at(@token.location)
+        vars << Var.new(var_name).at(@token.location).at_end(token_end_location)
 
         next_token_skip_space
         if @token.type == TokenKind::OP_COMMA
@@ -5669,7 +5724,7 @@ pub class Parser < Lexer
       next_token_skip_space
       check(TokenKind::OP_PERCENT_RCURLY)
 
-      return MacroFor.new(vars, exp, body).at(location)
+      return MacroFor.new(vars, exp, body).at(location).at_end(token_end_location)
     when Keyword::IF
       return parse_macro_if(start_location, macro_state).at(location)
     when Keyword::UNLESS
@@ -5686,7 +5741,7 @@ pub class Parser < Lexer
       next_token_skip_space
       check(TokenKind::OP_PERCENT_RCURLY)
 
-      return MacroIf.new(BoolLiteral.new(true), body).at(location)
+      return MacroIf.new(BoolLiteral.new(true), body).at(location).at_end(token_end_location)
     when Keyword::ELSE, Keyword::ELSIF, Keyword::END
       return nil
     when Keyword::VERBATIM
@@ -5705,7 +5760,7 @@ pub class Parser < Lexer
       next_token_skip_space
       check(TokenKind::OP_PERCENT_RCURLY)
 
-      return MacroVerbatim.new(body).at(location)
+      return MacroVerbatim.new(body).at(location).at_end(token_end_location)
     else
       # normal expression inside macro control
     end
@@ -5714,7 +5769,7 @@ pub class Parser < Lexer
     exps = parse_expressions
     @in_macro_expression = false
 
-    MacroExpression.new(exps, output: false).at(location)
+    MacroExpression.new(exps, output: false).at(location).at_end(token_end_location)
   end
 
   def parse_macro_if(start_location : Location, macro_state : MacroState, check_end : Bool = true, is_unless : Bool = false) : ASTNode
@@ -5738,7 +5793,7 @@ pub class Parser < Lexer
       check(TokenKind::OP_PERCENT_RCURLY)
 
       exps = Expressions.concat(node, exps)
-      return MacroExpression.new(exps, output: false).at(location)
+      return MacroExpression.new(exps, output: false).at(location).at_end(token_end_location)
     end
 
     check(TokenKind::OP_PERCENT_RCURLY)
@@ -5785,9 +5840,9 @@ pub class Parser < Lexer
     end
 
     if is_unless
-      MacroIf.new(cond, a_else, a_then).at(location)
+      MacroIf.new(cond, a_else, a_then, true).at(location).at_end(token_end_location)
     else
-      MacroIf.new(cond, a_then, a_else).at(location)
+      MacroIf.new(cond, a_then, a_else).at(location).at_end(token_end_location)
     end
   end
 
@@ -5809,13 +5864,13 @@ pub class Parser < Lexer
 
       case @token.type
       when TokenKind::MACRO_LITERAL
-        pieces << MacroLiteral.new(@token.value).at(@token.location)
+        pieces << MacroLiteral.new(@token.value).at(@token.location).at_end(token_end_location)
       when TokenKind::MACRO_EXPRESSION_START
         location = @token.location
         exp = MacroExpression.new(parse_macro_expression).at(location)
         check_macro_expression_end
         skip_whitespace = check_macro_skip_whitespace
-        pieces << exp
+        pieces << exp.at_end(token_end_location)
       when TokenKind::MACRO_CONTROL_START
         macro_control = parse_macro_control(start_location, macro_state)
         if macro_control
@@ -5833,7 +5888,7 @@ pub class Parser < Lexer
         if advance_to_lcurly?
           macro_var_exps = parse_macro_var_exps
         end
-        pieces << MacroVar.new(macro_var_name, macro_var_exps).at(loc)
+        pieces << MacroVar.new(macro_var_name, macro_var_exps).at(loc).at_end(token_end_location)
       when TokenKind::MACRO_END
         break
       when TokenKind::EOF
@@ -5906,6 +5961,7 @@ pub class Parser < Lexer
   def parse_def_helper(is_abstract : Bool = false) : Def
     @def_nest = @def_nest + 1
     @stop_on_do = false
+    @doc_enabled = false
 
     location = @token.location
     def_location = location
@@ -6101,6 +6157,7 @@ pub class Parser < Lexer
     end
 
     @def_nest = @def_nest - 1
+    @doc_enabled = @wants_doc
 
     node = Def.new(name, params, body, receiver, block_param, return_type, @is_macro_def, is_abstract, splat_index, double_splat, free_vars)
     node.name_location = name_location
@@ -6829,6 +6886,7 @@ pub class Parser < Lexer
       next_token
       if @token.type == TokenKind::OP_STAR
         glob = true
+        @import_end = token_end_location
         next_token_skip_space
       elsif @token.type == TokenKind::OP_LCURLY
         list = [] of String
@@ -6845,6 +6903,7 @@ pub class Parser < Lexer
           next_token_skip_space_or_newline
         end
         check(TokenKind::OP_RCURLY)
+        @import_end = token_end_location
         next_token_skip_space
         names = list
         name_locations = locs
@@ -6857,7 +6916,7 @@ pub class Parser < Lexer
       syntax_error("an import is not renamed: after `import #{path.join("/")}` its names are reached as `#{reached}::name`, and `import #{path.join("/")}::{name}` brings one in unqualified (SPEC.md R-2b)")
     end
     node = ImportDecl.new(path, false, names, name_locations, glob).at(location)
-    node.end_location = token_end_location
+    node.end_location = @import_end
     node
   end
 
@@ -6982,7 +7041,7 @@ pub class Parser < Lexer
     end
 
     node = UsingDecl.new(path, names).at(location)
-    node.end_location = token_end_location
+    node.end_location = @import_end
     node
   end
 
@@ -7040,6 +7099,8 @@ pub class Parser < Lexer
     members = [] of ASTNode
     until end_token?
       location = @token.location
+      doc = @token.doc
+      written = members.size
       case @token.type
       when TokenKind::CONST
         constant_name = @token.value
@@ -7105,6 +7166,8 @@ pub class Parser < Lexer
       else
         unexpected_token
       end
+      # Hosted keeps the comment of a member and of a def, and drops that of one written `private`.
+      keep_doc(members[written], doc) if @wants_doc && members.size > written && !members[written].is_a?(VisibilityModifier)
     end
     members
   end
@@ -7465,7 +7528,9 @@ pub class Parser < Lexer
     while true
       skip_statement_end
       break if end_token?
+      doc = @token.doc
       expressions << parse_lib_body_exp
+      keep_doc(expressions[expressions.size - 1], doc) if @wants_doc
     end
     expressions
   end
@@ -8112,6 +8177,10 @@ pub class Parser < Lexer
       if expressions.empty?
         node.expressions << StringLiteral.new("").at(node)
       else
+        # A body with no interpolation is one literal, at the opener (hosted consume_heredoc).
+        if expressions.size == 1 && (only = expressions[0]).is_a?(StringLiteral)
+          only.at(node).at_end(@delimiter_end_location)
+        end
         expressions.each { |exp| node.expressions << exp }
       end
       node.heredoc_indent = delimiter_state.heredoc_indent

@@ -100,7 +100,7 @@ when "declarations"
 when "json"
   path = ARGV[1]
   art = Iyi::IyiMod.read(path, want_object_code: true)
-  json = JSON.build { |b| Iyi::IyiMod.api_json(art, b) }
+  json = JSON.build(indent: 2) { |b| Iyi::IyiMod.api_json(art, b) }
   puts json
 when "write"
   in_path = ARGV[1]
@@ -652,8 +652,37 @@ run_mutation "v66 module doc written" "$IYIMOD" \
   'sections << {69_u16, artifact.doc} unless artifact.doc.empty?' 'sections << {69_u16, artifact.doc} unless true' \
   -- check_doc_format
 run_mutation "v66 module doc read" "$IYIMOD" \
-  'when 69_u16 then doc = payload' 'when 69_u16 then doc = ""' \
+  'when  69_u16 then doc = payload' 'when  69_u16 then doc = ""' \
   -- check_doc_format
+MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
+
+# The synthetic surface and declaration signatures carry visibility "pub", so
+# prefixing "pub " again printed "pub pub def". Each check expects the mutant
+# exercise to stop at the exact-text assertion, not somewhere else.
+check_surface_pub_mutation() {
+  build_mutant || return 0
+  if "$WORK/mut-exercise$EXE" > "$WORK/mut-surface.log" 2>&1; then
+    return 0
+  fi
+  grep -qF "Assertion failed: surface text matches exactly with no doubled pub" "$WORK/mut-surface.log" && return 1
+  return 0
+}
+run_mutation "surface pub prefix doubled" "$REPO/src/compiler/command/surface.iyi" \
+  '(signature.visibility.empty? ? "pub " : "")' \
+  '"pub "' \
+  -- check_surface_pub_mutation
+check_declaration_pub_mutation() {
+  build_mutant || return 0
+  if "$WORK/mut-exercise$EXE" > "$WORK/mut-decl.log" 2>&1; then
+    return 0
+  fi
+  grep -qF "Assertion failed: declarations text matches exactly with no doubled pub" "$WORK/mut-decl.log" && return 1
+  return 0
+}
+run_mutation "exported declaration pub prefix doubled" "$REPO/src/compiler/artifact/declarations.iyi" \
+  'exported && signature.visibility.empty? ?' \
+  'exported ?' \
+  -- check_declaration_pub_mutation
 MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
 
 check_macro_type_projection() {

@@ -48,8 +48,16 @@ pub class StringBuilder
   # macro_expansion_pragmas): each node with a place in a source file marks the byte its text starts at.
   @marks : Array(LocMark)?
   property recording : Bool
+  # Record the places a travelling text's nodes were written at (Location#expanded_line) rather than a macro's pragmas.
+  property placing : Bool = false
+  # Hosted ToSVisitor @emit_doc: a node's comment is written above it, for the text a macro's `{{ }}` makes.
+  property emits_docs : Bool = false
   # Hosted ToSVisitor @indent: the depth of the block, proc literal or parenthesized sequence being written.
   property indent : Int32
+  # Hosted ToSVisitor @inside_macro: how many macro bodies the text is inside, whose pieces stand one after another.
+  property inside_macro : Int32 = 0
+  # Hosted ToSVisitor @root_level_macro_expressions: the sequence a `{% %}` holds, whose last statement ends no line.
+  property macro_root : ASTNode? = nil
 
   def initialize
     @parts = [] of String
@@ -112,7 +120,11 @@ pub class StringBuilder
   def mark_node(loc : Location?) : Nil
     return unless @recording
     if l = loc
-      add_mark(LocMark.set(@size, l)) unless l.macro_expansion
+      if @placing
+        add_mark(LocMark.set(@size, l)) unless l.filename.empty?
+      else
+        add_mark(LocMark.set(@size, l)) unless l.macro_expansion
+      end
     end
   end
 
@@ -363,9 +375,30 @@ pub abstract class ASTNode
   # to_s, so a macro's `{{ }}` marks where each child with a source place starts (StringBuilder#mark_node).
   abstract def to_s_text(sb : StringBuilder) : Nil
 
+  # Whether hosted's parser leaves the node without a place where a macro's text holds it: a `{% for %}` or a
+  # `{% verbatim %}`, which only a site outside one is given.
+  def unplaced_in_macro? : Bool
+    false
+  end
+
   def to_s(sb : StringBuilder) : Nil
-    sb.mark_node(@location)
+    write_doc(sb) if sb.emits_docs
+    if sb.placing
+      sb.mark_node(location) unless sb.inside_macro > 0 && unplaced_in_macro?
+    else
+      sb.mark_node(@location)
+    end
     to_s_text(sb)
+  end
+
+  private def write_doc(sb : StringBuilder) : Nil
+    written = @doc
+    return if written.nil? || written.empty?
+    written.each_line do |line|
+      sb << "# " << line
+      sb.newline
+      sb.append_indent
+    end
   end
 
   def to_s : String
@@ -535,6 +568,13 @@ pub abstract class ControlExpression < ASTNode
   property exp : ASTNode?
 
   def initialize(@exp : ASTNode? = nil)
+  end
+
+  def end_location : Location?
+    if place = @end_location
+      return place
+    end
+    (exp = @exp) ? exp.end_location : nil
   end
 
   def accept_children(visitor) : Nil
@@ -1080,15 +1120,17 @@ pub class ArrayLiteral < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     if n = @name
       n.to_s(sb)
+      sb << " {"
+    else
+      sb << "["
     end
-    sb << "["
     i = 0
     while i < @elements.size
       sb << ", " if i > 0
       print_as_expression(@elements[i], sb)
       i = i + 1
     end
-    sb << "]"
+    sb << (@name ? "}" : "]")
     if o = @of
       sb << " of "
       o.to_s(sb)
@@ -1171,16 +1213,22 @@ pub class HashLiteral < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     if n = @name
       n.to_s(sb)
+      sb << " "
     end
     sb << "{"
+    space = false
     i = 0
     while i < @entries.size
       sb << ", " if i > 0
-      print_as_expression(@entries[i].key, sb)
+      key = @entries[i].key
+      space = (i == 0 && key.is_a?(TupleLiteral)) || key.is_a?(NamedTupleLiteral) || key.is_a?(HashLiteral)
+      sb << " " if space
+      print_as_expression(key, sb)
       sb << " => "
       print_as_expression(@entries[i].value, sb)
       i = i + 1
     end
+    sb << " " if space
     sb << "}"
     if o = @of
       sb << " of "
@@ -1250,14 +1298,48 @@ pub class NamedTupleLiteral < ASTNode
       return
     end
     sb << "{"
+    # It keeps the lines it was written on: it starts on several when its first value is below its brace, or from the
+    # first value below the one before it, and ends on a line of its own when its brace was below its last value.
+    multiline = line_after?(location, @entries[0].value.location)
+    end_multiline = line_after?(@entries[@entries.size - 1].value.end_location, end_location)
+    if multiline
+      sb.newline
+      sb.indent = sb.indent + 1
+      sb.append_indent
+    end
+    last = @entries[0]
     i = 0
     while i < @entries.size
-      sb << ", " if i > 0
-      sb << quote_for_named_argument(@entries[i].key) << ": "
-      print_as_expression(@entries[i].value, sb)
+      entry = @entries[i]
+      write_extra_newlines(last.value.end_location, entry.value.location, sb)
+      if line_after?(last.value.location, entry.value.location)
+        sb.newline
+        unless multiline
+          multiline = true
+          sb.indent = sb.indent + 1
+        end
+        sb.append_indent
+      elsif i != 0
+        sb << " "
+      end
+      sb << quote_for_named_argument(entry.key) << ": "
+      print_as_expression(entry.value, sb)
+      last = entry
+      sb << "," unless i == @entries.size - 1
       i = i + 1
     end
+    sb.indent = sb.indent - 1 if multiline
+    if end_multiline
+      sb << ","
+      sb.newline
+      sb.append_indent
+    end
     sb << "}"
+  end
+
+  # Whether *second* is on a later line than *first*, both known.
+  private def line_after?(first : Location?, second : Location?) : Bool
+    !first.nil? && !second.nil? && second.line_number > first.line_number
   end
 end
 
@@ -1299,9 +1381,9 @@ pub class RangeLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @from.to_s(sb)
+    print_expression_operand(@from, sb) unless @from.nop?
     sb << (@exclusive ? "..." : "..")
-    @to.to_s(sb)
+    print_expression_operand(@to, sb) unless @to.nop?
   end
 end
 
@@ -1871,13 +1953,6 @@ pub class Generic < ASTNode
       end
     end
     sb << ")"
-    case @suffix
-    when Suffix::Question
-      sb << "?"
-    when Suffix::Bang
-      sb << "!"
-    else
-    end
   end
 end
 
@@ -2033,6 +2108,13 @@ pub class Yield < ASTNode
   property has_parentheses : Bool
 
   def initialize(@exps : Array(ASTNode) = [] of ASTNode, @scope : ASTNode? = nil, @has_parentheses : Bool = false)
+  end
+
+  def end_location : Location?
+    if place = @end_location
+      return place
+    end
+    (last = @exps.last?) ? last.end_location : nil
   end
 
   def clone_without_location : self
@@ -2199,7 +2281,13 @@ pub class Expressions < ASTNode
       sb.append_indent
     end
     last_node : ASTNode? = nil
+    root = sb.macro_root
+    macro_root = !root.nil? && root.node_id == node_id
     i = 0
+    if sb.inside_macro > 0
+      @expressions.each { |exp| exp.to_s(sb) }
+      i = @expressions.size
+    end
     while i < @expressions.size
       exp = @expressions[i]
       unless exp.nop?
@@ -2207,7 +2295,7 @@ pub class Expressions < ASTNode
         write_extra_newlines(prev.end_location, exp.location, sb)
         sb.append_indent unless paren && i == 0
         exp.to_s(sb)
-        sb.newline unless paren && i == @expressions.size - 1
+        sb.newline unless (paren || macro_root) && i == @expressions.size - 1
         last_node = exp
       end
       i = i + 1
@@ -2246,6 +2334,20 @@ def print_with_indent(node : ASTNode, sb : StringBuilder) : Nil
   node.to_s(sb)
   sb.indent = sb.indent - 1
   sb.newline unless statements
+end
+
+# The body of a declaration, one level deeper, and its `end`.
+def print_body_and_end(body : ASTNode, sb : StringBuilder) : Nil
+  print_with_indent(body, sb)
+  sb.append_indent
+  sb << "end"
+end
+
+# Hosted inside_macro: the pieces of a macro's text, one after another as they were written.
+def print_macro_text(body : ASTNode, sb : StringBuilder) : Nil
+  sb.inside_macro = sb.inside_macro + 1
+  body.to_s(sb)
+  sb.inside_macro = sb.inside_macro - 1
 end
 
 pub class If < ASTNode
@@ -2695,11 +2797,13 @@ pub class Rescue < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "rescue "
+    sb << "rescue"
     if n = @name
-      sb << n << " : "
+      sb << " " << n
     end
-    if t = @types
+    if (t = @types) && t.size > 0
+      sb << " :" if @name
+      sb << " "
       i = 0
       while i < t.size
         sb << " | " if i > 0
@@ -2707,9 +2811,8 @@ pub class Rescue < ASTNode
         i = i + 1
       end
     end
-    sb << "
-  "
-    @body.to_s(sb)
+    sb.newline
+    print_with_indent(@body, sb)
   end
 end
 
@@ -2783,32 +2886,28 @@ pub class ExceptionHandler < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "begin
-  "
-    @body.to_s(sb)
-    sb << "
-"
+    sb << "begin"
+    sb.newline
+    print_with_indent(@body, sb)
     if r = @rescues
       r.each do |res|
+        sb.append_indent
         res.to_s(sb)
-        sb << "
-"
       end
     end
     if el = @else
-      sb << "else
-  "
-      el.to_s(sb)
-      sb << "
-"
+      sb.append_indent
+      sb << "else"
+      sb.newline
+      print_with_indent(el, sb)
     end
     if ens = @ensure
-      sb << "ensure
-  "
-      ens.to_s(sb)
-      sb << "
-"
+      sb.append_indent
+      sb << "ensure"
+      sb.newline
+      print_with_indent(ens, sb)
     end
+    sb.append_indent
     sb << "end"
   end
 end
@@ -2861,6 +2960,8 @@ pub class Assign < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    # A module's top level travels as source, so `pub` on a constant is in the text.
+    sb << "pub " if @visibility == Visibility::Public && @target.is_a?(Path)
     @target.to_s(sb)
     sb << " = "
     print_as_expression(@value, sb)
@@ -3232,7 +3333,7 @@ pub class Cast < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @obj.to_s(sb)
+    print_expression_operand(@obj, sb)
     sb << ".as("
     @to.to_s(sb)
     sb << ")"
@@ -3284,7 +3385,7 @@ pub class NilableCast < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @obj.to_s(sb)
+    print_expression_operand(@obj, sb)
     sb << ".as?("
     @to.to_s(sb)
     sb << ")"
@@ -3474,7 +3575,7 @@ pub class NamedArgument < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << @name << ": "
+    sb << quote_for_named_argument(@name) << ": "
     print_as_expression(@value, sb)
   end
 end
@@ -3566,7 +3667,12 @@ pub class Block < ASTNode
       while i < @args.size
         sb << ", " if i > 0
         sb << "*" if @splat_index == i
-        @args[i].to_s(sb)
+        unpacked = @args[i].name.empty? ? (@unpacks ? @unpacks.as(Hash(Int32, Expressions))[i]? : nil) : nil
+        if unpacked
+          write_unpack(unpacked, sb)
+        else
+          @args[i].to_s(sb)
+        end
         i = i + 1
       end
       sb << "|"
@@ -3589,6 +3695,20 @@ pub class Block < ASTNode
       sb.append_indent
     end
     sb << "end"
+  end
+
+  # Hosted visit_unpack: `(a, (b, c))` among a block's parameters.
+  private def write_unpack(node : ASTNode, sb : StringBuilder) : Nil
+    unless node.is_a?(Expressions)
+      node.to_s(sb)
+      return
+    end
+    sb << "("
+    node.as(Expressions).expressions.each_with_index do |exp, index|
+      sb << ", " if index > 0
+      write_unpack(exp, sb)
+    end
+    sb << ")"
   end
 end
 
@@ -4025,14 +4145,22 @@ pub class Arg < ASTNode
     write_arg(sb, false)
   end
 
-  # As a parameter of a def or a fun, where a proc restriction loses its outermost parentheses.
-  def to_s_param(sb : StringBuilder) : Nil
-    write_arg(sb, true)
+  # The parameter as its def writes it: behind its annotations, *mark* is `*`, `**`, `&` or nothing.
+  def to_s_marked(sb : StringBuilder, mark : String, drop_proc_parens : Bool = true) : Nil
+    sb.mark_node(@location)
+    if written = @parsed_annotations
+      written.each do |mark_above|
+        mark_above.to_s(sb)
+        sb << " "
+      end
+    end
+    sb << mark
+    write_arg(sb, drop_proc_parens)
   end
 
   def write_arg(sb : StringBuilder, drop_proc_parens : Bool) : Nil
     if @external_name != @name
-      sb << @external_name << " "
+      sb << quote_for_named_argument(@external_name) << " "
     end
     sb << @name
     if r = @restriction
@@ -4292,6 +4420,9 @@ pub class Def < ASTNode
   # `@[NoPreempt]` (hosted Program#no_preempt_annotation, read by `iyi_preemptible?` and the inlining of a block call):
   # no loop of this def gives its worker up.
   property no_preempt : Bool = false
+  # Declared by an artifact that does not hold its body (hosted `Def#iyi_from_artifact?`): a call is typed by what it
+  # declares, and no build that generates code has one. A clone keeps it.
+  property header_only : Bool = false
   # A derive wrote this def, through the macros its expansion called (hosted `Def#iyi_from_derive?`): a macro in its body
   # is the derive's code as well, and `run` is not available to it. A clone keeps it.
   property from_derive : Bool = false
@@ -4402,6 +4533,7 @@ pub class Def < ASTNode
     d.share_elements = @share_elements
     d.raises = @raises
     d.no_preempt = @no_preempt
+    d.header_only = @header_only
     d.from_derive = @from_derive
     # Hosted syntax Def#clone_without_location does not copy previous or next.
     # The semantic reopening copies previous only; iyi cannot reopen that class.
@@ -4464,24 +4596,24 @@ pub class Def < ASTNode
       sb << "."
     end
     sb << @name
-    if @args.size > 0 || @double_splat || @block_arg
+    if @args.size > 0 || @double_splat || @block_arg || @yields
       sb << "("
       i = 0
       while i < @args.size
         sb << ", " if i > 0
-        sb << "*" if @splat_index == i
-        @args[i].to_s_param(sb)
+        @args[i].to_s_marked(sb, @splat_index == i ? "*" : "")
         i = i + 1
       end
       if ds = @double_splat
         sb << ", " if @args.size > 0
-        sb << "**"
-        ds.to_s_param(sb)
+        ds.to_s_marked(sb, "**")
       end
       if ba = @block_arg
         sb << ", " if @args.size > 0 || @double_splat
+        ba.to_s_marked(sb, "&")
+      elsif @yields
+        sb << ", " if @args.size > 0 || @double_splat
         sb << "&"
-        ba.to_s_param(sb)
       end
       sb << ")"
     end
@@ -4489,13 +4621,11 @@ pub class Def < ASTNode
       sb << " : "
       rt.to_s(sb)
     end
-    unless @abstract
-      sb << "
-  "
-      @body.to_s(sb)
-      sb << "
-end"
+    if fv = @free_vars
+      sb << " forall " << fv.join(", ")
     end
+    sb.newline
+    print_body_and_end(@body, sb) unless @abstract
   end
 end
 
@@ -4586,11 +4716,8 @@ pub class ClassDef < ASTNode
       sb << " < "
       sc.to_s(sb)
     end
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    sb.newline
+    print_body_and_end(@body, sb)
   end
 end
 
@@ -4666,11 +4793,8 @@ pub class ModuleDef < ASTNode
       end
       sb << ")"
     end
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    sb.newline
+    print_body_and_end(@body, sb)
   end
 end
 
@@ -4736,16 +4860,21 @@ pub class TraitDef < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    sb << "pub " if @visibility == Visibility::Public
     sb << "trait "
     @name.to_s(sb)
     if tv = @type_vars
       sb << "(" << tv.join(", ") << ")"
     end
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    if st = @supertraits
+      sb << " : "
+      st.each_with_index do |supertrait, index|
+        sb << ", " if index > 0
+        supertrait.to_s(sb)
+      end
+    end
+    sb.newline
+    print_body_and_end(@body, sb)
   end
 end
 
@@ -4829,24 +4958,15 @@ pub class ImplDef < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "impl "
+    # Hosted visit(ImplDef) leaves the trait's arguments out.
     @trait.to_s(sb)
-    if ta = @trait_args
-      sb << "("
-      i = 0
-      while i < ta.size
-        sb << ", " if i > 0
-        ta[i].to_s(sb)
-        i = i + 1
-      end
-      sb << ")"
-    end
     sb << " for "
     @target.to_s(sb)
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    if tv = @type_vars
+      sb << " forall " << tv.join(", ")
+    end
+    sb.newline
+    print_body_and_end(@body, sb)
   end
 end
 
@@ -5019,11 +5139,13 @@ pub class Recover < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "recover "
     @exp.to_s(sb)
     if d = @default
-      sb << " "
+      sb << ".or("
       d.to_s(sb)
+      sb << ")"
+    else
+      sb << ".or_panic"
     end
   end
 end
@@ -5104,6 +5226,11 @@ pub class ImportDecl < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     sb << "pub " if @exported
     sb << "import " << @path.join("/")
+    if @glob
+      sb << "::*"
+    elsif n = @names
+      sb << "::{" << n.join(", ") << "}"
+    end
   end
 end
 
@@ -5137,11 +5264,8 @@ pub class UsingDecl < ASTNode
     h
   end
 
+  # The scope an `import x::{a}` makes beside it: the import says it, and there is no source of its own to write.
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "using " << @path.join("/")
-    if n = @names
-      sb << "::{" << n.join(", ") << "}"
-    end
   end
 end
 
@@ -5271,11 +5395,8 @@ pub class LibDef < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     sb << "lib "
     @name.to_s(sb)
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    sb.newline
+    print_body_and_end(@body, sb)
   end
 end
 
@@ -5337,7 +5458,7 @@ pub class FunDef < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     sb << "fun " << @name
     if rn = @real_name
-      sb << " = " << rn unless rn == @name
+      sb << " = " << quote_for_named_argument(rn) unless rn == @name
     end
     if @args.size > 0
       sb << "("
@@ -5361,11 +5482,8 @@ pub class FunDef < ASTNode
       rt.to_s(sb)
     end
     if b = @body
-      sb << "
-  "
-      b.to_s(sb)
-      sb << "
-end"
+      sb.newline
+      print_body_and_end(b, sb)
     end
   end
 end
@@ -5451,11 +5569,9 @@ pub class CStructOrUnionDef < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << (@union ? "union " : "struct ") << @name << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    sb << (@union ? "union " : "struct ") << @name
+    sb.newline
+    print_body_and_end(@body, sb)
   end
 end
 
@@ -5500,20 +5616,22 @@ pub class EnumDef < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    sb << "pub " if @visibility == Visibility::Public
     sb << "enum "
     @name.to_s(sb)
     if bt = @base_type
       sb << " : "
       bt.to_s(sb)
     end
-    sb << "
-"
+    sb.newline
+    sb.indent = sb.indent + 1
     @members.each do |m|
-      sb << "  "
+      sb.append_indent
       m.to_s(sb)
-      sb << "
-"
+      sb.newline
     end
+    sb.indent = sb.indent - 1
+    sb.append_indent
     sb << "end"
   end
 end
@@ -5707,7 +5825,8 @@ pub class Annotation < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "@["
-    @path.to_s(sb)
+    # Hosted writes the path as text: no place is noted for it.
+    sb << @path.to_s
     if @args.size > 0 || @named_args
       sb << "("
       i = 0
@@ -5768,8 +5887,9 @@ pub class AnnotationDef < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     sb << "annotation "
     @name.to_s(sb)
-    sb << "
-end"
+    sb.newline
+    sb.append_indent
+    sb << "end"
   end
 end
 
@@ -6097,33 +6217,32 @@ pub class Macro < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    sb << "pub " if @visibility == Visibility::Public
     sb << "macro " << @name
     if @args.size > 0 || @double_splat || @block_arg
       sb << "("
       i = 0
       while i < @args.size
         sb << ", " if i > 0
-        sb << "*" if @splat_index == i
-        @args[i].to_s(sb)
+        @args[i].to_s_marked(sb, @splat_index == i ? "*" : "", false)
         i = i + 1
       end
       if ds = @double_splat
         sb << ", " if @args.size > 0
-        sb << "**"
-        ds.to_s(sb)
+        ds.to_s_marked(sb, "**", false)
       end
       if ba = @block_arg
         sb << ", " if @args.size > 0 || @double_splat
-        sb << "&"
-        ba.to_s(sb)
+        ba.to_s_marked(sb, "&", false)
       end
       sb << ")"
     end
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    sb.newline
+    sb.indent = sb.indent + 1
+    print_macro_text(@body, sb)
+    sb.indent = sb.indent - 1
+    sb.append_indent
+    sb << "end"
   end
 end
 
@@ -6162,9 +6281,32 @@ pub class MacroExpression < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "{{ "
+    # Hosted visit(MacroExpression): what stands below its opening mark, or above its closing one, keeps its lines.
+    start = location
+    finish = end_location
+    exp_start = @exp.location
+    exp_end = @exp.end_location
+    start_multiline = !start.nil? && !exp_start.nil? && exp_start.line_number > start.line_number
+    end_multiline = !exp_end.nil? && !finish.nil? && finish.line_number > exp_end.line_number
+    sb << (@output ? "{{ " : start_multiline ? "{%" : "{% ")
+    if start_multiline
+      sb.newline
+      sb.indent = sb.indent + 1
+    end
+    sb.macro_root = @exp if @exp.is_a?(Expressions)
+    outer = sb.inside_macro
+    sb.inside_macro = 0
+    write_extra_newlines(start, exp_start, sb)
+    sb.append_indent if start_multiline && !@exp.is_a?(Expressions)
     @exp.to_s(sb)
-    sb << " }}"
+    sb.inside_macro = outer
+    write_extra_newlines(exp_end, finish, sb)
+    sb.indent = sb.indent - 1 if start_multiline
+    if end_multiline
+      sb.newline
+      sb.append_indent
+    end
+    sb << (@output ? " }}" : end_multiline ? "%}" : " %}")
   end
 end
 
@@ -6197,6 +6339,8 @@ pub class MacroLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    # These two come only from an escaped mark, `\{` or `\{%`.
+    sb << "\\" if @value == "{" || @value.starts_with?("{%")
     sb << @value
   end
 end
@@ -6206,13 +6350,19 @@ pub class MacroVerbatim < UnaryExpression
     super(exp)
   end
 
+  def unplaced_in_macro? : Bool
+    true
+  end
+
   def clone_without_location : self
     MacroVerbatim.new(@exp.clone)
   end
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "{% verbatim do %}"
-    @exp.to_s(sb)
+    sb.indent = sb.indent + 1
+    print_macro_text(@exp, sb)
+    sb.indent = sb.indent - 1
     sb << "{% end %}"
   end
 end
@@ -6221,14 +6371,16 @@ pub class MacroIf < ASTNode
   property cond : ASTNode
   property then : ASTNode
   property else : ASTNode
+  # Written `{% unless %}`: the text under it is `else`.
+  property is_unless : Bool
 
-  def initialize(@cond : ASTNode, a_then : ASTNode? = nil, a_else : ASTNode? = nil)
+  def initialize(@cond : ASTNode, a_then : ASTNode? = nil, a_else : ASTNode? = nil, @is_unless : Bool = false)
     @then = a_then || Nop.new
     @else = a_else || Nop.new
   end
 
   def clone_without_location : self
-    MacroIf.new(@cond.clone, @then.clone, @else.clone)
+    MacroIf.new(@cond.clone, @then.clone, @else.clone, @is_unless)
   end
 
   def accept_children(visitor) : Nil
@@ -6257,18 +6409,18 @@ pub class MacroIf < ASTNode
     current = self
     first = true
     loop do
-      sb << (first ? "{% if " : "{% elsif ")
+      sb << (current.is_unless ? "{% unless " : first ? "{% if " : "{% elsif ")
       current.cond.to_s(sb)
       sb << " %}"
-      current.then.to_s(sb)
-      otherwise = current.else
-      if otherwise.is_a?(MacroIf)
+      print_macro_text(current.is_unless ? current.else : current.then, sb)
+      otherwise = current.is_unless ? current.then : current.else
+      if !current.is_unless && otherwise.is_a?(MacroIf) && !otherwise.as(MacroIf).is_unless
         current = otherwise.as(MacroIf)
         first = false
       else
-        unless otherwise.is_a?(Nop)
+        unless otherwise.nop?
           sb << "{% else %}"
-          otherwise.to_s(sb)
+          print_macro_text(otherwise, sb)
         end
         break
       end
@@ -6284,6 +6436,10 @@ pub class MacroFor < ASTNode
 
   def initialize(@vars : Array(Var) = [] of Var, @exp : ASTNode = Nop.new, body : ASTNode? = nil)
     @body = body || Nop.new
+  end
+
+  def unplaced_in_macro? : Bool
+    true
   end
 
   def clone_without_location : self
@@ -6327,11 +6483,9 @@ pub class MacroFor < ASTNode
     end
     sb << " in "
     @exp.to_s(sb)
-    sb << " %}
-  "
-    @body.to_s(sb)
-    sb << "
-{% end %}"
+    sb << " %}"
+    print_macro_text(@body, sb)
+    sb << "{% end %}"
   end
 end
 
@@ -6508,38 +6662,31 @@ pub class Asm < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "asm(" << @text.inspect
-    if @outputs || @inputs || @clobbers
-      sb << " : "
-      if outs = @outputs
-        i = 0
-        while i < outs.size
-          sb << ", " if i > 0
-          outs[i].to_s(sb)
-          i = i + 1
-        end
-      end
-      if @inputs || @clobbers
-        sb << " : "
-        if ins = @inputs
-          j = 0
-          while j < ins.size
-            sb << ", " if j > 0
-            ins[j].to_s(sb)
-            j = j + 1
-          end
-        end
-        if clobs = @clobbers
-          sb << " : "
-          k = 0
-          while k < clobs.size
-            sb << ", " if k > 0
-            sb << clobs[k].inspect
-            k = k + 1
-          end
-        end
-      end
+    sb << "asm(" << @text.inspect << " :"
+    write_operands(@outputs, sb)
+    sb << ":"
+    write_operands(@inputs, sb)
+    sb << ":"
+    if clobs = @clobbers
+      sb << " " << clobs.map { |clobber| clobber.inspect }.join(", ") << " "
     end
+    sb << ":"
+    options = [] of String
+    options << "\"volatile\"" if @volatile
+    options << "\"alignstack\"" if @alignstack
+    options << "\"intel\"" if @intel
+    options << "\"unwind\"" if @can_throw
+    sb << " " << options.join(", ") unless options.empty?
     sb << ")"
+  end
+
+  private def write_operands(operands : Array(AsmOperand)?, sb : StringBuilder) : Nil
+    return if operands.nil?
+    sb << " "
+    operands.each_with_index do |operand, index|
+      sb << ", " if index > 0
+      operand.to_s(sb)
+    end
+    sb << " "
   end
 end

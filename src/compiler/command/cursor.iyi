@@ -10,10 +10,10 @@ import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/lower/program::{TypedProgram}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
-import compiler/syntax/ast::{ASTNode, Block, Call, Def, Expressions, FunDef, If, IsA, Macro, MacroExpression, MacroFor, MacroIf, Path, Var}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Call, Def, Expressions, FunDef, If, IsA, Macro, MacroExpression, MacroFor, MacroIf, Path, Var}
 import compiler/syntax/transformer::{Transformer}
 import compiler/syntax/visitor::{Visitor}
-import compiler/types/types::{GenericInstanceType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, VirtualType}
 import compiler/macros/trace::{MacroTrace}
 import std/file::{File}
 import std/json::{JSON}
@@ -68,7 +68,8 @@ pub class Cursor
 
   def on_name?(node : Call) : Bool
     named = node.name_location
-    return false if named.nil?
+    # `a[i]` has its name nowhere.
+    return false if named.nil? || node.args_in_brackets
     size = node.name.size
     size -= 1 if node.name.ends_with?('=') || node.name.ends_with?('@')
     return false if named.macro_expansion || !in_file?(named.filename) || @line != named.line_number
@@ -77,7 +78,7 @@ pub class Cursor
 end
 
 # What every tool here walks: the typed defs that hold the cursor, then the program's own code.
-abstract class CursorTool < Visitor
+pub abstract class CursorTool < Visitor
   @typed : TypedProgram
   @cursor : Cursor
 
@@ -89,6 +90,17 @@ abstract class CursorTool < Visitor
     @typed.visitor.typed_instances.each do |instance|
       owner = instance.self_type
       yield instance.definition, owner unless owner.is_a?(VirtualType)
+    end
+  end
+
+  # The code of every file, node by node: the root goes from the prelude to the program's last file, and a module's code
+  # is in a node with no place, so the ends of the root are no two places of one file.
+  def read_root : Nil
+    root = @typed.root
+    if root.is_a?(Expressions)
+      root.expressions.each { |node| node.accept(self) }
+    else
+      root.accept(self)
     end
   end
 
@@ -114,14 +126,22 @@ end
 
 pub class ImplementationsTool < CursorTool
   @found : Array(Location) = [] of Location
+  # The defs the call at the cursor reaches.
+  getter targets : Array(Def) = [] of Def
 
   def initialize(typed : TypedProgram, cursor : Cursor)
     super(typed, cursor)
   end
 
-  def run(json : Bool) : Nil
+  # Where what stands at the cursor is defined.
+  def places : Array(Location)
     each_instance { |definition, _| definition.accept(self) }
-    @typed.root.accept(self)
+    read_root
+    @found
+  end
+
+  def run(json : Bool) : Nil
+    places
     if @found.empty?
       message = "no implementations or method call found"
       STDOUT.puts json ? CursorTool.head("failed", message) + "}" : message
@@ -152,9 +172,19 @@ pub class ImplementationsTool < CursorTool
     false
   end
 
+  # A constant is defined where it is assigned.
+  def visit(node : Assign) : Bool
+    target = node.target
+    if target.is_a?(Path) && (first = target.location) && (last = target.end_location) && @cursor.between?(first, last)
+      @found << first
+      return false
+    end
+    @cursor.inside?(node)
+  end
+
   private def keep(target : Def) : Nil
-    location = target.location || Location.new("", 0, 0)
-    @found << location
+    @targets << target
+    @found << (target.location || Location.new("", 0, 0))
   end
 
   def visit(node : Path) : Bool
@@ -183,14 +213,20 @@ pub class ContextTool < CursorTool
     super(typed, cursor)
   end
 
-  def run(json : Bool) : Nil
+  # What each name has for a type at the cursor, once for every instance of the def around it.
+  def contexts : Array(Hash(String, Type))
     each_instance { |definition, owner| read_instance(definition, owner) }
     if @contexts.empty?
       @context = Hash(String, Type).new
       @typed.visitor.vars.each { |name, type| add(name, type) }
-      @typed.root.accept(self)
+      read_root
       @contexts << @context unless @context.empty?
     end
+    @contexts
+  end
+
+  def run(json : Bool) : Nil
+    contexts
     if @contexts.empty?
       message = @untyped_def ? "no context information found (methods which are never called don't have a context)" : "no context information found"
       STDOUT.puts json ? CursorTool.head("failed", message) + "}" : message
@@ -226,13 +262,13 @@ pub class ContextTool < CursorTool
     first = definition.location
     last = definition.end_location
     return if first.nil? || last.nil? || first.filename != last.filename || !@cursor.inside?(definition)
-    return if @typed.prog.typing_new?(definition)
+    return if @typed.prog.made_new?(definition)
     @context = Hash(String, Type).new
     if owner.is_a?(GenericInstanceType)
       owner.type_vars.each { |name, type| add(name, type) }
     end
     add("self", owner) if owner
-    if owner.is_a?(ModuleType)
+    if owner.is_a?(ModuleType) || owner.is_a?(GenericClassInstanceType)
       owner.instance_vars.each { |name, ivar| add(name, ivar.var_type) }
     end
     @inside_def = true
@@ -257,11 +293,23 @@ pub class ContextTool < CursorTool
   def visit(node : Block) : Bool
     return false unless @cursor.inside?(node)
     node.args.each { |arg| add(arg.name, @typed.visitor.type_of?(arg)) }
+    locals = Hash(String, Type).new
+    AssignedLocals.of(node.body).each do |assign|
+      name = assign.target.as(Var).name
+      value = assign.value
+      type = @typed.visitor.type_of?(assign.target) || @typed.visitor.type_of?(value) || (value.is_a?(Var) ? locals[value.name]? : nil)
+      next if type.nil?
+      known = locals[name]?
+      locals[name] = known ? @typed.prog.type_merge(known, type) : type
+    end
+    locals.each { |name, type| add(name, type) unless @context.has_key?(name) }
     true
   end
 
+  # A call a macro answered has no type where hosted keeps none: a `getter` in a type's body.
   def visit(node : Call) : Bool
-    add(node.to_s, @typed.visitor.type_of?(node)) if @cursor.on_name?(node)
+    type = @typed.visitor.type_of?(node)
+    add(node.to_s, type) if @cursor.on_name?(node) && !(node.expanded && type && type.nil_type?)
     @cursor.inside?(node)
   end
 
@@ -286,6 +334,30 @@ pub class ContextTool < CursorTool
   private def add(name : String, type : Type?) : Nil
     return if type.nil? || TypesTool.compiler_variable?(name) || type.is_a?(SemanticProgram)
     @context[name] = type
+  end
+end
+
+# The assignments of a block's own variables, those of the blocks in it left out.
+class AssignedLocals < Visitor
+  getter found : Array(Assign) = [] of Assign
+
+  def self.of(body : ASTNode) : Array(Assign)
+    locals = AssignedLocals.new
+    body.accept(locals)
+    locals.found
+  end
+
+  def visit(node : Assign) : Bool
+    @found << node if node.target.is_a?(Var)
+    true
+  end
+
+  def visit(node : Block) : Bool
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
   end
 end
 
@@ -340,7 +412,7 @@ pub class ExpandTool < CursorTool
     @in_defs = true
     each_instance { |definition, _| definition.accept(self) }
     @in_defs = false
-    @typed.root.accept(self)
+    read_root
     if @found.empty?
       STDOUT.puts json ? CursorTool.head("failed", @message) + "}" : @message
       return

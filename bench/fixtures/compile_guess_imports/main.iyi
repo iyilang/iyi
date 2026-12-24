@@ -5,4 +5,15 @@ def aside : Int32
   1
 end
 
-puts Label.new(Item.new).show, aside
+# This file does not import what Item#part answers.
+class Tag
+  def initialize(@item : Item)
+    @part = @item.part
+  end
+
+  def show : String
+    @part.class.to_s
+  end
+end
+
+puts Label.new(Item.new).show, aside, Tag.new(Item.new).show

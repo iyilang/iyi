@@ -319,12 +319,10 @@ body_prove prove_mutation "a constant initializer uses its declaring scope" "$MA
 # constant first types it), so the later Path branch, which once typed it, is never reached. The mutant types the
 # assignment as its value instead of Nil; the value is not typed yet there, so the assignment loses its type.
 body_prove prove_mutation "a constant assignment has type Nil" "$MAIN_VISITOR" \
-  "        set_type(target, bound)
-      end
+  "      bind_const_path(node.target.as(Path), node.value)
       set_type(node, @program.nil_type)" \
-  "        set_type(target, bound)
-      end
-      set_type(node, bound) if bound" -- const_owner_at_expected || status=1
+  "      bind_const_path(node.target.as(Path), node.value)
+      set_type(node, @program.int32_type)" -- const_owner_at_expected || status=1
 # This fixture is separate from the floored corpus so the existing floor file
 # stays unchanged. Its impossible else branch leaves the final read untyped.
 dead_return_tail_at_expected() {
@@ -931,8 +929,8 @@ body_prove prove_mutation "a symbol literal that initializes an instance variabl
   $'        elsif (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' \
   $'        elsif false && (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
-  $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
-  $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type) || !symbol_enum_target(value, declared).nil?' \
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
   $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
@@ -1145,8 +1143,8 @@ body_prove prove_mutation "a block typed again starts from no entry it learned" 
   "    close_loop_hint(blk.object_id, entry_now)" \
   "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
-  "      if @dead_depth > 0 && @speculation.depth == 0" \
-  "      if false" -- dead_refusal_at_expected || status=1
+  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if false\n        refuse(anchor, UNTYPED_BLOCK)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "the tail after a narrowed-out branch's returning if still refuses what it refused" "$MAIN_VISITOR" \
   "        surface_dead_refusals(dead_mark)" \
   "        nil" -- dead_refusal_at_expected || status=1

@@ -221,6 +221,10 @@ prove_mutation 'an initializer sets the frame pointer' "$REPO/src/compiler/nativ
 fi
 prove_mutation 'a def call is given no place' "$REPO/src/compiler/lower/call.iyi" \
   '  set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
-  mark = fun_raises(low, target, func.name)' '  mark = fun_raises(low, target, func.name)' -- check_mutant || status=1
+  mark = 0
+  if low.marks
+    mark = fun_raises(low, target, func.name)' '  mark = 0
+  if low.marks
+    mark = fun_raises(low, target, func.name)' -- check_mutant || status=1
 
 exit "$status"

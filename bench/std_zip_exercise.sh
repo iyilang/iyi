@@ -624,6 +624,24 @@ prove_broken "a data descriptor's CRC-32 never compared" "descriptor CRC that di
 prove_broken "a name climbing out with .. extracted" "zip slip ../evil.txt" \
   '    return "the name climbs out with .." if name.split('"'"'/'"'"').includes?("..")
 ' ''
+if grep -q "symlink checks skipped" "$WORK/zip-plain.out" 2>/dev/null; then
+  echo "  symlink checks: not measured here, this account may not make a symlink (not an administrator, no Developer Mode)"
+else
+  prove_broken "a parent symbolic link written through" "extract through symlink: refused" \
+    '      if why = through(dir, parts, e.name)
+        return ZipError.new(why)
+      end
+' ''
+  prove_broken "a link where an entry goes written through" "a link where a file goes is replaced" \
+    '      if there
+        File.delete(path)
+      end
+      io = File.open(path, "w")' '      io = File.open(path, "w")'
+fi
+prove_broken "a file named . skipped" "a file named .: refused" \
+  '        return ZipError.new("zip: #{e.name.inspect} names the directory itself, and is not a directory")
+' '        next
+'
 prove_broken "the end record scan taking a false one in the comment" "py-fakesig.zip: entries as Python read them" \
   '        return at if reach == n
 ' ''

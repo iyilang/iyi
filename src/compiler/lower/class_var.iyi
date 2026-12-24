@@ -35,12 +35,12 @@ module compiler/lower/class_var
 # address. Refused by name: aarch64 Linux, and the Windows general-dynamic model.
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Expressions, NilLiteral, NumberLiteral, Path, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Attribute, Inst, IntPredicate, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
+import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, LowerVars}
 import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor, describe_internal_function, set_debug_location}
 import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{refuse_port}
@@ -91,21 +91,11 @@ pub def in_class_body?(low : Lowerer) : Bool
   low.globals.body_scopes.size > 0
 end
 
-# The hosted `visit(ClassDef)` enters the class: its body is lowered with the class as the scope. Answers whether
-# a scope was entered, which `class_body_leave` needs. The definition's name reaches private items (reopening
-# `A::Inn` of a private Inn is not a reference); semantic has already resolved it.
-pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool
-  t = low.analysed.program.lookup_type_path_any?(node.name, class_var_scope(low))
-  if t.is_a?(ModuleType)
-    low.globals.enter_class_body(t.as(ModuleType))
-    return true
-  end
-  false
-end
-
-# The hosted `visit(ModuleDef)` enters the module exactly as a class body.
-pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool
-  t = low.analysed.program.lookup_type_path_any?(node.name, class_var_scope(low))
+# The hosted `visit(ClassDef)`, `visit(ModuleDef)` and `visit(EnumDef)` enter the type *name* names: its body is lowered
+# with it as the scope. Answers whether a scope was entered, which `class_body_leave` needs. The definition's name reaches
+# private items (reopening `A::Inn` of a private Inn is not a reference); semantic has already resolved it.
+pub def type_body_enter(low : Lowerer, name : Path) : Bool
+  t = low.analysed.program.lookup_type_path_any?(name, class_var_scope(low))
   if t.is_a?(ModuleType)
     low.globals.enter_class_body(t.as(ModuleType))
     return true
@@ -440,7 +430,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   fn.linkage = Linkage::Internal
   # Hosted class_var.cr:156-163 evaluates the initializer in its declaring
   # class, with fresh locals, even when another function triggered a lazy read.
-  context = LowerContext.new(fn, fun_type, owner, Hash(String, LowerVar).new)
+  context = LowerContext.new(fn, fun_type, owner, LowerVars.new)
   context.inherit_preempt(low.context)
   context.top_level = true
   low.context = context
@@ -641,7 +631,7 @@ def make_virtual_cvar_read_function(low : Lowerer, cvar : MetaTypeVar, virtual :
     equal = low.builder.icmp(IntPredicate::EQ, fn.params[0], type_id_value(low, compared))
     low.builder.cond_br(equal, current, following)
     low.builder.position_at_end(current)
-    context = LowerContext.new(fn, ft, owner, Hash(String, LowerVar).new)
+    context = LowerContext.new(fn, ft, owner, LowerVars.new)
     context.inherit_preempt(low.context)
     context.top_level = true
     low.context = context

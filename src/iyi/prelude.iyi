@@ -156,6 +156,43 @@ require "./atomic"
     def self.pin : Nil
     end
   end
+
+  # `IyiPanic.hook` (concurrency.iyi says what it is), which `raise` calls
+  # itself here. One thread, so the program dies once and one flag says it
+  # was told: the hook's own panic does not call it again, nor does one a
+  # defer raises.
+  class IyiPanic
+    {% unless flag?(:wasm32) && !flag?(:wasi) %}
+      struct Report
+        getter message : String
+        getter file : String
+        getter line : Int32
+
+        def initialize(@message : String, @file : String, @line : Int32)
+        end
+      end
+
+      @@hook : Proc(Report, Nil)? = nil
+
+      def self.hook=(h : Proc(Report, Nil)?) : Nil
+        @@hook = h
+      end
+
+      def self.hook : Proc(Report, Nil)?
+        @@hook
+      end
+    {% end %}
+
+    @@told : Bool = false
+
+    def self.call_hook(message : String, file : String, line : Int32) : Nil
+      return if @@told
+      if h = @@hook
+        @@told = true
+        h.call(Report.new(message, file, line))
+      end
+    end
+  end
 {% end %}
 
 # The runtime's one lock: what the heap's lists of arenas, large objects
@@ -2340,7 +2377,9 @@ require "./file"
       # stamp and never cleared, so an entry of zero is a chunk above the
       # frontier - what the mark's inner loop refuses by the entry it
       # reads anyway, rather than by the frontier and the idle bitmap,
-      # two words the carve writes beside (`shade_word`).
+      # two words the carve writes beside (`shade_word`). On Windows the
+      # entry of a chunk above the frontier's slab is not committed, and
+      # `OFF_TABLE_END` is read first.
       CARVED_FLAG = 128_u64
       LARGE_USER = 32_u64
       LARGE_HEAD = 24_u64
@@ -2381,14 +2420,25 @@ require "./file"
       OFF_LIVE = 48_u64
       # The words set when the arena is mapped and never written again -
       # its chunk, the grid's origin and reciprocal, the mark table's
-      # address - on a line of their own: the mark's helpers read them
-      # for every pointer they shade, and beside the cursor the carve
-      # moves they were fetched again from the carving core's cache at
-      # every shade. `OFF_MARKS` is the mark table's address, a byte per
+      # address - on a line of their own, which only Windows' table
+      # bound shares, written once a slab (`OFF_TABLE_END`): the mark's
+      # helpers read them for every pointer they shade, and beside the
+      # cursor the carve moves they came from the carving core's cache
+      # each time. `OFF_MARKS` is the mark table's address, a byte per
       # chunk, `WHITE` or the mark's colour, after the entries.
       OFF_CHUNK = 1736_u64
       OFF_GRID = 1744_u64
       OFF_MARKS = 1752_u64
+      # Windows only: how far the tables are committed, as the bytes of
+      # grid past its first head whose chunks have an entry and a colour
+      # byte to read - a whole number of chunks, set when the arena is
+      # mapped, moved up by `next_slab` and never down (`commit_tables`).
+      # The mark refuses a word past it before it reads the word's entry.
+      # Not the frontier, though it says the same thing a slab later:
+      # `OFF_HIGH` is on the line the carve writes at every refill, and
+      # this one is on the line of `OFF_GRID`, which the mark has read by
+      # then and the carve writes once in 64 KiB of chunks.
+      OFF_TABLE_END = 1728_u64
       # The carve frontier: no chunk above it was ever handed out, and the
       # sweep walks up to it. The cursor bumps within a region that ends at
       # `OFF_BUMP_END` - the frontier's is the mapping's end; a run of pages
@@ -4059,6 +4109,11 @@ require "./file"
         stop = top if stop > top
         count = (stop - high).unsafe_div(chunk)
         commit(high, high + count * chunk)
+        # The slab's entries before any chunk of it is carved, and the
+        # mark's bound past them (`commit_tables`).
+        {% if flag?(:win32) %}
+          commit_tables(arena, chunk, read64(arena + OFF_TABLE_END), high + count * chunk - arena_first(arena))
+        {% end %}
         Pointer(Atomic(UInt64)).new(arena + OFF_CURSOR).value.set(high)
         write64(arena + OFF_CURSOR_BYTE, meta(arena, high))
         write64(arena + OFF_BUMP_END, high + count * chunk)
@@ -4398,17 +4453,50 @@ require "./file"
 
       # Windows charges a committed page to the commit limit whether it is
       # touched or not, so an arena is committed as it is used: its head
-      # and tables and first slab when it is mapped, a slab at a time as
-      # the frontier moves (`next_slab`). The tables are committed whole,
-      # because the mark reads the entry of any word that lands in the
-      # arena. Committed whole, an arena was 16 MiB of charge from its
-      # first object: `puts 1` held 128 MiB, and eight threads of thirty
-      # short strings 995 MiB, out of memory under a 200 MB job limit with
-      # a few kilobytes live. Elsewhere an untouched page is charged
-      # nothing, and this is no call.
+      # and first slab when it is mapped, a slab at a time as the frontier
+      # moves (`next_slab`), and with each slab the tables of its chunks
+      # (`commit_tables`). Committed whole, an arena was 16 MiB of charge
+      # from its first object: `puts 1` held 128 MiB, and eight threads of
+      # thirty short strings 995 MiB, out of memory under a 200 MB job
+      # limit with a few kilobytes live. Elsewhere an untouched page is
+      # charged nothing, and this is no call.
       @[Effect(:collector)]; def self.commit(low : UInt64, high : UInt64) : Nil
         {% if flag?(:win32) %}
           IyiRoots.fatal("iyi: out of memory\n") if LibC.VirtualAlloc(Pointer(Void).new(low), high - low, 0x1000_i32, 4_i32).address == 0_u64
+        {% end %}
+      end
+
+      # The tables are committed with the slabs, not whole: the entries
+      # and the colour bytes of the chunks in the `to` bytes of grid past
+      # the first head, `from` of them committed already, and then the
+      # bound the mark reads (`OFF_TABLE_END`). Whole, they were four
+      # bytes for every chunk the mapping could hold - 4 MiB of a 16 MiB
+      # arena of 16-byte chunks, 2.7 MiB at 24 bytes - charged from the
+      # arena's first object, and an arena is a thread's and a class's: a
+      # program of sixteen threads with 36 MB live held 530 arenas and
+      # 510 MB of commit in them, 364 MB of it tables no chunk stood
+      # behind (iyilang/iyi#390).
+      #
+      # The bound is stored after the pages are committed and is never
+      # lowered, so a reader that sees it reads committed tables, whatever
+      # it races with; one that sees the bound before refuses a word into
+      # the new slab, which is what the zero entry of an unstamped chunk
+      # told it. The low ends round down, to the page the last call ended
+      # in: the colour table begins inside a page, and committing a page
+      # twice keeps what is in it. Under the class's lock, or on an arena
+      # no one else has yet. Elsewhere no call, and no bound.
+      @[Effect(:collector)]; def self.commit_tables(arena : UInt64, chunk : UInt64, from : UInt64, to : UInt64) : Nil
+        {% if flag?(:win32) %}
+          # Nothing new: a commit of no bytes is one Windows refuses.
+          return if to <= from
+          low = from.unsafe_div(chunk)
+          high = to.unsafe_div(chunk)
+          mask = 0_u64 &- PAGE
+          entries = arena + META
+          commit((entries + low * META_ENTRY) & mask, (entries + high * META_ENTRY + PAGE - 1_u64) & mask)
+          marks = read64(arena + OFF_MARKS)
+          commit((marks + low) & mask, (marks + high + PAGE - 1_u64) & mask)
+          write64(arena + OFF_TABLE_END, to)
         {% end %}
       end
 
@@ -4454,11 +4542,21 @@ require "./file"
         stop = first + slab_for(chunk)
         stop = base + MAP if stop > base + MAP
         count = (stop - first).unsafe_div(chunk)
-        commit(base, first + count * chunk)
+        # On Windows the header page, then the first slab and the tables
+        # that stand behind it (`commit_tables`, which reads `OFF_MARKS`).
+        {% if flag?(:win32) %}
+          commit(base, base + HEAD)
+          commit(first, first + count * chunk)
+        {% else %}
+          commit(base, first + count * chunk)
+        {% end %}
         write64(base + OFF_MAP, MAP)
         write64(base + OFF_CHUNK, chunk)
         write64(base + OFF_GRID, first_offset.unsafe_shl(GRID_SHIFT) | magic)
         write64(base + OFF_MARKS, base + META + chunks * META_ENTRY)
+        {% if flag?(:win32) %}
+          commit_tables(base, chunk, 0_u64, count * chunk)
+        {% end %}
         write64(base + OFF_CURSOR, first)
         write64(base + OFF_CURSOR_BYTE, base + META)
         write64(base + OFF_LEFT, count)
@@ -5416,8 +5514,22 @@ require "./file"
           ctx_ptr = Pointer(Void).new(ctx_addr)
           # CONTEXT_AMD64 | CONTROL | INTEGER, and CONTEXT_EXCEPTION_REQUEST.
           Pointer(UInt32).new(ctx_addr + 48_u64).value = 0x40100003_u32
-          if LibC.GetThreadContext(thread_handle, ctx_ptr) == 0
-            return 0_u64
+          # Windows can refuse a live, suspended thread's context for a
+          # moment (ERROR_GEN_FAILURE, 31), so a refusal is asked again. It
+          # was answered as a stack pointer of 0, and the scan up from there
+          # ran off the end of the shared page at 0x7FFE0000 (issue #397).
+          # A thread left out would lose its roots, so one whose registers
+          # never come ends the program: at once if the thread has ended,
+          # after a thousand 1 ms waits (16 s at the default tick) if not.
+          tries = 0
+          while LibC.GetThreadContext(thread_handle, ctx_ptr) == 0
+            if tries < 100
+              LibC.SwitchToThread
+            elsif tries == 1100 || LibC.WaitForSingleObject(thread_handle, 1_i32) == 0
+              fatal("iyi: a stopped thread's registers could not be read\n")
+            end
+            tries = tries + 1
+            Pointer(UInt32).new(ctx_addr + 48_u64).value = 0x40100003_u32
           end
           # CONTEXT_EXCEPTION_REPORTING and CONTEXT_SERVICE_ACTIVE.
           flags = IyiHeap.read64(ctx_addr + 48_u64) & 0xFFFFFFFF_u64
@@ -6409,7 +6521,12 @@ require "./file"
         end
         grid = IyiHeap.read64(arena &+ IyiHeap::OFF_GRID)
         first = arena &+ grid.unsafe_shr(IyiHeap::GRID_SHIFT)
-        return if word < first
+        # `shade_word`'s bound.
+        {% if flag?(:win32) %}
+          return if (word &- first) >= IyiHeap.read64(arena &+ IyiHeap::OFF_TABLE_END)
+        {% else %}
+          return if word < first
+        {% end %}
         index = ((word &- first).unsafe_shr(3_u64) &* (grid & (1_u64.unsafe_shl(IyiHeap::GRID_SHIFT) &- 1_u64))).unsafe_shr(IyiHeap::MAGIC_SHIFT)
         bits = IyiHeap.read8(arena &+ IyiHeap::META &+ index &* IyiHeap::META_ENTRY)
         return if bits & IyiHeap::CARVED_FLAG == 0 || bits & IyiHeap::FREE_FLAG != 0
@@ -6647,7 +6764,15 @@ require "./file"
         end
         grid = IyiHeap.read64(arena &+ IyiHeap::OFF_GRID)
         first = arena &+ grid.unsafe_shr(IyiHeap::GRID_SHIFT)
-        return if word < first
+        # Below the grid, or - on Windows, where the tables are committed
+        # with the slabs - past the last chunk whose entry is there to
+        # read: one compare for both, the difference wrapping for a word
+        # below. The bound is on the line of `OFF_GRID`, read a line ago.
+        {% if flag?(:win32) %}
+          return if (word &- first) >= IyiHeap.read64(arena &+ IyiHeap::OFF_TABLE_END)
+        {% else %}
+          return if word < first
+        {% end %}
         index = ((word &- first).unsafe_shr(3_u64) &* (grid & (1_u64.unsafe_shl(IyiHeap::GRID_SHIFT) &- 1_u64))).unsafe_shr(IyiHeap::MAGIC_SHIFT)
         # The entry for carved, free and headed, the colour byte for
         # white. An uncarved chunk's entry is zero (`CARVED_FLAG`), a
@@ -12375,13 +12500,13 @@ class IyiPanic
   @@capturer : Proc(Pointer(Void*), Int32, UInt64, Int32)? = nil
   {% if flag?(:wasm32) && !flag?(:wasi) %}
     @[UnsafeReach("installed by the first wasm task on the single scheduler thread")]
-    @@fiber_handler : Proc(String, Nil)? = nil
+    @@fiber_handler : Proc(String, String, Int32, Nil)? = nil
 
-    def self.fiber_handler=(handler : Proc(String, Nil)?) : Nil
+    def self.fiber_handler=(handler : Proc(String, String, Int32, Nil)?) : Nil
       @@fiber_handler = handler
     end
 
-    def self.fiber_handler : Proc(String, Nil)?
+    def self.fiber_handler : Proc(String, String, Int32, Nil)?
       @@fiber_handler
     end
   {% end %}
@@ -12547,11 +12672,12 @@ end
     end
   {% end %}
   {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
-    IyiScheduler.panic_current(message)
+    IyiScheduler.panic_current(message, file, line)
   {% elsif flag?(:wasm32) && !flag?(:wasi) %}
     if handler = IyiPanic.fiber_handler
-      handler.call(message)
+      handler.call(message, file, line)
     end
+    IyiPanic.call_hook(message, file, line)
     IyiDefers.drain
     __iyi_flush_std
     __iyi_exit(1)
@@ -12559,6 +12685,7 @@ end
     {% if flag?(:iyi_observe) %}
       Std::Observe.abandon_frames
     {% end %}
+    IyiPanic.call_hook(message, file, line)
     IyiDefers.drain
     __iyi_flush_std
     __iyi_exit(1)
@@ -13210,6 +13337,27 @@ end
     0
   end
 
+  # The vectored handler. It is asked before any frame, so also about a fault
+  # that the DLL it happened in handles itself: `IsBadReadPtr` reads a bad
+  # address under its own `__except` and answers 1, and the program died
+  # there. A fault in a DLL is therefore left to the frames, and the filter
+  # names it when none takes it. Two are still named at once: a fault in the
+  # program's own code, whoever called it, and any fault in a task, whose
+  # stack has no frame at its bottom that asks the filter.
+  fun __iyi_win_first_fault(info : Void*) : Int32
+    record = Pointer(UInt64).new(info.address).value
+    if Pointer(Int32).new(record).value == IYI_WIN_ACCESS_VIOLATION && IyiScheduler.current_stack_top == 0
+      # The program's image: SizeOfImage is at 80 in the header that
+      # `e_lfanew`, at 60, points at. Both are 32 bits wide.
+      base = LibC.GetModuleHandleA(nil).address
+      header = base + (Pointer(UInt64).new(base + 60_u64).value & 0xFFFFFFFF_u64)
+      size = Pointer(UInt64).new(header + 80_u64).value & 0xFFFFFFFF_u64
+      at = Pointer(UInt64).new(record + 16_u64).value
+      return 0 if at < base || at >= base + size
+    end
+    __iyi_win_fault(info)
+  end
+
   @[Effect(:signal)]; def __iyi_win_install_fault_handler : Nil
     LibC.SetErrorMode(3)
     guarantee = 16384_i32
@@ -13232,7 +13380,8 @@ end
     # frame-based one. The filter answers only for the two codes it names,
     # so a C++ exception (0xE06D7363, which is how `rescue` travels on
     # msvc) passes straight through.
-    LibC.AddVectoredExceptionHandler(1, address)
+    first = ->__iyi_win_first_fault(Void*)
+    LibC.AddVectoredExceptionHandler(1, Pointer(Void).new(Pointer(UInt64).new(pointerof(first).address).value))
     LibC.SetUnhandledExceptionFilter(address)
     nil
   end

@@ -1,0 +1,17 @@
+# selfhost_lsp floor: the questions of bench/selfhost_lsp_compare.py the port answers in another way than the hosted
+# compiler's server, one a line: the request and the place, with `*` for any. Every answer that is not here is the same,
+# or says all hosted's does and more. A line may only be taken out.
+# Hosted renames `new` where it is made from `initialize`, and writes the new name over the `def`; the port refuses, and
+# shows the calls alone.
+references app.iyi:16:17
+prepareRename app.iyi:16:17
+rename app.iyi:16:17
+# A brought in function's parameters are as they are written; hosted shows the types of the last call typed.
+signatureHelp app.iyi:22:6
+signatureHelp app.iyi:23:6
+signatureHelp app.iyi:24:*
+# In the parentheses of a `def` hosted shows the `initialize` of another class.
+signatureHelp geo/shape.iyi:37:*
+# The variable a `case` binds is typed with the nil it has above it.
+completion app.iyi:33:3
+completion app.iyi:34:8

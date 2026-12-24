@@ -1,0 +1,9 @@
+module app/deep/uses
+
+import app/shapes::{Box, Shape, largest}
+
+pub def total(boxes : Array(Box)) : Int32
+  sum = 0
+  boxes.each { |box| sum += box.area }
+  largest(sum, 1)
+end

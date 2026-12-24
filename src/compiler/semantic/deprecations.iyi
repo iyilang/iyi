@@ -1,14 +1,14 @@
-# iyi: the warnings for what is declared `@[Deprecated]`, ported from src/compiler/iyi/semantic/warnings.cr and its callers
-# in cleanup_transformer.cr: a call of a deprecated def or macro, and a path to a deprecated type or constant. The walk is
-# made only when the program declares something deprecated.
+# iyi: the warnings for what is declared `@[Deprecated]` or `@[MustUse]`, ported from src/compiler/iyi/semantic/warnings.cr
+# and its callers in cleanup_transformer.cr: a call of a deprecated def or macro, a path to a deprecated type or constant,
+# and a call of a must-use def whose value nothing takes. The walk is made only when the program declares one of the two.
 
 module compiler/semantic/deprecations
 
 import compiler/macros/trace::{MacroTrace}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{AliasType, Deprecated, MetaclassType, ModuleType, PortWarnings, SemanticProgram, Type}
+import compiler/semantic/top_level::{AliasType, Deprecated, MetaclassType, ModuleType, MustUse, PortWarnings, SemanticProgram, Type}
 import compiler/types/types::{GenericInstanceType}
-import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, Macro, Path, TypeOf, Var}
+import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, Expressions, If, Macro, ModuleDef, Path, TypeDeclaration, TypeOf, Until, Var, While}
 import compiler/syntax/visitor::{Visitor}
 
 pub class DeprecationCheck < Visitor
@@ -16,6 +16,9 @@ pub class DeprecationCheck < Visitor
   @owners : Hash(UInt64, Type) = Hash(UInt64, Type).new
   # The def being walked.
   @current : Def? = nil
+  # The places warned about already, each with the macro's expansion it is in: the instances of a def share theirs, and two
+  # expansions of a macro do not.
+  @discarded : Set(String) = Set(String).new
 
   def initialize(@program : SemanticProgram, @visitor : MainVisitor)
     @visitor.typed_instances.each do |instance|
@@ -26,10 +29,11 @@ pub class DeprecationCheck < Visitor
   end
 
   def self.run(program : SemanticProgram, visitor : MainVisitor, root : ASTNode) : Nil
-    return unless Deprecated.any?
+    return unless Deprecated.any? || MustUse.any?
     check = DeprecationCheck.new(program, visitor)
     check.macro_uses
     root.accept(check)
+    check.discarded(root)
     visitor.instance_var_initializer_lists.each_value do |entries|
       entries.each { |entry| entry.value.accept(check) }
     end
@@ -93,6 +97,15 @@ pub class DeprecationCheck < Visitor
     false
   end
 
+  def visit(node : TypeDeclaration) : Bool
+    return true unless node.var.is_a?(Path)
+    node.declared_type.accept(self)
+    if value = node.value
+      value.accept(self)
+    end
+    false
+  end
+
   def visit(node : Path) : Bool
     path_use(node)
     false
@@ -106,24 +119,84 @@ pub class DeprecationCheck < Visitor
     true
   end
 
-  # Hosted checks a call last, after its arguments and the defs it reaches.
-  def end_visit(node : Call) : Nil
-    return if node.expanded
-    if target = @visitor.target_def?(node)
-      reach(node, target)
+  # The value of every expression of a list but the last is taken by nothing (hosted transform(Expressions)).
+  def visit(node : Expressions) : Bool
+    last = node.expressions.size - 1
+    node.expressions.each_with_index do |expression, index|
+      expression.accept(self)
+      discarded(expression) if index < last # discarded-statement
     end
-    if arms = @visitor.dispatch_targets?(node)
-      arms.each { |arm| reach(node, arm.definition) }
+    false
+  end
+
+  def end_visit(node : ModuleDef) : Nil
+    discarded(node.body)
+  end
+
+  def end_visit(node : While) : Nil
+    discarded(node.body)
+  end
+
+  def end_visit(node : Until) : Nil
+    discarded(node.body)
+  end
+
+  # *node* stands where its value is dropped: a must-use call that value comes from is warned about, once a place.
+  def discarded(node : ASTNode) : Nil
+    return unless MustUse.any?
+    if expanded = @visitor.expansions[node]?
+      return discarded(expanded)
+    end
+    if node.is_a?(Expressions)
+      last = node.expressions.last?
+      discarded(last) if last
+    elsif node.is_a?(If)
+      return if node.iyi_definition_probe
+      discarded(node.then)
+      discarded(node.else)
+    elsif node.is_a?(Call)
+      if expanded = node.expanded
+        return discarded(expanded)
+      end
+      place = node.location
+      target = must_use(node)
+      return if place.nil? || target.nil?
+      key = "#{place}:#{place.text_index}"
+      return if @discarded.includes?(key)
+      @discarded.add(key)
+      told(node, "Return value of #{def_name(target)} must be used", once: false)
+    end
+  end
+
+  private def must_use(call : Call) : Def?
+    if target = @visitor.target_def?(call)
+      return target if MustUse.of?(target)
+    end
+    if arms = @visitor.dispatch_targets?(call)
+      arms.each { |arm| return arm.definition if MustUse.of?(arm.definition) }
     end
     nil
   end
 
-  private def reach(call : Call, target : Def) : Nil
+  # Hosted checks a call last, after its arguments and the defs it reaches.
+  def end_visit(node : Call) : Nil
+    return if node.expanded
+    if target = @visitor.target_def?(node)
+      reach(node, target, @visitor.type_of?(node))
+    end
+    if arms = @visitor.dispatch_targets?(node)
+      arms.each { |arm| reach(node, arm.definition, arm.return_type) }
+    end
+    nil
+  end
+
+  private def reach(call : Call, target : Def, answered : Type?) : Nil
     unless @visited.includes?(target.object_id)
       @visited.add(target.object_id)
       outer = @current
       @current = target
       target.body.accept(self)
+      discarded(target.body) if answered && answered.nil_type? # nil-def-discards
       @current = outer
     end
     message = Deprecated.of(target)
@@ -170,6 +243,10 @@ pub class DeprecationCheck < Visitor
   end
 
   private def warn(node : ASTNode, name : String, message : String) : Nil
+    told(node, message.empty? ? "Deprecated #{name}." : "Deprecated #{name}. #{message}")
+  end
+
+  private def told(node : ASTNode, text : String, once : Bool = true) : Nil
     place = node.location
     size = 1
     if node.is_a?(Call)
@@ -178,6 +255,6 @@ pub class DeprecationCheck < Visitor
     elsif node.is_a?(Path)
       size = node.to_s.size
     end
-    PortWarnings.add(place, size, message.empty? ? "Deprecated #{name}." : "Deprecated #{name}. #{message}") if place
+    PortWarnings.add(place, size, text, once: once) if place
   end
 end

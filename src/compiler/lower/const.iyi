@@ -19,7 +19,7 @@ import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, MarkEvent, MarkRecord, MarkStep}
+import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVars, MarkEvent, MarkRecord, MarkStep}
 import compiler/lower/helpers::{build_string_constant, float_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/locals::{prepare_initializer}
@@ -31,7 +31,7 @@ import compiler/lower/typer::{passed_by_value?}
 import compiler/types/types::{NamedTupleInstanceType, NilableProcType, ProcInstanceType, TupleInstanceType}
 import compiler/types/types::{IntegerType}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
-import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type, symbol_enum_target}
+import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NilType, NoReturnType, SemanticProgram, Type, symbol_enum_target}
 
 # The type of self in the function being lowered, or the program at the top level:
 # class_var_scope uses this when no class body is open. Constants use path_const.
@@ -50,11 +50,11 @@ pub def path_const(low : Lowerer, node : Path) : Compiler::Semantic::TopLevel::C
   low.analysed.target_const?(node)
 end
 
-# Match the original initializer even after macro expansion replaces Const#value.
+# The constant whose declaration writes *written* as its value. Match the original initializer even after macro expansion replaces Const#value.
 # Resolving only the target's bare name from the lowering scope would lose
 # namespaced assignments such as `Outer::S = 1`.
-pub def assigned_const(low : Lowerer, node : Assign) : Compiler::Semantic::TopLevel::Const?
-  id = node.value.object_id
+pub def assigned_const(low : Lowerer, written : ASTNode) : Compiler::Semantic::TopLevel::Const?
+  id = written.object_id
   inits = low.analysed.program.const_initializers
   i = 0
   while i < inits.size
@@ -252,7 +252,8 @@ pub def check_const_type(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
   t = low.analysed.type_of?(const.value).as(Type)
   # A proc is a scalar the hosted initialiser stores as it is (`store @last, global`), or keeps as the global's
   # constant initialiser when it is one (const.cr:205-213); make_const_init_function does the same.
-  return if t.is_a?(ProcInstanceType) || t.is_a?(NilableProcType)
+  # A Nil value is stored nowhere (`unless const_type.nil_type?`): only its initialiser's code runs.
+  return if t.is_a?(ProcInstanceType) || t.is_a?(NilableProcType) || t.is_a?(NilType)
   if !passed_by_value?(t)
     refuse_port("lower: constant #{const.full_name} requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)")
   end
@@ -295,12 +296,9 @@ pub def float_zero_division(low : Lowerer, const : Compiler::Semantic::TopLevel:
   Inst.new(Op::ConstFloat, ir, [] of Value, bits, nil, [] of Block, [] of Int64)
 end
 
-# Refuses a simple literal the port does not inline: its hosted global comes from `initialize_simple_constants`.
-pub def check_not_simple_literal(const : Compiler::Semantic::TopLevel::Const) : Nil
-  value = const.value
-  if value.is_a?(NilLiteral)
-    refuse_port("lower: constant #{const.full_name} is a simple literal that is not an integer: its global comes from initialize_simple_constants, not ported yet (hosted const.cr: initialize_simple_const)")
-  end
+# `NONE = nil`, a simple literal: hosted's global of it holds no bits, so a read is nil and nothing is initialised.
+pub def nil_const?(const : Compiler::Semantic::TopLevel::Const) : Bool
+  const.value.is_a?(NilLiteral)
 end
 
 # A string constant is a simple literal (hosted `simple?`): the program's start emits its global, and neither its
@@ -412,7 +410,7 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
   # Hosted const.cr:191-192: "self" in a constant is the constant's namespace, so a bare `new` is that class's.
   namespace = const.namespace
   if namespace.is_a?(ModuleType) && !namespace.is_a?(SemanticProgram)
-    context = LowerContext.new(fn, fun_type, namespace, Hash(String, LowerVar).new)
+    context = LowerContext.new(fn, fun_type, namespace, LowerVars.new)
     context.top_level = true
     context.inherit_preempt(low.context)
     low.context = context
@@ -580,10 +578,44 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
     low.last = v.as(Value)
     return
   end
+  if nil_const?(c)
+    low.last = llvm_nil(low)
+    return
+  end
+  ir = const_value_ir(low, c)
+  address = const_address(low, c, ir)
+  if ir.int? || ir.float? || ir.pointer?
+    low.last = load_aligned(low, ir, address)
+  else
+    low.last = to_lhs(low, address, low.analysed.type_of?(c.value).as(Type))
+  end
+end
+
+# `pointerof(LIMIT)` (hosted visit(PointerOf), read_const_pointer): the constant's global, initialised. A constant whose
+# reads are folded to its value has no global but this one.
+pub def codegen_pointerof_const(low : Lowerer, node : Path) : Nil
+  const = path_const(low, node)
+  raise "BUG: pointerof of a path that names no constant (hosted main_visitor.cr: visit(PointerOf))" if const.nil?
+  c = const.as(Compiler::Semantic::TopLevel::Const)
+  folded = literal_value(low, c)
+  folded = low.builder.const_zero(low.typer.nil_type).as(Value) if nil_const?(c)
+  if folded.nil?
+    low.last = const_address(low, c, const_value_ir(low, c))
+    return
+  end
+  note_folded_read(low, c, true)
+  name = program_const_name(c)
+  global = declare_const_global(low, name, folded.type, low.globals.const_state(name))
+  global.initializer = folded
+  global.global_constant = true
+  low.last = global.as(Value)
+end
+
+# The address a constant's value is read from, the value initialised at its first read (hosted read_const_pointer).
+def const_address(low : Lowerer, c : Compiler::Semantic::TopLevel::Const, ir : IrType) : Value
   name = program_const_name(c)
   st = low.globals.const_state(name)
   st.read = true
-  ir = const_value_ir(low, c)
   if !string_const?(c)
     check_const_type(low, c, ir)
   end
@@ -592,13 +624,8 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
     if g.nil?
       refuse_port("lower: read of constant #{name} with no value global (hosted read_const_pointer): not ported")
     end
-    if ir.int? || ir.float? || ir.pointer?
-      low.last = load_aligned(low, ir, g.as(Global))
-    else
-      low.last = to_lhs(low, g.as(Global), low.analysed.type_of?(c.value).as(Type))
-    end
     note_const_read(low, st, false)
-    return
+    return g.as(Global).as(Value)
   end
   # Hosted cleanup_transformer.cr:594-596 cleans a used constant's value at the first Path that reads it, before its
   # Assign, with the reading def current: a raising call in the initialiser marks that def. The initialiser lowered
@@ -609,12 +636,7 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   note_const_read(low, st, first)
   ft = low.module.types.func([] of IrType, low.module.types.ptr(0))
   set_debug_place(low, const_place(c)) # hosted read_const_pointer (const.cr:171)
-  addr = low.builder.call(ft, fn.as(Function), [] of Value, "")
-  if ir.int? || ir.float? || ir.pointer?
-    low.last = load_aligned(low, ir, addr)
-  else
-    low.last = to_lhs(low, addr, low.analysed.type_of?(c.value).as(Type))
-  end
+  low.builder.call(ft, fn.as(Function), [] of Value, "").as(Value)
 end
 
 # The mark a read of a constant with an initialiser function gives the function being lowered: a raising initialiser
@@ -723,8 +745,8 @@ end
 # runs reads (Const#reached: only a definition probe or a def nothing calls reads it), which its first read
 # initialises if anything reads it; any other used constant is initialised by `initialize_const`. The value of the
 # assignment is nil.
-pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
-  const = assigned_const(low, node)
+pub def codegen_path_assign(low : Lowerer, written : ASTNode) : Nil
+  const = assigned_const(low, written)
   if const.nil?
     refuse_port("lower: an assignment to a path that names a type or a module is not ported yet (hosted codegen.cr: codegen_assign(Path))")
   end
@@ -747,8 +769,7 @@ pub def codegen_path_assign(low : Lowerer, node : Assign) : Nil
     low.last = llvm_nil(low)
     return
   end
-  if c.used? && low.analysed.program.const_reached?(c)
-    check_not_simple_literal(c)
+  if !nil_const?(c) && c.used? && low.analysed.program.const_reached?(c)
     initialize_const(low, c)
   end
   low.last = llvm_nil(low)
@@ -758,14 +779,12 @@ end
 # `__crystal_main`, before the program's own code. The predefined constants (ARGC_UNSAFE, ARGV_UNSAFE) are stored by
 # the core (lower.iyi codegen_program). The simple constants are walked in the order a read first typed each (hosted
 # `const_initializers`, which holds no constant nothing reads): an integer, Bool or Char literal is inlined and needs
-# no global; a string constant gets its global here; a nil constant is refused by name until its global is ported.
+# no global, nor does a nil one; a string constant gets its global here.
 pub def initialize_program_constants(low : Lowerer) : Nil
   low.analysed.program.typed_const_initializers.each do |const|
     if literal_value(low, const).nil?
       if string_const?(const) || float_const?(const) || symbol_const?(const)
         initialize_simple_const(low, const)
-      else
-        check_not_simple_literal(const)
       end
     end
   end
@@ -782,7 +801,7 @@ end
 # call it meets, with that def or fun current, in an order this lowering does not follow). A raising initialiser of
 # an unsettled constant marks every function that reads it as not settled (note_const_read).
 pub def clean_fun_consts(low : Lowerer, body : ASTNode) : Nil
-  clean_body_consts(low, body, true)
+  clean_body_consts(low, body, true) if low.marks
 end
 
 # A fun body the lowering does not lower in the hosted cleanup's order: a call to the fun met before the main code
@@ -790,7 +809,7 @@ end
 # well-known fun lowered on entry (lower.iyi emit_well_known_funs). Every read in it, and in what it reaches, is
 # unsettled.
 pub def unsettle_fun_consts(low : Lowerer, node : FunDef) : Nil
-  walk_unsettled(low, node)
+  walk_unsettled(low, node) if low.marks
 end
 
 # The body of a def or a fun with a body (*item*), walked once: every read in it, and in what it reaches, unsettled.

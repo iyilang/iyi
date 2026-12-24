@@ -1,0 +1,20 @@
+# The one module of its package, which its entry names from beside it.
+module lone
+
+annotation Kept
+end
+
+pub struct Tally
+  # How many were counted.
+  @[Kept]
+  getter seen : Int32 = 0
+
+  def count : Tally
+    @seen += 1
+    self
+  end
+end
+
+pub def tally : Tally
+  Tally.new
+end

@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every uuid section reported"
-for phrase in "== parse" "== hash" "== v4" "== v7"; do
+for phrase in "== parse" "== hash" "== v4" "== v5" "== v7"; do
   if ! grep -q "$phrase" "$WORK/uuid-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1

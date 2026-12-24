@@ -52,16 +52,16 @@ prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/comp
     low.last = llvm_nil(low)
   elsif ret.is_a?(NilType)
     low.last = llvm_nil(low)
-  else" "    low.last = llvm_nil(low)
+  elsif ret.is_a?(ProcInstanceType)" "    low.last = llvm_nil(low)
   elsif ret.is_a?(NilType)
     low.last = llvm_nil(low)
-  else" -- lower_calls_check || status=1
+  elsif ret.is_a?(ProcInstanceType)" -- lower_calls_check || status=1
 prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \
   "  return if block_ended?(low)" "  low.last = low.last" -- lower_calls_check || status=1
 prove_mutation "a def's unwind table is async on aarch64" "$REPO/src/compiler/lower/fun.iyi" \
   'return "sync"' 'return "async"' -- lower_calls_check || status=1
 prove_mutation "a def loses its darwin frame pointers" "$REPO/src/compiler/lower/fun.iyi" \
-  "  if darwin_triple?(triple)" "  if false" -- lower_calls_check || status=1
+  '"all", nil) if darwin_triple?(triple)' '"all", nil) if false' -- lower_calls_check || status=1
 prove_mutation "a macOS triple loses its frame pointers" "$REPO/src/compiler/lower/fun.iyi" \
   '  triple.includes?("darwin") || triple.includes?("macosx")' '  triple.includes?("darwin")' -- triple_check || status=1
 prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "$REPO/src/compiler/ir/printer.iyi" \
@@ -69,7 +69,7 @@ prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "
 prove_mutation "a NoReturn def carries no noreturn attribute" "$REPO/src/compiler/lower/fun.iyi" \
   'Attribute.new("noreturn", 0_u64, nil, nil)' 'Attribute.new("nounwind", 0_u64, nil, nil)' -- lower_calls_check || status=1
 prove_mutation "a call to a def passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?' 'inst = call_or_invoke(low, function_aux(func), func, [] of Value, invoke_target?' -- lower_calls_check || status=1
+  'inst = call_or_invoke(low, function_aux(func), func, args, !low.rescue_block' 'inst = call_or_invoke(low, function_aux(func), func, [] of Value, !low.rescue_block' -- lower_calls_check || status=1
 prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/compiler/lower/call.iyi" \
   "  if ret.is_a?(NoReturnType)
     low.builder.unreachable" "  if ret.is_a?(NilType)
@@ -109,16 +109,16 @@ prove_mutation "a block call does not bind self in the inlined def" "$REPO/src/c
 prove_mutation "a method's self is not the first parameter" "$REPO/src/compiler/lower/fun.iyi" \
   '    first = 1' '    first = 0' -- lower_calls_check || status=1
 prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'func.as(Function).call_convention), func.as(Function), values, invoke_target?' 'func.as(Function).call_convention), func.as(Function), [] of Value, invoke_target?' -- lower_calls_check || status=1
+  'func.call_convention), func, values, !low.rescue_block' 'func.call_convention), func, [] of Value, !low.rescue_block' -- lower_calls_check || status=1
 prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
-  'made = low.module.add_function(callee, fn_type, CallConv::C)' 'made = low.module.add_function(callee, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
+  'made = low.module.add_function(callee, low.module.types.func(params, result, lib_fun.varargs?), CallConv::C)' 'made = low.module.add_function(callee, low.module.types.func(params, result, lib_fun.varargs?), CallConv::Iyi)' -- lower_calls_check || status=1
 # The mutant's first failing fixture is lowcall_clib_calloc: a nil result type leaves `a` undefined, which the IR printer
 # refuses. lowcall_block_lexical_locals no longer fails under it since a fun the module already defines is called with its
 # own type (main-return-type 512505616, as hosted codegen_call_or_invoke).
 prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^a value is used but not defined in this function$' lowcall_clib_calloc src/compiler/ir/printer.iyi || status=1
+  'low.module.types.func(params, result, lib_fun.varargs?)' 'low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^a value is used but not defined in this function$' lowcall_clib_calloc src/compiler/ir/printer.iyi || status=1
 prove_mutation "a lib call's result is declared as an integer (a pointer result is caught)" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.module.types.int32, lib_fun.varargs?)' -- lower_calls_check || status=1
+  'low.module.types.func(params, result, lib_fun.varargs?)' 'low.module.types.func(params, low.module.types.int32, lib_fun.varargs?)' -- lower_calls_check || status=1
 
 intrinsic_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/intrinsic_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/intrinsic_mut.build.log" 2>&1; then

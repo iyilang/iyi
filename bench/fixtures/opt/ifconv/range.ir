@@ -83,3 +83,29 @@ in:
 out:
   ret i1 true
 }
+
+; The ends of the upper half of the unsigned numbers: their neighbours have the other sign as signed ones.
+define external i1 @upper_half(i64 %x) {
+entry:
+  %low = icmp ugt i64 %x, 9223372036854775807
+  br i1 %low, label %more, label %out
+more:
+  %high = icmp ult i64 %x, -8
+  br i1 %high, label %in, label %out
+in:
+  ret i1 true
+out:
+  ret i1 false
+}
+define external i1 @lower_half(i64 %x) {
+entry:
+  %low = icmp uge i64 %x, 16
+  br i1 %low, label %more, label %out
+more:
+  %high = icmp ult i64 %x, -9223372036854775808
+  br i1 %high, label %in, label %out
+in:
+  ret i1 true
+out:
+  ret i1 false
+}

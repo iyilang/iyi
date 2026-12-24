@@ -341,7 +341,8 @@ def plain_branch(block : Block) : Inst?
 end
 
 # What the test's being true (or, without `sense`, false) says of a value: the value, the least or greatest it is, whether that is
-# the least, and whether the order is the signed one. nil when it is not a compare with a constant, or one nothing passes.
+# the least, and whether the order is the signed one. nil when it is not a compare with a constant, or one nothing passes. An
+# unsigned bound is told by its bits, so the least one with the high bit is one past the greatest signed number.
 def range_bound(cond : Value, sense : Bool) : Tuple(Value, Int64, Bool, Bool)?
   return nil unless cond.is_a?(Inst) && cond.as(Inst).op == Op::ICmp
   test = cond.as(Inst)
@@ -356,10 +357,10 @@ def range_bound(cond : Value, sense : Bool) : Tuple(Value, Int64, Bool, Bool)?
   c = signed ? limit : unsigned_value(bits, limit).unsafe_to_i64
   if order == 0_i64
     return nil if c == (signed ? 9223372036854775807_i64.unsafe_shr(64 - bits) : unsigned_value(bits, -1_i64).unsafe_to_i64) # range-bound-wraps
-    c = c + 1_i64
+    c = c &+ 1_i64                                                                                                           # range-bound-halves
   elsif order == 2_i64
     return nil if c == (signed ? (-9223372036854775808_i64).unsafe_shr(64 - bits) : 0_i64)
-    c = c - 1_i64
+    c = c &- 1_i64
   end
   {x, c, order < 2_i64, signed}
 end

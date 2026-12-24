@@ -1417,8 +1417,8 @@ prove_mutation 'M3: replace phi uses' src/compiler/ir/opt/edit.iyi \
   -- mutation_check M3 mem2reg loop || fail 'M3 was not caught'
 mutation_result M3
 prove_mutation 'M4: intersect advances first finger' src/compiler/ir/opt/analysis.iyi \
-  '        a = @idom[a] # mutation M4: advance the first finger' \
-  '        a = @idom[b] # mutation M4: advance the first finger' \
+  '        a = @rows[a] - 1 # mutation M4: advance the first finger' \
+  '        a = @rows[b] - 1 # mutation M4: advance the first finger' \
   -- mutation_check M4 mem2reg diamond || fail 'M4 was not caught'
 mutation_result M4
 prove_mutation 'M5: signed integer comparison' src/compiler/ir/opt/fold.iyi \
@@ -1593,6 +1593,11 @@ prove_mutation 'RG11: the second compare goes though another block reads it' src
   '      nil # range-asked-again' \
   -- mutation_check RG11 ifconv range || fail 'RG11 was not caught'
 mutation_result RG11
+prove_mutation 'RG12: the least number of the upper half is told by a sum that overflows' src/compiler/ir/opt/ifconv.iyi \
+  '    c = c &+ 1_i64 # range-bound-halves' \
+  '    c = c + 1_i64 # range-bound-halves' \
+  -- mutation_check RG12 ifconv range || fail 'RG12 was not caught'
+mutation_result RG12
 prove_mutation 'RG9: work on the way out is passed over' src/compiler/ir/opt/ifconv.iyi \
   'way.terminated? && empty_arm?(way, from) ?' \
   'way.terminated? && way.terminator.op == Op::Br ?' \

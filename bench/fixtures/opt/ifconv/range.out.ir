@@ -73,3 +73,27 @@ out:
   ret i1 true
 }
 
+define external i1 @upper_half(i64 %x) {
+entry:
+  %low = icmp ugt i64 %x, 9223372036854775807
+  %0 = add i64 %x, -9223372036854775808
+  %1 = icmp ule i64 %0, 9223372036854775799
+  br i1 %1, label %in, label %out
+in:
+  ret i1 true
+out:
+  ret i1 false
+}
+
+define external i1 @lower_half(i64 %x) {
+entry:
+  %low = icmp uge i64 %x, 16
+  %0 = add i64 %x, -16
+  %1 = icmp ule i64 %0, 9223372036854775791
+  br i1 %1, label %in, label %out
+in:
+  ret i1 true
+out:
+  ret i1 false
+}
+

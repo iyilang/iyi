@@ -144,7 +144,7 @@ def main():
     checks.place(checks.stand_in + ".txt")
     checks.refused("a file that is no program", "does not start")
     checks.place(checks.iyi)
-    checks.refused("the port under that name", 'says "Error: This is not the compiler built on Crystal."')
+    checks.refused("the port under that name", 'says "This is not the compiler built on Crystal."')
 
     checks.place(checks.stand_in)
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}

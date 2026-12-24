@@ -51,6 +51,34 @@ pub class ErrorTelling
   @@size : Int32 = 0
   @@plain : Bool = false
 
+  # The imports and requires being loaded, outermost first: what each is told as and where it is written (hosted `while
+  # importing "x"`). An error in a file it loads leaves them here.
+  @@loading : Array(Tuple(String, Location?)) = [] of Tuple(String, Location?)
+
+  def self.loading : Array(Tuple(String, Location?))
+    @@loading
+  end
+
+  def self.begin_import(path : String, written : Location?) : Nil
+    @@loading << {"while importing \"#{path}\"", written} if on?
+    nil
+  end
+
+  def self.begin_require(path : String, written : Location?) : Nil
+    @@loading << {"while requiring \"#{path}\"", written} if on?
+    nil
+  end
+
+  def self.end_load : Nil
+    @@loading.pop if on?
+    nil
+  end
+
+  def self.forget_loading : Nil
+    @@loading.clear
+    nil
+  end
+
   def self.note(raised : String, sentence : String, place : Location?, size : Int32 = 0, plain : Bool = true) : String
     @@raised = raised
     @@sentence = sentence

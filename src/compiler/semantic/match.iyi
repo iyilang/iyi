@@ -1065,7 +1065,7 @@ pub class CallMatch
   def self.restrict_by_parts(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
     made = if written.is_a?(Union)
              ArgRestriction.restrict_union(ts, scope, written, type, owner, free, bound, self_type)
-           elsif written.is_a?(Generic)
+           elsif written.is_a?(Generic) || written.is_a?(ProcNotation)
              ArgRestriction.restrict_argument(ts, scope, written, type, owner, free, bound, self_type)
            end
     made.nil? || made.error ? nil : made

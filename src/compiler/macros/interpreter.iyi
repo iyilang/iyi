@@ -1420,11 +1420,10 @@ pub class MacroInterpreter
       if cl.name == "raise"
         # Hosted macro_raise: the error is the receiver's, at its place.
         words = cl.args.map { |arg| macro_id_of(arg) }
-        # A symbol has no place in hosted's tree: the error is the macro call's.
-        if receiver.is_a?(SymbolLiteral)
-          @failure ||= MacroFailure.new(words.join(" "), 0, 0)
-        else
-          fail_at(receiver, words.join(" ")) unless halted?
+        unless halted?
+          said = words.join(" ")
+          fail_at(receiver, said, noted: false)
+          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?
         end
         return Nop.new
       end

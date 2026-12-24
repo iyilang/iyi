@@ -168,6 +168,7 @@ pub class Compiler
   # total-mode run, which finds them. The first refusal stands when no instance is new, every such call saw them all or
   # hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
+    ErrorSites.forget_macro_raise
     ClosuredHints.reset
     ClosuredHints.retries = !@config.keep_going
     LateInstances.reset
@@ -706,6 +707,17 @@ pub class Compiler
       else
         frames << (report ? report.frame(message) : ErrorReport.noted(message))
       end
+    end
+    # What stopped while files were loaded is told inside the imports that loaded them.
+    loading = ErrorTelling.loading
+    i = loading.size - 1
+    while i >= 0
+      frames = frames.map do |frame|
+        outer = ErrorFrame.new(loading[i][0], loading[i][1])
+        outer.inner = frame
+        outer
+      end
+      i -= 1
     end
     @error_text = ErrorText.new(@config.color, @config.error_trace).errors(frames)
     nil

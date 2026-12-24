@@ -16,7 +16,7 @@ import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
-import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, Var, Visibility}
+import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, Var, Visibility}
 import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
@@ -204,7 +204,7 @@ pub class ErrorReport
   def frame(message : String) : ErrorFrame
     if raised = ErrorSites.macro_raise(message)
       refusal = refusal_of(message)
-      return ErrorReport.macro_raise(raised, refusal ? outermost_site(refusal) : ErrorSites.reading)
+      return ErrorReport.macro_raise(raised, refusal ? sites_around(refusal) : ErrorReport.declaring_site)
     end
     if refusal = refusal_of(message)
       return refusal_frame(refusal)
@@ -215,32 +215,57 @@ pub class ErrorReport
     ErrorFrame.new(message, nil)
   end
 
-  # The call a refusal is met in last, from its own outwards.
-  private def outermost_site(refusal : Refusal) : ASTNode
-    site = refusal.node
+  # The node a refusal is about and the calls around it, outwards.
+  private def sites_around(refusal : Refusal) : Array(ASTNode)
+    sites = [refusal.node]
     call = refusal.call_frame
     while met = call
-      site = met.site
+      sites << met.site
       call = met.outer
     end
-    site
+    sites
   end
 
-  # What the `raise` of a macro says: at the `raise`, then at the outermost class or call it was expanded in, *site* (hosted
-  # TopLevelMacroRaiseException). One no macro call holds stands alone.
-  def self.macro_raise(raised : ErrorSite, site : ASTNode?) : ErrorFrame
-    frame = ErrorFrame.new(raised.message, raised.location, raised.size)
-    last = ErrorSites.macro_raise_class || site
-    unless last.nil? || last.is_a?(MacroIf) || last.is_a?(MacroFor) || last.is_a?(MacroExpression)
-      frame.inner = ErrorFrame.new(raised.message, ErrorSites.place(last), ErrorSites.name_size(last))
+  # The macro call the declarations pass is reading.
+  def self.declaring_site : Array(ASTNode)
+    node = ErrorSites.reading
+    called = node.is_a?(Call) || node.is_a?(Include) || node.is_a?(Extend)
+    node && called ? [node] : [] of ASTNode
+  end
+
+  # What the `raise` of a macro says, expanded in *sites* (outwards). Its own is told at the `raise`, then at the outermost
+  # class or call (hosted TopLevelMacroRaiseException), and alone when no macro call holds it; a node's is told at every call,
+  # from the outermost, then at the class or at the node (MacroRaiseException). A symbol has no place in hosted's tree.
+  def self.macro_raise(raised : ErrorSite, sites : Array(ASTNode)) : ErrorFrame
+    message = raised.message
+    about : ErrorFrame? = nil
+    about = ErrorFrame.new(message, raised.location, raised.size) unless ErrorSites.macro_raise_of_node && raised.about.is_a?(SymbolLiteral)
+    declared = ErrorSites.macro_raise_class
+    unless ErrorSites.macro_raise_of_node
+      frame = about.as(ErrorFrame)
+      last = declared || sites.last?
+      unless last.nil? || last.is_a?(MacroIf) || last.is_a?(MacroFor) || last.is_a?(MacroExpression)
+        frame.inner = ErrorReport.at(last, message)
+      end
+      return frame
     end
-    frame
+    about = ErrorReport.at(declared, message) if declared
+    sites.each do |site|
+      outer = ErrorReport.at(site, message)
+      outer.inner = about
+      about = outer
+    end
+    about || ErrorFrame.new(message, nil)
+  end
+
+  def self.at(node : ASTNode, message : String) : ErrorFrame
+    ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
   end
 
   # The frame of a sentence raised where no typed program is.
   def self.noted(message : String) : ErrorFrame
     if raised = ErrorSites.macro_raise(message)
-      return ErrorReport.macro_raise(raised, ErrorSites.reading)
+      return ErrorReport.macro_raise(raised, ErrorReport.declaring_site)
     end
     if site = ErrorSites.of(message)
       return ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)

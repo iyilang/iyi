@@ -8158,7 +8158,9 @@ pub class TopLevelVisitor < Visitor
       end
       # A unit the loader did not read (a probe declaring one file): the file the name spells, relative to this one.
       base = here.nil? ? "." : dir_of(here.as(String))
+      ErrorTelling.begin_require(name, node.location)
       load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit, node.location)
+      ErrorTelling.end_load
       return false
     end
     # The files the require names are the ones the loader found (ModuleInfo#requires): a name with an extension, a
@@ -8170,7 +8172,9 @@ pub class TopLevelVisitor < Visitor
       refuse_port("require \"#{name}\" in #{here} was not resolved by the loader")
     end
     files.as(Array(String)).each_with_index do |file, nth|
+      ErrorTelling.begin_require(name, node.location)
       load_file(file, @imported_unit, node.location, nth)
+      ErrorTelling.end_load
     end
     false
   end
@@ -8240,7 +8244,9 @@ pub class TopLevelVisitor < Visitor
     canonical = resolution ? resolution.canonical : written
     key = TopLevelVisitor.expanded_source(file.as(String))
     @program.module_paths[key] = canonical unless @program.module_paths.has_key?(key)
+    ErrorTelling.begin_import(node.path.join("/"), node.location)
     unit = load_file(file.as(String), true, node.location)
+    ErrorTelling.end_load
     # The file it loaded was read since: what is refused below is about the import again.
     ErrorSites.reading = node
     unit = using_module(node, resolution ? resolution.expanded : written, file.as(String), resolution ? resolution.segments : nil) if node.names || node.glob
@@ -8410,7 +8416,10 @@ pub class TopLevelVisitor < Visitor
       raise("#{listed} #{one ? "is" : "are"} declared at the root by `#{written}`, not as #{one ? "a name" : "names"} of it: `import #{written}` is enough to write #{listed}, and `import #{written}::{#{rooted.join(", ")}}` asks the module for #{one ? "a name it does not have" : "names it does not have"} (SPEC.md R-2b)")
     end
     hint = ""
-    if similar = Levenshtein.find(absent.first, unit.exported_names.to_a)
+    exported = unit.exported_names.to_a
+    unit.defs.each { |name, defs| exported << name if defs.any? { |item| !iyi_unexported?(unit, item.visibility) } }
+    unit.macros.each { |name, list| exported << name if list.any? { |item| !iyi_unexported?(unit, item.visibility) } }
+    if similar = Levenshtein.find(absent.first, exported)
       hint = "\nDid you mean `#{similar}`?"
     end
     raise("#{unit.to_s} has no #{absent.map { |name| "`#{name}`" }.join(", ")}: nothing by that name is declared in `#{written}`, `pub` or not.#{hint}")

@@ -36,6 +36,10 @@ pub class ErrorSite
   def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil, @call_frame : CallFrame? = nil, @node : ASTNode? = nil)
   end
 
+  def about : ASTNode?
+    @node
+  end
+
   def location : Location?
     node = @node
     node.nil? ? @location : ErrorSites.place(node)
@@ -77,8 +81,16 @@ pub class ErrorSites
     @@declaring
   end
 
-  # *message*, what the `raise` *node* of a macro says.
-  def self.macro_raised(node : ASTNode, message : String) : Nil
+  # The last raise was a node's (`{% kind.raise "..." %}`), which hosted tells at every call around it.
+  @@macro_raise_of_node : Bool = false
+
+  def self.macro_raise_of_node : Bool
+    @@macro_raise_of_node
+  end
+
+  # *message*, what the `raise` *node* of a macro says, or with *of_node* what it says of its argument *node*.
+  def self.macro_raised(node : ASTNode, message : String, of_node : Bool = false) : Nil
+    @@macro_raise_of_node = of_node
     @@macro_raise = ErrorSite.new(message, nil, -1, nil, nil, node)
     @@macro_raise_class = @@declaring
     nil
@@ -94,9 +106,15 @@ pub class ErrorSites
     @@macro_raise_class
   end
 
-  def self.reset : Nil
+  # Before a program is loaded, which expands the sites at its top level.
+  def self.forget_macro_raise : Nil
     @@macro_raise = nil
     @@macro_raise_class = nil
+    nil
+  end
+
+  def self.reset : Nil
+    ErrorTelling.forget_loading
     @@declaring = nil
     @@calling = nil
     @@noted = [] of ErrorSite
@@ -219,8 +237,8 @@ pub class ErrorSites
   def self.name_size(node : ASTNode) : Int32
     if node.is_a?(Call)
       call = node.as(Call)
-      # Hosted parser.cr gives a call written in brackets no name to underline.
-      return 0 if call.name == "[]" || call.name == "[]?" || call.name == "[]="
+      # Hosted parser.cr gives a call written in brackets no name to underline. The compiler's own has one.
+      return 0 if !call.iyi_synthetic && (call.name == "[]" || call.name == "[]?" || call.name == "[]=")
       return call.name.size - 1 if call.name.ends_with?("=") || call.name.ends_with?("@")
       return call.name.size
     end

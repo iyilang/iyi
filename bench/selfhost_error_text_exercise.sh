@@ -188,6 +188,18 @@ prove_mutation "a missing module names no near one" "$REPO/src/compiler/loader.i
   '    similar.nil? ? "" : "\nDid you mean `#{similar}`?"' \
   '    ""' \
   -- told_the_same near || status=1
+prove_mutation "a union with a missing name is what is left of it" "$SEMANTIC/top_level.iyi" \
+  '      missing || type_merge(types)' \
+  '      type_merge(types)' \
+  -- told_the_same missing_in_union || status=1
+prove_mutation "a yield in a block is told at the call that types it" "$SEMANTIC/main_visitor.iyi" \
+  '    while frame && !same_written_def?(frame.definition)' \
+  '    while false && frame && !same_written_def?(frame.definition)' \
+  -- told_the_same yield_in_block || status=1
+prove_mutation "a restriction's associated type is looked up outside its def" "$SEMANTIC/main_visitor.iyi" \
+  '    result = lookup_def_return(node, receiver, definition) if result.nil?' \
+  '    result = lookup_under(node, receiver) if result.nil?' \
+  -- told_the_same assoc_argument || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

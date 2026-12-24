@@ -5003,17 +5003,17 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return MatchAttempt.none if dsplat_restriction && !dsplat_collects && !found_unmatched' \
     $'    nil' -- \
     closure_run_mutation_check pipeline_double_splat_restricted || status=1
-  prove_mutation "a `**T` double splat takes any named tuple" \
+  prove_mutation "a \`**T\` double splat takes any named tuple" \
     "$REPO/src/compiler/semantic/match.iyi" \
     $'      return MatchAttempt.none if collected_restricted.nil?' \
     $'      collected_restricted = dsplat_tuple if collected_restricted.nil?' -- \
     closure_run_mutation_check pipeline_double_splat_restricted || status=1
-  prove_mutation "a `**T` double splat binds no free variable before matching" \
+  prove_mutation "a \`**T\` double splat binds no free variable before matching" \
     "$REPO/src/compiler/semantic/match.iyi" \
     $'        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts)' \
     $'        nil' -- \
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
-  prove_mutation "a `**opts : T` double splat binds no free variable before matching" \
+  prove_mutation "a \`**opts : T\` double splat binds no free variable before matching" \
     "$REPO/src/compiler/semantic/match.iyi" \
     $'            elsif restriction = dsplat_restriction\n              unbound.clear\n              match_free.each { |name| unbound << name unless bound.has_key?(name) }\n              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)' \
     $'            elsif restriction = dsplat_restriction\n              nil' -- \

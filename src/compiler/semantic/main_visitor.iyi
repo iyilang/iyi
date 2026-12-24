@@ -2421,9 +2421,9 @@ pub class MainVisitor < TypeNodeHost
         candidates.concat(part.as(Call).args)
       end
       candidates.each do |entry|
-        # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it,
-        # which has no place of its own, is no such element.
-        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?
+        # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it is
+        # no such element.
+        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.as(Call).iyi_synthetic
         if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
           refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
           return
@@ -9300,8 +9300,6 @@ pub class MainVisitor < TypeNodeHost
             next
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
-          # A trait's associated type is what the receiver's impl answers.
-          exp_t = lookup_def_return(r, rec_type, d) if exp_t.is_a?(TypeParameterType)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
           # (TypeQueries.virtualizing_metaclass?).
@@ -9491,7 +9489,8 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(receiver))
       result = found.as(Type) unless found.is_a?(LookupError)
     end
-    result = lookup_under(node, receiver) if result.nil?
+    # In the def, whose trait's associated type is what the receiver's impl answers.
+    result = lookup_def_return(node, receiver, definition) if result.nil?
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs

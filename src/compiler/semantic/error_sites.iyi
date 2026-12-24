@@ -25,13 +25,26 @@ end
 # What a refusal is about, for the phases that raise a sentence alone: the sentence and its place.
 pub class ErrorSite
   getter message : String
-  getter location : Location?
-  getter size : Int32
+  @location : Location?
+  @size : Int32
+  # The node the sentence is about: its name's place and size are worked out when they are asked for, most sites never are.
+  @node : ASTNode?
   getter hint : ErrorHint?
   # The call whose def was being typed.
   getter call_frame : CallFrame?
 
-  def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil, @call_frame : CallFrame? = nil)
+  def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil, @call_frame : CallFrame? = nil, @node : ASTNode? = nil)
+  end
+
+  def location : Location?
+    node = @node
+    node.nil? ? @location : ErrorSites.place(node)
+  end
+
+  # *size* below 0 is the size of the node's name.
+  def size : Int32
+    node = @node
+    node.nil? || @size >= 0 ? @size : ErrorSites.name_size(node)
   end
 end
 
@@ -66,7 +79,7 @@ pub class ErrorSites
 
   # *message*, noted as one about *node*: `raise ErrorSites.at(node, "...")`. *size* overrides the size of the node's name.
   def self.at(node : ASTNode, message : String, hint : ErrorHint? = nil, size : Int32 = -1) : String
-    @@noted << ErrorSite.new(message, place(node), size < 0 ? name_size(node) : size, hint, @@calling)
+    @@noted << ErrorSite.new(message, nil, size, hint, @@calling, node)
     message
   end
 
@@ -83,7 +96,7 @@ pub class ErrorSites
 
   def self.looked_up(node : ASTNode, message : String, hint : ErrorHint? = nil) : String
     return message unless ErrorTelling.on?
-    site = ErrorSite.new(message, place(node), name_size(node), hint, @@calling)
+    site = ErrorSite.new(message, nil, -1, hint, @@calling, node)
     if @@recent.size < RECENT
       @@recent << site
     else

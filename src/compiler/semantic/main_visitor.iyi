@@ -14951,7 +14951,7 @@ pub class MainVisitor < TypeNodeHost
     names.each do |text|
       plain = true
       text.each_char do |ch|
-        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|'
+        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|' || ch == '.'
       end
       next unless plain
       # Written as the type of a declaration, which reads a union and a named tuple's keys as types.

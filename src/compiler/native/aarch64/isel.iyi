@@ -135,10 +135,10 @@ class Isel
     @users = Hash(Value, Array(Inst)).new
     @inst_blocks = Hash(Value, Int32).new
     @deferred = Hash(Value, DeferredKind).new
-    @rotates = Hash(Value, {Value, Int64}).new
-    @shifted = Hash(Value, {Int32, Int64, Value}).new
     @slots = Hash(Value, Int32).new
     @overflow_value = Hash(Value, Inst).new
+    @rotates = Hash(Value, {Value, Int64}).new
+    @shifted = Hash(Value, {Int32, Int64, Value}).new
     @paired = Hash(Value, Inst).new
     @block_index = Hash(String, Int32).new
     @edge_count = 0

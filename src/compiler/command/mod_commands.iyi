@@ -1,8 +1,9 @@
-# `iyi mod tidy`, `reach`, `download`, `verify`, `dump` and `diff`, ported from src/compiler/iyi/command (mod_tidy.cr,
-# mod_reach.cr, mod_download.cr, mod.cr).
+# `iyi mod tidy`, `reach`, `graph`, `why`, `download`, `verify`, `dump` and `diff`, ported from src/compiler/iyi/command (mod_tidy.cr,
+# mod_reach.cr, mod_graph.cr, mod_download.cr, mod.cr).
 
 module compiler/command/mod_commands
 
+import compiler/artifact/declarations::{Declarations}
 import compiler/artifact/iyimod::{Artifact, Error, IyiMod}
 import compiler/command/imports::{SourceImports}
 import compiler/command/surface::{ModuleSurface}
@@ -12,7 +13,7 @@ import compiler/mod/fetcher::{Fetcher}
 import compiler/mod/installer::{Installer}
 import compiler/mod/modfile::{mod_fail, ModErrors, ModFile}
 import compiler/mod/reach::{ModReach}
-import compiler/mod/resolver::{Selection}
+import compiler/mod/resolver::{Edge, Resolved, Selection}
 import compiler/mod/sum::{Sum, SumChecker}
 import compiler/mod/zip::{ModZip, ZipWriter}
 import std/file::{File}
@@ -39,6 +40,10 @@ pub class ModCommands
       return guarded("mod tidy: ") { ModTidy.new(check).run }
     when "reach"
       return guarded("mod reach: ") { ModCommands.reach }
+    when "graph"
+      return guarded("mod graph: ") { ModCommands.graph }
+    when "why"
+      return guarded("mod why: ") { ModCommands.why(options["module"]? || "") }
     when "download"
       paths = (options["paths"]? || "").split('\n')
       json = options["json"]? == "true"
@@ -86,6 +91,68 @@ pub class ModCommands
       return 0
     end
     resolved.each { |row| STDOUT.puts "#{row[0].to_s}: #{ModReach.of(row[1]).to_s}" }
+    0
+  end
+
+  # The root manifest and the graph it resolves to; nothing is written (mod_graph.cr mod_resolution).
+  private def self.resolved : Tuple(ModFile, Resolved)
+    path = manifest
+    root = ModFile.parse(File.read(path), path)
+    {root, Installer.resolution(File.dirname(path), root)}
+  end
+
+  private def self.ordered(edges : Array(Edge)) : Array(Edge)
+    edges.sorted { |a, b| b.before?(a) ? 1 : 0 }
+  end
+
+  # Every requirement edge, one a line.
+  def self.graph : Int32
+    root, found = resolved
+    STDOUT.puts "#{root.path} requires nothing" if found.edges.empty?
+    ordered(found.edges).each { |edge| STDOUT.puts edge.to_s }
+    0
+  end
+
+  # The version of *target* the graph selects, and each requirement that asks for it with a shortest path from the root.
+  def self.why(target : String) : Int32
+    root, found = resolved
+    if target == root.path
+      STDOUT.puts "#{target} is this module's own path"
+      return 0
+    end
+    edges = ordered(found.edges)
+    incoming = edges.select { |edge| edge.requirement.path == target }
+    if incoming.empty?
+      STDOUT.puts "#{target} is not required by #{root.path}"
+      return 0
+    end
+    if selection = Installer.selection_of(found.selections, target)
+      versions = [] of SemanticVersion
+      incoming.each { |edge| versions << edge.requirement.version unless versions.any? { |known| known == edge.requirement.version } }
+      asked = versions.sorted { |a, b| a <=> b }.map { |version| "v#{version}" }.join(", ")
+      STDOUT.puts "#{selection} is selected: the highest minimum (#{asked})"
+    end
+    STDOUT.puts ""
+    STDOUT.puts "required through:"
+    # The manifest that first asked for each one, breadth first from the root.
+    parents = Hash(String, String).new
+    reached = [root.path]
+    head = 0
+    while head < reached.size
+      edges.each do |edge|
+        next if edge.from != reached[head] || edge.to == root.path || parents.has_key?(edge.to) # why-first-parent
+        parents[edge.to] = edge.from
+        reached << edge.to
+      end
+      head += 1
+    end
+    incoming.each do |edge|
+      chain = [edge.to, edge.from]
+      while parent = parents[chain[chain.size - 1]]?
+        chain << parent
+      end
+      STDOUT.puts "  #{chain.reversed.join(" -> ")}"
+    end
     0
   end
 
@@ -174,7 +241,7 @@ pub class ModCommands
     artifact = read(filename, !(declarations || json))
     return 1 if artifact.nil?
     if declarations
-      STDOUT.print IyiMod.declarations_to_s(artifact)
+      STDOUT.print Declarations.text(artifact)
     elsif json
       STDOUT.puts IyiMod.to_json(artifact)
     else

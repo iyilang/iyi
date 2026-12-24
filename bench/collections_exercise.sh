@@ -264,11 +264,21 @@ prove_fails "a merge that takes the right run on a tie" unstable_sort array.iyi 
 
 prove_fails "a sort that asks == after <" two_question_sort array.iyi \
   "array: sorted asks one question a step" \
-  's/^    sorted { |a, b| b < a ? 1 : 0 }$/    sorted { |a, b| a < b ? -1 : (a == b ? 0 : 1) }/'
+  's/^    dup.sort_in_place$/    sorted { |a, b| a < b ? -1 : (a == b ? 0 : 1) }/'
 
 prove_fails "a key sort that asks < both ways" two_way_key_sort array.iyi \
   "array: sorted_by asks < as often as sorted" \
-  's/^    keyed.sort_in_place { |a, b| b\[0\] < a\[0\] ? 1 : 0 }$/    keyed.sort_in_place { |a, b| a[0] < b[0] ? -1 : (b[0] < a[0] ? 1 : 0) }/'
+  's/^    keyed.sort_in_place { |a, b| compare(a\[0\], b\[0\]) }$/    keyed.sort_in_place { |a, b| a[0] < b[0] ? -1 : (b[0] < a[0] ? 1 : 0) }/'
+
+# A comparator that keeps only `<` leaves NaN equal to every value, so the
+# default sorts fail at their first NaN assertion.
+prove_fails "a sort comparator that ignores NaN" nan_sort array.iyi \
+  "array: sorted places NaN last" \
+  's/^    a_nan = a.is_a?(Float) \&\& a != a$/    a_nan = false/'
+
+prove_fails "a key sort comparator that ignores NaN" nan_key_sort array.iyi \
+  "array: sort_in_place_by places a NaN key last" \
+  's/^    keyed.sort_in_place { |a, b| compare(a\[0\], b\[0\]) }$/    keyed.sort_in_place { |a, b| b[0] < a[0] ? 1 : 0 }/'
 
 prove_fails "an Int64 hashed by its type" int64_type_hash number.iyi \
   "hash: Int64 keys spread" \

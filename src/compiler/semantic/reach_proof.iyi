@@ -255,6 +255,8 @@ pub class ReachProof
   @deep_known : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   @claims : Array(ReachState) = [] of ReachState
   @tracked : Hash(UInt64, ReachState) = Hash(UInt64, ReachState).new
+  # The claims that hold in every program that imports their module.
+  getter robust : Set(UInt64) = Set(UInt64).new
   @occurrences : Array(ReachOccurrence) = [] of ReachOccurrence
   @statement_starts : Array(Bool) = [] of Bool
   @statement_places : Array(Location?) = [] of Location?
@@ -305,6 +307,15 @@ pub class ReachProof
         raise_at mark.annotation, refusal
       end
     end
+    robust = visitor.program.reach_robust
+    proof.robust.each { |key| robust.add(key) }
+    # An `@[UnsafeReach]` is the author's word, wherever the module is imported.
+    visitor.program.reach_marks.each do |mark|
+      next unless mark.unsafe
+      if state = proof.state_of(mark)
+        robust.add(state.key)
+      end
+    end
   end
 
   # The refusal a claim on each of *states* would meet, by the state's key; one that is not in the answer would be proven
@@ -337,8 +348,12 @@ pub class ReachProof
     refused = [] of Tuple(ReachState, String)
     claims.each do |claim|
       type = claim.type
+      next if type.nil?
       # (a), by what the type declares: nothing to walk.
-      next if type.nil? || share?(type)
+      if share?(type)
+        @robust.add(claim.key)
+        next
+      end
       @claims << claim
       @tracked[claim.key] = claim
     end
@@ -351,11 +366,17 @@ pub class ReachProof
     # A subclass's copies of a claimed class variable have joined the claims as the walk met them.
     @claims.each do |claim|
       refusal = refusal_of(claim)
-      next if refusal.nil?
+      if refusal.nil?
+        @robust.add(claim.key) if holds_everywhere?(claim)
+        next
+      end
       # (a), structurally: a value nothing writes once it is made.
       type = claim.type
-      next if type && deep_share?(type)
-      refused << {claim, refusal}
+      if type && deep_share?(type)
+        @robust.add(claim.key)
+      else
+        refused << {claim, refusal}
+      end
     end
     refused
   end
@@ -1112,6 +1133,56 @@ pub class ReachProof
       return "@[SafeReach] on `#{claim.label}` is refused: #{first ? text_of(first.event) : ""} at #{show(first ? first.event.at : nil)} writes it behind `#{lock.name}`'s lock, but `#{claim.label}` is read at #{show(read.at)}, #{where}, and a reader beside a locked writer races it. Read it behind `#{lock.name}`'s lock too. #{PROOFS}"
     end
     nil
+  end
+
+  # Whether a proven claim holds in every program that imports the module declaring the state, which another program may call
+  # from a parallel task (hosted robust?): every write is a statement of the module's own initialiser, before any parallel
+  # task; nothing keeps a copy; no function answers the state, save as a value nothing can write; and a constant is not
+  # exported.
+  private def holds_everywhere?(claim : ReachState) : Bool
+    mark = claim.mark
+    return false if mark.nil?
+    file = ReachProof.file_at(mark.annotation.location)
+    return false if file.nil?
+    if const = mark.const
+      namespace = const.namespace
+      return false if namespace.is_a?(ModuleType) && namespace.exported_names.includes?(const.name)
+    end
+    @callables.each do |callable|
+      next if callable.literal
+      if (definition = callable.definition) && state_out(callable).includes?(claim.key)
+        return false unless answers_share?(definition)
+      end
+      callable.events.each do |event|
+        next if ReachProof.slot?(event.root) || !state_in?(event.root, claim.key)
+        return false if fired?(event.cause, true)
+        next unless fired?(event.cause, false)
+        origin = event.origin
+        return false unless origin && origin.kind == ReachOriginKind::TopLevel && before_start?(origin.index)
+        return false unless ReachProof.file_at(event.at) == file
+      end
+    end
+    true
+  end
+
+  # Whether nothing can write what *definition* answers.
+  private def answers_share?(definition : Def) : Bool
+    written = definition.return_type
+    return true if written.is_a?(Path) && written.names == ["Nil"]
+    answers = ReachAnswers.new(visitor)
+    definition.body.accept(answers)
+    ([definition.body] of ASTNode?).concat(answers.returns).all? do |answer|
+      type = answer ? @visitor.type_of?(answer) : @program.nil_type
+      type ? deep_share?(type) : false
+    end
+  end
+
+  # The file of *place*, a macro's text read as where the macro was called.
+  def self.file_at(place : Location?) : String?
+    while place && (text = place.macro_text)
+      place = text.site
+    end
+    place ? TopLevelVisitor.expanded_source(place.filename) : nil
   end
 
   private def refusal(claim : ReachState, write : ReachWrite, why : String) : String

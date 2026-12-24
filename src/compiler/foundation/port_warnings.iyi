@@ -26,15 +26,18 @@ pub class PortWarnings
     nil
   end
 
-  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil) : Nil
+  # A place is told of one thing once, unless its caller counts them itself (*once* false).
+  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil, once : Bool = true) : Nil
     return if @@silent
     unless @@excluded.empty?
       written = File.expand_path(location.filename)
       return if @@excluded.any? { |path| written.starts_with?(path) }
     end
-    key = "#{location}:#{message}"
-    return if @@seen.includes?(key)
-    @@seen.add(key)
+    if once
+      key = "#{location}:#{message}"
+      return if @@seen.includes?(key)
+      @@seen.add(key)
+    end
     frame = ErrorFrame.new(message, location, size)
     frame.edit = edit
     @@frames << frame

@@ -15,6 +15,7 @@ def assert_str(expected : String, actual : String, msg : String) : Nil
 end
 
 import std/http::{HTTP, HTTPClient, Response, Request, Server, HTTPError, MultipartBuilder, Part}
+import std/slice::{Bytes}
 import std/socket::{IyiSocket, SocketError}
 import std/gc::{GC}
 import std/compress::{Gzip, Zlib, Deflate}
@@ -144,6 +145,47 @@ def client_reads(text : String) : String
     r = HTTP.parse_response(text)
     heads = String.build { |io| r.headers.each { |k, v| io << k << "=" << v << ";" } }
     "#{r.status} #{r.reason} #{heads} #{r.body.inspect}"
+  end
+end
+
+# A socket wrapper that counts the checked reads and writes `std/http` does.
+class WatchedSocket < IyiSocket
+  @@reads = 0
+  @@writes = 0
+
+  def self.reset : Nil
+    @@reads = 0
+    @@writes = 0
+  end
+
+  def self.reads : Int32
+    @@reads
+  end
+
+  def self.writes : Int32
+    @@writes
+  end
+
+  def read(buffer : Bytes) : Int32 | Cancelled | SocketError
+    @@reads = @@reads + 1
+    super
+  end
+
+  def write(bytes : Bytes) : Int32 | Cancelled | SocketError
+    @@writes = @@writes + 1
+    super
+  end
+end
+
+# A listener whose accepted connections are `WatchedSocket`s.
+class WatchedListener < IyiSocket
+  def accept : IyiSocket | Cancelled | SocketError
+    got = super
+    if got.is_a?(IyiSocket)
+      WatchedSocket.new(got.fd, got.family)
+    else
+      got
+    end
   end
 end
 
@@ -2113,6 +2155,41 @@ assert_str "HTTP: the proxy at 127.0.0.1:#{proxy_port} sent 4 bytes after its 20
 proxy_server.join
 proxy_l.close
 puts "  an absolute-form request with the URL's credential, two origins on one kept proxy connection, CONNECT refused 407 and 403, bytes after a 200 refused, an upgrade to http:// through a tunnel"
+
+puts "\n== a socket wrapper over the Bytes overloads"
+WatchedSocket.reset
+raw_watch = IyiSocket.listen("127.0.0.1", 0)
+watch_listener = WatchedListener.new(raw_watch.fd, raw_watch.family)
+watch_port = watch_listener.local_port
+group do |g|
+  g.spawn do
+    Server.serve(watch_listener, workers: 1, timeout_ms: 5000) do |req|
+      if req.path == "/stop"
+        watch_listener.close
+        Response.new(200, "bye")
+      elsif req.path == "/close"
+        Response.new(200, "closing " + req.body, {"Connection" => "close"})
+      else
+        Response.new(200, "seen " + req.body)
+      end
+    end
+    0
+  end
+  g.spawn do
+    wrapped_answer = HTTP.post("http://127.0.0.1:#{watch_port}/echo", "text").or_panic
+    assert_str "seen text", wrapped_answer.body, "a request and answer through a wrapped listener"
+    wrapped_closing = IyiSocket.connect("127.0.0.1", watch_port).or_panic
+    wrapped_closing.write("POST /close HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nend").or_panic
+    wrapped_close_answer = HTTP.parse_response(read_response(wrapped_closing))
+    assert_str "closing end", wrapped_close_answer.body, "a response that closes after itself"
+    wrapped_closing.close
+    HTTP.get("http://127.0.0.1:#{watch_port}/stop").or_panic
+    0
+  end
+end
+assert_true WatchedSocket.reads > 0, "std/http reads through IyiSocket#read(Bytes): #{WatchedSocket.reads}"
+assert_true WatchedSocket.writes > 0, "std/http writes through IyiSocket#write(Bytes): #{WatchedSocket.writes}"
+puts "  every read and write of std/http reaches the Bytes overloads a subclass overrides (#{WatchedSocket.reads} reads, #{WatchedSocket.writes} writes)"
 
 # The files the sections above wrote.
 File.delete(stream_dir + "/up.bin")

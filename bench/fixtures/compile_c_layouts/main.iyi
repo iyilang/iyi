@@ -1,0 +1,73 @@
+# `@[Packed]` leaves no space between a struct's fields, and `include` in a C struct puts another's fields in its place.
+@[Unsafe("declares C structs")]
+module compile_c_layouts
+
+lib LibLayouts
+  @[Packed]
+  struct Row
+    kind : UInt8
+    count : Int32
+    flag : UInt8
+    total : Int64
+    place : UInt8*
+  end
+
+  struct Loose
+    kind : UInt8
+    count : Int32
+    flag : UInt8
+    total : Int64
+    place : UInt8*
+  end
+
+  struct Holder
+    first : UInt8
+    row : Row
+    last : UInt16
+  end
+
+  struct Base
+    a : Int32
+    b : UInt8
+  end
+
+  struct Longer
+    include Base
+    c : Int64
+  end
+end
+
+@[Extern]
+@[Packed]
+struct Tight
+  property a : UInt8 = 1_u8
+  property b : Int64 = -2_i64
+  property c : UInt8 = 3_u8
+end
+
+row = LibLayouts::Row.new
+row.kind = 1_u8
+row.count = -2
+row.flag = 3_u8
+row.total = 4_i64
+bytes = pointerof(row).as(Pointer(UInt8))
+puts sizeof(LibLayouts::Row), sizeof(LibLayouts::Loose), sizeof(LibLayouts::Holder), alignof(LibLayouts::Row)
+puts bytes.value, (bytes + 1).value, (bytes + 5).value, (bytes + 6).value, row.count, row.total
+
+rows = Pointer(LibLayouts::Row).malloc(2)
+(rows + 1).value = row
+puts (rows + 1).value.flag, (rows + 1).value.count, rows.value.count
+holder = LibLayouts::Holder.new
+holder.row = row
+holder.last = 65535_u16
+puts holder.row.total, holder.last
+
+tight = Tight.new
+tight.b = 9_i64
+puts sizeof(Tight), tight.a, tight.b, tight.c, [tight, tight][1].c
+
+longer = LibLayouts::Longer.new
+longer.a = 5
+longer.b = 6_u8
+longer.c = 7_i64
+puts longer.a, longer.b, longer.c, sizeof(LibLayouts::Longer)

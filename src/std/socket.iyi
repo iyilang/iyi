@@ -1237,10 +1237,9 @@ pub class IyiSocket
   # have been sent), `Cancelled` as the module overview says. Panics on a
   # closed socket.
   def write(contents : String) : Int32 | Cancelled | SocketError
-    # Checked before the loop: `write("")` on a closed socket has nothing
-    # to send and answered 0 where `write("x")` refused.
-    raise "socket is closed" if @fd < 0
-    write(contents.to_unsafe, contents.bytesize)
+    # Through `write(Bytes)`, so an override of that checked overload sees
+    # string writes too; it checks a closed socket before sending.
+    write(Bytes.of(contents))
   end
 
   # Writes all *count* bytes at *buffer*, as `write(contents)`.
@@ -1320,9 +1319,12 @@ pub class IyiSocket
   # `local_port`.
   #
   # SO_REUSEADDR is set, so a server restarts on its port at once; a
-  # listener on `::` takes IPv6 alone (IPV6_V6ONLY). Panics when the bind is
-  # refused (the port is in use or reserved, the address is not this
-  # machine's) or the host is not an address.
+  # listener on `::` takes IPv6 alone (IPV6_V6ONLY). With `reuse_port: true`,
+  # SO_REUSEPORT is set before bind on Linux and macOS/BSD, so several
+  # listeners can share the port; Windows has no SO_REUSEPORT and refuses
+  # the option instead of ignoring it. Panics when the bind is refused (the
+  # port is in use or reserved, the address is not this machine's) or the
+  # host is not an address.
   #
   # ```iyi compile
   # import std/socket::{IyiSocket}
@@ -1330,11 +1332,23 @@ pub class IyiSocket
   # v4 = IyiSocket.listen("0.0.0.0", 8080)
   # v6 = IyiSocket.listen("::", 8080)
   # ```
-  def self.listen(host : String, port : Int32, backlog : Int32 = 128) : IyiSocket
+  def self.listen(host : String, port : Int32, backlog : Int32 = 128, reuse_port : Bool = false) : IyiSocket
+    {% if flag?(:win32) %}
+      raise "SO_REUSEPORT is not available on Windows: cannot listen with reuse_port: true" if reuse_port
+    {% end %}
+
     addr, family = sockaddr(host, port)
     fd = __sys_socket(family)
     raise "cannot create socket" if fd < 0
 
+    if reuse_port
+      set = __sys_set_reuseport(fd)
+      if set < 0
+        code = __sys_code(set.to_i64)
+        __sys_close(fd)
+        raise "cannot set SO_REUSEPORT: #{SocketError.new("set SO_REUSEPORT", code).reason}"
+      end
+    end
     __sys_set_reuseaddr(fd)
     __sys_set_v6only(fd) if family == AF_INET6
 
@@ -1358,9 +1372,9 @@ pub class IyiSocket
   end
 
   # `listen("0.0.0.0", port, backlog)`: every IPv4 address of this
-  # machine.
-  def self.listen(port : Int32, backlog : Int32 = 128) : IyiSocket
-    listen("0.0.0.0", port, backlog)
+  # machine. `reuse_port` works as in the host overload.
+  def self.listen(port : Int32, backlog : Int32 = 128, reuse_port : Bool = false) : IyiSocket
+    listen("0.0.0.0", port, backlog, reuse_port)
   end
 
   # A stream socket at *path*. The path must not exist: a socket file an
@@ -1981,6 +1995,13 @@ pub class IyiSocket
       LibC.setsockopt(fd, 0xffff, 0x0004, pointerof(val).as(Void*), 4_u32)
     end
 
+    # Platform binding (`set_reuseport`) behind the socket calls; not for callers.
+    @[Effect(:network)]
+    def self.__sys_set_reuseport(fd : Int32) : Int32
+      val = 1_i32
+      LibC.setsockopt(fd, 0xffff, 0x0200, pointerof(val).as(Void*), 4_u32)
+    end
+
     # IPV6_V6ONLY (27) at IPPROTO_IPV6 (41).
     @[Effect(:network)]
     def self.__sys_set_v6only(fd : Int32) : Int32
@@ -2248,6 +2269,12 @@ pub class IyiSocket
     def self.__sys_set_reuseaddr(fd : Int32) : Int32
       val = 1_i32
       __sys5(SYS_SETSOCKOPT, fd.to_i64, 1_i64, 2_i64, pointerof(val).address.to_i64, 4_i64).to_i32
+    end
+
+    # Platform binding (`set_reuseport`) behind the socket calls; not for callers.
+    def self.__sys_set_reuseport(fd : Int32) : Int32
+      val = 1_i32
+      __sys5(SYS_SETSOCKOPT, fd.to_i64, 1_i64, 15_i64, pointerof(val).address.to_i64, 4_i64).to_i32
     end
 
     # IPV6_V6ONLY (26) at IPPROTO_IPV6 (41).
@@ -2809,6 +2836,12 @@ pub class IyiSocket
       LibWs2_32.setsockopt(__sys_handle(fd), SOL_SOCKET, -5, pointerof(val).as(Void*), 4)
     end
 
+    # Windows has no SO_REUSEPORT; `listen` refuses `reuse_port: true`
+    # before making a socket.
+    @[Effect(:network)]; def self.__sys_set_reuseport(fd : Int32) : Int32
+      -1
+    end
+
     # IPV6_V6ONLY (27) at IPPROTO_IPV6 (41). Windows' default already, and
     # said anyway: the default is a registry's, and this is the program's.
     @[Effect(:network)]; def self.__sys_set_v6only(fd : Int32) : Int32
@@ -3171,6 +3204,11 @@ pub class IyiSocket
 
     # Platform binding (`set_reuseaddr`) behind the socket calls; not for callers.
     def self.__sys_set_reuseaddr(fd : Int32) : Int32
+      -1
+    end
+
+    # Platform binding (`set_reuseport`) behind the socket calls; not for callers.
+    def self.__sys_set_reuseport(fd : Int32) : Int32
       -1
     end
 

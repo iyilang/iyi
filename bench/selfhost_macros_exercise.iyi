@@ -533,10 +533,14 @@ reader table : TypeTable
     unit_ast.accept(unit_probe)
     assert(unit_probe.temp_assigns.size == 1 && unit_probe.temp_assigns[0] == "__temp_1", "unit normalization allocates __temp_1")
 
+    # The `defer` stands in a scope of the macro's own: one at the top of an expansion is the enclosing scope's and is left
+    # for the main visitor (compile_macro_defer in the compile gate).
     src = %(
 macro emit_defer_and_chain
-  defer cleanup()
-  2 < (3 + 4) < 8
+  guarded {
+    defer cleanup()
+    2 < (3 + 4) < 8
+  }
 end
 emit_defer_and_chain
 )

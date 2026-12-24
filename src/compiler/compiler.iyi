@@ -10,10 +10,11 @@
 
 module compiler/compiler
 
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{Deprecated, LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -24,6 +25,11 @@ import compiler/semantic/main_visitor::{ProbeCollect}
 import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
+import compiler/syntax/parser::{Parser}
+import compiler/artifact/iyimod::{Artifact}
+import compiler/artifact/shelf::{ArtifactShelf, ArtifactTerms}
+import compiler/artifact/travelling_text::{ModuleInitialiser}
+import compiler/artifact/write::{ArtifactBuild, ArtifactWriter}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/confinement::{MacroConfinement}
@@ -33,6 +39,7 @@ import compiler/macros/methods::{MacroMethods}
 import compiler/macros/strings::{MacroStrings}
 import compiler/mod/modfile::{ModFile}
 import compiler/macros/confinement::{MacroConfinement}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_current_dir}
@@ -43,9 +50,11 @@ import compiler/semantic/std_hints::{StdHints}
 import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, note_lowered_heap, pace_from_here}
-import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
+import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, heap_to_stream?, note_lowered_heap, pace_from_here}
+import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, write_relocatable, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
+import compiler/foundation/parallel::{feed_parallel, feed_threads}
+import compiler/native/driver::{NativeStream}
 import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
@@ -77,12 +86,26 @@ pub struct CompilerConfig
   # A program that panics prints the frames it was in, by the unwind tables and the line tables it carries: the hosted
   # default. `--no-debug` keeps the first and drops the second.
   property debug_lines : Bool = true
+  # Where the program's object is written for another linker, nil for nowhere, and whether the program is linked here.
+  property object_filename : String? = nil
+  property links : Bool = true
+  # What `--link-flags` gives the C compiler driver, and whether an executable is linked with no shared library.
+  property link_flags : String = ""
+  property static_link : Bool = false
   # The program is analysed and nothing is lowered or written (`--no-codegen`, `iyi check`): Compiler#analysed holds it.
   property no_codegen : Bool = false
   # Which spawns get a note saying where they run (SpawnNotes): `none`, `fallback`, `program` or `all`; and the paths
   # whose warnings and notes are not shown.
   property explain_spawn : String = "none"
   property quiet_paths : Array(String) = [] of String
+  # The compiler version an artifact is written under and read by.
+  property compiler_version : String = ""
+  # The imported modules are described (Compiler#artifacts), and the program's comments kept.
+  property describes_modules : Bool = false
+  # The directory of artifacts imported modules are read from, nil for none, and whether a module's source is read where it
+  # has one.
+  property artifact_dir : String? = nil
+  property prefers_source : Bool = false
   # Its declarations are read and no body is typed (hosted `top_level_semantic`).
   property top_level_only : Bool = false
   # How a refused program's errors are written (Compiler#error_text): not at all, or as hosted writes them, with every
@@ -125,13 +148,18 @@ pub class Compiler
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
-  @typed_links : Array(LinkAnnotationRecord)
+  # The imported modules as CompilerConfig#describes_modules asks for them.
+  getter artifacts : Array(Artifact) = [] of Artifact
+  # What the libs the program uses ask a linker for.
+  getter typed_links : Array(LinkAnnotationRecord)
   # The first `pthread_` function the program's own code calls (SemanticProgram#iyi_libc_thread_call), for the link.
   @typed_thread_call : String?
   # The real names of the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
   @typed_iyi_funs : Array(String)
   # The diagnostic stubs a --stub-refused build names, written once the module has passed the optimizer.
   @stub_lines : Array(String)?
+  # The functions verified and compiled while the program was lowered (typed_module), for the two phases after it.
+  @streamed : NativeStream? = nil
   # The compilations of this program so far (compile): each one after the first types reads of mutably closured
   # variables the closure analysis recorded (ClosuredHints).
   @closured_runs : Int32 = 1
@@ -185,6 +213,9 @@ pub class Compiler
   # total-mode run, which finds them. The first refusal stands when no instance is new, every such call saw them all or
   # hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
+    kept = Parser.keeps_docs?
+    Parser.keeps_docs = kept || @config.describes_modules
+    defer Parser.keeps_docs = kept
     ErrorSites.forget_macro_raise
     ClosuredHints.reset
     ClosuredHints.retries = !@config.keep_going
@@ -238,12 +269,11 @@ pub class Compiler
       @typed_links = [] of LinkAnnotationRecord
       @typed_thread_call = nil
       @typed_iyi_funs = [] of String
-      InlineMacroLedger.reset
       @loader = fresh_loader(@loader)
       @closured_runs += 1
       @late_runs += 1
       # The run before is garbage: collected here, its memory holds the next one instead of standing beside it.
-      forget_typed_program
+      Compiler.forget_typed_program
       clear_dead_stack
       collect_garbage
       # The collection left addresses of its own in the zeroed stack. The frame of compile_once is laid over them, and in a
@@ -392,16 +422,22 @@ pub class Compiler
     made.root_package = old.root_package
     made.modules_read = old.modules_read
     made.more_entries = old.more_entries
+    made.shelf = old.shelf
     made
   end
 
-  # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and the
-  # owners' tables hold types, and the closure analysis's tables its defs.
-  def forget_typed_program : Nil
+  # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and
+  # the owners' tables hold types, the closure analysis's tables its defs, and the errors' places its nodes. What is
+  # deprecated is kept by place, and what is public by default by address: the next run's are its own.
+  def self.forget_typed_program : Nil
     MacroTypeKeys.reset
     CallCover.reset
     OwnerTables.reset
     ClosuredHints.forget_typed
+    ErrorSites.reset
+    Deprecated.reset
+    MacroMethods.reset
+    InlineMacroLedger.reset
     nil
   end
 
@@ -413,12 +449,17 @@ pub class Compiler
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
-    forget_typed_program
+    Compiler.forget_typed_program
+    @streamed = nil
     CallMarks.reset
+    MacroCoverage.begin_run
     StdHints.search(@loader.iyi_path.entries, @loader.load_prelude)
     CollectorGrowth.optimizing = !tier_passes(@config.opt_tier).empty?
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
+    if dir = @config.artifact_dir
+      @loader.shelf = ArtifactShelf.new(dir, ArtifactTerms.new(@config.compiler_version, triple, flags, !@config.no_codegen), @config.prefers_source, @config.describes_modules)
+    end
     @loader.macro_engine = MacroEngine.new(flags)
     @loader.macro_engine.confinement = macro_confinement(root_filename)
     runner = macro_runner
@@ -457,11 +498,13 @@ pub class Compiler
     # The typed program is garbage now (typed_module's frame is gone, which is why it is not inlined: its locals would
     # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
     # while it lived: collect so the budget of what follows (the optimizer, the native phase) is a multiple of what is
-    # left.
+    # left. What follows a module compiled while it was lowered allocates too little to pay for one.
     note_lowered_heap
-    forget_typed_program
+    Compiler.forget_typed_program
     clear_dead_stack
-    tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
+    if @streamed.nil?
+      tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
+    end
     pace_from_here
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
@@ -472,16 +515,22 @@ pub class Compiler
     end
 
     typed_start("native")
-    objects = native_objects(mod, triple)
+    objects = native_objects(mod, triple, @streamed)
+    @streamed = nil
     if objects.is_a?(String)
       return typed_refuse("native", reached, objects.as(String))
     end
     reached = typed_pass("native")
 
+    if path = @config.object_filename
+      write_relocatable(mod, objects, path)
+      return CompileResult.new(@config.output_filename, resolved_modules) unless @config.links
+    end
+
     typed_start("link")
     output = @config.output_filename
     parts = output.split('/')
-    refusal = link_program(mod, objects, parts[parts.size - 1], output, links, @typed_thread_call, @typed_iyi_funs)
+    refusal = link_program(mod, objects, parts[parts.size - 1], output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link)
     unless refusal.nil?
       return typed_refuse("link", reached, refusal.as(String))
     end
@@ -591,6 +640,9 @@ pub class Compiler
       task = g.spawn do
         typed.visitor.refuse_pending_casts
         settle_spawns(typed, root_filename)
+        if @config.describes_modules
+          @artifacts = ArtifactWriter.new(typed, ArtifactBuild.new(@config.compiler_version, triple, flags, @loader.module_packages, @loader.artifacts, @config.no_codegen)).prepare
+        end
       end
       task.value
     end
@@ -642,9 +694,16 @@ pub class Compiler
     typed_start("lower")
     name = Compiler.module_name_from_path(root_filename)
     lower_context = [] of Lowerer
-    lowered = group do |g|
-      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines) }
-      task.value
+    # With no pass to run on the module and no text of it to write, each function is verified and compiled beside the
+    # lowering, as soon as it is lowered, unless the heap is large already.
+    threads = direct? && heap_to_stream? ? feed_threads : 0
+    if threads > 0
+      beside = LowerStream.new(threads)
+      lowered = feed_parallel(beside.feed, threads) { lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, beside) }
+      beside.settle(lower_context[0]) if lowered.is_a?(Module)
+      @streamed = beside.native
+    else
+      lowered = lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, nil)
     end
     if lowered.is_a?(Panicked)
       message = lowered.message
@@ -676,13 +735,27 @@ pub class Compiler
     mod
   end
 
+  # Whether the lowered module goes to the back end as it is: no pass runs on it, and nothing prints it.
+  def direct? : Bool
+    !@emit_ir && tier_passes(@config.opt_tier).empty?
+  end
+
+  # The lowering as a task of its own, whose panic is a value.
+  def lower_typed(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String), stubbed_defs : Hash(String, String), lower_context : Array(Lowerer), stream : LowerStream?) : Module | Panicked
+    group do |g|
+      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines, stream, !direct?) }
+      task.value
+    end
+  end
+
   # The IR verifier, then the optimizer's passes, on the module `typed_module` lowered; the phase reached, or nil after a
   # refusal, which `typed_refuse` has recorded. It runs after the typed program is garbage: the optimizer is where the
   # heap grows most, and the typed program (a third of the live set for the compiler's own source) is not read by it.
   def optimize_module(mod : Module) : String?
     reached = "lower"
     typed_start("verify")
-    errors = verify(mod)
+    streamed = @streamed
+    errors = verify(mod, streamed ? streamed.errors : nil)
     unless errors.empty?
       typed_refuse("verify", reached, "the IR verifier refused the module: " + errors[0].to_s)
       return nil
@@ -916,6 +989,7 @@ pub class Compiler
       refuse_exception_handlers(mod_info.ast)
     end
     unsafe_modules = Compiler.unsafe_modules_listed(resolved)
+    TopLevelVisitor.forget_expanded_sources
     prog = SemanticProgram.new
     prog.iyi_prelude = prelude
     prog.define_unsafe_modules(unsafe_modules)
@@ -926,6 +1000,7 @@ pub class Compiler
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
     resolved.each do |mod_info|
+      CompileStop.check
       ast = prog.normalizer.normalize(mod_info.ast)
       # A file that is one inline macro site parses to that site alone. The declarations pass splices a site in
       # place only among an Expressions' children, so wrap it: the unit's tree then holds the expansion the pass
@@ -950,6 +1025,11 @@ pub class Compiler
     prog.project_root = loader.header_root || dir_of(entry.filename)
     prog.entry_dir = dir_of(entry.filename)
     prog.import_resolutions = loader.resolutions
+    loader.artifacts.each do |file, artifact|
+      source = artifact.source_path.empty? ? file : artifact.source_path
+      prog.artifact_sources[normalize_path(file)] = source
+      prog.unsafe_files[source] = artifact.unsafe unless artifact.unsafe.empty?
+    end
     loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }
     # The program's own package, and the root names its modules had before the package's build named them as a consumer's does
     # (hosted `iyi_record_module_package`): `Codec` of `codec.iyi` in a package `app` is `App::Codec`, and `Codec` still resolves.
@@ -978,7 +1058,8 @@ pub class Compiler
     # name a required file declares is not there above its require (`has_constant?`), and a class above the require
     # is there for the file to subclass. A unit no require or import the visitor reads reaches is declared after.
     units = [] of ModuleInfo
-    Loader.initialiser_order(resolved, release).each do |mod_info|
+    order = Loader.initialiser_order(resolved, release)
+    order.each do |mod_info|
       if mod_info.filename.ends_with?("/iyi/prelude.iyi")
         units << mod_info
         # Hosted require_file (semantic_visitor.cr:1815): the prelude entry's directory.
@@ -986,13 +1067,19 @@ pub class Compiler
       end
     end
     units << entry
-    Loader.initialiser_order(resolved, release).each do |mod_info|
+    order.each do |mod_info|
       units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename
     end
     # The files a `macro finished` hook is the first to load are declared last, as the hook reads them.
     resolved.each { |mod_info| units << mod_info if mod_info.hooked && !units.includes?(mod_info) }
     typed = declare_program(classes, libs, all_defs, funs, top_level, !prelude, prog, units)
     SiteTrees.reset
+    if Parser.keeps_docs?
+      # Taken before the units are split below, while each file is the tree its module header made.
+      resolved.each do |mod_info|
+        typed.prog.module_initialisers[TopLevelVisitor.expanded_source(mod_info.filename)] = ModuleInitialiser.new(mod_info.ast) if mod_info.filename != entry.filename && !loader.artifacts.has_key?(mod_info.filename)
+      end
+    end
     # Inline declarations now hold the nodes registered by the declarations pass.
     # Classify each unit once, hoisting declarations and keeping its runtime order: a class's or module's
     # declarations go into the hoisted wrapper, and what runs where the type is written (its constants' and class
@@ -1070,6 +1157,9 @@ pub class Compiler
         runtime << Compiler.class_with_body(cd, parts[1])
       end
     else
+      if values = Compiler.enum_values(top)
+        runtime << values
+      end
       Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags, true)
       Compiler.typed_top_defs([top] of ASTNode, all_defs)
     end
@@ -1230,7 +1320,8 @@ pub class Compiler
       return target.is_a?(Path) || target.is_a?(ClassVar)
     end
     if exp.is_a?(TypeDeclaration)
-      return exp.as(TypeDeclaration).var.is_a?(ClassVar) && !exp.as(TypeDeclaration).value.nil?
+      declared = exp.as(TypeDeclaration)
+      return (declared.var.is_a?(ClassVar) || declared.var.is_a?(Path)) && !declared.value.nil?
     end
     exp.is_a?(Call) && exp.as(Call).expanded.nil? && exp.as(Call).name != "derive"
   end
@@ -1255,6 +1346,8 @@ pub class Compiler
         decl = ModuleDef.new(md.name, Expressions.from(parts[0]), md.type_vars, md.splat_index).at(md)
         runtime << ModuleDef.new(md.name, Expressions.from(parts[1]), md.type_vars, md.splat_index).at(md)
       end
+    elsif values = Compiler.enum_values(exp)
+      runtime << values
     else
       return false
     end
@@ -1268,6 +1361,18 @@ pub class Compiler
       declarations << child
     end
     true
+  end
+
+  # What runs where the enum *node* is written, in a module of its name: the values of its class variables (hosted
+  # codegen.cr visit(EnumDef)). Nil for a node that is no enum, and for an enum with none.
+  def self.enum_values(node : ASTNode) : ModuleDef?
+    return enum_values(node.as(VisibilityModifier).exp) if node.is_a?(VisibilityModifier)
+    return nil unless node.is_a?(EnumDef)
+    values = [] of ASTNode
+    node.as(EnumDef).members.each do |member|
+      values << member if member.is_a?(Assign) && member.as(Assign).target.is_a?(ClassVar)
+    end
+    values.empty? ? nil : ModuleDef.new(node.as(EnumDef).name, Expressions.from(values)).at(node).as(ModuleDef)
   end
 
   # A class of *cd*'s name and kind holding *body*: one part of a class body class_parts split.
@@ -1358,14 +1463,8 @@ pub class Compiler
       val = 0
       ed.members.each do |m|
         if m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)
-          # `@@counter = 0` in an enum body (hosted parse_enum_body_expressions): a class variable the declarations pass
-          # has made. Hosted runs its initializer where the enum is written (codegen visit(EnumDef)); a literal has nothing
-          # to run, and a read of the variable is refused where the body pass cannot infer its type. Any other value
-          # (a constructor with effects) is not run here, so it is refused by name.
-          initializer = m.as(Assign).value
-          unless initializer.is_a?(NumberLiteral) || initializer.is_a?(StringLiteral) || initializer.is_a?(BoolLiteral) || initializer.is_a?(NilLiteral) || initializer.is_a?(CharLiteral) || initializer.is_a?(SymbolLiteral)
-            raise "can't run the initializer of class variable #{m.as(Assign).target} of enum #{enum_name}: only a literal is ported (hosted codegen.cr visit(EnumDef) runs it where the enum is written)"
-          end
+          # `@@counter = 0` in an enum body (hosted parse_enum_body_expressions) is no member: the declarations pass has
+          # made the variable, and the value runs where the enum is written (enum_values).
         elsif m.is_a?(Assign)
           a = m.as(Assign)
           m_name = a.target.to_s
@@ -1383,6 +1482,8 @@ pub class Compiler
       end
       cdef.body = Expressions.new(body_nodes)
       classes << cdef
+    elsif node.is_a?(VisibilityModifier) && node.exp.is_a?(Call) && !(marks && Compiler.expansion_requires?(node.exp))
+      top_level << node # refused where it is typed, unless the call is a macro's
     elsif node.is_a?(VisibilityModifier)
       extract_declarations(node.as(VisibilityModifier).exp, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
     elsif node.is_a?(MacroIf)

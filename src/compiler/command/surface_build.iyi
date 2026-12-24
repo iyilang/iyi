@@ -1,0 +1,99 @@
+# The surfaces of modules compiled for them alone, front end only: what `iyi doc`, `iyi mod context`, `iyi mod release` and
+# `iyi get` read. No artifact is written to the disk, and the entry that imports the modules is in memory.
+
+module compiler/command/surface_build
+
+import compiler/artifact/iyimod::{Artifact}
+import compiler/command/analysis::{Analysis}
+import compiler/command/driver::{CompilerOptions}
+import compiler/command/surface::{ModuleSurface, SurfaceLine}
+import compiler/command/using_rewrite::{UsingRewrite}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/working_dir::{relative_to}
+import compiler/mod/modfile::{mod_fail, ModErrors}
+import compiler/mod/reach::{ModReach}
+import compiler/foundation/port_warnings::{PortWarnings}
+import std/file::{File}
+import std/text
+
+pub class SurfaceBuild
+  getter artifacts : Array(Artifact) = [] of Artifact
+  # The sentence of the innermost error, when the modules do not compile.
+  getter refusal : String? = nil
+
+  # Compiles a program that imports *modules* and does nothing else, as a file at *entry*. *root* and *table* answer its
+  # imports; without them the `iyi.mod` beside *entry* does. *mods* holds the artifacts of modules with no source.
+  def initialize(modules : Array(String), entry : String, config_path : String?, root : String? = nil, table : Array(Tuple(String, String)) = [] of Tuple(String, String), mods : String? = nil)
+    opts = CompilerOptions.new
+    opts.prelude = "iyi/prelude"
+    opts.no_codegen = true
+    opts.emit_iyimod = ""
+    opts.use_iyimod = mods
+    opts.prefers_source = true
+    compiler = Analysis.compiler(opts, "doc", config_path)
+    if compiler.is_a?(String)
+      @refusal = compiler
+      return
+    end
+    PortWarnings.watch(true, [] of String)
+    EntrySource.give(entry, modules.map { |name| "import #{name}\n" }.join)
+    refused = ModErrors.caught do
+      compiler.loader.answer_from(root, table) if root
+      compiler.compile(entry)
+    end
+    if refused || compiler.refusal
+      frame = compiler.error_frames.first?
+      @refusal = (frame ? frame.deepest_message : refused || compiler.refusal || "").strip
+      return
+    end
+    @artifacts = compiler.artifacts
+  end
+
+  # The refusal's first line.
+  def reason : String
+    text = @refusal || ""
+    line_end = text.index("\n")
+    line_end ? text[0, line_end] : text
+  end
+
+  def module_named(name : String) : Artifact?
+    @artifacts.find { |artifact| artifact.module_name == name }
+  end
+end
+
+# A package's exported surface (hosted mod_release.cr package_surface).
+pub class PackageSurface
+  # Every module of the package at *package* that exports something, by name, with the lines of its surface. With *respell*
+  # a version written before `import X::{...}` replaced `using` is read the way `iyi fix` would write it, in place: *package*
+  # is a copy nobody builds again. *label* names the version in a refusal.
+  def self.of(package : String, label : String, respell : Bool, config_path : String?) : Hash(String, Hash(String, SurfaceLine))
+    if respell
+      ModReach.sources(package).each do |file|
+        text = ModReach.text_of(file)
+        rewritten = UsingRewrite.new(text).rewrite(text, file)
+        File.write(file, rewritten) if rewritten
+      end
+    end
+    surfaces = Hash(String, Hash(String, SurfaceLine)).new
+    modules = PackageSurface.modules(package)
+    return surfaces if modules.empty?
+    build = SurfaceBuild.new(modules, File.join(package, "__iyi_release_entry.iyi"), config_path)
+    mod_fail("#{label} does not compile, so there is no surface to compare: #{build.reason}") if build.refusal
+    build.artifacts.each { |artifact| surfaces[artifact.module_name] = ModuleSurface.of(artifact) if modules.includes?(artifact.module_name) }
+    surfaces
+  end
+
+  # The modules that export something: a file whose header is its own path and which writes `pub` at its top level.
+  def self.modules(package : String) : Array(String)
+    found = [] of String
+    ModReach.sources(package).each do |file|
+      name = relative_to(file, package, true)
+      name = name[0, name.bytesize - 4]
+      lines = ModReach.text_of(file).lchop('\u{FEFF}').lines
+      next unless lines.any? { |line| (line.split('#').first? || "").split == ["module", name] }
+      next unless lines.any? { |line| line.starts_with?("pub") && line.size > 3 && line[3].whitespace? }
+      found << name
+    end
+    found
+  end
+end

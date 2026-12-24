@@ -3,8 +3,9 @@
 
 module compiler/command/analysis
 
+import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/json_report::{JsonReport}
-import compiler/command/driver::{CompilerOptions}
+import compiler/command/driver::{CommandDriver, CompilerOptions}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/foundation/entry_source::{EntrySource}
@@ -17,6 +18,8 @@ import compiler/mod/modfile::{ModErrors}
 import compiler/lower/program::{TypedProgram}
 import compiler/macros/runner::{MacroRunBuild}
 import compiler/foundation/port_warnings::{PortWarnings}
+import compiler/platform/target::{Target}
+import compiler/syntax/parser::{Parser}
 import std/file
 import std/process::{Process}
 
@@ -30,6 +33,12 @@ pub class Analysis
     {% else %}
       "aarch64-apple-darwin"
     {% end %}
+  end
+
+  # The target *opts* builds for, in the spelling the program's flags and an artifact have; nil for what is no target.
+  def self.target(opts : CompilerOptions) : Target?
+    asked = opts.target_triple
+    asked ? Target.parse?(asked) : Target.new(host_target)
   end
 
   # Where a library file is looked for: IYI_PATH, else the path baked into this compiler, beside its executable.
@@ -48,12 +57,24 @@ pub class Analysis
     if refusal = ModErrors.caught { ModCache.dir }
       return refusal
     end
+    adopt_workspace(opts)
     executable = Process.executable
     return "cannot resolve the compiler executable's path for the prelude" unless executable
     loader = Loader.new(search_path(config_path))
     loader.load_prelude = opts.prelude == "iyi/prelude"
+    loader.missing_prelude = opts.prelude unless loader.load_prelude || opts.prelude == "empty"
     loader.more_entries = opts.filenames[1, opts.filenames.size - 1] if opts.filenames.size > 1
-    config = CompilerConfig.new(output, host_target)
+    target = target(opts)
+    return "Invalid target triple: #{opts.target_triple}" if target.nil?
+    config = CompilerConfig.new(output, target.to_s)
+    config.links = !opts.cross_compile
+    config.link_flags = opts.link_flags
+    config.static_link = opts.static_link
+    if opts.cross_compile
+      config.object_filename = output
+    elsif opts.emit_targets.includes?("obj")
+      config.object_filename = emitted_object(opts, target)
+    end
     config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"
     # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
     config.release = opts.optimization_mode == "3" && opts.single_module
@@ -69,10 +90,45 @@ pub class Analysis
     config.no_codegen = opts.no_codegen
     config.top_level_only = top_level_only
     config.explain_spawn = opts.explain_spawn
+    config.compiler_version = CommandDriver::IYI_VERSION
+    config.describes_modules = !opts.emit_iyimod.nil?
+    config.artifact_dir = opts.use_iyimod
+    config.prefers_source = opts.prefers_source
     config.quiet_paths = opts.exclude_warnings.empty? ? ["lib"] : opts.exclude_warnings
     # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
     config.macro_run = MacroRunBuild.cli(executable, opts.flags)
     Compiler.new(config, loader)
+  end
+
+  # Where `--emit obj` writes: beside the program, and for a `run` under the source's name in the working directory.
+  private def self.emitted_object(opts : CompilerOptions, target : Target) : String
+    program = opts.output_filename.as(String)
+    extension = File.extname(program)
+    program[0, program.size - extension.size] + target.object_extension
+  end
+
+  # Where a project keeps the artifacts of modules it has no source for.
+  WORKSPACE = "mods"
+
+  # The `mods` directory under *root*, or nil.
+  def self.workspace(root : String) : String?
+    dir = File.join(root, WORKSPACE)
+    BuildInputs.observe(dir)
+    File.directory?(dir) ? dir : nil
+  end
+
+  # Reads the project's own artifacts, when the command names no directory of them: for a module whose source is not there.
+  def self.adopt_workspace(opts : CompilerOptions) : Nil
+    return if opts.use_iyimod || opts.filenames.empty?
+    entry = File.expand_path(opts.filenames[0])
+    text = EntrySource.read?(entry)
+    return if text.nil?
+    BuildInputs.observe(entry)
+    BuildInputs.observed_bytes(entry, text)
+    if dir = workspace(IyiPath.header_root_of(entry, text) || File.dirname(entry))
+      opts.use_iyimod = dir
+      opts.prefers_source = true
+    end
   end
 
   # Compiles the first file of *opts*, and says on standard error why when it is refused.
@@ -99,7 +155,8 @@ pub class Analysis
 
   # The prelude alone, declared and not typed, for a question about what it holds; nil when it is not found or does not
   # compile. The working directory's packages are not read: the prelude imports none.
-  def self.prelude(config_path : String?) : TypedProgram?
+  # *docs* keeps the comments, for `iyi doc String`.
+  def self.prelude(config_path : String?, docs : Bool = false) : TypedProgram?
     opts = CompilerOptions.new
     opts.prelude = "iyi/prelude"
     opts.no_codegen = true
@@ -107,7 +164,9 @@ pub class Analysis
     return nil if made.is_a?(String)
     EntrySource.give("doc.iyi", "")
     made.loader.modules_read = true
+    Parser.keeps_docs = docs
     made.compile("doc.iyi")
+    Parser.keeps_docs = false
     made.analysed
   end
 

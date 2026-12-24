@@ -1,0 +1,7 @@
+# A proc that returns a Dog is none that returns an Animal: hosted's proc types agree on the result, or the result is dropped.
+class Animal; end
+
+class Dog < Animal; end
+
+made : -> Animal = -> { Dog.new }
+made.call

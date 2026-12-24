@@ -14,7 +14,7 @@ import std/unicode::{Unicode}
 
 VAR_PREFIX = "__iyi_dt_"
 
-WITNESS_PREFIX = "IyiDefTypeWitness_"
+pub WITNESS_PREFIX = "IyiDefTypeWitness_"
 
 pub def append_definition_probes(prog : SemanticProgram, root : ASTNode, user_files : Set(String)) : Nil
   return nil unless root.is_a?(Expressions)

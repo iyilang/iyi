@@ -1104,8 +1104,8 @@ prove_mutation "subclass declarations are processed before superclass guesses" "
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable is recorded ahead of the class body's" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
-  "@pending_ivars.unshift(PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location))" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
+  "@pending_ivars.unshift(PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location))" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Pending and guessed declarations cover for each other, so dropping either
@@ -1121,8 +1121,8 @@ prove_mutation_all "a declared instance variable keeps its bare type: the virtua
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, false, location: arg.location)" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, false, location: arg.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "pointer malloc and null calls do not infer instance variable types" "$MUT_IVARS" \
@@ -1225,8 +1225,8 @@ prove_mutation "a lib fun's return type is dropped once the type system is insta
   -- check_lib_types_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a constant is never added to the program's constant list" "$MUT_SEM" \
-  "      @program.const_initializers << const" \
-  "      nil" \
+  "    @program.const_initializers << const" \
+  "    nil" \
   -- check_const_facts_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a class variable is declared without its owner" "$MUT_SEM" \
@@ -1347,8 +1347,8 @@ prove_mutation "a generic owner's own type variable is looked up as a path when 
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "two overloads each as strict as the other are both kept, and the first one written answers" "$MUT_SEM" \
-  '      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)' \
-  '      if false' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        break unless DeclarationOrder.stricter?(l[at], a_def, self)\n        if at >= 0\n          at += 1\n          next\n        end' \
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an external variable's setter is not added" "$MUT_SEM" \

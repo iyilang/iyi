@@ -1,0 +1,114 @@
+# Unions stored into wider ones, a union's instance variable, and the size of a type only known by what it holds.
+module compile_union_storage
+
+import std/int
+
+class Whole
+  @value = 5
+  @name = "whole"
+  @pair = {1, "x"}
+end
+
+class Named
+  @value = "text"
+  @name : String? = nil
+  @pair = {1, "y"}
+end
+
+abstract class Real
+  @value = 1.5
+  @name = "real"
+  @pair = {1, "z"}
+end
+
+class Half < Real
+end
+
+class Third < Real
+end
+
+struct Small
+  @value : Int32? = nil
+  @name = "small"
+  @pair = {2, "s"}
+end
+
+def pick(k : Int32) : Whole | Named | Real | Small
+  case k
+  when 0 then Whole.new
+  when 1 then Named.new
+  when 2 then Half.new
+  when 3 then Third.new
+  else        Small.new
+  end
+end
+
+i = 0
+while i < 5
+  held = pick(i)
+  puts held.@value, held.@name, held.@pair
+  i += 1
+end
+puts typeof(pick(0).@value), typeof(pick(0).@name)
+
+# A union with an Int128 is aligned to 16 bytes, one without is not: the value is at another offset.
+def narrow(k : Int32) : Int32 | String | Float64
+  case k
+  when 0 then 7
+  when 1 then "seven"
+  else        7.5
+  end
+end
+
+def widen(value : Int32 | String | Float64) : Int32 | String | Float64 | Int128
+  value
+end
+
+i = 0
+while i < 3
+  wide : Int32 | String | Float64 | Int128 = narrow(i)
+  puts wide, widen(narrow(i))
+  wide = 170141183460469231731687303715884105727_i128
+  puts wide
+  i += 1
+end
+
+module Marked
+end
+
+struct Marks
+  include Marked
+  @a = 1_i64
+  @b = 2_i64
+  @c = 3_i64
+end
+
+abstract struct Shape
+end
+
+struct Square < Shape
+  @side = 3
+
+  def later : -> Int32
+    -> { @side }
+  end
+end
+
+struct Round < Shape
+  @radius = 7_i64
+end
+
+abstract struct Lone
+end
+
+struct Only < Lone
+  @word = "only"
+
+  def word : String
+    @word
+  end
+end
+
+puts sizeof(Marked), sizeof(Shape), alignof(Shape), sizeof(typeof(pick(0))), alignof(typeof(widen(1)))
+lone = [Only.new] of Lone
+puts lone[0].as(Only).word

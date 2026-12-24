@@ -22,6 +22,8 @@ pub class Module
   # whether the object keeps the call frame information its stack walk follows. A program built to run asks for both.
   property debug_lines : Bool
   property unwind_tables : Bool
+  # Whether the functions made from now on name their values and blocks: not when nothing prints the module.
+  property value_names : Bool = true
 
   def initialize(@name : String, @target : Target, @layout : DataLayout)
     @types = TypeTable.new
@@ -34,6 +36,7 @@ pub class Module
     @function_index = Hash(String, Function).new
     @global_index = Hash(String, Global).new
     @bytes = [] of Inst
+    @small = [] of Array(Inst)
   end
 
   # The i8 constant that stands for `byte` in every ConstBytes of the module: its text holds each byte value many times.
@@ -42,6 +45,18 @@ pub class Module
       @bytes << Inst.new(Op::ConstInt, @types.int8, nil, @bytes.size.to_i64, nil, nil, nil)
     end
     @bytes[byte.to_i32]
+  end
+
+  # The constant of a value from 0 to 63: the module's text holds each many times. The types' numbers are small.
+  def small_constant(type : IrType, value : Int64) : Inst
+    while @small.size <= type.number
+      @small << [] of Inst
+    end
+    known = @small[type.number]
+    if known.empty?
+      64.times { |k| known << Inst.new(Op::ConstInt, type, nil, k.to_i64, nil, nil, nil) }
+    end
+    known[value.to_i32]
   end
 
   # A module for `target`, or the reason the IR has no layout for it.
@@ -85,7 +100,7 @@ pub class Module
 
   def add_function(name : String, type : IrType, cc : CallConv = CallConv::Iyi) : Function
     raise "a function or global named #{name} already exists" if @function_index[name]? || @global_index[name]?
-    fn = Function.new(name, type, @types.ptr(0), cc)
+    fn = Function.new(name, type, @types.ptr(0), cc, @value_names)
     @functions << fn
     @function_index[name] = fn
     fn

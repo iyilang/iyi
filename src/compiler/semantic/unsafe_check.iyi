@@ -19,6 +19,7 @@ module compiler/semantic/unsafe_check
 # Not ported: one refusal per module (the port raises the first: the entry's, else the first
 # file's, as hosted lists them).
 
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/error_text::{ErrorEdit}
@@ -161,12 +162,14 @@ pub class UnsafeCheck < Visitor
     root.accept(declared)
     typed = Set(String).new
     @visitor.typed_instances.each do |instance|
-      typed.add(instance.definition.location.to_s) if @visited.includes?(instance.definition.object_id)
+      place = instance.definition.location
+      next if place.nil? || !candidates.includes?(place.filename)
+      typed.add(place.to_s) if @visited.includes?(instance.definition.object_id)
     end
     candidates.each do |file|
       next if declared.places.any? { |place| place.filename == file && !typed.includes?(place.to_s) }
-      text = File.read?(file)
-      next if !text.is_a?(String) || text.includes?("{%")
+      text = EntrySource.read?(file)
+      next if text.nil? || text.includes?("{%")
       mark = marks[file]
       written = text.split('\n')[mark.line_number - 1]? || ""
       label = UnsafeCheck.module_header_of(file) || UnsafeCheck.relative_filename(canonical(file))
@@ -267,7 +270,7 @@ pub class UnsafeCheck < Visitor
     end
     pointer_typed(node)
     each_target(node) do |target|
-      if contract = contract_of(target)
+      if (contract = contract_of(target)) && told_place(node)
         note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise", contract_hint(target), "calls `#{target.name}`, whose caller keeps `#{contract}`")
       end
     end
@@ -281,7 +284,7 @@ pub class UnsafeCheck < Visitor
       end
     end
     if lib_call = @visitor.lib_call_target?(node)
-      if c_fun = lib_call.lib_fun
+      if (c_fun = lib_call.lib_fun) && told_place(node)
         note(node, "`#{c_fun.name}` is a C function the compiler does not check", "", "calls the C function `#{c_fun.name}`")
       end
     end
@@ -485,6 +488,7 @@ pub class UnsafeCheck < Visitor
     return if typed.nil?
     type = typed.as(Type)
     return unless pointer_in?(type)
+    return if told_place(node).nil?
     shown = type.full_name
     if node.is_a?(Call)
       call = node.as(Call)
@@ -719,19 +723,26 @@ pub class UnsafeCheck < Visitor
     "#{vowel ? "an" : "a"} #{name}'s"
   end
 
+  # Where an operation *node* does is to be told, or nil: nothing is told of what the compiler wrote, of a file that is no
+  # iyi source, nor of a marked module, which is noted as having used its mark. Most operations are the runtime's own, so
+  # what is said of one is written only once this has given its place.
+  private def told_place(node : ASTNode) : Location?
+    return nil if @exempt > 0
+    found = written_at(node)
+    return nil if found.nil?
+    file = found.filename
+    return nil if file.empty? || !file.ends_with?(".iyi")
+    file = canonical(file)
+    return found unless @marked.includes?(file)
+    @used.add(file)
+    nil
+  end
+
   # *reason* is what `iyi fix` writes into the mark.
   def note(node : ASTNode, what : String, hint : String, reason : String) : Nil
-    return if @exempt > 0
-    found = written_at(node)
-    return if found.nil?
-    at = found.as(Location)
-    file = at.filename
-    return if file.empty? || !file.ends_with?(".iyi")
-    file = canonical(file)
-    if @marked.includes?(file)
-      @used.add(file)
-      return
-    end
+    at = told_place(node)
+    return if at.nil?
+    file = canonical(at.filename)
     places = @places[file]? || Set(String).new
     places.add("#{at.line_number}:#{at.column_number}")
     @places[file] = places
@@ -799,8 +810,8 @@ pub class UnsafeCheck < Visitor
 
   # The mark written before the first statement of *file*: its first character becomes the mark, a line's end and itself.
   def self.mark_edit(file : String, reason : String) : ErrorEdit?
-    text = File.read?(file)
-    return nil unless text.is_a?(String)
+    text = EntrySource.read?(file)
+    return nil if text.nil?
     text.split('\n').each_with_index do |raw, index|
       line = index == 0 ? raw.lchop('\uFEFF') : raw
       stripped = line.lstrip
@@ -819,9 +830,10 @@ pub class UnsafeCheck < Visitor
 
   # The module path a file's `module` header names, or nil (hosted Compiler.module_header_of).
   def self.module_header_of(file : String) : String?
-    return nil unless File.exists?(file)
+    source = EntrySource.read?(file)
+    return nil if source.nil?
     first = true
-    File.read(file).lines.each do |raw|
+    source.lines.each do |raw|
       text = raw
       text = text.lchop('\uFEFF') if first
       first = false

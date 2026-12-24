@@ -28,8 +28,7 @@ pub class EnvironmentCommand
     add(keys, values, "IYI_EXEC_PATH", CommandFront.exec_path || "")
     add(keys, values, "IYI_PATH", search_path(config_path || IyiPath::CONFIG_PATH, origin))
     add(keys, values, "CRYSTAL_VERSION", CommandDriver::BASE_VERSION)
-    library = CommandFront.either("LIBRARY_PATH") || config_library || LIBRARY_PATH
-    add(keys, values, "IYI_LIBRARY_PATH", expanded(parts(library), origin))
+    add(keys, values, "IYI_LIBRARY_PATH", library_paths(config_library).join(CommandFront.delimiter))
     add(keys, values, "IYI_OPTS", CommandFront.either("OPTS") || "")
     add(keys, values, "IYI_PROXY", Program.env("IYI_PROXY") || "direct")
     add(keys, values, "IYI_SUMDB", Program.env("IYI_SUMDB") || "off")
@@ -50,6 +49,11 @@ pub class EnvironmentCommand
     end
     names.each { |name| STDOUT.puts values[keys.index(name).as(Int32)] }
     0
+  end
+
+  # Where a linker looks for libraries (iyi_path.cr IyiLibraryPath). *config_library* is the path baked into this compiler.
+  def self.library_paths(config_library : String?) : Array(String)
+    expanded(parts(CommandFront.either("LIBRARY_PATH") || config_library || LIBRARY_PATH), origin)
   end
 
   def self.clear_cache(verbose : Bool) : Int32
@@ -79,15 +83,15 @@ pub class EnvironmentCommand
   # what the author set, and the baked one has `lib` first.
   private def self.search_path(config : String, origin : String) : String
     if named = CommandFront.either("PATH")
-      return expanded(parts(named), origin)
+      return expanded(parts(named), origin).join(CommandFront.delimiter)
     end
     entries = parts(config)
     entries.unshift("lib") unless entries.includes?("lib")
-    expanded(entries, origin)
+    expanded(entries, origin).join(CommandFront.delimiter)
   end
 
-  private def self.expanded(entries : Array(String), origin : String) : String
-    whole = entries.map do |entry|
+  private def self.expanded(entries : Array(String), origin : String) : Array(String)
+    entries.map do |entry|
       if entry == "$ORIGIN"
         origin
       elsif entry.starts_with?("$ORIGIN/") || entry.starts_with?("$ORIGIN\\")
@@ -96,7 +100,6 @@ pub class EnvironmentCommand
         entry
       end
     end
-    whole.join(CommandFront.delimiter)
   end
 
   private def self.quote(value : String) : String

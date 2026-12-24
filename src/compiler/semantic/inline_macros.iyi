@@ -3,7 +3,7 @@ module compiler/semantic/inline_macros
 import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Assign, Block, ClassDef, ClassVar, Def, Expressions, FunDef, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, Nop, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
 import compiler/syntax/parser::{Parser}
-import compiler/foundation/location::{LocMark, MacroTexts}
+import compiler/foundation/location::{Location, LocMark, MacroTexts}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/engine::{MacroEngine, MacroOrigin}
@@ -86,6 +86,8 @@ pub class InlineMacroLedger
     @@sites = [] of InlineMacroSite
     @@declaration_failures = NodeMap(InlineMacroSite).new
     @@def_hidden_assigns = NodeMap(Bool).new
+    @@loader_guesses = NodeMap(String).new
+    @@loaded_past = NodeMap(Bool).new
     nil
   end
 
@@ -147,26 +149,100 @@ pub class SiteTrees
     nil
   end
 
-  # Parses *text*, what the top-level or type-body site *site* of *file* expanded to, and keeps the tree. One whose marks
-  # move the lexer's place, or whose site a pragma placed, is not kept: the declarations pass reads those places, the
-  # loader does not.
+  # Parses *text*, what the top-level or type-body site *site* of *file* expanded to, and keeps the tree. One whose site a
+  # pragma placed is not kept, nor one whose marks move the lexer's place when it may write what the loader reads: a load, or
+  # a macro or a call of one. The declarations pass reads the marks' places, and the loader tells of a load without them.
   def self.read(site : ASTNode, text : String, file : String, locals : Array(String), marks : Array(LocMark)) : ASTNode
+    placed = site.location
+    return SiteTrees.parser_of(text, file, locals).parse if placed.nil?
+    # What a site writes is a macro's text: a syntax error in it names the site's place (Lexer#syntax_error_text).
+    number = MacroTexts.add("macro_#{site.object_id}", text, placed, placed)
+    if placed.pragma_file || LocMark.moves?(marks)
+      tree = placed.pragma_file || !SiteTrees.declares_types?(text) ? nil : SiteTrees.read_marked(text, file, locals, marks, placed, number)
+      return SiteTrees.site_parser(text, file, locals, placed, number).parse if tree.nil?
+    else
+      parser = SiteTrees.site_parser(text, file, locals, placed, number)
+      parser.line_origins = LocMark.line_origins(text, marks)
+      tree = parser.parse
+    end
+    @@trees[site] = SiteTree.new(text, file, locals.dup, marks, tree)
+    tree
+  end
+
+  def self.parser_of(text : String, file : String, locals : Array(String)) : Parser
     scopes = [Set(String).new] of Set(String)
     locals.each { |name| scopes[0].add(name) }
     parser = Parser.new(text, file, nil, scopes)
     parser.host_paths = true
-    placed = site.location
-    return parser.parse if placed.nil?
-    # What a site writes is a macro's text: a syntax error in it names the site's place (Lexer#syntax_error_text).
+    parser
+  end
+
+  def self.site_parser(text : String, file : String, locals : Array(String), placed : Location, number : Int32) : Parser
+    parser = SiteTrees.parser_of(text, file, locals)
     parser.macro_expansion = true
     parser.macro_site_line = placed.expanded_line
     parser.macro_site_column = placed.expanded_column
-    parser.macro_text = MacroTexts.add("macro_#{site.object_id}", text, placed, placed)
-    return parser.parse if placed.pragma_file || LocMark.moves?(marks)
+    parser.macro_text = number
+    parser
+  end
+
+  # The tree of *text* with its places where *marks* put them, or nil when it is refused: the loader's own parse tells of that.
+  def self.read_marked(text : String, file : String, locals : Array(String), marks : Array(LocMark), placed : Location, number : Int32) : ASTNode?
+    parser = SiteTrees.site_parser(text, file, locals, placed, number)
+    parser.location_marks = marks
     parser.line_origins = LocMark.line_origins(text, marks)
-    tree = parser.parse
-    @@trees[site] = SiteTree.new(text, file, locals.dup, marks, tree)
-    tree
+    parser.leaves_refusals = true
+    read : ASTNode? = nil
+    group do |g|
+      task = g.spawn { parser.parse }
+      tree = task.value
+      read = tree unless tree.is_a?(Panicked)
+    end
+    read
+  end
+
+  # Whether *text* is types and impls, one after another, that load nothing and write no macro, as its lines tell: each opens
+  # with its word and closes with an `end` below it, with everything between further in. A line with a `;` may hold more.
+  def self.declares_types?(text : String) : Bool
+    open = -1
+    start = 0
+    size = text.bytesize
+    while start < size
+      at = start
+      while at < size && text.byte_at(at) == 32_u8
+        at = at + 1
+      end
+      # A `;`, or the line's end.
+      stop = at
+      several = false
+      while stop < size && (byte = text.byte_at(stop)) != 10_u8
+        several = true if byte == 59_u8
+        stop = stop + 1
+      end
+      first = at < stop ? text.byte_at(at) : 35_u8
+      indent = at - start
+      if first != 35_u8 # '#'
+        if open >= 0 && indent > open
+          # `import`, `macro`, `private`, `pub`, `require`
+          if first == 105_u8 || first == 109_u8 || first == 112_u8 || first == 114_u8
+            line = text[at, stop - at]
+            return false if line.starts_with?("import ") || line.starts_with?("macro ") || line.starts_with?("private ") || line.starts_with?("pub ") || line.starts_with?("require ")
+          end
+        else
+          line = text[at, stop - at]
+          if open >= 0
+            return false unless indent == open && line == "end"
+            open = -1
+          else
+            return false unless line.starts_with?("struct ") || line.starts_with?("class ") || line.starts_with?("module ") || line.starts_with?("impl ")
+            open = indent
+          end
+        end
+        return false if several
+      end
+      start = stop + 1
+    end
+    open < 0
   end
 
   # The tree kept for *site* when it was read from this very text, in this file and with these locals. *in_type*: the
@@ -180,7 +256,9 @@ pub class SiteTrees
     i = 0
     while i < marks.size
       mine = kept.origins[i]
-      return nil unless mine.kind == marks[i].kind && mine.pos == marks[i].pos && mine.location.line_number == marks[i].location.line_number
+      written = marks[i]
+      return nil unless mine.kind == written.kind && mine.pos == written.pos
+      return nil unless mine.location.line_number == written.location.line_number && mine.location.column_number == written.location.column_number && mine.location.file_number == written.location.file_number
       i = i + 1
     end
     kept.tree

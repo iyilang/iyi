@@ -1,0 +1,168 @@
+# What the program knows and its source leaves out (hosted lsp/inlay.cr): the type of a variable where it is first
+# assigned, the name of the parameter a literal is passed to, and where a plain `spawn` runs.
+
+module compiler/lsp/inlay
+
+import compiler/command/cursor::{ContextTool, Cursor}
+import compiler/foundation/location::{Location}
+import compiler/lower/program::{TypedProgram}
+import compiler/lsp/graph::{GraphWalk}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/wire::{Wire}
+import compiler/semantic/spawn_notes::{SpawnNote, SpawnNotes}
+import compiler/semantic/top_level::{Type}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Def, NilLiteral, NumberLiteral, StringLiteral, SymbolLiteral, Var}
+
+pub class InlayHint
+  # The protocol's InlayHintKind; a spawn's note has none.
+  NOTE      = 0
+  TYPE      = 1
+  PARAMETER = 2
+
+  getter line : Int32
+  getter column : Int32
+  getter label : String
+  getter kind : Int32
+  getter tooltip : String?
+
+  def initialize(@line : Int32, @column : Int32, @label : String, @kind : Int32, @tooltip : String? = nil)
+  end
+
+  def write(lines : Array(String)) : String
+    text = "{\"position\":#{Wire.place(@line - 1, WireText.character_of(lines[@line - 1]? || "", @column))},\"label\":#{Wire.quoted(@label)}"
+    text += ",\"kind\":#{@kind}" unless @kind == NOTE
+    if said = @tooltip
+      text += ",\"tooltip\":#{Wire.quoted(said)}"
+    end
+    text + (@kind == PARAMETER ? ",\"paddingRight\":true}" : ",\"paddingLeft\":true}")
+  end
+end
+
+pub class InlayHints < GraphWalk
+  UNIT = "A unit is a set of tasks of which at most one runs at any instant, and which switch only where one parks: " \
+         "its tasks may share values that are not Share. A spawn runs in its spawner's unit, in a unit of its own, " \
+         "or in a `Unit` it names (SPEC.md III.4.18)."
+  PARALLEL = "Every capture is Share, and nothing it reaches is module state that is not, so the compiler runs it " \
+             "in a unit of its own, in parallel with its spawner (SPEC.md III.4.15)."
+
+  @found : Array(InlayHint) = [] of InlayHint
+  @seen : Set(String) = Set(String).new
+  # The variables of the def being read that have been assigned.
+  @assigned : Set(String) = Set(String).new
+  @of : UInt64 = 0_u64
+  # The file being read: the variables of its own code are its own.
+  @file : String = ""
+
+  # The hints of the lines from *first* to *last* of the cursor's file.
+  def initialize(typed : TypedProgram, @cursor : Cursor, @first : Int32, @last : Int32, @spawns : Array(SpawnNote))
+    super(typed)
+  end
+
+  def hints : Array(InlayHint)
+    walk
+    spawns
+    @found.sorted { |one, other| one.line != other.line ? one.line - other.line : one.column - other.column }
+  end
+
+  def visit(node : Def) : Bool
+    # A def written in the program's code is its declaration, which has no types.
+    within = @within
+    return false if within.nil? || within.object_id != node.object_id
+    @assigned = Set(String).new
+    true
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    if target.is_a?(Var) && (place = target.location)
+      scope = (inside = @within) ? inside.object_id : 0_u64
+      if scope != @of || place.filename != @file
+        @of = scope
+        @file = place.filename
+        @assigned = Set(String).new
+      end
+      if @assigned.add(target.name) && !literal?(node.value) && wanted?(place) && (type = type_of(target) || @typed.visitor.type_of?(node.value))
+        add(place.line_number, place.column_number + target.name.size, ": #{ContextTool.pretty(type)}", InlayHint::TYPE)
+      end
+    end
+    true
+  end
+
+  # The type of a variable, which the target of one nothing reads does not have itself; nil for one of a proc literal, which
+  # has its value's.
+  private def type_of(target : Var) : Type?
+    if type = @typed.visitor.type_of?(target)
+      return type
+    end
+    within = @within
+    variables = within ? @typed.visitor.def_var_unions[within]? : @typed.visitor.vars
+    variables ? variables[target.name]? : nil
+  end
+
+  # Parentheses are what earns an argument its parameter's name: an operator's or `puts x`'s reads as it is.
+  def visit(node : Call) : Bool
+    return true unless node.has_parentheses && !node.expansion && node.args.any? { |arg| literal?(arg) }
+    reached = targets(node)
+    return true unless reached.size == 1
+    parameters = reached[0].args
+    node.args.each_with_index do |arg, index|
+      break if index >= parameters.size
+      place = arg.location
+      next if place.nil? || !literal?(arg) || !wanted?(place)
+      name = parameters[index].external_name
+      add(place.line_number, place.column_number, "#{name}:", InlayHint::PARAMETER) unless name.empty? || name.starts_with?('_') || name.starts_with?('$')
+    end
+    true
+  end
+
+  # A spawn that says where it runs is hinted nothing; one that stays in its spawner's unit for one instance of its def is
+  # said to.
+  private def spawns : Nil
+    notes = @spawns.select { |note| note.plain && wanted?(note.location) }
+    notes.each do |note|
+      next if note.parallel && notes.any? { |other| !other.parallel && other.location == note.location }
+      column = note.location.column_number + 5
+      if note.parallel && !note.unsafe.empty?
+        add(note.location.line_number, column, "in a unit of its own, reaching unsafe code", InlayHint::NOTE, "#{PARALLEL}\n\n#{SpawnNotes.reaches(note.unsafe)}\n\n#{UNIT}")
+      elsif note.parallel
+        add(note.location.line_number, column, "in a unit of its own", InlayHint::NOTE, "#{PARALLEL}\n\n#{UNIT}")
+      else
+        add(note.location.line_number, column, "in its spawner's unit: #{InlayHints.clause(note.reason)}", InlayHint::NOTE, "#{note.reason}\n\n#{UNIT}")
+      end
+    end
+  end
+
+  # What a reason says first: up to a `: ` outside backticks, past a leading `line N: `, and at most about 100 characters.
+  def self.clause(reason : String) : String
+    from = 0
+    if reason.starts_with?("line ") && (colon = reason.index(": ")) && reason[5, colon - 5].to_i?
+      from = colon + 2
+    end
+    quoted = false
+    ends = from
+    while ends < reason.bytesize
+      char = reason[ends]
+      quoted = !quoted if char == '`'
+      break if !quoted && char == ':' && ends + 1 < reason.bytesize && reason[ends + 1] == ' '
+      ends += 1
+    end
+    said = reason[from, ends - from]
+    if said.size > 100
+      cut = said.rindex(' ', 100) || 100
+      said = "#{said[0, cut]}…"
+    end
+    reason[0, from] + said
+  end
+
+  private def literal?(node : ASTNode) : Bool
+    node.is_a?(NumberLiteral) || node.is_a?(StringLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral) || node.is_a?(SymbolLiteral)
+  end
+
+  private def wanted?(place : Location) : Bool
+    !place.macro_expansion && place.line_number >= @first && place.line_number <= @last && @cursor.in_file?(place.filename)
+  end
+
+  private def add(line : Int32, column : Int32, label : String, kind : Int32, tooltip : String? = nil) : Nil
+    @found << InlayHint.new(line, column, label, kind, tooltip) if @seen.add("#{line}:#{column}:#{label}")
+  end
+end

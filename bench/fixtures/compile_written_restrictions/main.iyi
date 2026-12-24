@@ -1,0 +1,77 @@
+# A restriction is met part by part, whichever kind of parameter writes it: a positional or a named argument, a member of a
+# splat or of a double splat, an alternative of a union (hosted restrictions.cr GenericInstanceType#restrict(Generic)).
+class Animal; end
+
+class Dog < Animal; end
+
+module Named(T)
+  def value : T?
+    nil
+  end
+end
+
+class Tag
+  include Named(Int32)
+end
+
+class Hold(V)
+  def one(item : Named(V)) : String
+    "one #{typeof(item)}"
+  end
+
+  def many(*items : Named(V)) : String
+    "many #{items.size}"
+  end
+
+  def pairs(**items : Named(V)) : String
+    "pairs #{typeof(items)}"
+  end
+end
+
+def maybe(list : Array(Animal)?) : String
+  typeof(list).to_s
+end
+
+def either(list : Array(Int32 | String) | Int32) : String
+  typeof(list).to_s
+end
+
+def written(list : Union(Array(Animal), Nil)) : String
+  typeof(list).to_s
+end
+
+# The first element binds T, which holds the others.
+def same(*items : T) : String forall T
+  T.to_s
+end
+
+# Two overloads whose required names differ are two overloads.
+def pick(*, left : Int32) : String
+  "left"
+end
+
+def pick(*, right : Int32) : String
+  "right"
+end
+
+def last_of(work : *T -> R) : String forall T, R
+  "#{T} #{R}"
+end
+
+def dropped(work : T ->) : String forall T
+  "#{T} #{typeof(work)}"
+end
+
+hold = Hold(Int32).new
+puts hold.one(Tag.new), hold.one(item: Tag.new), hold.many(Tag.new, Tag.new), hold.pairs(a: Tag.new)
+puts maybe([Dog.new]), either([1]), written([Dog.new])
+puts same(1, 2), same("a", "b")
+puts pick(left: 1), pick(right: 1)
+puts last_of(->(x : Int32, y : String) { x }), dropped(->(x : Int32) { x })
+
+# The body reads the names a splat, a cast literal and a named argument bound.
+def bound(*items : *T, key : U) : String forall T, U
+  "#{T} #{U}"
+end
+
+puts same(1, 2_i64), bound(1, 'c', key: "s"), bound(key: 1)

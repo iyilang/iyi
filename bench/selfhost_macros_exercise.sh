@@ -90,7 +90,7 @@ cd "$REPO"
 
 echo "== 1. Building and running the macro engine exercise"
 "$IYI" build -o "$WORK_NATIVE/exercise$EXE" "$REPO_NATIVE/bench/selfhost_macros_exercise.iyi"
-"$WORK/exercise$EXE" > "$WORK/plain.out" 2>&1
+"$WORK/exercise$EXE" > "$WORK/plain.out" 2>&1 || status=1
 cat "$WORK/plain.out"
 if ! grep -qF "ALL SELFHOST MACRO CHECKS PASSED SUCCESSFULLY!" "$WORK/plain.out"; then
   echo "  EXERCISE FAILED"
@@ -1471,10 +1471,8 @@ prove_mutation "whole-program typeof fixture bypasses site scanning" "$REPO/benc
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "macro if condition truthiness inverted" "$INTERP" \
-  "      if MacroMethods.truthy?(c)
-        interpret(mi.then)" \
-  "      if !MacroMethods.truthy?(c)
-        interpret(mi.then)" \
+  "      ran = MacroMethods.truthy?(c)" \
+  "      ran = !MacroMethods.truthy?(c)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

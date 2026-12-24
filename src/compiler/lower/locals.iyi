@@ -1,6 +1,6 @@
 module compiler/lower/locals
 
-import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, FunDef, If, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, ModuleDef, Out, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, FunDef, If, LibDef, Macro, ModuleDef, Out, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/ir/values::{Value}
 import compiler/lower/cast::{assign}
@@ -13,24 +13,22 @@ import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{NoReturnType, Type, VoidType}
 
 # Collect locals in the order analysis first creates them, following the same
-# expansions that lowering uses while keeping nested scopes separate.
+# expansions that lowering uses while keeping nested scopes separate. *types* has what is written to each, merged, where
+# the caller asks for it (*typed*).
 pub class LocalOrder < Visitor
   getter vars : Array(Var)
   getter types : Hash(String, Type)
-  getter declared : Bool
 
-  def initialize(@analysed : MainVisitor)
+  def initialize(@analysed : MainVisitor, @typed : Bool)
     @vars = [] of Var
     @types = Hash(String, Type).new
     @names = Set(String).new
-    @declared = false
-    @macro_depth = 0
   end
 
   def record(node : ASTNode, written_type : Type? = nil) : Nil
     if node.is_a?(Var)
       var = node.as(Var)
-      if type = written_type || @analysed.type_of?(var)
+      if @typed && (type = written_type || @analysed.type_of?(var))
         if previous = @types[var.name]?
           @types[var.name] = @analysed.program.type_merge(previous, type)
         else
@@ -48,25 +46,20 @@ pub class LocalOrder < Visitor
     return false if node.is_a?(Block) || node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ProcLiteral) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro)
     return false if node.is_a?(If) && node.as(If).iyi_definition_probe
     return false if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
+    return false if node.is_a?(TypeDeclaration) && node.as(TypeDeclaration).var.is_a?(Path)
 
-    macro_node = node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
     if expanded = @analysed.expansions[node]?
-      @macro_depth += 1 if macro_node
       expanded.accept(self)
-      @macro_depth -= 1 if macro_node
       return false
     end
     if node.is_a?(Call)
       if expanded = node.as(Call).expanded
-        @macro_depth += 1
         expanded.accept(self)
-        @macro_depth -= 1
         return false
       end
     end
 
     if node.is_a?(TypeDeclaration)
-      @declared = true if @macro_depth == 0
       declaration = node.as(TypeDeclaration)
       # Hosted codegen.cr:2562-2583 allocates the MetaVar's write-union,
       # not its freeze_type. An initializer contributes its actual type.
@@ -110,7 +103,7 @@ pub def reset_nilable_locals(low : Lowerer) : Nil
 end
 
 pub def preallocate_locals(low : Lowerer, body : ASTNode, skip : Array(String)) : Nil
-  collector = LocalOrder.new(low.analysed)
+  collector = LocalOrder.new(low.analysed, false)
   body.accept(collector)
   resets = low.current_context.nil_resets
   collector.vars.each do |var|

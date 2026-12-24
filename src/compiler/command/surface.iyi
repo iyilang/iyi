@@ -1,64 +1,200 @@
 module compiler/command/surface
 
-import compiler/artifact/iyimod::{Artifact, IyiMod, TypeDecl}
+import compiler/artifact/iyimod::{Artifact, IyiMod, Signature, TypeDecl}
+import compiler/macros/strings::{MacroStrings}
 import compiler/mod/modfile::{ModErrors}
 import compiler/syntax/ast::{ASTNode, Assign, Expressions, ModuleDef, Path, Visibility}
 import compiler/syntax/parser::{Parser}
+import std/text
 
-# Everything a consumer of a module can name, one line each, sorted (hosted mod.cr iyi_surface_lines): what `iyi mod diff`
-# lists as gone and new.
+# A constant the module exports: the type it is on, empty for the module, its name, and the line that gives it its value.
+pub class SurfaceConstant
+  getter owner : String
+  getter name : String
+  getter line : String
+
+  def initialize(@owner : String, @name : String, @line : String)
+  end
+end
+
+# One thing a consumer can name: its name, the type it is on, the type it declares, a def's signature, and whether every
+# impl has to write it (hosted mod.cr SurfaceLine).
+pub class SurfaceLine
+  # nil for an impl, which no one names.
+  getter name : String?
+  getter owner : String
+  getter declares : String
+  getter signature : Signature?
+  getter requirement : Bool
+
+  def initialize(@name : String?, @owner : String = "", @declares : String = "", @signature : Signature? = nil, @requirement : Bool = false)
+  end
+end
+
+# Everything a consumer of a module can name, one line each (hosted mod.cr iyi_surface_lines): what `iyi mod diff` lists as
+# gone and new, and what `iyi mod release` weighs.
 pub class ModuleSurface
   def self.lines(artifact : Artifact) : Array(String)
-    found = [] of String
+    of(artifact).keys.sorted
+  end
+
+  def self.of(artifact : Artifact) : Hash(String, SurfaceLine)
+    found = Hash(String, SurfaceLine).new
     exports = artifact.exports
     # A private def travels with the generic bodies that call it, and is nobody's to call.
-    exports.functions.each { |signature| found << IyiMod.render_signature(signature) unless signature.visibility == "private" }
+    exports.functions.each do |signature|
+      found[IyiMod.render_signature(signature)] = SurfaceLine.new(signature.name, signature: signature) unless signature.visibility == "private"
+    end
     exports.types.each { |declaration| add_type(declaration, "", found) }
     exports.impls.each do |entry|
       arguments = entry.trait_arguments
       named = arguments.empty? ? entry.trait_name : "#{entry.trait_name}(#{arguments.join(", ")})"
-      found << "impl #{named} for #{entry.type_name}"
+      found["impl #{named} for #{entry.type_name}"] = SurfaceLine.new(nil)
     end
-    IyiMod.exported_macros(artifact).each { |source| found << IyiMod.macro_line(source) }
-    constants(artifact).each { |name| found << "const #{name}" }
-    found.uniq.sorted
+    IyiMod.exported_macros(artifact).each { |source| found[IyiMod.macro_line(source)] = SurfaceLine.new(IyiMod.macro_name(source)) }
+    constants(artifact).each do |constant|
+      found["const #{constant.owner.empty? ? "" : "#{constant.owner}::"}#{constant.name}"] = SurfaceLine.new(constant.name, constant.owner)
+    end
+    found
   end
 
-  # The constants the module exports: they travel in the initialiser, which is the module's source. A shard's is the
-  # other language's, which has no `pub`.
-  def self.constants(artifact : Artifact) : Array(String)
-    found = [] of String
+  # The constants the module exports: they travel in the initialiser, which is the module's source. A shard's is the other
+  # language's, which has no `pub`.
+  def self.constants(artifact : Artifact) : Array(SurfaceConstant)
+    found = [] of SurfaceConstant
     return found if artifact.initialiser.empty? || artifact.crystal_library
     text = "module #{artifact.module_name}\n#{artifact.initialiser}"
     refused = ModErrors.caught { collect_constants(Parser.new(text, "#{artifact.module_name}.iyi").parse, found) }
-    refused ? [] of String : found
+    refused ? [] of SurfaceConstant : found
   end
 
-  private def self.collect_constants(node : ASTNode, found : Array(String)) : Nil
+  private def self.collect_constants(node : ASTNode, found : Array(SurfaceConstant)) : Nil
     if node.is_a?(Expressions)
       node.expressions.each { |child| collect_constants(child, found) }
     elsif node.is_a?(ModuleDef)
       collect_constants(node.body, found)
     elsif node.is_a?(Assign) && node.visibility == Visibility::Public
       target = node.target
-      found << target.names.join("::") if target.is_a?(Path)
+      return unless target.is_a?(Path)
+      name = target.names.last
+      found << SurfaceConstant.new(target.names[0, target.names.size - 1].join("::"), name, "#{name} = #{node.value}")
     end
   end
 
+  # The names a file that imports the module can bring into scope (hosted IyiMod.surface_names).
+  def self.names(artifact : Artifact) : Array(String)
+    names = artifact.exports.functions.map { |signature| signature.name }
+    IyiMod.exported_macros(artifact).each { |source| names << IyiMod.macro_name(source) }
+    constants(artifact).each { |constant| names << constant.name if constant.owner.empty? }
+    artifact.exports.types.each { |declaration| names << declaration.name if declaration.visibility == "pub" }
+    names.uniq
+  end
+
   # A module's own type is surface when it says `pub`; one nested in it is, unless it is private.
-  private def self.add_type(declaration : TypeDecl, outer : String, found : Array(String)) : Nil
+  private def self.add_type(declaration : TypeDecl, outer : String, found : Hash(String, SurfaceLine)) : Nil
     return if outer.empty? ? declaration.visibility != "pub" : declaration.visibility == "private"
-    name = outer + declaration.name
-    if declaration.kind == "alias"
-      found << "alias #{name} = #{declaration.value}"
-    else
-      parameters = declaration.type_parameters
-      found << "#{declaration.kind} #{name}#{parameters.empty? ? "" : "(#{parameters.join(", ")})"}"
+    name = outer.empty? ? declaration.name : "#{outer}::#{declaration.name}"
+    parameters = declaration.type_parameters
+    header = "#{declaration.kind} #{name}#{parameters.empty? ? "" : "(#{parameters.join(", ")})"}"
+    header = "alias #{name} = #{declaration.value}" if declaration.kind == "alias"
+    found[header] = SurfaceLine.new(declaration.name, outer, name)
+    declaration.assoc_types.each { |assoc| found["#{name}.type #{assoc}"] = SurfaceLine.new(assoc, name, requirement: true) }
+    declaration.members.each { |member| found["member #{name}::#{member[0]}"] = SurfaceLine.new(member[0], name) }
+    declaration.macros.each { |source| found["#{name}.#{IyiMod.macro_line(source)}"] = SurfaceLine.new(IyiMod.macro_name(source), name) }
+    declaration.methods.each do |signature|
+      next if signature.visibility == "private"
+      found["#{name}.#{IyiMod.render_signature(signature)}"] = SurfaceLine.new(signature.name, name, "", signature, signature.required)
     end
-    declaration.assoc_types.each { |assoc| found << "#{name}.type #{assoc}" }
-    declaration.members.each { |member| found << "member #{name}::#{member[0]}" }
-    declaration.macros.each { |source| found << "#{name}.#{IyiMod.macro_line(source)}" }
-    declaration.methods.each { |signature| found << "#{name}.#{IyiMod.render_signature(signature)}" unless signature.visibility == "private" }
-    declaration.types.each { |inner| add_type(inner, name + "::", found) }
+    declaration.types.each { |inner| add_type(inner, name, found) }
+  end
+
+  # What a caller sees of the module: its overview, its functions, macros, constants and types with their comments, and no
+  # body or private name (hosted IyiMod.surface). *summary* writes the overview's first paragraph alone.
+  def self.text(artifact : Artifact, docs : Bool = true, summary : Bool = false) : String
+    io = String::Builder.new
+    io << "module " << artifact.module_name << "\n"
+    if docs
+      doc = artifact.doc
+      paragraph = summary ? doc.index("\n\n") : nil
+      write_doc(io, paragraph ? doc[0, paragraph] : doc, "")
+    end
+    artifact.exports.functions.each do |signature|
+      io << "\n"
+      write_doc(io, signature.doc, "") if docs
+      io << (signature.visibility.empty? ? "pub " : "") << IyiMod.render_signature(signature) << "\n"
+    end
+    IyiMod.exported_macros(artifact).each do |source|
+      io << "\n"
+      write_doc(io, IyiMod.macro_doc(source), "") if docs
+      io << IyiMod.macro_line(source) << "\n"
+    end
+    constants = ModuleSurface.constants(artifact)
+    constants.each { |constant| io << "\npub " << constant.line << "\n" if constant.owner.empty? }
+    artifact.exports.types.each do |declaration|
+      next unless declaration.visibility == "pub"
+      io << "\n"
+      write_type(io, declaration, "", declaration.name, constants, docs)
+    end
+    # Names are relative to the module's own root, as every declaration above is written.
+    root = artifact.class_root ? "" : "#{artifact.module_name.split('/').map { |part| MacroStrings.camelcase(part) }.join("::")}::"
+    artifact.exports.impls.each do |record|
+      header = IyiMod.render_impl_header(record, false)
+      header = header.gsub(root, "") unless root.empty?
+      io << "\n" << header << "\n"
+      write_methods(io, record.methods, "  ", docs)
+      io << "end\n"
+    end
+    # What the module added to types it does not own.
+    artifact.reopened.each do |declaration|
+      io << "\n" << IyiMod.render_type_header(declaration) << "\n"
+      write_methods(io, declaration.methods, "  ", docs)
+      write_macros(io, declaration, "  ", docs)
+      io << "end\n"
+    end
+    io.to_s
+  end
+
+  # One type and the types declared inside it, which a caller reaches as `Outer::Inner`.
+  private def self.write_type(io : String::Builder, declaration : TypeDecl, indent : String, path : String, constants : Array(SurfaceConstant), docs : Bool) : Nil
+    write_doc(io, declaration.doc, indent) if docs
+    io << indent << (indent.empty? ? "pub " : "") << IyiMod.render_type_header(declaration) << "\n"
+    # The whole declaration.
+    return if declaration.kind == "alias" || declaration.kind == "type"
+    inner = "#{indent}  "
+    declaration.assoc_types.each { |name| io << inner << "type " << name << "\n" }
+    declaration.members.each { |member| io << inner << member[0] << " = " << member[1] << "\n" }
+    constants.each { |constant| io << inner << constant.line << "\n" if constant.owner == path }
+    declaration.types.each do |nested|
+      write_type(io, nested, inner, "#{path}::#{nested.name}", constants, docs) unless nested.visibility == "private"
+    end
+    write_methods(io, declaration.methods, inner, docs)
+    write_macros(io, declaration, inner, docs)
+    io << indent << "end\n"
+  end
+
+  private def self.write_methods(io : String::Builder, methods : Array(Signature), indent : String, docs : Bool) : Nil
+    methods.each do |method|
+      next if method.visibility == "private"
+      write_doc(io, method.doc, indent) if docs
+      io << indent << IyiMod.render_signature(method) << "\n"
+    end
+  end
+
+  # A type's macros are called through it as its methods are.
+  private def self.write_macros(io : String::Builder, declaration : TypeDecl, indent : String, docs : Bool) : Nil
+    declaration.macros.each do |source|
+      write_doc(io, IyiMod.macro_doc(source), indent) if docs
+      io << indent << IyiMod.macro_line(source) << "\n"
+    end
+  end
+
+  private def self.write_doc(io : String::Builder, doc : String, indent : String) : Nil
+    io << ModuleSurface.comment(doc, indent)
+  end
+
+  # A doc comment as comment lines.
+  def self.comment(doc : String, indent : String) : String
+    return "" if doc.empty?
+    doc.lines.map { |line| line.empty? ? "#{indent}#\n" : "#{indent}# #{line}\n" }.join
   end
 end

@@ -167,7 +167,7 @@ fi
 
 echo
 echo "== every http section reported"
-for phrase in "== request" "== response" "== messages at the edges" "== over a socket" "== the server, from a raw socket" "== a burst of connections" "== bodies as streams" "== content codings" "== redirects" "== forms" "== kept connections" "== timeouts" "== upgrades" "== proxies"; do
+for phrase in "== request" "== response" "== messages at the edges" "== over a socket" "== the server, from a raw socket" "== a burst of connections" "== bodies as streams" "== content codings" "== redirects" "== forms" "== kept connections" "== timeouts" "== upgrades" "== proxies" "== a socket wrapper over the Bytes overloads"; do
   if ! grep -q "$phrase" "$WORK/http-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -285,6 +285,143 @@ elif ! grep -q "spawn(unit: :new) runs in a unit of its own, on another thread c
 else
   echo "  a workers: 1 server whose block appends to an array builds; with its connections in units of their own it is refused: the block captures \`client : Std::Socket::IyiSocket\`, which is not Share"
 fi
+
+echo
+echo "== a socket wrapper overriding the Bytes overloads needs no Unsafe mark"
+# A wrapper only overrides read(Bytes) and write(Bytes) and calls super;
+# its module has no @[Unsafe]. A request through std/http's server must reach
+# both, and a copy of http or socket that goes back to the Pointer overloads
+# must fail this program.
+cat >"$WORK/bytes_wrapper.iyi" <<'IYI'
+module main
+
+import std/http::{HTTP, Response, Server}
+import std/slice::{Bytes}
+import std/socket::{IyiSocket, SocketError}
+
+class WatchedSocket < IyiSocket
+  @@reads = 0
+  @@writes = 0
+
+  def self.reads : Int32
+    @@reads
+  end
+
+  def self.writes : Int32
+    @@writes
+  end
+
+  def read(buffer : Bytes) : Int32 | Cancelled | SocketError
+    @@reads = @@reads + 1
+    super
+  end
+
+  def write(bytes : Bytes) : Int32 | Cancelled | SocketError
+    @@writes = @@writes + 1
+    super
+  end
+end
+
+class WatchedListener < IyiSocket
+  def accept : IyiSocket | Cancelled | SocketError
+    got = super
+    if got.is_a?(IyiSocket)
+      WatchedSocket.new(got.fd, got.family)
+    else
+      got
+    end
+  end
+end
+
+base = IyiSocket.listen("127.0.0.1", 0)
+listener = WatchedListener.new(base.fd, base.family)
+port = listener.local_port
+status = ""
+group do |g|
+  g.spawn do
+    Server.serve(listener, workers: 1, timeout_ms: 5000) do |req|
+      if req.path == "/stop"
+        listener.close
+        Response.new(200, "bye")
+      else
+        Response.new(200, req.body)
+      end
+    end
+    0
+  end
+  g.spawn do
+    r = HTTP.post("http://127.0.0.1:#{port}/echo", "via bytes").or_panic
+    raise "answer #{r.body.inspect}" unless r.body == "via bytes"
+    HTTP.get("http://127.0.0.1:#{port}/stop").or_panic
+    status = "ok"
+    0
+  end
+end
+raise "status #{status}" unless status == "ok"
+raise "no read through Bytes: #{WatchedSocket.reads}" unless WatchedSocket.reads > 0
+raise "no write through Bytes: #{WatchedSocket.writes}" unless WatchedSocket.writes > 0
+puts "reads=#{WatchedSocket.reads} writes=#{WatchedSocket.writes}"
+IYI
+if ! "$IYI" build -o "$WORK/bytes_wrapper" "$WORK/bytes_wrapper.iyi" >"$WORK/bytes_wrapper.build" 2>&1; then
+  echo "  a socket wrapper overriding read(Bytes) and write(Bytes) without @[Unsafe] did not build"
+  sed -n '1,12p' "$WORK/bytes_wrapper.build"
+  status=1
+elif ! timeout -k 5 60 "$WORK/bytes_wrapper" >"$WORK/bytes_wrapper.out" 2>&1; then
+  echo "  the socket wrapper program failed"
+  tail -8 "$WORK/bytes_wrapper.out"
+  status=1
+elif ! grep -Eq '^reads=[1-9][0-9]* writes=[1-9][0-9]*$' "$WORK/bytes_wrapper.out"; then
+  echo "  the socket wrapper saw no reads or writes through the Bytes overloads: $(tail -1 "$WORK/bytes_wrapper.out")"
+  status=1
+else
+  echo "  a module with no @[Unsafe] built and ran: $(tail -1 "$WORK/bytes_wrapper.out")"
+fi
+
+bytes_wrapper_breaks() { # bytes_wrapper_breaks <label> <module> <old> <new> <phrase>
+  local label="$1" module="$2" old="$3" new="$4" phrase="$5" dir="$WORK/wrapperbreak"
+  if [ -z "$PY" ]; then
+    echo "  $label: skipped, no working python3 to make the broken copy with"
+    return
+  fi
+  rm -rf "$dir" && mkdir -p "$dir/std"
+  if ! OLD="$old" NEW="$new" "$PY" - "$REPO/src/std/$module" "$dir/std/$module" <<'PY'
+import os, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+old = os.environ["OLD"]
+if src.count(old) != 1:
+    raise SystemExit("patch site missing or not unique: " + old)
+open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(src.replace(old, os.environ["NEW"], 1))
+PY
+  then
+    echo "  $label: the patch did not apply"
+    status=1
+    return
+  fi
+  if ! IYI_CACHE_DIR="$dir/cache" IYI_PATH="$dir${PSEP}$IYI_PATH" timeout 300 "$IYI" build -o "$dir/bytes_wrapper" "$WORK/bytes_wrapper.iyi" >"$dir/build.log" 2>&1; then
+    echo "  $label: the broken copy did not build"
+    sed -n '1,8p' "$dir/build.log"
+    status=1
+    return
+  fi
+  if timeout -k 5 60 "$dir/bytes_wrapper" >"$dir/out.log" 2>&1; then
+    echo "  $label: the wrapper program passed on a broken module"
+    status=1
+  elif ! grep -q "$phrase" "$dir/out.log"; then
+    echo "  $label: failed, but not at \"$phrase\": $(tail -1 "$dir/out.log")"
+    status=1
+  else
+    echo "  $label: caught: $(grep -m1 "$phrase" "$dir/out.log" | sed 's/^ *//' | cut -c1-120)"
+  fi
+}
+bytes_wrapper_breaks "a read back through the Pointer overload" http.iyi \
+  'got = stream ? stream.read(room) : @socket.read(room)' \
+  'got = stream ? stream.read(@data + @stop.to_i64, @capacity - @stop) : @socket.read(@data + @stop.to_i64, @capacity - @stop)' \
+  "no read through Bytes"
+bytes_wrapper_breaks "a string write back through the Pointer overload" socket.iyi \
+  '    write(Bytes.of(contents))' \
+  '    raise "socket is closed" if @fd < 0
+    write(contents.to_unsafe, contents.bytesize)' \
+  "no write through Bytes"
 
 # The first line a server printed, which is its port, once it has printed
 # it. The wait is for the process to start running: on Windows, Defender

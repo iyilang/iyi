@@ -523,19 +523,22 @@ pub trait Iterator
   end
 
   # Pulls every element and folds them starting from the first; nil when
-  # there are none. Whenever the result so far is nil (a nil first
-  # element, or a block that answered nil), the next element starts the
-  # fold again without the block. `Enumerable#reduce?` does not restart.
+  # there are none. The first element starts the fold without the block;
+  # after that the block gets the result so far and the next element, even
+  # when that result is nil.
+  #
   # ```iyi
   # import std/iterator::{Iterator}
   #
-  # Iterator.of([2, 3, 4]).reduce? { |a, b| a * b } # => 24
+  # Iterator.of([2, 3, 4]).reduce? { |a, b| a * b }   # => 24
+  # Iterator.of([] of Int32).reduce? { |a, b| a * b } # => nil
   # ```
   def reduce?(& : Elem, Elem -> Elem) : Elem?
+    found = false
     acc = nil
     each do |e|
-      current = acc
-      acc = current.nil? ? e : (yield current, e)
+      acc = found ? (yield acc.as(Elem), e) : e
+      found = true
     end
     acc
   end

@@ -81,6 +81,8 @@ pub class Requirement
 end
 
 pub class ModFile
+  FILE_NAME = "iyi.mod"
+
   getter path : String
   getter kind : String
   getter requirements : Array(Requirement)

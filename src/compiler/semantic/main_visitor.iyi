@@ -42,6 +42,7 @@ import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
+import compiler/types/filtering::{TypeFiltering}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/lookup::{LookupError}
@@ -127,8 +128,8 @@ end
 
 # A call whose receiver can gain types after the call is typed, kept so that its targets can
 # be recalculated once the program is typed (recalculate_subclass_calls): a call through a
-# value of a trait or module type, whose includers can grow (*module_type* is set and *receiver* is
-# the trait or module), or a call on a virtual receiver (`Ref+`, `Ref+.class`, or a union holding one),
+# value of a trait or module type or of a union holding one, whose includers can grow (*module_type* is set and
+# *receiver* is that type), or a call on a virtual receiver (`Ref+`, `Ref+.class`, or a union holding one),
 # whose concrete subclasses can grow. *subclasses* counts the virtual receiver's subclasses when its arms
 # were last looked up (virtual_subclass_count); a trait call is recalculated every time. A call on a generic
 # class or a union holding one keeps the receiver as written in *generic_receiver*, *receiver* being its
@@ -147,6 +148,28 @@ pub class SubclassCallSite
   getter typed_dead : Bool
 
   def initialize(@call : Call, @module_type : Type?, @receiver : Type, @subclasses : Int32, @caller : CallerScope, @generic_receiver : Type? = nil, @typed_at : Int32 = 0, @typed_in : Def? = nil, @typed_dead : Bool = false)
+  end
+end
+
+# A type test that a generic instance made later can turn (MainVisitor#note_late_narrowing): *base*, a class a member of the
+# tested value's type is or descends from, the types an `is_a?` asks for or the method a `responds_to?` does, and the
+# program's type clock, the def instance and whether the branch was dead when it was typed.
+pub class LateNarrowing
+  getter node : ASTNode
+  getter base : Type
+  getter typed_at : Int32
+  getter typed_in : Def?
+  getter typed_dead : Bool
+
+  def initialize(@node : ASTNode, @base : Type, @targets : Array(Type), @method : String?, @typed_at : Int32, @typed_in : Def?, @typed_dead : Bool)
+  end
+
+  # Whether the test holds for a value of *type*.
+  def takes?(type : Type) : Bool
+    if method = @method
+      return TypeFiltering.has_def?(type, method)
+    end
+    @targets.any? { |target| type.implements?(target) }
   end
 end
 
@@ -981,6 +1004,11 @@ pub class MainVisitor < TypeNodeHost
   # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
   # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
   property leaf_calls : Array(Call) = [] of Call
+  # The type tests a class made later can turn (note_late_narrowing), and the generic classes that include each module asked
+  # for and below each class tested (generic_includers, generics_below).
+  property late_narrowings : Array(LateNarrowing) = [] of LateNarrowing
+  @generic_includers : Hash(UInt64, Array(GenericClassType)) = Hash(UInt64, Array(GenericClassType)).new
+  @generics_below : Hash(UInt64, Array(GenericClassType)) = Hash(UInt64, Array(GenericClassType)).new
   property in_type_args : Int32 = 0
   @inside_is_a : Bool = false
   # The depth of branches being typed that the type filters left unreachable (a branch whose condition narrowed a
@@ -2864,6 +2892,9 @@ pub class MainVisitor < TypeNodeHost
         if vname = expression_var_name(node.obj)
           if target = child_type(node.const)
             @type_filters = TypeFilters.single(vname, TypeFilterSpec.new("is_a", target))
+            if tested = type_of?(node.obj)
+              note_late_narrowing(node, tested, target, nil)
+            end
           end
         end
       end
@@ -3242,6 +3273,9 @@ pub class MainVisitor < TypeNodeHost
     if needs_type_filters?
       if vname = expression_var_name(obj)
         @type_filters = TypeFilters.single(vname, TypeFilterSpec.new("responds_to", nil, node.name))
+        if tested = type_of?(obj)
+          note_late_narrowing(node, tested, nil, node.name)
+        end
       end
     end
     false
@@ -12950,7 +12984,9 @@ pub class MainVisitor < TypeNodeHost
     trait_receiver = false
     generic_written_receiver : Type? = nil
     unless node.obj.nil?
-      if TypeIndirection.includer_dispatch?(rec_type)
+      # Hosted looks a module in a union up over its includers and observes it too, so an includer made later adds its arm.
+      if TypeIndirection.includer_dispatch_member?(rec_type)
+        note_late_includers(rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, rec_type, rec_type, -1, caller_scope)
       end
       concrete = TypeIndirection.includers_value_type(rec_type)
@@ -13770,8 +13806,11 @@ pub class MainVisitor < TypeNodeHost
         if module_type = site.module_type
           seen.add(site.call.object_id)
           receiver = TypeIndirection.includers_value_type(module_type)
-          next if receiver.object_id == module_type.object_id
-          if recalculate_subclass_call(site.call, receiver, module_type, site.caller)
+          if receiver.object_id == module_type.object_id
+            next unless module_type.is_a?(UnionType)
+            receiver = generic_class_receiver(module_type) if generic_class_member?(module_type)
+          end
+          if recalculate_subclass_call(site.call, receiver, module_type, site.caller, notices[site.call.object_id]?)
             changed = true
             counts.clear
           end
@@ -13800,7 +13839,6 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # Whether *receiver* is a generic class (GB) or a union holding one.
   # Notes the generic classes among a virtual receiver's subclasses (LateInstances): their instances are the arms a
   # later recalculation would add, and a call typed before any exists refuses at the probe instead.
   def note_late_virtual(receiver : Type) : Nil
@@ -13813,6 +13851,85 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Notes the generic classes that include a module *receiver* is or holds (LateInstances): each instance made of one is an
+  # includer.
+  def note_late_includers(receiver : Type) : Nil
+    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
+    members.each do |member|
+      next unless TypeIndirection.includer_dispatch?(member)
+      generic_includers(member).each { |includer| LateInstances.note(includer, @program.type_clock) }
+    end
+    nil
+  end
+
+  # The generic classes of the program that include *mod*, themselves or through a superclass or a module.
+  def generic_includers(mod : Type) : Array(GenericClassType)
+    if known = @generic_includers[mod.object_id]?
+      return known
+    end
+    generics = [] of GenericClassType
+    LateInstances.collect_generics(@program, Set(UInt64).new, generics)
+    found = generics.select { |generic| generic.implements?(mod) }
+    @generic_includers[mod.object_id] = found
+    found
+  end
+
+  # The generic classes below *base*, themselves or through others.
+  def generics_below(base : Type) : Array(GenericClassType)
+    if known = @generics_below[base.object_id]?
+      return known
+    end
+    found = [] of GenericClassType
+    top : Type = base
+    if base.is_a?(GenericClassInstanceType) && (generic = base.as(GenericClassInstanceType).generic_type).is_a?(GenericClassType)
+      top = generic
+    end
+    TypeQueries.all_subclasses(top).each { |sub| found << sub.as(GenericClassType) if sub.is_a?(GenericClassType) }
+    @generics_below[base.object_id] = found
+    found
+  end
+
+  # `x.is_a?(Tagged)` narrows a member `Cell(Int32)` of x's type to the classes below it that include Tagged when the test is
+  # typed; an instance made of a generic subclass after that takes the branch all the same, where hosted has no type for
+  # it. Notes such a test, and the generic classes it can miss (check_late_narrowings).
+  def note_late_narrowing(node : ASTNode, tested : Type, target : Type?, method : String?) : Nil
+    targets = [] of Type
+    if target
+      targets = target.is_a?(UnionType) ? target.as(UnionType).union_types : [target]
+      return unless targets.any? { |type| TypeIndirection.includer_dispatch?(type) || type.is_a?(GenericClassType) }
+    end
+    members = tested.is_a?(UnionType) ? tested.as(UnionType).union_types : [tested]
+    members.each do |held|
+      base = held.is_a?(VirtualType) ? held.as(VirtualType).base_type : held
+      next unless base.is_a?(ClassType) || base.is_a?(GenericClassInstanceType)
+      below = generics_below(base)
+      next if below.empty?
+      site = LateNarrowing.new(node, base, targets, method, @program.type_clock, @current_def, @inert_depth > 0)
+      next unless below.any? { |generic| site.takes?(generic) }
+      below.each { |generic| LateInstances.note(generic, @program.type_clock) }
+      @late_narrowings << site
+    end
+    nil
+  end
+
+  # The end of the typing: a live test noted by note_late_narrowing that an instance made after it passes. The program is typed
+  # again with the generic instances made first (LateInstances).
+  def check_late_narrowings : Nil
+    @late_narrowings.each do |site|
+      next if site.typed_dead
+      if typed_in = site.typed_in
+        next if @inert_ledger.inert.includes?(typed_in.as(Def).object_id)
+      end
+      made = TypeQueries.all_subclasses(site.base).find do |sub|
+        sub.is_a?(GenericClassInstanceType) && sub.as(GenericClassInstanceType).made_at > site.typed_at && site.takes?(sub)
+      end
+      next if made.nil?
+      refuse(site.node, "not ported: `#{site.node}` was typed before #{made.as(Type).full_name}, which passes it, was made")
+    end
+    nil
+  end
+
+  # Whether *receiver* is a generic class (GB) or a union holding one.
   def generic_class_member?(receiver : Type) : Bool
     members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
     members.any? { |member| member.is_a?(GenericClassType) }
@@ -15083,6 +15200,7 @@ pub class MainVisitor < TypeNodeHost
     inner.call_dispatch_targets = @call_dispatch_targets
     inner.subclass_call_sites = @subclass_call_sites
     inner.leaf_calls = @leaf_calls
+    inner.late_narrowings = @late_narrowings
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
     inner.lib_call_targets = @lib_call_targets

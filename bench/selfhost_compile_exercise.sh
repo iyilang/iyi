@@ -818,6 +818,10 @@ cast_failure_port() {
   printf '%s\n' "the port's failed cast says: $(head -1 "$WORK/iyi_cast_failure.err")" > "$WORK/why"
   return 1
 }
+# A module in a union stands for its includers, one made after the call was typed too.
+module_union_late_port() {
+  prelude_port module_union_late "$REPO/bench/fixtures/compile_module_union_late" main.iyi
+}
 # A union of a generic and its free variable binds the variable by the alternative that takes the argument.
 union_free_var_port() {
   prelude_port union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi
@@ -845,6 +849,12 @@ restriction_kinds_port() {
 # A call in a loop that an earlier typing of the body dispatched over more types.
 loop_redispatch_port() {
   prelude_port loop_redispatch "$REPO/bench/fixtures/compile_loop_redispatch" main.iyi
+}
+# A type test takes a generic instance made after the def was typed. The shipped compiler misses it and can crash, so the port is
+# held to the written answer.
+late_narrowing_port() {
+  printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
+  prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
 }
 # A pointer to a class variable points at the value the program left there: its first value is made once. The shipped compiler
 # makes it again at a `pointerof`, so the port is held to the written answer.
@@ -1535,6 +1545,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped module_union_late "$REPO/bench/fixtures/compile_module_union_late" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_module_union_late.txt")" = "$(printf 'Marked(Int32)\ntagged\nNil\nnone\nMarked(Int32)\nNil\ntagged Round\nplain Nil\nplain Cell(String)')" ] \
+   && module_union_late_port; then
+  echo "  compile_module_union_late: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_union_late.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_module_union_late diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_union_free_var.txt")" = "$(printf 'either Float64\neither Int32\neither Array(Int32)\neither Array(Float64)\neither String\neither Int32\nboth Int32 Array(Int32) Int32\nboth Int32 Int32 Int32\nany Array(Int32) String\nany Array(Int32) Array(Int32)\neither Bool\neither Char\neither (Int32 | String)')" ] \
    && union_free_var_port; then
@@ -1595,6 +1614,13 @@ if prelude_shipped loop_redispatch "$REPO/bench/fixtures/compile_loop_redispatch
   echo "  compile_loop_redispatch: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_redispatch.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_loop_redispatch diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if late_narrowing_port; then
+  echo "  compile_late_narrowing: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_narrowing.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_narrowing: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4183,6 +4209,12 @@ mutate_compiler_source "a cast that is truthy narrows the variable it casts" \
   $'    @needs_type_filters = 0\n    result = visit_nilable_cast(self, node)' \
   $'    result = visit_nilable_cast(self, node)' \
   -- check_port_fn cast_no_narrow_port
+# A module in a union is a receiver whose includers can grow.
+mutate_compiler_source "a call on a module in a union keeps the includers its first typing met" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  $'    return type.as(UnionType).union_types.any? { |member| includer_dispatch?(member) } if type.is_a?(UnionType)\n' \
+  '' \
+  -- check_port_fn module_union_late_port
 # The free variable an earlier alternative of the union bound stays bound to it.
 mutate_compiler_source "Array(T) | T given an array takes nothing" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -4255,6 +4287,12 @@ mutate_compiler_source "a call keeps the dispatch of a loop pass whose types its
   $'    # A loop\'s earlier pass can have dispatched the call over types its variable no longer has here.\n    @call_dispatch_targets.delete(node)\n' \
   '' \
   -- check_port_fn loop_redispatch_port
+# A type test typed before a generic instance that passes it is typed again.
+mutate_compiler_source "a type test keeps the classes known when it was typed" \
+  "$REPO/src/compiler/lower/program.iyi" \
+  $'  typed.visitor.check_late_narrowings\n' \
+  '' \
+  -- check_port_fn late_narrowing_port
 # A node the last pass finds unreachable loses the type an earlier one gave it.
 mutate_compiler_source "a node with no type keeps the one an earlier pass over the loop gave it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

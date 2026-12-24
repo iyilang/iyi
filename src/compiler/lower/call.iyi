@@ -636,6 +636,17 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
   end
   return if receiver_type.nil?
   rt = receiver_type.as(Type)
+  if rt.is_a?(UnionType) && !dispatch.nil?
+    # A module in a union holds its includers there.
+    rt.as(UnionType).union_types.each do |member|
+      check_receiver_cover(low, node, member, dispatch) if TypeIndirection.includer_dispatch?(member)
+    end
+  end
+  check_receiver_cover(low, node, rt, dispatch)
+end
+
+# check_dispatch_cover for the receiver type *rt*, or for a module that is a member of it.
+def check_receiver_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, rt : Type, dispatch : Array(DispatchTarget)?) : Nil
   trait_type : Type? = nil
   trait_type = rt if TypeIndirection.includer_dispatch?(rt)
   layout = TypeIndirection.remove_indirection(rt)

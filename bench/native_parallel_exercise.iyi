@@ -20,6 +20,7 @@ import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
 import compiler/native/driver::{compile_module, compile_ahead, symbol_table, macho_bytes}
+import compiler/native/function_values::{FunctionValues}
 import compiler/native/targets::{target_desc}
 import compiler/native/target::{TargetDesc}
 import compiler/native/obj/object::{ObjectFile, ObjFormat}
@@ -170,6 +171,13 @@ def unwritten(path : String) : Nil
         inst.cases
       end
     end
+  end
+  # A function's values and blocks are numbered by the thread that compiles it (native/function_values, native/lower), and
+  # by their places: numbered here the same way, those writes change nothing, and one in a constant or in another
+  # function's value is seen.
+  fns.each do |fn|
+    FunctionValues.new(fn)
+    fn.blocks.each_with_index { |block, k| block.number = k }
   end
   # The verifier makes these two on the caller's thread, before it starts another.
   mod.types.ptr(0)

@@ -867,7 +867,7 @@ write_probe_memory() {
   else sed '/^def show/,/^end/d; $d' "$REPO/bench/fixtures/compile_probe_many_refused.iyi"; fi
 }
 # The first of two typings is garbage when the second starts, and its memory is collected before it: the peak is near that
-# of one typing (1.4 times it; 2.3 times it when the first is left standing).
+# of one typing (1.1 times it; 2.3 times it when the first is left standing).
 probe_memory_port() {
   local kind runs once twice
   for kind in plain late; do
@@ -4132,6 +4132,10 @@ if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
     '      forget_typed_program
       clear_dead_stack
       collect_garbage
+      # The collection left addresses of its own in the zeroed stack. The frame of compile_once is laid over them, and in a
+      # slot it never writes one would hold whatever the next run puts at that address: a type, and so the typed program.
+      clear_dead_stack
+      first_collection_budget unless CollectorGrowth.asked
       result = compile_once(root_filename)' \
     '      result = compile_once(root_filename)' \
     -- check_port_fn probe_memory_port

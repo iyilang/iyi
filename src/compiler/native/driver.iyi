@@ -274,6 +274,7 @@ end
 # and with Module#debug_lines the debug tables that name each function and the source line of each of its calls
 # (obj/dwarf.iyi). The start code and the C subset ask for neither: where the walk reaches them it stops, as it does
 # at the C library's own frames.
+# The module is used up: each function's body is given up when its code is in the object.
 pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   target = mod.target
   chosen = target_desc(mod, darwin)
@@ -328,6 +329,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
       placed = place_unwind_data(mf.as(MFunction), enc, index, syms["__CxxFrameHandler3"], xdata, unwind_rows)
       return "#{fn.name}: #{placed}" if placed
     end
+    fn.release_body
   end
   layout = mod.layout
   # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
@@ -762,9 +764,10 @@ end
 # compiler driver (link_native_objects). A refusal or link error comes back as its reason, which names the function,
 # object, symbol or library.
 pub def link_native_program(mod : Module, runtime : Module, identifier : String, libraries : Array(String) = [] of String) : LinkedImage | String
+  thread_call = ir_thread_call(mod) # read before the bodies are given up
   objects = native_program_objects(mod, runtime)
   return objects.as(String) if objects.is_a?(String)
-  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, ir_thread_call(mod))
+  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, thread_call)
 end
 
 # The first `pthread_` function a function of `mod` calls, other than the runtime's own thread start and join

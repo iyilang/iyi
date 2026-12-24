@@ -7744,7 +7744,7 @@ pub class MainVisitor < TypeNodeHost
       cls = t.as(ModuleType)
       cls.class_vars.each_value do |cvar|
         if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
-          return refuse(node, unset_class_var(node, cvar, cls))
+          return refuse(node, unset_class_var(cvar, cls))
         end
       end
     end
@@ -7761,10 +7761,10 @@ pub class MainVisitor < TypeNodeHost
     ErrorSites.at(value, "class variable '#{name}' of #{owner} must be #{shown_name(expected)}, not #{shown_name(got)}")
   end
 
-  # Hosted check_class_var_initializers tells it at the variable's declaration.
-  private def unset_class_var(node : ASTNode, variable : MetaTypeVar, owner : ModuleType) : String
+  # Hosted check_class_var_initializers tells it at the variable's declaration, and with no place for a guessed one.
+  private def unset_class_var(variable : MetaTypeVar, owner : ModuleType) : String
     message = "class variable '#{variable.name}' of #{owner.to_s} is not nilable (it's #{variable.type.to_s}) so it must have an initializer"
-    variable.location.nil? ? ErrorSites.at(node, message) : ErrorSites.at_place(variable.location, message, variable.name.size)
+    ErrorSites.at_place(variable.location, message, variable.name.size)
   end
 
   def visit(node : ModuleDef) : Bool
@@ -7780,7 +7780,7 @@ pub class MainVisitor < TypeNodeHost
       mod = t.as(ModuleType)
       mod.class_vars.each_value do |cvar|
         if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{mod.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
-          return refuse(node, unset_class_var(node, cvar, mod))
+          return refuse(node, unset_class_var(cvar, mod))
         end
       end
     end

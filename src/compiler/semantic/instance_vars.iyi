@@ -214,15 +214,23 @@ class GuessVisitor < Visitor
     false
   end
 
+  # A site inside a statement of the body (`if x; {% begin %} ... {% end %}; end`) is read as what it expanded to.
   def visit(node : MacroIf) : Bool
-    false
+    accept_site_expansion(node)
   end
 
   def visit(node : MacroFor) : Bool
-    false
+    accept_site_expansion(node)
   end
 
   def visit(node : MacroExpression) : Bool
+    accept_site_expansion(node)
+  end
+
+  def accept_site_expansion(node : ASTNode) : Bool
+    if expansion = @program.nested_site_expansions[node.object_id]?
+      expansion.accept(self)
+    end
     false
   end
 
@@ -565,7 +573,7 @@ class GuessVisitor < Visitor
       existing.var_type = @program.type_merge(existing.type, type)
       existing.initializer = initializer if initializer
     else
-      var = MetaTypeVar.new(target.name, type, initializer, target.location)
+      var = MetaTypeVar.new(target.name, type, initializer)
       var.owner = @og.owner
       @og.class_guesses[target.name] = var
     end

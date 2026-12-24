@@ -2946,6 +2946,19 @@ pub class MainVisitor < TypeNodeHost
   # A multiple assignment is expanded before it is typed, as the hosted pass does
   # (main_visitor.cr 3736): its targets are assigned from temporaries.
   def visit(node : MultiAssign) : Bool
+    if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) } || @program.normalizer.has_flag?("strict_multi_assign"))
+      value = node.values[0]
+      value.accept(self)
+      # A splat between two targets checks the size first and raises an IndexError, which this prelude has not.
+      splat_at = node.targets.index { |target| target.is_a?(Splat) }
+      if splat_at && splat_at > 0 && splat_at < node.targets.size - 1 && !@program.types.has_key?("IndexError")
+        return refuse(node, ErrorSites.at_place(nil, "undefined constant ::IndexError"))
+      end
+      # Hosted cleanup_transformer.cr transform(MultiAssign): a value whose elements are named from its end is Indexable.
+      if (given = child_type(value)) && !given.is_a?(NoReturnType) && !TypeRestrictions.parent_instantiates?(given, @program.types["Indexable"], 0)
+        return refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
+      end
+    end
     expand_literal(node)
   end
 

@@ -60,7 +60,7 @@
   `impl` assigns, an abstract class method at the top level. Of 1,000
   programs made wrong by one mistake a person makes, 995 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
-  the programs of `bench/fixtures/error_text` and catches eighteen broken
+  the programs of `bench/fixtures/error_text` and catches nineteen broken
   copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,

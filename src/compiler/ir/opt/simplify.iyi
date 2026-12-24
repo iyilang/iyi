@@ -345,7 +345,7 @@ class Simplifier
     current
   end
 
-  # Masks, shifts and truncations of words put together from parts: what a union kept as words leaves behind.
+  # Masks and truncations of words put together from parts: what a union kept as words leaves behind.
   def simplify_word(inst : Inst) : Value?
     return nil unless inst.type.int? && inst.type.bits <= 64 && inst.args[0].type.int? && inst.args[0].type.bits <= 64
     value = inst.args[0]
@@ -355,11 +355,7 @@ class Simplifier
       if side.is_a?(Inst) && (side.as(Inst).op == Op::ZExt || side.as(Inst).op == Op::SExt)
         from = side.as(Inst).args[0]
         return from if from.type == inst.type
-        if from.type.bits < inst.type.bits
-          wider = new_inst(side.as(Inst).op, inst.type, [from] of Value) # trunc-of-extension
-          insert_before(inst, wider)
-          return wider
-        end
+        return nil if from.type.bits < inst.type.bits
         side = from
       end
       return nil if side == value
@@ -369,27 +365,14 @@ class Simplifier
     end
     c = int_value(inst.args[1])
     return nil if c.nil?
-    if inst.op == Op::And
-      mask = unsigned_value(inst.type.bits, c.as(Int64))
-      possible = possible_bits(value)
-      return value if (possible & ~mask) == 0_u64 # word-mask
-      side = read_side(value, mask)
-      return nil if side == value
-      masked = new_inst(Op::And, inst.type, [side, inst.args[1]] of Value)
-      insert_before(inst, masked)
-      return masked
-    end
-    k = c.as(Int64)
-    return nil unless inst.op == Op::LShr && k > 0_i64 && k < inst.type.bits.to_i64
-    side = read_side(value, 0xFFFFFFFFFFFFFFFF_u64.unsafe_shl(k.to_i32)) # word-shift-read
-    if side.is_a?(Inst) && side.as(Inst).op == Op::Shl && int_value(side.as(Inst).args[1]) == k
-      from = side.as(Inst).args[0]
-      return from if (possible_bits(from) & ~(0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - inst.type.bits + k.to_i32))) == 0_u64 # word-shift-back
-    end
+    mask = unsigned_value(inst.type.bits, c.as(Int64))
+    possible = possible_bits(value)
+    return value if (possible & ~mask) == 0_u64 # word-mask
+    side = read_side(value, mask)
     return nil if side == value
-    shifted = new_inst(Op::LShr, inst.type, [side, inst.args[1]] of Value)
-    insert_before(inst, shifted)
-    shifted
+    masked = new_inst(Op::And, inst.type, [side, inst.args[1]] of Value)
+    insert_before(inst, masked)
+    masked
   end
 
   # The value an extract takes out of an aggregate that was put together here, or a shorter way to it.
@@ -409,32 +392,6 @@ class Simplifier
     shorter = new_inst(Op::ExtractValue, inst.type, [from] of Value, inst.aux_int)
     insert_before(inst, shorter)
     shorter
-  end
-
-  # `(x & 2^k) != 0` as an integer is bit k of x: `(x >> k) & 1`, and its complement for `== 0`.
-  def extract_bit(inst : Inst) : Nil
-    return unless inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::ICmp
-    test = inst.args[0].as(Inst)
-    equal = test.aux_int == IntPredicate::EQ.value.to_i64
-    return unless equal || test.aux_int == IntPredicate::NE.value.to_i64
-    return unless @du.use_count(test) == 1 && int_value(test.args[1]) == 0_i64 && test.args[0].is_a?(Inst) # bit-test-alone
-    masked = test.args[0].as(Inst)
-    return unless masked.op == Op::And && masked.type == inst.type && @du.use_count(masked) == 1
-    k = power_of_two(masked.args[1])
-    return if k.nil?
-    value = masked.args[0]
-    if k.as(Int32) > 0
-      shifted = new_inst(Op::LShr, inst.type, [value, @builder.const_int(inst.type, k.as(Int32).to_i64)] of Value) # bit-to-the-bottom
-      insert_before(inst, shifted)
-      value = shifted
-    end
-    bit = new_inst(Op::And, inst.type, [value, @builder.const_int(inst.type, 1_i64)] of Value)
-    insert_before(inst, bit)
-    if equal
-      bit = new_inst(Op::Xor, inst.type, [bit, @builder.const_int(inst.type, 1_i64)] of Value)
-      insert_before(inst, bit)
-    end
-    replace(inst, bit)
   end
 
   def insert_before(anchor : Inst, inst : Inst) : Nil
@@ -732,7 +689,7 @@ class Simplifier
       value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[1], inst.aux_int)
       value = identity(inst) unless value
       value = outside_narrow_range(inst) if !value && inst.op == Op::Or
-      value = simplify_word(inst) if !value && (inst.op == Op::And || inst.op == Op::LShr)
+      value = simplify_word(inst) if !value && inst.op == Op::And
       value = inverted_compare(inst) if !value && inst.op == Op::Xor
       value = doubled_float(inst) if !value && inst.op == Op::FMul
       replace(inst, value) if value
@@ -752,8 +709,6 @@ class Simplifier
     when Op::Trunc, Op::ZExt, Op::SExt
       if value = fold_cast(@builder, inst.op, inst.args[0], inst.type)
         replace(inst, value)
-      elsif inst.op == Op::ZExt
-        extract_bit(inst)
       elsif inst.op == Op::Trunc
         if value = simplify_word(inst)
           replace(inst, value)

@@ -167,12 +167,11 @@ def carried_twice(bits : UInt64, n : Int32, start : Int64) : Int64
   total &* 100_i64 &+ one
 end
 
-# An unsigned sum with the complement of a bit, whose carry ends the turn.
+# An unsigned sum with the complement of a bit, whose carry raises.
 @[NoInline]
 def carried_unsigned(bits : UInt64, n : Int32, start : UInt64) : UInt64
   one = (bits & 1_u64.unsafe_shl(n & 63)) == 0_u64 ? 1_u64 : 0_u64
-  sum = start &+ one
-  sum < start ? 77_u64 : sum
+  start + one
 end
 
 @[NoInline]
@@ -336,9 +335,9 @@ down.value = 9
 puts "read #{updated_and_read(fresh(2), 11_i64)} copied #{copied_field(fresh(4))} down #{counted_down(down)} #{down.value}"
 bits = 0x8421_1248_f00f_5aa5_u64
 64.times do |n|
-  puts "carried #{n} #{carried(n.unsafe_to_u64, 31_u64, bits, n, n.to_i64)} #{carried32(bits, n, -n)} #{carried_twice(bits, n, 10_i64)}"
+  puts "carried #{n} #{carried(n.unsafe_to_u64, 31_u64, bits, n, n.to_i64)} #{carried32(bits, n, -n)} #{carried_twice(bits, n, n.to_i64 &* 7_i64)}"
 end
-puts "unsigned #{(0...8).map { |n| carried_unsigned(bits, n, 5_u64) }} #{(0...8).map { |n| carried_unsigned(bits, n, 18446744073709551615_u64) }} #{(0...8).map { |n| carried_unsigned32(bits, n, 4294967200_u32) }}"
+puts "unsigned #{(0...8).map { |n| carried_unsigned(bits, n, 5_u64) }} #{(0...8).map { |n| carried_unsigned(bits, n, 18446744073709551000_u64) }} #{(0...8).map { |n| carried_unsigned32(bits, n, 4294967200_u32 &- n.unsafe_to_u32) }}"
 puts "crowded #{crowded(fresh(16), 40)} #{crowded(fresh(16), 1)}"
 puts "letters #{(0..255).map { |c| letters(c.unsafe_to_u8) }}"
 puts "between #{[-2147483648, -2147483601, -2147483600, -6, -5, -4, 0, 4, 5, 6, 7, 8, 100, 101, 2147483600, 2147483601, 2147483647].map { |x| between(x) }}"

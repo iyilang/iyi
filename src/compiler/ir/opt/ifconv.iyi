@@ -240,7 +240,6 @@ def choice_join(head : Block) : Block?
   phi = join.insts[0]
   return nil unless phi.op == Op::Phi && phi.args.size == 2 && phi.type.int? && phi.type.bits <= 64
   return nil if join.insts.size > 1 && join.insts[1].op == Op::Phi # choice-one-phi
-  return join if least_or_greatest?(cond, phi)
   known = phi.args.count { |arg| arg.is_a?(Inst) && arg.as(Inst).op == Op::ConstInt }
   return nil unless known == 2 || (phi.type.bits == 1 && known == 1 && phi.args.any? { |arg| flag?(arg) }) # choice-known
   join
@@ -248,14 +247,6 @@ end
 
 def constant?(value : Value) : Bool
   value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt
-end
-
-# `a < b ? a : b`: which of two values an order picks is as good as a coin's toss to the branch, and costs a compare and a move.
-def least_or_greatest?(cond : Value, phi : Inst) : Bool
-  return false unless cond.is_a?(Inst) && cond.as(Inst).op == Op::ICmp && phi.type.bits > 1
-  test = cond.as(Inst)
-  return false if test.aux_int == IntPredicate::EQ.value.to_i64 || test.aux_int == IntPredicate::NE.value.to_i64
-  (phi.args[0] == test.args[0] && phi.args[1] == test.args[1]) || (phi.args[0] == test.args[1] && phi.args[1] == test.args[0])
 end
 
 def empty_arm?(arm : Block, head : Block) : Bool

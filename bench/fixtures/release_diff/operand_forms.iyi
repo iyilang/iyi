@@ -288,7 +288,8 @@ small.each do |a|
 end
 puts counted_positive(bytes, n)
 puts memory_sums(longs, n)
-puts taken_before_store(longs, 77_i64, 5_i64)
+puts taken_before_store(longs, 77_i64, n.to_i64)
+puts taken_before_store(longs, n.to_i64 &* 3_i64, 5_i64)
 puts longs[0]
 puts walked(longs, n.to_i64)
 puts float_sums(floats, n, 1.5)

@@ -2127,26 +2127,6 @@ prove_mutation "loop reload: the load is in one of the blocks that enter the loo
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
   '      if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone' \
   '      if @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone'
-prove_mutation "register lending: a value the loop reads lends its register" \
-  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '    return -1_i64 if @scan.lent[w] || @scan.saver[w] || @scan.fn.vreg_rematerializable[w] || bit?(named(h), w) # lend-idle-value' \
-  '    return -1_i64 if @scan.lent[w] || @scan.saver[w] || @scan.fn.vreg_rematerializable[w] # lend-idle-value'
-prove_mutation "register lending: a value lends its register to two loops" \
-  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '    return -1_i64 if @scan.lent[w] || @scan.saver[w] || @scan.fn.vreg_rematerializable[w] || bit?(named(h), w) # lend-idle-value' \
-  '    return -1_i64 if @scan.saver[w] || @scan.fn.vreg_rematerializable[w] || bit?(named(h), w) # lend-idle-value'
-prove_mutation "register lending: a value saved around calls lends its register" \
-  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '    return -1_i64 if @scan.lent[w] || @scan.saver[w] || @scan.fn.vreg_rematerializable[w] || bit?(named(h), w) # lend-idle-value' \
-  '    return -1_i64 if @scan.lent[w] || @scan.fn.vreg_rematerializable[w] || bit?(named(h), w) # lend-idle-value'
-prove_mutation "register lending: a block after the loop may be reached from elsewhere" \
-  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '      return -1_i64 unless @preds[t].all? { |p| inside?(p, h) } # lend-exit-alone' \
-  '      nil # lend-exit-alone'
-prove_mutation "register lending: the value is not loaded again after the loop" \
-  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '      @scan.loop_loads << LoopLoad.new(w, r, t, 0) if bit?(@scan.live_in[t], w) # lend-load-after' \
-  '      nil # lend-load-after'
 prove_mutation "linear: liveness drops the fall-through successor" \
   src/compiler/native/regalloc_linear.iyi check_fallthrough_liveness \
   '  if falls && b + 1 < fn.blocks.size' \

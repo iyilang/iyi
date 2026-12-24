@@ -16,6 +16,7 @@ asm_tied refused addthree: inline asm statement 'add %rax, %rax, #3' is not asse
 asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64
 atomics run-equal
 byval run-equal
+callee_saved run-equal
 calls refused mkpair: a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax
 constexpr run-equal
 constexpr_mul run-equal

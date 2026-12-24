@@ -349,8 +349,6 @@ fixture_check simplify narrow_range_keep keep
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
 fixture_check simplify fold_bounded_keep keep
-fixture_check simplify extract_bit changed
-fixture_check simplify extract_bit_keep keep
 fixture_check simplify drop_mask changed
 fixture_check simplify drop_mask_keep keep
 fixture_check simplify gep_zero changed
@@ -1781,23 +1779,6 @@ prove_mutation 'BD7: a signed compare against a negative constant is settled the
   '      return @builder.const_int(@mod.types.int1, greater ? 0_i64 : 1_i64) if negative' \
   -- mutation_check BD7 simplify fold_bounded || fail 'BD7 was not caught'
 mutation_result BD7
-prove_mutation 'XB1: the bit is taken from one place higher' src/compiler/ir/opt/simplify.iyi \
-  '@builder.const_int(inst.type, k.as(Int32).to_i64)] of Value) # bit-to-the-bottom' \
-  '@builder.const_int(inst.type, k.as(Int32).to_i64 + 1_i64)] of Value) # bit-to-the-bottom' \
-  -- mutation_check XB1 simplify extract_bit || fail 'XB1 was not caught'
-mutation_result XB1
-prove_mutation 'XB2: a test for zero gives the bit' src/compiler/ir/opt/simplify.iyi \
-  '    if equal
-      bit = new_inst(Op::Xor' \
-  '    if false
-      bit = new_inst(Op::Xor' \
-  -- mutation_check XB2 simplify extract_bit || fail 'XB2 was not caught'
-mutation_result XB2
-prove_mutation 'XB3: the bit of another width is taken as it is' src/compiler/ir/opt/simplify.iyi \
-  'masked.op == Op::And && masked.type == inst.type &&' \
-  'masked.op == Op::And &&' \
-  -- mutation_check XB3 simplify extract_bit_keep || fail 'XB3 was not caught'
-mutation_result XB3
 prove_mutation 'DM1: a mask that clears a bit the truncation keeps is dropped' src/compiler/ir/opt/simplify.iyi \
   '(kept.as(Int64) & low) == low # mask-keeps-all' \
   '(kept.as(Int64) & low) != 0_i64 # mask-keeps-all' \
@@ -3000,16 +2981,6 @@ prove_mutation 'KB3: a mask that cuts some of the bits goes' src/compiler/ir/opt
   '      return value if possible != 0_u64 # word-mask' \
   -- mutation_check KB3 simplify words || fail 'KB3 was not caught'
 mutation_result KB3
-prove_mutation 'KB4: a shift down reads the top bit alone' src/compiler/ir/opt/simplify.iyi \
-  '    side = read_side(value, 0xFFFFFFFFFFFFFFFF_u64.unsafe_shl(k.to_i32)) # word-shift-read' \
-  '    side = read_side(value, 0xFFFFFFFFFFFFFFFF_u64.unsafe_shl(63)) # word-shift-read' \
-  -- mutation_check KB4 simplify words || fail 'KB4 was not caught'
-mutation_result KB4
-prove_mutation 'KB5: there and back by a shift is nothing, whatever it cuts off' src/compiler/ir/opt/simplify.iyi \
-  '      return from if (possible_bits(from) & ~(0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - inst.type.bits + k.to_i32))) == 0_u64 # word-shift-back' \
-  '      return from if from == from # word-shift-back' \
-  -- mutation_check KB5 simplify words || fail 'KB5 was not caught'
-mutation_result KB5
 prove_mutation 'KB6: a field is what any insert of another field put' src/compiler/ir/opt/simplify.iyi \
   '      return from.as(Inst).args[1] if from.as(Inst).aux_int == inst.aux_int # extract-of-insert' \
   '      return from.as(Inst).args[1]  # extract-of-insert' \

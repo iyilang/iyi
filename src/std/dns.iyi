@@ -122,6 +122,7 @@ import std/base64::{Base64}
 # error.not_found? # => true
 # error.timed_out? # => false
 # error.message    # => "cannot resolve nope.example: the name does not exist (NXDOMAIN); asked 192.0.2.53:53"
+# error.to_s       # => "cannot resolve nope.example: the name does not exist (NXDOMAIN); asked 192.0.2.53:53"
 # ```
 pub struct DnsError
   # The `kind` of each failure; ask with the predicates below.
@@ -221,6 +222,12 @@ pub struct DnsError
            else                     "error #{@kind}"
            end
     @server.empty? ? said : "#{said}; asked #{@server}"
+  end
+
+  # The message, so the error interpolates as its sentence like every other
+  # error in std.
+  def to_s : String
+    message
   end
 end
 

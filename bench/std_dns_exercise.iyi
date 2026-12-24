@@ -996,6 +996,8 @@ group do |g|
     missing = error_of(resolver.resolve("nx.test."), "NXDOMAIN")
     check missing.not_found? && !missing.server_failure?, "NXDOMAIN is not_found?: #{missing.message}"
     same "cannot resolve nx.test.: the name does not exist (NXDOMAIN); asked 127.0.0.1:#{port}", missing.message, "NXDOMAIN's sentence"
+    same missing.message, missing.to_s, "to_s is the message"
+    same "cannot resolve nx.test.: the name does not exist (NXDOMAIN); asked 127.0.0.1:#{port}", "#{missing}", "interpolation is the message"
     puts "nxdomain: ok"
 
     failing = error_of(resolver.resolve("fail.test."), "SERVFAIL")

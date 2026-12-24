@@ -127,5 +127,39 @@ def cleaned(n : Int32) : Int32
   k
 end
 
+# `kept`, read narrowed in the block and written again there, says nothing about what the block's own loop makes.
+def fed(n : Int32) : Int32
+  source = text(n)
+  total = 0
+  if kept = source
+    total += 1
+  end
+  one do |r|
+    if kept = source
+      total += 10
+    end
+    k = 0
+    while k < 2
+      k += 1
+      if feed = source
+        show = -> do
+          if held = feed
+            "fed #{typeof(feed)} #{held}"
+          else
+            "not fed"
+          end
+        end
+        puts show.call
+        total += 100
+      end
+      if kept = source
+        total += 1
+      end
+    end
+  end
+  total
+end
+
 puts declared_in_block(0), declared_in_block(1), declared_in_block(2), declared_in_loop(4), in_condition(2), in_literal(4), from_block(4)
 puts sunk(2, "f"), sunk(1, nil), cleaned(3)
+puts fed(0), fed(2)

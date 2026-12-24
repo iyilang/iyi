@@ -1750,7 +1750,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_captures.txt")" = "$(printf 'Array(Int32)\nblock String s2\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\ncondition (Int32 | String) s2\ncondition (Int32 | String) 1\nliteral String s2\nliteral String s3\nouter (Int32 | String | Nil) 1\nouter (Int32 | String | Nil) s2\nouter (Int32 | String | Nil) s3\n-1\n0\n2\n4\n0\n4\n4\nsunk String f\nsunk String f\n2\ncleanup s2\n2\ncleanup s3\n2\n1\n3')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_loop_captures.txt")" = "$(printf 'Array(Int32)\nblock String s2\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\ncondition (Int32 | String) s2\ncondition (Int32 | String) 1\nliteral String s2\nliteral String s3\nouter (Int32 | String | Nil) 1\nouter (Int32 | String | Nil) s2\nouter (Int32 | String | Nil) s3\n-1\n0\n2\n4\n0\n4\n4\nsunk String f\nsunk String f\n2\ncleanup s2\n2\ncleanup s3\n2\n1\n3\nfed (Int32 | String | Nil) s2\nfed (Int32 | String | Nil) s2\n0\n213')" ] \
    && loop_captures_port; then
   echo "  compile_loop_captures: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_captures.txt" | tr '\n' ' '))"
 else
@@ -4784,8 +4784,8 @@ mutate_compiler_source "a block that ends its flow ends the code after the yield
 # Hosted's visitor of a block has no loop.
 mutate_compiler_source "a block written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '    walker = ClosureWalk.new(@facts, @visitor, frame, false, true)' \
-  '    walker = ClosureWalk.new(@facts, @visitor, frame, @h_while, true)' \
+  '    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' \
+  '    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' \
   -- check_port_fn loop_captures_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \

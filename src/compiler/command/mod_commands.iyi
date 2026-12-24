@@ -189,12 +189,12 @@ pub class ModCommands
       STDERR.puts File.directory?(path) ? "Error: #{path} is a directory, not a .iyimod" : "Error: no such file: #{path}"
       return nil
     end
-    found : Artifact? = nil
-    if refusal = ModErrors.caught { found = IyiMod.read(path, object_code) }
+    found = [] of Artifact
+    if refusal = ModErrors.caught { found << IyiMod.read(path, object_code) }
       STDERR.puts "Error: #{refusal}"
       return nil
     end
-    found
+    found[0]
   end
 
   private def self.moved(before : String, after : String) : String
@@ -380,9 +380,9 @@ pub class ModTidy
     while count >= 2
       candidate = segments[0, count].join("/")
       tried << candidate
-      found : SemanticVersion? = nil
-      refusal = ModErrors.caught { found = Fetcher.latest(candidate) }
-      if refusal.nil? && (version = found)
+      found = [] of SemanticVersion
+      ModErrors.caught { found << Fetcher.latest(candidate) }
+      if version = found[0]?
         return TidyLine.new(candidate, version, file)
       end
       count -= 1

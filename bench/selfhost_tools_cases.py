@@ -17,7 +17,7 @@ TREE = {
  "empty.iyi": '',
  "bad.txt": 'puts 1\n',
  "UP.IYI": 'puts 1\n',
- "cr.cr": 'puts "crystal"\n',
+ "cr.cr": 'puts "other"\n',
  "adir/x.iyi": 'puts "x"\n',
  "app/iyi.mod": 'module app\n',
  "app/app.iyi": 'module app\n\nimport lib::{Greeter}\n\nputs Greeter.new("bob").greet\n',

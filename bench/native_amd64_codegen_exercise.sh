@@ -1380,6 +1380,14 @@ prove_mutation "rip-relative: a leaf of a global is stored at the global's own a
   'inst.sym, inst.imm)) # rip-relative-store' \
   'inst.sym, 0_i64)) # rip-relative-store' \
   check_hazards
+prove_mutation "frame: an element at a register's index is read as far into the frame whatever slot its array has" "$ENCODE" \
+  'reg(index), scale, slot.disp + disp) # frame-index-base' \
+  'reg(index), scale, disp) # frame-index-base' \
+  check_hazards
+prove_mutation "frame: an element of a frame array is taken one byte an index" "$ISEL" \
+  'shape.terms[0][1].to_i32, 0_i64) # frame-index' \
+  '1, 0_i64) # frame-index' \
+  check_hazards
 prove_mutation "thread-locals: a load folded into %fs is made through %gs" "$ENCODE" \
   'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
   'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \

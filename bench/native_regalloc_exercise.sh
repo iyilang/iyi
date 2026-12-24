@@ -2081,6 +2081,15 @@ prove_mutation "assignment: a register is given to two values that are live toge
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
   '      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])' \
   '      nil'
+prove_mutation "eviction: a value takes a register an instruction wants for itself meanwhile" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      next unless free_in?(@fixed[reg], v) # evict-fixed' \
+  '      nil # evict-fixed'
+prove_mutation "eviction: a holder of the register that lives at the same time stays in it" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      @homes[u] = -1
+      @saver[u] = false' \
+  '      @saver[u] = false'
 prove_mutation "loop reload: a value the loop writes is read from the register loaded ahead of it" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
   '    return false if @writers[v].any? { |b| inside?(b, h) } # loop-value-unwritten' \

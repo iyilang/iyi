@@ -542,7 +542,9 @@ class Simplifier
         replace_branch(inst, target)
       end
     when Op::ExtractValue
-      if @du.use_count(inst) == 0 && inst.args[0].is_a?(Inst)
+      if value = extracted_element(inst)
+        replace(inst, value)
+      elsif @du.use_count(inst) == 0 && inst.args[0].is_a?(Inst)
         enqueue(inst.args[0].as(Inst))
       end
     when Op::Intrinsic
@@ -556,6 +558,35 @@ class Simplifier
         end
       end
     end
+  end
+
+  # An `extractvalue` through an `insertvalue` chain is the value inserted at its index, else the same extract of the
+  # aggregate the chain started from, and of a zero aggregate a zero. An inlined tuple return builds such a chain and
+  # reads it back: unfolded, the back end copied every element through aggregates it first filled with zeros.
+  def extracted_element(inst : Inst) : Value?
+    index = inst.aux_int
+    aggregate = inst.args[0]
+    while aggregate.is_a?(Inst) && aggregate.as(Inst).op == Op::InsertValue
+      insert = aggregate.as(Inst)
+      return insert.args[1] if insert.aux_int == index && insert.args[1].type == inst.type # inserted-element
+      break if insert.aux_int == index
+      aggregate = insert.args[0]
+    end
+    if aggregate.is_a?(Inst) && aggregate.as(Inst).op == Op::ConstZero
+      type = inst.type
+      return new_inst(Op::ConstInt, type, [] of Value, 0_i64) if type.int?
+      return new_inst(Op::ConstFloat, type, [] of Value, 0_i64) if type.float?
+      return new_inst(Op::ConstNull, type, [] of Value) if type.pointer?
+      return new_inst(Op::ConstZero, type, [] of Value)
+    end
+    if aggregate != inst.args[0]
+      @du.remove(inst, 0)
+      inst.args[0] = aggregate
+      @du.add(inst, 0)
+      @changed = true
+      enqueue(inst)
+    end
+    nil
   end
 
   def emit_instruction(inst : Inst, rebuilt : Array(Inst)) : Nil

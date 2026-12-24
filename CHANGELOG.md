@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **The self-hosted optimizer reads through the tuples an inlined function
+  returns.** An `extractvalue` of an `insertvalue` chain is now the inserted
+  value. Unfolded, every element went through an aggregate filled with zeros
+  first: a string-keyed `Hash`, whose SipHash round returns four words, ran
+  9.5% more instructions (`--release`, AArch64). Cycles are unchanged.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

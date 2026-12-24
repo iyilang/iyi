@@ -36,6 +36,7 @@ class Tag
 end
 
 puts Tag.a, Tag.b
+
 macro fields(declaration)
   def self.load(records : Array(self), name : String) : String?
     return nil if records.empty?

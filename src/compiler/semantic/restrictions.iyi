@@ -626,9 +626,6 @@ pub class ArgRestriction
     return ArgRestriction.restrict_alternatives(ts, scope, node, arg_type, owner, bound, free, self_type) if node.is_a?(Union)
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
-      if by_parts = ArgRestriction.restrict_parts(ts, scope, node, arg_type, owner, free, bound, self_type)
-        return by_parts
-      end
       # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
       if node.is_a?(Generic) && found.message.starts_with?("can't use ")
         return ArgRestriction.restrict_generic_parents(ts, scope, node, arg_type, owner, free, bound, self_type)
@@ -656,32 +653,6 @@ pub class ArgRestriction
     found = TypeLookup.new(ts.instances).type_argument(node, found) if found.is_a?(Type)
     return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
     number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match
-  end
-
-  # A proc or a tuple whose written type names no type of its own, a generic with no type arguments in it (`f : Proc(Box, Int32)`,
-  # `{Box, Int32}`): hosted restricts each part by what is written for it. nil when the parts do not all match.
-  def self.restrict_parts(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
-    parts : Array(ASTNode)? = nil
-    types : Array(Type)? = nil
-    holder = "Proc"
-    if arg_type.is_a?(ProcInstanceType)
-      types = arg_type.as(ProcInstanceType).arg_types + [arg_type.as(ProcInstanceType).return_type]
-    elsif arg_type.is_a?(TupleInstanceType)
-      types = arg_type.as(TupleInstanceType).tuple_types
-      holder = "Tuple"
-    end
-    return nil if types.nil?
-    if node.is_a?(Generic) && node.as(Generic).named_args.nil? && node.as(Generic).name.to_s == holder
-      parts = node.as(Generic).type_vars
-    end
-    return nil if parts.nil? || parts.size != types.size || parts.any? { |part| part.is_a?(Splat) }
-    i = 0
-    while i < parts.size
-      met = ArgRestriction.restrict_argument(ts, scope, parts[i], types[i], owner, free, bound, self_type)
-      return nil if met.error || met.type != types[i]
-      i += 1
-    end
-    RestrictResult.matched(arg_type)
   end
 
   # Hosted ProcInstanceType#restrict(ProcNotation) (restrictions.cr 1649-1701): a proc argument matches a written proc

@@ -591,24 +591,13 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
   end
 end
 
-# `pointerof(LIMIT)` (hosted visit(PointerOf), read_const_pointer): the constant's global, initialised. A constant whose
-# reads are folded to its value has no global but this one.
+# `pointerof(LIMIT)` (hosted visit(PointerOf), read_const_pointer): the constant's global, initialised, for one whose reads
+# are folded to its value too.
 pub def codegen_pointerof_const(low : Lowerer, node : Path) : Nil
   const = path_const(low, node)
   raise "BUG: pointerof of a path that names no constant (hosted main_visitor.cr: visit(PointerOf))" if const.nil?
   c = const.as(Compiler::Semantic::TopLevel::Const)
-  folded = literal_value(low, c)
-  folded = low.builder.const_zero(low.typer.nil_type).as(Value) if nil_const?(c)
-  if folded.nil?
-    low.last = const_address(low, c, const_value_ir(low, c))
-    return
-  end
-  note_folded_read(low, c, true)
-  name = program_const_name(c)
-  global = declare_const_global(low, name, folded.type, low.globals.const_state(name))
-  global.initializer = folded
-  global.global_constant = true
-  low.last = global.as(Value)
+  low.last = const_address(low, c, const_value_ir(low, c))
 end
 
 # The address a constant's value is read from, the value initialised at its first read (hosted read_const_pointer).

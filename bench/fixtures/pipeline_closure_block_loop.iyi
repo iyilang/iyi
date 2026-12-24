@@ -2,8 +2,10 @@
 # cleanup or a proc closes over it (hosted types each block by a visitor of its own, outside any loop).
 class Held
   getter n : Int32
+
   def initialize(@n : Int32)
   end
+
   def shut : Nil
     puts "shut #{@n}"
   end

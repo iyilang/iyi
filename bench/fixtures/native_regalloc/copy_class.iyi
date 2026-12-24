@@ -1,0 +1,24 @@
+module copy_class
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# A move between a general and a floating-point value is not a copy coalescing may merge: the two keep registers of
+# their own files.
+fn = MFunction.new("class")
+b = MBlock.new(0, "entry")
+fn.blocks << b
+integer = fn.new_vreg(RegClass::Gpr)
+float = fn.new_vreg(RegClass::Fpr)
+load = MInst.new(MOp::MovImm.value.to_i32)
+load.defs << Operand.new(OperandKind::Virtual, integer)
+b.insts << load
+move = MInst.new(MOp::Mov.value.to_i32)
+move.defs << Operand.new(OperandKind::Virtual, float)
+move.uses << Operand.new(OperandKind::Virtual, integer)
+b.insts << move
+use = MInst.new(MOp::FCmp.value.to_i32)
+use.fp = true
+use.uses << Operand.new(OperandKind::Virtual, float)
+b.insts << use
+allocate_linear(fn)
+puts "#{fn.vreg_home[integer] < 32 ? "general" : "float"} #{fn.vreg_home[float] >= 32 ? "float" : "general"} #{b.insts.size}"

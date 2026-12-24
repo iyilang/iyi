@@ -1,0 +1,61 @@
+# More values than there are registers, each taking the value of the next one on every turn of the loop: the copies
+# between two of them that are both kept in the frame go from one slot to another, whose value the next copy reads.
+import std/int
+
+@[NoInline]
+def id(x : Int64) : Int64
+  x
+end
+
+def rotate(n : Int32) : Int64
+  v0 = id(3_i64)
+  v1 = id(4_i64)
+  v2 = id(7_i64)
+  v3 = id(12_i64)
+  v4 = id(19_i64)
+  v5 = id(28_i64)
+  v6 = id(39_i64)
+  v7 = id(52_i64)
+  v8 = id(67_i64)
+  v9 = id(84_i64)
+  v10 = id(103_i64)
+  v11 = id(124_i64)
+  v12 = id(147_i64)
+  v13 = id(172_i64)
+  v14 = id(199_i64)
+  v15 = id(228_i64)
+  v16 = id(259_i64)
+  v17 = id(292_i64)
+  v18 = id(327_i64)
+  v19 = id(364_i64)
+  i = 0
+  while i < n
+    first = v0
+    v0 = v1
+    v1 = v2
+    v2 = v3
+    v3 = v4
+    v4 = v5
+    v5 = v6
+    v6 = v7
+    v7 = v8
+    v8 = v9
+    v9 = v10
+    v10 = v11
+    v11 = v12
+    v12 = v13
+    v13 = v14
+    v14 = v15
+    v15 = v16
+    v16 = v17
+    v17 = v18
+    v18 = v19
+    v19 = first &+ i.to_i64
+    i += 1
+  end
+  v0 &* 1_i64 &+ v1 &* 3_i64 &+ v2 &* 5_i64 &+ v3 &* 7_i64 &+ v4 &* 9_i64 &+ v5 &* 11_i64 &+ v6 &* 13_i64 &+ v7 &* 15_i64 &+ v8 &* 17_i64 &+ v9 &* 19_i64 &+ v10 &* 21_i64 &+ v11 &* 23_i64 &+ v12 &* 25_i64 &+ v13 &* 27_i64 &+ v14 &* 29_i64 &+ v15 &* 31_i64 &+ v16 &* 33_i64 &+ v17 &* 35_i64 &+ v18 &* 37_i64 &+ v19 &* 39_i64
+end
+
+puts rotate(1)
+puts rotate(7)
+puts rotate(100)

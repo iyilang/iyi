@@ -1,0 +1,19 @@
+# The type of an instance variable written `Animal?`, with Animal an abstract class: hosted holds it with Animal's virtual type
+# and lists [Animal, Nil], where the same union written as a type argument lists [Nil, Animal]
+# (pipeline_macro_union_nil_order_abstract). The port holds the plain class for the variable, cannot tell the two apart, and
+# refuses the macro method by name. Hosted builds and runs it.
+abstract class Animal
+end
+
+class Dog < Animal
+end
+
+class Pen
+  @animal : Animal? = nil
+
+  def members : String
+    {{ @type.instance_vars.first.type.union_types.stringify }}
+  end
+end
+
+puts Pen.new.members

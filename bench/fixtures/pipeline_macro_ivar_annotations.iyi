@@ -1,0 +1,166 @@
+# Which annotations hosted gives an instance variable written more than once (type_declaration_processor.cr:157-196,
+# type_guess_visitor.cr:422): those of the last explicit declaration (`@x : T`) when there is one, and else every one
+# written before an assignment of it (the last of an annotation's own kind answers `annotation`). A variable's value is the
+# first written; a variable of a generic's instance, of a class under one, or of a module answers as the types it reaches
+# hold it. The port kept the first declaration's annotations and refused the rest, and every variable of a generic by name.
+annotation Tag
+end
+
+class PlainThenAnnotatedAssign
+  @x : Int32 = 1
+  @[Tag("assign")]
+  @x = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class AnnotatedThenPlainAssign
+  @[Tag("typed")]
+  @x : Int32 = 1
+  @x = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class TwoAnnotatedAssigns
+  @[Tag("first")]
+  @x = 1
+  @[Tag("second")]
+  @x = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class PlainAssignThenAnnotated
+  @x = 1
+  @[Tag("second")]
+  @x = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class AnnotatedAssignThenPlain
+  @[Tag("first")]
+  @x = 1
+  @x = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class TypedAnnotatedThenTypedPlain
+  @[Tag("first")]
+  @x : Int32 = 1
+  @x : Int32 = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class TypedPlainThenTypedAnnotated
+  @x : Int32 = 1
+  @[Tag("second")]
+  @x : Int32 = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class AssignThenTypedAnnotated
+  @x = 1
+  @[Tag("typed")]
+  @x : Int32 = 2
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class TypedAnnotatedThenAssign
+  @[Tag("typed")]
+  @x : Int32
+  @x = 5
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class Gen(T)
+  @[Tag("gen")]
+  @w : Int32 = 1
+  @plain : T? = nil
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+class UnderGen < Gen(Int32)
+end
+
+class UnderUnder < UnderGen
+  @[Tag("deep")]
+  @own = 3
+end
+
+module Mixed
+  @[Tag("module")]
+  @m : Int32 = 7
+end
+
+class Includes
+  include Mixed
+  @own : Int32 = 1
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ @type.name.stringify + " " + v.name.stringify + ": " }} + {{ v.annotation(Tag) ? v.annotation(Tag)[0] : "none" }} + {{ " has=#{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+  end
+end
+
+PlainThenAnnotatedAssign.new.report
+AnnotatedThenPlainAssign.new.report
+TwoAnnotatedAssigns.new.report
+PlainAssignThenAnnotated.new.report
+AnnotatedAssignThenPlain.new.report
+TypedAnnotatedThenTypedPlain.new.report
+TypedPlainThenTypedAnnotated.new.report
+AssignThenTypedAnnotated.new.report
+TypedAnnotatedThenAssign.new.report
+Gen(Int32).new.report
+UnderGen.new.report
+UnderUnder.new.report
+Includes.new.report

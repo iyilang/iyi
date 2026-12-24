@@ -2362,10 +2362,10 @@ pub class CommandDriver
     parser = OptionParser.new
     parser.banner = CommandDriver.env_usage
     current = ""
-    first_unrecognised = nil
+    unrecognised = [] of String
     parser.before_each { |arg| current = arg }
     parser.invalid_option do |_flag|
-      first_unrecognised ||= current
+      unrecognised << current
     end
     parser.missing_option do |flag|
       abort "Missing option: #{flag}", Exit::USAGE_ERROR
@@ -2381,7 +2381,7 @@ pub class CommandDriver
     end
     parser.parse(@options)
     return if @exit_code
-    if flag = first_unrecognised
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR
       return
     end
@@ -2416,10 +2416,10 @@ pub class CommandDriver
     parser = OptionParser.new
     parser.banner = CommandDriver.format_usage
     current = ""
-    first_unrecognised = nil
+    unrecognised = [] of String
     parser.before_each { |arg| current = arg }
     parser.invalid_option do |_flag|
-      first_unrecognised ||= current
+      unrecognised << current
     end
     parser.missing_option do |flag|
       abort "Missing option: #{flag}", Exit::USAGE_ERROR
@@ -2450,7 +2450,7 @@ pub class CommandDriver
     end
     files = parser.parse(@options)
     return if @exit_code
-    if flag = first_unrecognised
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR
       return
     end
@@ -2546,9 +2546,9 @@ pub class CommandDriver
     parser.banner = "Usage: #{CommandDriver.program_name} #{command} [options] [programfile] [--] [arguments]\n\nOptions:"
 
     current = ""
-    first_unrecognised = nil
+    unrecognised = [] of String
     parser.invalid_option do |_flag|
-      first_unrecognised ||= current
+      unrecognised << current
     end
 
     parser.missing_option do |flag|
@@ -2730,7 +2730,7 @@ pub class CommandDriver
         opts.single_module = true
         opts.optimization_mode = "3"
       end
-      parser.on("-O LEVEL", "Optimization mode: 0 (default), 1, 2, 3, s, z") do |level|
+      parser.on("-O LEVEL", "Optimization mode: 0, 1, 2, 3, s, z") do |level|
         if level == "0" || level == "1" || level == "2" || level == "3" || level == "s" || level == "z"
           opts.optimization_mode = level
           opts.optimization_explicit = true
@@ -2820,7 +2820,7 @@ pub class CommandDriver
 
     parser.parse(@options)
     return opts if @exit_code
-    if flag = first_unrecognised
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR
       return opts
     end
@@ -2974,7 +2974,7 @@ pub class CommandDriver
       compiler_opts.single_module = true
       compiler_opts.optimization_mode = "3"
     end
-    opts.on("-O LEVEL", "Optimization mode: 0 (default), 1, 2, 3, s, z") do |level|
+    opts.on("-O LEVEL", "Optimization mode: 0, 1, 2, 3, s, z") do |level|
       if level == "0" || level == "1" || level == "2" || level == "3" || level == "s" || level == "z"
         compiler_opts.optimization_mode = level
         compiler_opts.optimization_explicit = true

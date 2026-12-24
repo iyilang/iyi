@@ -1,0 +1,49 @@
+# A recursive alias (`alias Rec = Int32 | Array(Rec)`) names itself inside its own value, so hosted keeps it as the type wherever it
+# is named after that (types.cr AliasType#remove_alias_if_simple): `[] of Rec` is `Array(Rec)`, a value of it is typed `Rec`, and
+# `typeof` of one prints `Rec`. A call on such a value looks it up in the union the alias stands for, and a proc or a generic
+# argument written with it takes an argument of any member of that union.
+alias Rec = Int32 | Array(Rec)
+alias Json = Nil | Bool | Int32 | String | Array(Json) | Hash(String, Json)
+
+def show(j : Json) : String
+  case j
+  when Nil    then "nil"
+  when Int32  then "i#{j}"
+  when String then "s#{j}"
+  when Array  then "a#{j.size}"
+  else             "o"
+  end
+end
+
+class Holder
+  def initialize(@v : Rec)
+  end
+
+  def v : Rec
+    @v
+  end
+end
+
+recs = [] of Rec
+recs << 1
+recs << [2, 3] of Rec
+puts recs.class
+puts recs.size
+puts typeof(recs[0])
+x : Rec = 4
+puts x.to_s
+puts x.inspect
+list : Array(Rec) = [] of Rec
+list << 5
+puts list.size
+puts typeof(list)
+pr = ->(v : Rec) { v.class.to_s }
+puts pr.call(1)
+puts pr.call([1] of Rec)
+puts Holder.new([6] of Rec).v.class
+y = [1, "a", nil] of Json
+puts show(y)
+puts show(3)
+puts typeof(y)
+h = {"k" => 1} of String => Json
+puts h.class

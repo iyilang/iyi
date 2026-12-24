@@ -24,7 +24,7 @@ import compiler/native/amd64/regs::{hw}
 # A memory operand: [base + index * scale + disp], optionally rip-relative,
 # optionally based on %fs or %gs. A displacement that names a symbol is a
 # relocated field of `sym`.
-pub class XMem
+pub struct XMem
   getter base : Int32  # a gpr, or -1 for no base
   getter index : Int32 # a gpr, or -1 for no index
   getter scale : Int32 # 1, 2, 4 or 8

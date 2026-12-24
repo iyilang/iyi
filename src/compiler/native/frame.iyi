@@ -16,7 +16,9 @@ module compiler/native/frame
 # epilogue restores the saves, releases the frame and pops the record.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, Role, fpr_id?}
-import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs}
+import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair, isa_amd64}
+import compiler/native/regalloc_linear::{block_successors}
+import std/env::{ENV}
 
 def round_up(n : Int64, to : Int64) : Int64
   ((n + to - 1_i64) // to) * to
@@ -77,10 +79,210 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
   end
   f.frame_size = round_up(offset, stack_align)
   return if frameless_leaf?(fn)
-  insert_prologue(fn)
-  fn.blocks.each do |block|
-    insert_epilogues(fn, block)
+  # Where each save goes: block 0 (the prologue), or the one block that dominates every write of the register and
+  # every return that follows it.
+  wrap = shrink_wrap_plan(fn)
+  idom = wrap.any? { |w| w > 0 } ? immediate_dominators(block_graph(fn)) : [] of Int32
+  insert_prologue(fn, wrap)
+  fn.blocks.each_with_index do |block, k|
+    insert_epilogues(fn, block, k, wrap, idom)
   end
+  insert_wrapped_saves(fn, wrap)
+end
+
+# IYI_NATIVE_SHRINKWRAP=0 saves every callee-saved register in the prologue, to compare against.
+def shrink_wrap_enabled? : Bool
+  choice = ENV["IYI_NATIVE_SHRINKWRAP"]?
+  return true if choice.nil?
+  name = choice.as(String)
+  return true if name == "1"
+  return false if name == "0"
+  raise "IYI_NATIVE_SHRINKWRAP is #{name}; the choices are 0 and 1"
+end
+
+# The immediate dominator of each block reachable from the entry (-1 for the entry and for unreachable blocks), by the
+# iterative algorithm over the reverse postorder.
+def immediate_dominators(succs : Array(Array(Int32))) : Array(Int32)
+  n = succs.size
+  order = [] of Int32 # postorder
+  seen = Array(Bool).new(n, false)
+  stack = [0]
+  cursor = Array(Int32).new(n, 0)
+  seen[0] = true
+  while !stack.empty?
+    b = stack.last
+    if cursor[b] < succs[b].size
+      t = succs[b][cursor[b]]
+      cursor[b] = cursor[b] + 1
+      unless seen[t]
+        seen[t] = true
+        stack << t
+      end
+    else
+      order << b
+      stack.pop
+    end
+  end
+  number = Array(Int32).new(n, -1)
+  order.each_with_index { |b, k| number[b] = k }
+  preds = Array(Array(Int32)).new(n) { [] of Int32 }
+  succs.each_with_index do |list, b|
+    next unless seen[b]
+    list.each { |t| preds[t] << b }
+  end
+  idom = Array(Int32).new(n, -1)
+  idom[0] = 0
+  changed = true
+  while changed
+    changed = false
+    k = order.size - 2
+    while k >= 0
+      b = order[k]
+      chosen = -1
+      preds[b].each do |p|
+        next if idom[p] < 0
+        if chosen < 0
+          chosen = p
+        else
+          x = p
+          y = chosen
+          while x != y
+            while number[x] < number[y]
+              x = idom[x]
+            end
+            while number[y] < number[x]
+              y = idom[y]
+            end
+          end
+          chosen = x
+        end
+      end
+      if chosen != idom[b]
+        idom[b] = chosen
+        changed = true
+      end
+      k = k - 1
+    end
+  end
+  idom[0] = -1
+  idom
+end
+
+def dominates?(idom : Array(Int32), a : Int32, b : Int32) : Bool
+  x = b
+  while x >= 0
+    return true if x == a
+    x = idom[x]
+  end
+  false
+end
+
+# Whether `start` can be reached again from itself: its own save would then run twice, the second time over a register
+# the function has already written.
+def on_a_cycle?(succs : Array(Array(Int32)), start : Int32) : Bool
+  seen = Array(Bool).new(succs.size, false)
+  stack = [] of Int32
+  succs[start].each { |t| stack << t }
+  while !stack.empty?
+    b = stack.pop
+    return true if b == start
+    next if seen[b]
+    seen[b] = true
+    succs[b].each { |t| stack << t unless seen[t] }
+  end
+  false
+end
+
+def reachable_from(succs : Array(Array(Int32)), start : Int32) : Array(Bool)
+  seen = Array(Bool).new(succs.size, false)
+  seen[start] = true
+  stack = [start]
+  while !stack.empty?
+    b = stack.pop
+    succs[b].each do |t|
+      next if seen[t]
+      seen[t] = true
+      stack << t
+    end
+  end
+  seen
+end
+
+def block_graph(fn : MFunction) : Array(Array(Int32))
+  succs = [] of Array(Int32)
+  b = 0
+  while b < fn.blocks.size
+    succs << block_successors(fn, b)
+    b = b + 1
+  end
+  succs
+end
+
+# For each callee-saved register of the frame, the block whose start saves it: 0 saves it in the prologue (where every
+# register was saved before), and a later block when that block runs before any write of the register on every path
+# that writes it, runs at most once, and sees every return it can reach as a return only it reaches. A function with
+# exception funclets, inline asm, a naked body or another ISA than amd64 keeps all of its saves in the prologue.
+def shrink_wrap_plan(fn : MFunction) : Array(Int32)
+  f = fn.frame
+  plan = Array(Int32).new(f.callee_saved.size, 0)
+  return plan unless shrink_wrap_enabled? && fn.isa == isa_amd64 && !fn.naked && fn.eh.nil? && fn.blocks.size > 1
+  fn.blocks.each do |block|
+    block.insts.each { |inst| return plan unless inst.asm.nil? }
+  end
+  succs = block_graph(fn)
+  idom = immediate_dominators(succs)
+  returns = [] of Int32
+  fn.blocks.each_with_index do |block, k|
+    next if k != 0 && idom[k] < 0
+    block.insts.each { |inst| returns << k if is_role?(fn.isa, inst, Role::Return) }
+  end
+  f.callee_saved.each_with_index do |reg, slot|
+    where = -1
+    fn.blocks.each_with_index do |block, k|
+      next if k != 0 && idom[k] < 0
+      writes = false
+      block.insts.each do |inst|
+        inst.defs.each { |op| writes = true if op.kind == OperandKind::Physical && op.reg == reg }
+      end
+      next unless writes
+      if where < 0
+        where = k
+      else
+        x = where
+        y = k
+        while x != y
+          x = idom[x] if depth_of(idom, x) >= depth_of(idom, y)
+          y = idom[y] if x != y && depth_of(idom, y) > depth_of(idom, x)
+        end
+        where = x
+      end
+    end
+    steps = 0
+    while where > 0 && steps < 8
+      ok = !on_a_cycle?(succs, where) # shrink-wrap-once
+      if ok
+        after = reachable_from(succs, where)
+        returns.each do |r|
+          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns
+        end
+      end
+      break if ok
+      where = idom[where]
+      steps = steps + 1
+    end
+    plan[slot] = where > 0 && steps < 8 ? where : 0
+  end
+  plan
+end
+
+def depth_of(idom : Array(Int32), b : Int32) : Int32
+  d = 0
+  x = b
+  while idom[x] >= 0
+    x = idom[x]
+    d = d + 1
+  end
+  d
 end
 
 def sp_adjust(isa : Int32, insts : Array(MInst), by : Int64) : Nil
@@ -90,11 +292,11 @@ def sp_adjust(isa : Int32, insts : Array(MInst), by : Int64) : Nil
 end
 
 # The prologue: the frame record, the frame, the probes, and the saves.
-def prologue_insts(fn : MFunction) : Array(MInst)
+def prologue_insts(fn : MFunction, wrap : Array(Int32)) : Array(MInst)
   f = fn.frame
   acc = [] of MInst
   acc << new_inst(fn.isa, Role::PushRecord)
-  acc << new_inst(fn.isa, Role::SetFramePointer)
+  acc << new_inst(fn.isa, Role::SetFramePointer) unless fn.omit_frame_pointer
   remaining = f.frame_size
   while remaining >= 4096_i64
     sp_adjust(fn.isa, acc, -4096_i64)
@@ -106,37 +308,77 @@ def prologue_insts(fn : MFunction) : Array(MInst)
   end
   i = 0
   while i < f.callee_saved.size
-    m = new_inst(fn.isa, Role::SaveReg)
-    m.size = 64
-    m.fp = fpr_id?(f.callee_saved[i])
-    m.imm = f.saves_offset + 8_i64 * i.to_i64
-    m.uses << Operand.new(OperandKind::Physical, f.callee_saved[i])
-    acc << m
+    if wrap[i] == 0
+      # Two neighbouring saves that both belong to the prologue are one store pair where the ISA has one.
+      if i + 1 < f.callee_saved.size && wrap[i + 1] == 0
+        pair = frame_pair(fn.isa, false, f.callee_saved[i], f.callee_saved[i + 1], f.saves_offset + 8_i64 * i.to_i64)
+        if pair
+          acc << pair
+          i = i + 2
+          next
+        end
+      end
+      acc << save_inst(fn, i)
+    end
     i = i + 1
   end
   acc
 end
 
-def insert_prologue(fn : MFunction) : Nil
+def save_inst(fn : MFunction, slot : Int32) : MInst
+  f = fn.frame
+  m = new_inst(fn.isa, Role::SaveReg)
+  m.size = 64
+  m.fp = fpr_id?(f.callee_saved[slot])
+  m.imm = f.saves_offset + 8_i64 * slot.to_i64
+  m.uses << Operand.new(OperandKind::Physical, f.callee_saved[slot])
+  m
+end
+
+def insert_prologue(fn : MFunction, wrap : Array(Int32)) : Nil
   entry = fn.blocks[0]
-  pro = prologue_insts(fn)
+  pro = prologue_insts(fn, wrap)
   entry.insts = pro + entry.insts
 end
 
+# The saves that wait for a block go at its start, in the register order the prologue uses.
+def insert_wrapped_saves(fn : MFunction, wrap : Array(Int32)) : Nil
+  fn.blocks.each_with_index do |block, k|
+    saves = [] of MInst
+    wrap.each_with_index { |where, slot| saves << save_inst(fn, slot) if where == k && k > 0 }
+    block.insts = saves + block.insts unless saves.empty?
+  end
+end
+
+# A save made in a later block is undone only on the returns that block dominates: the others never ran it.
+def restored_on_return?(wrap : Array(Int32), idom : Array(Int32), slot : Int32, index : Int32) : Bool
+  wrap[slot] == 0 || dominates?(idom, wrap[slot], index)
+end
+
 # The epilogue in front of each return: restore the saves, release the frame, pop the record.
-def insert_epilogues(fn : MFunction, block : MBlock) : Nil
+def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array(Int32), idom : Array(Int32)) : Nil
   f = fn.frame
   acc = [] of MInst
   block.insts.each do |inst|
     if is_role?(fn.isa, inst, Role::Return)
       i = 0
       while i < f.callee_saved.size
-        m = new_inst(fn.isa, Role::RestoreReg)
-        m.size = 64
-        m.fp = fpr_id?(f.callee_saved[i])
-        m.imm = f.saves_offset + 8_i64 * i.to_i64
-        m.defs << Operand.new(OperandKind::Physical, f.callee_saved[i])
-        acc << m
+        if restored_on_return?(wrap, idom, i, index)
+          if i + 1 < f.callee_saved.size && restored_on_return?(wrap, idom, i + 1, index)
+            pair = frame_pair(fn.isa, true, f.callee_saved[i], f.callee_saved[i + 1], f.saves_offset + 8_i64 * i.to_i64)
+            if pair
+              acc << pair
+              i = i + 2
+              next
+            end
+          end
+          m = new_inst(fn.isa, Role::RestoreReg)
+          m.size = 64
+          m.fp = fpr_id?(f.callee_saved[i])
+          m.imm = f.saves_offset + 8_i64 * i.to_i64
+          m.defs << Operand.new(OperandKind::Physical, f.callee_saved[i])
+          acc << m
+        end
         i = i + 1
       end
       if f.frame_size > 0_i64

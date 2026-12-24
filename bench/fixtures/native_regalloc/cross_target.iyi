@@ -65,6 +65,11 @@ def tied_overlap(windows : Bool) : Int32
   consume.defs << Operand.new(OperandKind::Physical, 0)
   consume.uses << Operand.new(OperandKind::Virtual, dst)
   block.insts << consume
+  # The copy's source is read again after the add, so the add's destination, a different value from then on, needs a register of its own.
+  later = MInst.new(XOp::Mov.value.to_i32)
+  later.defs << Operand.new(OperandKind::Physical, 1)
+  later.uses << Operand.new(OperandKind::Virtual, src)
+  block.insts << later
   allocate_linear(fn)
   return 1 if add.defs[0].reg != add.uses[0].reg || add.defs[0].reg == add.uses[1].reg
   0

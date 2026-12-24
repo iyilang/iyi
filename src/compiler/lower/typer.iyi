@@ -94,7 +94,7 @@ pub def passed_by_value?(type : Type) : Bool
     concrete = TypeIndirection.includers_value_type(type)
     return passed_by_value?(concrete) unless concrete.object_id == type.object_id
   end
-  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType)
+  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
     # The hosted rule (codegen/types.cr; TraitType < NonGenericModuleType there): the union of the
     # implementors is passed by value when it is a mixed union, and one implementor answers for
     # itself (NEEDS.md row 5).
@@ -172,7 +172,7 @@ pub def expand_union_types(union : UnionType) : Array(Type)
   return members unless members.any? { |member| member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) }
   expanded = [] of Type
   members.each do |member|
-    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType)
+    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType) || member.is_a?(GenericTraitInstanceType)
       includers = [] of Type
       TypeIntersect.add_including_types(member, includers)
       if includers.empty?
@@ -388,8 +388,10 @@ pub class LowerTyper
       return llvm_type(concrete, wants_size) unless concrete.object_id == type.object_id
     end
     # An instance of a generic module with includers is the union of them as well (hosted remove_indirection).
-    if type.is_a?(GenericModuleInstanceType)
+    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
       implementors = module_implementors(type)
+      # One implementor answers for itself (hosted remove_indirection of a single including type).
+      return llvm_type(implementors[0], wants_size) if implementors.size == 1
       return module_union_struct(type, implementors, wants_size) unless implementors.empty?
       # Nothing includes it: no value of it exists, and a union with Nil that names it holds only Nil (hosted builds
       # `@m : Gm(Int32)?` that nothing assigns); it answers `i1`, as a module without includers does.
@@ -416,12 +418,6 @@ pub class LowerTyper
       final_type = llvm_struct_type(type, wants_size)
       return final_type if type.struct?
       return @table.ptr
-    end
-    # An instance of a generic trait (`Enumerable(Int32)`) holding a value is hosted's union of the types that implement it
-    # with those arguments; the port does not find the implementers of a trait instance, so a variable, element or
-    # field of that type is refused by name (a parameter or receiver of it reads the argument's own type).
-    if type.is_a?(GenericTraitInstanceType)
-      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"
     end
     raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"
   end

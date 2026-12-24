@@ -24,7 +24,6 @@
 # IYI_GC_GROWTH=<percent> in the environment sets the collector's growth for this run of the compiler
 # (compiler/collector_growth); what the tool writes does not depend on it.
 
-@[Unsafe("declares the C library exit to set the process status; the tool handles no raw memory")]
 module compiler/tools/compile_native
 
 import compiler/ir/parser::{parse, IrParseError}
@@ -39,14 +38,11 @@ import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader}
+import compiler/semantic/top_level::{PortWarnings}
 import compiler/backend/backend::{Backend}
 import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
 import std/file
-
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
 
 module CompileNative
   TARGET       = "aarch64-apple-darwin"
@@ -59,7 +55,7 @@ module CompileNative
 
   def self.fail(message : String) : Nil
     STDERR.puts "iyi-compile-native: #{message}"
-    LibC.exit(1)
+    exit(1)
   end
 
   # Parses an IR text and verifies it. Every rule it breaks is printed, naming its function.
@@ -112,6 +108,7 @@ module CompileNative
     probe = false
     prelude = false
     emit_ir = false
+    no_debug = false
     print_backend = false
     asked_llvm = false
     pipeline_named = false
@@ -160,6 +157,9 @@ module CompileNative
       elsif args[i] == "--print-backend"
         print_backend = true
         i = i + 1
+      elsif args[i] == "--no-debug"
+        no_debug = true
+        i = i + 1
       elsif args[i] == "--emit" && i + 1 < args.size && args[i + 1] == "ir"
         emit_ir = true
         i = i + 2
@@ -186,7 +186,7 @@ module CompileNative
     fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if !tier_flag.empty? && !input.ends_with?(".iyi")
     if asked_llvm
       STDERR.puts(Backend.no_backend_message(target))
-      LibC.exit(1)
+      exit(1)
     end
     if print_backend
       print "#{Backend.backend_for(target)}\n"
@@ -211,6 +211,7 @@ module CompileNative
       config.stub_also = stub_also
       config.opt_tier = opt_tier
       config.release = opt_tier == OptTier::Release && single_module
+      config.debug_lines = !no_debug
       # A macro's `run` builds the program it names by asking this tool again.
       if executable = Process.executable
         config.macro_run = MacroRunBuild.tool(executable)
@@ -223,6 +224,9 @@ module CompileNative
       refusal = compiler.refusal
       unless refusal.nil?
         fail(refusal.as(String))
+      end
+      if report = PortWarnings.report
+        STDERR.puts report
       end
       print "BUILT #{output}\n" unless probe || emit_ir
       return nil

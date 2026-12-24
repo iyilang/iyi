@@ -152,8 +152,8 @@ prove_mutation "an import's names are completed as code" "$LSP/completion.iyi" \
   -- asks --no-sweep || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "the project's own artifacts are not read" "$LSP/programs.iyi" \
-  '    Analysis.adopt_workspace(opts)' \
+prove_mutation "the project's own artifacts are not read" "$REPO/src/compiler/command/analysis.iyi" \
+  '    adopt_workspace(opts)' \
   '    nil' \
   -- answers_from_artifacts || status=1
 

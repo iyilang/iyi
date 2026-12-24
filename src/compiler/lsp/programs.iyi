@@ -306,7 +306,6 @@ pub class BufferPrograms
     # Where each of the program's spawns runs is an inlay hint.
     opts.explain_spawn = "program"
     opts.filenames = [path]
-    Analysis.adopt_workspace(opts)
     compiler = Analysis.compiler(opts, "lsp", @config_path)
     return [Diagnostic.whole(compiler)] if compiler.is_a?(String)
     PortWarnings.reset

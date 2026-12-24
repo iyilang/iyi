@@ -45,8 +45,7 @@ module compiler/lower/call
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, Splat}
-import compiler/types/intersect::{TypeIntersect}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/inst::{CallAux, CallConv, Inst, IntPredicate, Op}

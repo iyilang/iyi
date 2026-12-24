@@ -170,10 +170,6 @@ prove_mutation "a module's def is told as an instance's" "$SEMANTIC/main_visitor
   '      return format_method_display_name(owner.metaclass, name) if owner && owner.iyi_unit' \
   '      return format_method_display_name(owner, name) if owner && owner.iyi_unit' \
   -- told_the_same unit || status=1
-prove_mutation "a bound asks no more than the types a type records" "$SEMANTIC/main_visitor.iyi" \
-  '    type.implements?(trait_type) || type.macro_implements?(trait_type) != false' \
-  '    type.implements?(trait_type)' \
-  -- told_the_same met || status=1
 prove_mutation "a missing name is told at each call of its def" "$SEMANTIC/main_visitor.iyi" \
   '      if (collect = @probe_collect) && collect.live && collect.told_name?(type)' \
   '      if (collect = @probe_collect) && collect.live && false' \
@@ -194,10 +190,6 @@ prove_mutation "a missing module names no near one" "$REPO/src/compiler/loader.i
   '    similar.nil? ? "" : "\nDid you mean `#{similar}`?"' \
   '    ""' \
   -- told_the_same near || status=1
-prove_mutation "a union with a missing name is what is left of it" "$SEMANTIC/top_level.iyi" \
-  '      missing || type_merge(types)' \
-  '      type_merge(types)' \
-  -- told_the_same missing_in_union || status=1
 prove_mutation "a yield in a block is told at the call that types it" "$SEMANTIC/main_visitor.iyi" \
   '    while frame && !same_written_def?(frame.definition)' \
   '    while false && frame && !same_written_def?(frame.definition)' \

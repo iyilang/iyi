@@ -7536,7 +7536,7 @@ pub class MainVisitor < TypeNodeHost
         bound_type = bound_types[name]?
         next if bound_type.nil?
         named = check_bound_trait(name, bound, owner, definition)
-        next if named.nil? || meets_bound?(bound_type, named)
+        next if named.nil? || bound_type.implements?(named)
         refuse(place, "#{bound_type.to_s} does not implement #{named.to_s}, required by `#{name}` in `#{definition.name}`")
       end
     end
@@ -7544,17 +7544,11 @@ pub class MainVisitor < TypeNodeHost
       bounds.each do |name, bound|
         bound_type = lookup_def_return(Path.new([name]).at(bound), owner, definition)
         named = check_bound_trait(name, bound, owner, definition)
-        next if named.nil? || meets_bound?(bound_type, named)
+        next if named.nil? || bound_type.implements?(named)
         refuse(place, "#{bound_type.to_s} does not implement #{named.to_s}, required by `where #{name} : #{named.to_s}` in `#{definition.name}`")
       end
     end
     nil
-  end
-
-  # Hosted's Type#implements? is macro_implements? here: a trait with an associated type is implemented as an instance of it and
-  # a bound names it bare, and a tuple implements what its generic does. A type it cannot answer for meets the bound.
-  private def meets_bound?(type : Type, trait_type : Type) : Bool
-    type.implements?(trait_type) || type.macro_implements?(trait_type) != false
   end
 
   # The trait a bound names, or nil after refusing one that names something else.

@@ -83,9 +83,15 @@ pub class RunEffects
       tell(low, "the runtime's #{target.name}", node) unless ret.is_a?(NilType) || ret.is_a?(NoReturnType) || runtime?(low, node)
     elsif target.name == "hash" && runtime?(low, node)
       note(@@hashes, low, kind, node)
-    elsif !HELD.includes?(kind)
+    elsif !HELD.includes?(kind) && !console?(low, target)
       tell(low, kind, node)
     end
+  end
+
+  # On Windows a stream asks its handle whether it is the console before it is written or read. A test's are a pipe and the
+  # null device, and it opens no other without an effect of its own.
+  private def self.console?(low : Lowerer, target : Def) : Bool
+    (target.name == "windows_console_mode?" || target.name == "read_into") && library?(low, target, "iyi/")
   end
 
   # The def being lowered calls *target*, or makes a proc of it.

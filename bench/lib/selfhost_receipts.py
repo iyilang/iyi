@@ -34,7 +34,7 @@ RUNS = {
     "a hash's seed": ("entropy", 'puts "abc".hash\n'),
     "a hash of a table": ("entropy", 'puts({"a" => 1}.hash)\n'),
     "an address": ("an address", "class A\nend\nputs A.new.object_id\n"),
-    "a C function": ("C's getpid", '@[Unsafe("asks C")]\nmodule c_test\n\nlib LibOwn\n  fun getpid : Int32\nend\nputs LibOwn.getpid\n'),
+    "a C function": ("C's abs", '@[Unsafe("asks C")]\nmodule c_test\n\nlib LibOwn\n  fun abs(n : Int32) : Int32\nend\nputs LibOwn.abs(-1)\n'),
     "an instruction": ("asm", '@[Unsafe("an instruction")]\nmodule asm_test\n\nasm("nop" :::: "volatile")\n'),
     "through a proc": ("clock", CLOCK + "ask = -> { Time.monotonic }\nputs ask.call\n"),
     "through a method's proc": ("clock", CLOCK + "def ask : Int32\n  puts Time.monotonic\n  1\nend\nheld = ->ask\nputs held.call\n"),

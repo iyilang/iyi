@@ -51,6 +51,15 @@ LEFT = [
 ]
 
 
+def still_there(path):
+    """Why the program at *path* cannot be removed, a running one on Windows, or None."""
+    try:
+        os.remove(path)
+        return None
+    except PermissionError as held:
+        return str(held)
+
+
 class Checks:
     def __init__(self, options):
         self.options = options
@@ -137,19 +146,16 @@ def main():
     checks.refused("the port under that name", "is not that compiler")
 
     checks.place(checks.stand_in)
-    child = subprocess.Popen([checks.iyi, "migrate", "--out", "x", "src"], cwd=checks.project, env=dict(checks.env, STAND_IN="waits"), stdout=subprocess.PIPE)
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
+    child = subprocess.Popen([checks.iyi, "migrate", "--out", "x", "src"], cwd=checks.project, env=dict(checks.env, STAND_IN="waits"), stdout=subprocess.PIPE, **group)
     child.stdout.readline()
     if WINDOWS:
-        # Ending the one ends the other: nothing holds the program's file any more.
-        child.kill()
-        child.wait()
+        # What Ctrl+C and Ctrl+Break are there: an event every process of the console gets. Both end by it.
+        child.send_signal(signal.CTRL_BREAK_EVENT)
+        status = child.wait(30)
         time.sleep(1)
-        try:
-            os.remove(checks.beside)
-            ended = True
-        except PermissionError:
-            ended = False
-        checks.check("ending the port ends iyi-hosted", ended, "still running")
+        left = still_there(checks.beside)
+        checks.check("a break ends both", status == 0xC000013A and left is None, (status, left))
     else:
         child.send_signal(signal.SIGTERM)
         checks.check("a signal ends it, and is the status", child.wait(30) == -signal.SIGTERM, child.returncode)

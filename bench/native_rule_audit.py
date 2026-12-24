@@ -126,6 +126,7 @@ ALIKE = {
     "word-run-order": "by contract: no memcpy stores a word it did not load from that place",
     "word-run-consecutive": "by contract: no memcpy stores a word it did not load from that place",
     "idiom-skip-routines": "by contract: only the build of memmove and memset themselves would call themselves",
+    "wrap-same-index": "cost: the select picks as the branch did whatever the test asks",
     "wrap-no-flags": "nothing reads the sum on the way it may overflow, and a select hands that on to nobody",
     "words-padding": "a read of padding has no one answer: the sroa fixture alone",
     "narrow-align": "neither machine asks a plain load for its alignment: the fixture alone",

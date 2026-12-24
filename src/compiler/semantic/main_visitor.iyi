@@ -2158,9 +2158,33 @@ pub class MainVisitor < TypeNodeHost
 
   # iyi: a class variable that is replaced keeps the @[ThreadLocal] flag of the one it replaces (hosted
   # MetaTypeVar#thread_local?: an inherited copy is thread-local exactly when its origin is, ast.cr iyi_copy_of).
+  # What a declaration of *target* declares, as hosted's refusals name it.
+  private def declared_kind(target : ASTNode) : String
+    case target
+    when ClassVar    then "a class variable"
+    when InstanceVar then "an instance variable"
+    when Path        then "a constant"
+    else                  "a variable"
+    end
+  end
+
+  # Whether the instance or class variable *var* takes a value of type *value*. One declared a union takes a proc of
+  # another result than its Nil one (`@f : (Int32 -> Nil)?` a Proc(Int32, Int32)) as a member of its own: hosted's
+  # variable holds the types bound to it, of which each only implements the declared one (bindings.cr set_type). One a def
+  # read before keeps the type it was read with, and holds the proc as the declared member.
+  def field_takes?(var : MetaTypeVar, value : Type) : Bool
+    held = var.type
+    return false unless value.subtype_of?(held)
+    if !var.read && held.is_a?(UnionType) && held.as(UnionType).union_types.any? { |member| member.is_a?(ProcInstanceType) }
+      var.var_type = @program.type_merge(held, value)
+    end
+    true
+  end
+
   def replace_class_var(mod_type : ModuleType, name : String, mv : MetaTypeVar) : Nil
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local
+      mv.read = old.read
     end
     mod_type.class_vars[name] = mv
     nil
@@ -3701,14 +3725,14 @@ pub class MainVisitor < TypeNodeHost
     if target_type.is_a?(ModuleType)
       if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
-        set_type(node, ivar.type)
+        set_type(node, ivar.read_type)
         return false
       end
     end
     if target_type.is_a?(GenericClassInstanceType)
       if ivar = target_type.as(GenericClassInstanceType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
-        set_type(node, ivar.type)
+        set_type(node, ivar.read_type)
         return false
       end
     end
@@ -4026,7 +4050,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if target_type.is_a?(ModuleType)
       if cvar = target_type.as(ModuleType).lookup_class_var?(node.name)
-        set_type(node, cvar.type)
+        set_type(node, cvar.read_type)
         return false
       end
     end
@@ -4432,7 +4456,7 @@ pub class MainVisitor < TypeNodeHost
         if val_type = type_of?(value)
           declared = ivar.as(MetaTypeVar).type
           # A symbol literal is the enum member it names (check_automatic_cast); the allocation lowers it as that member.
-          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?
+          unless field_takes?(ivar.as(MetaTypeVar), val_type) || !symbol_enum_target(value, declared).nil?
             # A number literal takes the declared type where it fits (hosted run_instance_var_initializer: check_automatic_cast).
             cast = assign_autocast(value, val_type, declared)
             next if cast.nil?
@@ -4644,7 +4668,7 @@ pub class MainVisitor < TypeNodeHost
           return false if val_type.nil?
           # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
           # the value's type alone.
-          unless val_type.subtype_of?(ivar.type)
+          unless field_takes?(ivar, val_type)
             return refuse(ivar_node, "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
           end
           check_initialize_assign(node, ivar_node.name, ivar, mod_type)
@@ -4667,7 +4691,7 @@ pub class MainVisitor < TypeNodeHost
           end
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
           return false if val_type.nil?
-          unless val_type.subtype_of?(ivar.type)
+          unless field_takes?(ivar, val_type)
             return refuse(ivar_node, "instance variable '#{ivar_node.name}' of #{shown_name(gen_type)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
           end
           check_initialize_assign(node, ivar_node.name, ivar, gen_type)
@@ -4703,7 +4727,7 @@ pub class MainVisitor < TypeNodeHost
           end
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
-          unless val_type.subtype_of?(cvar.type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
+          unless field_takes?(cvar, val_type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
             return refuse(node, class_var_mismatch(node.value, cvar_node.name, mod_type, cvar.type, val_type))
           end
           set_type(cvar_node, cvar.type)
@@ -5390,6 +5414,7 @@ pub class MainVisitor < TypeNodeHost
             ivar = MetaTypeVar.new(ivar_node.name, decl_type, val)
             mod_type.instance_vars[ivar_node.name] = ivar
           end
+          field_takes?(ivar.as(MetaTypeVar), val_type)
           set_type(ivar_node, ivar.as(MetaTypeVar).type)
         end
       elsif node.var.is_a?(ClassVar)
@@ -5409,8 +5434,10 @@ pub class MainVisitor < TypeNodeHost
           mod_type = target_type.as(ModuleType)
           # Hosted declares it with the written type's virtual type, as an instance variable: `@@v : Base` takes a subclass.
           held = TypeQueries.virtual_type(decl_type)
-          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))
-          set_type(cvar_node, held)
+          declared_var = MetaTypeVar.new(cvar_node.name, held, val)
+          replace_class_var(mod_type, cvar_node.name, declared_var)
+          field_takes?(declared_var, val_type)
+          set_type(cvar_node, declared_var.type)
         end
       end
       # Hosted visit(TypeDeclaration): only a local's declaration has its value.
@@ -12470,13 +12497,13 @@ pub class MainVisitor < TypeNodeHost
     owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
     if owner.is_a?(ModuleType)
       if ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
-        set_type(node, ivar.type)
+        set_type(node, ivar.read_type)
         return false
       end
     end
     if owner.is_a?(GenericClassInstanceType)
       if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)
-        set_type(node, ivar.type)
+        set_type(node, ivar.read_type)
         return false
       end
     end

@@ -676,6 +676,8 @@ pub class MetaTypeVar
   property owner : Type? = nil
   # iyi: a class variable declared `@[ThreadLocal]` (hosted MetaTypeVar#thread_local?).
   property thread_local : Bool = false
+  # Whether an expression was typed with the variable's type.
+  property read : Bool = false
 
   def initialize(@name : String, @var_type : Type? = nil, @initializer : ASTNode? = nil, @location : Location? = nil)
   end
@@ -690,6 +692,12 @@ pub class MetaTypeVar
 
   def type? : Type?
     @var_type
+  end
+
+  # The type an expression that reads the variable has.
+  def read_type : Type
+    @read = true
+    type
   end
 end
 

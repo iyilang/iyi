@@ -931,8 +931,8 @@ body_prove prove_mutation "a symbol literal that initializes an instance variabl
   $'        elsif (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' \
   $'        elsif false && (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
-  $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
-  $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type) || !symbol_enum_target(value, declared).nil?' \
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
   $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1

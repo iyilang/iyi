@@ -1002,7 +1002,21 @@ pub class ProcInstanceType < GenericClassInstanceType
   end
 
   # Hosted ProcInstanceType#implements?(ProcInstanceType) (types.cr:2793-2801): the same argument types, and
-  # a NoReturn result, or the other's result is Void or Nil.
+  # a NoReturn result, or the other's result is Void or Nil. A proc that returns a Dog is none that returns an Animal.
+  def subtype_of?(other : Type) : Bool
+    return true if self == other
+    return super unless other.is_a?(ProcInstanceType)
+    their = other.as(ProcInstanceType)
+    return false unless their.arg_types.size == @arg_types.size
+    i = 0
+    while i < @arg_types.size
+      return false unless @arg_types[i] == their.arg_types[i]
+      i = i + 1
+    end
+    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)
+  end
+
+  # The same rule for a macro's comparison.
   def macro_implements?(other : Type) : Bool?
     return super unless other.is_a?(ProcInstanceType)
     return true if macro_same?(other)
@@ -1040,21 +1054,6 @@ pub class ProcInstanceType < GenericClassInstanceType
 
   def proc? : Bool
     true
-  end
-
-  def subtype_of?(other : Type) : Bool
-    return true if self == other
-    if other.is_a?(ProcInstanceType)
-      ot = other.as(ProcInstanceType)
-      return false unless @arg_types.size == ot.arg_types.size
-      i = 0
-      while i < @arg_types.size
-        return false unless ot.arg_types[i].subtype_of?(@arg_types[i])
-        i = i + 1
-      end
-      return @return_type.subtype_of?(ot.return_type)
-    end
-    super
   end
 end
 

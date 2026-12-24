@@ -5608,9 +5608,9 @@ mutate_compiler_source "the nil a block ends in is not made the reference its ne
 mutate_compiler_source "a declared class variable has the written class, not its virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          held = TypeQueries.virtual_type(decl_type)
-          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))' \
+          declared_var =' \
   '          held = decl_type
-          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))' \
+          declared_var =' \
   -- check_port_fn class_var_base_port
 # A def of a base class run on any of its subclasses reads the class variable copy of the class it runs on.
 mutate_compiler_source "a class variable read on a subclass is the base class's own copy" \

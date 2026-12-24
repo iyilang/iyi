@@ -1903,8 +1903,13 @@ pub class DeclarationOrder
           raise "the generic restriction #{generic.to_s} compared through an alias names its generic with a non-path, which is not ported yet"
         end
         return false unless first_name.as(Path) == second_name.as(Path)
+        # Hosted Generic#restriction_of?(Generic): named arguments are part of the type written, so the two types are compared;
+        # one that writes a free variable names none.
         if generic.named_args || other.named_args
-          raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted restrictions.cr Generic#restriction_of? NamedTuple case) is not ported yet"
+          first_type = resolver.node(generic, owner, nil, true, false)
+          second_type = resolver.node(other, owner, nil, true, false)
+          return true if first_type.nil? || second_type.nil?
+          return resolver.compare(first_type, second_type)
         end
         i = 0
         while i < generic.type_vars.size
@@ -2322,9 +2327,7 @@ pub class RestrictionResolver
     if node.is_a?(Generic)
       generic = node.as(Generic)
       if named = generic.named_args
-        unless named.empty?
-          raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted type_lookup.cr NamedTuple lookup) is not ported yet"
-        end
+        return named_tuple(generic, named, scope, subst, roots, written) unless named.empty?
       end
       base = node(generic.name, scope, subst, roots, false, written)
       return nil if base.nil?
@@ -2382,9 +2385,26 @@ pub class RestrictionResolver
     end
     return ResolvedRestriction.literal(node.as(NumberLiteral)) if node.is_a?(NumberLiteral) && in_args
     if node.is_a?(Self)
-      raise "Self in a restriction compared through an alias (hosted type_lookup.cr Self lookup) is not ported yet"
+      # Hosted lookup(Self): the type the def is in, which a generic's is no argument of another.
+      own : Type = scope
+      own = own.instance_type if own.is_a?(MetaclassType)
+      return nil if own.is_a?(SemanticProgram) || (in_args && RestrictionResolver.generic_type?(own))
+      return ResolvedRestriction.plain(own)
     end
     nil
+  end
+
+  # `NamedTuple(a: Int32, b: String)`: an instance whose name holds the entries' names, in the order written.
+  private def named_tuple(generic : Generic, named : Array(NamedArgument), scope : ModuleType, subst : Hash(String, ResolvedRestriction)?, roots : Bool, written : ASTNode) : ResolvedRestriction?
+    base = node(generic.name, scope, subst, roots, false, written)
+    return nil if base.nil? || !base.plain?
+    args = [] of ResolvedRestriction
+    named.each do |entry|
+      member = node(entry.value, scope, subst, roots, true, written)
+      return nil if member.nil?
+      args << virtualize(member)
+    end
+    ResolvedRestriction.new(ResolvedRestriction::Kind::Instance, base.base, args, nil, named.map(&.name).join(","))
   end
 
   # The arguments of *generic* for *generic_type*, each virtual as hosted type_lookup.cr:356-377
@@ -2400,8 +2420,10 @@ pub class RestrictionResolver
         next
       end
       if arg.is_a?(Splat)
-        return nil if node(arg.as(Splat).exp, scope, subst, roots, true, written).nil?
-        raise "a splat argument in the restriction #{generic.to_s} compared through an alias (hosted type_lookup.cr splat lookup) is not ported yet"
+        spliced = node(arg.as(Splat).exp, scope, subst, roots, true, written)
+        return nil unless spliced && spliced.instance? && spliced.base == @program.tuple_type
+        spliced.args.each { |member| args << member }
+        next
       end
       resolved = node(arg, scope, subst, roots, true, written)
       return nil if resolved.nil?
@@ -2496,7 +2518,7 @@ pub class RestrictionResolver
       return a.base.object_id == b.base.object_id
     end
     if a.instance?
-      return false unless a.base == b.base && a.args.size == b.args.size
+      return false unless a.base == b.base && a.args.size == b.args.size && a.name == b.name
       i = 0
       while i < a.args.size
         return false unless same?(a.args[i], b.args[i])
@@ -2598,7 +2620,7 @@ pub class RestrictionResolver
       return false unless b.instance?
       return parents(a).any? { |parent| restriction_of?(parent, b) } unless a.base == b.base
       # TupleInstanceType#restriction_of? (restrictions.cr:1341-1346).
-      return implements?(a, b) if a.base == @program.tuple_type
+      return implements?(a, b) if a.base == @program.tuple_type || a.base.full_name == "NamedTuple"
       # A ProcInstanceType holds T, a tuple of its inputs, and R, its output (types.cr:2775-2790): with as
       # many inputs, the loop below holds each input and the output to implements?, as hosted holds T and R.
       return false if a.base == @program.proc_type && a.args.size != b.args.size
@@ -2654,6 +2676,17 @@ pub class RestrictionResolver
         while i < a.args.size
           return false unless implements?(a.args[i], b.args[i])
           i += 1
+        end
+        return true
+      end
+      if a.base.full_name == "NamedTuple"
+        # NamedTupleInstanceType#implements?: the same names in any order, each entry's type the other's.
+        names = a.name.split(",")
+        others = b.name.split(",")
+        return false unless names.size == others.size
+        names.each_with_index do |name, i|
+          at = others.index(name)
+          return false if at.nil? || !implements?(a.args[i], b.args[at])
         end
         return true
       end

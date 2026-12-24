@@ -84,7 +84,7 @@ pub class ArtifactShelf
     BuildInputs.observe(candidate)
     return "there is no artifact for it" unless File.file?(candidate)
     read = [] of Summary
-    if refusal = ModErrors.caught { read << IyiMod.read_summary(candidate) }
+    if refusal = ModErrors.caught { read << IyiMod.read_summary(HostNames.native(candidate)) }
       return refusal
     end
     summary = read[0]
@@ -133,7 +133,7 @@ pub class ArtifactShelf
   # The artifact at *path*, or why this build cannot read it (in *refusals*).
   def read(path : String, refusals : Array(String)) : Artifact?
     found = [] of Artifact
-    if refusal = ModErrors.caught { found << IyiMod.read(path) }
+    if refusal = ModErrors.caught { found << IyiMod.read(HostNames.native(path)) }
       refusals << refusal
       return nil
     end

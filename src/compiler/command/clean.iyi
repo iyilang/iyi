@@ -5,6 +5,7 @@ module compiler/command/clean
 
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/mod_commands::{ModCommands}
+import compiler/foundation/working_dir::{HostNames}
 import compiler/mod/cache::{ModCache}
 import std/dir::{Dir}
 import std/file::{File}
@@ -22,7 +23,7 @@ pub class CleanCommand
         STDERR.puts "Error: clean: #{failed.message}"
         return 1
       end
-      STDOUT.puts "#{dry_run ? "Would remove" : "Removed"} #{ModCommands.shown(output)}"
+      STDOUT.puts "#{dry_run ? "Would remove" : "Removed"} #{HostNames.native(ModCommands.shown(output))}"
     end
     0
   end

@@ -1260,7 +1260,8 @@ pub class MacroInterpreter
     end
 
     if node.is_a?(StringLiteral) || node.is_a?(NumberLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral) || node.is_a?(SymbolLiteral)
-      return node
+      # A literal of the macro's own has no place, unlike one its call wrote (hosted interpreter.cr 787-792).
+      return node.location ? node.clone_without_location : node
     end
     if node.is_a?(Path)
       path = node.as(Path)
@@ -1959,10 +1960,14 @@ pub class MacroInterpreter
           if me.exp.is_a?(Yield)
             # The hosted compiler writes a yielded block as `begin ... end`.
             @str << "begin\n"
+            @str.emits_docs = true
             val.to_s(@str)
+            @str.emits_docs = false
             @str << " end"
           else
+            @str.emits_docs = true
             val.to_s(@str)
+            @str.emits_docs = false
           end
         end
         if pragmas

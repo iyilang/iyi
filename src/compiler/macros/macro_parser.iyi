@@ -473,7 +473,7 @@ pub class MacroParser
     end
 
     result_if = if is_unless
-                  MacroIf.new(cond, else_ast, then_ast)
+                  MacroIf.new(cond, else_ast, then_ast, true)
                 else
                   MacroIf.new(cond, then_ast, else_ast)
                 end

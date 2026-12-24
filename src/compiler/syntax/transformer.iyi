@@ -317,21 +317,16 @@ pub abstract class Transformer
     node
   end
 
+  # What a macro's code holds is the interpreter's to read, as it was written (hosted transformer.cr).
   def transform(node : MacroExpression) : ASTNode
-    node.exp = node.exp.transform(self)
     node
   end
 
   def transform(node : MacroFor) : ASTNode
-    node.exp = node.exp.transform(self)
-    node.body = node.body.transform(self)
     node
   end
 
   def transform(node : MacroIf) : ASTNode
-    node.cond = node.cond.transform(self)
-    node.then = node.then.transform(self)
-    node.else = node.else.transform(self)
     node
   end
 
@@ -344,7 +339,6 @@ pub abstract class Transformer
   end
 
   def transform(node : MacroVerbatim) : ASTNode
-    node.exp = node.exp.transform(self)
     node
   end
 

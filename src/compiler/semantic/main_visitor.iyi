@@ -9707,6 +9707,11 @@ pub class MainVisitor < TypeNodeHost
         param = params[i]
         if r = param.restriction
           if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)
+            # What the restriction binds before it fails is what the expected type is told by.
+            told = free_bound.dup
+            if defining = @program.def_owner(d)
+              ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, told)
+            end
             met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d))
             # A restriction the argument is no instance of binds nothing and says nothing: hosted asks what it leaves of the type.
             partly = false
@@ -9728,7 +9733,7 @@ pub class MainVisitor < TypeNodeHost
               e_def << di
               e_key << keys[i]
               e_actual << arg_t
-              e_expected << (expected || written_restriction(r, d, rec_type, free_names, free_bound))
+              e_expected << (expected || written_restriction(r, d, rec_type, free_names, told))
               e_extra << partly
             end
             i = i + 1

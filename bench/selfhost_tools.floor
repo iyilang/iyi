@@ -75,8 +75,6 @@ missing	migrate --check adir
 # daemon
 missing	daemon
 missing	daemon build hello.iyi
-# lsp
-missing	lsp
 # mcp
 missing	mcp
 # env vars

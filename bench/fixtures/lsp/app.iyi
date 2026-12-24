@@ -21,7 +21,7 @@ puts bigger.twice
 list = [square, bigger]
 puts total(list)
 puts pick([1, 2, 3], 1)
-puts pick(["a", "ğ🎉b"], 0)
+puts pick(["a", "ğ🎉b"], half(1))
 maybe = list.size > 1 ? "x" : nil
 if maybe
   puts maybe.size

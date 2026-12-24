@@ -272,8 +272,10 @@ body_prove prove_mutation "a branch writes a local's type in the table from befo
   "      own_types # locals-copied-on-write" \
   "      nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "a branch adds a local to the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
-  "    @names = @names.dup" \
-  "    @names = @names" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "      own_names
+      own_types
+      if places = @places" \
+  "      if places = @places" -- typed_fixture_at_floor "$union_fixture" || status=1
 # ucol_left: a local the then branch made before it left is gone after the `if`.
 body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
   "          dropped << i # dropped-by-the-merge" \

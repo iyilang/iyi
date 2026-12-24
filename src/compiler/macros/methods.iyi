@@ -173,6 +173,13 @@ pub class MacroMethods
     PlatformFlags.has_flag?(flags, name)
   end
 
+  # What `flag?(name)` is in a macro (hosted interpret_flag?): the value of a flag written `-D name=value`, else whether
+  # it is set.
+  def self.flag_literal(flags : Array(String), name : String) : ASTNode
+    value = PlatformFlags.flag_value(flags, name)
+    value.is_a?(String) ? StringLiteral.new(value) : BoolLiteral.new(value)
+  end
+
   def self.node_stringify(node : ASTNode) : String
     if node.is_a?(MacroId)
       node.as(MacroId).value

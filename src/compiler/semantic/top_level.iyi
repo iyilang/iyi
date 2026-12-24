@@ -16,6 +16,7 @@ import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/strings::{MacroStrings}
+import compiler/macros/trace::{MacroTrace}
 import compiler/macros/type_facts::{LoadOrder, MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -4430,11 +4431,35 @@ end
 
 # The warnings a build reports, as hosted prints them (Warning: ...): the port has no other. A warning is kept once
 # for the place it is written at, whichever attempt of the compile met it; the driver prints them when the build succeeded.
+pub class PortWarning
+  getter location : Location
+  getter size : Int32
+  getter message : String
+
+  def initialize(@location : Location, @size : Int32, @message : String)
+  end
+end
+
 pub class PortWarnings
   @@items = [] of String
+  @@frames = [] of PortWarning
+  # `--warnings none`, and the directories and files whose uses are not warned about.
+  @@silent = false
+  @@excluded = [] of String
   @@seen = Set(String).new
 
+  def self.watch(silent : Bool, excluded : Array(String)) : Nil
+    @@silent = silent
+    @@excluded = excluded.map { |path| File.expand_path(path) }
+    nil
+  end
+
   def self.add(location : Location, size : Int32, message : String) : Nil
+    return if @@silent
+    unless @@excluded.empty?
+      written = File.expand_path(location.filename)
+      return if @@excluded.any? { |path| written.starts_with?(path) }
+    end
     shown = TopLevelVisitor.imported_file_name(location.filename)
     key = "#{shown}:#{location.line_number}:#{location.column_number}:#{message}"
     return if @@seen.includes?(key)
@@ -4448,16 +4473,59 @@ pub class PortWarnings
     margin = " #{number} | "
     pointer = " " * (margin.size + location.column_number - 1) + "^" + "-" * (size > 1 ? size - 1 : 0)
     @@items << "In #{shown}:#{location.line_number}:#{location.column_number}\n\n#{margin}#{source}\n#{pointer}\nWarning: #{message}\n"
+    @@frames << PortWarning.new(location, size, message)
   end
 
-  def self.items : Array(String)
-    @@items
+  def self.frames : Array(PortWarning)
+    @@frames
   end
 
   # The report a build ends with, or nil when it met none.
   def self.report : String?
     return nil if @@items.empty?
     @@items.join("\n") + "\nA total of #{@@items.size} warnings were found."
+  end
+end
+
+# iyi: the declarations written after `@[Deprecated("...")]`, by the place each is written: an instance of a def or a generic
+# class is made from a declaration and keeps its place.
+pub class Deprecated
+  @@marks = Hash(String, Annotation).new
+
+  def self.any? : Bool
+    !@@marks.empty?
+  end
+
+  def self.declare(node : ASTNode, mark : Annotation) : Nil
+    if place = node.location
+      @@marks[place.to_s] = mark
+      # A use of a macro is known by the macro that expanded the call.
+      MacroTrace.on = true
+    end
+  end
+
+  # What the mark on a declaration says, "" for a bare one, or nil without a mark.
+  def self.of(node : ASTNode) : String?
+    place = node.location
+    place ? message_at(place) : nil
+  end
+
+  def self.of(type : Type) : String?
+    if places = type.locations
+      places.each do |place|
+        if message = message_at(place)
+          return message
+        end
+      end
+    end
+    nil
+  end
+
+  def self.message_at(place : Location) : String?
+    mark = @@marks[place.to_s]?
+    return nil if mark.nil?
+    first = mark.args[0]?
+    first.is_a?(StringLiteral) ? first.value : ""
   end
 end
 
@@ -7693,6 +7761,7 @@ pub class TopLevelVisitor < Visitor
   # `@in_expression` counts the enclosing nodes that are not declarations or lists of them. A macro call's expansion is
   # read outside the call (expand_macro), and a constant's assignment is itself one of the nodes it counts.
   def visit_any(node : ASTNode) : Bool
+    note_deprecation(node) unless @pending_annotations.empty?
     if @in_expression > 0
       if what = TopLevelVisitor.declaration_name(node)
         raise(what)
@@ -7700,6 +7769,17 @@ pub class TopLevelVisitor < Visitor
     end
     @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
     true
+  end
+
+  # A declaration after `@[Deprecated]`: what uses it is warned about once the program is typed (DeprecationCheck).
+  def note_deprecation(node : ASTNode) : Nil
+    return if node.is_a?(Annotation) || node.is_a?(Expressions) || node.is_a?(VisibilityModifier) || node.is_a?(Call)
+    @pending_annotations.each do |written|
+      next unless written.path.names.last == "Deprecated"
+      kind = annotation_type_of?(written)
+      Deprecated.declare(node, written) if kind && kind.object_id == @program.types["Deprecated"].object_id
+    end
+    nil
   end
 
   # The refusal a node earns when it is written inside an expression, or nil when it declares nothing.
@@ -12479,6 +12559,7 @@ pub class TopLevelVisitor < Visitor
       return Expressions.new([] of ASTNode)
     end
     node.expanded = expanded_ast.as(ASTNode)
+    MacroTrace.note(node, a_macro.as(Macro))
     visited = visit_expansion(expanded_ast.as(ASTNode), true)
     node.expanded = visited
     visited

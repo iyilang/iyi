@@ -878,7 +878,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     if analysis = low.spawn_analysis
       if boundary = analysis.boundaries[call]?
         if boundary.target == SpawnTarget::Refused
-          pending_visit_node("hosted refuses the block or arguments of #{boundary.placement} (cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
+          raise boundary.reason
         else
           pending_visit_node("the Share boundary of #{boundary.placement} is not settled (hosted cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
         end
@@ -900,8 +900,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
           return
         end
         if verdict.target == SpawnTarget::Refused
-          pending_visit_node("hosted refuses #{verdict.placement} (cleanup_transformer.cr check_spawn_placement, check_share_boundary): #{verdict.reason}")
-          return
+          raise verdict.reason
         end
         if verdict.target != SpawnTarget::AsWritten
           pending_visit_node("spawn classification of #{verdict.placement} is not ported (hosted cleanup_transformer.cr classify_spawn): #{verdict.reason}")

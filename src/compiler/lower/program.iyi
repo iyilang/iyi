@@ -34,6 +34,7 @@ import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/abstract_def_checker::{check_abstract_defs}
+import compiler/semantic/deprecations::{DeprecationCheck}
 import compiler/semantic/unsafe_check::{UnsafeCheck}
 import compiler/loader::{ModuleInfo}
 import compiler/ir/module::{Module}
@@ -188,10 +189,11 @@ end
 # it is lowered. A module's unsafe operation is refused unless the module is marked `@[Unsafe]`.
 pub def check_unsafe(typed : TypedProgram) : Nil
   UnsafeCheck.run(typed.prog, typed.visitor, typed.root)
+  DeprecationCheck.run(typed.prog, typed.visitor, typed.root)
 end
 
 # Match hosted gc_layouts.cr:40-44: the iyi prelude and its runtime lock select the layout.
-private def iyi_object_layout?(prog : SemanticProgram) : Bool
+pub def iyi_object_layout?(prog : SemanticProgram) : Bool
   prog.iyi_prelude? && !prog.types["IyiRuntimeLock"]?.nil?
 end
 

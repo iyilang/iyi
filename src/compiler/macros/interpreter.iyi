@@ -1010,12 +1010,12 @@ pub class MacroInterpreter
 
     if name == "flag?"
       return Nop.new unless check_toplevel_args(node, 1)
-      return BoolLiteral.new(MacroMethods.has_flag?(@flags, flag_name_of(node)))
+      return MacroMethods.flag_literal(@flags, flag_name_of(node))
     end
 
     if name == "host_flag?"
       return Nop.new unless check_toplevel_args(node, 1)
-      return BoolLiteral.new(MacroMethods.has_flag?(host_flags_now, flag_name_of(node)))
+      return MacroMethods.flag_literal(host_flags_now, flag_name_of(node))
     end
 
     if name == "compare_versions"

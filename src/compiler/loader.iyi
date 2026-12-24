@@ -14,6 +14,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
 import std/dir::{Dir}
 import std/file
@@ -615,7 +616,7 @@ pub class Loader
     # (Compiler#adopt_header_root), asked of the path as it was written.
     @header_root = nil
     BuildInputs.observe(Loader.clean_path(root_file))
-    entry_text = File.read?(Loader.clean_path(root_file))
+    entry_text = EntrySource.read?(Loader.clean_path(root_file))
     if entry_text.is_a?(String)
       BuildInputs.observed_bytes(Loader.clean_path(root_file), entry_text.as(String))
       @header_root = IyiPath.header_root_of(root_file, entry_text.as(String), @working_dir)
@@ -849,12 +850,12 @@ pub class Loader
     end
 
     BuildInputs.observe(clean_fn)
-    unless File.exists?(clean_fn)
+    unless EntrySource.exists?(clean_fn)
       STDERR.puts "Error: input file does not exist: #{clean_fn}"
       exit(1)
     end
 
-    source = File.read(clean_fn)
+    source = EntrySource.read(clean_fn)
     BuildInputs.observed_bytes(clean_fn, source)
     # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's, with the
     # last component of the entry in the case the file system holds it (Windows only: elsewhere a name of another case is
@@ -1016,7 +1017,7 @@ pub class Loader
   def read_manifest(root_file : String) : Nil
     return if @modules_read
     @working_dir = hosted_working_dir
-    text = File.read?(Loader.clean_path(root_file))
+    text = EntrySource.read?(Loader.clean_path(root_file))
     read_modules(root_file, text.is_a?(String) ? text.as(String) : "")
   end
 

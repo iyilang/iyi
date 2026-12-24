@@ -22,6 +22,7 @@ pub class BuildInputs
   @output_digest : String?
   @files : Hash(String, String)
   @directories : Hash(String, String)
+  @written : Set(String) = Set(String).new
   @cacheable : Bool
   @arguments : String
   @record : String
@@ -320,6 +321,18 @@ pub class BuildInputs
     SHA256.hexdigest(text)
   end
 
+  # A file the build wrote beside its program: the record of a build holds it, that of a test, whose program is gone, does not.
+  def self.wrote(path : String) : Nil
+    if inputs = @@current
+      inputs.wrote(path)
+    end
+  end
+
+  def wrote(path : String) : Nil
+    observe(path)
+    @written.add(BuildInputs.path(path))
+  end
+
   # Every file under *dir* and what each directory holds, for a tree the build checks as a whole.
   def self.observe_tree(dir : String) : Nil
     return unless @@current
@@ -434,11 +447,13 @@ pub class BuildInputs
     was == "absent" ? "#{name} is new" : "#{name} changed"
   end
 
-  # What the build read, a line each, or nil when something of it cannot be vouched for or has changed since.
-  def observed : String?
+  # What the build read, a line each, or nil when something of it cannot be vouched for or has changed since. *written*:
+  # with what it wrote beside its program.
+  def observed(written : Bool) : String?
     return nil unless @cacheable && BuildInputs.compiler_stamp == @compiler
     text = String::Builder.new
     @files.each do |path, stamp|
+      next if !written && @written.includes?(path)
       return nil unless BuildInputs.file_stamp(path) == stamp
       text << "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
     end
@@ -451,7 +466,7 @@ pub class BuildInputs
 
   # Keeps the record of a build that has finished; answers why the next build compiles when there is none.
   def record(output : String) : String?
-    inputs = observed
+    inputs = observed(true)
     return "this one read or ran what no record can hold" if inputs.nil?
     digest = @output_digest
     return "this one wrote no #{output}" unless digest && BuildInputs.path(output) == @output

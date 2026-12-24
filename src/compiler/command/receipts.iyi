@@ -26,7 +26,7 @@ pub class TestRecord
 
   # Writes what the build that just ended read, or that the test must run: *effect*, what its program can be told.
   def self.write(path : String, inputs : BuildInputs, effect : String?) : Nil
-    read = inputs.trusting ? nil : inputs.observed
+    read = inputs.trusting ? nil : inputs.observed(false)
     reason = effect || (read ? nil : "the build ran a program or read what may have changed since")
     File.write(path, reason ? "run\n#{reason}" : "read\n#{read}")
     nil

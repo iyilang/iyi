@@ -17,7 +17,7 @@ import compiler/lsp/wire::{Asked, Wire}
 import compiler/lsp/workspace::{Workspace}
 import compiler/semantic/instance_vars::{ancestor_holders}
 import compiler/semantic/top_level::{Const, MetaclassType, ModuleType, NamedType, Type, UnionType}
-import compiler/syntax/ast::{ASTNode, Call, Def, Visibility}
+import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Visibility}
 import compiler/types/types::{GenericInstanceType, TypeQueries}
 
 # One thing to write.
@@ -565,6 +565,8 @@ class ExpressionType < GraphWalk
     first = node.location
     last = node.end_location
     if first && last && first.line_number == @cursor.line && first.column_number == @cursor.column && last.line_number == @cursor.line && last.column_number == @last && !first.macro_expansion && @cursor.in_file?(first.filename)
+      # Parentheses have the type of what they end with.
+      node = node.expressions.last? || node if node.is_a?(Expressions)
       @found = @typed.visitor.type_of?(node)
     end
     @found.nil?

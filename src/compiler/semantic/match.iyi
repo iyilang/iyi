@@ -482,6 +482,44 @@ pub class CallMatch
     end
   end
 
+  def self.aliased_type(ts : TypeSystem, type : Type) : Type
+    found = ArgRestriction.unwrap_alias(ts, type)
+    found.is_a?(LookupError) ? type : found.as(Type)
+  end
+
+  # *signature* with the types recursive aliases stand for in place of the aliases, the positional ones before *upto*
+  # (all without one) and the named ones a parameter takes; nil when it holds none.
+  def self.unaliased(ts : TypeSystem, signature : CallSignature, definition : Def, upto : Int32?) : CallSignature?
+    types = signature.arg_types
+    named = signature.named_args
+    limit = upto && upto < types.size ? upto : types.size
+    held = false
+    i = 0
+    while i < limit && !held
+      held = types[i].is_a?(AliasType)
+      i += 1
+    end
+    held = named.any? { |entry| entry.type.is_a?(AliasType) && named_index(definition, entry.name) >= 0 } if named && !held
+    return nil unless held
+    plain = types.dup
+    i = 0
+    while i < limit
+      plain[i] = CallMatch.aliased_type(ts, types[i])
+      i += 1
+    end
+    if named
+      named = named.map do |entry|
+        taken = entry.type.is_a?(AliasType) && named_index(definition, entry.name) >= 0
+        taken ? NamedArgumentType.new(entry.name, CallMatch.aliased_type(ts, entry.type)) : entry
+      end
+    end
+    copy = CallSignature.new(signature.name, plain, named, signature.block)
+    copy.autocast_nodes = signature.autocast_nodes
+    copy.named_autocast_nodes = signature.named_autocast_nodes
+    copy.infer_class_vars = signature.infer_class_vars
+    copy
+  end
+
   def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil, preset : Hash(String, Type)? = nil) : MatchAttempt
     free_names = [] of String
     if definition.free_vars
@@ -498,6 +536,12 @@ pub class CallMatch
       return MatchAttempt.none
     end
 
+    # Hosted AliasType#restrict (restrictions.cr 1579-1583): an argument of a recursive alias's type is restricted, with
+    # nothing written too, as the type the alias stands for. What a `*Splat` or a `**`
+    # collects is not restricted.
+    unaliased = CallMatch.unaliased(ts, signature, definition, splat && splat_restriction.is_a?(Splat) ? splat : nil)
+    aliased = !unaliased.nil?
+    signature = unaliased if unaliased
     given = signature.arg_types.size
     prefix = splat ? splat.as(Int32) : count
     return MatchAttempt.none if !splat && given > count
@@ -584,7 +628,7 @@ pub class CallMatch
     # have a default.
     matched = [] of Type
     declared = [] of Type
-    exact = true
+    exact = !aliased
     # The free names the restrictions of the arguments before this one bound (hosted's has_unbound_free_var? is false
     # for them), for the union restriction that writes two names that are still unbound.
     opened = [] of String

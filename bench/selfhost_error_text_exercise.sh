@@ -53,6 +53,9 @@ import glob, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 out, jobs, command = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 programs = sorted(glob.glob("*.iyi"))
+only = os.environ.get("ONLY", "").split()
+if only:
+    programs = [p for p in programs if p[:-4] in only]
 
 def one(job):
     name, mode = job
@@ -93,6 +96,7 @@ told_the_same() {
     --target "$PORT_TARGET" || return 2
   for program in "$FIXTURES"/*.iyi; do
     program="$(basename "$program" .iyi)"
+    [ -z "${ONLY:-}" ] || [ "${ONLY#* $program }" != "$ONLY" ] || continue
     for mode in plain trace; do
       if [ "$mode" = trace ] && [ "${TRACE_OPEN#* $program }" != "$TRACE_OPEN" ]; then
         cmp -s "$WORK/hosted/$program.$mode" "$WORK/$name.texts/$program.$mode" || continue
@@ -110,6 +114,13 @@ told_the_same() {
   done
   rm -rf "$WORK/$name$EXE" "$WORK/$name.texts"
   [ "$differ" -eq 0 ] || { echo "decisive: $differ texts differ"; return 1; }
+}
+
+# told_only NAME PROGRAM...: as told_the_same, of these programs alone.
+told_only() {
+  local name="$1"
+  shift
+  ONLY=" $* " told_the_same "$name"
 }
 
 echo "== 1. The port tells every program of bench/fixtures/error_text as hosted does"
@@ -255,6 +266,54 @@ prove_mutation "a splat target takes any one value" "$SEMANTIC/main_visitor.iyi"
   '    if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) }' \
   '    if false && (node.targets.any? { |target| target.is_a?(Splat) }' \
   -- told_the_same splat_target_array || status=1
+prove_mutation "no claim on module state is proven" "$SEMANTIC/spawn_notes.iyi" \
+  '    ReachProof.run(visitor, root, analysis)' \
+  '    nil' \
+  -- told_only claim_thread_write claim_thread_write || status=1
+prove_mutation "a thread the program starts is no parallel task" "$SEMANTIC/reach_proof.iyi" \
+  '      return true if owner.instance_type.to_s == "IyiThread"' \
+  '      return false if owner.instance_type.to_s == "IyiThread"' \
+  -- told_only claim_thread_write claim_thread_write || status=1
+prove_mutation "a lock guards nothing" "$SEMANTIC/reach_proof.iyi" \
+  '      return const ? ReachLock.new(const.object_id, const.name) : nil' \
+  '      return nil' \
+  -- told_only accept_claim_locked accept_claim_locked || status=1
+prove_mutation "the other blocks that reach module state are not counted" "$SEMANTIC/spawn_notes.iyi" \
+  '      known.blocks.add(place.to_s)' \
+  '      nil' \
+  -- told_only reach_gathered reach_gathered || status=1
+prove_mutation "any module may pin a unit" "$SEMANTIC/unsafe_check.iyi" \
+  '(named = node.named_args) && named.any? { |argument| argument.name == "pinned" }' \
+  'false && (named = node.named_args) && named.any? { |argument| argument.name == "pinned" }' \
+  -- told_only pinned_unmarked pinned_unmarked || status=1
+prove_mutation "a type that holds itself is asked in any order" "$SEMANTIC/unsafe_check.iyi" \
+  '        @pointer_pending[id] = low' \
+  '        @pointer[id] = false' \
+  -- told_only unsafe_looped_alias unsafe_looped_alias || status=1
+prove_mutation "an import in a type's body is the file's" "$SEMANTIC/top_level.iyi" \
+  $'    return nil if type.is_a?(SemanticProgram) || type.iyi_unit\n    tables' \
+  $'    return nil if type.is_a?(ModuleType)\n    tables' \
+  -- told_only import_in_body_def import_in_body_def || status=1
+prove_mutation "a hook's text has no name" "$SEMANTIC/inline_macros.iyi" \
+  'MacroTexts.add(hook ? hook.name : "macro_#{site.object_id}"' \
+  'MacroTexts.add("macro_#{site.object_id}"' \
+  -- told_only hook_inherited hook_inherited || status=1
+prove_mutation "a class body's class variables are nobody's" "$SEMANTIC/spawn_placement.iyi" \
+  '    @share.body = @visitor.body_scopes[node]?' \
+  '    nil' \
+  -- told_only spawn_multi_assign_class spawn_multi_assign_class || status=1
+prove_mutation "a target of a multiple assignment stands at the first" "$SEMANTIC/literal_expander.iyi" \
+  $'    written.at(inner)\n' \
+  $'' \
+  -- told_only spawn_multi_assign spawn_multi_assign || status=1
+prove_mutation "a value handed to other threads is told at its call" "$SEMANTIC/spawn_placement.iyi" \
+  '        @share.witness = value' \
+  '        @share.witness = call' \
+  -- told_only share_crossing_place share_crossing_place || status=1
+prove_mutation "a spawn's old spelling is an unknown name" "$SEMANTIC/main_visitor.iyi" \
+  '    if retired = retired_spawn(call_node, name, owner)' \
+  '    if false && (retired = retired_spawn(call_node, name, owner))' \
+  -- told_only spawn_parallel_retired spawn_parallel_retired || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

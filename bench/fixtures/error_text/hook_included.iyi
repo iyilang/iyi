@@ -1,0 +1,13 @@
+module Named
+  macro included
+    def title : String
+      hammer
+    end
+  end
+end
+
+class Saw
+  include Named
+end
+
+puts Saw.new.title

@@ -1311,6 +1311,12 @@ union_storage_port() {
 macro_numbers_port() {
   prelude_port macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi
 }
+top_self_port() {
+  prelude_port top_self "$REPO/bench/fixtures/compile_top_self" main.iyi
+}
+import_in_body_port() {
+  prelude_port import_in_body "$REPO/bench/fixtures/compile_import_in_body" main.iyi
+}
 # The address of a constant and of another object's variable, a value that never comes, an uninitialized class variable.
 storage_places_port() {
   prelude_port storage_places "$REPO/bench/fixtures/compile_storage_places" main.iyi \
@@ -3055,6 +3061,26 @@ if prelude_shipped settled_returns "$REPO/bench/fixtures/compile_settled_returns
 else
   echo "  FAIL: the values a block returns while its writer settles diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_settled_returns.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped top_self "$REPO/bench/fixtures/compile_top_self" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_top_self.txt")" = "$(printf '1\n2\n3\n7\n4\n5\n3\nby a macro')" ] \
+   && top_self_port; then
+  echo "  compile_top_self: identical stdout ($(tr -d '\r' < "$WORK/out_cr_top_self.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the defs on self of a file's top level diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_top_self.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_in_body "$REPO/bench/fixtures/compile_import_in_body" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_in_body.txt")" = "$(printf "7\n7\n8\n1\ntool\ntool\ntool\nthe file's tool")" ] \
+   && import_in_body_port; then
+  echo "  compile_import_in_body: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_in_body.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the names an import in a type's body brings diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_import_in_body.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -7661,6 +7687,18 @@ mutate_compiler_source "a macro's remainder by zero is answered" \
   '    return result.as(MathError).message if result.is_a?(MathError)' \
   '    return NumberLiteral.new("0", NumberKind::I32) if result.is_a?(MathError)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi" --prelude
+mutate_compiler_source "a def on self of a file's top level is a method of the program's class" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'target_type = @current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass' \
+  'target_type = @current_type.metaclass' \
+  -- check_port_fn top_self_port
+mutate_compiler_source "what a type's body imports is found after the file's own" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil if type.is_a?(SemanticProgram) || type.iyi_unit
+    tables' \
+  '    return nil if type.is_a?(ModuleType)
+    tables' \
+  -- check_port_fn import_in_body_port
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

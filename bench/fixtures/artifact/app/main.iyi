@@ -2,6 +2,7 @@ module app/main
 
 import app/shapes::{Box, Gallery, Shape, Stack, Color, LIMIT, describe, shout}
 import app/deep/uses::{total}
+import app/claims::{codes, lent, lent_size, name, names, plain, reg, shown, text}
 
 struct Disc
 end
@@ -24,4 +25,6 @@ gallery = Gallery.new
 gallery.hang(box)
 gallery.hang(Disc.new)
 puts gallery.total, gallery.full?
+name("b")
+puts codes, names, shown, lent.size, lent_size, text, plain, reg
 shout("done")

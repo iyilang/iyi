@@ -1,0 +1,5 @@
+class Shed
+  import parts/tools::{Tool}
+end
+
+puts Tool.new.is_a?(Reference)

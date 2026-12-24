@@ -245,6 +245,7 @@ src/compiler/semantic/method_lookup.iyi verify
 src/compiler/semantic/new.iyi verify
 src/compiler/semantic/normalizer.iyi verify
 src/compiler/semantic/owner_trace.iyi verify
+src/compiler/semantic/reach_proof.iyi verify
 src/compiler/semantic/recursive_struct_checker.iyi verify
 src/compiler/semantic/restrictions.iyi verify
 src/compiler/semantic/share_boundary.iyi declarations

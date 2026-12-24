@@ -60,6 +60,18 @@ pub class ShareFacts
     ShareWitness.new(self).witness(type)
   end
 
+  # The program's built-in value types hosted types as IntegerType, FloatType, CharType, BoolType, SymbolType and
+  # UInt64x2Type (share.cr:57), which this port declares as plain struct types.
+  def builtin_value?(type : Type) : Bool
+    ["Bool", "Char", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128", "Float32", "Float64", "Symbol", "UInt64x2"].any? do |name|
+      if builtin = type.program.types[name]?
+        builtin.object_id == type.object_id
+      else
+        false
+      end
+    end
+  end
+
   # " (module `dep/config`)" when the class *type* has the field *name* from is declared in another module than the file
   # asking; empty when nothing asked, and for a type no module declares.
   def declared_in(type : Type, name : String) : String
@@ -410,7 +422,7 @@ class ShareWitness
       return type.share_trusted ? nil : structural(type)
     elsif type.is_a?(NonGenericClassType)
       return nil if type.share_trusted || type.object_id == type.program.string_type.object_id
-      return nil if primitive_class?(type)
+      return nil if @facts.builtin_value?(type)
       return structural(type)
     elsif type.is_a?(GenericModuleInstanceType) || type.is_a?(ModuleType)
       # Hosted share.cr: a module as a value's type is its including types; a bare module has no fields.
@@ -419,18 +431,6 @@ class ShareWitness
       unsure("#{TypeRenderer.type_name(type)} has no Share rule in this port")
     end
     nil
-  end
-
-  # The program's built-in value types hosted types as IntegerType, FloatType, CharType, BoolType, SymbolType and
-  # UInt64x2Type (share.cr:57), which this port declares as plain struct types.
-  def primitive_class?(type : Type) : Bool
-    ["Bool", "Char", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128", "Float32", "Float64", "Symbol", "UInt64x2"].any? do |name|
-      if builtin = type.program.types[name]?
-        builtin.object_id == type.object_id
-      else
-        false
-      end
-    end
   end
 
   def structural(type : Type) : String?

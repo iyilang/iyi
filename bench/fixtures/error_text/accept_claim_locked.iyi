@@ -1,0 +1,23 @@
+import std/mutex::{Mutex}
+
+GATE = Mutex.new { 0 }
+
+@[SafeReach("behind GATE")]
+COUNTS = [0]
+
+def push : Nil
+  COUNTS << 1
+end
+
+def bump : Nil
+  GATE.lock { |n| push; n }
+end
+
+def size : Int32
+  COUNTS.size
+end
+
+group do |g|
+  4.times { g.spawn { bump } }
+end
+GATE.lock { |n| puts size; n }

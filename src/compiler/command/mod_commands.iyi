@@ -17,7 +17,6 @@ import compiler/mod/resolver::{Edge, Resolved, Selection}
 import compiler/mod/sum::{Sum, SumChecker}
 import compiler/mod/zip::{ModZip, ZipWriter}
 import std/file::{File}
-import std/file_utils::{FileUtils}
 import std/dir::{Dir}
 import std/json::{JSON}
 import std/semantic_version::{SemanticVersion}
@@ -178,9 +177,10 @@ pub class ModCommands
       Fetcher.store_download(info, Fetcher.info(path, requirement.version))
       Fetcher.store_download(mod, text)
       Dir.mkdir_p(File.dirname(zip))
-      temp = Fetcher.tempname("module-", File.dirname(zip)) + ".zip"
+      temp = ModErrors.unsettled(Fetcher.tempname("module-", File.dirname(zip)) + ".zip")
       ZipWriter.write(dir, path, version, temp)
       File.rename(temp, zip)
+      ModErrors.settled(temp)
       if json
         lines << "{\"Path\":#{JSON.to_json(path)},\"Version\":#{JSON.to_json(version)},\"Info\":#{JSON.to_json(info)}," \
                  "\"Mod\":#{JSON.to_json(mod)},\"Zip\":#{JSON.to_json(zip)},\"Dir\":#{JSON.to_json(dir)}," \
@@ -225,10 +225,10 @@ pub class ModCommands
       if manifest
         actual = Sum.manifest_hash(File.read(cached))
       else
-        scratch = Fetcher.tempname("iyi-verify", Dir.tempdir)
+        scratch = Fetcher.staging("iyi-verify", Dir.tempdir)
         ModZip.extract(cached, path, spelled, scratch)
         actual = Sum.tree_hash(scratch)
-        FileUtils.rm_rf(scratch)
+        ModErrors.discard(scratch)
       end
       Sum.changed(key, sum_path, expected, actual) unless actual == expected
     end

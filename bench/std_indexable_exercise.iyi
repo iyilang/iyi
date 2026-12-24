@@ -15,6 +15,8 @@ module bench/std_indexable_exercise
 import std/indexable::{Indexable, IndexableMutable}
 import std/enumerable::{Enumerable}
 import std/random::{Random}
+import std/deque::{Deque}
+import std/gc::{GC}
 
 # Minimal custom sequence implementing ONLY the two requirements.
 # Does NOT implement `def each`. Indexable supplies `def each`, which then
@@ -448,5 +450,66 @@ zipped = [] of String
 [1, 2].zip(["x", "y", "z"]) { |n, s| zipped << "#{n}#{s}" }
 assert_equal "1x,2y", zipped.join(","), "zip with a block: as many pairs as this array holds"
 puts "  each_cartesian and zip with a block hand pairs over without an array of them"
+
+# A slot an element was taken out of is zero, so a walk that hands its
+# elements to a block asks for the size again before it reads the next: the
+# block may have taken some out. Walking from the back and deleting is how
+# a list is thinned, and `delete` takes out every equal element, not one.
+def lengths : Array(String)
+  ["a", "bb", "ccc", "dddd", "eeeee", "ffffff", "ggggggg"]
+end
+
+thinned = ["one", "dead", "two", "dead"]
+met = [] of String
+thinned.reverse_each { |x| met << x; thinned.delete("dead") if x == "dead" }
+assert_equal "dead,two,one", met.join(","), "reverse_each: passes over what its block took out"
+assert_equal "one,two", thinned.join(","), "reverse_each: what its block left"
+emptied = Deque(String).new
+lengths.each { |x| emptied.push(x) }
+met.clear
+emptied.reverse_each { |x| met << x; emptied.clear }
+assert_equal "ggggggg", met.join(","), "reverse_each: a deque its block empties"
+sought = lengths
+assert_true(sought.rindex { |x| sought.clear; x.size == 1 }.nil?, "rindex: passes over what its block took out")
+sought = lengths
+assert_true(sought.bsearch_index { |x| sought.truncate(0, 1) if sought.size > 1; x.size > 4 }.nil?, "bsearch_index: passes over what its block took out")
+numbers = [1, 2, 3, 4, 5, 6, 7]
+sevens = 0
+found = numbers.bsearch do |x|
+  sevens = sevens + 1 if x == 7
+  numbers.pop if sevens == 2
+  x == 7
+end
+assert_true(found.nil? && numbers.size == 6, "bsearch: an element its block took out is not answered")
+sought = lengths
+assert_true(!lengths.equals?(sought) { |x, y| sought.clear; x.size == y.size }, "equals?: an array its block empties is not equal")
+sought = lengths
+sought.delete_if { |x| sought.clear if x.size == 3; false }
+assert_equal "", sought.join(","), "delete_if: what its block took out stays out"
+puts "  a block may take elements out of what it is walked over"
+
+# And what `clear`, `delete_at` and `delete_if` take out is let go of: each
+# left it in the buffer, which the collector scans whole (#439).
+TEXT_SIZE = 262000
+
+@[NoInline]
+def bytes_alive : Int32
+  GC.collect
+  GC.stats.bytes_kept_by_last_sweep.to_i32
+end
+
+@[NoInline]
+def lets_go(what : String, left : Int32, &emptied : Array(String) -> Array(String)) : Nil
+  before = bytes_alive
+  kept_array = emptied.call(Array(String).new(16) { |i| i.to_s + "x" * TEXT_SIZE })
+  kept = (bytes_alive - before) // TEXT_SIZE
+  assert_true(kept_array.size == left, "#{what}: what is left")
+  assert_true(kept < left + 4, "#{what} lets go of what it took out (#{kept} of 16 texts alive)")
+end
+
+lets_go("clear", 0) { |a| a.clear }
+lets_go("delete_at", 1) { |a| 15.times { a.delete_at(0) }; a }
+lets_go("delete_if", 1) { |a| a.delete_if { |x| x[0] != '7' } }
+puts "  clear, delete_at and delete_if let go of what they took out"
 
 puts "all indexable checks passed"

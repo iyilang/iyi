@@ -81,6 +81,7 @@ class Array(T)
   # :nodoc:
   @[Unsafe(call: "every element below the new size is written before it is read, and the size is within the capacity")]
   def unsafe_set_size(size : Int32) : Nil
+    (@buffer + size).forget(@size - size) if size < @size
     @size = size
   end
 
@@ -348,9 +349,10 @@ class Array(T)
     best_key = yield best
     index = 1
     while index < @size
-      key = yield @buffer.array_at(index)
+      value = @buffer.array_at(index)
+      key = yield value
       if best_key < key || (key.is_a?(Float) && key != key && best_key == best_key)
-        best = @buffer.array_at(index)
+        best = value
         best_key = key
       end
       index = index + 1
@@ -364,9 +366,10 @@ class Array(T)
     best_key = yield best
     index = 1
     while index < @size
-      key = yield @buffer.array_at(index)
+      value = @buffer.array_at(index)
+      key = yield value
       if key < best_key || (key.is_a?(Float) && best_key != best_key && key == key)
-        best = @buffer.array_at(index)
+        best = value
         best_key = key
       end
       index = index + 1
@@ -378,7 +381,9 @@ class Array(T)
   def pop : T
     raise "pop of an empty array" if empty?
     @size = @size - 1
-    @buffer.array_at(@size)
+    value = @buffer.array_at(@size)
+    @buffer.array_forget(@size)
+    value
   end
 
   # The last element or nil, the stack's twin of `shift?`: `while item =
@@ -391,12 +396,13 @@ class Array(T)
   # than the rest moving down: moving them made draining a queue quadratic,
   # and `while item = queue.shift?` - how the prelude says a queue is
   # drained - took 1.6 s over 100,000 items. The slot stepped past is still
-  # the buffer's chunk, which the collector keeps by the pointer into it,
-  # and the next growth copies only what is left.
+  # in the chunk the collector keeps by the pointer into it, so it is let
+  # go of as `pop`'s is, and the next growth copies only what is left.
   def shift : T
     raise "shift of an empty array" if empty?
 
     value = @buffer.array_at(0)
+    @buffer.array_forget(0)
     @buffer = @buffer + 1
     @size = @size - 1
     @capacity = @capacity - 1
@@ -519,14 +525,7 @@ class Array(T)
   # question, so it never panics.
   def first(n : Int32) : Array(T)
     raise "negative count: #{n}" if n < 0
-    count = n < @size ? n : @size
-    result = Array(T).new(count)
-    index = 0
-    while index < count
-      result << @buffer.array_at(index)
-      index = index + 1
-    end
-    result
+    copy_span(0, n < @size ? n : @size)
   end
 
   # The last `n`, in their order, or all of them when there are fewer.
@@ -595,7 +594,7 @@ class Array(T)
         kept = kept + 1
       end
     end
-    @size = kept
+    unsafe_set_size(kept) if kept < @size
     found
   end
 
@@ -737,11 +736,7 @@ class Array(T)
   # *other* is refused at its first missing index, as the other library does.
   def zip(other : Array(U)) : Array(Tuple(T, U)) forall U
     result = Array(Tuple(T, U)).new(@size)
-    index = 0
-    while index < @size
-      result << {@buffer.array_at(index), other[index]}
-      index = index + 1
-    end
+    zip(other) { |mine, its| result << {mine, its} }
     result
   end
 
@@ -785,9 +780,7 @@ class Array(T)
   end
 
   def dup : Array(T)
-    copy = Array(T).new(@size)
-    copy.append(@buffer, @size)
-    copy
+    copy_span(0, @size)
   end
 
   def ==(other : Array(T)) : Bool
@@ -889,7 +882,7 @@ class Array(T)
       @buffer.array_put(index + at, yield at)
       at = at + 1
     end
-    @size = final
+    unsafe_set_size(final)
   end
 
   # An array spliced into itself is read from a copy: the move that makes
@@ -903,6 +896,8 @@ class Array(T)
   # is dropped in front, as `shift` steps past one element, so nothing is
   # moved.
   private def keep_span(start : Int32, count : Int32) : Array(T)
+    unsafe_set_size(start + count)
+    @buffer.forget(start)
     @buffer = @buffer + start
     @capacity = @capacity - start
     @size = count
@@ -952,5 +947,14 @@ struct Pointer(T)
 
   def array_put(offset : Int32, value : T) : T
     (self + offset.to_i64).array_slot = value
+  end
+
+  # *count* elements taken out, a million a run as `copy_from` copies.
+  def forget(count : Int32) : Nil
+    while count > 1048576
+      count = count - 1048576
+      (self + count).forget_run(1048576_i64)
+    end
+    forget_run(count.to_i64)
   end
 end

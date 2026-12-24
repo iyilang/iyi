@@ -11366,6 +11366,30 @@ struct Pointer(T)
   end
 end
 
+# iyi: what an array or a table has taken out, zeroed: *count* elements, or
+# the one at *offset*. The collector scans a chunk whole, past the size and
+# what `shift` stepped over, and what a slot still named stayed alive with
+# the array (#439). The compiler writes these, as it knows whether a `T`
+# holds a pointer: where none does the chunk is never scanned, and nothing
+# is written. No write barrier: that shades what a store makes reachable,
+# and a zero makes nothing so. What the slot named is on the taker's stack,
+# which the last stop of a mark reads, or is stored through a barrier of its
+# own.
+struct Pointer(T)
+  @[Primitive(:pointer_forget)]
+  def forget_run(count : Int64) : Nil
+  end
+
+  # One slot, tagged as an element where it is one scalar (array_tbaa.cr).
+  @[Primitive(:pointer_forget)]
+  def array_slot_forget : Nil
+  end
+
+  def array_forget(offset : Int32) : Nil
+    (self + offset.to_i64).array_slot_forget
+  end
+end
+
 # iyi: weak references (GC_DESIGN.md, "Weak References"), the mechanism
 # under std/weak_ref. A weak reference is a *cell*: eight bytes of atomic
 # memory - which no collector here scans - holding the target's address.

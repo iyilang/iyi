@@ -107,24 +107,20 @@ class Hash(K, V)
 
   # The value the key had, or nil. The entry is marked gone where it
   # stands, so the order of what remains is the order it went in, and its
-  # index slot becomes a tombstone. `each` starts past the gone at the
-  # front: from entry 0, taking the oldest key and deleting it until none
-  # was left stepped over every one gone before, 197 ms for 40,000.
+  # key and value are let go of; its index slot becomes a tombstone. `each`
+  # starts past the gone at the front: from entry 0, taking the oldest key
+  # and deleting it until none was left stepped over every one gone before,
+  # 197 ms for 40,000.
   def delete(key : K) : V?
     return nil if @capacity == 0
     slot = slot_for(key)
     entry = @index[slot]
     return nil if entry < 0
     value = @values[entry]
-    if @gone.address == 0_u64
-      @gone = Pointer(Bool).malloc(@capacity.to_u64)
-      index = 0
-      while index < @capacity
-        @gone[index] = false
-        index = index + 1
-      end
-    end
+    @gone = Pointer(Bool).malloc(@capacity.to_u64) if @gone.address == 0_u64
     @gone[entry] = true
+    @keys.array_forget(entry)
+    @values.array_forget(entry)
     while @first < @used && @gone[@first]
       @first = @first + 1
     end

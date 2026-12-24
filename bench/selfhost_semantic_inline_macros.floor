@@ -127,7 +127,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 18
 src/compiler/lower/preempt.iyi 49
 # file shrank: the file holds 94 declarations and every one agrees; this row was 95 while the file held more
-src/compiler/lower/primitives.iyi 102
+src/compiler/lower/primitives.iyi 104
 # file shrank: the file holds 15 declarations and every one agrees; this row was 16 while the file held more
 src/compiler/lower/proc.iyi 15
 src/compiler/lower/program.iyi 55
@@ -320,7 +320,7 @@ src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 32
 src/compiler/types/types.iyi 316
 src/compiler/types/unification.iyi 8
-src/iyi/array.iyi 104
+src/iyi/array.iyi 105
 src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7
@@ -342,9 +342,9 @@ src/iyi/io.iyi@windows 49
 src/iyi/macros.iyi 1
 src/iyi/number.iyi 50
 src/iyi/object.iyi 26
-src/iyi/prelude.iyi 757
-src/iyi/prelude.iyi@darwin 770
-src/iyi/prelude.iyi@windows 862
+src/iyi/prelude.iyi 760
+src/iyi/prelude.iyi@darwin 773
+src/iyi/prelude.iyi@windows 865
 src/iyi/primitives.iyi 575
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13

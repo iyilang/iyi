@@ -128,7 +128,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 33
 src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
-src/compiler/lower/primitives.iyi 168
+src/compiler/lower/primitives.iyi 170
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 50
 # file shrank: the file holds 116 nodes and every one matches; this row was 119 while the file held more
@@ -324,7 +324,7 @@ src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 59
 src/compiler/types/types.iyi 329
 src/compiler/types/unification.iyi 20
-src/iyi/array.iyi 118
+src/iyi/array.iyi 119
 src/iyi/atomic.iyi 10
 src/iyi/chaos.iyi 0
 src/iyi/chaos_points.iyi 0
@@ -343,7 +343,7 @@ src/iyi/io.iyi@windows 63
 src/iyi/macros.iyi 5
 src/iyi/number.iyi 40
 src/iyi/object.iyi 30
-src/iyi/prelude.iyi 143
+src/iyi/prelude.iyi 148
 src/iyi/primitives.iyi 45
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13

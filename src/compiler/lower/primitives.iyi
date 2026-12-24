@@ -153,7 +153,7 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_cla
     end
     return
   end
-  if name == "pointer_malloc" || name == "pointer_new" || name == "pointer_realloc" || name == "pointer_diff" || name == "pointer_get" || name == "pointer_set" || name == "pointer_add" || name == "pointer_address"
+  if name == "pointer_malloc" || name == "pointer_new" || name == "pointer_realloc" || name == "pointer_forget" || name == "pointer_diff" || name == "pointer_get" || name == "pointer_set" || name == "pointer_add" || name == "pointer_address"
     lower_pointer_primitive(low, node, name.as(String))
     return
   end
@@ -749,8 +749,9 @@ end
 # prepare_call_args does. `pointer_new` is a class method: its call's receiver (the metaclass) is not
 # lowered, and its argument is the address. `pointer_malloc` is a class method too: its argument is the count. Ported: `pointer_address` (ptr2int to Int64), `pointer_add` (a
 # gep of the element type, `pointer_new`, `pointer_get`, and `pointer_set`.
-# `pointer_realloc` uses the program's `realloc64` or C `realloc`; `pointer_diff`
-# divides the byte difference by the embedded element size.
+# `pointer_realloc` uses the program's `realloc64` or C `realloc`; `pointer_forget`
+# zeroes one element, or a count of them, when their type holds a pointer;
+# `pointer_diff` divides the byte difference by the embedded element size.
 pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
   wants = low.needs_value
   low.needs_value = true
@@ -813,6 +814,11 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
   end
   if name == "pointer_realloc"
     low.last = pointer_realloc_value(low, elem, values[0], values[1])
+    return
+  end
+  if name == "pointer_forget"
+    pointer_forget_elements(low, elem, values[0], values[1]?)
+    low.last = llvm_nil(low)
     return
   end
   if name == "pointer_address"
@@ -906,14 +912,7 @@ pub def pointer_malloc_value(low : Lowerer, elem : Type, count : Value) : Value
     pending_visit_node("Pointer#malloc with a count that is not the size type (hosted generic_array_malloc: builder.mul of the size and the count)")
     return low.builder.const_null_pointer
   end
-  elem_ir = low.typer.llvm_embedded_type(elem)
-  bytes = sizeof_expr(low, elem_ir)
-  size = bytes
-  if count.is_a?(Inst) && count.as(Inst).op == Op::ConstInt && count.as(Inst).aux_int == 0_i64
-    size = low.builder.const_int(low.typer.size_t, 0_i64)
-  elsif !(count.is_a?(Inst) && count.as(Inst).op == Op::ConstInt && count.as(Inst).aux_int == 1_i64)
-    size = low.builder.mul(bytes, count)
-  end
+  size = elements_size(low, elem, count)
   suffix = has_inner_pointers?(elem) ? "malloc64" : "malloc_atomic64"
   prog_alloc = program_allocator(low, suffix)
   callee = prog_alloc.nil? ? c_malloc_function(low) : prog_alloc.as(Function)
@@ -922,6 +921,38 @@ pub def pointer_malloc_value(low : Lowerer, elem : Type, count : Value) : Value
     memset_size(low, ptr, size)
   end
   ptr
+end
+
+# The bytes of *count* elements: hosted's `builder.mul type.size, count`, which LLVM folds for a count of zero or one.
+def elements_size(low : Lowerer, elem : Type, count : Value) : Value
+  bytes = sizeof_expr(low, low.typer.llvm_embedded_type(elem))
+  if count.is_a?(Inst) && count.as(Inst).op == Op::ConstInt
+    return low.builder.const_int(low.typer.size_t, 0_i64) if count.as(Inst).aux_int == 0_i64
+    return bytes if count.as(Inst).aux_int == 1_i64
+  end
+  low.builder.mul(bytes, count)
+end
+
+# The hosted `codegen_primitive_pointer_forget` (primitives.cr): nothing when the element's type holds no pointer; one
+# element a store of its type's zero, which opt/cse.iyi classes as an array's element when it is a pointer, where it takes
+# a memset for a write of anything; a memset of one that travels through memory, or of *count* of them. The count is the
+# Int64 argument, which is as wide as the size type; any other width is refused.
+def pointer_forget_elements(low : Lowerer, elem : Type, ptr : Value, count : Value?) : Nil
+  return unless has_inner_pointers?(elem)
+  elem_ir = low.typer.llvm_embedded_type(elem)
+  if count.nil?
+    if low.typer.passed_indirectly?(elem)
+      memset_size(low, ptr, sizeof_expr(low, elem_ir))
+    else
+      store_aligned(low, elem_ir.pointer? ? low.builder.const_null_pointer : low.builder.const_zero(elem_ir), ptr)
+    end
+    return
+  end
+  if count.type != low.typer.size_t
+    pending_visit_node("Pointer#forget_run with a count that is not the size type (hosted codegen_primitive_pointer_forget: size_t of the product)")
+    return
+  end
+  memset_size(low, ptr, elements_size(low, elem, count))
 end
 
 # The hosted `codegen_primitive_pointer_realloc` (primitives.cr 951-958) and `realloc` (codegen.cr 3352): the count times

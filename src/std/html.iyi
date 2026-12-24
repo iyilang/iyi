@@ -16,18 +16,21 @@
 #   references, leaving anything that is not one as written.
 # * `HTML.named_entity_codepoint`: the code point one entity name stands
 #   for.
+# * `HTML.named_entity`: the characters one entity name stands for, or nil.
 #
 # Nothing here fails or panics: every input has an answer. A reference to
 # a code point that cannot be text (zero, a surrogate, past U+10FFFF) becomes
 # U+FFFD, and an unknown name stays as written.
 #
 # The named references are the 253 of HTML 4.01 and XML (Latin-1,
-# currency, Greek, mathematical symbols, punctuation and markup), not the
-# 2,100-odd of HTML5. Without their `;` only the legacy names HTML5 also
-# reads that way match (`&amp`, `&lt`, `&gt`, `&quot` and the Latin-1
-# names, U+00A0 to U+00FF), the longest first. This is not an HTML parser
-# or sanitiser: escaping does not make text safe inside a `<script>` or
-# `<style>` element, an unquoted attribute, or a URL. For XML see std/xml.
+# currency, Greek, mathematical symbols, punctuation and markup). For the
+# 2,125 named references of HTML5, including names that stand for two code
+# points, import std/html5_entities. Without their `;` only the legacy
+# names HTML5 also reads that way match (`&amp`, `&lt`, `&gt`, `&quot` and
+# the Latin-1 names, U+00A0 to U+00FF), the longest first. This is not an
+# HTML parser or sanitiser: escaping does not make text safe inside a
+# `<script>` or `<style>` element, an unquoted attribute, or a URL. For
+# XML see std/xml.
 
 @[Unsafe("escaping and unescaping walk the bytes of the text through a raw pointer, for speed")]
 module std/html
@@ -35,10 +38,10 @@ module std/html
 # Named entity table decision:
 # We implement the complete 253-entity standard HTML 4.01 and XML set
 # (Latin-1, currency, Greek alphabet, mathematical symbols, punctuation, and markup).
-# HTML5 expanded named entities to over 2,100 variants, predominantly duplicate
-# obscure mathematical notation. The standard 253-entity set provides complete
-# coverage for standard web documents and prose while remaining within the SPEC III
-# footprint floor.
+# HTML5 expanded named entities to 2,125 entries, including 93 that stand for
+# two code points. The standard 253-entity set covers standard web documents
+# and prose while remaining within the SPEC III footprint floor; the full
+# HTML5 table lives in std/html5_entities and is opt-in.
 
 import std/text
 
@@ -148,7 +151,8 @@ pub struct HTML
 
   # The Unicode code point the named entity *name* stands for, without
   # its `&` and `;`, or -1 when the name is not one of the 253. Names are
-  # case-sensitive.
+  # case-sensitive. `named_entity` answers the characters as a string; for
+  # the HTML5 table, see `std/html5_entities`.
   #
   # ```iyi
   # import std/html::{HTML}
@@ -669,6 +673,29 @@ pub struct HTML
     end
   end
 
+  # The characters the named entity *name* stands for, without its `&` and
+  # `;`, or nil when the name is not one of the 253. Names are
+  # case-sensitive. Every name in this table is one code point; for HTML5's
+  # table, including names that stand for two code points, use
+  # `HTML5Entities.named_entity` in `std/html5_entities`.
+  #
+  # ```iyi
+  # import std/html::{HTML}
+  #
+  # HTML.named_entity("euro") # => "€"
+  # HTML.named_entity("Euro") # => nil
+  # HTML.named_entity("ngE")  # => nil
+  # ```
+  def self.named_entity(name : String) : String?
+    codepoint = named_entity_codepoint(name)
+    return nil if codepoint < 0
+    bytes = [] of UInt8
+    append_codepoint(bytes, codepoint)
+    String.new(bytes.size) do |buf|
+      buf.copy_from(bytes.to_unsafe, bytes.size)
+    end
+  end
+
   # Maps legacy Windows-1252 numeric entity codepoints 0x80..0x9F to Unicode.
   private def self.map_windows_1252(cp : Int32) : Int32
     case cp
@@ -762,7 +789,9 @@ pub struct HTML
   #
   # * the 253 named references (`&amp;`, `&copy;`, `&euro;`); only the
   #   legacy ones (`&amp`, `&copy`, the other Latin-1 names) without the
-  #   `;`, and the longest name that matches wins, so `&ltb` is `<b`;
+  #   `;`, and the longest name that matches wins, so `&ltb` is `<b`; for
+  #   HTML5's 2,125 names, including two-code-point ones, use
+  #   `HTML5Entities.unescape` from `std/html5_entities`;
   # * decimal (`&#60;`) and hexadecimal (`&#x3c;`, `&#X3C;`) references,
   #   the `;` optional;
   # * `&#128;` to `&#159;` read as Windows-1252, as browsers do (`&#150;`

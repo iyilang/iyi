@@ -1055,6 +1055,13 @@ pub class ClosureFacts
     frame
   end
 
+  # The frame a def is lowered with: the one of its analysis, or an empty one where the typing saw that nothing in the def
+  # closes over a variable.
+  def lowered_def(def_node : Def, self_type : Type?) : ClosureFrame
+    return add_frame(FrameKind::Def, def_node, nil) if ClosuredHints.closeless?(def_node) # closeless-def
+    analyse_def(def_node, self_type)
+  end
+
   def analyse_program(root : ASTNode) : ClosureFrame
     if frame = @frames[root]?
       return frame

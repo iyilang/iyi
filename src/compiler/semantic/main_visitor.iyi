@@ -11125,6 +11125,7 @@ pub class MainVisitor < TypeNodeHost
     @literal_def = saved_literal_def
     @literal_enclosing = saved_literal_enclosing
     @fun_literal_context = saved_fun_literal_context
+    ClosuredHints.note_typed(target_def)
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
     # A def with a declared return type that its own body reached again: those calls read what

@@ -4039,6 +4039,12 @@ mutate_compiler_source "a captured block typed before the hints is taken as it w
   '        holds = made.epoch == ClosuredHints.active.epoch' \
   '        holds = true' \
   -- check_port_fn closed_over_port
+# Only a def with no closure in its typed body is lowered without the closure analysis.
+mutate_compiler_source "a def that closes over a variable is lowered as one that does not" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    return add_frame(FrameKind::Def, def_node, nil) if ClosuredHints.closeless?(def_node) # closeless-def' \
+  '    return add_frame(FrameKind::Def, def_node, nil)' \
+  -- check_port_fn closed_over_port
 # A trait is a module: a test for it looks at the subclasses that implement it.
 mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
   "$REPO/src/compiler/types/intersect.iyi" \

@@ -142,7 +142,8 @@ pub class Compiler
   # block closes over and assigns again with the union of all its assignments, and which reads those are is known only
   # after the closure analysis: when it refused reads typed narrower and recorded the ones hosted binds
   # (ClosuredHints), the program is compiled again from source with those reads given the union, until nothing new is
-  # recorded. Hosted also types a call on a generic class over the instances the class has, and again each time it
+  # recorded. Most are found as soon as the body that closes over the variable is typed, which is then typed again by
+  # itself (ClosuredHints.adopt_in_place). Hosted also types a call on a generic class over the instances the class has, and again each time it
   # gets one, so a call typed before them (a definition probe's) ends up typed over all: a program refused for what such
   # a call may have caused is compiled again from source with the generic instances it makes made before anything is
   # typed (LateInstances). The refused run found them when it reached the end; one that stopped is followed by a
@@ -344,11 +345,12 @@ pub class Compiler
   end
 
   # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and the
-  # owners' tables hold types.
+  # owners' tables hold types, and the closure analysis's tables its defs.
   def forget_typed_program : Nil
     MacroTypeKeys.reset
     CallCover.reset
     OwnerTables.reset
+    ClosuredHints.forget_typed
     nil
   end
 

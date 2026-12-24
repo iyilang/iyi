@@ -1216,6 +1216,9 @@ union_class_macro_port() {
 leaf_arguments_port() {
   prelude_port leaf_arguments "$REPO/bench/fixtures/compile_leaf_arguments" main.iyi
 }
+generic_class_union_port() {
+  prelude_port generic_class_union "$REPO/bench/fixtures/compile_generic_class_union" main.iyi
+}
 # A class variable written `[] of Alias` or `{} of K => Alias` is typed by the aliases' types.
 classvar_alias_literal_port() {
   prelude_port classvar_alias_literal "$REPO/bench/fixtures/compile_classvar_alias_literal" main.iyi
@@ -2305,7 +2308,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2\n["1", "2"]')" ] \
    && free_nil_default_port; then
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
@@ -2367,8 +2370,17 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped generic_class_union "$REPO/bench/fixtures/compile_generic_class_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_class_union.txt")" = "$(printf 'box Box(T)\nor box (Box(T) | Kid)\nlid Box(T)\nor lid (Box(T) | Kid)\nor kid (Box(T) | Kid)')" ] \
+   && generic_class_union_port; then
+  echo "  compile_generic_class_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_class_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_class_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped classvar_alias_literal "$REPO/bench/fixtures/compile_classvar_alias_literal" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_classvar_alias_literal.txt")" = "$(printf '4\n2\nArray(Foo | Int32 | String | Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_classvar_alias_literal.txt")" = "$(printf '4\n2\nArray(Foo | Int32 | String | Nil)\nArray(Json)\nHash(String, Json)\n[[1]]\nInt32')" ] \
    && classvar_alias_literal_port; then
   echo "  compile_classvar_alias_literal: identical stdout ($(tr -d '\r' < "$WORK/out_cr_classvar_alias_literal.txt" | tr '\n' ' '))"
 else
@@ -5703,14 +5715,26 @@ mutate_compiler_source "T.class of a T bound to a union" \
   '    elsif false && bound_type.is_a?(UnionType)
 ' \
   -- check_port_fn union_metaclass_port
-mutate_compiler_source "an array literal class variable guess drops its alias" \
+mutate_compiler_source "a generic class in a union is named without its parameters" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  def member_name : String
+    to_s
+  end
+' \
+  '' -- check_port_fn generic_class_union_port
+mutate_compiler_source "a late instance over a metaclass is not made first" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "ch == '|' || ch == '.'" \
+  "ch == '|'" -- check_port_fn generic_class_union_port
+mutate_compiler_source "a class variable guess keeps the alias a literal writes" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '[virtual_guess(@program.remove_alias_if_simple(element))] of Type)' \
-  '[virtual_guess(element)] of Type)' -- check_port_fn classvar_alias_literal_port
-mutate_compiler_source "a hash literal class variable guess drops its aliases" \
+  '    found = @program.remove_alias_if_simple(found)
+' \
+  '' -- check_port_fn classvar_alias_literal_port
+mutate_compiler_source "a class variable guessed from a literal of a recursive alias loses the alias" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '[virtual_guess(@program.remove_alias_if_simple(key)), virtual_guess(@program.remove_alias_if_simple(value))] of Type)' \
-  '[virtual_guess(key), virtual_guess(value)] of Type)' -- check_port_fn classvar_alias_literal_port
+  '    found = @program.remove_alias_if_simple(found)' \
+  '    found = @program.remove_alias(found)' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "an old package spelling resolves in a path walk" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    t = moved_package_item(first_name, path) if t.nil?

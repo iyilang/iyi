@@ -1764,6 +1764,16 @@ if [ "$generic_missed_ok" -eq 1 ]; then
     $'    seen_at = typed_at\n    if notifier.is_a?(GenericClassType)' \
     $'    seen_at = typed_at\n    return missed unless notifier.is_a?(GenericClassType)\n    if notifier.is_a?(GenericClassType)' -- \
     refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
+  # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB: what the
+  # end of the typing compares to tell such a type.
+  prove_mutation "a call on a generic class value is not noted for a later instance" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' -- \
+    refuses_with_mutation_check pipeline_virtual_late_generic_twice "$GENERIC_MISSED_REFUSAL" || status=1
+  prove_mutation "a generic class in a union receiver is not replaced by its including types" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' -- \
+    refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
 fi
 # closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
 # hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
@@ -5065,11 +5075,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'  def call_needs_splat_expansion?(node : Call) : Bool\n    node.args.each do |arg|' \
     $'  def call_needs_splat_expansion?(node : Call) : Bool\n    return false if true\n    node.args.each do |arg|' -- \
     closure_run_mutation_check pipeline_splat_once || status=1
-  prove_mutation "a super's named arguments take the overloads of every ancestor" \
+  prove_mutation "a super's named arguments take the overloads of the nearest ancestor only" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id' \
-    $'        nil' -- \
-    builds_mutation_check pipeline_named_super "super with named arguments that several overloads accept" || status=1
+    $'      # The nearest ancestor\'s overload may take one member of an argument\'s union only: a farther one takes the rest.\n' \
+    $'      break if found\n' -- \
+    closure_run_mutation_check pipeline_named_super || status=1
   prove_mutation "a super in a def expanded for named arguments reads the expansion's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \
@@ -7614,14 +7624,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     'low.type_ids.type_id(inner) if inner.is_a?(UnionType)' \
     'low.type_ids.type_id(rt.as(NilableType).not_nil_type) if inner.is_a?(UnionType)' \
     -- prelude_mutation pipeline_generic_match || status=1
-  # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
-  # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.
-  prove_mutation "a call on a generic class value is not recalculated for a later instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' \
-    -- prelude_mutation pipeline_generic_narrow || status=1
-  prove_mutation "a generic class in a union receiver takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' \
-    -- prelude_mutation pipeline_generic_narrow || status=1
   # `when GB`'s subject, read by `it`, is a temporary typed GB: laid out as an i1 it is no pointer.
   prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
     '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \

@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""What the port does with a command line it leaves to `iyi-hosted`, the compiler built on Crystal, beside it (command/hosted).
+
+  selfhost_handover.py --port DIR --work DIR [--only NAME]...
+
+DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. A small program stands for iyi-hosted: it says how it was asked, reads
+its input and ends as it is told to. Every check has a name; --only runs those.
+"""
+import argparse
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+VERSION = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "IYI_VERSION")).read().strip()
+STAND_IN = r'''said = Program.env("STAND_IN") || "same"
+if Program.args == ["version"]
+  exit(3) if said == "broken"
+  puts "iyi #{said == "older" ? "0.1.0" : "VERSION"} (built on Crystal 1.0.0)"
+  exit(0)
+end
+puts "asked #{Program.args.inspect}"
+STDOUT.flush
+if said == "waits"
+  sleep(60000)
+end
+puts "read #{read_input.inspect}"
+STDERR.puts "told"
+exit(7)
+'''
+# A command line for each thing that is left to iyi-hosted, and what the sentence calls it.
+LEFT = [
+    ("migrate --out x src", "run `migrate`"),
+    ("bind", "run `bind`"),
+    ("tool bind -e App a.iyi", "run `tool bind`"),
+    ("daemon", "run `daemon`"),
+    ("run --sandbox a.iyi", "sandbox"),
+    ("test --list-imports", "--list-imports"),
+    ("build a.cr", "a.cr is no .iyi file"),
+    ("check a.cr", "a.cr is no .iyi file"),
+    ("vet a.cr", "a.cr is no .iyi file"),
+    ("build --crystal a.iyi", "--crystal"),
+    ("build --emit asm a.iyi", "--emit asm"),
+    ("build --ll a.iyi", "--ll"),
+    ("build --iyi-keep App a.iyi", "--iyi-keep"),
+    ("build --cross-compile --target aarch64-unknown-linux-gnu a.iyi", "aarch64-unknown-linux-gnu"),
+]
+
+
+class Checks:
+    def __init__(self, options):
+        self.options = options
+        self.bad = 0
+        self.ran = 0
+        self.dir = os.path.join(os.path.abspath(options.work), "handover")
+        shutil.rmtree(self.dir, ignore_errors=True)
+        os.makedirs(os.path.join(self.dir, "p", "lib", "shard"))
+        install = os.path.abspath(options.port)
+        self.bin = os.path.join(self.dir, "inst", "bin")
+        os.makedirs(self.bin)
+        shutil.copy2(os.path.join(install, "bin", "iyi" + EXE), self.bin)
+        self.iyi = os.path.join(self.bin, "iyi" + EXE)
+        self.beside = os.path.join(self.bin, "iyi-hosted" + EXE)
+        self.env = dict(os.environ, IYI_PATH=os.path.join(install, "share", "iyi", "src"), IYI_CACHE_DIR=os.path.join(self.dir, "cache"))
+        self.project = os.path.join(self.dir, "p")
+        for name, text in {"a.iyi": "puts 1\n", "a.cr": "puts 1\n", "stand_in.iyi": STAND_IN.replace("VERSION", VERSION)}.items():
+            with open(os.path.join(self.project, name), "w") as out:
+                out.write(text)
+        self.stand_in = os.path.join(self.dir, "stand_in" + EXE)
+        subprocess.run([self.iyi, "build", "-o", self.stand_in, "stand_in.iyi"], cwd=self.project, env=self.env, check=True)
+
+    def iyi_with(self, argv, said="same", stdin=b""):
+        ran = subprocess.run([self.iyi] + argv, cwd=self.project, env=dict(self.env, STAND_IN=said), input=stdin, capture_output=True, timeout=120)
+        return ran.returncode, ran.stdout.decode().replace("\r\n", "\n"), ran.stderr.decode().replace("\r\n", "\n")
+
+    def place(self, source):
+        if os.path.isdir(self.beside):
+            os.rmdir(self.beside)
+        elif os.path.exists(self.beside):
+            os.remove(self.beside)
+        if source:
+            shutil.copy2(source, self.beside)
+
+    def check(self, name, holds, seen=""):
+        if self.options.only and name not in self.options.only:
+            return
+        self.ran += 1
+        if not holds:
+            self.bad += 1
+            print(f"  FAILED: {name}: {seen}")
+
+    def refused(self, name, because, said="same", argv=("migrate", "--out", "x", "src")):
+        status, out, err = self.iyi_with(list(argv), said)
+        holds = status == 1 and out == "" and err.startswith("Error: this compiler does not ") and err.count("\n") == 1
+        self.check(name, holds and because in err and f"iyi {VERSION}" in err and self.bin in err, (status, out, err))
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__)
+    parser.add_argument("--port", required=True)
+    parser.add_argument("--work", required=True)
+    parser.add_argument("--only", action="append", default=[])
+    checks = Checks(parser.parse_args())
+
+    checks.place(None)
+    for line, what in LEFT:
+        checks.refused(f"none: {line}", what, argv=line.split(" "))
+    os.mkdir(checks.beside)
+    checks.refused("a directory of that name", "has none")
+
+    checks.place(checks.stand_in)
+    for line, _ in LEFT:
+        asked = line.split(" ")
+        shown = "[" + ", ".join(f'"{word}"' for word in asked) + "]"
+        seen = checks.iyi_with(asked, stdin=b"in put")
+        checks.check(f"handed: {line}", seen == (7, f'asked {shown}\nread "in put"\n', "told\n"), seen)
+    typed = ["run", "--sandbox", "a.iyi", "--", "a b", "", 'q"uote', "it's", "tail\\", "\u00e9", "*.iyi"]
+    seen = checks.iyi_with(typed)
+    said = 'asked ["run", "--sandbox", "a.iyi", "--", "a b", "", "q\\"uote", "it\'s", "tail\\\\", "\u00e9", "*.iyi"]\nread ""\n'
+    checks.check("the arguments arrive as they were typed", seen[:2] == (7, said), (seen, said))
+    seen = checks.iyi_with(["run", "a.iyi"])
+    checks.check("what the port does stays with it", seen == (0, "1\n", ""), seen)
+    seen = checks.iyi_with(["migrate", "--help"])
+    checks.check("help is the port's", seen[0] == 0 and "Usage: iyi migrate" in seen[1], seen)
+
+    checks.refused("another version", "is iyi 0.1.0", said="older")
+    checks.refused("one that fails", "is not that compiler", said="broken")
+    with open(checks.stand_in + ".txt", "w") as out:
+        out.write("no program\n")
+    checks.place(checks.stand_in + ".txt")
+    checks.refused("a file that is no program", "does not start")
+    checks.place(checks.iyi)
+    checks.refused("the port under that name", "is not that compiler")
+
+    checks.place(checks.stand_in)
+    child = subprocess.Popen([checks.iyi, "migrate", "--out", "x", "src"], cwd=checks.project, env=dict(checks.env, STAND_IN="waits"), stdout=subprocess.PIPE)
+    child.stdout.readline()
+    if WINDOWS:
+        # Ending the one ends the other: nothing holds the program's file any more.
+        child.kill()
+        child.wait()
+        time.sleep(1)
+        try:
+            os.remove(checks.beside)
+            ended = True
+        except PermissionError:
+            ended = False
+        checks.check("ending the port ends iyi-hosted", ended, "still running")
+    else:
+        child.send_signal(signal.SIGTERM)
+        checks.check("a signal ends it, and is the status", child.wait(30) == -signal.SIGTERM, child.returncode)
+    print(f"  {checks.ran - checks.bad} of {checks.ran} hand-over checks hold")
+    unknown = checks.options.only and checks.ran != len(checks.options.only)
+    if unknown:
+        print("  FAILED: a check of --only is not there")
+    return 1 if checks.bad or unknown else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

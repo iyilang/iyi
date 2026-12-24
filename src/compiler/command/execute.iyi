@@ -13,6 +13,7 @@ import compiler/command/doc::{DocCommand}
 import compiler/command/environment::{EnvironmentCommand}
 import compiler/command/fix::{FixCommand}
 import compiler/command/get::{GetCommand}
+import compiler/command/hosted::{HostedCompiler, LeftToHosted}
 import compiler/command/init::{InitCommand}
 import compiler/command/json_report::{JsonReport}
 import compiler/command/mcp::{McpServer}
@@ -102,27 +103,32 @@ pub class CommandExecutor
       return AffectedCheck.new(affected.split('\n'), Analysis.search_path(config_path).entries).run(options["json"]? == "true")
     end
     if command == "run" && options.has_key?("sandbox")
-      return fail("the self-hosted compiler does not run `run --sandbox` yet")
+      return HostedCompiler.take_over(LeftToHosted.new("run a program in a sandbox (`run --sandbox`)"))
     end
     if opts = result.compiler_options
       return build(opts, config_path, config_library) if command == "build"
       return run(opts, config_path) if command == "run"
       return check(opts, config_path) if command == "check"
-      return ToolCommands.run(command, opts, config_path) if ToolCommands.runs?(command)
+      if ToolCommands.runs?(command)
+        left = crystal(opts)
+        return left ? HostedCompiler.take_over(left) : ToolCommands.run(command, opts, config_path)
+      end
     end
     if command == "tool flags"
       paths = options["paths"]?
       return FlagsTool.run(paths ? paths.split('\n') : [] of String)
     end
-    fail("the self-hosted compiler does not run `#{command}` yet")
+    # An .iyi program is built from nothing in less time than a daemon's build of one takes.
+    aside = command == "daemon" ? ", which a build of .iyi files does not need" : ""
+    HostedCompiler.take_over(LeftToHosted.new("run `#{command}`#{aside}"))
   end
 
   # `iyi check`: the program typed and nothing built; the verdict is the exit code.
   def self.check(opts : CompilerOptions, config_path : String?) : Int32
-    read_stdin(opts)
     if reason = unsupported(opts)
-      return fail(reason)
+      return refuse(reason)
     end
+    read_stdin(opts)
     compile(opts, "check", config_path)
   end
 
@@ -131,9 +137,14 @@ pub class CommandExecutor
     1
   end
 
+  # Ends a command line this compiler does not do. Nothing of standard input has been read by then: iyi-hosted gets all of it.
+  private def self.refuse(reason : String | LeftToHosted) : Int32
+    reason.is_a?(LeftToHosted) ? HostedCompiler.take_over(reason) : fail(reason)
+  end
+
   def self.test(result : CommandResult, config_path : String?) : Int32
     unless result.test_unsupported.empty?
-      return fail("the self-hosted compiler does not run `test #{result.test_unsupported[0]}` yet")
+      return HostedCompiler.take_over(LeftToHosted.new("take `test #{result.test_unsupported[0]}`"))
     end
     if reason = host_refusal
       return fail(reason)
@@ -180,16 +191,14 @@ pub class CommandExecutor
     nil
   end
 
-  # What of *opts* this compiler does not do, as one sentence, or nil.
-  def self.unsupported(opts : CompilerOptions) : String?
+  # What of *opts* this compiler does not do, or nil: a sentence, or what iyi-hosted does.
+  def self.unsupported(opts : CompilerOptions) : String | LeftToHosted | Nil
     if reason = host_refusal
       return reason
     end
-    return "--crystal builds with Crystal's library, which needs the hosted compiler" if opts.compatibility_prelude
-    if source = opts.filenames.find { |file| !file.ends_with?(".iyi") }
-      return "#{source} is no .iyi file: the native compiler builds iyi programs, and a Crystal source needs the hosted compiler"
+    if left = crystal(opts)
+      return left
     end
-    return "--prelude prelude builds with Crystal's library, which needs the hosted compiler" if opts.prelude == "prelude"
     target = Analysis.target(opts)
     return "Invalid target triple: #{opts.target_triple}" if target.nil?
     unless opts.no_codegen
@@ -197,26 +206,32 @@ pub class CommandExecutor
         return reason
       end
     end
-    return "--iyi-keep keeps the methods a bound shard's object code needs, which the native compiler does not write" if opts.iyi_keep
-    return "--stale-key is not in the self-hosted compiler yet" if opts.stale_key
-    return "--stale-accept is not in the self-hosted compiler yet" if opts.stale_accept
-    return "--stale-block is not in the self-hosted compiler yet" if opts.stale_block
-    return "--stale-dump-elements is not in the self-hosted compiler yet" if opts.stale_dump_elements
-    return "--stale-inputs is not in the self-hosted compiler yet" if opts.stale_inputs
+    return LeftToHosted.new("keep the methods a bound shard's object code needs (--iyi-keep)") if opts.iyi_keep
+    stale = {"--stale-key" => opts.stale_key, "--stale-accept" => opts.stale_accept, "--stale-block" => opts.stale_block, "--stale-dump-elements" => opts.stale_dump_elements, "--stale-inputs" => opts.stale_inputs}
+    stale.each { |switch, asked| return LeftToHosted.new("take #{switch}") if asked }
     nil
+  end
+
+  # What of *opts* is Crystal's: its library, or a source in its language.
+  def self.crystal(opts : CompilerOptions) : LeftToHosted?
+    return LeftToHosted.new("build with Crystal's library (--crystal)") if opts.compatibility_prelude
+    if source = opts.filenames.find { |file| !file.ends_with?(".iyi") }
+      return LeftToHosted.new("build Crystal sources, and #{source} is no .iyi file")
+    end
+    opts.prelude == "prelude" ? LeftToHosted.new("build with Crystal's library (--prelude prelude)") : nil
   end
 
   # What of *opts* the back end or the linker of *target* does not do, or nil. No -O flag and -O 0 run no optimizer pass;
   # every other level selects the one tier there is, and --release alone also sets the `release` compile-time flag
   # (Analysis.compiler). The code is the target's baseline, which every CPU --mcpu names runs.
-  private def self.unwritten(opts : CompilerOptions, target : Target) : String?
+  private def self.unwritten(opts : CompilerOptions, target : Target) : String | LeftToHosted | Nil
     unless native_target?(target)
-      return "the native backend builds #{native_program_targets}, and #{target} was asked for"
+      return LeftToHosted.new("build for #{target}, but for #{native_program_targets}")
     end
     named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
     named << "--ll" if opts.dump_ll
     if switch = named.first?
-      return "#{switch} writes what LLVM makes of a program, and the native compiler has no LLVM: it needs the hosted compiler"
+      return LeftToHosted.new("use LLVM, whose output #{switch} writes")
     end
     if features = opts.mattr
       if reason = CpuFeatures.refusal(features, target.to_s)
@@ -224,12 +239,12 @@ pub class CommandExecutor
       end
     end
     if model = opts.mcmodel
-      return "--mcmodel #{model}: the native compiler writes code of the small model alone" unless model == "default" || model == "small"
+      return LeftToHosted.new("write code of another model than the small one (--mcmodel #{model})") unless model == "default" || model == "small"
     end
     # The object of a cross-compile is linked by the command it prints, which has the flags.
     return nil if opts.cross_compile
     if !opts.link_flags.empty? && !target.linux?
-      return "--link-flags are a C compiler driver's, and the native compiler links a program of #{target} itself: --cross-compile writes its object and the command that links it"
+      return LeftToHosted.new("run a linker for #{target}, which --link-flags are for (--cross-compile writes the object and the command that links it)")
     end
     # An x86_64 Linux executable is static whether asked or not: it links nothing.
     return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && target.darwin?
@@ -237,10 +252,10 @@ pub class CommandExecutor
   end
 
   def self.build(opts : CompilerOptions, config_path : String? = nil, config_library : String? = nil) : Int32
-    read_stdin(opts)
     if reason = unsupported(opts)
-      return fail(reason)
+      return refuse(reason)
     end
+    read_stdin(opts)
     output = opts.output_filename.as(String)
     # A record describes a program built from files: there is none for a source read from standard input or for an
     # analysis alone.
@@ -273,7 +288,7 @@ pub class CommandExecutor
     # again so creating a workspace changes the next build's verdict.
     if reason = unsupported(opts)
       BuildInputs.current = nil
-      return fail(reason)
+      return refuse(reason)
     end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
@@ -300,10 +315,10 @@ pub class CommandExecutor
   end
 
   def self.run(opts : CompilerOptions, config_path : String? = nil) : Int32
-    read_stdin(opts)
     if reason = unsupported(opts)
-      return fail(reason)
+      return refuse(reason)
     end
+    read_stdin(opts)
     if opts.specified_output || opts.no_codegen
       return compile(opts, opts.output_filename.as(String), config_path)
     end

@@ -1,0 +1,55 @@
+# The commands this compiler leaves to the one built on Crystal. An install may have that one beside this one, as
+# `iyi-hosted`: it is then given the same command line, and answers it. Where this one is `iyi-native`, that one is `iyi`.
+
+module compiler/command/hosted
+
+import compiler/command/driver::{CommandDriver}
+import compiler/command/front::{CommandFront}
+import std/file::{File}
+import std/process::{Process, ProcessError, ProcessResult}
+
+# What a command line asks that only iyi-hosted does, as the words after "this compiler does not".
+pub class LeftToHosted
+  getter what : String
+
+  def initialize(@what : String)
+  end
+end
+
+pub class HostedCompiler
+  # What the program beside this one, whose own file is *own*, is called.
+  def self.name(own : String?) : String
+    suffix = {{ flag?(:win32) ? ".exe" : "" }}
+    own && File.basename(own) == "iyi-native#{suffix}" ? "iyi#{suffix}" : "iyi-hosted#{suffix}"
+  end
+
+  # Set for the one question `take_over` asks before it hands a line over. This compiler, under the name iyi-hosted, answers it
+  # with a failure (CommandFront): it would give the line to itself for ever.
+  ASKED = "IYI_HOSTED_ASKED"
+
+  # Goes on as iyi-hosted with this program's arguments and streams, and does not return: its status, or the signal it ends
+  # by, is this program's. Without one that can be used, says so and answers 1.
+  def self.take_over(left : LeftToHosted) : Int32
+    directory = CommandFront.exec_path || "."
+    path = File.join(directory, HostedCompiler.name(Process.executable))
+    version = CommandDriver::IYI_VERSION
+    found = File.file?(path) ? unfit(path, version) : nil
+    if File.file?(path) && found.nil?
+      failed = Process.exec(path, Program.args)
+      found = "does not start (#{failed.message})"
+    end
+    there = found ? "the one in #{directory} #{found}" : "#{directory} has none"
+    STDERR.puts "Error: this compiler does not #{left.what}; iyi-hosted, the one built on Crystal, does, and #{there}: copy it there from the archive of iyi #{version}"
+    1
+  end
+
+  # Why the program at *path* is not the iyi-hosted of this *version*, or nil when it is.
+  private def self.unfit(path : String, version : String) : String?
+    asked = Process.run(path, ["version"], env: {ASKED => "1"})
+    return "does not start (#{asked.message})" if asked.is_a?(ProcessError)
+    return "does not start" unless asked.is_a?(ProcessResult)
+    said = asked.stdout.split(" (built on ")[0]
+    return "is #{said}" if asked.success? && said.starts_with?("iyi ") && said != "iyi #{version}"
+    asked.success? && said == "iyi #{version}" ? nil : "is not that compiler"
+  end
+end

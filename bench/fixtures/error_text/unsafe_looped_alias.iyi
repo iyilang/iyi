@@ -1,0 +1,10 @@
+# `Ring` holds itself, and is asked about before `Array(Ring)`.
+import parts/ring::{Ring, first_of}
+
+puts first_of
+
+def count(all : Array(Ring)) : Int32
+  all.size
+end
+
+puts count([] of Ring)

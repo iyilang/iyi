@@ -8,6 +8,8 @@ rare or never of an odd width.
 
 Every function has functions of its own that only it calls (fixed-params, inline), with one constant at every call or with two.
 """
+import re
+
 import native_code_flow as code
 
 HEADER = code.HEADER + """%P = type { i32, [2 x i64] }
@@ -94,6 +96,7 @@ ONCE = "  %n = load i64, ptr @asked, align 8\n  %n1 = add i64 %n, %size\n  store
 TWICE = "  %over = getelementptr inbounds i8, ptr %at, i64 -16\n  call void (ptr, i64, ptr) @kept(ptr %over, i64 8, ptr %at)\n"
 OUTSIDE = code.OUTSIDE + [("list", 1), ("refill", 0), ("take", 0), ("kept", 0), ("fail", 0)]
 KINDS = ["i8", "i16", "i32", "i64", "i128"]
+INTS = [8, 16, 32, 64]
 ORDERS = ["ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"]
 
 
@@ -641,6 +644,94 @@ class RuleFunction(code.Function):
             v = self.make(f"{rng.choice(['udiv', 'urem', 'lshr'])} i{w} {self.integer(w, 1)}, {rng.choice([1, 2, 3, 5, 7])}")
             self.keep("i1", self.make(f"icmp {rng.choice(ORDERS)} i{w} {v}, {rng.choice([0, 1, 2, 5, 7, 15, 42, 51, 85, 127])}"))
 
+    def own_halves(self):
+        """One value on both sides of an operation, and a narrow result with whatever its wide register holds above, masked and widened."""
+        rng, n = self.rng, self.rng.choice([32, 32, 64, 16])
+        x = self.make(f"{rng.choice(['add', 'sub', 'mul'])} i{n} {self.integer(n, 1)}, {rng.choice(['7', '-1', self.integer(n, 0)])}")
+        v = self.make(f"{rng.choice(['add', 'add', 'and', 'xor', 'or', 'sub', 'mul'])} i{n} {x}, {x}")
+        if rng.random() < .5:
+            self.keep("i1", self.make(f"icmp {rng.choice(['ne', 'eq', 'slt', 'sgt'])} i{n} {v}, 0"))
+        else:
+            self.keep(f"i{n}", v)
+        masked = self.make(f"and i{n} {x}, {rng.choice([-8, -256, 2147483647 if n > 16 else 32767, 255, -2147483648 if n > 16 else -32768])}")
+        if n < 64:
+            self.keep("i64", self.make(f"{rng.choice(['sext', 'zext'])} i{n} {masked} to i64"))
+        else:
+            self.keep("i64", masked)
+        if rng.random() < .6:
+            self.keep(f"i{n}", x)
+
+    def addresses(self):
+        """Places reckoned from the block's start, a number and a scale, each read and written through a few times, one made of another."""
+        rng = self.rng
+        i = self.make(f"and i64 {self.integer(64, 1)}, {rng.choice([7, 15, 31])}")
+        j = self.make(f"and i64 {self.integer(64, 1)}, 15")
+        scale = rng.choice(["i8", "i16", "i32", "i64"])
+        p = self.make(f"getelementptr inbounds {scale}, ptr %m, i64 {i}")
+        q = self.make(f"getelementptr inbounds i8, ptr {rng.choice([p, '%m'])}, i64 {rng.choice([j, 8, 24])}")
+        for _ in range(rng.randint(2, 5)):
+            at, n = rng.choice([p, q]), rng.choice(INTS)
+            if rng.random() < .3:
+                at = self.make(f"getelementptr inbounds i8, ptr {at}, i64 {rng.choice([1, 8, 16])}")
+            if rng.random() < .5:
+                self.emit(f"store i{n} {self.integer(n, 0)}, ptr {at}, align 1")
+            else:
+                self.keep(f"i{n}", self.make(f"load i{n}, ptr {at}, align 1"))
+        if rng.random() < .3:
+            self.keep("i64", i)
+
+    def widened_loads(self):
+        """A narrow load, widened, compared with a wide value, a number or nothing."""
+        rng, n = self.rng, self.rng.choice([8, 16, 32])
+        w = rng.choice([w for w in (16, 32, 64) if w > n])
+        m = self.make(f"load i{n}, ptr {self.address(n)}, align 1")
+        x = self.make(f"{rng.choice(['sext', 'zext'])} i{n} {m} to i{w}")
+        pair = [x, rng.choice([self.integer(w, 0), self.variable(f"i{w}"), "0", "0", "1"])]
+        if rng.random() < .3:
+            pair.reverse()
+        self.keep("i1", self.make(f"icmp {rng.choice(ORDERS + ['eq', 'ne'])} i{w} {pair[0]}, {pair[1]}"))
+        if rng.random() < .2:
+            self.keep(f"i{w}", x)
+
+    def moves(self):
+        """A copy whose two ranges may lie one over the other."""
+        rng, size = self.rng, self.rng.choice([8, 16, 24, 40, 64, 65, 72, 96, 100, 128, 200])
+        a = rng.randrange(0, 128)
+        b = max(0, a + rng.choice([-64, -17, -16, -8, -1, 0, 1, 8, 16, 17, 32, 64, 200]))
+        there, here = [self.make(f"getelementptr inbounds i8, ptr %m, i64 {k}") for k in (b, a)]
+        self.emit(f"intrinsic llvm.memmove.p0.p0.i64(ptr {there}, ptr {here}, i64 {size}, i1 false)")
+
+    def turns_back(self):
+        """A test asked again at the end of a few blocks of which one goes back to the first."""
+        rng = self.rng
+        cond, most = self.truth(), rng.randint(1, 4)
+        yes, no, join, next_one, last, a, b, end = [self.label() for _ in range(8)]
+        self.emit(f"br i1 {cond}, label %{yes}, label %{no}")
+        ways = []
+        for arm in (yes, no):
+            self.start(arm)
+            v = self.integer(32, 1)
+            ways.append((v, self.here()))
+            self.jump(join)
+        self.start(join)
+        i, i2, v2 = self.fresh(), f"%n{self.seed}.{self.names}", f"%s{self.seed}.{self.names}"
+        v = self.fresh()
+        flag = self.phi("i1", [("true", ways[0][1]), ("false", ways[1][1]), (rng.choice([cond, "true", "false"]), next_one)])
+        self.emit(f"{i} = phi i32 [ 0, label %{ways[0][1]} ], [ 0, label %{ways[1][1]} ], [ {i2}, label %{next_one} ]")
+        self.emit(f"{v} = phi i32 [ {ways[0][0]}, label %{ways[0][1]} ], [ {ways[1][0]}, label %{ways[1][1]} ], [ {v2}, label %{next_one} ]")
+        self.emit(f"{i2} = add i32 {i}, 1")
+        self.emit(f"{v2} = add i32 {self.make(f'mul i32 {v}, 3')}, 1")
+        self.jump(next_one)
+        self.start(next_one)
+        self.emit(f"br i1 {self.make(f'icmp slt i32 {i2}, {most}')}, label %{join}, label %{last}")
+        self.start(last)
+        self.emit(f"br i1 {rng.choice([flag, flag, cond])}, label %{a}, label %{b}")
+        for arm, w in ((a, v2), (b, v)):
+            self.start(arm)
+            self.keep("i32", w)
+            self.jump(end)
+        self.start(end)
+
     def neutral(self):
         """A checked operation with 0 or 1, whose result and flag are read or not, and compares of what cannot be."""
         rng, n = self.rng, self.rng.choice([8, 16, 32, 64])
@@ -858,6 +949,8 @@ class RuleFunction(code.Function):
             v = self.make(f"{rng.choice(['add', 'add', 'sub'])} i{n} " + ", ".join([v, wide] if rng.random() < .7 else [wide, v]))
             if rng.random() < .2:
                 self.keep(f"i{n}", wide)
+            if rng.random() < .15:
+                v = self.make(f"add i{n} {v}, {self.make(f'add i{n} {wide}, {wide}')}")
         self.keep(f"i{n}", v)
 
     def allocate(self):
@@ -976,13 +1069,20 @@ class RuleFunction(code.Function):
         self.budget -= 3
         rng.choice([self.choices, self.choices, self.compare_choice, self.wraps, self.ranges, self.tags, self.tags, self.again, self.again, self.words,
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
-                    self.updates, self.updates, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring])()
+                    self.updates, self.updates, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
+                    self.own_halves, self.addresses, self.widened_loads, self.moves, self.turns_back])()
 
     def finish(self):
         self.own_calls()
 
     def text(self):
-        text = super().text()
+        head, body = super().text().split("entry:\n", 1)
+        blocks = re.split(r"(?m)^(?=l\d+:$)", body.removesuffix("}\n"))
+        if self.rng.random() < .5:  # the blocks behind the first need not stand in the order the program goes
+            rest = blocks[1:]
+            self.rng.shuffle(rest)
+            blocks[1:] = rest
+        text = head + "entry:\n" + "".join(blocks) + "}\n"
         if self.copier:
             text += COPIER.replace("NAME", f"c{self.seed}")
         return text + "".join(self.helper_text(name, params) for name, params, _ in self.own)
@@ -1055,14 +1155,14 @@ def sources():
     made = code.sources()
     made["helpers"] = made["helpers"].replace("void ABI poke(", """static int32_t elements[8];
 struct { int32_t size, room; int32_t *at; } list = { 0, 8, elements };
-void ABI refill(void *which, int64_t n) { (void)which; list.size = (int32_t)((uint64_t)n % 7); for (int k = 0; k < 8; k++) elements[k] = (int32_t)(n * (k + 3)); SPOIL; }
+void ABI refill(void *which, int64_t n) { (void)which; list.size = (int32_t)((uint64_t)n % 7); for (int k = 0; k < 8; k++) elements[k] = (int32_t)(n * (k + 3)); LEVEL; SPOIL; }
 void ABI poke(""", 1)
     made["helpers"] = made["helpers"].replace("void ABI poke(", """static uint64_t arena[1 << 16], used;
 void ABI fail(int64_t code) { failed = (uint64_t)code * 977 + 1; longjmp(back, 1); }
 void *ABI take(int64_t size, _Bool clear, int64_t bits, int64_t type) {
   uint64_t *at = arena + used + 2; if (used > (1 << 16) - 64) used = 0; else used += (uint64_t)size / 8 + 2;
-  at[-1] = 0; at[-2] = (uint64_t)bits * 1000 + (uint64_t)type; memset(at, clear ? 0 : 0xab, (size_t)size); SPOIL; return at; }
-void ABI kept(uint64_t *at, int64_t size, uint64_t *into) { uint64_t h = at[-1] * 31 + at[-2]; for (int k = 0; k < size / 8; k++) h = h * 31 + at[k]; into[(uint64_t)h % 8] += h; SPOIL; }
+  at[-1] = 0; at[-2] = (uint64_t)bits * 1000 + (uint64_t)type; memset(at, clear ? 0 : 0xab, (size_t)size); LEVEL; SPOIL; return at; }
+void ABI kept(uint64_t *at, int64_t size, uint64_t *into) { uint64_t h = at[-1] * 31 + at[-2]; for (int k = 0; k < size / 8; k++) h = h * 31 + at[k]; into[(uint64_t)h % 8] += h; LEVEL; SPOIL; }
 void ABI poke(""", 1)
     made = {name: text.replace("#include <string.h>\n", "#include <string.h>\n#include <setjmp.h>\nextern jmp_buf back; extern uint64_t failed;\n", 1) for name, text in made.items()}
     made["main"] = made["main"].replace("int main(int argc", "jmp_buf back; uint64_t failed;\nvoid ABI refill(void *which, int64_t n);\nint main(int argc", 1).replace("      uint64_t r = RUN(", "      refill(0, (int64_t)(x >> 5));\n      uint64_t r = setjmp(back) ? failed : RUN(", 1)

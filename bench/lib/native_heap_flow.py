@@ -893,16 +893,16 @@ static uint8_t *kept_one(int64_t kind) {
   return p;
 }
 
-uint8_t *ABI __iyi_new(uint64_t size, uint64_t kind, uint64_t flags) { step(); uint8_t *p = make(size, kind, flags); SPOIL; return p; }
-void ABI rt_begin(void) { step(); in_bracket = 1; SPOIL; }
+uint8_t *ABI __iyi_new(uint64_t size, uint64_t kind, uint64_t flags) { step(); uint8_t *p = make(size, kind, flags); LEVEL; SPOIL; return p; }
+void ABI rt_begin(void) { step(); in_bracket = 1; LEVEL; SPOIL; }
 void ABI rt_shade(uint8_t *at, uint64_t words) {
   if (!in_bracket) wrong("the end of a barrier without its beginning");
   in_bracket = 0;
   if (__iyi_marking) { for (uint64_t k = 0; k < words; k++) { uint64_t v; memcpy(&v, at + 8 * k, 8); mark_word(v); } drain(); }
-  SPOIL;
+  LEVEL; SPOIL;
 }
-void ABI keep(uint8_t *p, int64_t kind) { step(); check_kind(p, kind); put(&kept[kept_at].p, p); kept[kept_at].kind = kind; kept_at = (kept_at + 1) % KEPT; SPOIL; }
-uint8_t *ABI given(int64_t kind) { step(); uint8_t *p = kept_one(kind); SPOIL; return p; }
+void ABI keep(uint8_t *p, int64_t kind) { step(); check_kind(p, kind); put(&kept[kept_at].p, p); kept[kept_at].kind = kind; kept_at = (kept_at + 1) % KEPT; LEVEL; SPOIL; }
+uint8_t *ABI given(int64_t kind) { step(); uint8_t *p = kept_one(kind); LEVEL; SPOIL; return p; }
 void ABI touch(uint8_t *p, int64_t kind, int64_t v) {
   step(); check_kind(p, kind);
   field f = shapes[kind].scalar[(uint64_t)v % shapes[kind].scalars];
@@ -912,14 +912,14 @@ void ABI touch(uint8_t *p, int64_t kind, int64_t v) {
     field r = shapes[kind].reference[(uint64_t)v / 3 % shapes[kind].references];
     put((uint8_t **)(p + r.at), v % 5 ? kept_one(r.to) : 0);
   }
-  SPOIL;
+  LEVEL; SPOIL;
 }
 void ABI yield(void) {
   step();
   int thread = on, me = running;
   running = -1;
   switch_to(&fiber[me].sp, home[thread]);
-  SPOIL;
+  LEVEL; SPOIL;
 }
 
 /* What the globals reach, by its shape: an object met again is the number it was met as. */

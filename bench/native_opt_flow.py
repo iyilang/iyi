@@ -90,9 +90,10 @@ def generate(rng, name):
                 body.append(f"  {cond} = icmp {rng.choice(ORDERS)} {kind} %{ranged or rng.choice('xyz')}, {rng.randint(-6, 20)}")
             body.append(f"  br i1 {cond}, label %b{succs[k][0]}, label %b{succs[k][1]}")
         text.append((k, phis, body))
-    lines = []
+    blocks = []
     for k, phis, body in text:
-        lines.append(f"b{k}:")
+        lines = [f"b{k}:"]
+        blocks.append(lines)
         for v in phis:
             values = [rng.choice([w for d in above[p] for w in made[d]] + ["%x", "%y", "%z", str(rng.randint(-3, 9))]) for p in preds[k]]
             lines.append(f"  {v} = phi {kind} " + ", ".join(f"[ {w}, label %b{p} ]" for w, p in zip(values, preds[k])))
@@ -101,6 +102,11 @@ def generate(rng, name):
             values = [rng.choice(["true", "false", "false", "%c", "%d"]) for _ in preds[k]]
             lines.append(f"  {joined[k]} = phi i1 " + ", ".join(f"[ {w}, label %b{p} ]" for w, p in zip(values, preds[k])))
         lines += (first if k == 0 else []) + body
+    if rng.random() < .5:  # the blocks behind the first need not stand in the order the program goes
+        rest = blocks[1:]
+        rng.shuffle(rest)
+        blocks[1:] = rest
+    lines = [line for block in blocks for line in block]
     return f"define external {kind} @{name}({kind} %x, {kind} %y, {kind} %z, i1 %c, i1 %d, ptr %p) {{\n" + "\n".join(lines) + "\n}\n"
 
 

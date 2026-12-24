@@ -72,19 +72,21 @@ C = r"""
   "movq %%rcx,%%xmm9; movq %%rcx,%%xmm10; movq %%rcx,%%xmm11; movq %%rcx,%%xmm12; movq %%rcx,%%xmm13; movq %%rcx,%%xmm14; movq %%rcx,%%xmm15" \
   ::: "rcx","rdx","rsi","rdi","r8","r9","r10","r11","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15","cc","memory")
 #endif
+/* A function is entered with the stack at a multiple of 16, the return address and the frame pointer pushed. */
+#define LEVEL ((uintptr_t)__builtin_frame_address(0) & 15 ? abort() : (void)0)
 #ifdef WIN64ABI
 #define ABI __attribute__((ms_abi))
 #else
 #define ABI
 #endif
 #ifdef HELPERS
-int64_t ABI mix(int64_t a, int64_t b) { uint64_t r = ((uint64_t)a ^ 0x9e3779b97f4a7c15u) * 0xff51afd7ed558ccdu + ((uint64_t)b << 7 | (uint64_t)b >> 57); SPOIL; return (int64_t)r; }
-double ABI mixd(double a, int64_t b) { double r = a * 0.25 + (double)(b & 1023); double volatile kept = r; SPOIL; return kept; }
+int64_t ABI mix(int64_t a, int64_t b) { uint64_t r = ((uint64_t)a ^ 0x9e3779b97f4a7c15u) * 0xff51afd7ed558ccdu + ((uint64_t)b << 7 | (uint64_t)b >> 57); LEVEL; SPOIL; return (int64_t)r; }
+double ABI mixd(double a, int64_t b) { double r = a * 0.25 + (double)(b & 1023); double volatile kept = r; LEVEL; SPOIL; return kept; }
 /* What the port calls for a long copy or fill. A copy's ranges are apart by contract. */
-void ABI __iyi_native_memcpy(uint8_t *to, const uint8_t *from, uint64_t n) { if (to < from + n && from < to + n) abort(); for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = from[k]; SPOIL; }
-void ABI __iyi_native_memmove(uint8_t *to, const uint8_t *from, uint64_t n) { memmove(to, from, n); SPOIL; }
-void ABI __iyi_native_memset(uint8_t *to, int64_t v, uint64_t n) { for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = (uint8_t)v; SPOIL; }
-void ABI poke(uint8_t *m, int64_t at) { m[at & 511] ^= 0x5a; m[(at * 7) & 511] += 3; SPOIL; }
+void ABI __iyi_native_memcpy(uint8_t *to, const uint8_t *from, uint64_t n) { if (to < from + n && from < to + n) abort(); for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = from[k]; LEVEL; SPOIL; }
+void ABI __iyi_native_memmove(uint8_t *to, const uint8_t *from, uint64_t n) { memmove(to, from, n); LEVEL; SPOIL; }
+void ABI __iyi_native_memset(uint8_t *to, int64_t v, uint64_t n) { for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = (uint8_t)v; LEVEL; SPOIL; }
+void ABI poke(uint8_t *m, int64_t at) { m[at & 511] ^= 0x5a; m[(at * 7) & 511] += 3; LEVEL; SPOIL; }
 #else
 #ifdef WIN64ABI
 typedef int64_t (*fn)(void);

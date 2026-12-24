@@ -3,6 +3,7 @@ module compiler/semantic/lib_call
 import compiler/syntax/ast::{ASTNode, NumberLiteral, Out}
 import compiler/semantic/top_level::{EnumType, LibFun, LibType, ModuleType, NilType, NonGenericClassType, SemanticProgram, Type, TypeDefType, VoidType}
 import compiler/types/types::{PointerInstanceType, ProcInstanceType}
+import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/match::{CallSignature}
@@ -77,9 +78,7 @@ end
 # The primitive types are the prelude's classes, matched by name against the program's
 # types (the port models Int32 and the others as classes, not as IntegerType).
 #
-# Not ported, and refused with a `not ported:` message: a numeric argument that is not
-# a literal (the hosted Conversions.numeric_argument), a proc argument that is not equal
-# to its parameter's proc type (the hosted compatible_with? for procs), a to_unsafe
+# Not ported, and refused with a `not ported:` message: a to_unsafe
 # method with no declared return type, and a variadic argument whose type is a proc or
 # a C struct. The program's C-call flag (hosted iyi_calls_c), which the threads runtime
 # reads, is set by the caller (MainVisitor#note_c_call).
@@ -105,7 +104,9 @@ pub class LibCall
 
   # The checks of a call to one fun, whoever owns it: a lib's fun (recalculate), or a `fun` the
   # program declares at its top level, which a call names with no receiver.
-  def self.recalculate_fun(lib_fun : LibFun, owner : String, prog : SemanticProgram, ts : TypeSystem, args : Array(LibCallArgument)) : LibCallTarget
+  # The arguments of a program's own `fun` (*own*) are a def's, which the caller matches (MainVisitor#own_fun_matches?):
+  # no conversion of C's is made for them.
+  def self.recalculate_fun(lib_fun : LibFun, owner : String, prog : SemanticProgram, ts : TypeSystem, args : Array(LibCallArgument), own : Bool = false) : LibCallTarget
     positional = [] of LibCallArgument
     named = [] of LibCallArgument
     args.each do |arg|
@@ -226,7 +227,12 @@ pub class LibCall
       arg = ordered[i]
       if !arg.node.is_a?(Out)
         actual = arg.arg_type.as(Type)
-        if i < lib_fun.args.size
+        if own
+          if arg.node.is_a?(NumberLiteral) && actual != lib_fun.arg_types[i]
+            literal_index << i
+            literal_type << LibCall.unalias(lib_fun.arg_types[i])
+          end
+        elsif i < lib_fun.args.size
           check_error = LibCall.check_fixed(prog, owner, lib_fun, i, arg.node, actual, ts, literal_index, literal_type, to_unsafe_index, to_unsafe_target)
         else
           check_error = LibCall.check_variadic(prog, owner, i, actual, ts, to_unsafe_index, to_unsafe_target)
@@ -289,15 +295,14 @@ pub class LibCall
   end
 
   # The hosted Type#implicitly_converted_in_c_to?: nil to a pointer or a proc, any
-  # pointer to a void pointer, and a proc to a proc that returns nil over the same
-  # argument types.
+  # pointer to a void pointer, and a proc to a proc over the same argument types that returns nil, or where the proc
+  # never returns (compatible_with?).
   def self.implicitly_converted(actual : Type, expected : Type) : Bool
     if actual.is_a?(NilType)
       return expected.is_a?(PointerInstanceType) || expected.is_a?(ProcInstanceType)
     end
     if actual.is_a?(ProcInstanceType) && expected.is_a?(ProcInstanceType)
-      wanted = expected.as(ProcInstanceType)
-      return wanted.return_type.is_a?(NilType) && LibCall.same_types(wanted.arg_types, actual.as(ProcInstanceType).arg_types)
+      return TypeIntersect.compatible_proc?(actual.as(ProcInstanceType), expected.as(ProcInstanceType))
     end
     if actual.is_a?(PointerInstanceType) && expected.is_a?(PointerInstanceType)
       return expected.as(PointerInstanceType).element_type.is_a?(VoidType)
@@ -334,9 +339,6 @@ pub class LibCall
     if actual == expected || LibCall.implicitly_converted(actual, expected)
       return nil
     end
-    if actual.is_a?(ProcInstanceType) && expected.is_a?(ProcInstanceType)
-      return "not ported: proc argument compatibility"
-    end
     unaliased = LibCall.unalias(expected)
     numeric = LibCall.primitive_in?(prog, unaliased, INTEGER_NAMES) || LibCall.primitive_in?(prog, unaliased, FLOAT_NAMES)
     if numeric
@@ -344,10 +346,6 @@ pub class LibCall
         literal_index << index
         literal_type << unaliased
         return nil
-      end
-      actual_unaliased = LibCall.unalias(actual)
-      if LibCall.primitive_in?(prog, actual_unaliased, INTEGER_NAMES) || LibCall.primitive_in?(prog, actual_unaliased, FLOAT_NAMES)
-        return "not ported: numeric argument conversion"
       end
     end
     arg_name = LibCall.lib_arg_name(lib_fun, index)

@@ -676,6 +676,9 @@ pub class MetaTypeVar
   property owner : Type? = nil
   # iyi: a class variable declared `@[ThreadLocal]` (hosted MetaTypeVar#thread_local?).
   property thread_local : Bool = false
+  # iyi: a class variable declared `@@slot = uninitialized T`, which needs no initializer (hosted
+  # MetaTypeVar#uninitialized?).
+  property uninitialized : Bool = false
 
   def initialize(@name : String, @var_type : Type? = nil, @initializer : ASTNode? = nil, @location : Location? = nil)
   end
@@ -1947,7 +1950,8 @@ pub class DeclarationOrder
       return first.as(NumberLiteral) == second.as(NumberLiteral)
     end
     return false if first.is_a?(NumberLiteral) || second.is_a?(NumberLiteral)
-    raise "a restriction compared through an alias in a shape this dispatch does not port yet is refused"
+    # A written proc type or a splat equals only what is written the same.
+    first.to_s == second.to_s
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
@@ -2966,6 +2970,10 @@ pub class NonGenericClassType < ClassType
   # Marked `@[Packed]`: its fields follow one another with nothing between them (hosted `packed?`).
   property packed : Bool = false
 
+  def type_desc : String
+    @extern_union ? "union" : super
+  end
+
   # The hosted program makes `Nil`, `Bool`, `Char`, the integers, the floats and `Symbol` PrimitiveTypes, for which
   # `class?` is false; the port declares them as plain classes of the program's own table.
   def macro_class? : Bool
@@ -3800,6 +3808,10 @@ pub class UnionType < Type
     theirs = other.as(UnionType).union_types
     return false unless theirs.size == @union_types.size
     @union_types.all? { |member| theirs.any? { |their| member.macro_same?(their) } }
+  end
+
+  def type_desc : String
+    "union"
   end
 
   def initialize(program : SemanticProgram, @union_types : Array(Type))
@@ -5682,6 +5694,7 @@ pub class SemanticProgram < NonGenericModuleType
       mv = MetaTypeVar.new(dc.name, resolved, dc.initializer, dc.location)
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local
+      mv.uninitialized = dc.uninitialized
       dc.owner.class_vars[dc.name] = mv
       declared = DeclaredIvar.new(dc.owner, dc.name, dc.restriction, dc.initializer, true, dc.imports)
       @declared_cvars << declared
@@ -7715,6 +7728,7 @@ pub class DeferredClassVar
   getter initializer : ASTNode?
   getter imports : Hash(String, Type)
   getter thread_local : Bool
+  property uninitialized : Bool = false
   getter location : Location?
 
   def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @imports : Hash(String, Type), @thread_local : Bool, @location : Location? = nil)
@@ -9261,15 +9275,20 @@ pub class TopLevelVisitor < Visitor
       end
       if annotation_type.object_id == @program.types["Extern"].object_id && type.is_a?(NonGenericClassType) && type.struct?
         # Hosted top_level_visitor.cr 282-308: the struct is extern, a union when `union: true` says so.
-        type.as(NonGenericClassType).extern = true
-        if named = ann.named_args
-          named.each do |arg|
-            value = arg.value
-            type.as(NonGenericClassType).extern_union = value.as(BoolLiteral).value if arg.name == "union" && value.is_a?(BoolLiteral)
-          end
-        end
         @program.unsafe_site(ann, "@[Extern] makes `#{type.full_name}` a C struct the compiler does not check", "",
           "declares the C struct `#{type.full_name}`")
+        raise_at(ann, "Extern annotation can't have positional arguments, only named arguments: 'union'") unless ann.args.empty?
+        if named = ann.named_args
+          named.each do |arg|
+            raise_at(arg, "unknown Extern named argument, valid arguments are: 'union'") unless arg.name == "union"
+            value = arg.value
+            unless value.is_a?(BoolLiteral)
+              raise_at(value, "Extern 'union' annotation must be a boolean, not #{MacroMethods.node_class_name(value)}")
+            end
+            type.as(NonGenericClassType).extern_union = value.as(BoolLiteral).value
+          end
+        end
+        type.as(NonGenericClassType).extern = true
       end
     end
     nil
@@ -11552,13 +11571,13 @@ pub class TopLevelVisitor < Visitor
   # Each field of a C struct or union is an instance variable of the declared type,
   # with a getter `name` and a setter `name=`, as the hosted pass declares them. The
   # field's type is resolved in `finish`, so a field may name a struct declared
-  # later in the lib. Not ported yet: the void check, `check_allowed_in_lib`, and a
-  # field that includes another C struct (refused).
+  # later in the lib. Not ported yet: the void check and `check_allowed_in_lib`.
   def declare_c_struct_fields(type : NonGenericClassType, body : ASTNode) : Nil
     nodes = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body]
     nodes.each do |field|
       if field.is_a?(Include)
-        refuse_port("include in a C struct or union is not ported yet")
+        include_c_struct(type, field.as(Include))
+        next
       end
       if field.is_a?(MacroIf) || field.is_a?(MacroFor) || field.is_a?(MacroExpression)
         refuse_port("a macro in the body of a C struct or union is not ported yet")
@@ -11567,23 +11586,59 @@ pub class TopLevelVisitor < Visitor
       decl = field.as(TypeDeclaration)
       next unless decl.var.is_a?(Var)
       field_name = decl.var.as(Var).name
-      var_name = "@" + field_name
-      if type.lookup_instance_var?(var_name)
+      if c_field_declared?(type, "@" + field_name)
         raise_at(field, "#{type.type_desc} #{type.to_s} already defines a field named '#{field_name}'")
       end
-      @pending_ivars << PendingIvar.new(type, var_name, decl.declared_type, location: decl.location)
-      @program.record_type_declaration(type, [decl.declared_type] of ASTNode)
+      declare_c_field(type, field_name, decl.declared_type, decl.location)
+    end
+    nil
+  end
 
-      # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
-      setter = Def.new("#{field_name}=", [Arg.new("value")], Primitive.new("struct_or_union_set"))
-      setter.visibility = Visibility::Public
-      setter.location = decl.location
-      type.add_def(setter)
+  def declare_c_field(type : NonGenericClassType, field_name : String, declared_type : ASTNode, location : Location?) : Nil
+    var_name = "@" + field_name
+    @pending_ivars << PendingIvar.new(type, var_name, declared_type, location: location)
+    @program.record_type_declaration(type, [declared_type] of ASTNode)
 
-      getter = Def.new(field_name, [] of Arg, InstanceVar.new(var_name))
-      getter.visibility = Visibility::Public
-      getter.location = decl.location
-      type.add_def(getter)
+    # Hosted type_declaration_visitor.cr:220: the setter is the struct_or_union_set primitive.
+    setter = Def.new("#{field_name}=", [Arg.new("value")], Primitive.new("struct_or_union_set"))
+    setter.visibility = Visibility::Public
+    setter.location = location
+    type.add_def(setter)
+
+    getter = Def.new(field_name, [] of Arg, InstanceVar.new(var_name))
+    getter.visibility = Visibility::Public
+    getter.location = location
+    type.add_def(getter)
+    nil
+  end
+
+  # The fields a C struct declares so far, resolved in `finish`: those of this file, and those of a file read before.
+  def c_fields_of(type : NonGenericClassType) : Array(PendingIvar)
+    fields = @program.pending_ivars.select { |field| field.owner.object_id == type.object_id }
+    @pending_ivars.each { |field| fields << field if field.owner.object_id == type.object_id }
+    fields
+  end
+
+  def c_field_declared?(type : NonGenericClassType, var_name : String) : Bool
+    c_fields_of(type).any? { |field| field.name == var_name }
+  end
+
+  # `include Base` in a C struct (hosted type_declaration_visitor.cr 57-72): Base's fields are the struct's own, at this place.
+  def include_c_struct(type : NonGenericClassType, node : Include) : Nil
+    found = @program.remove_alias(@program.lookup_type_node(node.name, type))
+    unless found.is_a?(NonGenericClassType) && found.as(NonGenericClassType).extern && !found.as(NonGenericClassType).extern_union
+      raise_at(node.name, "can only include C struct, not #{found.type_desc}")
+    end
+    base = found.as(NonGenericClassType)
+    if base.namespace.as(ModuleType).object_id != type.namespace.as(ModuleType).object_id
+      refuse_port("include in a C struct of a struct of another lib is not ported yet")
+    end
+    c_fields_of(base).each do |field|
+      field_name = field.name[1, field.name.size - 1]
+      if c_field_declared?(type, field.name)
+        raise_at(node, "struct #{base.to_s} has a field named '#{field_name}', which #{type.to_s} already defines")
+      end
+      declare_c_field(type, field_name, field.restriction, field.location || node.location)
     end
     nil
   end
@@ -13102,8 +13157,19 @@ pub class TopLevelVisitor < Visitor
   # body is a declaration hosted's TypeDeclarationVisitor reads in its source-order walk (visit(UninitializedVar)).
   def visit(node : UninitializedVar) : Bool
     declare_local(node.var)
-    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)
-      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
+    unless @current_type.is_a?(SemanticProgram)
+      if node.var.is_a?(ClassVar)
+        # Hosted declare_class_var (type_declaration_visitor.cr 275-292): a declaration of the variable's type.
+        visit(TypeDeclaration.new(node.var, node.declared_type).at(node))
+        if declared = @current_type.class_vars[node.var.as(ClassVar).name]?
+          declared.uninitialized = true
+        end
+        @program.deferred_cvars.each do |deferred|
+          deferred.uninitialized = true if deferred.name == node.var.as(ClassVar).name && deferred.owner.object_id == @current_type.object_id
+        end
+        return false
+      end
+      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode) if node.var.is_a?(InstanceVar)
     end
     true
   end

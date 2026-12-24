@@ -7,7 +7,7 @@ import std/file_utils::{FileUtils}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/json::{JSON}
 import std/semantic_version::{SemanticVersion}
-import compiler/mod/modfile::{ModFile, mod_fail}
+import compiler/mod/modfile::{ModErrors, ModFile, mod_fail}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/proxy::{ModProxy}
 import compiler/mod/zip::{ModZip}
@@ -29,7 +29,13 @@ pub class Fetcher
 
   @@temps = 0
 
-  # A name under *parent* that nothing has, for a staging directory.
+  # A name under *parent* that nothing has, for a staging directory. What is made there goes with a refusal
+  # (`ModErrors.unsettled`).
+  def self.staging(prefix : String, parent : String) : String
+    ModErrors.unsettled(Fetcher.tempname(prefix, parent))
+  end
+
+  # A name under *parent* that nothing has.
   def self.tempname(prefix : String, parent : String) : String
     loop do
       @@temps += 1
@@ -56,7 +62,7 @@ pub class Fetcher
     staging = staged[0]
     yield staging
     Fetcher.settle(staging, target)
-    FileUtils.rm_rf(staging)
+    ModErrors.discard(staging)
     if archive = staged[1]
       Fetcher.store_download(ModCache.download_path(path, version.to_s, "zip"), archive)
     end
@@ -75,7 +81,7 @@ pub class Fetcher
     end
     held = ModCache.held_path(path, version.to_s)
     if File.file?(File.join(held, "iyi.mod"))
-      staging = Fetcher.tempname("fetch", parent)
+      staging = Fetcher.staging("fetch", parent)
       File.rename(held, staging)
       return {staging, nil}
     end
@@ -88,24 +94,21 @@ pub class Fetcher
     tag = "v#{version}"
 
     # Into a temp name, renamed on success, so a killed fetch cannot leave a directory that looks fetched.
-    staging = Fetcher.tempname("fetch", parent)
+    staging = Fetcher.staging("fetch", parent)
     prefix = Fetcher.pseudo_commit(version)
     if prefix
       Fetcher.clone_history(path, staging)
       sha = Fetcher.commit(staging, prefix)
       unless sha
-        FileUtils.rm_rf(staging)
         mod_fail("cannot fetch #{path} v#{version}: #{remote} has no commit #{prefix}")
       end
       spelled = Fetcher.version_of(staging, path, sha.as(String))
       unless (spelled <=> version) == 0
-        FileUtils.rm_rf(staging)
         mod_fail("#{path} v#{version} is not that commit's version: #{prefix} is v#{spelled}. " \
                  "A pseudo-version is the commit's own time and hash after the version tag behind it; " \
                  "`#{ModCache::PROGRAM} get #{path}@#{prefix}` writes it")
       end
       if Fetcher.git(staging, ["checkout", "--quiet", "--detach", sha.as(String)]).nil?
-        FileUtils.rm_rf(staging)
         mod_fail("cannot check out #{prefix} of #{path}")
       end
     else
@@ -113,14 +116,12 @@ pub class Fetcher
       ran = Process.run("git", args, env: Fetcher.git_env)
       output = Fetcher.output_of(ran)
       unless ran.is_a?(ProcessResult) && ran.success?
-        FileUtils.rm_rf(staging)
         mod_fail("cannot fetch #{path} v#{version} from #{remote}:\n#{output.strip}\n" \
                  "A version is a git tag, `#{tag}`, on the repository the path names.")
       end
     end
 
     unless File.exists?(File.join(staging, "iyi.mod"))
-      FileUtils.rm_rf(staging)
       mod_fail("#{path} v#{version} has no iyi.mod at its root; " \
                "a module says whose it is before anything can require it")
     end
@@ -167,7 +168,7 @@ pub class Fetcher
       Dir.mkdir_p(File.dirname(held))
       staging = Fetcher.clone(path, version, File.dirname(held))
       Fetcher.settle(staging, held)
-      FileUtils.rm_rf(staging)
+      ModErrors.discard(staging)
     end
     fetched = Fetcher.read_text(File.join(held, "iyi.mod"))
     yield fetched
@@ -177,16 +178,15 @@ pub class Fetcher
 
   # The zip's tree in a new staging directory under *parent*.
   def self.extract_proxy(path : String, version : SemanticVersion, parent : String, bytes : String) : String
-    archive = Fetcher.tempname("module-", parent) + ".zip"
-    staging = Fetcher.tempname("fetch", parent)
+    archive = ModErrors.unsettled(Fetcher.tempname("module-", parent) + ".zip")
+    staging = Fetcher.staging("fetch", parent)
     written = File.write?(archive, bytes)
     if written.is_a?(Std::File::IOError)
       mod_fail(written.message)
     end
     ModZip.extract(archive, path, "v#{version}", staging)
-    File.delete(archive)
+    ModErrors.discard(archive)
     unless File.file?(File.join(staging, "iyi.mod"))
-      FileUtils.rm_rf(staging)
       mod_fail("#{path} v#{version} has no iyi.mod")
     end
     staging
@@ -260,7 +260,7 @@ pub class Fetcher
     scratch = Fetcher.scratch_history(path, "ref")
     sha = Fetcher.commit(scratch, ref) || Fetcher.commit(scratch, "origin/#{ref}")
     version = sha ? Fetcher.version_of(scratch, path, sha) : nil
-    FileUtils.rm_rf(scratch)
+    ModErrors.discard(scratch)
     version || mod_fail("#{path} has no `#{ref}` at #{Fetcher.remote_for(path)}; `@` names a version, a branch, a tag or a commit")
   end
 
@@ -268,7 +268,7 @@ pub class Fetcher
   def self.scratch_history(path : String, prefix : String) : String
     parent = ModCache.join("mod")
     Dir.mkdir_p(parent)
-    scratch = Fetcher.tempname(prefix, parent)
+    scratch = Fetcher.staging(prefix, parent)
     Fetcher.clone_history(path, scratch)
     scratch
   end
@@ -281,7 +281,7 @@ pub class Fetcher
     mod_fail("proxy returned invalid version information for #{path}") if spelling.nil?
     mod_fail("proxy returned an invalid version for #{path}") unless spelling.starts_with?('v')
     version = SemanticVersion.parse?(spelling[1, spelling.bytesize - 1])
-    mod_fail("proxy returned invalid version information for #{path}: Not a semantic version: #{spelling.inspect}") if version.nil?
+    mod_fail("proxy returned invalid version information for #{path}: Not a semantic version: #{spelling[1, spelling.bytesize - 1].inspect}") if version.nil?
     ModFile.check_major(path, version)
     version
   end
@@ -303,7 +303,7 @@ pub class Fetcher
     sha = Fetcher.commit(scratch, pseudo || spelling)
     named = sha && pseudo ? Fetcher.version_of(scratch, path, sha) : version
     time = sha ? Fetcher.git(scratch, ["show", "-s", "--format=%cI", sha]) : nil
-    FileUtils.rm_rf(scratch)
+    ModErrors.discard(scratch)
     mod_fail("#{path} has no commit for #{spelling}") if sha.nil?
     mod_fail("#{path}@#{spelling} does not name the requested version") unless (named <=> version) == 0
     mod_fail("cannot read commit time for #{path}@#{spelling}") if time.nil?
@@ -456,12 +456,13 @@ pub class Fetcher
 
   def self.store_download(path : String, data : String) : Nil
     Dir.mkdir_p(File.dirname(path))
-    temp = Fetcher.tempname("download-", File.dirname(path)) + ".tmp"
+    temp = ModErrors.unsettled(Fetcher.tempname("download-", File.dirname(path)) + ".tmp")
     written = File.write?(temp, data)
     if written.is_a?(Std::File::IOError)
       mod_fail(written.message)
     end
     File.rename(temp, path)
+    ModErrors.settled(temp)
   end
 
   def self.read_text(path : String) : String

@@ -45,13 +45,18 @@ pub class Sum
   def self.in_cache?(dir : String) : Bool
     cache = Sum.file_key(File.expand_path(ModCache.join("mod")))
     here = Sum.file_key(File.expand_path(dir))
-    return false if here == cache
-    here.starts_with?(cache + "/")
+    here != cache && here.starts_with?(cache + Sum.file_key("/"))
   end
 
+  # A path spelled as its file system compares names (hosted Iyi.file_key): on Windows with one separator and one case, so a
+  # checkout entered as `c:/` is still inside the cache.
   def self.file_key(path : String) : String
-    return path unless File.exists?(path)
-    File.real_path(path)
+    path = File.real_path(path) if path != "/" && File.exists?(path)
+    {% if flag?(:win32) %}
+      path.split("/").join("\\").downcase
+    {% else %}
+      path
+    {% end %}
   end
 
   # The manifest hash is the tree-hash list containing only iyi.mod. Use the same bytes the parser reads.

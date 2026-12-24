@@ -1,6 +1,7 @@
 module compiler/mod/modfile
 
 import std/text
+import std/file_utils::{FileUtils}
 import std/semantic_version::{SemanticVersion}
 
 # `iyi.mod`, the manifest SPEC.md III.7 step 1 names: the module's own identity and the minimums it asks for. Ports the
@@ -11,6 +12,7 @@ import std/semantic_version::{SemanticVersion}
 # The refusal of a manifest, its cache or a fetch: `Error: <message>` on stderr, then status 1 (hosted Compiler turns a
 # Mod::ModError into exactly that line).
 pub def mod_fail(message : String) : NoReturn
+  ModErrors.discard_all
   # Inside ModErrors.caught the refusal ends that block alone, and its caller says the sentence.
   IyiScheduler.panic_current(message) if ModErrors.catching?
   STDERR.puts "Error: #{message}"
@@ -21,6 +23,30 @@ end
 # front of it, or tries something else.
 pub class ModErrors
   @@depth : Int32 = 0
+  # What a fetch has half made: files and directories no refusal may leave in the cache.
+  @@unsettled : Array(String) = [] of String
+
+  # *path* goes when the work in hand is refused, until `settled` says it is whole or gone.
+  def self.unsettled(path : String) : String
+    @@unsettled << path
+    path
+  end
+
+  def self.settled(path : String) : Nil
+    @@unsettled = @@unsettled.reject { |known| known == path }
+  end
+
+  # Removes *path* and forgets it.
+  def self.discard(path : String) : Nil
+    ModErrors.settled(path)
+    FileUtils.rm_rf(path)
+  end
+
+  def self.discard_all : Nil
+    paths = @@unsettled
+    @@unsettled = [] of String
+    paths.each { |path| FileUtils.rm_rf(path) }
+  end
 
   def self.catching? : Bool
     @@depth > 0

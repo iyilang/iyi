@@ -382,6 +382,7 @@ class RuleFunction(code.Function):
             self.widened.add(asked)
         order = rng.choice(["slt"] * 4 + ["sge"] * 3 + ["sle"])
         test = self.make(f"icmp {order} {'i64' if kind == 'i32' and asked.startswith('%') and asked in self.widened else kind} {asked}, {rng.choice(['0'] * 9 + ['1'])}")
+        n = rng.choice(["10", "4"]) if rng.random() < .7 else self.make(f"and {kind} {self.value(kind)}, 15")
         head = self.here()
         below, on, other = self.label(), self.label(), self.label()
         sides = [below, rng.choice([on, other])]
@@ -389,7 +390,6 @@ class RuleFunction(code.Function):
             sides.reverse()
         self.branch(test, *sides)
         self.start(below)
-        n = rng.choice(["10", "4", self.make(f"and {kind} {self.value(kind)}, 15")])
         flag = "nuw " if rng.random() < .3 else "nsw " if rng.random() < .3 and n[0] != "%" else ""
         base = x if rng.random() < .85 else self.small(kind)
         if flag == "nuw " or base != x:
@@ -403,6 +403,8 @@ class RuleFunction(code.Function):
             self.start(other)
             if rng.random() < .3:
                 self.assign()
+            elif rng.random() < .5:  # something the way does besides, that the join has no phi of
+                self.emit(f"store i32 {self.integer(32, 0)}, ptr {self.address(32)}, align 1")
             self.jump(on)
             came[1] = (came[1][0], other)
         self.start(on)

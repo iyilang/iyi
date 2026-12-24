@@ -161,6 +161,16 @@ pub class CompilerOptions
   end
 end
 
+# The paths of a `tool format` command line, as written.
+pub class FormatPaths
+  getter files : Array(String)
+  getter includes : Array(String)
+  getter excludes : Array(String)
+
+  def initialize(@files : Array(String), @includes : Array(String), @excludes : Array(String))
+  end
+end
+
 # The result of driving a command line.
 pub class CommandResult
   property selected_command : String
@@ -174,6 +184,9 @@ pub class CommandResult
   property test_run : String? = nil
   property test_unsupported : Array(String) = [] of String
   property test_timeout : Float64 = 60.0
+  property format_paths : FormatPaths? = nil
+  property color : Bool = true
+  property error_trace : Bool = false
 
   def initialize(
     @selected_command : String,
@@ -852,6 +865,7 @@ pub class CommandDriver
   @test_run : String? = nil
   @test_unsupported : Array(String) = [] of String
   @test_timeout : Float64 = 60.0
+  @format_paths : FormatPaths? = nil
 
   def initialize(
     options : Array(String),
@@ -883,6 +897,9 @@ pub class CommandDriver
     result.test_run = @test_run
     result.test_unsupported = @test_unsupported
     result.test_timeout = @test_timeout
+    result.format_paths = @format_paths
+    result.color = @color
+    result.error_trace = @error_trace
     result
   end
 
@@ -1590,7 +1607,7 @@ pub class CommandDriver
       if File.directory?(path)
         test_files_under(path, files)
       elsif File.file?(path)
-        files << stored_test_name(path)
+        files << CommandDriver.stored_name(path)
       else
         abort "no such file or directory: #{path}", Exit::USAGE_ERROR
         return
@@ -1598,9 +1615,9 @@ pub class CommandDriver
     end
     files = files.uniq { |file| test_file_key(file) }.sorted
 
-    miscased = files.find { |file| iyi_miscased?(file) }
+    miscased = files.find { |file| CommandDriver.iyi_miscased?(file) }
     if miscased
-      abort miscased_sentence(miscased), Exit::USAGE_ERROR
+      abort CommandDriver.miscased_sentence(miscased), Exit::USAGE_ERROR
       return
     end
     if files.empty?
@@ -1670,25 +1687,25 @@ pub class CommandDriver
   end
 
   # lexer.cr `iyi_miscased?`: a name whose extension is `.iyi` in another case.
-  private def iyi_miscased?(filename : String) : Bool
+  def self.iyi_miscased?(filename : String) : Bool
     return false if filename.ends_with?(".iyi")
-    return false if filename.size < 4
-    filename[filename.size - 4, 4].downcase == ".iyi"
+    return false if filename.bytesize < 4
+    filename[filename.bytesize - 4, 4].downcase == ".iyi"
   end
 
   # lexer.cr:219-244 keeps a typed basename only if the directory stores it.
-  private def stored_test_name(path : String) : String
+  def self.stored_name(path : String) : String
     {% if flag?(:win32) || flag?(:darwin) %}
       base = File.basename(path)
       directory = File.dirname(path)
       children = Dir.children(directory)
       return path if children.includes?(base)
-      base_key = test_name_case_key(base)
+      base_key = name_case_key(base)
       index = 0
       while index < children.size
         child = children[index]
         index = index + 1
-        if test_name_case_key(child) == base_key && File.same?(path, File.join(directory, child))
+        if name_case_key(child) == base_key && File.same?(path, File.join(directory, child))
           return path[0, path.bytesize - base.bytesize] + child
         end
       end
@@ -1697,7 +1714,7 @@ pub class CommandDriver
   end
 
   # String#compare in lexer.cr:231 lowercases each character with full Unicode mappings.
-  private def test_name_case_key(name : String) : String
+  private def self.name_case_key(name : String) : String
     result = String::Builder.new(name.bytesize)
     name.each_char { |char| Unicode.downcase(char) { |part| result << part } }
     result.to_s
@@ -1715,7 +1732,7 @@ pub class CommandDriver
   end
 
   # util.cr:4-21 strips the current directory only at a separator.
-  private def test_relative_filename(path : String) : String
+  private def self.relative_filename(path : String) : String
     current = Dir.current
     if path.starts_with?(current) && path.bytesize > current.bytesize
       separator = path[current.bytesize]
@@ -1733,11 +1750,11 @@ pub class CommandDriver
   end
 
   # lexer.cr:190-203 reports a name relative to the current directory.
-  private def miscased_sentence(filename : String) : String
-    tail = filename[filename.size - 4, 4]
+  def self.miscased_sentence(filename : String) : String
+    tail = filename[filename.bytesize - 4, 4]
     base = File.basename(filename)
-    stem = base.size > 4 ? base[0..base.size - 5] : ""
-    "#{test_relative_filename(filename)} ends in `#{tail}`, and an iyi source file ends in `.iyi`: the language is read off the extension, in lower case, on every system. Rename it #{stem}.iyi"
+    stem = base[0, base.bytesize - 4]
+    "#{relative_filename(filename)} ends in `#{tail}`, and an iyi source file ends in `.iyi`: the language is read off the extension, in lower case, on every system. Rename it #{stem}.iyi"
   end
 
   private def vet : Nil
@@ -2452,10 +2469,21 @@ pub class CommandDriver
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR
       return
     end
+    # `tool format ""` - `"$FILE"` with `FILE` unset - is not the working directory, which no path at all means.
+    if files.any? { |file| file.empty? }
+      abort "format takes a path, and '' is not one (no path at all formats the working directory)", Exit::USAGE_ERROR
+      return
+    end
+    # The editor that passed a name the command would not read would go on believing the language was settled.
+    if @subcommand_options.has_key?("stdin_filename") && !(files.size == 1 && files[0] == "-")
+      abort "--stdin-filename says where stdin's bytes came from, so pass '-' to read them", Exit::USAGE_ERROR
+      return
+    end
     @subcommand_options["check"] = check.to_s
     @subcommand_options["includes"] = includes.join(",") unless includes.empty?
     @subcommand_options["excludes"] = excludes.join(",") unless excludes.empty?
     @subcommand_options["files"] = files.join(",") unless files.empty?
+    @format_paths = FormatPaths.new(files, includes, excludes)
   end
 
   private def tool_flags : Nil

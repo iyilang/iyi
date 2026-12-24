@@ -2578,8 +2578,8 @@ run_proof_in "mutation 73: two heredocs opened on one line are read in reverse" 
   "    heredocs.each_with_index do |heredoc, index|" \
   "    heredocs.reversed.each_with_index do |heredoc, index|"
 run_proof_in "mutation 74: the line break after a heredoc's opener takes the blank lines after it" "$LEXER" \
-  "    return unless @heredocs_waiting == 0" \
-  "    nil"
+  "    return if @count_whitespace || @heredocs_waiting > 0" \
+  "    return if @count_whitespace"
 run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$LEXER" \
   "    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)" \
   "    if false"

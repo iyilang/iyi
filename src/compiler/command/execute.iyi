@@ -2,6 +2,7 @@ module compiler/command/execute
 
 import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
 import compiler/command/test_runner::{TestRunner}
+import compiler/command/format::{FormatCommand}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
@@ -32,6 +33,7 @@ pub class CommandExecutor
   def self.execute(result : CommandResult, config_path : String? = nil) : Int32
     command = result.selected_command
     return test(result) if command == "test"
+    return FormatCommand.run(result) if command == "tool format"
     if command == "run" && result.subcommand_options.has_key?("sandbox")
       return fail("the self-hosted compiler does not run `run --sandbox` yet")
     end

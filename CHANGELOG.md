@@ -15,6 +15,22 @@
 
 ### Added
 
+- **The self-hosted compiler runs `iyi tool format`, and formats every file
+  as hosted does.** Its formatter is the hosted one method for method, over
+  the compiler's own parser: `asm`, typed, splat and nested block parameters,
+  `%w` and `%i` literals, named tuple types, suffix `rescue` and `ensure`,
+  `select`, `verbatim` and fresh macro variables, macros in a C struct, a
+  macro body that is not code (kept as written), fenced code in doc comments
+  and the alignment of wide characters were refused or written differently.
+  Paths, directories, `--check`, `--include`, `--exclude`,
+  `--stdin-filename`, standard input, CRLF files and byte order marks behave
+  as hosted's, with its messages and exit codes. The parser takes a setter
+  call as an operand (`a ? b.c = 1 : d`), a wrapping sign before an operand
+  (`&-1`), a suffix handler and a declaration whose colon follows a line
+  continuation, and no longer loops on `p 1 def`.
+  `bench/selfhost_formatter_exercise.sh` formats the whole checkout, 2,400
+  sources with their layout disturbed and 46 command lines with both.
+
 - **A program the self-hosted compiler builds prints a panic's backtrace as
   hosted's does.** Lowering stamps each call with its place as hosted sets
   it, and the encoders record call rows and frame events: an x86_64 or

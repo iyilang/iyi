@@ -183,10 +183,12 @@ class Audit:
             if self.build(tool, self.work / tool):
                 raise SystemExit(f"{tool} did not build")
         for check in dict.fromkeys((kind, first, last) for kind, first, last, _ in FUNCTIONS):
-            answers = self.known(check)
-            if not answers.exists() and self.functions(self.work / "ir_opt", self.work / "native_cg", *check, "release", "--write"):
-                answers.unlink(missing_ok=True)
-                raise SystemExit(f"the sound tools fail {check}")
+            # Answers of an earlier run are taken when the sound tools still give them: a generator that changed writes other texts.
+            sound = (self.work / "ir_opt", self.work / "native_cg", *check, "release")
+            if not self.known(check).exists() or self.functions(*sound):
+                if self.functions(*sound, "--write"):
+                    self.known(check).unlink(missing_ok=True)
+                    raise SystemExit(f"the sound tools fail {check}")
 
     def copy(self):
         shutil.rmtree(self.source, ignore_errors=True)

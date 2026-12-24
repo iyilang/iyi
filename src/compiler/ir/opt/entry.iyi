@@ -151,8 +151,8 @@ class EntryCall
   end
 end
 
-def entry_call?(inst : Inst) : Bool
-  return false unless inst.op == Op::Call && inst.args[0].is_a?(Function) && allocating_entry?(inst.args[0].as(Function))
+def entry_call?(inst : Inst, entries : Array(Function)) : Bool
+  return false unless inst.op == Op::Call && inst.args[0].is_a?(Function) && entries.includes?(inst.args[0].as(Function))
   callee = inst.args[0].as(Function)
   return false unless inst.aux.is_a?(CallAux) && inst.aux.as(CallAux).fn_type == callee.fn_type && inst.args.size == callee.params.size + 1
   !callee.attrs.any? { |attr| attr.name == "noinline" }
@@ -160,13 +160,19 @@ end
 
 pub def run_entry(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || allocating_entry?(fn)
+  entries = [] of Function
+  {"__iyi_new", "__iyi_malloc64", "__iyi_malloc_atomic64"}.each do |name|
+    found = mod.function?(name)
+    entries << found if found && !found.declaration?
+  end
+  return false if entries.empty?
   builder = Builder.new(mod)
   results = Hash(Value, Value).new
   fn.blocks.each do |block|
-    next unless block.insts.any? { |inst| entry_call?(inst) }
+    next unless block.insts.any? { |inst| entry_call?(inst, entries) }
     rebuilt = Array(Inst).new(block.insts.size + 2)
     block.insts.each do |inst|
-      if entry_call?(inst)
+      if entry_call?(inst, entries)
         entry = EntryCall.new(mod, builder, inst, inst.args[0].as(Function))
         if entry.follow
           entry.left.each { |copy| rebuilt << copy }

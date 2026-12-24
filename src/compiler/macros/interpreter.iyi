@@ -665,7 +665,9 @@ pub class MacroInterpreter
   def fail_at(node : ASTNode, message : String, noted : Bool = true) : Nil
     if @failure.nil?
       # The place inside the macro's text; a `raise` of the macro's own is told where the macro was called instead.
-      ErrorSites.at(node, message) if noted && ErrorTelling.on?
+      if ErrorTelling.on?
+        noted ? ErrorSites.at(node, message) : ErrorSites.macro_raised(node, message)
+      end
       line = 0
       column = 0
       loc = node.location
@@ -1418,7 +1420,12 @@ pub class MacroInterpreter
       if cl.name == "raise"
         # Hosted macro_raise: the error is the receiver's, at its place.
         words = cl.args.map { |arg| macro_id_of(arg) }
-        fail_at(receiver, words.join(" ")) unless halted?
+        # A symbol has no place in hosted's tree: the error is the macro call's.
+        if receiver.is_a?(SymbolLiteral)
+          @failure ||= MacroFailure.new(words.join(" "), 0, 0)
+        else
+          fail_at(receiver, words.join(" ")) unless halted?
+        end
         return Nop.new
       end
       # Hosted Path#resolve and Generic#resolve: the type a written type names, for a macro that reads the types it was given.

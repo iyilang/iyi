@@ -8781,6 +8781,14 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : ClassDef) : Bool
+    outermost = ErrorSites.declaring.nil?
+    ErrorSites.declaring = node if outermost
+    declared = declare_class(node)
+    ErrorSites.declaring = nil if outermost
+    declared
+  end
+
+  private def declare_class(node : ClassDef) : Bool
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)

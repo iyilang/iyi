@@ -1,0 +1,7 @@
+macro inner(kind)
+  {% raise "bad" %}
+end
+macro outer(kind)
+  inner {{kind}}
+end
+outer 1

@@ -95,8 +95,8 @@ pub class OwnerGuesses
   # The variables the owner's written declarations name, the ones this pass could not declare included.
   getter declared_names : Array(String)
   # Hosted `@errors`: the variables (`@x`, `@@x`) whose guess named a type that cannot be stored (Object, Class, ...), with
-  # the type: refused unless the variable is declared some other way.
-  getter cant_use : Hash(String, String)
+  # the type and where it is written: refused unless the variable is declared some other way.
+  getter cant_use : Hash(String, {String, ASTNode?})
   # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
   property macro_def : Bool
 
@@ -115,7 +115,7 @@ pub class OwnerGuesses
     @nilable_infos = Hash(String, InitializeInfo).new
     @macro_declared = [] of String
     @declared_names = [] of String
-    @cant_use = Hash(String, String).new
+    @cant_use = Hash(String, {String, ASTNode?}).new
     @macro_def = false
   end
 end
@@ -146,6 +146,7 @@ class GuessVisitor < Visitor
   @class_method : Bool
   # Hosted `@error`: the type the guess of the value being read named that cannot be stored.
   @cant_use : String? = nil
+  @cant_use_place : ASTNode? = nil
   # The type whose class method's body the guess reads (hosted `@type_override`), nil in the owner's own body.
   @type_override : ModuleType?
   # The written instance the class method is called on (`Box(Int32).build`), whose type variables its body's types name.
@@ -1014,6 +1015,7 @@ class GuessVisitor < Visitor
   # be stored raises ("in unions yet", lookup_type_node?), and any other type that cannot be stored (Object, Class, ...)
   # gives no type and leaves the error the variable is refused with unless it is declared some other way (note_cant_use).
   def guess_lookup(to : ASTNode) : Type?
+    @cant_use_place = to
     storable(written_type?(to))
   end
 
@@ -1039,7 +1041,7 @@ class GuessVisitor < Visitor
 
   def note_cant_use(key : String) : Nil
     if type_name = @cant_use
-      @og.cant_use[key] = type_name unless @og.cant_use.has_key?(key)
+      @og.cant_use[key] = {type_name, @cant_use_place} unless @og.cant_use.has_key?(key)
     end
     @cant_use = nil
     nil
@@ -1141,6 +1143,7 @@ class GuessVisitor < Visitor
     if defs.all? { |d| !d.return_type.nil? }
       found : Type? = nil
       defs.each do |d|
+        @cant_use_place = d.return_type
         resolved = storable(written_type?(d.return_type.as(ASTNode), root))
         return nil if resolved.nil?
         if previous = found
@@ -2086,16 +2089,22 @@ def check_uninitialized_explicit(owners : OwnerTable, pending_by_owner : Hash(St
   nil
 end
 
+def raise_at_written(place : ASTNode?, message : String) : Nil
+  raise message if place.nil?
+  raise_at place, message
+end
+
 # Hosted check_cant_use_type_errors (type_declaration_processor.cr): a variable whose value's guess named a type that cannot be
 # stored is refused unless a declaration (written, or another guess) removed the error; a class variable's error stays.
 def check_cant_use_types(owners : OwnerTable) : Nil
   owners.each do |og|
-    og.cant_use.each do |key, type_name|
+    og.cant_use.each do |key, found|
+      type_name = found[0]
       if key.starts_with?("@@")
-        raise "can't use #{type_name} as the type of class variable '#{key}' of #{og.owner.to_s}, use a more specific type"
+        raise_at_written found[1], "can't use #{type_name} as the type of class variable '#{key}' of #{og.owner.to_s}, use a more specific type"
       end
       next if og.guesses.has_key?(key) || og.owner.instance_vars[key]?
-      raise "can't use #{type_name} as the type of instance variable '#{key}' of #{og.owner.to_s}, use a more specific type"
+      raise_at_written found[1], "can't use #{type_name} as the type of instance variable '#{key}' of #{og.owner.to_s}, use a more specific type"
     end
   end
   nil

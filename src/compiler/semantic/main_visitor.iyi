@@ -3793,6 +3793,9 @@ pub class MainVisitor < TypeNodeHost
     if target_type.is_a?(SemanticProgram)
       return refuse(node, "can't use instance variables at the top level")
     end
+    if message = no_instance_vars?(target_type)
+      return refuse(node, message)
+    end
     if target_type.is_a?(ModuleType)
       if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
@@ -3808,6 +3811,14 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     refuse(node, untyped_variable(node, "instance variable", node.name, target_type))
+  end
+
+  # What hosted says of an instance variable of an enum or a primitive type (lookup_instance_var, types.cr 804-812).
+  private def no_instance_vars?(type : Type) : String?
+    return "can't use instance variables inside enums (at enum #{type.to_s})" if type.is_a?(EnumType)
+    name = type.full_name
+    primitive = NumericAutocast.numeric?(type) || type.nil_type? || name == "Bool" || name == "Char" || name == "Symbol"
+    primitive ? "can't use instance variables inside primitive types (at #{name})" : nil
   end
 
   # Hosted is_initialize: the body being typed is an `initialize` (or the expansion of one for named arguments).
@@ -4719,6 +4730,9 @@ pub class MainVisitor < TypeNodeHost
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
       if target_type.is_a?(SemanticProgram)
         return refuse(node, "can't use instance variables at the top level")
+      end
+      if message = no_instance_vars?(target_type)
+        return refuse(ivar_node, message)
       end
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
@@ -10998,6 +11012,7 @@ pub class MainVisitor < TypeNodeHost
       if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         # What the splat of a call with defaults or names bound stays (defaults_bind_splat): its elements are one argument here.
         if known = @def_free_types[target_def]?
+          free_types = free_types.dup if kept
           known.each { |name, type| free_types[name] = type unless free_types.has_key?(name) }
         end
         @def_free_types[target_def] = free_types unless free_types.empty?
@@ -12672,6 +12687,9 @@ pub class MainVisitor < TypeNodeHost
     return false if ot.nil?
     owner : Type = ot.as(Type)
     owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+    if message = no_instance_vars?(owner)
+      return refuse(node, message)
+    end
     if owner.is_a?(ModuleType)
       if ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
         set_type(node, ivar.read_type)

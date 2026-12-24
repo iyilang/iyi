@@ -372,7 +372,7 @@ pub def visit_union(visitor : TypeNodeHost, node : Union) : Bool
     end
     stored = t.as(Type)
     unless lookup.can_be_stored?(stored)
-      return visitor.refuse(node, "can't use #{lookup.shown(stored)} in unions yet, use a more specific type")
+      return visitor.refuse(member_node, "can't use #{lookup.shown(stored)} in unions yet, use a more specific type")
     end
     types << TypeQueries.virtual_type(stored)
     i = i + 1

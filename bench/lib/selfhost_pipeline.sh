@@ -4133,9 +4133,9 @@ prove_mutation "an alias of a virtual type names its base's metaclass in an expr
   builds_mutation_check pipeline_typeof_value "called type_id for Shape+" || status=1
 
 # The shapes where hosted's union metaclass (a GenericClassInstanceMetaclassType) behaves unlike a port metaclass and
-# the port does not follow are refused by name: a store into a slot of another type (`@t : Class`). `.new` on it and on Nil are refused with hosted's sentences. Each
+# the port does not follow are refused by name. `.new` on it and on Nil, and a slot of the type `Class`, are refused with hosted's sentences. Each
 # mutation below accepts one again: the port then builds a program whose output or acceptance differs from hosted's.
-for refused in "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
+for refused in "pipeline_typeof_union_widen:can't use Class as the type of instance variable '@t' of Holder" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
                "pipeline_bare_class_method_self_refused:whose return type names self" \
@@ -4327,10 +4327,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: the run check of pipeline_typeof_union_named_restriction needs a host that runs the programs it builds"
 fi
-prove_mutation "a union's metaclass stored in a slot of another type is refused" \
-  "$REPO/src/compiler/lower/cast.iyi" \
-  '  return unless from.is_a?(UnionMetaclassType)' '  return' -- \
-  after_typing_mutation_check pipeline_typeof_union_widen "store of the union metaclass" || status=1
 prove_mutation "new on a union's metaclass is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return refuse(node, "can'"'"'t create instance of a union type") if instance.is_a?(UnionType)' '          nil' -- \

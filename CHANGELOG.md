@@ -80,7 +80,7 @@
   arguments, a module the file did not import, a type that holds itself. It
   builds what it refused: a tuple where a trait is asked, a variable an
   `impl` assigns, an abstract class method at the top level. Of 1,000
-  programs made wrong by one mistake a person makes, 995 are told byte for byte
+  programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches
   twenty-three broken copies.

@@ -4899,8 +4899,8 @@ mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" 
   -- check_port_fn print_expression_port
 mutate_compiler_source "a macro does not know the union a parameter is written with" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  'receiver.is_a?(Union) && (union = written_type_node(receiver))' \
-  'receiver.is_a?(Union) && false && (union = written_type_node(receiver))' \
+  'receiver.is_a?(Union) && (union = written_union_node(' \
+  'receiver.is_a?(Union) && false && (union = written_union_node(' \
   -- check_port_fn macro_written_types_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \

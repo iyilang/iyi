@@ -1699,7 +1699,7 @@ prove_mutation "a block given to a def that takes none never names the def's _by
 # `no k`). With (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
 # `no k oth oth2`). Hosted's output for those three differs between its default and its --release build (the dispatch ends
 # in an unreachable: `no` / `no k` against `no k` / `no k k`), so it is not defined, and the port refuses all three by name
-# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose value the call narrows by a module GB includes, has
+# rather than print `gd`. pipeline_virtual_generic_module_narrow, whose call an overload restricts to a module GB includes, has
 # an arm on GB(Int32)+ for the missed type, which hosted runs for it (`no k gb`): the port keeps that arm and runs it as
 # hosted does (below). The first mutation drops the refusal, and all three build; the second lets a call observing a
 # non-generic class see every later instance, and the union one builds.
@@ -2287,14 +2287,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_yield_handler_scope || status=1
   prove_mutation "a captured block checks its entry types when reused" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          if before != now' '          if before != now && false' -- \
+    '    return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }' '    nil' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   # Two more broken copies of #415 (T20Batch): a captured block that is never typed again when what it captured widened, and one
   # typed again that keeps the function literal of its first typing. Both print `Array(Nil)` where hosted prints
   # `Array(String | Nil)` on the same fixture.
   prove_mutation "a captured block is never refreshed when a variable it captured widened" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    return if @settle_depth == 0\n    if b = block' \
+    $'    return unless typed_in_passes?\n    if b = block' \
     $'    return\n    if b = block' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   prove_mutation "a captured block typed again keeps its first function literal" \
@@ -5448,7 +5448,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a retry that binds the free names in another order reads the names it bound in the def's body" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      rotated = call_node ? @rotated_free_bound[call_node]? : nil' '      rotated = nil' -- \
+    '      kept = call_node ? @kept_free_bound[call_node]? : nil' '      kept = nil' -- \
     closure_run_refusal_check pipeline_free_widen_retry || status=1
   prove_mutation "a call is retried in another order though no argument was cast" \
     "$REPO/src/compiler/semantic/match.iyi" \

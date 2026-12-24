@@ -7,6 +7,7 @@ bench/fixtures/semclos_implicit_self.iyi 17
 bench/fixtures/semclos_install.iyi 6
 bench/fixtures/semclos_literal.iyi 3
 bench/fixtures/semclos_literal_block.iyi 5
+bench/fixtures/semclos_literal_block_loop.iyi 11
 bench/fixtures/semclos_literal_changing.iyi 3
 bench/fixtures/semclos_literal_loop.iyi 3
 bench/fixtures/semclos_literal_mutable.iyi 3

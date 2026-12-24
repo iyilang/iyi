@@ -408,52 +408,11 @@ pub class ClosureWalk < Visitor
   # `h_while` and `h_block` are hosted's visitor state where the walk is: a `while` body of this visitor
   # (MainVisitor#inside_while?; each block and proc literal is typed by a visitor of its own with no loop), and a
   # yielded block's visitor outside any `while` in it (MainVisitor#@block, which visit(While) clears for the body).
-  def initialize(@facts : ClosureFacts, @visitor : MainVisitor, @frame : ClosureFrame, @inside_while : Bool = false, @h_while : Bool = false, @h_block : Bool = false)
+  def initialize(@facts : ClosureFacts, @visitor : MainVisitor, @frame : ClosureFrame, @h_while : Bool = false, @h_block : Bool = false)
   end
 
   # Inside a `typeof` (hosted check_closured returns at once there).
   @in_typeof : Bool = false
-  # In a yielded block's walk: the type each name was first read with, the variables it assigned with their values'
-  # types, and the first variable it read and then assigned a type its read did not hold. The port types a yielded
-  # block's body once per yield, so such a read keeps the narrower type hosted's binding widens
-  # (`m { puts [v1].class; v1 = 2.5 }`, `m { v0 = v1; v1 = 2.5 }`): what the block assigns gets no hints
-  # (mark_stale_writes), and a program typed again with hints is refused by name, as it was before them.
-  @block_reads : Hash(String, Type) = Hash(String, Type).new
-  @block_writes : Array(Tuple(ClosureBinding, Type?)) = [] of Tuple(ClosureBinding, Type?)
-  @block_stale : String? = nil
-
-  def mark_stale_writes : Nil
-    stale = @block_stale
-    return if stale.nil?
-    @block_writes.each { |write| write[0].unsure = true }
-    unless ClosuredHints.active.empty?
-      @facts.stale ||= "not ported: a yielded block reads variable '#{stale}' and then assigns it a wider type; the port types the block's body once per yield, so that read keeps the narrower type hosted's binding widens (hosted bind_to)"
-    end
-  end
-
-  # A yielded block nested in this one: its reads and writes are this block's too.
-  def take_block(inner : ClosureWalk) : Nil
-    return unless @frame.kind == FrameKind::Block
-    inner.block_writes.each { |write| note_block_write(write[0], write[1]) }
-    inner.block_reads.each { |name, type| @block_reads[name] = type unless @block_reads.has_key?(name) }
-  end
-
-  def block_reads : Hash(String, Type)
-    @block_reads
-  end
-
-  def block_writes : Array(Tuple(ClosureBinding, Type?))
-    @block_writes
-  end
-
-  def note_block_write(binding : ClosureBinding, value : Type?) : Nil
-    return unless @frame.kind == FrameKind::Block
-    name = binding.variable.name
-    if (read = @block_reads[name]?) && (written = value)
-      @block_stale ||= name unless written.subtype_of?(read)
-    end
-    @block_writes << {binding, value}
-  end
 
   # Walk the same typed expansion lowering visits, instead of the unexpanded
   # macro call whose children do not contain its captured variables.
@@ -558,15 +517,13 @@ pub class ClosureWalk < Visitor
       if type = value
         binding.record_type(type, @visitor.program)
       end
-      binding.variable.mutably = true if @inside_while
+      binding.variable.mutably = true if @h_while
       capture(name, true)
       hosted_assign(binding, target, true)
-      note_block_write(binding, value)
     elsif type = fresh
       bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
-      bound.variable.mutably = true if @inside_while
+      bound.variable.mutably = true if @h_while
       hosted_assign(bound, target, false) if assigns
-      note_block_write(bound, value)
     end
   end
 
@@ -583,7 +540,6 @@ pub class ClosureWalk < Visitor
     entry = "A|#{key}"
     if ClosuredHints.active.bound_assigns.has_key?(key.as(String))
       binding.hinted << entry
-      @facts.hinted = true
     end
     if existed
       binding.h_mutably = true if binding.h_closured
@@ -671,7 +627,6 @@ pub class ClosureWalk < Visitor
     entry = "R|#{key}"
     if ClosuredHints.active.reads.has_key?(key.as(String))
       binding.hinted << entry
-      @facts.hinted = true
     end
     hosted_entry(binding, entry, cleanup_read?(binding) && !own)
     true
@@ -704,17 +659,14 @@ pub class ClosureWalk < Visitor
   end
 
   def visit(node : While) : Bool
-    previous = @inside_while
     saved_while = @h_while
     saved_block = @h_block
-    @inside_while = true
     node.cond.accept(self)
     @h_while = true
     @h_block = false
     node.body.accept(self)
     @h_while = saved_while
     @h_block = saved_block
-    @inside_while = previous
     false
   end
 
@@ -760,11 +712,6 @@ pub class ClosureWalk < Visitor
       capture_self
     else
       read_type = @visitor.type_of?(node)
-      if @frame.kind == FrameKind::Block && !@block_reads.has_key?(node.name)
-        if first = read_type
-          @block_reads[node.name] = first
-        end
-      end
       own = own_cleanup_read?(node)
       if binding = capture(node.name, false, own ? nil : read_type)
         counted = hosted_read(binding, node, own)
@@ -893,10 +840,7 @@ pub class ClosureWalk < Visitor
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
-    walker = ClosureWalk.new(@facts, @visitor, frame, @inside_while, false, true)
-    node.body.accept(walker)
-    walker.mark_stale_writes
-    take_block(walker)
+    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
     frame.finish(@visitor.program)
     false
   end
@@ -915,7 +859,7 @@ pub class ClosureWalk < Visitor
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
-    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while, false, false))
+    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))
     frame.finish(@visitor.program)
     false
   end
@@ -975,10 +919,6 @@ pub class ClosureFacts
   @frames : NodeMap(ClosureFrame)
   @ordered : Array(ClosureFrame)
   @expansion_depth : Int32
-  # The walk typed a read or an assignment with closured hints, and the first yielded block it met that reads a
-  # variable and then widens it (ClosureWalk#mark_stale_writes): together they refuse (refusal).
-  property hinted : Bool = false
-  property stale : String? = nil
 
   def initialize(@visitor : MainVisitor)
     @frames = NodeMap(ClosureFrame).new
@@ -1052,9 +992,6 @@ pub class ClosureFacts
       if reason = frame.refusal
         return reason
       end
-    end
-    if @hinted
-      return @stale
     end
     nil
   end

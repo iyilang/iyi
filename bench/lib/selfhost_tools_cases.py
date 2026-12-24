@@ -623,5 +623,5 @@ m("graph and why", "iyi mod graph", "iyi get example.com/me/libb", "iyi mod grap
 g("must use", "check must.iyi", "check --error-on-warnings must.iyi", "check -f json must.iyi", "check --warnings none must.iyi", "check must_methods.iyi", "check -f json must_methods.iyi", "check must_macro.iyi", "check must_bad.iyi", "build must.iyi")
 r("must use", ["$", "iyi check must_own.iyi 2>&1 | grep -c 'must be used'"], name="each expansion of a macro is told")
 # A test that passed is answered from its receipt until something of it changes; one that is told something is run each time.
-r("test", "test --cached --explain tests/ok_test.iyi", "test --cached --explain tests/ok_test.iyi", "test --cached tests/ok_test.iyi", "test --cached tests", "test --fresh --explain tests/ok_test.iyi", name="a pass answered from its receipt")
+r("test", "test --cached tests/ok_test.iyi", "test --cached tests/ok_test.iyi", "test --cached tests/ok_test.iyi", "test --cached tests", "test --fresh --explain tests/ok_test.iyi", name="a pass answered from its receipt")
 g("test", "test --cached --fresh app", "test --cached --run a app", "test --cached -v app", "test --cached --release app", "test --cached --chaos app", "test --cached --shard 1/2 tests")

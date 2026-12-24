@@ -1,0 +1,12 @@
+import lib/core::{Conn, Child}
+import lib/errors::{Base, Box, Tag}
+
+class Cn < Conn
+  def id : Int32
+    7
+  end
+end
+
+e = Child.new(Cn.new, Base.new("v"))
+puts e.class
+puts e.cause.class

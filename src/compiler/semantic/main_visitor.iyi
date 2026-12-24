@@ -2370,6 +2370,9 @@ pub class MainVisitor < TypeNodeHost
         candidates.concat(part.as(Call).args)
       end
       candidates.each do |entry|
+        # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it,
+        # which has no place of its own, is no such element.
+        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && entry.location.nil?
         if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
           refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
           return
@@ -7744,7 +7747,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def undefined_method_text(name : String, rec_type : Type, obj_t : Type?, obj_node : ASTNode? = nil) : String
-    owner = virtual_report_type(rec_type)
+    # A receiver of a lib's typedef is looked up as the type it names, and told about as the typedef.
+    owner = obj_t.is_a?(TypeDefType) ? obj_t.as(Type) : virtual_report_type(rec_type)
     # A typedef named as the type itself is its metaclass when it is the receiver written (`LibNet::BufT.new`).
     owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : owner.full_name
     text = "undefined method '#{name}' for #{owner_name}"
@@ -10260,6 +10264,9 @@ pub class MainVisitor < TypeNodeHost
     # binds the match context used by the callee's body and return annotation
     # (hosted call.cr 1259-1293, 1336-1432).
     captured_block_type : Type? = nil
+    # The captured block's body is a call on an abstract type no concrete class descends from: the block has no type, and the
+    # parameter that holds it is untyped for the callee's body, silently, as what reads such a call is.
+    captured_block_leaf = false
     if target_def.uses_block_arg?
       if blk = block
         if ba = target_def.block_arg
@@ -10485,6 +10492,7 @@ pub class MainVisitor < TypeNodeHost
                 end
                 # Its writer's narrowed-out branch does not excuse what the block refused (hosted types it).
                 surface_dead_refusals(captured_refusal_mark) if @dead_depth > 0
+                captured_block_leaf = true if block_type.nil? && @dead_depth == 0 && leaf_call_below?(blk.body)
                 if bt = block_type
                   resolved_output : Type? = nil
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -10938,6 +10946,10 @@ pub class MainVisitor < TypeNodeHost
       if ba = target_def.block_arg
         new_vars[ba.name] = bt
         set_type(ba, bt)
+      end
+    elsif captured_block_leaf
+      if ba = target_def.block_arg
+        @untyped_locals[ba.name] = LEAF_CALL_REASON
       end
     end
     @vars = new_vars
@@ -11825,8 +11837,20 @@ pub class MainVisitor < TypeNodeHost
   def retained_return(body : Type, contract : Type) : Type
     resolved = @program.remove_alias(body)
     return body if resolved == contract
-    return contract if contract.nil_type? || error_contract?(contract) || proc_contract?(resolved, contract)
+    return contract if contract.nil_type? || proc_contract?(resolved, contract)
+    # Hosted Def#map_type (bindings.cr 375-381): a def declared to answer an error type has that type, virtual, whatever its body
+    # answers, so that a source build and an artifact build type, check and mangle a call alike.
+    return virtual_contract(contract) if error_contract?(contract)
     body
+  end
+
+  def virtual_contract(contract : Type) : Type
+    if contract.is_a?(UnionType)
+      members = [] of Type
+      contract.as(UnionType).union_types.each { |member| members << TypeQueries.virtual_type(member) }
+      return @program.type_merge(members)
+    end
+    TypeQueries.virtual_type(contract)
   end
 
   # The type of a body, block or call with the values its jumps carry merged in (hosted: `return`
@@ -12896,6 +12920,14 @@ pub class MainVisitor < TypeNodeHost
       block_type = child_type(block_arg)
       if block_type.nil?
         @needs_type_filters = saved_call_ntf
+        if leaf_call_below?(block_arg)
+          # A proc that is a call on an abstract type no concrete class descends from has no type, and what takes it is untyped
+          # too, silently (hosted leaves a call with an untyped argument untyped).
+          @node_types.delete(node)
+          @untyped_reasons[node] = LEAF_CALL_REASON
+          @type_filters = nil
+          return false
+        end
         return untyped(node, "an argument was not typed: #{block_arg}")
       end
       unless block_type.is_a?(ProcInstanceType)
@@ -15066,8 +15098,13 @@ pub class MainVisitor < TypeNodeHost
     inner
   end
 
+  # Hosted main_visitor.cr visit(Cast | NilableCast) reads the object and the target without type filters: that `x.as(T)`
+  # or `x.as?(T)` is truthy says nothing about *x*.
   def visit(node : Cast) : Bool
+    saved = @needs_type_filters
+    @needs_type_filters = 0
     result = visit_cast(self, node)
+    @needs_type_filters = saved
     refuse_impossible_cast(node)
     result
   end
@@ -15166,7 +15203,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : NilableCast) : Bool
-    visit_nilable_cast(self, node)
+    saved = @needs_type_filters
+    @needs_type_filters = 0
+    result = visit_nilable_cast(self, node)
+    @needs_type_filters = saved
+    result
   end
 
   # Whether the node being visited is inside a type argument.

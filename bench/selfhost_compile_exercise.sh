@@ -616,9 +616,9 @@ prelude_shipped() {
   [ "$rc" -eq 0 ]
 }
 prelude_port() {
-  local tag=$1 cwd=$2 entry=$3 run_rc=0
+  local tag=$1 cwd=$2 entry=$3 tier=${4:-} run_rc=0
   rm -f "$WORK/iyi_$tag$EXE"
-  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || {
+  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude $tier) > "$WORK/iyi_$tag.log" 2>&1 || {
     printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
     return 1
   }
@@ -1172,6 +1172,11 @@ inherited_new_program_port() {
 # A lib names its types with aliases and typedefs: an alias is the type it names in a fun's types, and a typedef'd pointer's methods are the pointer's.
 lib_alias_port() {
   prelude_port lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi
+}
+# The arguments past a lib fun's declared ones go to C widened (a float to a double, a small integer to an `int`), at both tiers.
+lib_varargs_port() {
+  prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
+    && prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi --release
 }
 # `T.class` and `T.type_vars` of the type a def's free variable names.
 macro_type_class_port() {
@@ -2558,6 +2563,17 @@ if prelude_shipped lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi \
   echo "  compile_lib_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_alias.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a lib's alias or typedef diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_lib_varargs calls snprintf, which the native linker's import table does not list"
+elif prelude_shipped lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt")" = "$(printf '1.500\n-2.250\n-3\n200\n-300\n60000\n-70000\n4000000000\n-5000000000\n1\n0\nx\n200\n0\n-1 0.5 255 1.5 -2 2.5 65535 3.5 1')" ] \
+   && lib_varargs_port; then
+  echo "  compile_lib_varargs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a variadic argument diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6067,6 +6083,12 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   '        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)' \
   '        rec_type = rec_type.remove_typedef if false && rec_type.is_a?(TypeDefType)' \
   -- check_port_fn lib_alias_port
+# An argument past a lib fun's declared ones is widened as C's `...` takes it.
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a variadic argument goes to C as narrow as it is" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))' \
+  '            values << v.as(Value)' \
+  -- check_port_fn lib_varargs_port
 # The traits an impl gave a type are its parents at the impl's arguments.
 mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
